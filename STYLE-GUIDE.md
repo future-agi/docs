@@ -4,6 +4,18 @@ This guide defines how to write documentation for Future AGI. Every page should 
 
 ---
 
+## The Unified Site
+
+One site documents two things: the **Future AGI platform** and **Omega**, the open-source TypeScript framework for agents that work together. The top menu follows the agent lifecycle: Home, Build, Test, Deploy, Monitor, and Products and setup. [README.md](./README.md#how-the-site-is-organized) maps each product to its menu.
+
+- **Place a page by the reader's job**, not by the team that owns the feature: writing agent code (Build), checking quality before release (Test), shipping or guarding traffic (Deploy), watching production (Monitor), running the platform and its tools (Products and setup).
+- **This guide covers platform pages.** Omega pages (`/docs/omega/...`) are generated from the omega repo and follow that repo's writing rules (`docs/public-docs/AGENTS.md` and `docs/public-docs/contributing/writing-docs.md` there). Do not restyle them here.
+- **Name products consistently.** "Future AGI" for the platform and company, "Omega" for the framework, `omega chat` (in code font) for the terminal agent command. Product areas keep their names: Evaluation, Simulation, Observe, Error Feed, Protect, Agent Command Center, Falcon AI.
+- **Link across, do not repeat.** When a platform page needs an Omega concept (or the reverse), link to the page that owns it with a site path (`/docs/omega/...`, `/docs/evaluation/...`). Never link to Markdown files in the omega repo, and never copy Omega content into a platform page.
+- **Keep URLs stable.** Moving a page to another menu changes only the navigation. If a page's file must move, add a redirect in `src/lib/redirects.ts`.
+
+---
+
 ## Page Types
 
 Every product section follows this structure in the sidebar:

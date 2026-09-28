@@ -1,8 +1,7 @@
 import type { APIRoute } from 'astro';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { tabNavigation } from '../lib/navigation';
-import type { NavItem } from '../lib/navigation';
+import { lifecycleMenu, normalizeHref, type NavItem } from '../lib/navigation';
 
 const SITE = 'https://docs.futureagi.com';
 const DOCS_DIR = path.join(process.cwd(), 'src/pages/docs');
@@ -11,11 +10,12 @@ const DOCS_DIR = path.join(process.cwd(), 'src/pages/docs');
  * Generate /llms.txt — a concise, LLM-friendly overview of the documentation.
  * Follows the llms.txt specification: https://llmstxt.org
  *
- * Primary source is the curated tabNavigation so the human-grouped section
- * headers stay intact. After walking the nav, the script scans
- * src/pages/docs for any .mdx pages not already linked and lists them in an
- * "Additional Pages" section so cookbook entries, release notes, FAQs, and
- * any new pages added without a nav update still show up in /llms.txt.
+ * The primary source is the lifecycle menu (src/lib/navigation.ts), so the
+ * file follows the site's own structure: Home, Build (Omega), Test, Deploy,
+ * Monitor, then Products and setup. Each menu item is a section, each tab a
+ * sub-section, and every link carries its page description when it has one.
+ * After the menu, any page under src/pages/docs the menu does not list is
+ * appended under "Additional Pages", so nothing is left out.
  */
 export const GET: APIRoute = async () => {
   const lines: string[] = [];
@@ -24,32 +24,48 @@ export const GET: APIRoute = async () => {
   lines.push('# Future AGI Documentation');
   lines.push('');
   lines.push(
-    '> Future AGI is an AI lifecycle platform for building, evaluating, observing, and optimizing AI applications. This documentation covers the Python SDK, platform features, integrations, and API reference.',
+    '> Documentation for building, testing, deploying and monitoring AI agents. Omega is the open-source TypeScript framework for agents that work together (build and deploy). Future AGI is the platform that evaluates, simulates, observes and protects them (test, deploy, monitor). This site covers both, plus platform setup, Falcon AI, integrations, SDKs, the REST API and cookbooks.',
+  );
+  lines.push('');
+  lines.push(
+    'Pages are grouped by the agent lifecycle, the same way as the site menu. Pages under /docs/omega/ document Omega; every other page documents the Future AGI platform.',
   );
   lines.push('');
 
-  lines.push('## Docs');
-  lines.push('');
-
-  for (const tab of tabNavigation) {
-    for (const group of tab.groups) {
-      lines.push(`### ${group.group}`);
+  for (const section of lifecycleMenu) {
+    for (const item of section.items) {
+      const tabs = item.tabs.filter((t) => t.groups.length > 0);
+      if (!tabs.length) continue;
+      lines.push(`## ${item.item}: ${item.description}`);
       lines.push('');
-      collectLinks(group.items, lines, seen);
-      lines.push('');
+      for (const tab of tabs) {
+        const multi = tab.groups.length > 1;
+        const label = tab.source === 'omega' ? `${tab.tab} (Omega)` : tab.tab;
+        if (!multi) {
+          lines.push(`### ${label}`);
+          lines.push('');
+        }
+        for (const group of tab.groups) {
+          if (multi) {
+            lines.push(`### ${label} / ${group.group}`);
+            lines.push('');
+          }
+          await collectLinks(group.items, lines, seen);
+          lines.push('');
+        }
+      }
     }
   }
 
   // Walk src/pages/docs and emit anything not already linked under
-  // "Additional Pages". Cookbook entries, release notes, FAQs, and pages
-  // added without a nav update surface here automatically.
+  // "Additional Pages". Pages added without a nav update surface here.
   const onDisk = await walkDocsPages(DOCS_DIR);
   const additional = onDisk
-    .filter(({ href }) => !seen.has(href))
+    .filter(({ href }) => !seen.has(normalizeHref(href)))
     .sort((a, b) => a.href.localeCompare(b.href));
 
   if (additional.length > 0) {
-    lines.push('### Additional Pages');
+    lines.push('## Additional Pages');
     lines.push('');
     for (const { href, title } of additional) {
       lines.push(`- [${title}](${SITE}${href})`);
@@ -69,16 +85,40 @@ export const GET: APIRoute = async () => {
   });
 };
 
-function collectLinks(items: NavItem[], lines: string[], seen: Set<string>) {
+async function collectLinks(items: NavItem[], lines: string[], seen: Set<string>) {
   for (const item of items) {
     if (item.href) {
-      lines.push(`- [${item.title}](${SITE}${item.href})`);
-      seen.add(item.href);
+      const h = normalizeHref(item.href);
+      if (!seen.has(h)) {
+        seen.add(h);
+        const description = await readDescription(h);
+        lines.push(`- [${item.title}](${SITE}${h})${description ? `: ${description}` : ''}`);
+      }
     }
     if (item.items) {
-      collectLinks(item.items, lines, seen);
+      await collectLinks(item.items, lines, seen);
     }
   }
+}
+
+/** Frontmatter `description` of /docs/x (x.mdx, x.md, x/index.mdx or x/index.md). */
+async function readDescription(href: string): Promise<string | null> {
+  const rel = href.replace(/^\/docs\/?/, '');
+  const base = rel ? path.join(DOCS_DIR, rel) : path.join(DOCS_DIR, 'index');
+  const candidates = rel
+    ? [`${base}.mdx`, `${base}.md`, path.join(base, 'index.mdx'), path.join(base, 'index.md')]
+    : [`${base}.mdx`, `${base}.md`];
+  for (const file of candidates) {
+    try {
+      const raw = await fs.readFile(file, 'utf8');
+      const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+      const m = fm?.[1].match(/^description:\s*(.+?)\s*$/m);
+      return m ? yamlScalar(m[1]) || null : null;
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
 async function walkDocsPages(
@@ -100,6 +140,8 @@ async function walkDocsPages(
     }
     if (!entry.name.endsWith('.mdx') && !entry.name.endsWith('.md')) continue;
     if (entry.name.startsWith('_')) continue;
+    // Unlisted pages (empty Omega stubs) are built so links resolve, but not listed.
+    if (await isUnlisted(full)) continue;
     const stem = entry.name.replace(/\.(mdx|md)$/, '');
     const href = stem === 'index' ? prefix : `${prefix}/${stem}`;
     const title = await readTitle(full).catch(() => null);
@@ -113,8 +155,34 @@ async function walkDocsPages(
 
 async function readTitle(file: string): Promise<string | null> {
   const raw = await fs.readFile(file, 'utf8');
-  const match = raw.match(/^title:\s*['"]?([^'"\n]+)['"]?\s*$/m);
-  return match ? match[1].trim() : null;
+  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  const match = fm?.[1].match(/^title:\s*(.+?)\s*$/m);
+  return match ? yamlScalar(match[1]) || null : null;
+}
+
+/**
+ * A frontmatter scalar as YAML reads it: a double-quoted value is unescaped
+ * (\" becomes "), a single-quoted one turns '' into ', a plain one is trimmed.
+ * (Same rule as llms-full.txt's withLead; the pages' frontmatter is one line per key.)
+ */
+function yamlScalar(raw: string): string {
+  const v = raw.trim();
+  if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
+    try {
+      return JSON.parse(v);
+    } catch {
+      return v.slice(1, -1);
+    }
+  }
+  if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1).replace(/''/g, "'");
+  return v;
+}
+
+/** Frontmatter `unlisted: true`: built, but left out of the navigation, search and llms files. */
+async function isUnlisted(file: string): Promise<boolean> {
+  const raw = await fs.readFile(file, 'utf8').catch(() => '');
+  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  return !!fm && /^unlisted:\s*true\s*$/m.test(fm[1]);
 }
 
 function titlecase(slug: string): string {
