@@ -1,0 +1,100 @@
+/**
+ * @module omega/lib/site-notes
+ *
+ * Two checks and changes on a converted page that concern this site rather than the Omega
+ * site the page was written for.
+ *
+ * `applySiteNotes`: a few sentences describe files the Omega site serves and this site does
+ * not (each page's Markdown twin, Omega's own llms.txt). They are rewritten to say what this
+ * site serves: /llms.txt (the index of the whole site, platform and Omega) and
+ * /llms-full.txt (its full text). Each note is keyed on the exact text it replaces or sits
+ * before; when that text is gone (the Omega page changed), the sync fails and names the note,
+ * rather than publishing a stale claim.
+ *
+ * `structureCheck`: a page whose Omega source has tab groups, card grids or steps must come
+ * out with as many Tabs or CodeGroup, CardGroup and Steps components. The structure travels
+ * through the builder's twins as markers written by lib/twin-markers.mjs, so a builder that
+ * stops loading that preload (or a directive module that changes shape) fails the sync
+ * here instead of flattening every tab group into stacked text.
+ */
+
+import { scanOutsideFences } from './markers.mjs';
+
+const SITE_LLMS =
+  'The whole site, the Omega pages and the Future AGI platform pages together, is available to coding agents as ' +
+  '[/llms.txt](/llms.txt) (an index of every page) and [/llms-full.txt](/llms-full.txt) (the full text).';
+
+const NOTES = [
+  {
+    slug: 'index',
+    replace: 'Every page is also served as Markdown, with `llms.txt`.',
+    with: SITE_LLMS
+  },
+  {
+    slug: 'get-started/coding-agents',
+    before: '## What an agent can read',
+    insert: [
+      '<Note title="On this site">',
+      '',
+      `${SITE_LLMS} The files below are the ones the Omega site builder writes in your own checkout.`,
+      '',
+      '</Note>',
+      ''
+    ].join('\n')
+  }
+];
+
+/** The page text with this site's notes applied; `stats.siteNotes` records what fired. */
+export function applySiteNotes(slug, text, stats) {
+  let out = text;
+  for (const note of NOTES.filter((candidate) => candidate.slug === slug)) {
+    const anchor = note.replace ?? note.before;
+    const at = out.indexOf(anchor);
+    if (at < 0) {
+      stats.siteNotes.missing.push(slug);
+      continue;
+    }
+    out = note.replace ? out.replace(note.replace, note.with) : `${out.slice(0, at)}${note.insert}\n${out.slice(at)}`;
+    stats.siteNotes.applied.push(slug);
+  }
+  return out;
+}
+
+const DIRECTIVES = {
+  tabs: /^\s*<!--\s*tabs(\s+[^>]*?)?\s*-->\s*$/,
+  cards: /^\s*<!--\s*cards(\s+[^>]*?)?\s*-->\s*$/,
+  steps: /^\s*<!--\s*steps\s*-->\s*$/,
+  hero: /^\s*<!--\s*hero\s*-->\s*$/
+};
+
+/** How many of each container directive a page's source holds, outside fenced code. */
+function sourceContainers(text) {
+  const counts = { tabs: 0, cards: 0, steps: 0, hero: 0 };
+  const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+  scanOutsideFences(lines, 0, lines.length, (index, line) => {
+    for (const [name, pattern] of Object.entries(DIRECTIVES)) if (pattern.test(line)) counts[name] += 1;
+    return false;
+  });
+  return counts;
+}
+
+const count = (text, pattern) => (text.match(pattern) ?? []).length;
+
+/**
+ * Null when the converted `body` has a component for every container in the page's
+ * `source`, else what is missing ("2 tab groups in the source, 0 here").
+ */
+export function structureCheck(source, body) {
+  if (!source) return null;
+  const wanted = sourceContainers(source);
+  const found = {
+    tabs: count(body, /^<(Tabs|CodeGroup)\s/gm),
+    cards: count(body, /^<CardGroup\s/gm),
+    steps: count(body, /^<Steps>/gm)
+  };
+  const missing = [];
+  if (found.tabs < wanted.tabs) missing.push(`${wanted.tabs} tab group(s) in the source, ${found.tabs} here`);
+  if (found.cards < wanted.cards + wanted.hero) missing.push(`${wanted.cards + wanted.hero} card grid(s) or hero(es) in the source, ${found.cards} here`);
+  if (found.steps < wanted.steps) missing.push(`${wanted.steps} step list(s) in the source, ${found.steps} here`);
+  return missing.length > 0 ? missing.join('; ') : null;
+}
