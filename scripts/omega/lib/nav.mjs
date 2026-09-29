@@ -43,7 +43,8 @@ const TABS = [
  * a product of its own.
  */
 const SPLITS = [
-  { from: 'Guides', groups: ['Deploy'], section: 'Omega', lifecycle: 'deploy', tab: 'Deploy' },
+  // Named for its product: it sits in Deploy beside Agent Command Center and Protect.
+  { from: 'Guides', groups: ['Deploy'], section: 'Omega', lifecycle: 'deploy', tab: 'Deploy Omega' },
   { from: 'Guides', groups: ['Terminal agent'], section: 'Omega terminal agent', lifecycle: 'products', tab: 'Terminal agent' }
 ];
 

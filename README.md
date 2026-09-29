@@ -25,11 +25,11 @@ The site follows the agent lifecycle, the way [docs.langchain.com](https://docs.
 | Menu | For | What it covers | Where the pages live |
 |---|---|---|---|
 | **Home** | Getting started | Platform overview, quickstarts, "bring your data in" guides, migration guides, release notes | `src/pages/docs/index.mdx`, `get-started/`, `release-notes.mdx` (`quickstart/` holds legacy pages that are hidden from the navigation: put new Home pages in `get-started/`) |
-| **Build** | Building agents | In code with the Omega framework (get started, concepts, orchestration, memory, components, production, how-to guides, tutorials, reference); without code in Future AGI's Prompts workbench and Agent Playground | `src/pages/docs/omega/**` (generated from the omega repo), `prompt/`, `agent-playground/` |
+| **Build** | Building agents with Omega | The Omega framework: get started, guides, orchestration, memory, how-to guides, integrations, examples, reference | `src/pages/docs/omega/**` (generated from the omega repo) |
 | **Test** | Evaluating and improving agents | Evaluation, datasets and knowledge bases, simulation, annotations, optimization | `evaluation/`, `dataset/`, `knowledge-base/`, `simulation/`, `annotations/`, `optimization/` |
 | **Deploy** | Shipping agents to production | Omega deployment (Docker, Kubernetes, self-hosting, multinode), Agent Command Center (the LLM gateway), Protect guardrails | `omega/deploy/` (generated), `command-center/`, `protect/` |
 | **Monitor** | Tracing, debugging and alerting in production | Observe and tracing (including alerts), Error Feed | `observe/`, `tracing/`, `error-feed/` |
-| **Products and setup** | Running the platform and its tools | Platform setup (self-hosting, admin and settings, billing), Falcon AI, the Omega terminal agent (`omega chat`), integrations, SDKs and API reference, cookbooks | `self-hosting/`, `admin-settings/`, `billing/`, `falcon-ai/`, `omega/chat/` (generated), `integrations/`, `sdk/`, `api/`, `cookbook/` |
+| **Products and setup** | Running the platform and its tools | Platform setup (self-hosting, admin and settings, billing), Prompts, Agent Playground, Falcon AI, the Omega terminal agent (`omega chat`), integrations, SDKs and API reference, cookbooks | `self-hosting/`, `admin-settings/`, `billing/`, `prompt/`, `agent-playground/`, `falcon-ai/`, `omega/chat/` (generated), `integrations/`, `sdk/`, `api/`, `cookbook/` |
 
 All paths are under `src/pages/docs/`. The table is a summary; the navigation is the authority on which page sits in which menu, tab and group:
 

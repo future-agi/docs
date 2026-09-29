@@ -16,7 +16,6 @@ import {
   allMenuPages,
   isKnownHref,
   normalizeHref,
-  sourceLabel,
   type MenuItem,
 } from '../../lib/navigation';
 
@@ -71,7 +70,7 @@ function ownerOf(item: MenuItem): string {
 }
 
 export interface StationRun {
-  /** "Omega" or "Future AGI" where the item mixes both (as the header's tab row labels them). */
+  /** A heading for the run (unused: tab names say whose each tab is). */
   label?: string;
   tabs: { tab: string; href: string }[];
 }
@@ -90,12 +89,9 @@ export interface Station {
 export const stations: Station[] = STAGE_IDS.map((id) => itemById(id))
   .filter((item): item is MenuItem => !!item)
   .map((item) => {
-    const runs: StationRun[] = [];
-    item.tabs.forEach((t, i) => {
-      const label = sourceLabel(item.tabs, i);
-      if (i === 0 || label) runs.push({ label, tabs: [] });
-      runs[runs.length - 1].tabs.push({ tab: t.tab, href: t.href });
-    });
+    // One run of tabs: each tab's name says whose it is (Deploy Omega, Agent
+    // Command Center, Protect), so the panel shows no source headings.
+    const runs: StationRun[] = [{ tabs: item.tabs.map((t) => ({ tab: t.tab, href: t.href })) }];
     return {
       id: item.id as StageId,
       name: item.item,

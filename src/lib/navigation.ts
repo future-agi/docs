@@ -1698,6 +1698,20 @@ export interface ActiveNav {
   tab: MenuTab;
 }
 
+/**
+ * The open-source repositories behind the site. The header's GitHub link and
+ * star count follow the page: Omega's repository on Omega pages, the platform's
+ * everywhere else (home included). Counts are never added together.
+ */
+export const GITHUB_REPOS = {
+  omega: { slug: 'future-agi/omega', name: 'Omega' },
+  platform: { slug: 'future-agi/future-agi', name: 'Future AGI' },
+} as const;
+
+export function githubRepoFor(active: ActiveNav): (typeof GITHUB_REPOS)[keyof typeof GITHUB_REPOS] {
+  return active.tab.source === 'omega' ? GITHUB_REPOS.omega : GITHUB_REPOS.platform;
+}
+
 // ── Omega (generated, optional) ─────────────────────────────────────────────
 
 const omegaModules = import.meta.glob<{ omegaNavigation?: OmegaSection[]; omegaSource?: { repo: string; commit: string } }>('./omega-navigation.ts', { eager: true });
@@ -1824,16 +1838,13 @@ const lifecycleItems: (MenuItem | undefined)[] = [
     id: 'build',
     item: 'Build',
     icon: 'hammer',
-    // Code-first (Omega, open source) and no-code (Future AGI's prompt workbench
-    // and visual agent builder) side by side, as the app's own BUILD section has
-    // them. NavTabs labels the two groups by `source`.
-    description: 'Code agents with open-source Omega, or build them with Prompts and Agent Playground',
+    // Build is Omega alone, as LangChain's Build is its open-source frameworks:
+    // one product per tab row, so no tab needs a label saying whose it is.
+    // Future AGI's no-code builders are items under Products and setup.
+    description: 'Build agents that work together with open-source Omega',
     lifecycle: 'build',
-    tabs: [
-      ...omegaTabs('build'),
-      makeTab('Prompts', [platformGroup('Docs', 'Prompt')]),
-      makeTab('Agent Playground', [platformGroup('Docs', 'Agent Playground')]),
-    ],
+    tag: 'Open source',
+    tabs: omegaTabs('build'),
   }),
   makeItem({
     id: 'test',
@@ -1894,6 +1905,23 @@ const productItems: (MenuItem | undefined)[] = [
       makeTab('Admin & settings', [platformGroup('Docs', 'RBAC', { exclude: ['Billing'], as: 'Admin & settings' })]),
       makeTab('Billing', [platformSubtree('Docs', 'RBAC', 'Billing')]),
     ],
+  }),
+  // Future AGI's no-code builders, as LangChain lists "No-code agents" here.
+  makeItem({
+    id: 'prompts',
+    item: 'Prompts',
+    icon: 'message',
+    description: 'Write, version and serve prompts from Future AGI',
+    lifecycle: 'products',
+    tabs: [makeTab('Prompts', [platformGroup('Docs', 'Prompt')])],
+  }),
+  makeItem({
+    id: 'agent-playground',
+    item: 'Agent Playground',
+    icon: 'workflow',
+    description: 'Build agents visually, without code',
+    lifecycle: 'products',
+    tabs: [makeTab('Agent Playground', [platformGroup('Docs', 'Agent Playground')])],
   }),
   makeItem({
     id: 'falcon-ai',
@@ -1990,17 +2018,6 @@ export const lifecycleMenu: MenuSection[] = [
 
 /** Every menu item, in menu order. */
 export const menuItems: MenuItem[] = lifecycleMenu.flatMap((s) => s.items);
-
-/**
- * The source label shown before tab `i` of an item's tab row: "Omega" or
- * "Future AGI" at the start of each run of tabs from one source, and only in
- * items that mix both (Build, Deploy). Undefined everywhere else.
- */
-export function sourceLabel(tabs: MenuTab[], i: number): string | undefined {
-  if (!tabs.some((t) => t.source !== tabs[0].source)) return undefined;
-  if (i > 0 && tabs[i - 1].source === tabs[i].source) return undefined;
-  return tabs[i].source === 'omega' ? 'Omega' : 'Future AGI';
-}
 
 // ── Where a page sits: eyebrow and structured-data breadcrumbs ──────────────
 
