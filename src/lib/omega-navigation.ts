@@ -344,7 +344,327 @@ export const omegaNavigation: OmegaSection[] = [
         ]
       },
       {
-        "group": "Memory",
+        "group": "Production",
+        "items": [
+          {
+            "title": "Testing",
+            "href": "/docs/omega/production/testing"
+          },
+          {
+            "title": "Evals",
+            "href": "/docs/omega/production/evals"
+          },
+          {
+            "title": "Eval registry options",
+            "href": "/docs/omega/production/evals-options"
+          },
+          {
+            "title": "Communication evals",
+            "href": "/docs/omega/production/communication-evals"
+          },
+          {
+            "title": "Release gates",
+            "href": "/docs/omega/production/release-gates"
+          },
+          {
+            "title": "Release operations",
+            "href": "/docs/omega/production/release-operations"
+          },
+          {
+            "title": "Realtime readiness",
+            "href": "/docs/omega/production/realtime-readiness"
+          },
+          {
+            "title": "Observability",
+            "href": "/docs/omega/production/observability"
+          },
+          {
+            "title": "Cost and budgets",
+            "href": "/docs/omega/production/cost-and-budgets"
+          },
+          {
+            "title": "Security",
+            "href": "/docs/omega/production/security"
+          },
+          {
+            "title": "Governance and audit",
+            "href": "/docs/omega/production/governance-and-audit"
+          },
+          {
+            "title": "Platform guards",
+            "href": "/docs/omega/production/platform-guards"
+          },
+          {
+            "title": "Self-improvement",
+            "href": "/docs/omega/production/self-improvement"
+          },
+          {
+            "title": "The learning loop",
+            "href": "/docs/omega/production/learning-loop"
+          },
+          {
+            "title": "Learning loop options",
+            "href": "/docs/omega/production/learning-loop-options"
+          },
+          {
+            "title": "Living agents",
+            "href": "/docs/omega/production/living-agents"
+          },
+          {
+            "title": "Population-level self-improvement",
+            "href": "/docs/omega/production/evolution-and-rsi"
+          },
+          {
+            "title": "Evolution options",
+            "href": "/docs/omega/production/evolution-and-rsi-options"
+          },
+          {
+            "title": "Benchmarking",
+            "href": "/docs/omega/production/benchmarking"
+          },
+          {
+            "title": "Benchmark task and module options",
+            "href": "/docs/omega/production/benchmarking-options"
+          },
+          {
+            "title": "Public benchmark suites",
+            "href": "/docs/omega/production/public-benchmarks"
+          },
+          {
+            "title": "Production checklist",
+            "href": "/docs/omega/production/checklist"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "section": "Omega",
+    "lifecycle": "build",
+    "tab": "Orchestration",
+    "href": "/docs/omega/orchestration",
+    "groups": [
+      {
+        "group": "Guides",
+        "items": [
+          {
+            "title": "Choose a primitive",
+            "href": "/docs/omega/orchestration"
+          },
+          {
+            "title": "Workflows",
+            "href": "/docs/omega/orchestration/workflows"
+          },
+          {
+            "title": "Workflow options",
+            "href": "/docs/omega/orchestration/workflows-options"
+          },
+          {
+            "title": "Durable runs",
+            "href": "/docs/omega/orchestration/durable-runs"
+          },
+          {
+            "title": "Durable run options",
+            "href": "/docs/omega/orchestration/durable-runs-options"
+          },
+          {
+            "title": "Scheduling and queues",
+            "href": "/docs/omega/orchestration/scheduling-and-queues"
+          },
+          {
+            "title": "Scheduling and queue options",
+            "href": "/docs/omega/orchestration/scheduling-and-queues-options"
+          },
+          {
+            "title": "Governed processes",
+            "href": "/docs/omega/orchestration/governed-processes"
+          },
+          {
+            "title": "Governed process options",
+            "href": "/docs/omega/orchestration/governed-processes-options"
+          },
+          {
+            "title": "Handoffs and teams",
+            "href": "/docs/omega/orchestration/handoffs-and-teams"
+          },
+          {
+            "title": "Handoff and team options",
+            "href": "/docs/omega/orchestration/handoffs-and-teams-options"
+          },
+          {
+            "title": "Societies",
+            "href": "/docs/omega/orchestration/society"
+          },
+          {
+            "title": "Society options",
+            "href": "/docs/omega/orchestration/society-options"
+          },
+          {
+            "title": "Society formation and evolution",
+            "href": "/docs/omega/orchestration/society-formation-and-evolution"
+          },
+          {
+            "title": "Agent rooms",
+            "href": "/docs/omega/orchestration/agent-rooms"
+          },
+          {
+            "title": "Agent room options",
+            "href": "/docs/omega/orchestration/agent-rooms-options"
+          },
+          {
+            "title": "Shared state",
+            "href": "/docs/omega/orchestration/shared-state"
+          },
+          {
+            "title": "Wide research",
+            "href": "/docs/omega/orchestration/wide-research"
+          },
+          {
+            "title": "Subagents",
+            "href": "/docs/omega/orchestration/subagents"
+          },
+          {
+            "title": "Subagent options",
+            "href": "/docs/omega/orchestration/subagents-options"
+          },
+          {
+            "title": "Delegated work",
+            "href": "/docs/omega/orchestration/delegated-work"
+          },
+          {
+            "title": "Delegated work options",
+            "href": "/docs/omega/orchestration/delegated-work-options"
+          },
+          {
+            "title": "Agent mailbox options",
+            "href": "/docs/omega/orchestration/agent-mailbox-options"
+          }
+        ]
+      },
+      {
+        "group": "Multi-agent how-tos",
+        "items": [
+          {
+            "title": "Route tickets to specialist agents",
+            "href": "/docs/omega/how-to/multi-agent/route-to-specialists"
+          },
+          {
+            "title": "Fan out research",
+            "href": "/docs/omega/how-to/multi-agent/fan-out-research"
+          },
+          {
+            "title": "Hand off between agents",
+            "href": "/docs/omega/how-to/multi-agent/hand-off-between-agents"
+          },
+          {
+            "title": "Plan, solve and verify",
+            "href": "/docs/omega/how-to/multi-agent/plan-solve-verify"
+          },
+          {
+            "title": "Review research with a society",
+            "href": "/docs/omega/how-to/multi-agent/review-research-with-a-society"
+          },
+          {
+            "title": "Let a model delegate",
+            "href": "/docs/omega/how-to/multi-agent/let-a-model-delegate"
+          },
+          {
+            "title": "Scale workers elastically",
+            "href": "/docs/omega/how-to/multi-agent/scale-workers-elastically"
+          },
+          {
+            "title": "Verify a task tree",
+            "href": "/docs/omega/how-to/multi-agent/verify-a-task-tree"
+          },
+          {
+            "title": "Supervise CLI coding agents",
+            "href": "/docs/omega/how-to/multi-agent/supervise-cli-coding-agents"
+          },
+          {
+            "title": "Admit delegated workers",
+            "href": "/docs/omega/how-to/multi-agent/admit-delegated-workers"
+          },
+          {
+            "title": "Run parallel coding lanes",
+            "href": "/docs/omega/how-to/multi-agent/run-parallel-coding-lanes"
+          },
+          {
+            "title": "Recover crashed workers",
+            "href": "/docs/omega/how-to/multi-agent/recover-crashed-workers"
+          },
+          {
+            "title": "Run an orchestration plan",
+            "href": "/docs/omega/how-to/multi-agent/run-an-orchestration-plan"
+          },
+          {
+            "title": "Orchestration plan options",
+            "href": "/docs/omega/how-to/multi-agent/run-an-orchestration-plan-options"
+          }
+        ]
+      },
+      {
+        "group": "Workflow how-tos",
+        "items": [
+          {
+            "title": "Pause for human approval",
+            "href": "/docs/omega/how-to/workflows/pause-for-human-approval"
+          },
+          {
+            "title": "Wait for a reply",
+            "href": "/docs/omega/how-to/workflows/wait-for-a-reply"
+          },
+          {
+            "title": "Resume after a crash",
+            "href": "/docs/omega/how-to/workflows/resume-after-a-crash"
+          },
+          {
+            "title": "Save checkpoints to your own store",
+            "href": "/docs/omega/how-to/workflows/save-checkpoints-to-your-own-store"
+          },
+          {
+            "title": "Fork a run from a checkpoint",
+            "href": "/docs/omega/how-to/workflows/fork-a-run-from-a-checkpoint"
+          },
+          {
+            "title": "Inspect a workflow run",
+            "href": "/docs/omega/how-to/workflows/inspect-a-workflow-run"
+          },
+          {
+            "title": "Run background jobs",
+            "href": "/docs/omega/how-to/workflows/run-background-jobs"
+          },
+          {
+            "title": "Scale out workers",
+            "href": "/docs/omega/how-to/workflows/scale-out-workers"
+          },
+          {
+            "title": "Schedule a nightly agent",
+            "href": "/docs/omega/how-to/workflows/schedule-a-nightly-agent"
+          },
+          {
+            "title": "Make side effects idempotent",
+            "href": "/docs/omega/how-to/workflows/make-side-effects-idempotent"
+          },
+          {
+            "title": "Share a queue fairly",
+            "href": "/docs/omega/how-to/workflows/share-a-queue-fairly"
+          },
+          {
+            "title": "Recover a crashed process",
+            "href": "/docs/omega/how-to/workflows/recover-a-crashed-process"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "section": "Omega",
+    "lifecycle": "build",
+    "tab": "Memory",
+    "href": "/docs/omega/memory",
+    "groups": [
+      {
+        "group": "Guides",
         "items": [
           {
             "title": "Overview",
@@ -453,192 +773,333 @@ export const omegaNavigation: OmegaSection[] = [
         ]
       },
       {
-        "group": "Orchestration",
+        "group": "How-tos",
         "items": [
           {
-            "title": "Choose a primitive",
-            "href": "/docs/omega/orchestration"
+            "title": "Remember a conversation",
+            "href": "/docs/omega/how-to/memory/remember-a-conversation"
           },
           {
-            "title": "Workflows",
-            "href": "/docs/omega/orchestration/workflows"
+            "title": "Remember a user",
+            "href": "/docs/omega/how-to/memory/remember-a-user"
           },
           {
-            "title": "Workflow options",
-            "href": "/docs/omega/orchestration/workflows-options"
+            "title": "Isolate tenants",
+            "href": "/docs/omega/how-to/memory/isolate-tenants"
           },
           {
-            "title": "Durable runs",
-            "href": "/docs/omega/orchestration/durable-runs"
+            "title": "Answer questions over documents",
+            "href": "/docs/omega/how-to/memory/answer-questions-over-documents"
           },
           {
-            "title": "Durable run options",
-            "href": "/docs/omega/orchestration/durable-runs-options"
+            "title": "Index a website or database",
+            "href": "/docs/omega/how-to/memory/index-a-website-or-database"
           },
           {
-            "title": "Scheduling and queues",
-            "href": "/docs/omega/orchestration/scheduling-and-queues"
+            "title": "Extract a knowledge graph",
+            "href": "/docs/omega/how-to/memory/extract-a-knowledge-graph"
           },
           {
-            "title": "Scheduling and queue options",
-            "href": "/docs/omega/orchestration/scheduling-and-queues-options"
+            "title": "Explain a recall",
+            "href": "/docs/omega/how-to/memory/explain-a-recall"
           },
           {
-            "title": "Governed processes",
-            "href": "/docs/omega/orchestration/governed-processes"
+            "title": "Erase a user's data",
+            "href": "/docs/omega/how-to/memory/erase-a-users-data"
           },
           {
-            "title": "Governed process options",
-            "href": "/docs/omega/orchestration/governed-processes-options"
+            "title": "Store only verified claims",
+            "href": "/docs/omega/how-to/memory/store-only-verified-claims"
           },
           {
-            "title": "Handoffs and teams",
-            "href": "/docs/omega/orchestration/handoffs-and-teams"
+            "title": "Expire stale facts",
+            "href": "/docs/omega/how-to/memory/expire-stale-facts"
           },
           {
-            "title": "Handoff and team options",
-            "href": "/docs/omega/orchestration/handoffs-and-teams-options"
+            "title": "Review team memory",
+            "href": "/docs/omega/how-to/memory/review-team-memory"
           },
           {
-            "title": "Societies",
-            "href": "/docs/omega/orchestration/society"
+            "title": "Keep secrets out of memory",
+            "href": "/docs/omega/how-to/memory/keep-secrets-out-of-memory"
           },
           {
-            "title": "Society options",
-            "href": "/docs/omega/orchestration/society-options"
+            "title": "Move memory between backends",
+            "href": "/docs/omega/how-to/memory/move-memory-between-backends"
           },
           {
-            "title": "Society formation and evolution",
-            "href": "/docs/omega/orchestration/society-formation-and-evolution"
-          },
-          {
-            "title": "Agent rooms",
-            "href": "/docs/omega/orchestration/agent-rooms"
-          },
-          {
-            "title": "Agent room options",
-            "href": "/docs/omega/orchestration/agent-rooms-options"
-          },
-          {
-            "title": "Shared state",
-            "href": "/docs/omega/orchestration/shared-state"
-          },
-          {
-            "title": "Wide research",
-            "href": "/docs/omega/orchestration/wide-research"
-          },
-          {
-            "title": "Subagents",
-            "href": "/docs/omega/orchestration/subagents"
-          },
-          {
-            "title": "Subagent options",
-            "href": "/docs/omega/orchestration/subagents-options"
-          },
-          {
-            "title": "Delegated work",
-            "href": "/docs/omega/orchestration/delegated-work"
-          },
-          {
-            "title": "Delegated work options",
-            "href": "/docs/omega/orchestration/delegated-work-options"
-          },
-          {
-            "title": "Agent mailbox options",
-            "href": "/docs/omega/orchestration/agent-mailbox-options"
+            "title": "Serve memory over HTTP",
+            "href": "/docs/omega/how-to/memory/serve-memory-over-http"
           }
         ]
       },
       {
-        "group": "Production",
+        "group": "Backends",
         "items": [
           {
-            "title": "Testing",
-            "href": "/docs/omega/production/testing"
+            "title": "Backend matrix",
+            "href": "/docs/omega/integrations/memory"
           },
           {
-            "title": "Evals",
-            "href": "/docs/omega/production/evals"
+            "title": "Relational and SQL",
+            "href": "/docs/omega/integrations/memory/pgvector",
+            "items": [
+              {
+                "title": "PostgreSQL + pgvector",
+                "href": "/docs/omega/integrations/memory/pgvector"
+              },
+              {
+                "title": "Supabase",
+                "href": "/docs/omega/integrations/memory/supabase"
+              },
+              {
+                "title": "SQLite + vector",
+                "href": "/docs/omega/integrations/memory/sqlite-vector"
+              },
+              {
+                "title": "MySQL",
+                "href": "/docs/omega/integrations/memory/mysql"
+              }
+            ]
           },
           {
-            "title": "Eval registry options",
-            "href": "/docs/omega/production/evals-options"
+            "title": "Vector databases",
+            "href": "/docs/omega/integrations/memory/qdrant",
+            "items": [
+              {
+                "title": "Qdrant",
+                "href": "/docs/omega/integrations/memory/qdrant"
+              },
+              {
+                "title": "Chroma",
+                "href": "/docs/omega/integrations/memory/chroma"
+              },
+              {
+                "title": "Weaviate",
+                "href": "/docs/omega/integrations/memory/weaviate"
+              },
+              {
+                "title": "Milvus",
+                "href": "/docs/omega/integrations/memory/milvus"
+              },
+              {
+                "title": "LanceDB",
+                "href": "/docs/omega/integrations/memory/lancedb"
+              },
+              {
+                "title": "FAISS",
+                "href": "/docs/omega/integrations/memory/faiss"
+              }
+            ]
           },
           {
-            "title": "Communication evals",
-            "href": "/docs/omega/production/communication-evals"
+            "title": "Search engines",
+            "href": "/docs/omega/integrations/memory/elasticsearch",
+            "items": [
+              {
+                "title": "Elasticsearch",
+                "href": "/docs/omega/integrations/memory/elasticsearch"
+              },
+              {
+                "title": "OpenSearch",
+                "href": "/docs/omega/integrations/memory/opensearch"
+              }
+            ]
           },
           {
-            "title": "Release gates",
-            "href": "/docs/omega/production/release-gates"
+            "title": "Key-value and document",
+            "href": "/docs/omega/integrations/memory/redis",
+            "items": [
+              {
+                "title": "Redis",
+                "href": "/docs/omega/integrations/memory/redis"
+              },
+              {
+                "title": "MongoDB",
+                "href": "/docs/omega/integrations/memory/mongodb"
+              },
+              {
+                "title": "Cassandra",
+                "href": "/docs/omega/integrations/memory/cassandra"
+              }
+            ]
           },
           {
-            "title": "Release operations",
-            "href": "/docs/omega/production/release-operations"
+            "title": "Graph databases",
+            "href": "/docs/omega/integrations/memory/neo4j",
+            "items": [
+              {
+                "title": "Neo4j",
+                "href": "/docs/omega/integrations/memory/neo4j"
+              },
+              {
+                "title": "FalkorDB",
+                "href": "/docs/omega/integrations/memory/falkordb"
+              },
+              {
+                "title": "Memgraph",
+                "href": "/docs/omega/integrations/memory/memgraph"
+              },
+              {
+                "title": "Kuzu",
+                "href": "/docs/omega/integrations/memory/kuzu"
+              },
+              {
+                "title": "Kuzu Local",
+                "href": "/docs/omega/integrations/memory/kuzu-local"
+              },
+              {
+                "title": "Amazon Neptune",
+                "href": "/docs/omega/integrations/memory/neptune"
+              },
+              {
+                "title": "Neptune Analytics",
+                "href": "/docs/omega/integrations/memory/neptune-analytics"
+              }
+            ]
           },
           {
-            "title": "Realtime readiness",
-            "href": "/docs/omega/production/realtime-readiness"
+            "title": "Managed vector services",
+            "href": "/docs/omega/integrations/memory/pinecone",
+            "items": [
+              {
+                "title": "Pinecone",
+                "href": "/docs/omega/integrations/memory/pinecone"
+              },
+              {
+                "title": "Turbopuffer",
+                "href": "/docs/omega/integrations/memory/turbopuffer"
+              },
+              {
+                "title": "Upstash Vector",
+                "href": "/docs/omega/integrations/memory/upstash-vector"
+              },
+              {
+                "title": "Azure AI Search",
+                "href": "/docs/omega/integrations/memory/azure-ai-search"
+              },
+              {
+                "title": "Databricks Vector Search",
+                "href": "/docs/omega/integrations/memory/databricks-vector-search"
+              },
+              {
+                "title": "Vertex AI Vector Search",
+                "href": "/docs/omega/integrations/memory/vertex-vector-search"
+              },
+              {
+                "title": "S3 Vectors",
+                "href": "/docs/omega/integrations/memory/s3-vectors"
+              },
+              {
+                "title": "Mochow (Baidu VectorDB)",
+                "href": "/docs/omega/integrations/memory/mochow"
+              }
+            ]
           },
           {
-            "title": "Observability",
-            "href": "/docs/omega/production/observability"
+            "title": "Custom memory backends",
+            "href": "/docs/omega/integrations/memory/custom-backend"
+          }
+        ]
+      },
+      {
+        "group": "Handbook",
+        "items": [
+          {
+            "title": "Overview",
+            "href": "/docs/omega/reference/memory"
           },
           {
-            "title": "Cost and budgets",
-            "href": "/docs/omega/production/cost-and-budgets"
+            "title": "Quickstart",
+            "href": "/docs/omega/reference/memory/00-quickstart"
           },
           {
-            "title": "Security",
-            "href": "/docs/omega/production/security"
+            "title": "1. The model",
+            "href": "/docs/omega/reference/memory/01-model"
           },
           {
-            "title": "Governance and audit",
-            "href": "/docs/omega/production/governance-and-audit"
+            "title": "2. The mechanisms",
+            "href": "/docs/omega/reference/memory/02-mechanisms"
           },
           {
-            "title": "Platform guards",
-            "href": "/docs/omega/production/platform-guards"
+            "title": "3. Using it",
+            "href": "/docs/omega/reference/memory/03-using-it"
           },
           {
-            "title": "Self-improvement",
-            "href": "/docs/omega/production/self-improvement"
+            "title": "4. Governance",
+            "href": "/docs/omega/reference/memory/04-governance"
           },
           {
-            "title": "The learning loop",
-            "href": "/docs/omega/production/learning-loop"
+            "title": "5. Evaluation",
+            "href": "/docs/omega/reference/memory/05-evaluation"
           },
           {
-            "title": "Learning loop options",
-            "href": "/docs/omega/production/learning-loop-options"
+            "title": "6. An honest comparison",
+            "href": "/docs/omega/reference/memory/06-comparison"
           },
           {
-            "title": "Living agents",
-            "href": "/docs/omega/production/living-agents"
+            "title": "7. Boundaries, and the defects we found",
+            "href": "/docs/omega/reference/memory/07-boundaries"
           },
           {
-            "title": "Population-level self-improvement",
-            "href": "/docs/omega/production/evolution-and-rsi"
+            "title": "Ingestion connectors",
+            "href": "/docs/omega/reference/memory/08-ingestion-connectors"
           },
           {
-            "title": "Evolution options",
-            "href": "/docs/omega/production/evolution-and-rsi-options"
+            "title": "9. The extraction cascade",
+            "href": "/docs/omega/reference/memory/09-extraction-cascade"
           },
           {
-            "title": "Benchmarking",
-            "href": "/docs/omega/production/benchmarking"
+            "title": "10. Graph selection",
+            "href": "/docs/omega/reference/memory/10-graph-selection"
           },
           {
-            "title": "Benchmark task and module options",
-            "href": "/docs/omega/production/benchmarking-options"
+            "title": "11. Extending it",
+            "href": "/docs/omega/reference/memory/11-extending"
           },
           {
-            "title": "Public benchmark suites",
-            "href": "/docs/omega/production/public-benchmarks"
+            "title": "12. Operations",
+            "href": "/docs/omega/reference/memory/12-operations"
           },
           {
-            "title": "Production checklist",
-            "href": "/docs/omega/production/checklist"
+            "title": "13. API reference",
+            "href": "/docs/omega/reference/memory/13-api-reference"
+          },
+          {
+            "title": "14. Doc integrity",
+            "href": "/docs/omega/reference/memory/14-doc-integrity"
+          },
+          {
+            "title": "Human memory as the design axis",
+            "href": "/docs/omega/reference/memory/15-human-memory"
+          },
+          {
+            "title": "16. Store backends",
+            "href": "/docs/omega/reference/memory/16-backends"
+          },
+          {
+            "title": "17. Migration guide",
+            "href": "/docs/omega/reference/memory/17-migration"
+          },
+          {
+            "title": "18. Architecture overview",
+            "href": "/docs/omega/reference/memory/18-architecture"
+          },
+          {
+            "title": "19. Cookbook",
+            "href": "/docs/omega/reference/memory/19-cookbook"
+          },
+          {
+            "title": "20. Framework integrations",
+            "href": "/docs/omega/reference/memory/20-integrations"
+          },
+          {
+            "title": "21. Security & compliance",
+            "href": "/docs/omega/reference/memory/21-security"
+          },
+          {
+            "title": "22. FAQ",
+            "href": "/docs/omega/reference/memory/22-faq"
           }
         ]
       }
@@ -809,181 +1270,6 @@ export const omegaNavigation: OmegaSection[] = [
           {
             "title": "Install a plugin",
             "href": "/docs/omega/how-to/tools/install-a-plugin"
-          }
-        ]
-      },
-      {
-        "group": "Memory",
-        "items": [
-          {
-            "title": "Remember a conversation",
-            "href": "/docs/omega/how-to/memory/remember-a-conversation"
-          },
-          {
-            "title": "Remember a user",
-            "href": "/docs/omega/how-to/memory/remember-a-user"
-          },
-          {
-            "title": "Isolate tenants",
-            "href": "/docs/omega/how-to/memory/isolate-tenants"
-          },
-          {
-            "title": "Answer questions over documents",
-            "href": "/docs/omega/how-to/memory/answer-questions-over-documents"
-          },
-          {
-            "title": "Index a website or database",
-            "href": "/docs/omega/how-to/memory/index-a-website-or-database"
-          },
-          {
-            "title": "Extract a knowledge graph",
-            "href": "/docs/omega/how-to/memory/extract-a-knowledge-graph"
-          },
-          {
-            "title": "Explain a recall",
-            "href": "/docs/omega/how-to/memory/explain-a-recall"
-          },
-          {
-            "title": "Erase a user's data",
-            "href": "/docs/omega/how-to/memory/erase-a-users-data"
-          },
-          {
-            "title": "Store only verified claims",
-            "href": "/docs/omega/how-to/memory/store-only-verified-claims"
-          },
-          {
-            "title": "Expire stale facts",
-            "href": "/docs/omega/how-to/memory/expire-stale-facts"
-          },
-          {
-            "title": "Review team memory",
-            "href": "/docs/omega/how-to/memory/review-team-memory"
-          },
-          {
-            "title": "Keep secrets out of memory",
-            "href": "/docs/omega/how-to/memory/keep-secrets-out-of-memory"
-          },
-          {
-            "title": "Move memory between backends",
-            "href": "/docs/omega/how-to/memory/move-memory-between-backends"
-          },
-          {
-            "title": "Serve memory over HTTP",
-            "href": "/docs/omega/how-to/memory/serve-memory-over-http"
-          }
-        ]
-      },
-      {
-        "group": "Workflows & durability",
-        "items": [
-          {
-            "title": "Pause for human approval",
-            "href": "/docs/omega/how-to/workflows/pause-for-human-approval"
-          },
-          {
-            "title": "Wait for a reply",
-            "href": "/docs/omega/how-to/workflows/wait-for-a-reply"
-          },
-          {
-            "title": "Resume after a crash",
-            "href": "/docs/omega/how-to/workflows/resume-after-a-crash"
-          },
-          {
-            "title": "Save checkpoints to your own store",
-            "href": "/docs/omega/how-to/workflows/save-checkpoints-to-your-own-store"
-          },
-          {
-            "title": "Fork a run from a checkpoint",
-            "href": "/docs/omega/how-to/workflows/fork-a-run-from-a-checkpoint"
-          },
-          {
-            "title": "Inspect a workflow run",
-            "href": "/docs/omega/how-to/workflows/inspect-a-workflow-run"
-          },
-          {
-            "title": "Run background jobs",
-            "href": "/docs/omega/how-to/workflows/run-background-jobs"
-          },
-          {
-            "title": "Scale out workers",
-            "href": "/docs/omega/how-to/workflows/scale-out-workers"
-          },
-          {
-            "title": "Schedule a nightly agent",
-            "href": "/docs/omega/how-to/workflows/schedule-a-nightly-agent"
-          },
-          {
-            "title": "Make side effects idempotent",
-            "href": "/docs/omega/how-to/workflows/make-side-effects-idempotent"
-          },
-          {
-            "title": "Share a queue fairly",
-            "href": "/docs/omega/how-to/workflows/share-a-queue-fairly"
-          },
-          {
-            "title": "Recover a crashed process",
-            "href": "/docs/omega/how-to/workflows/recover-a-crashed-process"
-          }
-        ]
-      },
-      {
-        "group": "Multi-agent",
-        "items": [
-          {
-            "title": "Route tickets to specialist agents",
-            "href": "/docs/omega/how-to/multi-agent/route-to-specialists"
-          },
-          {
-            "title": "Fan out research",
-            "href": "/docs/omega/how-to/multi-agent/fan-out-research"
-          },
-          {
-            "title": "Hand off between agents",
-            "href": "/docs/omega/how-to/multi-agent/hand-off-between-agents"
-          },
-          {
-            "title": "Plan, solve and verify",
-            "href": "/docs/omega/how-to/multi-agent/plan-solve-verify"
-          },
-          {
-            "title": "Review research with a society",
-            "href": "/docs/omega/how-to/multi-agent/review-research-with-a-society"
-          },
-          {
-            "title": "Let a model delegate",
-            "href": "/docs/omega/how-to/multi-agent/let-a-model-delegate"
-          },
-          {
-            "title": "Scale workers elastically",
-            "href": "/docs/omega/how-to/multi-agent/scale-workers-elastically"
-          },
-          {
-            "title": "Verify a task tree",
-            "href": "/docs/omega/how-to/multi-agent/verify-a-task-tree"
-          },
-          {
-            "title": "Supervise CLI coding agents",
-            "href": "/docs/omega/how-to/multi-agent/supervise-cli-coding-agents"
-          },
-          {
-            "title": "Admit delegated workers",
-            "href": "/docs/omega/how-to/multi-agent/admit-delegated-workers"
-          },
-          {
-            "title": "Run parallel coding lanes",
-            "href": "/docs/omega/how-to/multi-agent/run-parallel-coding-lanes"
-          },
-          {
-            "title": "Recover crashed workers",
-            "href": "/docs/omega/how-to/multi-agent/recover-crashed-workers"
-          },
-          {
-            "title": "Run an orchestration plan",
-            "href": "/docs/omega/how-to/multi-agent/run-an-orchestration-plan"
-          },
-          {
-            "title": "Orchestration plan options",
-            "href": "/docs/omega/how-to/multi-agent/run-an-orchestration-plan-options"
           }
         ]
       },
@@ -1221,175 +1507,6 @@ export const omegaNavigation: OmegaSection[] = [
           {
             "title": "Plugins and capability packs",
             "href": "/docs/omega/integrations/plugins-and-packs"
-          }
-        ]
-      },
-      {
-        "group": "Memory backends",
-        "items": [
-          {
-            "title": "Backend matrix",
-            "href": "/docs/omega/integrations/memory"
-          },
-          {
-            "title": "Relational and SQL",
-            "href": "/docs/omega/integrations/memory/pgvector",
-            "items": [
-              {
-                "title": "PostgreSQL + pgvector",
-                "href": "/docs/omega/integrations/memory/pgvector"
-              },
-              {
-                "title": "Supabase",
-                "href": "/docs/omega/integrations/memory/supabase"
-              },
-              {
-                "title": "SQLite + vector",
-                "href": "/docs/omega/integrations/memory/sqlite-vector"
-              },
-              {
-                "title": "MySQL",
-                "href": "/docs/omega/integrations/memory/mysql"
-              }
-            ]
-          },
-          {
-            "title": "Vector databases",
-            "href": "/docs/omega/integrations/memory/qdrant",
-            "items": [
-              {
-                "title": "Qdrant",
-                "href": "/docs/omega/integrations/memory/qdrant"
-              },
-              {
-                "title": "Chroma",
-                "href": "/docs/omega/integrations/memory/chroma"
-              },
-              {
-                "title": "Weaviate",
-                "href": "/docs/omega/integrations/memory/weaviate"
-              },
-              {
-                "title": "Milvus",
-                "href": "/docs/omega/integrations/memory/milvus"
-              },
-              {
-                "title": "LanceDB",
-                "href": "/docs/omega/integrations/memory/lancedb"
-              },
-              {
-                "title": "FAISS",
-                "href": "/docs/omega/integrations/memory/faiss"
-              }
-            ]
-          },
-          {
-            "title": "Search engines",
-            "href": "/docs/omega/integrations/memory/elasticsearch",
-            "items": [
-              {
-                "title": "Elasticsearch",
-                "href": "/docs/omega/integrations/memory/elasticsearch"
-              },
-              {
-                "title": "OpenSearch",
-                "href": "/docs/omega/integrations/memory/opensearch"
-              }
-            ]
-          },
-          {
-            "title": "Key-value and document",
-            "href": "/docs/omega/integrations/memory/redis",
-            "items": [
-              {
-                "title": "Redis",
-                "href": "/docs/omega/integrations/memory/redis"
-              },
-              {
-                "title": "MongoDB",
-                "href": "/docs/omega/integrations/memory/mongodb"
-              },
-              {
-                "title": "Cassandra",
-                "href": "/docs/omega/integrations/memory/cassandra"
-              }
-            ]
-          },
-          {
-            "title": "Graph databases",
-            "href": "/docs/omega/integrations/memory/neo4j",
-            "items": [
-              {
-                "title": "Neo4j",
-                "href": "/docs/omega/integrations/memory/neo4j"
-              },
-              {
-                "title": "FalkorDB",
-                "href": "/docs/omega/integrations/memory/falkordb"
-              },
-              {
-                "title": "Memgraph",
-                "href": "/docs/omega/integrations/memory/memgraph"
-              },
-              {
-                "title": "Kuzu",
-                "href": "/docs/omega/integrations/memory/kuzu"
-              },
-              {
-                "title": "Kuzu Local",
-                "href": "/docs/omega/integrations/memory/kuzu-local"
-              },
-              {
-                "title": "Amazon Neptune",
-                "href": "/docs/omega/integrations/memory/neptune"
-              },
-              {
-                "title": "Neptune Analytics",
-                "href": "/docs/omega/integrations/memory/neptune-analytics"
-              }
-            ]
-          },
-          {
-            "title": "Managed vector services",
-            "href": "/docs/omega/integrations/memory/pinecone",
-            "items": [
-              {
-                "title": "Pinecone",
-                "href": "/docs/omega/integrations/memory/pinecone"
-              },
-              {
-                "title": "Turbopuffer",
-                "href": "/docs/omega/integrations/memory/turbopuffer"
-              },
-              {
-                "title": "Upstash Vector",
-                "href": "/docs/omega/integrations/memory/upstash-vector"
-              },
-              {
-                "title": "Azure AI Search",
-                "href": "/docs/omega/integrations/memory/azure-ai-search"
-              },
-              {
-                "title": "Databricks Vector Search",
-                "href": "/docs/omega/integrations/memory/databricks-vector-search"
-              },
-              {
-                "title": "Vertex AI Vector Search",
-                "href": "/docs/omega/integrations/memory/vertex-vector-search"
-              },
-              {
-                "title": "S3 Vectors",
-                "href": "/docs/omega/integrations/memory/s3-vectors"
-              },
-              {
-                "title": "Mochow (Baidu VectorDB)",
-                "href": "/docs/omega/integrations/memory/mochow"
-              }
-            ]
-          },
-          {
-            "title": "Custom memory backends",
-            "href": "/docs/omega/integrations/memory/custom-backend"
           }
         ]
       },
@@ -2039,107 +2156,6 @@ export const omegaNavigation: OmegaSection[] = [
           {
             "title": "Glossary",
             "href": "/docs/omega/reference/glossary"
-          }
-        ]
-      },
-      {
-        "group": "Memory chapters",
-        "items": [
-          {
-            "title": "Overview",
-            "href": "/docs/omega/reference/memory"
-          },
-          {
-            "title": "Quickstart",
-            "href": "/docs/omega/reference/memory/00-quickstart"
-          },
-          {
-            "title": "1. The model",
-            "href": "/docs/omega/reference/memory/01-model"
-          },
-          {
-            "title": "2. The mechanisms",
-            "href": "/docs/omega/reference/memory/02-mechanisms"
-          },
-          {
-            "title": "3. Using it",
-            "href": "/docs/omega/reference/memory/03-using-it"
-          },
-          {
-            "title": "4. Governance",
-            "href": "/docs/omega/reference/memory/04-governance"
-          },
-          {
-            "title": "5. Evaluation",
-            "href": "/docs/omega/reference/memory/05-evaluation"
-          },
-          {
-            "title": "6. An honest comparison",
-            "href": "/docs/omega/reference/memory/06-comparison"
-          },
-          {
-            "title": "7. Boundaries, and the defects we found",
-            "href": "/docs/omega/reference/memory/07-boundaries"
-          },
-          {
-            "title": "Ingestion connectors",
-            "href": "/docs/omega/reference/memory/08-ingestion-connectors"
-          },
-          {
-            "title": "9. The extraction cascade",
-            "href": "/docs/omega/reference/memory/09-extraction-cascade"
-          },
-          {
-            "title": "10. Graph selection",
-            "href": "/docs/omega/reference/memory/10-graph-selection"
-          },
-          {
-            "title": "11. Extending it",
-            "href": "/docs/omega/reference/memory/11-extending"
-          },
-          {
-            "title": "12. Operations",
-            "href": "/docs/omega/reference/memory/12-operations"
-          },
-          {
-            "title": "13. API reference",
-            "href": "/docs/omega/reference/memory/13-api-reference"
-          },
-          {
-            "title": "14. Doc integrity",
-            "href": "/docs/omega/reference/memory/14-doc-integrity"
-          },
-          {
-            "title": "Human memory as the design axis",
-            "href": "/docs/omega/reference/memory/15-human-memory"
-          },
-          {
-            "title": "16. Store backends",
-            "href": "/docs/omega/reference/memory/16-backends"
-          },
-          {
-            "title": "17. Migration guide",
-            "href": "/docs/omega/reference/memory/17-migration"
-          },
-          {
-            "title": "18. Architecture overview",
-            "href": "/docs/omega/reference/memory/18-architecture"
-          },
-          {
-            "title": "19. Cookbook",
-            "href": "/docs/omega/reference/memory/19-cookbook"
-          },
-          {
-            "title": "20. Framework integrations",
-            "href": "/docs/omega/reference/memory/20-integrations"
-          },
-          {
-            "title": "21. Security & compliance",
-            "href": "/docs/omega/reference/memory/21-security"
-          },
-          {
-            "title": "22. FAQ",
-            "href": "/docs/omega/reference/memory/22-faq"
           }
         ]
       }
