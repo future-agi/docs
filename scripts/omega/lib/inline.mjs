@@ -11,6 +11,8 @@
  * paragraph, and a `<` inside one is code, not a tag.
  */
 
+import { nameRecipes } from './cookbook-names.mjs';
+
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
 
 /**
@@ -189,9 +191,10 @@ function convertTextSegment(text, rewriteLink, state) {
 
 /**
  * Convert a block of inline Markdown. Returns the MDX text. `rewriteLink` sees every
- * link and image destination outside code spans.
+ * link and image destination outside code spans; `recipes` (see cookbook-names.mjs) names
+ * the cookbook recipes the text refers to by number.
  */
-export function convertInline(text, rewriteLink) {
+export function convertInline(text, rewriteLink, recipes = null) {
   const state = { dropped: 0 };
   let atLineStart = true;
   let out = '';
@@ -199,7 +202,7 @@ export function convertInline(text, rewriteLink) {
     if (part.code) {
       out += part.text;
     } else {
-      out += guardModuleKeywords(convertTextSegment(part.text, rewriteLink, state), atLineStart);
+      out += guardModuleKeywords(nameRecipes(convertTextSegment(part.text, rewriteLink, state), recipes), atLineStart);
     }
     atLineStart = part.text.endsWith('\n');
   }

@@ -30,8 +30,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { convertBody, newStats, tidy } from './lib/convert.mjs';
+import { isRecipeSlug, recipeTitle, recipesFrom } from './lib/cookbook-names.mjs';
 import { anchorMapFor, createHeadingReader } from './lib/headings.mjs';
-import { plainText } from './lib/inline.mjs';
+import { escapeMdxText, plainText } from './lib/inline.mjs';
 import { createLinkRewriter, newLinkReport } from './lib/links.mjs';
 import { buildNavigation, navigationModule } from './lib/nav.mjs';
 import { buildOmegaSite, omegaCommit, readOmegaSite } from './lib/omega-site.mjs';
@@ -107,11 +108,12 @@ function leadOf(page) {
 
 /**
  * The MDX body of one page, from its twin. `code` holds the provenance reader's `codeFrame`
- * and the page's source fences (null when the source cannot be read).
+ * and the page's source fences (null when the source cannot be read); `recipes` names the
+ * cookbook recipes the page refers to by number (see lib/cookbook-names.mjs).
  */
-function renderBody(page, rewriteLink, stats, code) {
+function renderBody(page, rewriteLink, stats, code, recipes) {
   const { body } = leadOf(page);
-  const converted = convertBody(body.split('\n'), { rewriteLink, stats, codeFrame: code.codeFrame, sourceFences: code.fences, page: page.slug });
+  const converted = convertBody(body.split('\n'), { rewriteLink, stats, codeFrame: code.codeFrame, sourceFences: code.fences, page: page.slug, recipes });
   const lines = tidy(converted).join('\n');
   return applySiteNotes(page.slug, redactLocalPaths(lines, stats), stats);
 }
@@ -207,6 +209,9 @@ async function main() {
     buildOmegaSite(omegaDir, siteDir, info.commit);
     const { pages } = await readOmegaSite(siteDir);
     const routes = planRoutes(pages);
+    // Cookbook recipes are titled and referred to by name on this site, not by list number.
+    for (const page of pages) if (isRecipeSlug(page.slug)) page.title = recipeTitle(page.title);
+    const recipes = recipesFrom(pages, { title: (page) => plainText(page.title), hrefOf: (slug) => routes.get(slug).href, escape: escapeMdxText });
     const bySitePath = new Map();
     for (const page of pages) {
       bySitePath.set(page.markdown, page);
@@ -235,7 +240,7 @@ async function main() {
     const firstPass = createLinkRewriter({ bySitePath, routes, mapAnchor: (slug, anchor) => anchor, assetExists });
     const siteHeadings = new Map();
     for (const page of pages) {
-      const body = renderBody(page, firstPass(page, newLinkReport()), newStats(), codeOf(page));
+      const body = renderBody(page, firstPass(page, newLinkReport()), newStats(), codeOf(page), recipes);
       try {
         const headings = await readHeadings(body, page.slug);
         siteHeadings.set(page.slug, headings);
@@ -264,7 +269,7 @@ async function main() {
     const emptySlugs = new Set();
     const structureFailures = [];
     for (const page of pages) {
-      const body = renderBody(page, rewriter(page, report), stats, codeOf(page));
+      const body = renderBody(page, rewriter(page, report), stats, codeOf(page), recipes);
       const missing = structureCheck(sources.get(page.slug), body);
       if (missing) structureFailures.push(`${page.slug}: ${missing}`);
       const headings = await readHeadings(body, page.slug).catch((error) => {

@@ -21,6 +21,7 @@
  */
 
 import { frameAt } from './code-blocks.mjs';
+import { recipeCardTitle } from './cookbook-names.mjs';
 import { plainText } from './inline.mjs';
 import { findMarkerClose, readMarkerLine, scanOutsideFences, tabPanels } from './markers.mjs';
 
@@ -143,7 +144,9 @@ function renderCards(marker, inner, ctx) {
     const href = ctx.rewriteLink(card.href);
     const icon = ICONS[icons[index]];
     if (icons[index] && !icon) ctx.stats.structure.unknownIcons.add(icons[index]);
-    const attributes = [`title=${attr(plainText(card.title))}`, href ? `href=${attr(href)}` : '', icon ? `icon=${attr(icon)}` : '']
+    // A card for a cookbook recipe is titled by name, not by its list number.
+    const title = recipeCardTitle(plainText(card.title), href, ctx.recipes);
+    const attributes = [`title=${attr(title)}`, href ? `href=${attr(href)}` : '', icon ? `icon=${attr(icon)}` : '']
       .filter(Boolean)
       .join(' ');
     const description = card.description.trim() ? ctx.convertInline(unlink(card.description.trim())) : '';
@@ -200,7 +203,7 @@ function renderHero(inner, ctx, convert) {
     while (index < inner.length && HERO_ACTION.test(inner[index])) {
       const [, text, target] = HERO_ACTION.exec(inner[index]);
       const href = ctx.rewriteLink(target);
-      cards.push(`<Card title=${attr(plainText(text))}${href ? ` href=${attr(href)}` : ''} />`);
+      cards.push(`<Card title=${attr(recipeCardTitle(plainText(text), href, ctx.recipes))}${href ? ` href=${attr(href)}` : ''} />`);
       index += 1;
     }
     index -= 1;

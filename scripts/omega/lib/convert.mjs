@@ -64,7 +64,7 @@ export function convertLines(lines, ctx) {
   const flush = () => {
     let run = [];
     const emit = () => {
-      if (run.length > 0) out.push(...convertInline(run.join('\n'), ctx.rewriteLink).split('\n'));
+      if (run.length > 0) out.push(...convertInline(run.join('\n'), ctx.rewriteLink, ctx.recipes).split('\n'));
       run = [];
     };
     for (const line of block) {
@@ -73,7 +73,7 @@ export function convertLines(lines, ctx) {
         // A table row that does not end in `|` is usually one row split over lines in the
         // source, which renders as several broken rows: worth fixing there.
         if (!/\|\s*$/.test(line)) ctx.stats.brokenTableRows.push(line.trim().slice(0, 60));
-        out.push(convertInline(line, ctx.rewriteLink));
+        out.push(convertInline(line, ctx.rewriteLink, ctx.recipes));
       } else {
         run.push(line);
       }
@@ -143,7 +143,7 @@ export function convertLines(lines, ctx) {
       blankLine(out);
       out.push(`${details[1]}<details${details[2] ? ' open' : ''}>`);
       if (details[3] !== undefined) {
-        out.push(`${details[1]}<summary>${convertInline(details[3], ctx.rewriteLink)}</summary>`, '');
+        out.push(`${details[1]}<summary>${convertInline(details[3], ctx.rewriteLink, ctx.recipes)}</summary>`, '');
       }
       ctx.stats.details += 1;
       index += 1;
@@ -153,7 +153,7 @@ export function convertLines(lines, ctx) {
     const summary = SUMMARY.exec(line);
     if (summary) {
       flush();
-      out.push(`${summary[1]}<summary>${convertInline(summary[2], ctx.rewriteLink)}</summary>`, '');
+      out.push(`${summary[1]}<summary>${convertInline(summary[2], ctx.rewriteLink, ctx.recipes)}</summary>`, '');
       index += 1;
       continue;
     }
@@ -169,7 +169,7 @@ export function convertLines(lines, ctx) {
 
     if (HEADING.test(line)) {
       flush();
-      out.push(convertInline(line, ctx.rewriteLink));
+      out.push(convertInline(line, ctx.rewriteLink, ctx.recipes));
       index += 1;
       continue;
     }
@@ -285,10 +285,10 @@ function dropDiagramLabel(out) {
  * (count or languages), the page is converted again without the pairing and `stats`
  * records it in `unpaired`.
  */
-export function convertBody(lines, { rewriteLink, stats, codeFrame = null, sourceFences = null, page = null }) {
+export function convertBody(lines, { rewriteLink, stats, codeFrame = null, sourceFences = null, page = null, recipes = null }) {
   const run = (provenance, into) => {
-    const ctx = { rewriteLink, stats: into, codeFrame, provenance, fences: [], quoteDepth: 0 };
-    ctx.convertInline = (text) => convertInline(text, rewriteLink);
+    const ctx = { rewriteLink, recipes, stats: into, codeFrame, provenance, fences: [], quoteDepth: 0 };
+    ctx.convertInline = (text) => convertInline(text, rewriteLink, recipes);
     const out = convertLines(lines, ctx);
     return { out, fences: ctx.fences };
   };

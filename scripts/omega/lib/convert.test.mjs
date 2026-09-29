@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { convertBody, newStats, tidy } from './convert.mjs';
+import { recipeCardTitle, recipeTitle, recipesFrom } from './cookbook-names.mjs';
 import { createHeadingReader } from './headings.mjs';
 import { markerLine } from './markers.mjs';
 import { sourceFences } from './provenance.mjs';
@@ -212,4 +213,38 @@ test('the structure check fails a page that lost its tab groups', () => {
   const source = ['<!-- tabs -->', '<!-- tab: A -->', 'x', '<!-- /tabs -->', `${fence}md`, '<!-- tabs -->', fence].join('\n');
   assert.match(structureCheck(source, 'x\n'), /1 tab group\(s\) in the source, 0 here/);
   assert.equal(structureCheck(source, '<Tabs items={["A"]}>\n'), null);
+});
+
+test('cookbook recipes are named, not numbered, in links and in prose', async () => {
+  const pages = [
+    { slug: 'cookbook/01-first-agent', title: '01 · Your first agent' },
+    { slug: 'cookbook/55-regression-evals', title: '55 · Regression and trajectory evals' },
+    { slug: 'cookbook/57-otlp-traces', title: '57 · Traces to OpenTelemetry' },
+  ];
+  const recipes = recipesFrom(pages, { title: (page) => page.title, hrefOf: (slug) => `/docs/omega/${slug}`, escape: (text) => text });
+  assert.equal(recipeTitle('01 · Your first agent'), 'Your first agent');
+  assert.equal(recipeTitle('19. Cookbook'), '19. Cookbook');
+  assert.equal(recipeCardTitle('Cookbook 55', '/docs/omega/cookbook/55-regression-evals', recipes), 'Regression and trajectory evals');
+  assert.equal(recipeCardTitle('Cookbook 57 · traces', '/docs/omega/cookbook/57-otlp-traces', recipes), 'Traces');
+  assert.equal(recipeCardTitle('01 · Your first agent', '/docs/omega/cookbook/01-first-agent', recipes), 'Your first agent');
+  assert.equal(recipeCardTitle('Cookbook 55', '/docs/omega/memory', recipes), 'Cookbook 55');
+  assert.equal(recipeCardTitle('cookbook 01, the house model', '/docs/omega/cookbook/01-first-agent', recipes), 'Your first agent');
+  const { out } = convert([
+    'See [Cookbook 01](cookbook/01-first-agent.md), [tested: cookbook 01](cookbook/01-first-agent.md) and [Cookbook 55: regression evals](cookbook/55-regression-evals.md).',
+    '',
+    'Covered by [cookbooks 55](cookbook/55-regression-evals.md) and [57](cookbook/57-otlp-traces.md).',
+    '',
+    'Cookbook 57\'s test runs it, backed by cookbook 55. Cookbook 99 does not exist. The `cookbook 01` span is code.',
+    '',
+    '| Task | Recipe |',
+    '|---|---|',
+    '| Trace | Cookbook 57 |',
+  ], { recipes });
+  assert.match(out, /See \[Your first agent\]\(\/docs\/omega\/cookbook\/01-first-agent\), \[tested: Your first agent\]/);
+  assert.match(out, /\[Regression evals\]\(\/docs\/omega\/cookbook\/55-regression-evals\)\./);
+  assert.match(out, /Covered by \[Regression and trajectory evals\]\(.*\) and \[Traces to OpenTelemetry\]\(/);
+  assert.match(out, /The \[Traces to OpenTelemetry\]\(\/docs\/omega\/cookbook\/57-otlp-traces\) cookbook's test runs it, backed by the \[Regression and trajectory evals\]\(/);
+  assert.match(out, /Cookbook 99 does not exist\. The `cookbook 01` span is code\./);
+  assert.match(out, /\| Trace \| The \[Traces to OpenTelemetry\]\(\/docs\/omega\/cookbook\/57-otlp-traces\) cookbook \|/);
+  assert.ok((await readHeadings(out)) !== undefined);
 });
