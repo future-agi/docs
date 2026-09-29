@@ -2349,7 +2349,7 @@ export const omegaNavigation: OmegaSection[] = [
   {
     "section": "Omega",
     "lifecycle": "deploy",
-    "tab": "Deploy",
+    "tab": "Deploy Omega",
     "href": "/docs/omega/deploy/self-hosting",
     "groups": [
       {
