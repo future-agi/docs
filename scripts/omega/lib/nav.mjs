@@ -47,6 +47,35 @@ const SPLITS = [
   { from: 'Guides', groups: ['Terminal agent'], section: 'Omega terminal agent', lifecycle: 'products', tab: 'Terminal agent' }
 ];
 
+/**
+ * Topic tabs. Omega files a big subject across its tabs: memory has a Guides group, a How-to
+ * group, its backends under Integrations and a handbook under Reference, and orchestration is
+ * split between Guides and two How-to groups. Like LangChain's per-product tabs, each topic
+ * gets one Build tab that holds all of it, placed after the tab named in `after`, with its
+ * groups renamed (`as`) in the order listed.
+ */
+const TOPICS = [
+  {
+    tab: 'Orchestration',
+    after: 'Guides',
+    groups: [
+      { from: 'Guides', group: 'Orchestration', as: 'Guides' },
+      { from: 'How-to', group: 'Multi-agent', as: 'Multi-agent how-tos' },
+      { from: 'How-to', group: 'Workflows & durability', as: 'Workflow how-tos' }
+    ]
+  },
+  {
+    tab: 'Memory',
+    after: 'Orchestration',
+    groups: [
+      { from: 'Guides', group: 'Memory', as: 'Guides' },
+      { from: 'How-to', group: 'Memory', as: 'How-tos' },
+      { from: 'Integrations', group: 'Memory backends', as: 'Backends' },
+      { from: 'Reference', group: 'Memory chapters', as: 'Handbook' }
+    ]
+  }
+];
+
 const HIDDEN_STATUS = new Set(['retired']);
 
 /** Omega's sidebar groups: [{ tab, title, items }] with items { slug, label } or { title, items }. */
@@ -112,17 +141,36 @@ export async function buildNavigation({ omegaDir, pages, hrefOf, emptySlugs = ne
     if (!section) sections.push((section = { key, ...make(), groups: [] }));
     return section;
   };
-  for (const { tab, lifecycle } of TABS) sectionFor(`tab:${tab}`, () => ({ section: 'Omega', lifecycle, tab }));
+  for (const { tab, lifecycle } of TABS) {
+    sectionFor(`tab:${tab}`, () => ({ section: 'Omega', lifecycle, tab }));
+    for (const topic of TOPICS.filter((candidate) => candidate.after === tab)) placeTopic(topic);
+  }
+  // A topic placed after another topic follows it.
+  function placeTopic(topic) {
+    sectionFor(`topic:${topic.tab}`, () => ({ section: 'Omega', lifecycle: 'build', tab: topic.tab }));
+    for (const next of TOPICS.filter((candidate) => candidate.after === topic.tab)) placeTopic(next);
+  }
   for (const split of SPLITS) sectionFor(`split:${split.tab}`, () => ({ section: split.section, lifecycle: split.lifecycle, tab: split.tab }));
 
   for (const group of groups) {
     const split = SPLITS.find((candidate) => candidate.from === group.tab && candidate.groups.includes(group.title));
+    const topic = TOPICS.find((candidate) => candidate.groups.some((g) => g.from === group.tab && g.group === group.title));
     const section = split
       ? sectionFor(`split:${split.tab}`, () => ({}))
-      : sectionFor(`tab:${group.tab ?? 'More'}`, () => ({ section: 'Omega', lifecycle: 'build', tab: group.tab ?? 'More' }));
+      : topic
+        ? sectionFor(`topic:${topic.tab}`, () => ({}))
+        : sectionFor(`tab:${group.tab ?? 'More'}`, () => ({ section: 'Omega', lifecycle: 'build', tab: group.tab ?? 'More' }));
+    const title = topic ? topic.groups.find((g) => g.from === group.tab && g.group === group.title).as : group.title;
     const items = toNavItems(group.items);
-    if (items.length > 0) section.groups.push({ group: group.title, items });
+    if (items.length > 0) section.groups.push({ group: title, items, from: group.tab });
   }
+  // A topic lists its groups in the order TOPICS names them.
+  for (const topic of TOPICS) {
+    const section = sections.find((candidate) => candidate.key === `topic:${topic.tab}`);
+    const rank = (g) => topic.groups.findIndex((t) => t.as === g.group && t.from === g.from);
+    section?.groups.sort((left, right) => rank(left) - rank(right));
+  }
+  for (const section of sections) for (const g of section.groups) delete g.from;
   // A split section lists its groups in the order SPLITS names them.
   for (const split of SPLITS) {
     const section = sections.find((candidate) => candidate.key === `split:${split.tab}`);
