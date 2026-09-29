@@ -1627,47 +1627,47 @@ export const omegaNavigation: OmegaSection[] = [
             "href": "/docs/omega/cookbook/01-first-agent",
             "items": [
               {
-                "title": "01 · Your first agent",
+                "title": "Your first agent",
                 "href": "/docs/omega/cookbook/01-first-agent"
               },
               {
-                "title": "02 · Tool-calling agent: a pricing calculator",
+                "title": "Tool-calling agent: a pricing calculator",
                 "href": "/docs/omega/cookbook/02-tool-calling-agent"
               },
               {
-                "title": "03 · A spec-file agent, gated in CI",
+                "title": "A spec-file agent, gated in CI",
                 "href": "/docs/omega/cookbook/03-cli-spec-agent"
               },
               {
-                "title": "04 · Any OpenAI-compatible endpoint: local or hosted models",
+                "title": "Any OpenAI-compatible endpoint: local or hosted models",
                 "href": "/docs/omega/cookbook/04-openai-compatible-endpoint"
               },
               {
-                "title": "05 · Run on Vertex AI: Gemini with a service account",
+                "title": "Run on Vertex AI: Gemini with a service account",
                 "href": "/docs/omega/cookbook/05-vertex-house-model"
               },
               {
-                "title": "06 · Streaming agent: print the answer as it is written",
+                "title": "Streaming agent: print the answer as it is written",
                 "href": "/docs/omega/cookbook/06-streaming-agent"
               },
               {
-                "title": "07 · Structured extraction: invoice to JSON",
+                "title": "Structured extraction: invoice to JSON",
                 "href": "/docs/omega/cookbook/07-structured-extraction"
               },
               {
-                "title": "08 · Router and retry: survive a failing model endpoint",
+                "title": "Router and retry: survive a failing model endpoint",
                 "href": "/docs/omega/cookbook/08-router-and-retry"
               },
               {
-                "title": "09 · Budget-capped agent: a hard dollar cap",
+                "title": "Budget-capped agent: a hard dollar cap",
                 "href": "/docs/omega/cookbook/09-budget-capped-agent"
               },
               {
-                "title": "10 · Prompt-versioned agent: diff, pin and roll back instructions",
+                "title": "Prompt-versioned agent: diff, pin and roll back instructions",
                 "href": "/docs/omega/cookbook/10-prompt-versioned-agent"
               },
               {
-                "title": "11 · Bring your own model provider",
+                "title": "Bring your own model provider",
                 "href": "/docs/omega/cookbook/11-byo-provider-adapter"
               }
             ]
@@ -1677,47 +1677,47 @@ export const omegaNavigation: OmegaSection[] = [
             "href": "/docs/omega/cookbook/12-approval-gated-ops-agent",
             "items": [
               {
-                "title": "12 · Approval-gated ops agent",
+                "title": "Approval-gated ops agent",
                 "href": "/docs/omega/cookbook/12-approval-gated-ops-agent"
               },
               {
-                "title": "13 · Durable approval inbox",
+                "title": "Durable approval inbox",
                 "href": "/docs/omega/cookbook/13-durable-approval-inbox"
               },
               {
-                "title": "14 · Default-deny tool firewall",
+                "title": "Default-deny tool firewall",
                 "href": "/docs/omega/cookbook/14-default-deny-tool-firewall"
               },
               {
-                "title": "15 · REST API agent from OpenAPI",
+                "title": "REST API agent from OpenAPI",
                 "href": "/docs/omega/cookbook/15-rest-api-agent-openapi"
               },
               {
-                "title": "16 · MCP notes agent: a local MCP server's tools, behind approvals",
+                "title": "MCP notes agent: a local MCP server's tools, behind approvals",
                 "href": "/docs/omega/cookbook/16-mcp-notes-agent"
               },
               {
-                "title": "17 · Sandboxed coding helper: built-in file and shell tools, confined to a workspace",
+                "title": "Sandboxed coding helper: built-in file and shell tools, confined to a workspace",
                 "href": "/docs/omega/cookbook/17-sandboxed-coding-helper"
               },
               {
-                "title": "18 · Governed coding agent: approval, a verifier, a budget and memory that outlives the process",
+                "title": "Governed coding agent: approval, a verifier, a budget and memory that outlives the process",
                 "href": "/docs/omega/cookbook/18-governed-coding-agent"
               },
               {
-                "title": "19 · Least-privilege audit trail: capability grants per tool call, in a tamper-evident ledger",
+                "title": "Least-privilege audit trail: capability grants per tool call, in a tamper-evident ledger",
                 "href": "/docs/omega/cookbook/19-least-privilege-audit-trail"
               },
               {
-                "title": "20 · Measure a tool before you trust it",
+                "title": "Measure a tool before you trust it",
                 "href": "/docs/omega/cookbook/20-measure-before-trust-tools"
               },
               {
-                "title": "21 · Parallel read-only research agent",
+                "title": "Parallel read-only research agent",
                 "href": "/docs/omega/cookbook/21-parallel-readonly-research"
               },
               {
-                "title": "22 · Secret-safe memory writer",
+                "title": "Secret-safe memory writer",
                 "href": "/docs/omega/cookbook/22-secret-safe-memory-writer"
               }
             ]
@@ -1727,51 +1727,51 @@ export const omegaNavigation: OmegaSection[] = [
             "href": "/docs/omega/cookbook/23-session-memory-assistant",
             "items": [
               {
-                "title": "23 · Session memory assistant",
+                "title": "Session memory assistant",
                 "href": "/docs/omega/cookbook/23-session-memory-assistant"
               },
               {
-                "title": "24 · Cross-session user profile",
+                "title": "Cross-session user profile",
                 "href": "/docs/omega/cookbook/24-cross-session-user-profile"
               },
               {
-                "title": "25 · Multi-tenant memory",
+                "title": "Multi-tenant memory",
                 "href": "/docs/omega/cookbook/25-multi-tenant-memory"
               },
               {
-                "title": "26 · Document Q&A (RAG)",
+                "title": "Document Q&A (RAG)",
                 "href": "/docs/omega/cookbook/26-document-qa-rag"
               },
               {
-                "title": "27 · Website and database knowledge",
+                "title": "Website and database knowledge",
                 "href": "/docs/omega/cookbook/27-website-and-database-knowledge"
               },
               {
-                "title": "28 · Knowledge-graph extraction",
+                "title": "Knowledge-graph extraction",
                 "href": "/docs/omega/cookbook/28-knowledge-graph-extraction"
               },
               {
-                "title": "29 · Explainable recall",
+                "title": "Explainable recall",
                 "href": "/docs/omega/cookbook/29-explainable-recall"
               },
               {
-                "title": "30 · GDPR erasure",
+                "title": "GDPR erasure",
                 "href": "/docs/omega/cookbook/30-gdpr-erasure"
               },
               {
-                "title": "31 · Verified claims: memory that has to be proven first",
+                "title": "Verified claims: memory that has to be proven first",
                 "href": "/docs/omega/cookbook/31-verified-claims"
               },
               {
-                "title": "32 · Time travel and expiring lessons",
+                "title": "Time travel and expiring lessons",
                 "href": "/docs/omega/cookbook/32-time-travel-and-expiring-lessons"
               },
               {
-                "title": "33 · Team memory with review",
+                "title": "Team memory with review",
                 "href": "/docs/omega/cookbook/33-team-memory-with-review"
               },
               {
-                "title": "34 · Portable memory and your own backend",
+                "title": "Portable memory and your own backend",
                 "href": "/docs/omega/cookbook/34-portable-memory-and-byo-backend"
               }
             ]
@@ -1781,43 +1781,43 @@ export const omegaNavigation: OmegaSection[] = [
             "href": "/docs/omega/cookbook/35-human-approved-release-workflow",
             "items": [
               {
-                "title": "35 · Human-approved release workflow",
+                "title": "Human-approved release workflow",
                 "href": "/docs/omega/cookbook/35-human-approved-release-workflow"
               },
               {
-                "title": "36 · Support-ticket router",
+                "title": "Support-ticket router",
                 "href": "/docs/omega/cookbook/36-support-ticket-router"
               },
               {
-                "title": "37 · Parallel research fan-out",
+                "title": "Parallel research fan-out",
                 "href": "/docs/omega/cookbook/37-parallel-research-fanout"
               },
               {
-                "title": "38 · Wait for a customer's reply",
+                "title": "Wait for a customer's reply",
                 "href": "/docs/omega/cookbook/38-wait-for-customer-reply"
               },
               {
-                "title": "39 · Crash-safe workflow: save every checkpoint, resume after a kill",
+                "title": "Crash-safe workflow: save every checkpoint, resume after a kill",
                 "href": "/docs/omega/cookbook/39-crash-safe-workflow"
               },
               {
-                "title": "40 · Background job queue: queued agent runs, a worker pool, and a dead worker",
+                "title": "Background job queue: queued agent runs, a worker pool, and a dead worker",
                 "href": "/docs/omega/cookbook/40-background-job-queue"
               },
               {
-                "title": "41 · Nightly scheduled agent: cron plus omega durable-task",
+                "title": "Nightly scheduled agent: cron plus omega durable-task",
                 "href": "/docs/omega/cookbook/41-nightly-scheduled-agent"
               },
               {
-                "title": "42 · Payment saga: charge once, survive a crash, refund on failure",
+                "title": "Payment saga: charge once, survive a crash, refund on failure",
                 "href": "/docs/omega/cookbook/42-payment-saga"
               },
               {
-                "title": "43 · Fair work queue: leases, retries and a dead-letter list for agent jobs",
+                "title": "Fair work queue: leases, retries and a dead-letter list for agent jobs",
                 "href": "/docs/omega/cookbook/43-fair-work-queue"
               },
               {
-                "title": "44 · Crash-recovering governed process: budgets, receipts and recovery after a hard kill",
+                "title": "Crash-recovering governed process: budgets, receipts and recovery after a hard kill",
                 "href": "/docs/omega/cookbook/44-crash-recovering-governed-process"
               }
             ]
@@ -1827,39 +1827,39 @@ export const omegaNavigation: OmegaSection[] = [
             "href": "/docs/omega/cookbook/45-triage-handoff-desk",
             "items": [
               {
-                "title": "45 · Triage desk with handoffs",
+                "title": "Triage desk with handoffs",
                 "href": "/docs/omega/cookbook/45-triage-handoff-desk"
               },
               {
-                "title": "46 · Planner, solver, verifier team",
+                "title": "Planner, solver, verifier team",
                 "href": "/docs/omega/cookbook/46-planner-solver-verifier-team"
               },
               {
-                "title": "47 · Research and review society",
+                "title": "Research and review society",
                 "href": "/docs/omega/cookbook/47-research-review-society"
               },
               {
-                "title": "48 · Delegate to a society from an agent",
+                "title": "Delegate to a society from an agent",
                 "href": "/docs/omega/cookbook/48-delegate-to-society-tool"
               },
               {
-                "title": "49 · Society tree and elastic workers: teams of teams, and a crew that grows to fit the work",
+                "title": "Society tree and elastic workers: teams of teams, and a crew that grows to fit the work",
                 "href": "/docs/omega/cookbook/49-society-tree-and-elastic-workers"
               },
               {
-                "title": "50 · Verified task tree with a reviewer: accept an answer only when an executed check passes",
+                "title": "Verified task tree with a reviewer: accept an answer only when an executed check passes",
                 "href": "/docs/omega/cookbook/50-verified-task-tree-with-reviewer"
               },
               {
-                "title": "51 · Governed crew roster: assign, rebalance, audit and reboot a declared society",
+                "title": "Governed crew roster: assign, rebalance, audit and reboot a declared society",
                 "href": "/docs/omega/cookbook/51-governed-crew-roster"
               },
               {
-                "title": "52 · Supervise CLI subagents: run, cancel, replay, and recover a worker that crashed",
+                "title": "Supervise CLI subagents: run, cancel, replay, and recover a worker that crashed",
                 "href": "/docs/omega/cookbook/52-supervise-cli-subagents"
               },
               {
-                "title": "53 · Delegated worker admission: a coding CLI through review, merge and rest",
+                "title": "Delegated worker admission: a coding CLI through review, merge and rest",
                 "href": "/docs/omega/cookbook/53-delegated-worker-admission"
               }
             ]
@@ -1869,35 +1869,35 @@ export const omegaNavigation: OmegaSection[] = [
             "href": "/docs/omega/cookbook/54-ci-release-gate",
             "items": [
               {
-                "title": "54 · CI release gate: contract, eval, bundle, health, release, promote",
+                "title": "CI release gate: contract, eval, bundle, health, release, promote",
                 "href": "/docs/omega/cookbook/54-ci-release-gate"
               },
               {
-                "title": "55 · Trajectory evals and regression suites",
+                "title": "Trajectory evals and regression suites",
                 "href": "/docs/omega/cookbook/55-regression-and-trajectory-evals"
               },
               {
-                "title": "56 · Workflow A/B gate: record, compare, pick a winner",
+                "title": "Workflow A/B gate: record, compare, pick a winner",
                 "href": "/docs/omega/cookbook/56-workflow-ab-gate"
               },
               {
-                "title": "57 · Ship agent traces to an OpenTelemetry collector",
+                "title": "Ship agent traces to an OpenTelemetry collector",
                 "href": "/docs/omega/cookbook/57-otlp-trace-export"
               },
               {
-                "title": "58 · Governed self-improvement: learn from failures, promote only what wins on held-out tasks",
+                "title": "Governed self-improvement: learn from failures, promote only what wins on held-out tasks",
                 "href": "/docs/omega/cookbook/58-governed-self-improvement"
               },
               {
-                "title": "59 · Proof receipts and a promotion ledger: a release gate that keeps its evidence",
+                "title": "Proof receipts and a promotion ledger: a release gate that keeps its evidence",
                 "href": "/docs/omega/cookbook/59-proof-receipts-and-promotion-ledger"
               },
               {
-                "title": "60 · Bench your agent: score it against agents that know nothing first",
+                "title": "Bench your agent: score it against agents that know nothing first",
                 "href": "/docs/omega/cookbook/60-bench-your-agent"
               },
               {
-                "title": "61 · Simulation and optimization: choose instructions by measuring them",
+                "title": "Simulation and optimization: choose instructions by measuring them",
                 "href": "/docs/omega/cookbook/61-simulation-and-optimization"
               }
             ]
@@ -1907,31 +1907,31 @@ export const omegaNavigation: OmegaSection[] = [
             "href": "/docs/omega/cookbook/62-signed-webhook-agent",
             "items": [
               {
-                "title": "62 · Signed-webhook agent: an agent behind an HMAC-checked endpoint",
+                "title": "Signed-webhook agent: an agent behind an HMAC-checked endpoint",
                 "href": "/docs/omega/cookbook/62-signed-webhook-agent"
               },
               {
-                "title": "63 · Slack and WhatsApp handlers: one agent on two messaging platforms",
+                "title": "Slack and WhatsApp handlers: one agent on two messaging platforms",
                 "href": "/docs/omega/cookbook/63-slack-and-whatsapp-handlers"
               },
               {
-                "title": "64 · Telegram DM bot: the open-source CLI as a single-operator bot",
+                "title": "Telegram DM bot: the open-source CLI as a single-operator bot",
                 "href": "/docs/omega/cookbook/64-telegram-dm-bot"
               },
               {
-                "title": "65 · Pairing-gated bot: strangers get a code, the owner approves it",
+                "title": "Pairing-gated bot: strangers get a code, the owner approves it",
                 "href": "/docs/omega/cookbook/65-pairing-gated-bot"
               },
               {
-                "title": "66 · Voice turn: speech in, a tool-calling agent, speech out",
+                "title": "Voice turn: speech in, a tool-calling agent, speech out",
                 "href": "/docs/omega/cookbook/66-voice-turn"
               },
               {
-                "title": "67 · Realtime room agent: a data channel, a microphone track and a release gate",
+                "title": "Realtime room agent: a data channel, a microphone track and a release gate",
                 "href": "/docs/omega/cookbook/67-realtime-room-agent"
               },
               {
-                "title": "68 · ROS2 robot, safe conformance: check it without moving it, release it only after the full check",
+                "title": "ROS2 robot, safe conformance: check it without moving it, release it only after the full check",
                 "href": "/docs/omega/cookbook/68-ros2-robot-safe-conformance"
               }
             ]
@@ -1941,31 +1941,31 @@ export const omegaNavigation: OmegaSection[] = [
             "href": "/docs/omega/cookbook/69-a2a-client",
             "items": [
               {
-                "title": "69 · A2A client: call another team's agent",
+                "title": "A2A client: call another team's agent",
                 "href": "/docs/omega/cookbook/69-a2a-client"
               },
               {
-                "title": "70 · External runtime adapter: govern a runtime Omega does not run",
+                "title": "External runtime adapter: govern a runtime Omega does not run",
                 "href": "/docs/omega/cookbook/70-external-runtime-adapter"
               },
               {
-                "title": "71 · Python-authored agent: write it in Python, run it with Omega",
+                "title": "Python-authored agent: write it in Python, run it with Omega",
                 "href": "/docs/omega/cookbook/71-python-authored-agent"
               },
               {
-                "title": "72 · Local web GUI: omega web on your own model endpoint",
+                "title": "Local web GUI: omega web on your own model endpoint",
                 "href": "/docs/omega/cookbook/72-local-web-gui"
               },
               {
-                "title": "73 · Multi-node tenant lease: disjoint tenants, a router, and a crash drill",
+                "title": "Multi-node tenant lease: disjoint tenants, a router, and a crash drill",
                 "href": "/docs/omega/cookbook/73-multinode-tenant-lease"
               },
               {
-                "title": "74 · Offline client contract: test your managed-Omega integration with no server",
+                "title": "Offline client contract: test your managed-Omega integration with no server",
                 "href": "/docs/omega/cookbook/74-offline-client-contract"
               },
               {
-                "title": "75 · Read Omega's docs with an agent: the local docs MCP server",
+                "title": "Read Omega's docs with an agent: the local docs MCP server",
                 "href": "/docs/omega/cookbook/75-read-omega-docs-with-an-agent"
               }
             ]
