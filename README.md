@@ -25,9 +25,9 @@ The site follows the agent lifecycle, the way [docs.langchain.com](https://docs.
 | Menu | For | What it covers | Where the pages live |
 |---|---|---|---|
 | **Home** | Getting started | Platform overview, quickstarts, "bring your data in" guides, migration guides, release notes | `src/pages/docs/index.mdx`, `get-started/`, `release-notes.mdx` (`quickstart/` holds legacy pages that are hidden from the navigation: put new Home pages in `get-started/`) |
-| **Build** | Building agents with Omega | The Omega framework: get started, concepts, orchestration, memory, components, how-to guides, tutorials, reference | `src/pages/docs/omega/**` (generated from the omega repo) |
-| **Test** | Evaluating and improving agents | Evaluation, simulation, datasets, annotations, optimization, prompts, Agent Playground, knowledge base | `evaluation/`, `simulation/`, `dataset/`, `annotations/`, `optimization/`, `prompt/`, `agent-playground/`, `knowledge-base/` |
-| **Deploy** | Shipping agents to production | Omega deployment (Docker, Kubernetes, self-hosting, multinode), Agent Command Center (the LLM gateway), Protect guardrails | `omega/deploy/`, `omega/production/` (generated), `command-center/`, `protect/` |
+| **Build** | Building agents | In code with the Omega framework (get started, concepts, orchestration, memory, components, production, how-to guides, tutorials, reference); without code in Future AGI's Prompts workbench and Agent Playground | `src/pages/docs/omega/**` (generated from the omega repo), `prompt/`, `agent-playground/` |
+| **Test** | Evaluating and improving agents | Evaluation, datasets and knowledge bases, simulation, annotations, optimization | `evaluation/`, `dataset/`, `knowledge-base/`, `simulation/`, `annotations/`, `optimization/` |
+| **Deploy** | Shipping agents to production | Omega deployment (Docker, Kubernetes, self-hosting, multinode), Agent Command Center (the LLM gateway), Protect guardrails | `omega/deploy/` (generated), `command-center/`, `protect/` |
 | **Monitor** | Tracing, debugging and alerting in production | Observe and tracing (including alerts), Error Feed | `observe/`, `tracing/`, `error-feed/` |
 | **Products and setup** | Running the platform and its tools | Platform setup (self-hosting, admin and settings, billing), Falcon AI, the Omega terminal agent (`omega chat`), integrations, SDKs and API reference, cookbooks | `self-hosting/`, `admin-settings/`, `billing/`, `falcon-ai/`, `omega/chat/` (generated), `integrations/`, `sdk/`, `api/`, `cookbook/` |
 

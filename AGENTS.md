@@ -37,9 +37,9 @@ The site follows the agent lifecycle: **product menu → tabs → sidebar groups
 | Menu | Belongs here | Source |
 |---|---|---|
 | Home | Overview, quickstarts, first-trace / first-request guides, migration guides, release notes | `src/pages/docs/index.mdx`, `get-started/`, `release-notes.mdx` (`quickstart/` is legacy and hidden from the navigation: new Home pages go in `get-started/`) |
-| Build | Omega: getting started, concepts, orchestration, memory, components, how-to, tutorials, reference, examples | `src/pages/docs/omega/**` (generated) |
-| Test | Evaluation, simulation, datasets, annotations, optimization, prompts, Agent Playground, knowledge base | `evaluation/`, `simulation/`, `dataset/`, `annotations/`, `optimization/`, `prompt/`, `agent-playground/`, `knowledge-base/` |
-| Deploy | Omega deployment and production; Agent Command Center (the LLM gateway); Protect guardrails | `omega/deploy/`, `omega/production/` (generated), `command-center/`, `protect/` |
+| Build | Omega (code): getting started, concepts, orchestration, memory, components, production (testing, evals, observability), how-to, tutorials, reference, examples. Future AGI (no code): Prompts, Agent Playground | `src/pages/docs/omega/**` (generated), `prompt/`, `agent-playground/` |
+| Test | Evaluation, datasets and knowledge bases, simulation, annotations, optimization | `evaluation/`, `dataset/`, `knowledge-base/`, `simulation/`, `annotations/`, `optimization/` |
+| Deploy | Omega deployment; Agent Command Center (the LLM gateway); Protect guardrails | `omega/deploy/` (generated), `command-center/`, `protect/` |
 | Monitor | Observe and tracing (alerts included), Error Feed | `observe/`, `tracing/`, `error-feed/` |
 | Products and setup | Platform setup (self-hosting, admin and settings, roles, billing), Falcon AI, the Omega terminal agent (`omega chat`), integrations, SDKs and API reference, cookbooks | `self-hosting/`, `admin-settings/`, `billing/`, `falcon-ai/`, `omega/chat/` (generated), `integrations/`, `sdk/`, `api/`, `cookbook/` |
 

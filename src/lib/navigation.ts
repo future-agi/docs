@@ -1824,26 +1824,32 @@ const lifecycleItems: (MenuItem | undefined)[] = [
     id: 'build',
     item: 'Build',
     icon: 'hammer',
-    description: 'Build agents that work together with Omega',
+    // Code-first (Omega, open source) and no-code (Future AGI's prompt workbench
+    // and visual agent builder) side by side, as the app's own BUILD section has
+    // them. NavTabs labels the two groups by `source`.
+    description: 'Code agents with open-source Omega, or build them with Prompts and Agent Playground',
     lifecycle: 'build',
-    tag: 'Open source',
-    tabs: omegaTabs('build'),
+    tabs: [
+      ...omegaTabs('build'),
+      makeTab('Prompts', [platformGroup('Docs', 'Prompt')]),
+      makeTab('Agent Playground', [platformGroup('Docs', 'Agent Playground')]),
+    ],
   }),
   makeItem({
     id: 'test',
     item: 'Test',
     icon: 'flask',
-    description: 'Evaluate, simulate and refine agents',
+    description: 'Evaluate, simulate, review and improve agents',
     lifecycle: 'test',
+    // What you test with (datasets, and the knowledge bases that ground
+    // synthetic data and simulations), how you score and simulate, the human
+    // review loop, then automatic improvement.
     tabs: [
       makeTab('Evaluation', [platformGroup('Docs', 'Evaluation')]),
+      makeTab('Datasets', [platformGroup('Docs', 'Dataset'), platformGroup('Docs', 'Knowledge Base')]),
       makeTab('Simulation', [platformGroup('Docs', 'Simulation')]),
-      makeTab('Datasets', [platformGroup('Docs', 'Dataset')]),
       makeTab('Annotations', [platformGroup('Docs', 'Annotations')]),
       makeTab('Optimization', [platformGroup('Docs', 'Optimization')]),
-      makeTab('Prompts', [platformGroup('Docs', 'Prompt')]),
-      makeTab('Agent Playground', [platformGroup('Docs', 'Agent Playground')]),
-      makeTab('Knowledge Base', [platformGroup('Docs', 'Knowledge Base')]),
     ],
   }),
   makeItem({
@@ -1984,6 +1990,17 @@ export const lifecycleMenu: MenuSection[] = [
 
 /** Every menu item, in menu order. */
 export const menuItems: MenuItem[] = lifecycleMenu.flatMap((s) => s.items);
+
+/**
+ * The source label shown before tab `i` of an item's tab row: "Omega" or
+ * "Future AGI" at the start of each run of tabs from one source, and only in
+ * items that mix both (Build, Deploy). Undefined everywhere else.
+ */
+export function sourceLabel(tabs: MenuTab[], i: number): string | undefined {
+  if (!tabs.some((t) => t.source !== tabs[0].source)) return undefined;
+  if (i > 0 && tabs[i - 1].source === tabs[i].source) return undefined;
+  return tabs[i].source === 'omega' ? 'Omega' : 'Future AGI';
+}
 
 // ── Where a page sits: eyebrow and structured-data breadcrumbs ──────────────
 
