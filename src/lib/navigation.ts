@@ -1868,8 +1868,10 @@ const lifecycleItems: (MenuItem | undefined)[] = [
     item: 'Deploy',
     icon: 'rocket',
     // The item lands on its first tab (Omega's deploy guides), so the description
-    // names both halves: Omega deployment, then the platform gateway and guardrails.
-    description: 'Deploy Omega agents; route and guard traffic with Agent Command Center and Protect',
+    // names both halves: Omega deployment, then the platform's gateway, guardrails
+    // and prompt serving. Prompts sits here as LangChain files its Prompt Hub under
+    // Deploy: versions and labels decide which prompt is live.
+    description: 'Ship Omega agents; route and guard traffic and serve versioned prompts with Future AGI',
     lifecycle: 'deploy',
     tabs: [
       ...omegaTabs('deploy'),
@@ -1877,6 +1879,7 @@ const lifecycleItems: (MenuItem | undefined)[] = [
       // guardrails, caching, cost): it lives under Deploy, not Monitor.
       makeTab('Agent Command Center', [platformGroup('Docs', 'Agent Command Center')]),
       makeTab('Protect', [platformGroup('Docs', 'Protect')]),
+      makeTab('Prompts', [platformGroup('Docs', 'Prompt')]),
     ],
   }),
   makeItem({
@@ -1906,15 +1909,7 @@ const productItems: (MenuItem | undefined)[] = [
       makeTab('Billing', [platformSubtree('Docs', 'RBAC', 'Billing')]),
     ],
   }),
-  // Future AGI's no-code builders, as LangChain lists "No-code agents" here.
-  makeItem({
-    id: 'prompts',
-    item: 'Prompts',
-    icon: 'message',
-    description: 'Write, version and serve prompts from Future AGI',
-    lifecycle: 'products',
-    tabs: [makeTab('Prompts', [platformGroup('Docs', 'Prompt')])],
-  }),
+  // Future AGI's no-code agent builder, as LangChain lists "No-code agents" here.
   makeItem({
     id: 'agent-playground',
     item: 'Agent Playground',
