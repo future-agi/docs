@@ -23,7 +23,8 @@ Each example runs keyless and prints the result its test checks. The harnesses i
 | --- | --- | --- | --- | --- |
 | `name` | `string` | Yes | — | Human-readable harness name (recorded on the handle; not a durability key). |
 | `rootDir` | `string` | No | — | The directory the harness persists to. When set, memory, artifacts, the process table and the promotion ledger are saved there and loaded again on the next boot with the same path. Artifacts need it. |
-| `planes` | `HarnessOsPlaneToggles` | No | — | Per-plane enable flags. Every plane defaults ON (observable). |
+| `rootLock` | `false` \| `HarnessRootLockOptions` | No | — | The root lock that keeps one live harness per `rootDir`. Default: take it, taking over a lock left by a dead process or an earlier process with this pid. `{ takeOver: true }` also takes over a lock from another host or a live-looking process (only when you know that harness is gone); `false` takes no lock. Same as `HarnessOsOptions.rootLock`. |
+| `planes` | `HarnessOsPlaneToggles` | No | — | Per-plane enable flags. Every plane defaults ON (observable). Only `artifacts` can be `false`; `false` for another plane makes `start()` throw `invalid_options`. |
 | `promotionPolicy` | [`HarnessPromotionPolicy`](#harnesspromotionpolicy) | No | — | The promotion policy and the trust tier a release must reach. |
 | `oracles` | [`RealityOracleInput[]`](#realityoracleinput) | No | — | Extra reality oracles to register at boot (in addition to the built-in strong command oracle). |
 | `sandbox` | `"local"` \| `"container"` \| `SandboxProvider` | No | — | The sandbox for governed commands: `"local"` (the default, the runtime's own provider), `"container"` (isolated by the operating system), or your own `SandboxProvider`. |
@@ -36,11 +37,11 @@ Each example runs keyless and prints the result its test checks. The harnesses i
 
 ### Name and clock: name, now and newId
 
-`name` labels the handle (`harness.name`) and is the default `producer` of every governed command. It is not a durability key: two harnesses with different names on one `rootDir` share the same state. An empty `name` throws `invalid_config`.
+`name` labels the handle (`harness.name`) and is the default `producer` of every governed command. It is not a durability key: a harness with a different name on the same `rootDir` reads the same state. An empty `name` throws `invalid_config`.
 
 `now` replaces the harness clock, in epoch milliseconds, and `newId` replaces the id factory. Leave both unset in production. Set them in tests to get the same output on every run:
 
-- `now` dates process rows, receipts, memory events and queue items. Promotion decisions are dated by the wall clock whatever `now` says, which matters for [`maxReceiptAgeMs`](#receipt-age-maxreceiptagems).
+- `now` dates process rows, receipts, memory events and queue items, and is the instant a promotion decision measures receipt age at, so [`maxReceiptAgeMs`](#receipt-age-maxreceiptagems) compares two times on the same clock. A decision's `decidedAt` stays the wall-clock time.
 - `newId` names receipts, realtime rooms and browser sessions. Process ids, promotion decisions and memory events keep their own ids.
 
 <CodeBlock title={"examples/docs/orchestration/governed-processes/options/HarnessConfig/identity-and-clock.ts"} language="ts">
@@ -82,7 +83,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 4–33 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessConfig/identity-and-clock.ts#L4-L33) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessConfig/identity-and-clock.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessConfig/identity-and-clock.test.ts)
+Source: [lines 4–33 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessConfig/identity-and-clock.ts#L4-L33) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessConfig/identity-and-clock.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessConfig/identity-and-clock.test.ts)
 
 </div>
 
@@ -110,7 +111,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-The runtime passes `now` and `newId` to the reality harness, realtime and browser providers (`packages/core/src/harness-os/runtime/create-harness-os.ts:328-342`, `:535-537`, `:555-557`); the process kernel gets only `now` (`packages/core/src/harness-os/runtime/create-harness-os.ts:366-373`). A decision gets no clock from the SDK (`packages/core/src/harness-os/sdk/internal.ts:229-241`).
+The runtime passes `now` and `newId` to the reality harness, realtime and browser providers (`packages/core/src/harness-os/runtime/create-harness-os.ts:313-327`, `:535-537`, `:555-557`); the process kernel gets only `now` (`packages/core/src/harness-os/runtime/create-harness-os.ts:377-384`). The promotion API evaluates each decision on the same clock (`packages/core/src/harness-os/runtime/promotion-rollback.ts:127-131`).
 
 </details>
 
@@ -118,7 +119,11 @@ The runtime passes `now` and `newId` to the reality harness, realtime and browse
 
 `rootDir` is the directory the harness writes to. Without it the harness is in memory only: `harness.durable` is `false`, nothing survives the process, and every artifact call fails with `artifacts_unavailable`. With it, the process table, memory log, promotion ledger, artifacts, work queue and society ledgers are written under it as they change, and the next boot on the same path reads them back. An empty string throws `invalid_config`.
 
-`planes` switches runtime planes. Only `artifacts: false` has an effect: it removes the artifact store even when `rootDir` is set. The `processes`, `memory`, `realtime` and `promotions` switches are accepted and change nothing.
+One harness at a time owns a root: the harness writes `harness.lock` under it, naming its process, and a start on a root that another live process holds, that a process on another host locked, or that a harness in the same process still has open throws `invalid_options`. `harness.stop()` releases it once the harness's running work (agent processes, governed commands, tool and skill admissions) has settled, so a replacement never loads state this one is still writing; `harness.os.close()` releases it at once, and so does a `start()` that fails. A lock left by a process that died is taken over, and so is one left by an earlier process that had the same pid, such as a container that restarts node as PID 1: a container restarted in place keeps its hostname, so a crash there needs nothing from you. A lock from another host cannot be checked: once you know its harness is gone, for example after a pod was recreated on the same volume, start with `rootLock: { takeOver: true }`. `rootLock: false` takes no lock, and then keeping one harness per root is up to you.
+
+At start the harness also removes the sandbox workspaces that agent processes of a killed earlier harness left behind. It records each running process's workspace under `sdk/process-workspaces/`, and a start removes those whose process is no longer running, through the provider's proof-backed cleanup. A provider without cleanup recovery, such as `machine-exec`, records nothing, so its workspaces are not removed this way: a `machine-exec` workspace lives inside the machine and goes when the machine is released.
+
+`planes` switches runtime planes. Only `artifacts` can be turned off: `artifacts: false` removes the artifact store even when `rootDir` is set. The `processes`, `memory`, `realtime` and `promotions` planes cannot be turned off, so `false` for one of them makes `start()` throw `invalid_options` instead of leaving the plane on; `true` is accepted.
 
 <CodeBlock title={"examples/docs/orchestration/governed-processes/options/HarnessConfig/root-dir.ts"} language="ts">
 
@@ -162,7 +167,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 8–40 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessConfig/root-dir.ts#L8-L40) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessConfig/root-dir.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessConfig/root-dir.test.ts)
+Source: [lines 8–40 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessConfig/root-dir.ts#L8-L40) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessConfig/root-dir.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessConfig/root-dir.test.ts)
 
 </div>
 
@@ -202,7 +207,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`durable` is `rootDir !== undefined`, and the artifact store is built only when `durable && planes.artifacts !== false` (`packages/core/src/harness-os/runtime/create-harness-os.ts:332-334`, `:434-446`). No other plane switch is read. `requireArtifacts` throws `artifacts_unavailable` (`packages/core/src/harness-os/sdk/internal.ts:167-176`).
+`durable` is `rootDir !== undefined`, and the artifact store is built only when `durable && planes.artifacts !== false` (`packages/core/src/harness-os/runtime/create-harness-os.ts:317-319`, `:434-446`). A `false` for any other plane throws `invalid_options` (`packages/core/src/harness-os/runtime/create-harness-os.ts:221-233`). `requireArtifacts` throws `artifacts_unavailable` (`packages/core/src/harness-os/sdk/internal.ts:168-177`). The root lock and its take-over rules: `packages/core/src/harness-os/runtime/root-lock.ts:1-13`. The workspace ledger and the boot sweep: `packages/core/src/harness-os/sdk/workspace-ledger.ts:1-13`.
 
 </details>
 
@@ -214,7 +219,7 @@ Output checked in CI
 - `"container"` builds a container provider from `container` and needs a container runtime such as Docker; it is refused on Windows.
 - A `SandboxProvider` object of your own is used as it is.
 
-`sandboxOptions` configures the local provider: `baseDir` (where workspaces go; default the system temp directory, and never a symlink), `defaultTimeoutMs` and `maxOutputBytes`. `container` is read only with `sandbox: "container"`. Both types are explained field by field on [Sandbox options](/docs/omega/components/sandbox-options#harnessossandboxoptions). Check commands (`ctx.verify` and the verified command of `runGovernedCommand`) run on the host whichever provider you pick.
+`sandboxOptions` configures the local provider: `baseDir` (where workspaces go; default the system temp directory, and never a symlink), `defaultTimeoutMs` and `maxOutputBytes`. `container` is read only with `sandbox: "container"`. Both types are explained field by field on [Sandbox options](/docs/omega/components/sandbox-options#harnessossandboxoptions). Check commands (`ctx.verify` and the verified command of `runGovernedCommand`) run through the provider you pick, in the workspace, with its environment.
 
 <CodeBlock title={"examples/docs/orchestration/governed-processes/options/HarnessConfig/sandbox.ts"} language="ts">
 
@@ -277,7 +282,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 10–61 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessConfig/sandbox.ts#L10-L61) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessConfig/sandbox.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessConfig/sandbox.test.ts)
+Source: [lines 10–61 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessConfig/sandbox.ts#L10-L61) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessConfig/sandbox.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessConfig/sandbox.test.ts)
 
 </div>
 
@@ -310,7 +315,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`resolveSandboxProvider` (`packages/core/src/harness-os/sdk/internal.ts:111-131`); the Windows and deletion-mode checks for `"container"` are in `validateConfig` (`packages/core/src/harness-os/sdk/internal.ts:44-75`).
+`resolveSandboxProvider` (`packages/core/src/harness-os/sdk/internal.ts:121-141`); the Windows and deletion-mode checks for `"container"` are in `validateConfig` (`packages/core/src/harness-os/sdk/internal.ts:54-85`).
 
 </details>
 
@@ -319,14 +324,14 @@ Output checked in CI
 `budgetDefaults` is the budget every process gets, and a process's own `budget` ([`AgentProcessDefinition`](#agentprocessdefinition)) overrides it field by field. Both take the same four fields:
 
 - `maxCostUsd` and `maxTokens`: limits on the spend that `ctx.recordSpend` reports.
-- `maxWallMs`: a limit on the time since the process started, measured when `ctx.recordSpend` is called. There is no timer, so a `main` that never records spend is never stopped by it.
-- `killOnExceeded`: `true` unless you set it. `true` kills the process on the breach and makes that `recordSpend` call throw `budget_exceeded`. `false` records a `pressure` event on the process and lets it run on.
+- `maxWallMs`: a limit on the time since the process started. It is checked when `ctx.recordSpend` is called, and a timer also fires at the deadline: the process is killed, `ctx.signal` aborts, and `start()` resolves with `budget_exceeded` even if `main` never records spend. JavaScript cannot stop a running function, so a body that ignores `ctx.signal` runs on in the background until its next governed call throws `budget_exceeded`.
+- `killOnExceeded`: `true` unless you set it. `true` kills the process on the breach and makes that `recordSpend` call throw `budget_exceeded`. `false` records a `pressure` event on the process and lets it run on, and starts no wall-clock timer.
 
 With neither set, a process has no budget. A breach is spend strictly over a limit.
 
 <CodeBlock title={"examples/docs/orchestration/governed-processes/options/HarnessConfig/budget-defaults.ts"} language="ts">
 
-```ts title="examples/docs/orchestration/governed-processes/options/HarnessConfig/budget-defaults.ts#L10-L59"
+```ts title="examples/docs/orchestration/governed-processes/options/HarnessConfig/budget-defaults.ts#L10-L55"
 export async function main() {
   const root = tempRoot();
   const harness = await defineHarness({
@@ -355,14 +360,11 @@ export async function main() {
     .start();
 
   const slowSilent = await harness
-    .defineAgentProcess({ name: "slow-silent", main: async () => pause(200) })
-    .start();
-  const slowReporting = await harness
     .defineAgentProcess({
-      name: "slow-reporting",
+      name: "slow-silent",
       main: async (ctx) => {
         await pause(200);
-        ctx.recordSpend({ tokens: 1 });
+        return ctx.signal.aborted ? "saw the abort" : "finished";
       }
     })
     .start();
@@ -373,8 +375,7 @@ export async function main() {
     root,
     tokens: { status: tokens.record.status, budget: tokens.record.budget },
     flagged: { status: flagged.record.status, value: flagged.value, pressure },
-    slowSilent: slowSilent.record.status,
-    slowReporting: slowReporting.record.status
+    slowSilent: { status: slowSilent.record.status, error: slowSilent.error?.message.replace(/ \S+ killed/, " killed") }
   };
 }
 ```
@@ -383,15 +384,15 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 10–59 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessConfig/budget-defaults.ts#L10-L59) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessConfig/budget-defaults.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessConfig/budget-defaults.test.ts)
+Source: [lines 10–55 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessConfig/budget-defaults.ts#L10-L55) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessConfig/budget-defaults.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessConfig/budget-defaults.test.ts)
 
 </div>
 
 1. Every process gets 1,000 tokens and 50 ms of wall time.
 2. The process budget adds a cost limit and keeps the defaults for the rest.
 3. A breach is recorded, and the process keeps running.
-4. Runs 200 ms but never records spend, so the 50 ms limit never trips.
-5. The same wait, then a spend report: the wall limit is checked here, and kills it.
+4. Waits 200 ms and never records spend: the 50 ms timer kills the process, and `start()` resolves at the deadline.
+5. The body runs on in the background until the wait ends, with `ctx.signal` aborted; nobody receives this value.
 
 Output of `node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/orchestration/governed-processes/options/HarnessConfig/budget-defaults.ts`:
 
@@ -410,8 +411,10 @@ Output of `node --import tsx --import ./examples/docs/_shared/preload.ts example
     "value": "kept running",
     "pressure": 1
   },
-  "slowSilent": "stopped",
-  "slowReporting": "killed"
+  "slowSilent": {
+    "status": "killed",
+    "error": "Agent process killed: wall-clock budget of 50 ms exceeded."
+  }
 }
 ```
 
@@ -426,7 +429,7 @@ Call `recordSpend` after every paid or slow step, with the tokens and cost you k
 <details>
 <summary>Source</summary>
 
-`resolveBudget` merges the two and defaults `killOnExceeded` to `true` (`packages/core/src/harness-os/sdk/internal.ts:148-164`). The kernel measures wall time at `recordSpend` and compares with a strict `>` (`packages/core/src/harness-os/process/kernel.ts:302-343`, `packages/core/src/harness-os/process/budget.ts:44-68`).
+`resolveBudget` merges the two and defaults `killOnExceeded` to `true` (`packages/core/src/harness-os/sdk/internal.ts:158-174`). The kernel measures wall time at `recordSpend` and compares with a strict `>` (`packages/core/src/harness-os/process/kernel.ts:302-343`, `packages/core/src/harness-os/process/budget.ts:44-68`).
 
 </details>
 
@@ -501,7 +504,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 13–40 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/trust-tiers.ts#L13-L40) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/trust-tiers.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/trust-tiers.test.ts)
+Source: [lines 13–40 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/trust-tiers.ts#L13-L40) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/trust-tiers.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/trust-tiers.test.ts)
 
 </div>
 
@@ -529,20 +532,22 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-The release gate translates recorded gates to `medium` or `weak` receipts and defaults to `medium` (`packages/core/src/harness-os/runtime/release-gate.ts:57-88`, `:179-216`). `minTrustTier` joins the contract's tier in `resolveRequiredTrustTier` (`packages/core/src/harness-os/promotion/internal.ts:37-54`). The harness forwards both (`packages/core/src/harness-os/sdk/define-harness.ts:79-95`).
+The release gate translates recorded gates to `medium` or `weak` receipts and defaults to `medium` (`packages/core/src/harness-os/runtime/release-gate.ts:57-88`, `:179-216`). `minTrustTier` joins the contract's tier in `resolveRequiredTrustTier` (`packages/core/src/harness-os/promotion/internal.ts:37-54`). The harness forwards both (`packages/core/src/harness-os/sdk/define-harness.ts:85-102`).
 
 </details>
 
 ### Receipt age: maxReceiptAgeMs
 
-`maxReceiptAgeMs` rejects a passing receipt older than this many milliseconds when the decision is made. Unset, age is not checked. Every harness path decides right after it verifies, so with the real clock a receipt is milliseconds old. It bites when the harness clock and the wall clock disagree: receipts are dated by `now`, decisions by the wall clock, so a `now` that runs behind makes every receipt stale.
+`maxReceiptAgeMs` rejects a passing receipt older than this many milliseconds when the decision is made. Unset, age is not checked. Every harness path decides right after it verifies, so with the real clock a receipt is milliseconds old. Receipts and decisions are both dated by the harness clock (`now`), so a `now` that runs behind the wall clock does not age a receipt; only time that passes on that clock between the receipt and the decision does.
 
 <CodeBlock title={"examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/receipt-age.ts"} language="ts">
 
-```ts title="examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/receipt-age.ts#L8-L32"
+```ts title="examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/receipt-age.ts#L9-L36"
 export async function main() {
   const root = tempRoot();
   const tenMinutesAgo = () => Date.now() - 10 * 60_000;
+  let tick = 0;
+  const twoMinutesPerCall = () => Date.parse("2026-09-25T02:00:00.000Z") + 120_000 * tick++;
 
   const check = async (promotionPolicy: HarnessPromotionPolicy, now?: () => number) => {
     const harness = await defineHarness({
@@ -562,7 +567,8 @@ export async function main() {
     root,
     fresh: await check({ maxReceiptAgeMs: 60_000 }),
     lagging: await check({ maxReceiptAgeMs: 60_000 }, tenMinutesAgo),
-    laggingNoLimit: await check({}, tenMinutesAgo)
+    slow: await check({ maxReceiptAgeMs: 60_000 }, twoMinutesPerCall),
+    slowNoLimit: await check({}, twoMinutesPerCall)
   };
 }
 ```
@@ -571,20 +577,22 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 8–32 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/receipt-age.ts#L8-L32) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/receipt-age.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/receipt-age.test.ts)
+Source: [lines 9–36 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/receipt-age.ts#L9-L36) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/receipt-age.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/receipt-age.test.ts)
 
 </div>
 
 1. The real clock: the receipt is fresh.
-2. A harness clock ten minutes behind: every receipt is ten minutes old when judged.
+2. A harness clock ten minutes behind the wall clock: the receipt is still fresh on that clock.
+3. A clock that moves two minutes on every call: the receipt is older than a minute when judged.
 
 Output of `node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/receipt-age.ts`:
 
 ```text
 {
   "fresh": "promote codes=[]",
-  "lagging": "reject codes=[stale_receipt]",
-  "laggingNoLimit": "promote codes=[]"
+  "lagging": "promote codes=[]",
+  "slow": "reject codes=[stale_receipt]",
+  "slowNoLimit": "promote codes=[]"
 }
 ```
 
@@ -594,12 +602,10 @@ Output checked in CI
 
 </div>
 
-Do not combine an injected `now` with `maxReceiptAgeMs` unless your clock follows the wall clock.
-
 <details>
 <summary>Source</summary>
 
-The freshness rule (`packages/core/src/harness-os/promotion/rules.ts:200-225`). Receipts take the harness clock (`packages/core/src/harness-os/runtime/create-harness-os.ts:342`), and `promoteReceipt` passes no clock to the decision (`packages/core/src/harness-os/sdk/internal.ts:229-241`).
+The freshness rule (`packages/core/src/harness-os/promotion/rules.ts:196-221`). Receipts take the harness clock (`packages/core/src/harness-os/runtime/create-harness-os.ts:363`), and the promotion API hands the same clock to every decision (`packages/core/src/harness-os/runtime/promotion-rollback.ts:127-131`).
 
 </details>
 
@@ -608,11 +614,11 @@ The freshness rule (`packages/core/src/harness-os/promotion/rules.ts:200-225`). 
 The three flags are `false` unless you set them, and each lets through a decision the default rules reject:
 
 - `allowSelfAuthoredGrader` accepts a passing receipt graded by the same identity that produced the subject. A governed command's producer is its `producer`, or the harness name; a check in a process is produced by the process name.
-- `allowBenchmarkGold` and `allowPrivateData` accept evidence that declares benchmark-gold answers or private data. No harness path declares either, so through the harness these two change nothing.
+- `allowBenchmarkGold` and `allowPrivateData` accept evidence that declares benchmark-gold answers or private data. A governed command declares it with `evidenceHygiene: { benchmarkGoldUsed, privateDataUsed }` on its spec, and an agent process on the object form of `ctx.verify`. Nothing is declared unless you say so.
 
 <CodeBlock title={"examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/evidence.ts"} language="ts">
 
-```ts title="examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/evidence.ts#L9-L42"
+```ts title="examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/evidence.ts#L9-L43"
 export async function main() {
   const root = tempRoot();
   const run = async (promotionPolicy: HarnessPromotionPolicy) => {
@@ -624,7 +630,8 @@ export async function main() {
     const { decision } = await harness.runGovernedCommand({
       command: process.execPath,
       args: ["-e", "0"],
-      producer: "harness-os-command-oracle" // the same id as the grader
+      producer: "harness-os-command-oracle", // the same id as the grader
+      evidenceHygiene: { benchmarkGoldUsed: true }
     });
     await harness.stop();
     type Report = { rules: { ruleId: string; status: string }[] };
@@ -653,31 +660,32 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 9–42 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/evidence.ts#L9-L42) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/evidence.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/evidence.test.ts)
+Source: [lines 9–43 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/evidence.ts#L9-L43) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/evidence.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/evidence.test.ts)
 
 </div>
 
 1. The producer claims the grader's own id, so the result grades itself.
-2. Self-grading is now allowed.
-3. The two data flags change nothing: their rules never apply here.
+2. The command declares that its evidence used benchmark gold answers.
+3. Self-grading is now allowed; the declared gold still rejects.
+4. Declared gold is allowed too. Nothing declared private data, so that rule does not apply.
 
 Output of `node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/orchestration/governed-processes/options/HarnessPromotionPolicy/evidence.ts`:
 
 ```text
 {
   "strict": {
-    "decision": "reject codes=[self_authored_grader]",
-    "benchmarkGold": "not_applicable",
+    "decision": "reject codes=[self_authored_grader,benchmark_gold_used]",
+    "benchmarkGold": "fail",
     "privateData": "not_applicable"
   },
   "selfGradingAllowed": {
-    "decision": "promote codes=[]",
-    "benchmarkGold": "not_applicable",
+    "decision": "reject codes=[benchmark_gold_used]",
+    "benchmarkGold": "fail",
     "privateData": "not_applicable"
   },
   "everythingAllowed": {
     "decision": "promote codes=[]",
-    "benchmarkGold": "not_applicable",
+    "benchmarkGold": "pass",
     "privateData": "not_applicable"
   }
 }
@@ -694,7 +702,7 @@ Keep `allowSelfAuthoredGrader` off. With it on, a result the grader produced its
 <details>
 <summary>Source</summary>
 
-The three rules (`packages/core/src/harness-os/promotion/rules.ts:347-392`). Declared hygiene is read from the decision input or the subject's metadata (`packages/core/src/harness-os/promotion/internal.ts:85-103`), and the harness's subjects carry none (`packages/core/src/harness-os/sdk/internal.ts:229-241`, `packages/core/src/harness-os/runtime/release-gate.ts:179-216`).
+The three rules (`packages/core/src/harness-os/promotion/rules.ts:344-389`). Declared hygiene is read from the decision input or the subject's metadata (`packages/core/src/harness-os/promotion/internal.ts:85-103`); `promoteReceipt` passes a governed command's or `ctx.verify`'s `evidenceHygiene` as the decision input (`packages/core/src/harness-os/sdk/internal.ts:249-262`). The release gate declares none (`packages/core/src/harness-os/runtime/release-gate.ts:179-216`).
 
 </details>
 
@@ -771,7 +779,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 8–49 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessConfig/oracles.ts#L8-L49) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessConfig/oracles.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessConfig/oracles.test.ts)
+Source: [lines 8–49 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessConfig/oracles.ts#L8-L49) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessConfig/oracles.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessConfig/oracles.test.ts)
 
 </div>
 
@@ -822,6 +830,7 @@ The `memory` field of a harness: options for its memory event log. The log itsel
 | `sqliteEventLogPath` | `string` | No | — | Optional SQLite database path for the canonical memory event log. Requires `rootDir`. |
 | `sqliteTimeoutMs` | `number` | No | — | Optional SQLite busy timeout in milliseconds. Defaults to the memory store default. |
 | `postgresEventLog` | [`HarnessOsMemoryPostgresOptions`](/docs/omega/deploy/multinode-options#harnessosmemorypostgresoptions) | No | — | Optional PostgreSQL-backed canonical memory event log. Requires `rootDir`; mutually exclusive with SQLite. |
+| `writeGate` | [`MemoryWriteGateOptions`](/docs/omega/memory/write-guards#creatememorywritegate-options) | No | — | Options for the write gate that screens every live memory write: which hazard classes block a write (`blockOn`), whether secrets and personal data are redacted, and `extraDetectors` for deployment-specific shapes the built-in detectors miss. Unset = the gate's defaults. |
 
 By default the log is `memory/events.jsonl` under `rootDir`:
 
@@ -829,6 +838,7 @@ By default the log is `memory/events.jsonl` under `rootDir`:
 - `strictLoad`, `false` unless set, decides what a corrupt line does at boot. By default the line is quarantined into `harness.os.memory.loadReport()` and the rest loads. With `true`, the boot throws `MEV_CORRUPT_PERSISTENCE`.
 - `sqliteEventLogPath` keeps the log in a SQLite database instead of the file, and `sqliteTimeoutMs` is how long a write waits for another connection's lock.
 - `postgresEventLog` keeps it in Postgres; its fields are those of [`MemoryPostgresEventStoreOptions`](/docs/omega/memory/event-log#memorypostgreseventstoreoptions).
+- `writeGate` configures the [write gate](/docs/omega/memory/write-guards#the-write-gate) that screens every content write: `blockOn`, redaction, and `extraDetectors` for secret shapes the built-in detectors do not know.
 
 The SQLite and Postgres stores need a `rootDir`, and only one of them may be set.
 
@@ -879,7 +889,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 16–53 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessConfig/memory.ts#L16-L53) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessConfig/memory.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/HarnessConfig/memory.test.ts)
+Source: [lines 16–53 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessConfig/memory.ts#L16-L53) · Tested by: [`examples/docs/orchestration/governed-processes/options/HarnessConfig/memory.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/HarnessConfig/memory.test.ts)
 
 </div>
 
@@ -910,7 +920,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-The runtime picks the store and passes `fsync` and `strictLoad` through (`packages/core/src/harness-os/runtime/create-harness-os.ts:400-430`). Quarantine and the strict refusal are in `packages/memory/src/event-log/persistence.ts:55-128`.
+The runtime picks the store and passes `fsync` and `strictLoad` through (`packages/core/src/harness-os/runtime/create-harness-os.ts:427-457`). Quarantine and the strict refusal are in `packages/memory/src/event-log/persistence.ts:55-128`.
 
 </details>
 
@@ -964,7 +974,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 7–25 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/AgentProcessDefinition/identity.ts#L7-L25) · Tested by: [`examples/docs/orchestration/governed-processes/options/AgentProcessDefinition/identity.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/AgentProcessDefinition/identity.test.ts)
+Source: [lines 7–25 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/AgentProcessDefinition/identity.ts#L7-L25) · Tested by: [`examples/docs/orchestration/governed-processes/options/AgentProcessDefinition/identity.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/AgentProcessDefinition/identity.test.ts)
 
 </div>
 
@@ -997,7 +1007,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`start()` spawns the row with the definition's identity, permissions and society (`packages/core/src/harness-os/sdk/define-agent-process.ts:130-149`).
+`start()` spawns the row with the definition's identity, permissions and society (`packages/core/src/harness-os/sdk/define-agent-process.ts:143-162`).
 
 </details>
 
@@ -1047,7 +1057,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 8–36 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/AgentProcessDefinition/main.ts#L8-L36) · Tested by: [`examples/docs/orchestration/governed-processes/options/AgentProcessDefinition/main.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/AgentProcessDefinition/main.test.ts)
+Source: [lines 8–36 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/AgentProcessDefinition/main.ts#L8-L36) · Tested by: [`examples/docs/orchestration/governed-processes/options/AgentProcessDefinition/main.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/AgentProcessDefinition/main.test.ts)
 
 </div>
 
@@ -1085,7 +1095,7 @@ Read `record.status` to learn how a process ended; `value` alone does not tell a
 <details>
 <summary>Source</summary>
 
-`start()` runs `main` and finalizes the row (`packages/core/src/harness-os/sdk/define-agent-process.ts:256-274`).
+`start()` runs `main` and finalizes the row (`packages/core/src/harness-os/sdk/define-agent-process.ts:292-327`).
 
 </details>
 
@@ -1104,7 +1114,8 @@ Read `record.status` to learn how a process ended; `value` alone does not tell a
 | `subjectKind` | `string` | No | `"task"` | Subject kind stamped on the receipt/decision. Defaults to `"task"` (or `"artifact"` when collecting). |
 | `producer` | `string` | No | — | Who produced the subject, recorded as its provenance so a self-graded result can be caught. Defaults to the harness name. |
 | `requiredTrustTier` | `"strong"` \| `"medium"` \| `"weak"` | No | `"strong"` | Trust tier the promotion contract requires. Default `"strong"` (execution-backed). |
-| `label` | `string` | No | — | Label passed to the sandbox provider when it creates the workspace. Collected artifacts do not carry it. |
+| `evidenceHygiene` | `PromotionEvidenceHygiene` | No | — | Declare that the evidence used benchmark gold answers or private data. A declared use is rejected unless the harness promotion policy sets `allowBenchmarkGold` / `allowPrivateData`. |
+| `label` | `string` | No | — | Label passed to the sandbox provider when it creates the workspace, and stamped on every collected artifact as `metadata.sourceLabel`. |
 | `keepWorkspace` | `boolean` | No | `false` | Keep the workspace after the call (default false: destroyed). |
 
 ### The command: command, args and cwd
@@ -1147,7 +1158,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 9–33 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/command.ts#L9-L33) · Tested by: [`examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/command.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/command.test.ts)
+Source: [lines 9–33 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/command.ts#L9-L33) · Tested by: [`examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/command.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/command.test.ts)
 
 </div>
 
@@ -1174,7 +1185,7 @@ Output checked in CI
 
 - `files` seeds the workspace before anything runs, as a map of relative path to contents. A path outside the workspace throws `path_escape`.
 - `setup` steps run next, in order, through the sandbox provider, for their side effects. Their exit codes are not checked, so a failed step shows only through the verified command.
-- `label` is recorded on the workspace.
+- `label` is recorded on the workspace, and on every artifact the command collects as `metadata.sourceLabel`, so you can find a command's artifacts by it later.
 - `keepWorkspace` returns the workspace in the result instead of destroying it. You then own it, and destroy it yourself.
 
 <CodeBlock title={"examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/workspace.ts"} language="ts">
@@ -1210,7 +1221,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 11–34 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/workspace.ts#L11-L34) · Tested by: [`examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/workspace.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/workspace.test.ts)
+Source: [lines 11–34 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/workspace.ts#L11-L34) · Tested by: [`examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/workspace.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/workspace.test.ts)
 
 </div>
 
@@ -1280,7 +1291,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 11–40 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/collect.ts#L11-L40) · Tested by: [`examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/collect.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/collect.test.ts)
+Source: [lines 11–40 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/collect.ts#L11-L40) · Tested by: [`examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/collect.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/collect.test.ts)
 
 </div>
 
@@ -1355,7 +1366,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 10–42 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/provenance.ts#L10-L42) · Tested by: [`examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/provenance.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/provenance.test.ts)
+Source: [lines 10–42 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/provenance.ts#L10-L42) · Tested by: [`examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/provenance.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GovernedCommandSpec/provenance.test.ts)
 
 </div>
 
@@ -1382,7 +1393,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`runGovernedCommand` seeds, runs setup, verifies, collects and decides in `packages/core/src/harness-os/sdk/run-governed-command.ts:79-145`. The producer reaches the decision in `promoteReceipt` (`packages/core/src/harness-os/sdk/internal.ts:229-241`), and the independence rule is in `packages/core/src/harness-os/promotion/rules.ts:347-366`.
+`runGovernedCommand` seeds, runs setup, verifies, collects and decides in `packages/core/src/harness-os/sdk/run-governed-command.ts:79-152`. The producer reaches the decision in `promoteReceipt` (`packages/core/src/harness-os/sdk/internal.ts:249-262`), and the independence rule is in `packages/core/src/harness-os/promotion/rules.ts:344-363`.
 
 </details>
 
@@ -1467,7 +1478,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 13–62 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/MemoryViewConfig/scopes.ts#L13-L62) · Tested by: [`examples/docs/orchestration/governed-processes/options/MemoryViewConfig/scopes.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/MemoryViewConfig/scopes.test.ts)
+Source: [lines 13–62 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/MemoryViewConfig/scopes.ts#L13-L62) · Tested by: [`examples/docs/orchestration/governed-processes/options/MemoryViewConfig/scopes.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/MemoryViewConfig/scopes.test.ts)
 
 </div>
 
@@ -1519,7 +1530,7 @@ Output checked in CI
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 59–62 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/memory-views.ts#L59-L62) · Tested by: [`examples/docs/orchestration/governed-processes/memory-views.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/memory-views.test.ts)
+Source: [lines 59–62 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/memory-views.ts#L59-L62) · Tested by: [`examples/docs/orchestration/governed-processes/memory-views.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/memory-views.test.ts)
 
 </div>
 
@@ -1591,7 +1602,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 7–39 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GraduationOptions/identity.ts#L7-L39) · Tested by: [`examples/docs/orchestration/governed-processes/options/GraduationOptions/identity.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GraduationOptions/identity.test.ts)
+Source: [lines 7–39 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GraduationOptions/identity.ts#L7-L39) · Tested by: [`examples/docs/orchestration/governed-processes/options/GraduationOptions/identity.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GraduationOptions/identity.test.ts)
 
 </div>
 
@@ -1664,7 +1675,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 7–35 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GraduationOptions/grants.ts#L7-L35) · Tested by: [`examples/docs/orchestration/governed-processes/options/GraduationOptions/grants.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GraduationOptions/grants.test.ts)
+Source: [lines 7–35 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GraduationOptions/grants.ts#L7-L35) · Tested by: [`examples/docs/orchestration/governed-processes/options/GraduationOptions/grants.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GraduationOptions/grants.test.ts)
 
 </div>
 
@@ -1747,7 +1758,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 8–53 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GraduationOptions/managed-runtime.ts#L8-L53) · Tested by: [`examples/docs/orchestration/governed-processes/options/GraduationOptions/managed-runtime.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/governed-processes/options/GraduationOptions/managed-runtime.test.ts)
+Source: [lines 8–53 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GraduationOptions/managed-runtime.ts#L8-L53) · Tested by: [`examples/docs/orchestration/governed-processes/options/GraduationOptions/managed-runtime.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/governed-processes/options/GraduationOptions/managed-runtime.test.ts)
 
 </div>
 
@@ -1785,7 +1796,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`toManagedAgentSpec` (`packages/core/src/harness-os/sdk/graduate.ts:65-108`) and the handle's default sandbox kind (`packages/core/src/harness-os/sdk/define-agent-process.ts:120-124`). `createManagedAgentSpec` checks the schedule's format only (`packages/core/src/harness-os/managed/spec.ts:9-10`, `:382-416`, `packages/core/src/harness-os/managed/types.ts:253`) and the approval policy (`packages/core/src/harness-os/managed/spec.ts:310-331`). The managed server is part of omega-ee (`docs/OPEN-CORE-BOUNDARY.md:10`).
+`toManagedAgentSpec` (`packages/core/src/harness-os/sdk/graduate.ts:65-108`) and the handle's default sandbox kind (`packages/core/src/harness-os/sdk/define-agent-process.ts:133-137`). `createManagedAgentSpec` checks the schedule's format only (`packages/core/src/harness-os/managed/spec.ts:9-10`, `:382-416`, `packages/core/src/harness-os/managed/types.ts:253`) and the approval policy (`packages/core/src/harness-os/managed/spec.ts:310-331`). The managed server is part of omega-ee (`docs/OPEN-CORE-BOUNDARY.md:10`).
 
 </details>
 
@@ -1832,4 +1843,4 @@ the memory log a harness writes and a view reads.
 
 ---
 
-*Generated from `docs/public-docs/orchestration/governed-processes-options.md` in the Omega repository (future-agi/omega) at commit `618ac9a93140`.*
+*Generated from `docs/public-docs/orchestration/governed-processes-options.md` in the Omega repository (future-agi/omega) at commit `e62a8697f745`.*

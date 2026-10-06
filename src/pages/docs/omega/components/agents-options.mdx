@@ -21,11 +21,11 @@ Every option that `runAgent`, `createOmega`, `app.run`, `app.session` and an age
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `run` | [`OmegaAppRunOptions`](#omegaapprunoptions) | No | — | Per-run options forwarded to `app.run`: identity (`sessionId`, `userId`, `orgId`, `workspaceId`), `metadata`, `history`, `signal`, `maxHandoffs` and `onModelStreamEvent`. |
+| `run` | [`OmegaAppRunOptions`](#omegaapprunoptions) | No | — | Per-run options forwarded to `app.run`: identity (`sessionId`, `userId`, `orgId`, `workspaceId`), `metadata`, `history`, `signal`, `maxHandoffs`, `maxToolCalls`, `toolCallBudget`, and the run hooks (`onModelStreamEvent`, `onModelResponse`, `onToolPlan`, `onToolExecutionStarted`, `onToolExecutionSettled`, `onToolResult`, `onTurnCommitted`). |
 | `providerFromModel` | `(model: string) => ModelProvider` | No | — | Builds the provider for a `vendor:model` string when no `providers` are given. When absent, `createProviderFromModel`. Override it in tests, or to build providers your own way. |
 | `streaming` | `"off"` \| `"auto"` \| `"required"` | No | `"auto"` | How model calls are made. `"auto"` streams whenever the provider has `stream()` and otherwise calls `generate()`. `"off"` always calls `generate()`, so stream callbacks receive nothing. `"required"` refuses a provider without `stream()` before calling it. |
 | `memory` | `MemoryStore` | No | — | Memory store used for recall and memory writes. When absent, a new `InMemoryMemoryStore`, which keeps nothing after the process exits. |
-| `tools` | `ToolRegistry` \| [`ToolDefinition[]`](/docs/omega/components/tools#defining-a-tool) | No | — | Tools, as a registry or a list. A list goes into a new registry that validates tool input unless `validateToolInput` is `false`; a registry is used as given. Tools carried by `agent()` results are registered too. |
+| `tools` | `ToolRegistry` \| [`ToolDefinition[]`](/docs/omega/components/tools#defining-a-tool) \| `LiveToolSource` | No | — | Tools, as a registry or a list. A list goes into a new registry that validates tool input unless `validateToolInput` is `false`; a `ToolRegistry` is used as given. Any other registry, such as a toolkit's `registry` from `createFullAccessAgentToolkit`, is read live: a tool that `forge_tool` or `compose_tool` adds to it during a run is offered from the next turn and is callable, with input validation as for a list. Tools carried by `agent()` results are registered too. |
 | `trace` | `TraceSink` | No | — | Sink for trace events. When absent: an in-memory sink, a file sink when `OMEGA_TRACE_FILE` is set, and OTLP export when `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set. |
 | `contextManager` | `RuntimeContextManager` | No | — | Keeps a long run's context bounded and restarts a stuck attempt from a summary. When absent, the runtime does neither. |
 | `curiosity` | `RuntimeCuriosity` | No | — | Suggests a different approach when the agent keeps repeating itself without progress. When absent, no such hint is given. |
@@ -44,13 +44,18 @@ Every option that `runAgent`, `createOmega`, `app.run`, `app.session` and an age
 | `contextCapture` | `"summary"` \| `"rendered"` \| `"off"` | No | `"summary"` | What each run records about its assembled context: `"summary"` stores a summary of the context pack, `"rendered"` also stores the rendered text, and `"off"` records nothing and emits no `run.checkpointed` event for it. |
 | `maxTurns` | `number` | No | `8` | How many model turns may call tools. When the last one still asks for a tool, the runtime makes one more model call with `toolChoice: "none"` to get the answer, and throws `OmegaFinalResponseRequiredError` if the model keeps calling tools. `unboundedTurns: true` removes the limit. |
 | `unboundedTurns` | `boolean` | No | — | Explicitly remove the runtime turn boundary. This is intentionally separate from `maxTurns`: callers must opt in rather than using a numeric sentinel that can later become a real cap. |
+| `toolTimeoutMs` | `number` | No | — | The longest one tool call may run, in milliseconds. A call still running then gets a failed result (`Tool <name> timed out after <n> ms.`), the model sees that error, and the call's `context.signal` is aborted so a tool that honours it stops. A tool's own `annotations.timeoutMs` wins. No limit when absent. |
 | `sandboxFactory` | `SandboxFactory` | No | — | Builds the sandbox for each run from the agent spec, the run input and the run context. When absent, `createSandbox(agent.sandbox)`. |
 | `executedVerifierSandboxFactory` | `SandboxFactory` | No | — | Optional host-owned sandbox view used only by executed specification verification. Managed runtimes use this to inspect the task workspace without charging verifier checks to the agent's syscall principal. It must reference the same isolated workspace as `sandboxFactory`. When absent, verification uses the run's main sandbox. |
 | `disposeSandboxAfterRun` | `boolean` | No | `false` | Call the sandbox's `dispose()` when a run ends, whether it succeeded or failed. Turn it on when `sandboxFactory` creates a fresh sandbox per run. |
 | `approveTool` | `ToolApprovalHandler` | No | — | Decides tool calls that need approval, as `(request, context) => decision`. A call needs approval when the tool's `approval` policy is `always`; or its `risk` is at or above `approvalRiskThreshold` and the policy is `on-risk` or absent; or it has no policy and is marked `destructive`. A `never` policy is never asked. When the handler is absent, every call that needs approval is denied. |
-| `approvalRiskThreshold` | `"low"` \| `"medium"` \| `"high"` \| `"critical"` | No | `"high"` | Lowest tool risk (`low` \< `medium` \< `high` \< `critical`) that needs approval, for tools whose approval policy is `on-risk` or absent. Set `"medium"` to also gate, for example, OpenAPI POST, PUT and PATCH tools. |
+| `approvalRiskThreshold` | `"low"` \| `"medium"` \| `"high"` \| `"critical"` | No | `"high"` | Lowest tool risk (`low` \< `medium` \< `high` \< `critical`) that needs approval, for tools whose approval policy is `on-risk` or absent. (Imported OpenAPI writes carry an `always` policy, so they ask whatever this is.) |
 | `approvalRequired` | `(tool, call) => …` | No | — | Requires approval for a call that the tool's own policy would let run without asking (an `approval: { mode: "never" }` policy, a risk below `approvalRiskThreshold`, or no annotations). Return a reason to send the call to `approveTool`, or `undefined` to leave the tool's policy in charge. |
+| `unannotatedTools` | `"allow"` \| `"ask"` | No | `"allow"` | What happens to a call of a registered tool that has no `annotations` at all. `"allow"` runs it without asking. `"ask"` sends it to `approveTool` like a destructive tool, so with no handler, or one that refuses, it does not run. |
+| `redactToolResultSecrets` | `boolean` | No | `false` | Screens every tool result for secrets before the model reads it. A scalar under a secret-like field name (`apiKey`, `password`, `token`, ...) becomes `[redacted]`, and a secret-shaped span in any string (an `sk-...` key, an AWS access key id, a JWT, a private key, a password in a URL) becomes `[REDACTED:<detector>]`. The trace records `tool.result.redacted` with the count. The `ToolResult` on `RunOutput.toolResults` keeps the original. |
+| `memoryWriteGate` | `boolean` \| `MemoryWriteGate` \| [`MemoryWriteGateOptions`](/docs/omega/memory/write-guards#creatememorywritegate-options) | No | `false` | Screens every record the agent loop writes to `memory` (the automatic conversation writes, `context.remember` and learning promotions) with the `@omega/memory` write gate before it is stored. `true` uses the gate's defaults: a secret (an API key, a token, a private key) refuses the write, and personal data (email addresses, phone numbers, card numbers) is masked as `[REDACTED:<detector>]`. Pass `MemoryWriteGateOptions` or your own gate to change that. A refused write is traced as `memory.write.rejected`; an automatic write is then skipped, a refused learning promotion is skipped and its learning item stays unpromoted, and `remember` throws. Not screened: records you `put` on the store yourself, the items the learning store keeps, and the memory writes of `app.learnFromTrace` and `app.learnFromTraceTrend`. |
 | `contractPolicy` | [`AgentContractPolicy`](#agentcontractpolicy) | No | — | Release policy checked against each agent's contract before the first model call. A refusal fails the run and is traced. When absent, only the contract's own readiness is checked: the model, tools and skills must be registered. |
+| `knownAgents` | [`AgentSpec[]`](#agentspec) \| `() => AgentSpec[]` | No | — | The agents a handoff may name, read at the start of each run. Under a `contractPolicy` that sets `requireResolvedHandoffs` (the built-in `release` and `enterprise` policies do), each target in an agent's `handoffs` is checked against this list: a listed agent counts as resolved, and a target missing from it fails the contract with `handoff.missing_agent`. `createOmega` passes its registered agents. When absent, or under any other policy or none, handoff targets are not checked. |
 | `routePolicyStore` | `ModelRoutePolicyStore` | No | — | A store of model-route policies. When set, the runtime reads the latest promoted policy for the agent's `model` (used as a router id) and calls the highest-priority registered provider it names. When absent, the agent's `model` names the provider directly. |
 | `speechProvider` | [`OmegaSpeechProvider`](/docs/omega/integrations/realtime/voice#write-your-own-speech-provider) | No | — | A speech-to-text provider. When set, audio parts in the run's messages are transcribed to text before the model call, so a run accepts voice input even when the model provider has no audio modality. When absent, audio parts are sent as they are. |
 | `toolConcurrency` | `number` | No | `1` | How many of a turn's read-only tool calls may run at the same time. Tools that need approval, tools not annotated `readOnly`, tools marked for serial execution and the handoff tool always run one at a time, in order. |
@@ -62,6 +67,10 @@ Every option that `runAgent`, `createOmega`, `app.run`, `app.session` and an age
 | `dualProcess` | [`DualProcessRuntimeOptions`](/docs/omega/components/runtime-and-context-options#adaptive-helpers-dualprocess) | No | — | Routes each model call to a fast (cheap) or slow (strong) executor, and escalates to the slow one when the fast answer fails a check. When absent, every call goes to the agent's provider. |
 | `toolForge` | `EmbodiedToolLoop` | No | — | Proposes a helper tool when a tool keeps failing: after a tool fails twice in a run, it suggests one for that gap in the next turn's request. The proposal is a hint only. When absent, no proposals are made. |
 | `validateToolInput` | `boolean` | No | `true` | Checks each tool call's arguments against the tool's `inputSchema` before the tool runs. A call that fails (wrong type, missing required field, value outside an enum) gets a failed result the model can repair, and the tool body never sees it. |
+| `guardrailChecks` | [`GuardrailCheck[]`](#guardrailcheck) | No | — | Checks for declared guardrails, matched by id: a check runs for an agent whose `guardrails` declares its `id`, at that guardrail's severity. Input checks read the run's new user turn before the first model call; output checks read the final answer before it is returned or stored. Trace events: `guardrail.blocked`, `guardrail.redacted`, `guardrail.flagged`. A check attached with `agent()` wins over one here for its agent. Two checks with one id throw. |
+| `maxModelCalls` | `number` | No | — | The most model requests one run may make, the final tool-free request and verifier repair turns included. The request past it is not sent: the run throws `OmegaRunLimitExceededError` with code `OMEGA_MODEL_CALL_LIMIT`. With `dualProcess`, an escalation from the fast to the slow executor counts as a second request. Each `run` counts on its own, so a routed handoff hop or a workflow step starts again from 0. Calls a helper makes for the run (a verifier, a summarizer) are not counted. No limit when absent. |
+| `toolCallLimits` | `Readonly<Record<ToolName, number>>` | No | — | The most calls of each named tool one run may ask for, as `{ toolName: limit }`; the key `"*"` limits the calls of all tools together. Every call the model asks for counts, including one another guard then refuses. When a turn's calls would pass a limit, none of that turn's calls runs and the run throws `OmegaRunLimitExceededError` with code `OMEGA_TOOL_CALL_LIMIT`. A limit of 0 forbids the tool. Tools not named have no limit of their own. |
+| `middleware` | [`RuntimeMiddleware[]`](/docs/omega/components/middleware-and-wrappers#runtimemiddleware) | No | — | Middleware applied to every model call and tool call of every run of this runtime, routed handoff hops and workflow steps included. Each one may define `beforeModel`, `afterModel`, `beforeTool` and `afterTool`, to change the request a model receives, the response the run acts on, the arguments a tool runs with, or the result the model reads. `before*` hooks run in list order and `after*` hooks in reverse. A hook that throws rejects the run. A `beforeModel` hook cannot be combined with `dualProcess`, which builds its own requests. No middleware when absent. |
 | `controller` | [`OmegaAppControllerOptions`](#controller) | No | — | Stable receipt semantics for the canonical runtime controller. Runtime behavior is unchanged. |
 
 ### OmegaAppOptions
@@ -69,7 +78,7 @@ Every option that `runAgent`, `createOmega`, `app.run`, `app.session` and an age
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `providers` | `ProviderRegistry` \| [`ModelProvider[]`](/docs/omega/components/models-and-providers-options#modelprovider) | No | — | Model providers, as a registry or a list. A list is registered after the built-in `echo` provider, so `echo` is always available; a registry is used as given. |
-| `tools` | `ToolRegistry` \| [`ToolDefinition[]`](/docs/omega/components/tools#defining-a-tool) | No | — | Tools, as a registry or a list. A list goes into a new registry that validates tool input unless `validateToolInput` is `false`; a registry is used as given. Tools carried by `agent()` results are registered too. |
+| `tools` | `ToolRegistry` \| [`ToolDefinition[]`](/docs/omega/components/tools#defining-a-tool) \| `LiveToolSource` | No | — | Tools, as a registry or a list. A list goes into a new registry that validates tool input unless `validateToolInput` is `false`; a `ToolRegistry` is used as given. Any other registry, such as a toolkit's `registry` from `createFullAccessAgentToolkit`, is read live: a tool that `forge_tool` or `compose_tool` adds to it during a run is offered from the next turn and is callable, with input validation as for a list. Tools carried by `agent()` results are registered too. |
 | `agents` | `OmegaAgentLike[]` | No | — | Agents to register, as `agent()` results or plain specs. Their tool definitions are registered on the app. The first one becomes the default agent unless `defaultAgent` is set. |
 | `defaultAgent` | `string` | No | — | Id of the agent `app.run(input)` runs when no agent id is given. When absent, the first registered agent is the default. |
 | `controller` | [`OmegaAppControllerOptions`](#controller) | No | — | Stable receipt semantics for the canonical runtime controller. Runtime behavior is unchanged. |
@@ -92,13 +101,18 @@ Every option that `runAgent`, `createOmega`, `app.run`, `app.session` and an age
 | `contextCapture` | `"summary"` \| `"rendered"` \| `"off"` | No | `"summary"` | What each run records about its assembled context: `"summary"` stores a summary of the context pack, `"rendered"` also stores the rendered text, and `"off"` records nothing and emits no `run.checkpointed` event for it. |
 | `maxTurns` | `number` | No | `8` | How many model turns may call tools. When the last one still asks for a tool, the runtime makes one more model call with `toolChoice: "none"` to get the answer, and throws `OmegaFinalResponseRequiredError` if the model keeps calling tools. `unboundedTurns: true` removes the limit. |
 | `unboundedTurns` | `boolean` | No | — | Explicitly remove the runtime turn boundary. This is intentionally separate from `maxTurns`: callers must opt in rather than using a numeric sentinel that can later become a real cap. |
+| `toolTimeoutMs` | `number` | No | — | The longest one tool call may run, in milliseconds. A call still running then gets a failed result (`Tool <name> timed out after <n> ms.`), the model sees that error, and the call's `context.signal` is aborted so a tool that honours it stops. A tool's own `annotations.timeoutMs` wins. No limit when absent. |
 | `sandboxFactory` | `SandboxFactory` | No | — | Builds the sandbox for each run from the agent spec, the run input and the run context. When absent, `createSandbox(agent.sandbox)`. |
 | `executedVerifierSandboxFactory` | `SandboxFactory` | No | — | Optional host-owned sandbox view used only by executed specification verification. Managed runtimes use this to inspect the task workspace without charging verifier checks to the agent's syscall principal. It must reference the same isolated workspace as `sandboxFactory`. When absent, verification uses the run's main sandbox. |
 | `disposeSandboxAfterRun` | `boolean` | No | `false` | Call the sandbox's `dispose()` when a run ends, whether it succeeded or failed. Turn it on when `sandboxFactory` creates a fresh sandbox per run. |
 | `approveTool` | `ToolApprovalHandler` | No | — | Decides tool calls that need approval, as `(request, context) => decision`. A call needs approval when the tool's `approval` policy is `always`; or its `risk` is at or above `approvalRiskThreshold` and the policy is `on-risk` or absent; or it has no policy and is marked `destructive`. A `never` policy is never asked. When the handler is absent, every call that needs approval is denied. |
-| `approvalRiskThreshold` | `"low"` \| `"medium"` \| `"high"` \| `"critical"` | No | `"high"` | Lowest tool risk (`low` \< `medium` \< `high` \< `critical`) that needs approval, for tools whose approval policy is `on-risk` or absent. Set `"medium"` to also gate, for example, OpenAPI POST, PUT and PATCH tools. |
+| `approvalRiskThreshold` | `"low"` \| `"medium"` \| `"high"` \| `"critical"` | No | `"high"` | Lowest tool risk (`low` \< `medium` \< `high` \< `critical`) that needs approval, for tools whose approval policy is `on-risk` or absent. (Imported OpenAPI writes carry an `always` policy, so they ask whatever this is.) |
 | `approvalRequired` | `(tool, call) => …` | No | — | Requires approval for a call that the tool's own policy would let run without asking (an `approval: { mode: "never" }` policy, a risk below `approvalRiskThreshold`, or no annotations). Return a reason to send the call to `approveTool`, or `undefined` to leave the tool's policy in charge. |
+| `unannotatedTools` | `"allow"` \| `"ask"` | No | `"allow"` | What happens to a call of a registered tool that has no `annotations` at all. `"allow"` runs it without asking. `"ask"` sends it to `approveTool` like a destructive tool, so with no handler, or one that refuses, it does not run. |
+| `redactToolResultSecrets` | `boolean` | No | `false` | Screens every tool result for secrets before the model reads it. A scalar under a secret-like field name (`apiKey`, `password`, `token`, ...) becomes `[redacted]`, and a secret-shaped span in any string (an `sk-...` key, an AWS access key id, a JWT, a private key, a password in a URL) becomes `[REDACTED:<detector>]`. The trace records `tool.result.redacted` with the count. The `ToolResult` on `RunOutput.toolResults` keeps the original. |
+| `memoryWriteGate` | `boolean` \| `MemoryWriteGate` \| [`MemoryWriteGateOptions`](/docs/omega/memory/write-guards#creatememorywritegate-options) | No | `false` | Screens every record the agent loop writes to `memory` (the automatic conversation writes, `context.remember` and learning promotions) with the `@omega/memory` write gate before it is stored. `true` uses the gate's defaults: a secret (an API key, a token, a private key) refuses the write, and personal data (email addresses, phone numbers, card numbers) is masked as `[REDACTED:<detector>]`. Pass `MemoryWriteGateOptions` or your own gate to change that. A refused write is traced as `memory.write.rejected`; an automatic write is then skipped, a refused learning promotion is skipped and its learning item stays unpromoted, and `remember` throws. Not screened: records you `put` on the store yourself, the items the learning store keeps, and the memory writes of `app.learnFromTrace` and `app.learnFromTraceTrend`. |
 | `contractPolicy` | [`AgentContractPolicy`](#agentcontractpolicy) | No | — | Release policy checked against each agent's contract before the first model call. A refusal fails the run and is traced. When absent, only the contract's own readiness is checked: the model, tools and skills must be registered. |
+| `knownAgents` | [`AgentSpec[]`](#agentspec) \| `() => AgentSpec[]` | No | — | The agents a handoff may name, read at the start of each run. Under a `contractPolicy` that sets `requireResolvedHandoffs` (the built-in `release` and `enterprise` policies do), each target in an agent's `handoffs` is checked against this list: a listed agent counts as resolved, and a target missing from it fails the contract with `handoff.missing_agent`. `createOmega` passes its registered agents. When absent, or under any other policy or none, handoff targets are not checked. |
 | `routePolicyStore` | `ModelRoutePolicyStore` | No | — | A store of model-route policies. When set, the runtime reads the latest promoted policy for the agent's `model` (used as a router id) and calls the highest-priority registered provider it names. When absent, the agent's `model` names the provider directly. |
 | `speechProvider` | [`OmegaSpeechProvider`](/docs/omega/integrations/realtime/voice#write-your-own-speech-provider) | No | — | A speech-to-text provider. When set, audio parts in the run's messages are transcribed to text before the model call, so a run accepts voice input even when the model provider has no audio modality. When absent, audio parts are sent as they are. |
 | `toolConcurrency` | `number` | No | `1` | How many of a turn's read-only tool calls may run at the same time. Tools that need approval, tools not annotated `readOnly`, tools marked for serial execution and the handoff tool always run one at a time, in order. |
@@ -110,6 +124,10 @@ Every option that `runAgent`, `createOmega`, `app.run`, `app.session` and an age
 | `dualProcess` | [`DualProcessRuntimeOptions`](/docs/omega/components/runtime-and-context-options#adaptive-helpers-dualprocess) | No | — | Routes each model call to a fast (cheap) or slow (strong) executor, and escalates to the slow one when the fast answer fails a check. When absent, every call goes to the agent's provider. |
 | `toolForge` | `EmbodiedToolLoop` | No | — | Proposes a helper tool when a tool keeps failing: after a tool fails twice in a run, it suggests one for that gap in the next turn's request. The proposal is a hint only. When absent, no proposals are made. |
 | `validateToolInput` | `boolean` | No | `true` | Checks each tool call's arguments against the tool's `inputSchema` before the tool runs. A call that fails (wrong type, missing required field, value outside an enum) gets a failed result the model can repair, and the tool body never sees it. |
+| `guardrailChecks` | [`GuardrailCheck[]`](#guardrailcheck) | No | — | Checks for declared guardrails, matched by id: a check runs for an agent whose `guardrails` declares its `id`, at that guardrail's severity. Input checks read the run's new user turn before the first model call; output checks read the final answer before it is returned or stored. Trace events: `guardrail.blocked`, `guardrail.redacted`, `guardrail.flagged`. A check attached with `agent()` wins over one here for its agent. Two checks with one id throw. |
+| `maxModelCalls` | `number` | No | — | The most model requests one run may make, the final tool-free request and verifier repair turns included. The request past it is not sent: the run throws `OmegaRunLimitExceededError` with code `OMEGA_MODEL_CALL_LIMIT`. With `dualProcess`, an escalation from the fast to the slow executor counts as a second request. Each `run` counts on its own, so a routed handoff hop or a workflow step starts again from 0. Calls a helper makes for the run (a verifier, a summarizer) are not counted. No limit when absent. |
+| `toolCallLimits` | `Readonly<Record<ToolName, number>>` | No | — | The most calls of each named tool one run may ask for, as `{ toolName: limit }`; the key `"*"` limits the calls of all tools together. Every call the model asks for counts, including one another guard then refuses. When a turn's calls would pass a limit, none of that turn's calls runs and the run throws `OmegaRunLimitExceededError` with code `OMEGA_TOOL_CALL_LIMIT`. A limit of 0 forbids the tool. Tools not named have no limit of their own. |
+| `middleware` | [`RuntimeMiddleware[]`](/docs/omega/components/middleware-and-wrappers#runtimemiddleware) | No | — | Middleware applied to every model call and tool call of every run of this runtime, routed handoff hops and workflow steps included. Each one may define `beforeModel`, `afterModel`, `beforeTool` and `afterTool`, to change the request a model receives, the response the run acts on, the arguments a tool runs with, or the result the model reads. `before*` hooks run in list order and `after*` hooks in reverse. A hook that throws rejects the run. A `beforeModel` hook cannot be combined with `dualProcess`, which builds its own requests. No middleware when absent. |
 
 ### Registries: `providers`, `tools`, `agents`, `defaultAgent`
 
@@ -148,7 +166,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 3–28 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/omega-app-options/registries.ts#L3-L28) · Tested by: [`examples/docs/components/agents/options/omega-app-options/registries.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/omega-app-options/registries.test.ts)
+Source: [lines 3–28 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/omega-app-options/registries.ts#L3-L28) · Tested by: [`examples/docs/components/agents/options/omega-app-options/registries.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/omega-app-options/registries.test.ts)
 
 </div>
 
@@ -189,7 +207,7 @@ export async function main(keyFromYourVault: string) {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 5–19 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/run-and-provider-from-model.ts#L5-L19) · Tested by: [`examples/docs/components/agents/options/run-agent-options/run-and-provider-from-model.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/run-and-provider-from-model.test.ts)
+Source: [lines 5–19 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/run-and-provider-from-model.ts#L5-L19) · Tested by: [`examples/docs/components/agents/options/run-agent-options/run-and-provider-from-model.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/run-and-provider-from-model.test.ts)
 
 </div>
 
@@ -236,7 +254,7 @@ export function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 14–33 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/omega-app-options/controller.ts#L14-L33) · Tested by: [`examples/docs/components/agents/options/omega-app-options/controller.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/omega-app-options/controller.test.ts)
+Source: [lines 14–33 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/omega-app-options/controller.ts#L14-L33) · Tested by: [`examples/docs/components/agents/options/omega-app-options/controller.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/omega-app-options/controller.test.ts)
 
 </div>
 
@@ -278,7 +296,7 @@ export function statedRuntime() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 35–48 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/omega-app-options/controller.ts#L35-L48) · Tested by: [`examples/docs/components/agents/options/omega-app-options/controller.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/omega-app-options/controller.test.ts)
+Source: [lines 35–48 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/omega-app-options/controller.ts#L35-L48) · Tested by: [`examples/docs/components/agents/options/omega-app-options/controller.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/omega-app-options/controller.test.ts)
 
 </div>
 
@@ -312,7 +330,7 @@ export async function unbounded() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 6–19 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/max-turns.ts#L6-L19) · Tested by: [`examples/docs/components/agents/options/run-agent-options/max-turns.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/max-turns.test.ts)
+Source: [lines 6–19 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/max-turns.ts#L6-L19) · Tested by: [`examples/docs/components/agents/options/run-agent-options/max-turns.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/max-turns.test.ts)
 
 </div>
 
@@ -349,7 +367,7 @@ Output checked in CI
 
 Each notice goes on one request and is not kept in the conversation. Their wording is fixed: the budget notice speaks of file deliverables and verifiers as well as answers, whatever the agent does. With `maxTurns: 1` there is no budget notice.
 
-Setting `unboundedTurns: true` removes the limit, the notices and the final call. Use it only when something else bounds the run, such as a `spendBudget` or a `signal`. Raise `maxTurns` for agents that chain many tool calls; lower it to cap cost on agents that should answer in one or two steps. The runtime's cap on tool calls, `maxToolCalls`, is not an option of `runAgent` or `app.run` ([known issues](/docs/omega/help/known-issues#maxtoolcalls-is-set-only-through-the-runtime)).
+Setting `unboundedTurns: true` removes the limit, the notices and the final call. Use it only when something else bounds the run, such as a `spendBudget` or a `signal`. Raise `maxTurns` for agents that chain many tool calls; lower it to cap cost on agents that should answer in one or two steps. To cap tool calls instead, pass `maxToolCalls` to `app.run` or `runAgent({ run })`; it applies to each agent run, so each hop of a routed handoff gets the full cap.
 
 ### Tool input: `validateToolInput`
 
@@ -366,7 +384,7 @@ Setting `unboundedTurns: true` removes the limit, the notices and the final call
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 23–26 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/validate-tool-input.ts#L23-L26) · Tested by: [`examples/docs/components/agents/options/run-agent-options/validate-tool-input.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/validate-tool-input.test.ts)
+Source: [lines 23–26 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/validate-tool-input.ts#L23-L26) · Tested by: [`examples/docs/components/agents/options/run-agent-options/validate-tool-input.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/validate-tool-input.test.ts)
 
 </div>
 
@@ -374,6 +392,16 @@ Source: [lines 23–26 on GitHub](https://github.com/future-agi/omega/blob/618ac
 2. `false`: the call reaches `execute` with the number.
 
 Leave it on. Turn it off only for a tool that expects looser input than its schema states, and then check the input in `execute`. It applies to the registry the app builds from a `tools` list; a `ToolRegistry` you pass keeps its own setting. [Tools](/docs/omega/components/tools) lists the JSON Schema keywords the validator checks.
+
+### Tool results: `redactToolResultSecrets`
+
+`redactToolResultSecrets: true` screens every tool result before the model reads it, after any `projectResultForModel`. A scalar under a secret-like field name (`apiKey`, `password`, `token`, ...) becomes `[redacted]`, and a secret-shaped span in a string (an `sk-...` key, an AWS access key id, a JWT, a private key, a password in a URL) becomes `[REDACTED:<detector>]`; the trace records `tool.result.redacted` with the count. `RunOutput.toolResults` keeps the original. The default, `false`, sends each result as the tool returned it. Turn it on when tools may return credentials the model must not read. The screen knows fixed shapes and names only: a secret in another format passes, and a harmless value under a name like `token` is redacted. [Security](/docs/omega/production/security#secrets) covers the other places secrets are handled.
+
+### Middleware and call limits: `middleware`, `maxModelCalls`, `toolCallLimits`
+
+`middleware` is a list of hooks the runtime calls before and after every model call and tool call of every run: `beforeModel`, `afterModel`, `beforeTool` and `afterTool` may each return a replacement request, response, set of arguments or result. There is none by default. Use it for a rule that applies to every call, such as tidying the arguments the model passes or removing fields the model must not read. A hook that throws rejects the run. [Run middleware](/docs/omega/components/middleware-and-wrappers#run-middleware) runs it.
+
+`maxModelCalls` caps the model requests of one run, and `toolCallLimits` the calls of each tool it names, as in `{ search_flights: 2 }`, or of all tools together under the key `"*"`. Neither is set by default. Past either, the run throws `OmegaRunLimitExceededError` with code `OMEGA_MODEL_CALL_LIMIT` or `OMEGA_TOOL_CALL_LIMIT`, so set them above what a normal run needs, as a stop for a runaway loop. Each `run` counts on its own, so each hop of a routed handoff starts again from 0. [Limit model and tool calls](/docs/omega/components/middleware-and-wrappers#limit-model-and-tool-calls) runs both.
 
 ### Approvals: `approveTool`, `approvalRiskThreshold`, `approvalRequired`
 
@@ -424,7 +452,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 13–50 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/approvals.ts#L13-L50) · Tested by: [`examples/docs/components/agents/options/run-agent-options/approvals.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/approvals.test.ts)
+Source: [lines 13–50 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/approvals.ts#L13-L50) · Tested by: [`examples/docs/components/agents/options/run-agent-options/approvals.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/approvals.test.ts)
 
 </div>
 
@@ -433,7 +461,7 @@ Source: [lines 13–50 on GitHub](https://github.com/future-agi/omega/blob/618ac
 3. `approvalRiskThreshold: "medium"` also sends tools annotated `risk: "medium"` to the handler.
 4. `approvalRequired` adds an approval step for a call the tool's own annotations would let run, here the unannotated `lookup_order`.
 
-A call needs approval when its tool's approval policy is `always`, when its `risk` is at or above `approvalRiskThreshold` (default `high`), or when it is marked `destructive` with no policy. A tool with no annotations never asks unless `approvalRequired` says so. With no `approveTool`, every call that needs approval is refused, so a destructive tool fails safe. A refusal reaches the model as a failed tool result carrying the handler's `reason`. [Approvals and human in the loop](/docs/omega/components/approvals-and-hitl) covers persisted approvals and approval policies.
+A call needs approval when its tool's approval policy is `always`, when its `risk` is at or above `approvalRiskThreshold` (default `high`), or when it is marked `destructive` with no policy. A tool with no annotations never asks unless `approvalRequired` says so, or `unannotatedTools` is `"ask"`. That option's default, `"allow"`, runs a tool that has no `annotations` unasked; `"ask"` sends every call of such a tool to `approveTool`, so with no handler it is refused. Set `"ask"` when tools come from code you have not reviewed. With no `approveTool`, every call that needs approval is refused, so a destructive tool fails safe. A refusal reaches the model as a failed tool result carrying the handler's `reason`. [Approvals and human in the loop](/docs/omega/components/approvals-and-hitl) covers persisted approvals and approval policies.
 
 ### Authorization: `preActionAuthorizer`, `syscallTable`, `syscallPrincipal`
 
@@ -456,7 +484,7 @@ A call needs approval when its tool's approval policy is `always`, when its `ris
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 14–23 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/pre-action-authorizer.ts#L14-L23) · Tested by: [`examples/docs/components/agents/options/run-agent-options/pre-action-authorizer.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/pre-action-authorizer.test.ts)
+Source: [lines 14–23 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/pre-action-authorizer.ts#L14-L23) · Tested by: [`examples/docs/components/agents/options/run-agent-options/pre-action-authorizer.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/pre-action-authorizer.test.ts)
 
 </div>
 
@@ -518,7 +546,7 @@ export async function main(withPrincipal = true) {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 30–72 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/syscall-table.ts#L30-L72) · Tested by: [`examples/docs/components/agents/options/run-agent-options/syscall-table.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/syscall-table.test.ts)
+Source: [lines 30–72 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/syscall-table.ts#L30-L72) · Tested by: [`examples/docs/components/agents/options/run-agent-options/syscall-table.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/syscall-table.test.ts)
 
 </div>
 
@@ -612,7 +640,7 @@ export async function main(recordUnprivileged = true) {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 13–66 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/create-syscall-table-options/table.ts#L13-L66) · Tested by: [`examples/docs/components/agents/options/create-syscall-table-options/table.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/create-syscall-table-options/table.test.ts)
+Source: [lines 13–66 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/create-syscall-table-options/table.ts#L13-L66) · Tested by: [`examples/docs/components/agents/options/create-syscall-table-options/table.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/create-syscall-table-options/table.test.ts)
 
 </div>
 
@@ -642,7 +670,7 @@ Source: [lines 13–66 on GitHub](https://github.com/future-agi/omega/blob/618ac
 <details>
 <summary>Source</summary>
 
-`createSyscallTable` defaults the clock, records an unprivileged call only with `recordUnprivileged`, merges the principal's capabilities into the policy as one more role, and checks each grant with the tool's name as the resource id (`packages/core/src/harness-os/syscall/table.ts:82-172`, `packages/core/src/harness-os/syscall/table.ts:223-241`). A capability set with `full` maps to `*` on `*` (`packages/core/src/harness-os/syscall/table.ts:187-196`). A grant matches on resource, action and resource ids, and `defaultDecision` applies when none does (`packages/core/src/operation-authorization.ts:82-110`, `packages/core/src/operation-authorization.ts:352-361`). The ledger lists by `recordedAt`, then by entry id, newest first (`packages/core/src/audit-log-store.ts:130-140`), and an entry id is its position in the ledger (`packages/core/src/audit-log-store.ts:151-153`).
+`createSyscallTable` defaults the clock, records an unprivileged call only with `recordUnprivileged`, merges the principal's capabilities into the policy as one more role, and checks each grant with the tool's name as the resource id (`packages/core/src/harness-os/syscall/table.ts:82-172`, `packages/core/src/harness-os/syscall/table.ts:223-241`). A capability set with `full` maps to `*` on `*` (`packages/core/src/harness-os/syscall/table.ts:187-196`). A grant matches on resource, action and resource ids, and `defaultDecision` applies when none does (`packages/core/src/operation-authorization.ts:82-110`, `packages/core/src/operation-authorization.ts:352-361`). The ledger lists by the `recordedAt` instant, then by entry id, newest first (`packages/core/src/audit-log-store.ts:162-175`), and an entry id is its position in the ledger (`packages/core/src/audit-log-store.ts:186-188`).
 
 </details>
 
@@ -667,7 +695,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 6–15 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/contract-policy.ts#L6-L15) · Tested by: [`examples/docs/components/agents/options/run-agent-options/contract-policy.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/contract-policy.test.ts)
+Source: [lines 6–15 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/contract-policy.ts#L6-L15) · Tested by: [`examples/docs/components/agents/options/run-agent-options/contract-policy.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/contract-policy.test.ts)
 
 </div>
 
@@ -688,7 +716,7 @@ Without a `contractPolicy`, a run checks only that the model, tools and skills i
 | `requireSandboxCommandAllowlist` | — | — | `true` |
 | `requiredLearningReviewClasses` | — | — | `safety`, `procedure` |
 
-Use `release` or a policy of your own in production apps, so an agent that lost its sandbox or its approval annotations fails before it runs. Two cases refuse agents you may not expect. Both `release` and `enterprise` refuse every agent that lists `handoffs` at run time (see `requireResolvedHandoffs` below). `enterprise` also refuses an agent with no tools: the contract warns about one, and the policy counts every warning as an error.
+Use `release` or a policy of your own in production apps, so an agent that lost its sandbox or its approval annotations fails before it runs. Two cases refuse agents you may not expect. Both `release` and `enterprise` refuse an agent whose `handoffs` name an agent that is not registered on the app (see `requireResolvedHandoffs` below). `enterprise` also refuses an agent with no tools: the contract warns about one, and the policy counts every warning as an error.
 
 #### AgentContractPolicy
 
@@ -772,7 +800,7 @@ export async function main(
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 12–60 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/contract-policy-custom.ts#L12-L60) · Tested by: [`examples/docs/components/agents/options/run-agent-options/contract-policy-custom.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/contract-policy-custom.test.ts)
+Source: [lines 12–60 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/contract-policy-custom.ts#L12-L60) · Tested by: [`examples/docs/components/agents/options/run-agent-options/contract-policy-custom.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/contract-policy-custom.test.ts)
 
 </div>
 
@@ -787,7 +815,7 @@ Every field left unset adds no check, and every error the contract itself finds 
 
 - **`id`, `name` and `description`.** `id` names the policy in the failure message and on the verdict, `custom` when absent. `name` appears in the sandbox messages, and is the `id` when absent. `description` is kept, not read.
 - **`allowContractWarnings` and `deniedIssueCodes`.** The contract warns, without failing, about six things. Three are about the sandbox: no sandbox policy (`sandbox.unspecified`), `sandbox.mode: "none"` (`sandbox.none`), and a `local` or `docker` sandbox with no `root` (`sandbox.missing_root`). The others are an agent with no tools (`tools.empty`), a modality its model does not support, and automatic learning with no review classes. `allowContractWarnings: false` makes every warning an error; `deniedIssueCodes` makes only the codes it lists errors.
-- **`requireResolvedModel`, `requireResolvedTools`, `requireResolvedSkills` and `requireResolvedHandoffs`.** At run time a missing model, tool or skill already stops the run as `Agent contract blocked:`, before the policy. `requireResolvedTools` also refuses a tool whose `annotations.metadata.preview` is `true`. `requireResolvedHandoffs` refuses every agent that lists `handoffs`. A run does not check handoff targets against the app's agents, so each one counts as unresolved. The error reads `policy.handoff_unresolved $.handoffs[0]: Handoff 'billing' must be resolved before this policy passes.` Leave the field unset in a policy for agents that hand off.
+- **`requireResolvedModel`, `requireResolvedTools`, `requireResolvedSkills` and `requireResolvedHandoffs`.** At run time a missing model, tool or skill already stops the run as `Agent contract blocked:`, before the policy. `requireResolvedTools` also refuses a tool whose `annotations.metadata.preview` is `true`. `requireResolvedHandoffs` checks each handoff target against the agents the run knows: `createOmega` and `runAgent` pass the app's registered agents (an agent registered later counts too), `runtime.run` takes them as the run option `agents`, and a bare `OmegaRuntime` otherwise reads its `knownAgents` option. A target missing from them stops the run as `Agent contract blocked:` with `$.handoffs[0]: No handoff target agent is available for 'billing'.` A policy without `requireResolvedHandoffs` does not check targets, so an unregistered one does not block the run. A bare runtime with neither cannot resolve a target, and the policy refuses it with `policy.handoff_unresolved $.handoffs[0]: Handoff 'billing' must be resolved before this policy passes.`
 - **`allowUnsupportedModalities`.** `false` fails an agent whose `modalities` include a kind its model's provider does not support. Unset, that is a warning only.
 - **`allowedSandboxModes` and `requireSandboxCommandAllowlist`.** The modes are `none`, `local`, `docker`, `remote` and `unspecified`: a plain `AgentSpec` with no `sandbox` is `unspecified`, while `agent()` gives an agent with no `sandbox` the mode `none`. `requireSandboxCommandAllowlist` fails a `local`, `docker` or `remote` sandbox without a non-empty `commandAllowlist`.
 - **`maxRisk`, `requireApprovalAtOrAbove` and `requireEvidenceAtOrAbove`.** They read each tool's `annotations.risk`; a tool without one is never checked. `maxRisk` fails the agent when a tool's risk is above it; `"none"` fails it when any tool declares a risk. A tool counts as requiring approval when its `approval.mode` is `always` or `on-risk`, or when it is `destructive` with no approval policy. It captures evidence when `annotations.evidence.required` is `true`.
@@ -799,7 +827,7 @@ Pair `requireApprovalAtOrAbove` with the same `approvalRiskThreshold` on the run
 <details>
 <summary>Source</summary>
 
-The built-in policies are at `packages/core/src/agent-contract.ts:260-300` and `resolveAgentContractPolicy` at `packages/core/src/agent-contract.ts:335-344`. `parseAgentContractPolicy` refuses unknown fields and values (`packages/core/src/agent-contract.ts:346-400`) and waivers without a reason or without a code or path (`packages/core/src/agent-contract.ts:770-800`). Each field's check is in `evaluateAgentContractPolicy` (`packages/core/src/agent-contract.ts:484-650`), waivers apply at `packages/core/src/agent-contract.ts:811-857`, and a tool counts as requiring approval by `toolRequiresApproval` (`packages/core/src/agent-contract.ts:1191-1196`). The contract's warnings are at `packages/core/src/agent-contract.ts:419-434` and `packages/core/src/agent-contract.ts:1144-1175`, and an unset `reviewRequiredFor` counts as `safety` and `procedure` at `packages/core/src/agent-contract.ts:1134-1142`. A run builds the contract without the app's agents and checks it before the first model call (`packages/core/src/runtime.ts:1461-1498`), so each handoff target stays `declared` (`packages/core/src/agent-contract.ts:1058-1079`).
+The built-in policies are at `packages/core/src/agent-contract.ts:260-300` and `resolveAgentContractPolicy` at `packages/core/src/agent-contract.ts:335-344`. `parseAgentContractPolicy` refuses unknown fields and values (`packages/core/src/agent-contract.ts:346-400`) and waivers without a reason or without a code or path (`packages/core/src/agent-contract.ts:770-800`). Each field's check is in `evaluateAgentContractPolicy` (`packages/core/src/agent-contract.ts:484-650`), waivers apply at `packages/core/src/agent-contract.ts:811-857`, and a tool counts as requiring approval by `toolRequiresApproval` (`packages/core/src/agent-contract.ts:1191-1196`). The contract's warnings are at `packages/core/src/agent-contract.ts:419-434` and `packages/core/src/agent-contract.ts:1144-1175`, and an unset `reviewRequiredFor` counts as `safety` and `procedure` at `packages/core/src/agent-contract.ts:1134-1142`. Under a policy that sets `requireResolvedHandoffs` a run builds the contract with the run option `agents`, or else its `knownAgents`, and under any policy it checks the contract before the first model call (`packages/core/src/runtime.ts:1590-1628`); `app.run` passes its registered agents for an agent with `handoffs` (`packages/core/src/framework.ts:4052-4065`), `createOmega` sets `knownAgents` to them (`packages/core/src/framework.ts:1436`), and handoff targets resolve at `packages/core/src/agent-contract.ts:1058-1079`.
 
 </details>
 
@@ -880,7 +908,7 @@ export function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 3–46 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/options-rem/ot4/agent-contract-options/contract.ts#L3-L46) · Tested by: [`examples/docs/options-rem/ot4/agent-contract-options/contract.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/options-rem/ot4/agent-contract-options/contract.test.ts)
+Source: [lines 3–46 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/options-rem/ot4/agent-contract-options/contract.ts#L3-L46) · Tested by: [`examples/docs/options-rem/ot4/agent-contract-options/contract.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/options-rem/ot4/agent-contract-options/contract.test.ts)
 
 </div>
 
@@ -899,7 +927,7 @@ Pass the same registries the app uses, so the contract matches what a run would 
 <details>
 <summary>Source</summary>
 
-The options and `createAgentContract`: `packages/core/src/agent-contract.ts:115-121`, `packages/core/src/agent-contract.ts:406-474`. The resolvers: `packages/core/src/agent-contract.ts:977-1079`. The status rule: `packages/core/src/agent-contract.ts:1198-1206`. The contract a run builds: `packages/core/src/runtime.ts:1461-1465`.
+The options and `createAgentContract`: `packages/core/src/agent-contract.ts:115-121`, `packages/core/src/agent-contract.ts:406-474`. The resolvers: `packages/core/src/agent-contract.ts:977-1079`. The status rule: `packages/core/src/agent-contract.ts:1198-1206`. The contract a run builds: `packages/core/src/runtime.ts:1590-1595`.
 
 </details>
 
@@ -939,7 +967,7 @@ The options and `createAgentContract`: `packages/core/src/agent-contract.ts:115-
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 8–32 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/tool-concurrency.ts#L8-L32) · Tested by: [`examples/docs/components/agents/options/run-agent-options/tool-concurrency.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/tool-concurrency.test.ts)
+Source: [lines 8–32 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/tool-concurrency.ts#L8-L32) · Tested by: [`examples/docs/components/agents/options/run-agent-options/tool-concurrency.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/tool-concurrency.test.ts)
 
 </div>
 
@@ -948,6 +976,10 @@ Source: [lines 8–32 on GitHub](https://github.com/future-agi/omega/blob/618ac9
 3. The same field on an agent's spec overrides the runtime default for that agent.
 
 The default is 1: a turn's tool calls run one after another. Only calls to tools annotated `readOnly: true` that need no approval can overlap, unless the tool is marked for serial execution or sets `repeatPolicy: "reuse-until-mutation"`. Every other call, the handoff tool's included, runs alone and in order. Results reach the model in the order the model asked for them either way. Raise it when an agent makes several independent lookups per turn.
+
+### Tool time limit: `toolTimeoutMs`
+
+`toolTimeoutMs` sets the longest one tool call may run, in milliseconds; there is no limit by default. A call still running at the limit becomes a failed result, `Tool <name> timed out after <n> ms.`, which the model reads like any other tool error, and the call's `context.signal` is aborted so a tool that passes it on stops (an MCP tool tells its server to cancel). A tool's own `annotations.timeoutMs` wins over it. Set it when a tool that hangs must not hold the run; a body that ignores the signal keeps running in the background. See [Tools](/docs/omega/components/tools#defining-a-tool).
 
 ### Streaming: `streaming`
 
@@ -981,7 +1013,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 5–25 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/streaming.ts#L5-L25) · Tested by: [`examples/docs/components/agents/options/run-agent-options/streaming.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/streaming.test.ts)
+Source: [lines 5–25 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/streaming.ts#L5-L25) · Tested by: [`examples/docs/components/agents/options/run-agent-options/streaming.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/streaming.test.ts)
 
 </div>
 
@@ -1017,7 +1049,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 7–22 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/stores.ts#L7-L22) · Tested by: [`examples/docs/components/agents/options/run-agent-options/stores.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/stores.test.ts)
+Source: [lines 7–22 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/stores.ts#L7-L22) · Tested by: [`examples/docs/components/agents/options/run-agent-options/stores.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/stores.test.ts)
 
 </div>
 
@@ -1025,6 +1057,8 @@ Source: [lines 7–22 on GitHub](https://github.com/future-agi/omega/blob/618ac9
 2. The store that learning items go to.
 
 These runtime options say where records go; the agent's `memory` and `learning` options say what to keep. Omitted, each is a new in-memory store, which keeps nothing after the process exits. Pass a durable store to keep memory between processes ([Memory stores](/docs/omega/memory/stores)). `skills` is the `SkillRegistry` that agents' `skills` names resolve against; [Agents](/docs/omega/components/agents#skills) shows it.
+
+`memoryWriteGate` screens every record the agent loop writes to `memory`: the automatic conversation writes, `context.remember` and learning promotions. `true` runs the `@omega/memory` write gate with its defaults (a secret refuses the write, personal data is masked, a poison finding is recorded on the record); a `MemoryWriteGate` or its options configure it. The default, `false`, stores records as written. A refused write is traced as `memory.write.rejected`: an automatic write or a learning promotion is skipped and the run goes on (a skipped promotion leaves its learning item unpromoted), and `context.remember` throws. An admitted record is stored with the gate's redactions. Writes outside the loop, such as `store.put()`, the learning store's own items and the memory writes of `app.learnFromTrace` and `app.learnFromTraceTrend`, are not screened. [Write guards](/docs/omega/memory/write-guards) explains the detectors.
 
 ### Traces and context records: `trace`, `contextVersions`, `contextCapture`
 
@@ -1054,7 +1088,7 @@ These runtime options say where records go; the agent's `memory` and `learning` 
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 12–28 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/trace-and-context.ts#L12-L28) · Tested by: [`examples/docs/components/agents/options/run-agent-options/trace-and-context.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/trace-and-context.test.ts)
+Source: [lines 12–28 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/trace-and-context.ts#L12-L28) · Tested by: [`examples/docs/components/agents/options/run-agent-options/trace-and-context.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/trace-and-context.test.ts)
 
 </div>
 
@@ -1088,7 +1122,7 @@ Omitted, `trace` is an in-memory sink, plus a file sink when `OMEGA_TRACE_FILE` 
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 25–37 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/sandbox-factory.ts#L25-L37) · Tested by: [`examples/docs/components/agents/options/run-agent-options/sandbox-factory.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/sandbox-factory.test.ts)
+Source: [lines 25–37 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/sandbox-factory.ts#L25-L37) · Tested by: [`examples/docs/components/agents/options/run-agent-options/sandbox-factory.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/sandbox-factory.test.ts)
 
 </div>
 
@@ -1122,7 +1156,7 @@ Omitted, each run's sandbox comes from the agent's `sandbox` policy. Use a facto
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 13–26 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/executed-verifier-sandbox.ts#L13-L26) · Tested by: [`examples/docs/components/agents/options/run-agent-options/executed-verifier-sandbox.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/executed-verifier-sandbox.test.ts)
+Source: [lines 13–26 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/executed-verifier-sandbox.ts#L13-L26) · Tested by: [`examples/docs/components/agents/options/run-agent-options/executed-verifier-sandbox.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/executed-verifier-sandbox.test.ts)
 
 </div>
 
@@ -1154,7 +1188,7 @@ export async function main(model = "openai:gpt-4o-mini") {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 10–20 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/get-started/first-real-model.ts#L10-L20) · Tested by: [`examples/docs/get-started/first-real-model.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/get-started/first-real-model.test.ts)
+Source: [lines 10–20 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/get-started/first-real-model.ts#L10-L20) · Tested by: [`examples/docs/get-started/first-real-model.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/get-started/first-real-model.test.ts)
 
 </div>
 
@@ -1186,7 +1220,7 @@ A spend budget prices each model call before it is sent and refuses a call that 
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 16–30 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/journal.ts#L16-L30) · Tested by: [`examples/docs/components/agents/options/run-agent-options/journal.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/journal.test.ts)
+Source: [lines 16–30 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/journal.ts#L16-L30) · Tested by: [`examples/docs/components/agents/options/run-agent-options/journal.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/journal.test.ts)
 
 </div>
 
@@ -1223,7 +1257,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 6–22 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/rot-detector.ts#L6-L22) · Tested by: [`examples/docs/components/agents/options/run-agent-options/rot-detector.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-agent-options/rot-detector.test.ts)
+Source: [lines 6–22 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/rot-detector.ts#L6-L22) · Tested by: [`examples/docs/components/agents/options/run-agent-options/rot-detector.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-agent-options/rot-detector.test.ts)
 
 </div>
 
@@ -1278,7 +1312,7 @@ export async function main(detector: keyof typeof detectors) {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 5–30 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/context-rot-detector-options/detector.ts#L5-L30) · Tested by: [`examples/docs/components/agents/options/context-rot-detector-options/detector.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/context-rot-detector-options/detector.test.ts)
+Source: [lines 5–30 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/context-rot-detector-options/detector.ts#L5-L30) · Tested by: [`examples/docs/components/agents/options/context-rot-detector-options/detector.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/context-rot-detector-options/detector.test.ts)
 
 </div>
 
@@ -1290,13 +1324,13 @@ Source: [lines 5–30 on GitHub](https://github.com/future-agi/omega/blob/618ac9
 
 - **`interactive`** chooses the label of a signal that `dispositions` does not name: `halt_needs_review` when `false`, the default, and `pause` when `true`. Both stop the run the same way, with no further model call and an empty `content`. The label tells the code that reads `result.contextRot` whether a person is watching, and a [context manager](/docs/omega/components/context-engineering#monitorthresholds) compares it with its `escalateRotSeverity`.
 - **`dispositions`** sets the label per kind, over `interactive`. `continue_logged` records the signal and lets the run go on, so the model plans on the result; `pause` and `halt_needs_review` stop the run. Use `continue_logged` to measure how often a check would fire before you let it stop runs.
-- **`kinds`** lists the checks to run, and replaces the default list, `empty_result_consumed` and `shape_mismatch`. `shape_mismatch` checks a result against the tool's declared `outputSchema` ([Tools](/docs/omega/components/tools)); a tool without one is never flagged. The two other kinds are accepted but never fire inside a run: `dangling_reference` needs the call's arguments and the earlier results, which the runtime does not pass to the detector, and `plan_divergence` is reserved and flags nothing. The test calls the detector's `inspect` directly with those inputs, and there `dangling_reference` fires.
+- **`kinds`** lists the checks to run, and replaces the default list, `empty_result_consumed` and `shape_mismatch`. `shape_mismatch` checks a result against the tool's declared `outputSchema` with the keywords tool input is checked with, `pattern`, `format` and `anyOf`/`oneOf`/`allOf` included ([Tools](/docs/omega/components/tools)); a tool without one is never flagged. The two other kinds are accepted but never fire inside a run: `dangling_reference` needs the call's arguments and the earlier results, which the runtime does not pass to the detector, and `plan_divergence` is reserved and flags nothing. The test calls the detector's `inspect` directly with those inputs, and there `dangling_reference` fires.
 - **`flagEmptyResults`** is `true` by default. `false` switches off the empty-result check alone. A result counts as empty when the call succeeded and its content is `null`, a blank string, an empty array or an object with no keys; a failed tool result, `0` and `false` are never empty.
 
 <details>
 <summary>Source</summary>
 
-The options and their defaults are at `packages/core/src/context-rot.ts:89-113`. The detector runs the schema check first, then the empty-result check on a successful result only, then the dangling-reference check only when the call's arguments and the earlier outputs are given; `plan_divergence` returns nothing (`packages/core/src/context-rot.ts:136-207`). Emptiness is decided at `packages/core/src/context-rot.ts:232-240`. The runtime passes the detector the result, the call id, the turn and the tool, traces each signal, and stops the loop on `pause` or `halt_needs_review` (`packages/core/src/runtime.ts:4209-4233`, `packages/core/src/context-rot.ts:227-230`).
+The options and their defaults are at `packages/core/src/context-rot.ts:89-113`. The detector runs the schema check first, then the empty-result check on a successful result only, then the dangling-reference check only when the call's arguments and the earlier outputs are given; `plan_divergence` returns nothing (`packages/core/src/context-rot.ts:136-207`). Emptiness is decided at `packages/core/src/context-rot.ts:232-240`. The runtime passes the detector the result, the call id, the turn and the tool, traces each signal, and stops the loop on `pause` or `halt_needs_review` (`packages/core/src/runtime.ts:4530-4554`, `packages/core/src/context-rot.ts:227-230`).
 
 </details>
 
@@ -1321,7 +1355,7 @@ The last seven share one example, [Adaptive helpers](/docs/omega/components/runt
 <details>
 <summary>Source</summary>
 
-The runtime options and their defaults are declared on `OmegaRuntimeOptions` (`packages/core/src/runtime.ts:858-1173`). `createOmega` splits the app fields from the runtime fields (`packages/core/src/framework.ts:1308-1334`), builds the provider registry with `echo` first and the tool registry with validation on (`packages/core/src/framework.ts:4145-4168`), and refuses a plain spec that lists a tool object (`packages/core/src/framework.ts:4261-4276`). `getAgent` throws for an unknown id or a missing default (`packages/core/src/framework.ts:1357-1367`). `runAgent` uses `providerFromModel` only when no providers are given (`packages/core/src/framework.ts:2020-2028`). The turn limit, the budget notice and the final-response retry are at `packages/core/src/runtime.ts:1339`, `packages/core/src/runtime.ts:2073-2077` and `packages/core/src/runtime.ts:2457-2465`, and both notices are added to one request only (`packages/core/src/runtime.ts:2226-2243`). The check order is at `packages/core/src/runtime.ts:3222-3228`, `packages/core/src/runtime.ts:3500-3507`, `packages/core/src/runtime.ts:3549-3556` and `packages/core/src/runtime.ts:3592-3594`, and the approval rule is `toolApprovalReason` (`packages/core/src/runtime.ts:5284-5307`). The syscall check and its blocked result are at `packages/core/src/runtime.ts:3592-3635`; the table allows a tool that declares nothing without a record unless `recordUnprivileged` is set, and denies a call when any requirement is not granted, naming the first in its reason (`packages/core/src/harness-os/syscall/table.ts:82-173`); the policy's `defaultDecision` falls back to `deny` (`packages/core/src/harness-os/syscall/table.ts:224-233`). The executed-spec verifier's sandbox is built at `packages/core/src/runtime.ts:1679-1687`, a sandbox without isolated attempts gives the verdict at `packages/core/src/runtime.ts:452-462`, and `DockerSandbox` provides the attempts (`packages/core/src/sandbox.ts:1573-1580`). `"required"` streaming refuses a provider without `stream()` at `packages/core/src/runtime.ts:4825-4827`. An explicit empty `tools` list runs with a strict allowlist through the app (`packages/core/src/framework.ts:3764-3771`). The serial-call rule for tool concurrency is at `packages/core/src/runtime.ts:3982-4001`. The controller's defaults and checks are at `packages/core/src/framework.ts:1311-1326` and `packages/core/src/canonical-agent-controller.ts:239-257`, and the organs it lists are at `packages/core/src/canonical-agent-controller.ts:195-207`.
+The runtime options and their defaults are declared on `OmegaRuntimeOptions` (`packages/core/src/runtime.ts:874-1244`), and `middleware`, `maxModelCalls` and `toolCallLimits` on the `RuntimeMiddlewareOptions` it extends (`packages/core/src/runtime-middleware.ts:89-116`). `createOmega` splits the app fields from the runtime fields (`packages/core/src/framework.ts:1428-1457`), builds the provider registry with `echo` first and the tool registry with validation on (`packages/core/src/framework.ts:4443-4469`), and refuses a plain spec that lists a tool object (`packages/core/src/framework.ts:4564-4580`). `getAgent` throws for an unknown id or a missing default (`packages/core/src/framework.ts:1495-1505`). `runAgent` uses `providerFromModel` only when no providers are given (`packages/core/src/framework.ts:2164-2172`). The turn limit, the budget notice and the final-response retry are at `packages/core/src/runtime.ts:1427`, `packages/core/src/runtime.ts:2283-2287` and `packages/core/src/runtime.ts:2703-2711`, and both notices are added to one request only (`packages/core/src/runtime.ts:2438-2455`). The check order is at `packages/core/src/runtime.ts:3490-3496`, `packages/core/src/runtime.ts:3783-3790`, `packages/core/src/runtime.ts:3835-3842` and `packages/core/src/runtime.ts:3878-3880`, and the approval rule is `toolApprovalReason` (`packages/core/src/runtime.ts:5495-5518`). The syscall check and its blocked result are at `packages/core/src/runtime.ts:3878-3921`; the table allows a tool that declares nothing without a record unless `recordUnprivileged` is set, and denies a call when any requirement is not granted, naming the first in its reason (`packages/core/src/harness-os/syscall/table.ts:82-173`); the policy's `defaultDecision` falls back to `deny` (`packages/core/src/harness-os/syscall/table.ts:224-233`). The executed-spec verifier's sandbox is built at `packages/core/src/runtime.ts:1866-1874`, a sandbox without isolated attempts gives the verdict at `packages/core/src/runtime.ts:460-470`, and `DockerSandbox` provides the attempts (`packages/core/src/sandbox.ts:1684-1691`). `"required"` streaming refuses a provider without `stream()` at `packages/core/src/runtime.ts:5191-5193`. An explicit empty `tools` list runs with a strict allowlist through the app (`packages/core/src/framework.ts:4052-4065`). The serial-call rule for tool concurrency is at `packages/core/src/runtime.ts:4300-4322`. The controller's defaults and checks are at `packages/core/src/framework.ts:1431-1449` and `packages/core/src/canonical-agent-controller.ts:239-257`, and the organs it lists are at `packages/core/src/canonical-agent-controller.ts:195-207`.
 
 </details>
 
@@ -1337,7 +1371,7 @@ These go with one run: as the second argument of `runAgent` or `app.run`, or in 
 | `history` | [`Message[]`](/docs/omega/components/messages-and-multimodal#message) | No | — | Earlier conversation turns to start the run with, placed between the system message and the new `input` turn. When it is absent, the run starts from the system message and `input` only. |
 | `sessionId` | `string` | No | — | Session the run belongs to. It scopes session memory, traces and tool context. A new id is generated when it is absent. |
 | `userId` | `string` | No | — | User the run acts for. It scopes user-level memory and appears on the tool context and in traces. |
-| `orgId` | `string` | No | — | The organization (tenant) the run belongs to. It limits org-level memory recall to this org; automatic memory writes are session-scoped and do not use it. |
+| `orgId` | `string` | No | — | The organization (tenant) the run belongs to. It limits org-level memory recall to this org, and is stamped on the automatic memory writes. |
 | `workspaceId` | `string` | No | — | Workspace the run belongs to. It scopes workspace-level memory and appears on the tool context and in traces. |
 | `metadata` | `JsonObject` | No | — | Free-form JSON for the run. Tools read it from their execution context. |
 | `signal` | `AbortSignal` | No | — | Aborts the run. The run rejects with the signal's reason when it is an `Error` (an `AbortError` from `abort()`, a `TimeoutError` from `AbortSignal.timeout`), otherwise with `Error("Runtime run aborted.")`. A signal that is already aborted rejects the run before any model call. A tool call in flight is awaited first: pass `context.signal` on to the tool's work so it stops. |
@@ -1363,7 +1397,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 5–14 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-input/history.ts#L5-L14) · Tested by: [`examples/docs/components/agents/options/run-input/history.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-input/history.test.ts)
+Source: [lines 5–14 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-input/history.ts#L5-L14) · Tested by: [`examples/docs/components/agents/options/run-input/history.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-input/history.test.ts)
 
 </div>
 
@@ -1412,7 +1446,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 5–35 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-input/identity-and-metadata.ts#L5-L35) · Tested by: [`examples/docs/components/agents/options/run-input/identity-and-metadata.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-input/identity-and-metadata.test.ts)
+Source: [lines 5–35 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-input/identity-and-metadata.ts#L5-L35) · Tested by: [`examples/docs/components/agents/options/run-input/identity-and-metadata.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-input/identity-and-metadata.test.ts)
 
 </div>
 
@@ -1455,7 +1489,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 5–29 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-input/signal.ts#L5-L29) · Tested by: [`examples/docs/components/agents/options/run-input/signal.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/run-input/signal.test.ts)
+Source: [lines 5–29 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-input/signal.ts#L5-L29) · Tested by: [`examples/docs/components/agents/options/run-input/signal.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/run-input/signal.test.ts)
 
 </div>
 
@@ -1471,20 +1505,32 @@ A tool receives the same `signal` on its `context`, so long-running tools can st
 | --- | --- | --- | --- | --- |
 | `agentId` | `string` | No | — | Agent to run. When absent, the session's agent or the app's default agent runs. An unknown id throws `Unknown agent: <id>`. |
 | `onModelStreamEvent` | `RuntimeModelStreamEventHandler` | No | — | Called with each event of a streamed model call as it arrives, such as text deltas, so a UI can show the answer while it is written. It also follows a routed handoff to the next agent. |
-| `maxHandoffs` | `number` | No | `0` | Maximum number of agent-to-agent handoffs to auto-route within a single `run` call. Default `0` ⇒ no routing (a requested handoff is surfaced on `RunOutput.handoff` but not acted on). When > 0, the app re-runs the handoff target (carrying the transcript, `signal`, identity ids, `metadata` and `onModelStreamEvent`) up to this many hops, routing only to agents allowed by the source agent's `handoffs` allowlist. A route is never auto-routed when the source-agent `handoffPolicies` entry sets `requireApproval: true`, when the target is outside the source agent's `handoffs` allowlist, or when the target is not registered on the app: the handoff stays surfaced and `RunOutput.metadata.handoffBlocked` (`{ toAgentId, reason }`) says which. Reaching the `maxHandoffs` limit is not a block: the last handoff stays surfaced with no reason. |
-| `orgId` | `string` | No | — | The organization (tenant) the run belongs to. It limits org-level memory recall to this org; automatic memory writes are session-scoped and do not use it. |
+| `maxHandoffs` | `number` | No | `0` | Maximum number of agent-to-agent handoffs to auto-route within a single `run` call. Default `0` ⇒ no routing (a requested handoff is surfaced on `RunOutput.handoff` but not acted on). When > 0, the app re-runs the handoff target (carrying the transcript, `signal`, identity ids, `metadata` and `onModelStreamEvent`) up to this many hops, routing only to agents allowed by the source agent's `handoffs` allowlist. A route is not auto-routed when the source agent's `handoffPolicies` entry sets `requireApproval: true` and `approveHandoff` does not approve it, when the target is outside the `handoffs` allowlist, or when the target is not registered on the app: the handoff stays surfaced and `RunOutput.metadata.handoffBlocked` (`{ toAgentId, reason }`) says which. Reaching the `maxHandoffs` limit is not a block: the last handoff stays surfaced with no reason. |
+| `orgId` | `string` | No | — | The organization (tenant) the run belongs to. It limits org-level memory recall to this org, and is stamped on the automatic memory writes. |
 | `workspaceId` | `string` | No | — | Workspace the run belongs to. It scopes workspace-level memory and appears on the tool context and in traces. |
 | `sessionId` | `string` | No | — | Session the run belongs to. It scopes session memory, traces and tool context. A new id is generated when it is absent. |
 | `metadata` | `JsonObject` | No | — | Free-form JSON for the run. Tools read it from their execution context. |
 | `userId` | `string` | No | — | User the run acts for. It scopes user-level memory and appears on the tool context and in traces. |
 | `history` | [`Message[]`](/docs/omega/components/messages-and-multimodal#message) | No | — | Earlier conversation turns to start the run with, placed between the system message and the new `input` turn. When it is absent, the run starts from the system message and `input` only. |
 | `signal` | `AbortSignal` | No | — | Aborts the run. The run rejects with the signal's reason when it is an `Error` (an `AbortError` from `abort()`, a `TimeoutError` from `AbortSignal.timeout`), otherwise with `Error("Runtime run aborted.")`. A signal that is already aborted rejects the run before any model call. A tool call in flight is awaited first: pass `context.signal` on to the tool's work so it stops. |
+| `onModelResponse` | `RuntimeModelResponseHandler` | No | — | Called once after each completed model response, streamed or not. A handler that throws aborts the run. See `RuntimeModelResponseHandler`. |
+| `onToolPlan` | `RuntimeToolPlanHandler` | No | — | Called with a model response's tool calls right before any of them is authorized or run. See `RuntimeToolPlanHandler`. |
+| `onToolExecutionStarted` | `RuntimeToolExecutionStartedHandler` | No | — | Called when each tool call actually starts running, even while sibling calls still wait. Errors it throws are traced and do not change tool execution. |
+| `onToolExecutionSettled` | `RuntimeToolExecutionSettledHandler` | No | — | Called when each tool call finishes, with its result, before the turn's results are applied to the transcript. Errors it throws are traced and do not change tool execution. |
+| `onToolResult` | `RuntimeToolResultHandler` | No | — | Called with each tool result, in call order. It may return messages to append after the turn's tool messages, or `{ action: "finalize" }` to make the next model turn the final, tool-free one. |
+| `onTurnCommitted` | `RuntimeTurnCommittedHandler` | No | — | Called once per model turn with the whole transcript after the turn's tool results are applied. See `RuntimeTurnCommittedHandler`. |
+| `maxToolCalls` | `number` | No | — | The most tool calls this invocation may run. Calls past the limit get a failed result without being approved or run, and the runtime then makes one final model turn with tools disabled. When it is absent, there is no limit. |
+| `toolCallBudget` | [`RuntimeToolCallBudget`](/docs/omega/components/runtime-and-context-options#maxtoolcalls-and-toolcallbudget) | No | — | Optional aggregate budget shared across root and nested runtime invocations. Each provider plan claims synchronously before dispatch; unclaimed calls receive the same paired failure settlement as `maxToolCalls`. A malformed or throwing host budget fails closed for that plan. |
+| `approveHandoff` | `HandoffApprovalHandler` | No | — | Decides a routed handoff whose route sets `requireApproval: true`. The run waits: `approved: true` routes the handoff; any other answer leaves it surfaced with `metadata.handoffBlocked` carrying the refusal's reason. `metadata.handoffApprovals` lists each decision and is its only record: no trace event has it. A handler that throws rejects the run. Without it, a gated route is never routed. |
 
-`app.run` and `session.run` take these, and `runAgent` takes them as `run`. They are the `RunInput` fields except `input`, plus three:
+`app.run` and `session.run` take these, and `runAgent` takes them as `run`. They are the `RunInput` fields except `input`, plus these:
 
 - **`agentId`** picks the agent to run, like naming it as the first argument; the registries example above shows both. Omitted, the session's agent or the app's default agent runs.
 - **`onModelStreamEvent`** receives the model's stream events live; the streaming example above collects the text deltas. It receives nothing when `streaming` is `"off"`.
 - **`maxHandoffs`** is how many handoffs `app.run` routes in one call, 0 by default. [Agents](/docs/omega/components/agents#handoffs-and-handoffpolicies) shows a routed handoff and a blocked one.
+- **`approveHandoff`** decides a routed handoff whose route sets `requireApproval: true`. The run waits for it, routes the handoff on an approval, and on a refusal leaves it on `result.handoff` with `metadata.handoffBlocked`; every decision is in `metadata.handoffApprovals`. Unset, such a route is never routed. A handler that throws rejects the run. Set it when a person or a policy may let a gated route through; [Routes that need approval](/docs/omega/orchestration/handoffs-and-teams#routes-that-need-approval) shows it.
+- **`maxToolCalls`** and **`toolCallBudget`** cap the tool calls, as on `runtime.run`. Calls past the cap get a failed result without running, and the model must then answer. Unset, there is no cap. Each agent run of a routed handoff chain gets its own `maxToolCalls` count; one `toolCallBudget` object is shared by every hop, so use it to cap the chain. See [Limit turns and tool calls](/docs/omega/how-to/agents/limit-turns-and-tool-calls).
+- **`onModelResponse`**, **`onToolPlan`**, **`onToolExecutionStarted`**, **`onToolExecutionSettled`**, **`onToolResult`** and **`onTurnCommitted`** are the [run hooks](/docs/omega/components/events-and-hooks#the-run-hooks) of `runtime.run`, passed to every agent run, routed hops included. Unset, nothing is called. A hook that throws behaves as it does on `runtime.run`: `onModelResponse` aborts the run, the tool execution hooks only trace the error.
 
 Values in the options override the same fields of a `RunInput` object; `metadata` from both is merged.
 
@@ -1495,14 +1541,23 @@ Values in the options override the same fields of a `RunInput` object; `metadata
 | `id` | `string` | No | — | Session id applied to every run of the session. `sessionId` wins when both are set, and a new id is generated when neither is. |
 | `agentId` | `string` | No | — | Agent to run. When absent, the session's agent or the app's default agent runs. An unknown id throws `Unknown agent: <id>`. |
 | `onModelStreamEvent` | `RuntimeModelStreamEventHandler` | No | — | Called with each event of a streamed model call as it arrives, such as text deltas, so a UI can show the answer while it is written. It also follows a routed handoff to the next agent. |
-| `maxHandoffs` | `number` | No | `0` | Maximum number of agent-to-agent handoffs to auto-route within a single `run` call. Default `0` ⇒ no routing (a requested handoff is surfaced on `RunOutput.handoff` but not acted on). When > 0, the app re-runs the handoff target (carrying the transcript, `signal`, identity ids, `metadata` and `onModelStreamEvent`) up to this many hops, routing only to agents allowed by the source agent's `handoffs` allowlist. A route is never auto-routed when the source-agent `handoffPolicies` entry sets `requireApproval: true`, when the target is outside the source agent's `handoffs` allowlist, or when the target is not registered on the app: the handoff stays surfaced and `RunOutput.metadata.handoffBlocked` (`{ toAgentId, reason }`) says which. Reaching the `maxHandoffs` limit is not a block: the last handoff stays surfaced with no reason. |
-| `orgId` | `string` | No | — | The organization (tenant) the run belongs to. It limits org-level memory recall to this org; automatic memory writes are session-scoped and do not use it. |
+| `maxHandoffs` | `number` | No | `0` | Maximum number of agent-to-agent handoffs to auto-route within a single `run` call. Default `0` ⇒ no routing (a requested handoff is surfaced on `RunOutput.handoff` but not acted on). When > 0, the app re-runs the handoff target (carrying the transcript, `signal`, identity ids, `metadata` and `onModelStreamEvent`) up to this many hops, routing only to agents allowed by the source agent's `handoffs` allowlist. A route is not auto-routed when the source agent's `handoffPolicies` entry sets `requireApproval: true` and `approveHandoff` does not approve it, when the target is outside the `handoffs` allowlist, or when the target is not registered on the app: the handoff stays surfaced and `RunOutput.metadata.handoffBlocked` (`{ toAgentId, reason }`) says which. Reaching the `maxHandoffs` limit is not a block: the last handoff stays surfaced with no reason. |
+| `orgId` | `string` | No | — | The organization (tenant) the run belongs to. It limits org-level memory recall to this org, and is stamped on the automatic memory writes. |
 | `workspaceId` | `string` | No | — | Workspace the run belongs to. It scopes workspace-level memory and appears on the tool context and in traces. |
 | `sessionId` | `string` | No | — | Session the run belongs to. It scopes session memory, traces and tool context. A new id is generated when it is absent. |
 | `metadata` | `JsonObject` | No | — | Free-form JSON for the run. Tools read it from their execution context. |
 | `userId` | `string` | No | — | User the run acts for. It scopes user-level memory and appears on the tool context and in traces. |
 | `history` | [`Message[]`](/docs/omega/components/messages-and-multimodal#message) | No | — | Earlier conversation turns to start the run with, placed between the system message and the new `input` turn. When it is absent, the run starts from the system message and `input` only. |
 | `signal` | `AbortSignal` | No | — | Aborts the run. The run rejects with the signal's reason when it is an `Error` (an `AbortError` from `abort()`, a `TimeoutError` from `AbortSignal.timeout`), otherwise with `Error("Runtime run aborted.")`. A signal that is already aborted rejects the run before any model call. A tool call in flight is awaited first: pass `context.signal` on to the tool's work so it stops. |
+| `onModelResponse` | `RuntimeModelResponseHandler` | No | — | Called once after each completed model response, streamed or not. A handler that throws aborts the run. See `RuntimeModelResponseHandler`. |
+| `onToolPlan` | `RuntimeToolPlanHandler` | No | — | Called with a model response's tool calls right before any of them is authorized or run. See `RuntimeToolPlanHandler`. |
+| `onToolExecutionStarted` | `RuntimeToolExecutionStartedHandler` | No | — | Called when each tool call actually starts running, even while sibling calls still wait. Errors it throws are traced and do not change tool execution. |
+| `onToolExecutionSettled` | `RuntimeToolExecutionSettledHandler` | No | — | Called when each tool call finishes, with its result, before the turn's results are applied to the transcript. Errors it throws are traced and do not change tool execution. |
+| `onToolResult` | `RuntimeToolResultHandler` | No | — | Called with each tool result, in call order. It may return messages to append after the turn's tool messages, or `{ action: "finalize" }` to make the next model turn the final, tool-free one. |
+| `onTurnCommitted` | `RuntimeTurnCommittedHandler` | No | — | Called once per model turn with the whole transcript after the turn's tool results are applied. See `RuntimeTurnCommittedHandler`. |
+| `maxToolCalls` | `number` | No | — | The most tool calls this invocation may run. Calls past the limit get a failed result without being approved or run, and the runtime then makes one final model turn with tools disabled. When it is absent, there is no limit. |
+| `toolCallBudget` | [`RuntimeToolCallBudget`](/docs/omega/components/runtime-and-context-options#maxtoolcalls-and-toolcallbudget) | No | — | Optional aggregate budget shared across root and nested runtime invocations. Each provider plan claims synchronously before dispatch; unclaimed calls receive the same paired failure settlement as `maxToolCalls`. A malformed or throwing host budget fails closed for that plan. |
+| `approveHandoff` | `HandoffApprovalHandler` | No | — | Decides a routed handoff whose route sets `requireApproval: true`. The run waits: `approved: true` routes the handoff; any other answer leaves it surfaced with `metadata.handoffBlocked` carrying the refusal's reason. `metadata.handoffApprovals` lists each decision and is its only record: no trace event has it. A handler that throws rejects the run. Without it, a gated route is never routed. |
 
 <CodeBlock title={"examples/docs/components/agents/options/omega-session-options/session.ts"} language="ts">
 
@@ -1521,13 +1576,15 @@ Values in the options override the same fields of a `RunInput` object; `metadata
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 15–22 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/omega-session-options/session.ts#L15-L22) · Tested by: [`examples/docs/components/agents/options/omega-session-options/session.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/omega-session-options/session.test.ts)
+Source: [lines 15–22 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/omega-session-options/session.ts#L15-L22) · Tested by: [`examples/docs/components/agents/options/omega-session-options/session.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/omega-session-options/session.test.ts)
 
 </div>
 
 1. `id`: the session id every run carries. `sessionId` wins when both are set; with neither, an id is generated.
 2. Every run of the session uses this agent unless a call names another as its first argument. A call's `agentId` option does not override it.
 3. A call's `metadata` is merged over the session's.
+
+The session stores only the identity fields. The run options it inherits (`history`, `signal`, `maxHandoffs`, `approveHandoff`, `maxToolCalls`, `toolCallBudget` and the run hooks such as `onModelStreamEvent`, `onModelResponse`, `onToolPlan`, `onToolExecutionStarted`, `onToolExecutionSettled`, `onToolResult` and `onTurnCommitted`) take effect only when passed to one `session.run` call.
 
 The session stores no transcript: the second request carries only the new question. Enable memory on the agent, or pass `history`, to continue a conversation.
 
@@ -1545,17 +1602,17 @@ The session stores no transcript: the second request carries only the new questi
 | `description` | `string` | No | — | Free-text description recorded with the spec. The runtime does not interpret it. |
 | `temperature` | `number` | No | — | Sampling temperature passed to the model on every turn (when the provider supports it). |
 | `modalities` | `("text" \| "image" \| "audio" \| "video" \| "file" \| "event")[]` | No | `["text"]` | Input and output kinds the agent handles. Sent on every model request, and checked by the agent contract against what the provider supports. |
-| `tools` | `string[]` | No | `[]` | Names of the registered tools this agent may call. When it is absent, every registered tool is offered; an empty list `[]` offers none through `app.run`, `runAgent` and sessions. |
-| `toolConcurrency` | `number` | No | — | How many of this agent's read-only tool calls may run at the same time within one turn. When it is absent, the runtime's `toolConcurrency` applies (1 unless you set it). `agent()` takes no such option and drops it, so set it on the spec itself (`{ spec: { ...a.spec, toolConcurrency: 4 }, tools }`). Tools that need approval, tools not annotated `readOnly` and the handoff tool always run one at a time, in order. Values are rounded down and raised to at least 1. |
+| `tools` | `string[]` | No | `[]` | Names of the registered tools this agent may call. When it is absent, every registered tool is offered; an empty list `[]` offers none in `app.run`, `runAgent`, sessions, workflows, evals and simulations. |
+| `toolConcurrency` | `number` | No | — | How many of this agent's read-only tool calls may run at the same time within one turn. When it is absent, the runtime's `toolConcurrency` applies (1 unless you set it). `agent()` copies its `toolConcurrency` option here. Tools that need approval, tools not annotated `readOnly` and the handoff tool always run one at a time, in order. Values are rounded down and raised to at least 1. |
 | `reliabilityPolicy` | [`OmegaReliabilityPolicy`](#omegareliabilitypolicy) | No | — | What the runtime does when a tool returns an error result: `forgiving` (the model sees the error and continues) or `fail_fast` (the turn stops), for all tools or per tool. When it is absent, every tool is `forgiving`. |
-| `skills` | `string[]` | No | `[]` | Names of registered skills whose instructions are appended to the system message. When the list is absent or empty, every registered skill is used. |
+| `skills` | `string[]` | No | `[]` | Names of registered skills whose instructions are appended to the system message. When the key is absent, every registered skill is used; an empty list `[]` uses none. |
 | `handoffs` | `string[]` | No | `[]` | Ids of the agents this agent may hand off to with the reserved `omega_handoff` tool. `app.run` routes a handoff only when the run passes `maxHandoffs` greater than 0; otherwise the request is reported on `result.handoff`. |
-| `handoffPolicies` | [`HandoffRoutePolicy[]`](/docs/omega/components/agents#handoffroutepolicy) | No | `[]` | One policy per handoff route, matched by `toAgentId`. `app.run` enforces only `requireApproval`; the workflow runner records the rest in its trace. |
+| `handoffPolicies` | [`HandoffRoutePolicy[]`](/docs/omega/components/agents#handoffroutepolicy) | No | `[]` | One policy per handoff route, matched by `toAgentId`. `app.run` and the workflow runner enforce only `requireApproval`; the workflow runner records the rest in its trace. |
 | `memory` | [`MemoryPolicy`](/docs/omega/memory/in-agents#memorypolicy) | No | — | Memory policy: which scopes the agent recalls from and writes to, and how much. When absent, the run recalls nothing and writes no conversation turns to memory. |
 | `memoryConflictPolicy` | [`MemoryWriteConflictPolicy`](/docs/omega/memory/in-agents#memorywriteconflictpolicy) | No | — | Checks every memory write the runtime makes for conflicts before it is stored, and rejects writes the review blocks. When it is absent, memory writes are not checked. |
 | `learning` | [`LearningPolicy`](/docs/omega/production/self-improvement#learning-learningpolicy) | No | — | Learning policy for the continual-learning engine. |
 | `sandbox` | [`SandboxPolicy`](/docs/omega/components/sandbox-options#sandboxpolicy) | No | — | Where tools that touch files or run commands execute. When absent, the runtime uses a no-op sandbox on which every file or command operation throws. |
-| `guardrails` | [`GuardrailPolicy[]`](#guardrailpolicy) | No | — | Declared constraints, kept on the spec and drawn in the agent blueprint. |
+| `guardrails` | [`GuardrailPolicy[]`](#guardrailpolicy) | No | — | Declared rules, kept on the spec and drawn in the agent blueprint. A guardrail with a check attached (by `agent()` or the runtime's `guardrailChecks`) is enforced on the run's input and final answer; one without a check is recorded only. They are never sent to the model. |
 | `metadata` | `JsonObject` | No | — | Free-form JSON stored with the spec. `omega init` keeps its brief and blueprint here, and structured output keeps its schema here. |
 
 The `agent()` call builds this spec from `DefineAgentOptions`, and a JSON spec file holds the same fields. Four are required here: `id`, `name`, `instructions` and `model`, of which `agent()` fills `id` and `model` for you. The fields shared with `agent()` behave as [Agents](/docs/omega/components/agents#options) describes: `version`, `description`, `modalities`, `tools`, `skills`, `handoffs`, `handoffPolicies`, `memory`, `learning`, `sandbox`, `guardrails` and `metadata`.
@@ -1588,7 +1645,7 @@ Four fields exist only on the spec. Write them on a spec object and run it as `{
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 14–28 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/agent-spec/spec-only-fields.ts#L14-L28) · Tested by: [`examples/docs/components/agents/options/agent-spec/spec-only-fields.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/agent-spec/spec-only-fields.test.ts)
+Source: [lines 14–28 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/agent-spec/spec-only-fields.ts#L14-L28) · Tested by: [`examples/docs/components/agents/options/agent-spec/spec-only-fields.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/agent-spec/spec-only-fields.test.ts)
 
 </div>
 
@@ -1625,7 +1682,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 11–26 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/agent-spec/memory-conflict-policy.ts#L11-L26) · Tested by: [`examples/docs/components/agents/options/agent-spec/memory-conflict-policy.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/agent-spec/memory-conflict-policy.test.ts)
+Source: [lines 11–26 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/agent-spec/memory-conflict-policy.ts#L11-L26) · Tested by: [`examples/docs/components/agents/options/agent-spec/memory-conflict-policy.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/agent-spec/memory-conflict-policy.test.ts)
 
 </div>
 
@@ -1660,7 +1717,7 @@ A contradiction is a `contradicts` link between two records. Once the run can se
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 38–54 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/agent-spec/memory-conflict-policy.ts#L38-L54) · Tested by: [`examples/docs/components/agents/options/agent-spec/memory-conflict-policy.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/components/agents/options/agent-spec/memory-conflict-policy.test.ts)
+Source: [lines 38–54 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/agent-spec/memory-conflict-policy.ts#L38-L54) · Tested by: [`examples/docs/components/agents/options/agent-spec/memory-conflict-policy.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/components/agents/options/agent-spec/memory-conflict-policy.test.ts)
 
 </div>
 
@@ -1682,16 +1739,38 @@ The field `default` applies to every tool without an entry in `perTool`; both ta
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `id` | `string` | Yes | — | Identifier of the guardrail, unique within the agent. |
+| `id` | `string` | Yes | — | Identifier of the guardrail, unique within the agent. A check is attached by this id. |
 | `description` | `string` | Yes | — | The rule, in words. |
-| `severity` | `"info"` \| `"warn"` \| `"block"` | Yes | — | Declared severity. `block` blocks nothing at run time; the value is recorded only. |
+| `severity` | `"info"` \| `"warn"` \| `"block"` | Yes | — | What a check's `block` verdict does: `block` ends the run with a refusal; `warn` and `info` only record it. |
 
-A guardrail's `id`, `description` and `severity` are recorded on the spec and nothing more; [Agents](/docs/omega/components/agents#guardrails) shows a `block` guardrail that blocks nothing. Enforce the rule with approvals, a `preActionAuthorizer` or the sandbox.
+A guardrail is enforced only when a check is attached to its `id`: by the item's `check` in `agent()` ([DefineAgentGuardrail](#defineagentguardrail)), or by a [GuardrailCheck](#guardrailcheck) in the `guardrailChecks` option of `createOmega`, `runAgent` or `OmegaRuntime`. Without one, as in a JSON spec file, it is recorded on the spec only. [Agents](/docs/omega/components/agents#guardrails) shows an input check, and [Security](/docs/omega/production/security#guardrails) shows output checks and redaction.
+
+### DefineAgentGuardrail
+
+| Name | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `check` | `GuardrailCheckFunction` | No | — | The check: a function returning `{ action: "pass" }`, `{ action: "block", reason }` or `{ action: "redact", text }`, such as `secretsCheck()`, `piiCheck()` or `patternCheck()`. |
+| `stages` | `("input" \| "output")[]` | No | — | Where the check runs: `input`, `output`, or both when absent. An empty list throws. |
+| `id` | `string` | Yes | — | Identifier of the guardrail, unique within the agent. A check is attached by this id. |
+| `description` | `string` | Yes | — | The rule, in words. |
+| `severity` | `"info"` \| `"warn"` \| `"block"` | Yes | — | What a check's `block` verdict does: `block` ends the run with a refusal; `warn` and `info` only record it. |
+
+An item of `agent()`'s `guardrails`. `agent()` copies `id`, `description` and `severity` to the spec and keeps `check` and `stages` on the returned agent. An app attaches them to the agent's id when it registers the agent, and when `runWorkflow` or `evaluateWorkflow` runs a workflow, a `defineTeam` graph, an inline step or `options.agents` that carries it. Registering the agent again replaces them, and a workflow agent without checks leaves them alone. The spec object carries the checks by reference, so registering `support.spec` is guarded too; a copy of the spec or a bundle file is not. Two items with a check under one id throw `Guardrail check already registered: <id>`.
+
+### GuardrailCheck
+
+| Name | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `id` | `string` | Yes | — | The id of the declared guardrail this check enforces. |
+| `stages` | `("input" \| "output")[]` | No | — | Where the check runs: `input`, `output`, or both when absent. An empty list throws. |
+| `check` | `GuardrailCheckFunction` | Yes | — | The check itself. |
+
+A check passed in `guardrailChecks`. It runs for every agent that declares a guardrail with its `id`, so it enforces guardrails from a spec file. A check attached with `agent()` wins for its own agent, and two checks with one id in `guardrailChecks` throw `Guardrail check already registered: <id>`.
 
 <details>
 <summary>Source</summary>
 
-`AgentSpec` and `GuardrailPolicy` are declared at `packages/core/src/types.ts:636-768`, `RunInput` at `packages/core/src/types.ts:940-977`, and `OmegaReliabilityPolicy` at `packages/core/src/types.ts:220-225`. The memory write gate reviews the records the write's session, agent and tenant can see, with their contradiction links, and refuses a write the policy blocks (`packages/core/src/runtime.ts:5479-5524`); a refused conversation write is traced and not stored (`packages/core/src/runtime.ts:5535-5573`), and the learning engine and `context.remember` pass the same gate (`packages/core/src/runtime.ts:1515-1519`, `packages/core/src/runtime.ts:3745-3749`). In `strict` mode any open contradiction over the budget, 0 by default, blocks (`packages/memory/src/stores/memory.ts:10723-10756`). `OmegaAppRunOptions` and `OmegaSessionOptions` are at `packages/core/src/framework.ts:434-465`, and a call's options override a `RunInput` object at `packages/core/src/framework.ts:4131-4143`. The reliability disposition is applied at `packages/core/src/runtime.ts:4240-4271`.
+`AgentSpec` and `GuardrailPolicy` are declared at `packages/core/src/types.ts:675-804`, `DefineAgentGuardrail` at `packages/core/src/framework.ts:375-383`, `GuardrailCheck` at `packages/core/src/guardrails.ts:61-68` and the registry that picks an agent's own check first at `packages/core/src/guardrails.ts:88-110`, `RunInput` at `packages/core/src/types.ts:979-1016`, and `OmegaReliabilityPolicy` at `packages/core/src/types.ts:225-230`. The memory write gate reviews the records the write's session, agent and tenant can see, with their contradiction links, and refuses a write the policy blocks (`packages/core/src/runtime.ts:5926-5971`); a refused conversation write is traced and not stored (`packages/core/src/runtime.ts:5982-6020`), and the learning engine and `context.remember` pass the same gate (`packages/core/src/runtime.ts:1534-1538`, `packages/core/src/runtime.ts:3899-3903`). In `strict` mode any open contradiction over the budget, 0 by default, blocks (`packages/memory/src/stores/memory.ts:11039-11072`). `OmegaAppRunOptions` and `OmegaSessionOptions` are at `packages/core/src/framework.ts:519-554`, and a call's options override a `RunInput` object at `packages/core/src/framework.ts:4429-4441`. The reliability disposition is applied at `packages/core/src/runtime.ts:4561-4592`.
 
 </details>
 
@@ -1719,4 +1798,4 @@ approval policies and persisted approvals.
 
 ---
 
-*Generated from `docs/public-docs/components/agents-options.md` in the Omega repository (future-agi/omega) at commit `618ac9a93140`.*
+*Generated from `docs/public-docs/components/agents-options.md` in the Omega repository (future-agi/omega) at commit `e62a8697f745`.*

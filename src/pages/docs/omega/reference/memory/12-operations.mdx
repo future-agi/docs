@@ -46,9 +46,9 @@ assumes they do will be wrong about the thing that matters.**
 | Atomic visibility | yes — temp file + `rename` under a lock | yes — one `O_APPEND` `write` |
 | `fsync` | **never** (`grep -rn "fsync" memory.ts memory-file-lock.ts` → no matches, exit 1) | **yes, by default** (`packages/memory/src/event-log/persistence.ts:42`, gated by `packages/memory/src/event-log/event-log.ts:41`) |
 | Cost per write | O(document) | O(1) |
-| Corrupt-line handling | silently dropped on load, **no report** | quarantined into a typed load report (`packages/memory/src/event-log/persistence.ts:55`) |
+| Corrupt-line handling | left out of reads, listed by `loadReport()`, and kept in the file by every write | quarantined into a typed load report (`packages/memory/src/event-log/persistence.ts:55`) |
 | Fail-closed load option | none | `strictLoad` (`packages/memory/src/event-log/event-log.ts:48`) |
-| Tamper evidence | none on the document; the bundle exporter has it | hash chain, verified on demand (`packages/memory/src/event-log/hash-chain.ts:29`) |
+| Tamper evidence | none on the document; `memoryOperationChain` computes a chain over its log, and the bundle exporter has it | hash chain, verified on demand (`packages/memory/src/event-log/hash-chain.ts:29`) |
 | Shrinks when you delete | no — it grows | no — it grows |
 
 The record store is the hot path an agent reads and writes on every turn; it is
@@ -65,7 +65,7 @@ in `fsync` latency (measured at **59×** in §12.6). Neither is a database, and
 
 Every mutation on `FileMemoryStore` — `put`, `delete`, `createBlock`,
 `applyTemporalEnvelope`, `restoreSnapshot` — ends in one private
-`flush` (`packages/memory/src/stores/memory.ts:3390`), which hands the whole document to
+`flush` (`packages/memory/src/stores/memory.ts:3606`), which hands the whole document to
 `writeFileExclusively` (`packages/memory/src/memory-file-lock.ts:154`). That primitive does, in
 order:
 
@@ -74,15 +74,15 @@ order:
 2. write a unique **ownership token** into the lock file (`:195`).
 3. start a heartbeat that touches the lock's mtime every 2 500 ms (`:116`, `:60`).
 4. run the caller's `build()` — which re-reads the on-disk document through
-   `mergeExternalWrites` (`packages/memory/src/stores/memory.ts:3435`), then serialises it with
+   `mergeExternalWrites` (`packages/memory/src/stores/memory.ts:3666`), then serialises it with
    `JSON.stringify(document, null, 2)` (`packages/memory/src/stores/memory.ts:2892`).
 5. write those bytes to a temp path unique to **this call** —
-   `<file>.<pid>.<counter>.<random>.tmp` (`:208`, `:209`).
-6. **re-read the lock and check the token is still ours** (`:216`). If it is not,
+   `<file>.<pid>.<counter>.<random>.tmp` (`:219`, `:220`).
+6. **re-read the lock and check the token is still ours** (`:227`). If it is not,
    throw `MemoryFileLockError` and publish nothing.
-7. `rename(tmp, file)` (`:223`).
+7. `rename(tmp, file)` (`:234`).
 8. in a `finally`: stop the heartbeat, delete the temp file if it survived, and
-   remove the lock **only if it is still ours** (`:235`).
+   remove the lock **only if it is still ours** (`:246`).
 
 Observed, from a real `writeFileExclusively` whose `build()` listed the directory
 and read the target, and a 1 ms poller watching a real `FileMemoryStore.put()`:
@@ -228,12 +228,12 @@ Three separations, each closing one leg of a measured failure
    genuinely stopped — crashed, `SIGSTOP`ped, throttled, or on a sleeping laptop.
 
 On top of that, `build()` runs *inside* the lock and re-reads the disk through
-`mergeExternalWrites` (`packages/memory/src/stores/memory.ts:3435`), which is what turns last-writer-wins
-into a merge. That `mergeExternalWrites` (`packages/memory/src/stores/memory.ts:3435`) adopts
+`mergeExternalWrites` (`packages/memory/src/stores/memory.ts:3666`), which is what turns last-writer-wins
+into a merge. That `mergeExternalWrites` (`packages/memory/src/stores/memory.ts:3666`) adopts
 strictly-newer revisions, not merely unseen ids;
 settles a same-millisecond tie by **authorship derived from the durable operation
 log** rather than by the clock (`packages/memory/src/stores/memory.ts:3024`); and honours another writer's
-deletions so a `forget` stays forgotten (`packages/memory/src/stores/memory.ts:3561`). A cheap size-plus-mtime
+deletions so a `forget` stays forgotten (`packages/memory/src/stores/memory.ts:3617`). A cheap size-plus-mtime
 stamp — `private async fileStamp` (`packages/memory/src/stores/memory.ts:3081`) — lets a sole writer skip the
 merge read entirely, which is why locking did not double the write cost.
 
@@ -284,7 +284,7 @@ That is evidence about **this tree**, not a claim about the standing defect list
 ### What concurrency does *not* protect
 
 - **`restoreSnapshot` deliberately does not merge.** It flushes with
-  `replaceDocument: true` (`packages/memory/src/stores/memory.ts:2841`), because merging would resurrect
+  `replaceDocument: true` (`packages/memory/src/stores/memory.ts:2865`), because merging would resurrect
   exactly the records the restore removed. Correct — and it means a restore run
   while another writer is active will discard that writer's records. **Quiesce
   writers before restoring.**
@@ -303,21 +303,21 @@ This is the most instructive thing in the layer, so it gets a full section.
 
 ### The asymmetry that makes it possible
 
-`load()` filters the persisted document through `isMemoryRecord` and silently
-drops anything that fails (`packages/memory/src/stores/memory.ts:2420`, `:2845`). The next `flush()` writes
-the filtered map back. So **any record the write path accepts but the read path
-rejects is not merely invisible — it is erased from disk by the next unrelated
-write**, with no error at any point. `put()` resolved. The UI said "stored". The
-fact is gone.
+`load()` filters the persisted document through `isMemoryRecord` and leaves out
+anything that fails (`packages/memory/src/stores/memory.ts:2420`, `:2845`). Until the load report below, it
+dropped such entries silently and the next `flush()` wrote the filtered map back.
+So **any record the write path accepted but the read path rejected was not merely
+invisible — it was erased from disk by the next unrelated write**, with no error at
+any point. `put()` resolved. The UI said "stored". The fact was gone.
 
 ### The guard, and why it is a round trip rather than a checklist
 
-`assertPersistableMemoryRecord` (`packages/memory/src/stores/memory.ts:8702`) applies **exactly** the read
+`assertPersistableMemoryRecord` (`packages/memory/src/stores/memory.ts:8900`) applies **exactly** the read
 path's predicate and **rejects rather than defaults** — an unstated importance is
 not 0, and importance drives ranking, so a fabricated value would quietly distort
 recall.
 
-The subtle part is `memoryRecordPersistenceDefect` (`packages/memory/src/stores/memory.ts:8737`). It is
+The subtle part is `memoryRecordPersistenceDefect` (`packages/memory/src/stores/memory.ts:8935`). It is
 deliberately *not* a list of `typeof` checks, because the read path's real
 predicate is a **JSON round trip** and the two do not agree: `typeof NaN ===
 "number"` passes any checklist, and `JSON.stringify` writes `null`, which the load
@@ -326,7 +326,7 @@ guard rejects. So the guard serialises the record, parses it back, and asks
 to `MemoryRecord` next year is covered on the day it is added, with no second list
 to remember.
 
-A separate explainer, `describeJsonPersistenceDrift` (`packages/memory/src/stores/memory.ts:8779`), names the
+A separate explainer, `describeJsonPersistenceDrift` (`packages/memory/src/stores/memory.ts:8977`), names the
 exact position that drifted, because "does not survive a JSON round trip" is not
 something an operator can act on and `metadata.samples[1] is NaN` is.
 
@@ -360,8 +360,8 @@ throwing inside `flush()` would leave the in-memory map already mutated and bric
 the store for every *later* write too. The `metadata.expiresAt is undefined` case
 shows the guard distinguishing a top-level optional property (absent and
 `undefined` are the same state by the type's definition) from a `metadata` key
-that silently disappears (`packages/memory/src/stores/memory.ts:8307`). And the block/link guards
-(`packages/memory/src/stores/memory.ts:8493`) exist because `isMemoryBlock` is *stricter* than the record
+that silently disappears (`packages/memory/src/stores/memory.ts:8360`). And the block/link guards
+(`packages/memory/src/stores/memory.ts:8546`) exist because `isMemoryBlock` is *stricter* than the record
 guard, so blocks and links had the same hole in two shapes the first fix never
 covered.
 
@@ -369,7 +369,8 @@ covered.
 
 The guard governs what **this store** writes. It says nothing about a document
 that arrives some other way — a hand edit, an `rsync` from an older build, a
-restore from a foreign tool, a merge conflict resolved in an editor. Reproduced:
+restore from a foreign tool, a merge conflict resolved in an editor. Reproduced
+before the load report existed:
 
 ```
 hand-edited document on disk: 2 records
@@ -380,15 +381,19 @@ the hand-edited record is   : GONE from disk
 kept record survived        : true
 ```
 
-Accept-then-erase, alive, on the one path the write guard cannot see. And note the
-third line: **the record store has no load report at all.** `loadReport` is
-`undefined` on `FileMemoryStore`. The event log has a typed one
-(`packages/memory/src/event-log/persistence.ts:55`) and a fail-closed `strictLoad` (`packages/memory/src/event-log/event-log.ts:48`); the
-record store has neither. So the operational rule is blunt:
+That was accept-then-erase on the one path the write guard cannot see, and the
+third line was why nobody noticed: the record store had no load report. **Fixed:**
+`FileMemoryStore.loadReport()` now names every record, block, link or operation
+the store could not load, with its list, position, id and reason, and every write
+keeps those entries in the file verbatim, so the hand-edited record survives to be
+repaired (`packages/memory/src/memory-file-document.test.ts`). The event log also has a fail-closed
+`strictLoad` (`packages/memory/src/event-log/event-log.ts:48`); the record store still does not. So the
+operational rule is softer, not gone:
 
 > **Never hand-edit a memory document, and never restore one with anything other
-> than the store's own restore path. If you must, copy the file first — one later
-> write erases anything the load predicate rejects, and nothing will tell you.**
+> than the store's own restore path. If you must, copy the file first, and read
+> `loadReport()` afterwards: an entry the load predicate rejects is kept but
+> invisible to every read until you fix it.**
 
 ### The worst shape of it: one bad envelope, whole store unreadable
 
@@ -426,16 +431,24 @@ repair step 5: search() now returns 1 hit(s), records intact: 2
 ## 12.4 Backup, restore, export, portability
 
 There are **four** persistence-bearing artifacts in this layer and they are not
-interchangeable. Three of them verify integrity; the only one with a CLI does not.
+interchangeable. The three bundle formats verify integrity on the way back in. Two are reachable from
+the CLI: the snapshot bundle and the portable bundle.
 
 | Artifact | Produced by | Integrity | Reachable from `omega memory`? |
 | --- | --- | --- | --- |
-| Snapshot bundle | `exportSnapshot`; restored by `store.restoreSnapshot` (`memory-command.ts:1095`) | carries a `fingerprint`, **not checked on restore** | **yes** |
-| Portable memory bundle | `exportPortableMemoryBundle` (`packages/memory/src/memory-portability.ts:162`) | hash chain + seal, verified offline (`:224`), fail-closed import (`packages/memory/src/memory-portability-transfer.ts:46`) | no |
+| Snapshot bundle | `exportSnapshot`; restored by `store.restoreSnapshot` (`memory-command.ts:1146`) | carries a SHA-256 `fingerprint` over all its content, checked on restore (§12.4) | **yes** |
+| Portable memory bundle | `exportPortableMemoryBundle` (`packages/memory/src/memory-portability.ts:207`) | hash chain + seal, verified offline (`:285`), fail-closed import (`packages/memory/src/memory-portability-transfer.ts:100`) | yes: `omega memory export` / `import` |
 | Event-log scope bundle | `exportScope` (`packages/memory/src/mgmt/export.ts:59`) | canonical bundle hash + the source chain's verification at export time; import refuses on mismatch (`:144`) | no |
 | The raw files | the store itself | none | n/a |
 
-`grep -rn "exportPortableMemoryBundle\|createMemoryEventLog\|applyRetentionPolicy\|compactLowValueMemories\|exportScope" packages/cli/src packages/sdk/src` returns **no matches** (exit 1). That is the shape of the gap: the verifiable formats are library-only.
+<details>
+<summary>Source</summary>
+
+`omega memory export` is `memoryExport` at `packages/cli/src/memory-portable-command.ts:67`, and `omega memory import` is the function after it.
+
+</details>
+
+`grep -rn "createMemoryEventLog\|applyRetentionPolicy\|compactLowValueMemories\|exportScope" packages/cli/src packages/sdk/src` returns **no matches** (exit 1): the event-log scope bundle is library-only.
 
 ### The operator path, end to end
 
@@ -482,42 +495,38 @@ mv .omega/memory.json .omega/memory.json.broken   # or rm, once you have a copy
 omega memory snapshot restore --bundle ./backup.json --store .omega/memory.json
 ```
 
-A missing file is tolerated (`isMissingFileError`); an unparseable one is not.
+A missing file is tolerated (`isMissingFileError`); an unparseable one was not.
+**Fixed since:** a restore now replaces a document that will not parse, or whose
+lists are not lists, and marks its `snapshot.restore` receipt
+`priorDocumentUnreadable` (§12.10, defect 2). The drill above is the output from
+before the fix; the `mv` is still a good habit, because it keeps the broken bytes.
 
-### Snapshot restore does not verify the bundle
+### Snapshot restore verifies the bundle
 
-The bundle carries a `fingerprint` (`packages/memory/src/stores/memory.ts:1053`) and `restoreSnapshot`
-(`packages/memory/src/stores/memory.ts:2252`) never looks at it. It replaces the maps and flushes. Driven:
+`assertMemorySnapshotBundleIntact` (`packages/memory/src/stores/memory.ts:4550`) runs before a restore
+replaces anything. A bundle exported by this release carries `fingerprintVersion: "sha256-v2"`, and
+`memorySnapshotBundleFingerprint` (`packages/memory/src/stores/memory.ts:4522`) is a SHA-256 over the snapshot,
+every record, block, link and operation, and the metadata. A bundle whose content was edited after export is
+refused with `MemorySnapshotFingerprintError` and the store is left as it was;
+`omega memory snapshot restore --allow-fingerprint-mismatch` restores it anyway. A bundle exported with
+`includeOperationChain: true` also carries a hash chain over its operations, and a restore refuses one whose
+operations were removed, reordered or edited (`MemoryOperationChainError`). A bundle from an earlier release
+has no `fingerprintVersion`; its 8-character fingerprint is still checked, but covers only the id of its last
+operation.
 
-```
-fingerprint before: 072dbed0
-snapshot memv_8abf44b3 restored as memv_16577c89
-restore exit=0
-mem_47a872e6-ea4c-4f78-8aba-5bba01f5cba2 workspace Vendor invoices are net-90. (TAMPERED)
-```
-
-A bundle whose record content was edited restored without complaint, and the
-tampered policy is now the agent's memory. The restored snapshot id **is**
-deterministic per bundle — the same clean bundle restored twice gave
-`memv_0e1e2214` both times, and the tampered one gave `memv_16577c89` — so
-comparing restored ids detects it, but only after the restore. The check you can
-run *before*:
+The fingerprint is unkeyed: whoever can edit a bundle can recompute it. Record a hash next to the backup, not
+inside it, and check that before you restore:
 
 ```sh
 shasum -a 256 backup.json     # record this next to the backup, not inside it
 ```
 
-```
-a12049541edb5298495d921946d34c8e0e42caaf9ace65548fb0d60895bc2bbd  backup.json
-a9b8f4608f635c9ad9c281e9cc8c3b16a86ed73543b26fe433657644251f1232  backup-tampered.json
-```
-
 ### The portable bundle — the format that is evidence
 
-`exportPortableMemoryBundle` (`packages/memory/src/memory-portability.ts:162`) is a hash chain over
+`exportPortableMemoryBundle` (`packages/memory/src/memory-portability.ts:207`) is a hash chain over
 the records in export order, sealed with a bundle hash, and
-`verifyPortableMemoryBundle` (`:224`) checks it with **no store, no network, no
-key material and no clock**. It reports every violation it finds, not the first:
+`verifyPortableMemoryBundle` (`:285`) checks it with **no store, no network, no
+key material (unless you check a keyed seal) and no clock**. It reports every violation it finds, not the first:
 
 ```
 bundle: 3 entries, 3 operations, 4861 bytes
@@ -606,10 +615,10 @@ the importing scope, so import is not a durability side door
 
 | Path | What it is | Safe to copy hot? |
 | --- | --- | --- |
-| `.omega/memory.json` | `omega memory`'s default store (`memory-command.ts:117`) | yes — `rename` means you get a whole generation |
+| `.omega/memory.json` | `omega memory`'s default store (`memory-command.ts:118`) | yes — `rename` means you get a whole generation |
 | `.omega/chat-memory.json` | `omega chat`'s store (`chat/agent-runtime.ts:326`) | yes |
-| `.omega/memory-consolidation-receipts.json` | governance artifacts (`memory-command.ts:118`) | yes |
-| `.omega/memory-consolidation-rollbacks.json` | governance artifacts (`memory-command.ts:119`) | yes |
+| `.omega/memory-consolidation-receipts.json` | governance artifacts (`memory-command.ts:119`) | yes |
+| `.omega/memory-consolidation-rollbacks.json` | governance artifacts (`memory-command.ts:120`) | yes |
 | `<log>.jsonl` | event log | yes — append-only; a copy may end mid-line, and the torn tail recovers (§12.7) |
 | `<log>.jsonl.vectors.jsonl` | embedding cache sidecar (`packages/memory/src/event-log/vector-store.ts:290`) | optional — derived, rebuildable, and only written when an embedder is configured |
 | `<store>.lock`, `<store>.*.tmp` | transient | **no — exclude them, and delete leaked `.tmp` on restore** |
@@ -669,7 +678,7 @@ torn-tail recovery in `packages/memory/src/event-log/persistence.ts:118`. A log 
 The record store has none of this. Its lifecycle surface is smaller and different:
 
 - **TTL on admission.** A record whose `metadata.expiresAt` has elapsed is refused
-  at recall with gate `expired` (`packages/memory/src/stores/memory.ts:9959`) — filtered, not deleted. The
+  at recall with gate `expired` (`packages/memory/src/stores/memory.ts:10206`) — filtered, not deleted. The
   bytes stay until something removes them.
 - **The operational-lesson sweep**, which is a real operator command and the one
   piece of record-store hygiene with a CLI (`packages/memory/src/memory-operational-lesson-sweep.ts:105`):
@@ -722,7 +731,7 @@ trimming it would soften governance — but it means **your memory store is
 roughly two-thirds audit log by volume**, and you should size for that.
 
 **Indentation costs a quarter of every write.** The document is written with
-`JSON.stringify(document, null, 2)` (`packages/memory/src/stores/memory.ts:2892`):
+`JSON.stringify(document, null, 2)` (`packages/memory/src/stores/memory.ts:2916`):
 
 ```
 on disk (pretty-printed, 2-space): 965871 bytes
@@ -865,17 +874,17 @@ as a digit. The 1 000 000 figure is one run and carries the same caveat.
 BM25** — the configuration the product ships — costs **500 ms at 100 000 records and 5.5 s
 at 1 000 000**. The embedding leg roughly doubles that at 100 000 and roughly triples it
 beyond, and it is the leg the retrieval-quality argument rests on — but it is not what
-breaks first, and it is not the majority of the cost. `searchMemoryRecords` (`packages/memory/src/stores/memory.ts:9287`) walks
-every record and calls `matchesMemoryQuery` on each (`packages/memory/src/stores/memory.ts:10022`) before any leg is
+breaks first, and it is not the majority of the cost. `searchMemoryRecords` (`packages/memory/src/stores/memory.ts:9494`) walks
+every record and calls `matchesMemoryQuery` on each (`packages/memory/src/stores/memory.ts:10254`) before any leg is
 consulted, and the store has already walked the same array once through
-`admittedMemoryRecords` (`packages/memory/src/stores/memory.ts:9251`). Recall is `O(records in scope)` with the legs
+`admittedMemoryRecords` (`packages/memory/src/stores/memory.ts:9454`). Recall is `O(records in scope)` with the legs
 switched off, and that pass is the floor under all four columns.
 
 **The graph and BM25 legs do NOT have the embedding leg's wall. They have a different
 one**, and it is worse in a way the p50 column hides: their indexes are built lazily inside
 the FIRST query after every process start (`resolveMemoryGraphSearchOptions`,
 `packages/memory/src/memory-graph-recall.ts:180`; `resolveMemoryLexicalSearchOptions`,
-`packages/memory/src/memory-lexical-recall.ts:222`).
+`packages/memory/src/memory-lexical-recall.ts:231`).
 
 | records | no leg | embedding | BM25 | graph |
 | ---: | ---: | ---: | ---: | ---: |
@@ -905,7 +914,7 @@ Heap, settled, measured as the delta across each phase:
 **1.21 KB per record of data, 6.2 KB per record of vector.** The second number is not an
 implementation detail to be tuned away: it is `768 × 8` bytes exactly, one float64 per
 dimension (`DEFAULT_VERTEX_EMBEDDING_DIM`, `vertex-embedder.ts:72`), held in a plain
-`number[]` inside `embeddingIndex` (`packages/memory/src/stores/memory.ts:299`). **The vector index is 5.1× the size
+`number[]` inside `embeddingIndex` (`packages/memory/src/stores/memory.ts:310`). **The vector index is 5.1× the size
 of the records it indexes.**
 
 That is the wall, and it arrives as a crash rather than as slowness:
@@ -929,8 +938,8 @@ buys a hard ceiling at roughly half a million records per process, and the failu
 ### 12.6.3 What a restart costs
 
 **For the in-memory and file stores, vectors are recomputed.** Each keeps them in a private
-in-process `Map`: one `embeddingIndex` on the in-memory store (`packages/memory/src/stores/memory.ts:2433`)
-and a second `embeddingIndex` on the file store (`packages/memory/src/stores/memory.ts:2866`), both excluded from serialization by
+in-process `Map`: one `embeddingIndex` on the in-memory store (`packages/memory/src/stores/memory.ts:326`)
+and a second `embeddingIndex` on the file store (`packages/memory/src/stores/memory.ts:326`), both excluded from serialization by
 design, so that enabling embeddings leaves snapshot fingerprints untouched. Other backends do
 persist vectors: pgvector and `SqliteVectorMemoryStore` keep a vectors table, and the event log's
 embedding cache is the `.vectors.jsonl` sidecar ("What to actually copy", above).
@@ -999,13 +1008,13 @@ per-candidate machinery around it:
 
 | at 100 000 records | ms |
 | --- | ---: |
-| `recordEmbeddings` map rebuilt per search (`packages/memory/src/stores/memory.ts:318`) | 4.8 |
+| `recordEmbeddings` map rebuilt per search (`packages/memory/src/stores/memory.ts:342`) | 4.8 |
 | cosine scan | 63.7 |
 | whole per-candidate component loop | 90.4 |
 | per-candidate diagnostics (`memoryEmbeddingSignals`, `packages/memory/src/embedding.ts:294`) | 25.8 |
 | **embedding leg's total overhead over the no-leg arm** | **~310–400** |
 
-`combineWithEmbeddingScore` (`packages/memory/src/stores/memory.ts:9773`) returns early only when the weighted score
+`combineWithEmbeddingScore` (`packages/memory/src/stores/memory.ts:10013`) returns early only when the weighted score
 is non-positive (`packages/memory/src/stores/memory.ts:9299`); against a real embedder almost every text pair has some
 positive cosine, so nearly every admitted record takes the expensive branch — three
 `toFixed` formats and two object allocations each, for diagnostics that do not affect the
@@ -1021,11 +1030,17 @@ the architecture, not the leg.
 
 ### 12.6.5 The persistent backend has no legs at all
 
-`SqliteMemoryStore` (`sqlite.ts:224`) is the only durable backend that scales writes, and
-its `search` (`sqlite.ts:251`) ends in `searchMemoryRecords(rows, query)` (`sqlite.ts:251`)
+`SqliteMemoryStore` (`sqlite.ts:227`) is the only durable backend that scales writes, and
+its `search` (`sqlite.ts:254`) ends in `searchMemoryRecords(rows, query)` (`sqlite.ts:251`)
 — called with **none** of the three leg arguments. It takes no embedder, exposes no
 `refreshRetrievalIndex`, and the probe counted **zero** embedder calls against it at every
 size. It is not that its vectors do not survive a restart; it never had any.
+
+**Superseded in part, 2026-10-03.** `SqliteMemoryStore.open` now takes `SqliteMemoryStoreOptions`,
+which add the BM25 leg (`lexical`) and the answer-time `selector`, and its `search` ends in
+`searchSqliteMemory` (`packages/core/src/sqlite-memory-legs.ts`), the ranking every store
+shares. It still takes no embedder, so it has no embedding, graph or gist leg, and the
+measurements below are of a store without one.
 
 | records | SQLite warm recall p50 | cold first recall | `put()` total | on disk |
 | ---: | ---: | ---: | ---: | ---: |
@@ -1042,7 +1057,7 @@ scope IN (...)`, parses every row back into an object, and scores all of them.
 one declaration, four `false` literals, zero consumers, the declared-and-dead shape
 `packages/memory/src/memory-retrieval-policy-reachability.test.ts` exists to catch. **That is no longer true and
 the paragraph that said so is superseded, 2026-08-02.** It now has a reader,
-`memoryConnectorServesVectorSearch` (`packages/memory/src/memory-vector-capability.ts:171`), which requires BOTH
+`memoryConnectorServesVectorSearch` (`packages/memory/src/memory-vector-capability.ts:172`), which requires BOTH
 the advertisement and the method before it will narrow, and `SqliteMemoryStore` still reports
 `false` because it still cannot serve one. What changed is not the flag; it is that a store
 which *can* serve now exists — see §12.6.7.
@@ -1066,7 +1081,7 @@ vector index that survives a process restart.
 
 ### 12.6.7 The external backend: vectors survive the restart, and the corpus crosses the wire every query
 
-`PgVectorMemoryStore` (`packages/memory/src/backends/memory-pgvector.ts:134`) is the answer to §12.6.3 — its vectors are
+`PgVectorMemoryStore` (`packages/memory/src/backends/memory-pgvector.ts:152`) is the answer to §12.6.3 — its vectors are
 rows, so a restart costs one `SELECT` instead of a re-embed. It was proved byte-identical to
 `InMemoryMemoryStore` at 240–300 records. **This section is the part that was left blank: what
 it costs at scale.** Probe:
@@ -1163,7 +1178,7 @@ fallback at all**, and the last row is what that looks like: results still come 
 lexical and graph terms only, with a top score of 5.5 against the healthy arm's 29.99.
 
 **So monitor the backend, not the recall.** A green `search()` proves nothing about the vector
-path. `memoryConnectorServesVectorSearch` (`packages/memory/src/memory-vector-capability.ts:171`) answers whether a
+path. `memoryConnectorServesVectorSearch` (`packages/memory/src/memory-vector-capability.ts:172`) answers whether a
 store is *configured* to serve; nothing answers whether the last query actually was served.
 
 **And watch the transport before you watch the database.** The default bridge is one `psql`
@@ -1194,7 +1209,7 @@ it.
 
 Everything else about the log is cheap and flat: 525 bytes per event, O(1)
 appends, 23 ms to reload 2 000 events, 20 ms to verify the whole chain, and
-`listScope` is index-backed (`packages/memory/src/event-log/event-log.ts:193`) so a bounded read does not scan
+`listScope` is index-backed (`packages/memory/src/event-log/event-log.ts:206`) so a bounded read does not scan
 the log.
 
 ---
@@ -1369,21 +1384,20 @@ Every row was reproduced while writing this page.
 | Symptom | What it means | Confirm it | Do this |
 | --- | --- | --- | --- |
 | `omega memory list` is empty but the agent clearly remembers things | `omega memory` defaults to `.omega/memory.json`; `omega chat` writes `.omega/chat-memory.json` | `ls -la .omega/*.json` | `omega memory list --store .omega/chat-memory.json` |
-| The `remember` tool says *"NOT stored: the write reported success…"* every time, but recall works | `FileMemoryStore.isDurable` always returns false — see §12.10, defect 1 | `node -e` a `put()` then `store.isDurable(id)`; the id is in the file and the answer is `false` | Ignore the tool's `ok:false`; verify with `omega memory list --store <store>`. Not fixable from configuration |
-| Any `omega memory` command: `Unexpected end of JSON input` | The store file is zero-length or not JSON. Note it does not name the file | `wc -c <store>; head -c 80 <store>` | `mv <store> <store>.broken`, then `omega memory snapshot restore --bundle <backup>` — restore fails while the broken file is present |
+| Any `omega memory` command: `Unexpected end of JSON input` | The store file is zero-length or not JSON. Note it does not name the file | `wc -c <store>; head -c 80 <store>` | Copy the broken file aside, then `omega memory snapshot restore --bundle <backup>`; a restore replaces it (§12.10, defect 2) |
 | Every `search()` throws `Temporal envelope protocol must be omega-memory-temporal/v1` | One record carries a malformed `omegaTemporal`; validation runs on every read, for every tenant | `list()` still works — dump and inspect `metadata.omegaTemporal` | §12.3's five-step repair. Back up first |
 | One `put()` took ~10 s, the next was instant | A crashed writer's orphaned lock aged out and was broken | `ls <store>.lock`; `stat` its mtime | Nothing. It is a one-off bounded by `MEMORY_FILE_LOCK_STALE_MS` (10 s). If it repeats, something is crash-looping |
 | `MemoryFileLockError: … refusing to publish …` | Another writer broke this call's lock. **The write did not land** | The message says so explicitly | Retry. Never swallow it — swallowing turns a reported failure back into silent loss |
 | `MemoryFileLockError: Timed out after 30000 ms …` | Lock contention beyond the 30 s ceiling, or a wedged path | Count writers; check for a `.lock` older than 30 s that keeps being re-created | Reduce concurrent writers, or split the store. At 20 000 records >250 contenders exceeds the ceiling |
 | The store directory fills with `.tmp` files | A process is being killed mid-write; the `finally` that removes them never runs | `ls <store>.*.tmp` | `rm -f <store>.*.tmp` in your restart hook. Then find out why it is crashing |
 | `EACCES: permission denied, open '…/mem.json.lock'` | The **directory** is not writable — the lock is created before anything else | `ls -ld $(dirname <store>)` | Fix the directory permissions; the store file's own mode is irrelevant |
-| A record was written and is gone after an unrelated later write | Accept-then-erase: something the load predicate rejects reached the file by a path other than `put()` | Diff the file against a backup; the erased record fails `isMemoryRecord` | Restore from backup. Stop editing the document by hand (§12.3) |
-| A store you pointed at the wrong file quietly lost that file's contents | Valid JSON of the wrong shape loads as zero records and one write replaces it — measured: `{"hello":"world"}` became a memory document | `git diff` the path, or check for `version`/`records`/`operations` keys | Restore the overwritten file. Always pass `--store` explicitly |
+| A record you edited by hand is missing from `list` and `search` | The load predicate rejects it. It is kept in the file, and every write keeps it | `store.loadReport().unreadable` names it, with the reason | Fix the field the reason names, or restore from a backup. Stop editing the document by hand (§12.3) |
+| Every call throws `MemoryDocumentFormatError: … none of the memory document keys …` | `--store` points at valid JSON of the wrong shape; the store refuses to read or replace it, and `{"hello":"world"}` stays byte for byte | `head -c 80 <store>` shows no `version`/`records`/`operations` keys | Pass the right `--store`. A memory document whose `records`, `blocks`, `links` or `operations` is not a list throws the same error with `kind: "damaged"`, and `snapshot restore` replaces it |
 | The event log grew after a retention sweep | Tombstones are appended; nothing is rewritten | Compare `wc -c` before and after — 7 495 → 11 667 bytes to remove 7 events | Expected. There is no on-disk compaction (§12.5) |
 | `verifyChain()` says `non_contiguous_seq` and keeps saying it after a restart | An interior line was lost; the gap is permanent | `loadReport().quarantined` names the line | §12.7's runbook. There is no repair verb |
 | The log loads with fewer events than the file has lines and nothing complains | Quarantined lines are dropped silently; `strictLoad` is false by default | `log.loadReport()` — it is the only place this appears | Call `loadReport()` on startup, or set `strictLoad: true` and fail closed |
 | Appends to the event log are ~6 ms each | `fsync` is on by default and costs 59× | Compare with `fsync: false` — 0.098 ms | Keep it on for a system of record. Turn it off only for bulk import you will re-verify |
-| `store.search({ scopes, workspaceId })` throws `Cannot read properties of undefined (reading 'toLowerCase')` | `MemoryQuery.text` is required (`types.ts:26`); a JS or JSON-driven caller that omits it hits an unguarded `tokenize` (`packages/memory/src/stores/memory.ts:11732`) | Pass `text: ""` — it works and returns everything admitted | Always send `text`. Every other malformed input in this layer is refused by name; this one is not |
+| `store.search({ scopes, workspaceId })` throws ``MemoryQueryValidationError: A memory query needs `text` as a string`` | `MemoryQuery.text` is required (`types.ts:26`); `assertMemoryQuery` (`packages/memory/src/stores/memory-store-guards.ts:23`) refuses a JS or JSON-driven caller that omits it, with code `MEMORY_QUERY_INVALID` | The error names the field | Always send `text`; `text: ""` returns everything admitted |
 
 ---
 
@@ -1398,9 +1412,10 @@ durable. The event log has it; the record store does not (§12.1).
 whole every time and never shrinks; the event log only appends, and tombstones make
 deletion *grow* it. `truncateSync` exists once, for torn-tail recovery.
 
-**No load report and no `strictLoad` for the record store.** Unloadable records are
-dropped silently and erased by the next write. The event log quarantines and
-reports; the record store has neither surface.
+**No `strictLoad` for the record store.** Unloadable entries are left out of reads,
+kept in the file by every write and named by `loadReport()`, but nothing refuses
+to open a store that has them; the event log can fail closed, the record store
+cannot.
 
 **No repair verb for a broken chain.** An interior loss is permanent and
 `verifyChain()` reports it forever. Restore from a bundle or keep the break.
@@ -1412,15 +1427,16 @@ both verify as healthy (§12.7). No signature, no key, no witness.
 `.tmp` (5% of crashes measured) and an orphaned `.lock` (60%). Nothing cleans
 either; the lock self-heals after 10 s, the temp file never does.
 
-**No integrity check on `snapshot restore`.** The one backup format with a CLI is
-the one that does not verify what it restores (§12.4).
+**Snapshot fingerprints are unkeyed.** `snapshot restore` refuses a bundle whose
+content does not match its fingerprint (§12.4), but whoever can edit the bundle can
+recompute that fingerprint; keep a hash of each backup outside it.
 
 **No CLI for anything on the event log.** Chain verification, retention,
 compaction, scope export and import, and the portable bundle are all library-only.
 Verified by grep across `packages/cli/src` and `packages/sdk/src`: no matches.
 
 **No retention policy engine for the record store.** TTL filters at recall
-(`packages/memory/src/stores/memory.ts:9237`); the operational-lesson sweep migrates one specific class of
+(`packages/memory/src/stores/memory.ts:9290`); the operational-lesson sweep migrates one specific class of
 junk; there is nothing else.
 
 **No metrics, no health endpoint, no structured operational logging.** There is no
@@ -1439,14 +1455,16 @@ the one most likely to surprise you.
 
 ## 12.10 Defects found while writing this page
 
-Four, in severity order. All are reproduced above. None were fixed here — this
-lane documents the code, it does not change it.
+Four, in severity order, each reproduced when this page was written. This page
+documented the code without changing it; all four have been fixed since, as each
+entry says.
 
-**1. `FileMemoryStore.isDurable()` always returns `false`, and it breaks the
-`remember` tool for every user.** The call
+**1. Fixed: `FileMemoryStore.isDurable()` always returned `false`, and it broke the
+`remember` tool for every user.** It now parses the file before reading it;
+`packages/memory/src/memory-durability-check.test.ts` checks a stored record reads as durable. As found, the call
 `readMemoryDocument(raw).records.some` (`packages/memory/src/stores/memory.ts:2597`) passes the **raw file
 string** to `readMemoryDocument`, which expects a parsed value
-(`packages/memory/src/stores/memory.ts:2842`); `load()` gets this right —
+(`packages/memory/src/stores/memory.ts:2955`); `load()` gets this right —
 `readMemoryDocument(JSON.parse(await readFile(this.filePath` (`packages/memory/src/stores/memory.ts:2851`)
 — and this call site does not. `readMemoryDocument("…")`
 matches neither the array nor the object branch, returns `{records: []}`, and
@@ -1460,7 +1478,7 @@ store.isDurable(id) says                 : false
 100 writes: on disk=101   isDurable() said "lost" for 100 of them
 ```
 
-`checkMemoryDurability` (`packages/memory/src/stores/memory.ts:9194`) prefers this read-back, and the chat
+`checkMemoryDurability` (`packages/memory/src/stores/memory.ts:9397`) prefers this read-back, and the chat
 `remember` tool calls it —
 `await checkMemoryDurability(deps.memory, stored.id)`
 (`packages/cli/src/chat/memory-tools.ts:185`) — and returns `ok:false` when it
@@ -1482,35 +1500,36 @@ a FRESH store recalls it: ["The user's name is Nikhil."]
 while the fact is on disk and recallable.** The check was added to stop reporting
 success over a lost write; it now reports failure over every successful one —
 inverted in the other direction, which is the exact failure mode
-`packages/memory/src/memory-file-lock.ts:12` names. Present at HEAD — the store moved with the
-2026-08 package extraction (`git show HEAD:packages/memory/src/stores/memory.ts`). **Nothing tests it**:
+`packages/memory/src/memory-file-lock.ts:12` names. Present when this page was written — the store moved with the
+2026-08 package extraction (`git show HEAD:packages/memory/src/stores/memory.ts`). **Nothing tested it** then:
 `grep -rn "isDurable\|checkMemoryDurability" packages/{core,cli}/src | grep
-"\.test\."` returns no matches, which is why it shipped. Fix is one call — parse
+"\.test\."` returned no matches, which is why it shipped. The fix was one call — parse
 before handing the value over — plus the test that would have caught it.
 
-**2. `omega memory snapshot restore` cannot restore over a corrupt store.** It
-loads the store before replacing it, so the single command an operator reaches for
-during an outage fails on exactly the file it is meant to repair, with
-`Unexpected end of JSON input` and no mention of a path. Workaround in §12.4;
-the fix is to skip the load when the caller is replacing the document wholesale.
+**2. Fixed: `omega memory snapshot restore` could not restore over a corrupt store.**
+It loaded the store before replacing it, so the single command an operator reaches
+for during an outage failed on exactly the file it is meant to repair, with
+`Unexpected end of JSON input` and no mention of a path. A restore now replaces a
+document that will not parse, or whose lists are not lists, and still refuses a
+foreign JSON file (`packages/memory/src/memory-durability-check.test.ts`, `memory-file-document.test.ts`).
 
-**3. Snapshot bundles are not integrity-checked on restore.** A tampered bundle
-restored silently and the forged content became the agent's memory (§12.4). The
-bundle already carries a `fingerprint` (`packages/memory/src/stores/memory.ts:1053`); `restoreSnapshot`
-(`packages/memory/src/stores/memory.ts:2252`) never compares it. The other two bundle formats both refuse on
-mismatch, so the fix is to make the third behave like its siblings.
+**3. Fixed: snapshot bundles are integrity-checked on restore.** A tampered bundle
+used to restore silently. `restoreSnapshot` now recomputes the bundle's SHA-256
+fingerprint and refuses a mismatch, like the other two bundle formats (§12.4).
 
-**4. Pointing a store at a valid-JSON file of the wrong shape destroys that
-file.** `readMemoryDocument` returns an empty document for anything it does not
-recognise, and the next write replaces the file with a memory document. Measured:
-`{"hello":"world"}` became `version, records, blocks, links, operations`. A
-mistyped `--store` therefore silently eats an unrelated JSON file. Refusing a
-non-empty file that has no recognisable memory shape would cost nothing.
+**4. Fixed: a store pointed at a valid-JSON file of the wrong shape refuses it.**
+It used to read such a file as empty and replace it on the next write: measured,
+`{"hello":"world"}` became `version, records, blocks, links, operations`.
+`parseMemoryFileDocument` (`packages/memory/src/stores/memory-file-document.ts:56`) now throws
+`MemoryDocumentFormatError` for a JSON value with no memory shape, and for a document
+whose `records`, `blocks`, `links` or `operations` is not a list, and leaves the file
+alone. `{}` and `[]` still open as an empty store. `snapshot restore` replaces the
+damaged kind, as it replaces bytes that will not parse, and still refuses a foreign file.
 
-One smaller thing, recorded rather than promoted: a query missing its required
-`text` crashes inside `tokenize` (`packages/memory/src/stores/memory.ts:11732`) with a raw `TypeError`
-instead of a named refusal. TypeScript callers cannot hit it; JS and
-JSON-over-the-wire callers can.
+One smaller thing, also fixed: a query missing its required `text` used to crash
+inside `tokenize` with a raw `TypeError`. `assertMemoryQuery`
+(`packages/memory/src/stores/memory-store-guards.ts:23`) now refuses it with a named
+`MemoryQueryValidationError`.
 
 ---
 
@@ -1520,4 +1539,4 @@ context of the model: [2. Mechanisms](/docs/omega/reference/memory/02-mechanisms
 
 ---
 
-*Generated from `docs/memory/12-operations.md` in the Omega repository (future-agi/omega) at commit `618ac9a93140`.*
+*Generated from `docs/memory/12-operations.md` in the Omega repository (future-agi/omega) at commit `e62a8697f745`.*

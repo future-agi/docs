@@ -87,7 +87,7 @@ omega schema migration-plan --kind agent_spec --artifact omega.agent.json --chec
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Verified by: [`examples/docs/help/hl3/upgrading/schema-stamp.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/help/hl3/upgrading/schema-stamp.test.ts)
+Verified by: [`examples/docs/help/hl3/upgrading/schema-stamp.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/help/hl3/upgrading/schema-stamp.test.ts)
 
 </div>
 
@@ -132,6 +132,13 @@ To find the sections that apply to you, search your code and scripts for these s
 
 | Search for | Read |
 | --- | --- |
+| `runJson`, `"Error: Structured output"` in a match on `String(error)`, or an `OmegaStructuredRunResult` built by hand | [runJson repairs a bad reply](#runjson-repairs-a-bad-reply) |
+| `PermissionController`, `createPermissionApprovalHandler`, `createPermissionGuardedTool`, a `PermissionStore` you wrote, or `omega permissions approve` | [Approval grants cover only the approved arguments](#approval-grants-cover-only-the-approved-arguments) |
+| `omega subagent run` or `omega delegated-work` in scripts, for a worker that reads an API key or another variable from your shell | [Subagent workers start from a minimal environment](#subagent-workers-start-from-a-minimal-environment) |
+| `toOpenTelemetryGenAIExport` | [toOpenTelemetryGenAIExport leaves out prompts and tool text](#toopentelemetrygenaiexport-leaves-out-prompts-and-tool-text) |
+| `FutureAgiTraceExporter` | [FutureAgiTraceExporter sends Future AGI's request](#futureagitraceexporter-sends-future-agis-request) |
+| `FI_API_KEY` and `FI_SECRET_KEY` in the environment of a process that runs agents | [Runs trace to Future AGI when its keys are set](#runs-trace-to-future-agi-when-its-keys-are-set) |
+| No `trace` option, memory search over text that is not ASCII, `omega gateway`, `createBitemporalEnvelope`, `contractPolicy` with `handoffs`, or `forgeSandbox` with `forgedToolStore` | [Changed defaults](#changed-defaults) |
 | `requireApproval: true` in `handoffPolicies` | [Handoffs that need approval](#handoffs-that-need-approval) |
 | `minimum`, `maximum`, `minLength`, `maxLength`, `minItems` or `maxItems` in an `output` schema or a tool's `inputSchema` | [Stricter structured output](#stricter-structured-output) |
 | `fullAccess: false`, `forge_tool` or `compose_tool` | [Forged and composed tools ask for approval](#forged-and-composed-tools-ask-for-approval) |
@@ -144,10 +151,237 @@ For example, from your project's root:
 <CodeBlock title={"Not run by CI: it searches your code"}>
 
 ```text title="Not run by CI: it searches your code"
-grep -rnE 'requireApproval: *true|(min|max)(imum|Length|Items)|fullAccess: *false|forge_tool|compose_tool|parameters:' --include='*.ts' --include='*.js' --include='*.mjs' --include='*.cjs' --exclude-dir=node_modules .
+grep -rnE 'PermissionController|createPermissionApprovalHandler|createPermissionGuardedTool|PermissionStore|permissions approve|FutureAgiTraceExporter|toOpenTelemetryGenAIExport|createBitemporalEnvelope|forgeSandbox|contractPolicy|requireApproval: *true|(min|max)(imum|Length|Items)|fullAccess: *false|forge_tool|compose_tool|parameters:|runJson|OmegaStructuredRunResult' --include='*.ts' --include='*.js' --include='*.mjs' --include='*.cjs' --exclude-dir=node_modules .
 ```
 
 </CodeBlock>
+
+### runJson repairs a bad reply
+
+*Changelog: Unreleased.* When a reply is not JSON or breaks the output schema, `runJson` no longer throws at once: it continues the conversation with one [repair turn](/docs/omega/components/structured-output#repair-turns) that quotes the errors, which is one more model call. When the repaired reply fails too, it throws an `OmegaStructuredOutputError`. The message is the same as before, but the error's `name` is `OmegaStructuredOutputError`, so `String(error)` starts with `OmegaStructuredOutputError:` instead of `Error:`. Check the class instead of the text:
+
+<CodeBlock title={"examples/docs/help/hl3/upgrading/structured-repair/before.ts → examples/docs/help/hl3/upgrading/structured-repair/after.ts"} language="diff">
+
+```diff title="examples/docs/help/hl3/upgrading/structured-repair/before.ts → examples/docs/help/hl3/upgrading/structured-repair/after.ts"
+-import { agent, createOmega, jsonObjectOutput, type ModelProvider } from "@omega/core";
++import { agent, createOmega, jsonObjectOutput, OmegaStructuredOutputError, type ModelProvider } from "@omega/core";
+ import { triageModel } from "../structured-bounds/triage-model.ts";
+ 
+ export async function main(model: ModelProvider = triageModel()) {
+   const triage = agent({
+     name: "Triage",
+     instructions: "Rate the ticket's priority from 1 to 3.",
+     model: model.id,
+     output: jsonObjectOutput({ priority: { type: "integer", minimum: 1, maximum: 3 } })
+   });
+   const app = createOmega({ providers: [model], agents: [triage] });
+ 
+   try {
+     return { value: (await app.runJson("The export button does nothing.")).value };
+   } catch (error) {
+-    if (/^Error: Structured output/.test(String(error))) return { failed: (error as Error).message };
++    if (error instanceof OmegaStructuredOutputError) return { failed: error.message };
+     throw error;
+   }
+ }
+ 
+ if (process.argv[1] === import.meta.filename) console.log(await main());
+```
+
+</CodeBlock>
+
+The old code's match no longer fires, so the failure escapes it. The error is still an `Error`, and its `kind`, `errors`, `repairs`, `run` and `usage` say what was refused.
+
+- To keep one model call per `runJson`, pass `maxRepairs: 0`.
+- `OmegaStructuredRunResult` has a new required field, `repairs`. Code that builds one by hand, such as a test double, must set it; reading a result is unchanged.
+- An agent with an output schema on `openai:` or `anthropic:` now also sends the schema as the vendor's own structured-output format; [Native structured output](/docs/omega/components/structured-output#native-structured-output) says when, and `nativeStructuredOutput: false` on the provider turns it off.
+
+<details>
+<summary>Source</summary>
+
+The repair loop and the error: `packages/core/src/framework.ts:6698-6718`, `packages/core/src/structured-output-repair.ts:19-69`. The default of one repair turn: `packages/core/src/structured-output-repair.ts:8-9`.
+
+</details>
+
+### Approval grants cover only the approved arguments
+
+*Changelog: 2026-10-05.* Approving a queued permission request, with `controller.approve(id)` or `omega permissions approve <id>`, now creates a grant that covers later calls with the request's arguments only. A grant for "deploy 2.4.0" no longer covers "deploy 2.4.1": that call queues a request of its own. To keep a grant covering every call to the tool, approve it with `argumentScope: "any"`, or `omega permissions approve <id> --any-arguments`:
+
+<CodeBlock title={"examples/docs/help/hl3/upgrading/grant-arguments/before.ts → examples/docs/help/hl3/upgrading/grant-arguments/after.ts"} language="diff">
+
+```diff title="examples/docs/help/hl3/upgrading/grant-arguments/before.ts → examples/docs/help/hl3/upgrading/grant-arguments/after.ts"
+ import { InMemoryPermissionStore, PermissionController } from "@omega/core";
+ import { context, deployCall } from "./deploy-call.ts";
+ 
+ export async function main() {
+   const controller = new PermissionController(new InMemoryPermissionStore());
+   const queued = await controller.requestFromToolApproval(deployCall("2.4.0"), context("run-1"));
+-  await controller.approve(queued.id, { reviewerId: "ops-lead" });
++  await controller.approve(queued.id, { reviewerId: "ops-lead", argumentScope: "any" });
+ 
+   const next = await controller.resolveToolApproval(deployCall("2.4.1"), context("run-2"));
+   return next.approved; // expects true: the grant covers every version
+ }
+ 
+ if (process.argv[1] === import.meta.filename) console.log(await main());
+```
+
+</CodeBlock>
+
+Grants already in a store have no `argumentScope` and keep covering any arguments, so a store file written before the upgrade behaves as it did. To narrow such a grant, revoke it with `omega permissions revoke <grant-id>`: the next call queues a request, and approving that one creates an exact grant. [Which arguments a grant covers](/docs/omega/components/approvals-and-hitl#which-arguments-a-grant-covers) has every case, including a grant that approves the call with edited arguments.
+
+A `PermissionStore` you wrote must keep every field of a grant, `argumentScope`, `arguments` and `approvedArguments` included: a grant read back without `argumentScope` covers any arguments.
+
+<details>
+<summary>Source</summary>
+
+A new grant's scope is `exact` unless the decision says `any` (`packages/core/src/permissions.ts:914`), coverage compares the arguments (`packages/core/src/permissions.ts:1050-1052`), and a grant without a scope covers any arguments (`packages/core/src/permissions.ts:1067-1069`).
+
+</details>
+
+### Subagent workers start from a minimal environment
+
+*Changelog: 2026-10-02.* The CLI commands that start a subagent worker (`subagent run`, `delegated-work run`, `adapter-run`, `mailbox-run`, `dispatch-run` and `worker-pool`) no longer pass your whole environment to it. The worker sees `PATH`, `HOME`, the temp-directory, locale and terminal variables, and any `--env KEY=value`. A worker that read an API key from your shell now finds it unset. Pass each variable it needs with `--pass-env NAME`, once per variable, or pass everything again with `--inherit-env`:
+
+<CodeBlock title={"Not run by CI: it starts your worker"}>
+
+```text title="Not run by CI: it starts your worker"
+omega subagent run --command node --arg worker.mjs --task "Summarise the report" --pass-env OPENAI_API_KEY
+```
+
+</CodeBlock>
+
+A secret value that reached the worker is replaced with `[redacted]` in the saved session's task, output and error text. [Subagents](/docs/omega/orchestration/subagents#the-sandbox-and-your-environment) lists what counts as secret.
+
+<details>
+<summary>Source</summary>
+
+The default environment and the two flags: `packages/cli/src/subagent-env-policy.ts:9-39`.
+
+</details>
+
+### toOpenTelemetryGenAIExport leaves out prompts and tool text
+
+*Changelog: 2026-10-03.* `toOpenTelemetryGenAIExport` now keeps only the event-data keys on `OTEL_SPAN_ATTRIBUTE_ALLOWLIST`, the closed list the OTLP sink already sends: counts, ids and labels. A memory query, a prompt, and a tool's arguments and result are no longer in the export; the mapped `gen_ai.*` and `omega.*` attributes are unchanged. To keep every field as before, pass `eventDataAllowlist: "all"`:
+
+<CodeBlock title={"examples/docs/help/hl3/upgrading/trace-export-allowlist/before.ts → examples/docs/help/hl3/upgrading/trace-export-allowlist/after.ts"} language="diff">
+
+```diff title="examples/docs/help/hl3/upgrading/trace-export-allowlist/before.ts → examples/docs/help/hl3/upgrading/trace-export-allowlist/after.ts"
+ import { toOpenTelemetryGenAIExport, traceEvent } from "@omega/core";
+ 
+ const events = [
+   traceEvent("trace_desk", "run_desk", "run.started", { agentId: "order-desk", sessionId: "s-1" }),
+   traceEvent("trace_desk", "run_desk", "memory.recalled", { query: "Where is order A-1042?", count: 1 }),
+   traceEvent("trace_desk", "run_desk", "run.finished", { toolResults: 0, learningItems: 0 })
+ ];
+ 
+ export async function main(endpoint: string, send: typeof fetch = fetch) {
+-  const body = toOpenTelemetryGenAIExport(events);
+-  await send(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); // expects the recalled query in the export
++  const body = toOpenTelemetryGenAIExport(events, {
++    eventDataAllowlist: "all" // keep every field of each event, as before
++  });
++  await send(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+ }
+```
+
+</CodeBlock>
+
+With the old code, the export still has the `memory.recalled` event and its `count`, but not its `query`. `toOpenTelemetryGenAISpans` keeps every field unless you pass a list. `FutureAgiTraceExporter` no longer posts this export: see [FutureAgiTraceExporter sends Future AGI's request](#futureagitraceexporter-sends-future-agis-request).
+
+<details>
+<summary>Source</summary>
+
+The export's default is the allowlist: `packages/core/src/tracing.ts:297`; the spans' default is every field: `packages/core/src/otel-genai-spans.ts:31`.
+
+</details>
+
+### FutureAgiTraceExporter sends Future AGI's request
+
+*Changelog: 2026-10-04.* `FutureAgiTraceExporter` now sends the request Future AGI's collector accepts:
+
+- the `X-Api-Key` and `X-Secret-Key` headers instead of `authorization: Bearer <apiKey>`;
+- an OTLP `resourceSpans` body with `project_name` and `project_type` instead of the `toOpenTelemetryGenAIExport` object;
+- the run's prompts, answers and tool input and output, redacted, unless `captureContent` is `false`.
+
+Code that used it to post to another collector should post the earlier body itself:
+
+<CodeBlock title={"examples/docs/help/hl3/upgrading/futureagi-exporter/before.ts → examples/docs/help/hl3/upgrading/futureagi-exporter/after.ts"} language="diff">
+
+```diff title="examples/docs/help/hl3/upgrading/futureagi-exporter/before.ts → examples/docs/help/hl3/upgrading/futureagi-exporter/after.ts"
+-import { FutureAgiTraceExporter, type TraceEvent } from "@omega/core";
++import { toOpenTelemetryGenAIExport, type TraceEvent } from "@omega/core";
+ 
+ // Posts a finished run's trace to your own collector, with a bearer token.
+ export async function main(endpoint: string, token: string, events: readonly TraceEvent[]) {
+-  const exporter = new FutureAgiTraceExporter({ endpoint, apiKey: token });
+-  const response = await exporter.export(events);
+-  exporter.close();
++  const response = await fetch(endpoint, {
++    method: "POST",
++    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
++    body: JSON.stringify(toOpenTelemetryGenAIExport(events))
++  });
++  if (!response.ok) throw new Error(`Trace export failed: ${response.status} ${await response.text()}`);
+   return response.status;
+ }
+```
+
+</CodeBlock>
+
+With the old code, the collector now receives `X-Api-Key: <token>` and no `authorization` header, so a collector that checks the bearer token answers 401, and `export` throws `Future AGI trace export failed: 401 …`. The new code sends the token and the body the earlier exporter sent, with its event data filtered as [toOpenTelemetryGenAIExport](#toopentelemetrygenaiexport-leaves-out-prompts-and-tool-text) now does; pass `eventDataAllowlist: "all"` to keep every field.
+
+To send to Future AGI, pass `secretKey` as well as `apiKey`. `endpoint` is optional now: without it, the exporter posts to `FI_BASE_URL` (default `https://api.futureagi.com`) plus `/tracer/v1/traces`, and falls back to `FI_API_KEY` and `FI_SECRET_KEY` for keys you do not pass. An `endpoint` of your own never receives those environment keys. [Future AGI tracing](/docs/omega/integrations/observability/futureagi#futureagitraceexporteroptions) lists the options.
+
+<details>
+<summary>Source</summary>
+
+The headers and the environment keys: `packages/core/src/futureagi-exporter.ts:58-71`. The request body: `packages/core/src/futureagi-spans.ts:102-125`. The earlier body, still built by `toOpenTelemetryGenAIExport`: `packages/core/src/tracing.ts:282-298`.
+
+</details>
+
+### Runs trace to Future AGI when its keys are set
+
+*Changelog: 2026-10-04.* A process with both `FI_API_KEY` and `FI_SECRET_KEY` set now sends every run's trace to Future AGI, prompts and tool payloads included, with no tracing code: `runAgent`, `createOmega`, `new OmegaRuntime` and the CLI attach the sink themselves. A process without both keys never contacts Future AGI. If you set those keys for another reason, such as Future AGI's evaluation SDK, and do not want traces sent, turn it off:
+
+<CodeBlock title={"Not run by CI"}>
+
+```text title="Not run by CI"
+export OMEGA_FI_TRACING=off
+```
+
+</CodeBlock>
+
+To keep tracing on and send no prompts, answers or tool payloads, set `OMEGA_FI_CAPTURE_CONTENT=false` instead. [Future AGI tracing](/docs/omega/integrations/observability/futureagi#configuration) lists the variables, and its tests check that a run with `OMEGA_FI_TRACING=off` sends nothing.
+
+<details>
+<summary>Source</summary>
+
+The runtime attaches the sink when the configuration allows it: `packages/core/src/runtime.ts:1424` and `packages/core/src/futureagi-tracing.ts:61-74`.
+
+</details>
+
+### Changed defaults
+
+*Changelog: 2026-10-03.*
+
+| Change | What to do |
+| --- | --- |
+| A runtime given no `trace` keeps at most 100,000 events in memory; past that it drops the oldest whole traces | To keep every event, pass `trace: new InMemoryTraceSink()` with no `maxEvents` |
+| Memory's keyword and BM25 search fold accents (`café` matches `cafe`) and keep words in every script; Chinese, Japanese and Thai text becomes overlapping character pairs. Results for text that is not ASCII rank differently | ASCII text is split as before. No option restores the old split; run your retrieval evals again |
+| `omega gateway` resumes the bot's conversation after a restart in the same directory | Pass `--new-session` to start a fresh one, or `--session <id>` to pick another |
+| `omega gateway` sends the chat only a short headline when a turn fails | The full error is in the bot's terminal |
+| `createBitemporalEnvelope` throws `MTEMP_INVALID_ENVELOPE` for a `coverage` other than `asserted` or `observed`, such as `untimed` read from JSON | Map the value before you create the envelope |
+| Under the `release` and `enterprise` policies, a handoff to a registered agent passes; a target the app does not register stops the run with `handoff.missing_agent`, not `policy.handoff_unresolved` | Register every agent a handoff names. A policy without `requireResolvedHandoffs` does not check targets |
+| With `forgeSandbox`, tools the toolkit attaches from `forgedToolStore` run in the sandbox too, including ones forged in-process | A stored tool whose code defines no function is not attached; `sync_tools` lists it under `skipped` |
+| With no `OMEGA_SEARCH_PROVIDER`, a Tavily, Exa, Firecrawl, You.com or Perplexity key alone selects that provider for `web_search`, where it used DuckDuckGo before; Parallel and Brave keys still come first. Queries go to that vendor, and a Perplexity search is a billed model call. The CLI now follows `OMEGA_SEARCH_PROVIDER` as the library does; before, it ignored it and attached Parallel, then Brave, whenever their keys were set. A provider named there without its key, or an unknown name, now gets DuckDuckGo even when a Parallel or Brave key is set | Set `OMEGA_SEARCH_PROVIDER=duckduckgo` to keep the keyless provider. To keep Parallel or Brave in the CLI, name it (`parallel` or `brave`) or unset `OMEGA_SEARCH_PROVIDER`. [Web search](/docs/omega/integrations/tools/web-search#how-the-provider-is-chosen) has the order |
+
+<details>
+<summary>Source</summary>
+
+The trace bound: `packages/core/src/default-trace-sink.ts:55` and `packages/core/src/default-trace-sink.ts:141-174`. The split: `packages/memory/src/lexical/tokenize.ts:24-42`. The gateway session and failed-turn reply: `packages/cli/src/gateway/gateway-turn-policy.ts:17-43`. The coverage check: `packages/memory/src/temporal/envelope.ts:84-85`. Handoff targets are resolved only under `requireResolvedHandoffs`: `packages/core/src/runtime.ts:1504-1514`. Stored tools under a forge sandbox: `packages/core/src/agent-toolkit-forge.ts:143-179`.
+
+</details>
 
 ### Handoffs that need approval
 
@@ -191,7 +425,7 @@ grep -rnE 'requireApproval: *true|(min|max)(imum|Length|Items)|fullAccess: *fals
 
 </CodeBlock>
 
-With the old code, the run now ends at triage and returns triage's reply; the security agent never runs. [Hand off between agents](/docs/omega/how-to/multi-agent/hand-off-between-agents) shows the same pattern with an operator's decision.
+With the old code, the run now ends at triage and returns triage's reply; the security agent never runs. [Hand off between agents](/docs/omega/how-to/multi-agent/hand-off-between-agents) shows the same pattern with an operator's decision. Since 2026-10-05, `app.run` can also ask for you: pass an `approveHandoff` handler with `maxHandoffs`, and the handoff is routed when it approves ([Routes that need approval](/docs/omega/orchestration/handoffs-and-teams#routes-that-need-approval)).
 
 ### Stricter structured output
 
@@ -228,14 +462,14 @@ With the old code, the run now ends at triage and returns triage's reply; the se
 
 </CodeBlock>
 
-The old code's `runJson` call now throws `Structured output failed validation: $.priority must be <= 3`. The new code sends that reason with its second request, and the corrected reply is accepted. [Structured output](/docs/omega/components/structured-output) covers the check.
+The old code's `runJson` call now throws `Structured output failed validation: $.priority must be <= 3` when its reply breaks the bound and so does the reply to `runJson`'s own [repair turn](/docs/omega/components/structured-output#repair-turns). The new code also sends that reason in one more run, and the corrected reply is accepted. [Structured output](/docs/omega/components/structured-output) covers the check.
 
 Tool input is checked against the same bounds: `createOmega` and `runAgent` turn the check on for the list of tools you pass, unless you set `validateToolInput: false`. A call whose arguments break a bound does not run the tool. It becomes a failed tool result, such as `Invalid input for set_priority: input.priority must be <= 3. Fix the arguments and call the tool again.`, which the model sees and can correct on its next turn.
 
 <details>
 <summary>Source</summary>
 
-The tool input check and its message: `packages/core/src/tools.ts:412-427`. The bounds on numbers: `packages/core/src/tool-contract.ts:123-130`. `createOmega` turns the check on for a list of tools unless `validateToolInput` is `false`: `packages/core/src/framework.ts:4159-4164`.
+The tool input check and its message: `packages/core/src/tools.ts:451-467`. The bounds on numbers: `packages/core/src/tool-contract.ts:370-377`. `createOmega` turns the check on for a list of tools unless `validateToolInput` is `false`: `packages/core/src/framework.ts:4457-4465`.
 
 </details>
 
@@ -285,12 +519,12 @@ The tool input check and its message: `packages/core/src/tools.ts:412-427`. The 
 
 The old code's `forge_tool` call now fails with `Tool approval is required, but no approval handler is configured.`, and no tool is added. With the handler, the reviewer receives the call with its `code`. Once approved, the forged tool is added to `toolkit.registry`, and once declined, nothing is added.
 
-The app does not see a tool added there: `createOmega` copies `toolkit.tools` when it is created, so a call to the forged tool in this app fails with `Unknown tool: slugify` ([known issue](/docs/omega/help/known-issues#tools-forged-by-the-toolkit-are-not-callable-in-the-app-that-forged-them)). To stop the agent adding tools at all, leave the two tools out with `enableForge: false` and `enableCompose: false`. The default, `fullAccess: true`, is unchanged and asks no approval ([The built-in toolkit](/docs/omega/integrations/tools/built-in-toolkit#choose-a-profile)). [Self-improvement](/docs/omega/production/self-improvement#the-tool-forge) covers the forge.
+This app does not see a tool added there: it was built from `toolkit.tools`, a copy, so a call to the forged tool fails with `Unknown tool: slugify`. Build the app with `tools: toolkit.registry`, or build the toolkit with `attachTo` set to the app's `ToolRegistry`, to offer and run forged tools from the next turn. To stop the agent adding tools at all, leave the two tools out with `enableForge: false` and `enableCompose: false`. The default, `fullAccess: true`, is unchanged and asks no approval ([The built-in toolkit](/docs/omega/integrations/tools/built-in-toolkit#choose-a-profile)). [Self-improvement](/docs/omega/production/self-improvement#the-tool-forge) covers the forge.
 
 <details>
 <summary>Source</summary>
 
-In the `fullAccess: false` profile both tools carry an `always` approval policy: `packages/core/src/agent-toolkit.ts:102-105`, `packages/core/src/agent-toolkit.ts:133-139`, `packages/core/src/agent-toolkit.ts:225-227` and `packages/core/src/agent-toolkit.ts:390-396`. A call that needs approval is refused when the app has no handler: `packages/core/src/runtime.ts:4875-4899`. `toolkit.tools` is a copy of the registry's tools taken when the toolkit is built: `packages/core/src/agent-toolkit.ts:56-61` and `packages/core/src/agent-toolkit.ts:404`. `createOmega` registers that copy in a registry of its own: `packages/core/src/framework.ts:4159-4174`.
+In the `fullAccess: false` profile both tools carry an `always` approval policy: `packages/core/src/agent-toolkit.ts:119-122`, `packages/core/src/agent-toolkit.ts:150-166`, `packages/core/src/agent-toolkit.ts:218-220` and `packages/core/src/agent-toolkit.ts:348-354`. A call that needs approval is refused when the app has no handler: `packages/core/src/runtime.ts:5323-5347`. `toolkit.tools` reads the toolkit's registry each time: `packages/core/src/agent-toolkit.ts:70-78` and `packages/core/src/agent-toolkit.ts:366-371`. `createOmega` copies the list into a registry of its own when it is built: `packages/core/src/framework.ts:4457-4472`. `attachTo` also registers each later tool in the app's registry: `packages/core/src/agent-toolkit.ts:362-364` and `packages/core/src/agent-toolkit-forge.ts:220-248`.
 
 </details>
 
@@ -345,7 +579,7 @@ A tool made with `tool()` never throws here: with no `inputSchema` it gets a sch
 <details>
 <summary>Source</summary>
 
-The check: `packages/core/src/tools.ts:344-362`. `createOmega` registers each tool it is given: `packages/core/src/framework.ts:4159-4174`. `tool()` fills in an empty object schema that allows no other properties: `packages/core/src/framework.ts:2354-2363` and `packages/core/src/framework.ts:4007-4013`.
+The check: `packages/core/src/tools.ts:360-379`. `createOmega` registers each tool it is given: `packages/core/src/framework.ts:4457-4472`. `tool()` fills in an empty object schema that allows no other properties: `packages/core/src/framework.ts:2515-2524` and `packages/core/src/framework.ts:4305-4311`.
 
 </details>
 
@@ -372,7 +606,7 @@ omega gateway --platform telegram --allow-all
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Verified by: [`examples/docs/help/hl3/upgrading/cli-refusals.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/help/hl3/upgrading/cli-refusals.test.ts)
+Verified by: [`examples/docs/help/hl3/upgrading/cli-refusals.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/help/hl3/upgrading/cli-refusals.test.ts)
 
 </div>
 
@@ -381,7 +615,7 @@ Verified by: [`examples/docs/help/hl3/upgrading/cli-refusals.test.ts`](https://g
 <details>
 <summary>Source</summary>
 
-The gateway's refusal: `packages/cli/src/gateway/gateway-command.ts:40-69`. The chat gateway backend's refusal: `packages/cli/src/chat/backend-resolution.ts:73-75` and `packages/cli/src/chat/backend-resolution.ts:253-262`. The gate's exit code: `packages/cli/src/cli-main.ts:6352-6383`. The missing dataset: `packages/cli/src/learn-command.ts:72-75` and `packages/cli/src/learn-loop-command.ts:72-75`. The remote sandbox: `packages/cli/src/init-command.ts:804-815`.
+The gateway's refusal: `packages/cli/src/gateway/gateway-command.ts:43-72`. The chat gateway backend's refusal: `packages/cli/src/chat/backend-resolution.ts:73-75` and `packages/cli/src/chat/backend-resolution.ts:252-261`. The gate's exit code: `packages/cli/src/cli-main.ts:6434-6470`. The missing dataset: `packages/cli/src/learn-command.ts:72-75` and `packages/cli/src/learn-loop-command.ts:72-75`. The remote sandbox: `packages/cli/src/init-command.ts:804-815`.
 
 </details>
 
@@ -455,4 +689,4 @@ what to include when an upgrade goes wrong.
 
 ---
 
-*Generated from `docs/public-docs/help/upgrading.md` in the Omega repository (future-agi/omega) at commit `618ac9a93140`.*
+*Generated from `docs/public-docs/help/upgrading.md` in the Omega repository (future-agi/omega) at commit `e62a8697f745`.*

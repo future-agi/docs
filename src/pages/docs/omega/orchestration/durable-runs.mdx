@@ -16,7 +16,7 @@ A [durable run](/docs/omega/reference/glossary#durable-run) is an agent run kept
 **At a glance:**
 
 - **Import:** `import { DurableRunController, DurableRunWorker, runOmegaDurableTaskEpoch } from "@omega/core"`
-- **Package:** `@omega/core`; `omega run --durable` and `omega worker` are in `@omega/cli`
+- **Package:** `@omega/core`; `omega run --durable`, `omega worker` and `omega runs` are in `@omega/cli`
 - **Evidence:** tested in CI; agent runs use fixture responses
 - **Run it:** `pnpm docs:snippets --only orchestration/durable-runs`
 - **Errors:** a run's failure is recorded on it, not thrown; see [How it behaves under failure](#how-it-behaves-under-failure)
@@ -67,7 +67,7 @@ if (process.argv[1] === import.meta.filename) await main();
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 3–37 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/smallest-example.ts#L3-L37) · Tested by: [`examples/docs/orchestration/durable-runs/smallest-example.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/smallest-example.test.ts)
+Source: [lines 3–37 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/smallest-example.ts#L3-L37) · Tested by: [`examples/docs/orchestration/durable-runs/smallest-example.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/smallest-example.test.ts)
 
 </div>
 
@@ -102,6 +102,8 @@ Output checked in CI
 | `trace` | `TraceSink` | No | — | Receives the `run.*` lifecycle events (queued, dispatching, checkpointed, finished, failed). Default: the process's default trace sink. |
 | `leaseStore` | `DurableRunLeaseStore` | No | — | Optional host-fenced lease store. When provided, every claim writes a lease and every stale-recovery check honours it: a live unexpired lease held by a DIFFERENT host blocks reclamation (fail-closed). |
 | `leaseTtlMs` | `number` | No | — | How long (in ms) a claimed lease is valid before it can be reclaimed by another host. Defaults to 5 minutes. Only relevant when `leaseStore` is provided. |
+| `heartbeatIntervalMs` | `number` | No | — | How often a worker that is running a dispatched run renews its lease (with a `leaseStore`) and re-reads the run record, so a cancel written by another process stops it. Default: a third of `leaseTtlMs` with a `leaseStore`, otherwise 5000 ms; values under 10 are raised to 10. |
+| `maxRunDurationMs` | `number` | No | — | Deadline for one dispatch of a run, in ms: past it the runtime call is aborted and the run fails. A run's own `maxDurationMs` (see `DurableRunSubmitOptions`) wins. Default: no deadline. |
 
 <CodeBlock title={"examples/docs/orchestration/durable-runs/options/durable-run-controller-options/leases.ts"} language="ts">
 
@@ -134,7 +136,7 @@ Output checked in CI
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 14–35 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/options/durable-run-controller-options/leases.ts#L14-L35) · Tested by: [`examples/docs/orchestration/durable-runs/options/durable-run-controller-options/leases.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/options/durable-run-controller-options/leases.test.ts)
+Source: [lines 14–35 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/options/durable-run-controller-options/leases.ts#L14-L35) · Tested by: [`examples/docs/orchestration/durable-runs/options/durable-run-controller-options/leases.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/options/durable-run-controller-options/leases.test.ts)
 
 </div>
 
@@ -147,10 +149,16 @@ Source: [lines 14–35 on GitHub](https://github.com/future-agi/omega/blob/618ac
 
 `leaseStore` and `leaseTtlMs` only matter for [stale recovery](#when-a-worker-dies-stale-recovery). With a lease store, a worker does not recover a run whose unexpired lease another host holds; here the run stays `running`. Without one, any worker that is asked to recover a stale run takes it. Core ships `InMemoryDurableRunLeaseStore`, which lives in one process; to fence workers on several hosts, implement `DurableRunLeaseStore` over storage they share.
 
+While a controller runs a dispatched run, a heartbeat fires every `heartbeatIntervalMs` (a third of `leaseTtlMs` with a lease store, otherwise 5,000 ms). It renews the run's lease, as long as the lease still carries the fence token the claim wrote, and re-reads the run's record: when another process has cancelled the run, the heartbeat stops it. `maxRunDurationMs`, or a run's own `maxDurationMs` given to `submit`, is a deadline for one dispatch: past it the runtime call is aborted and the run fails with `Durable run <id> exceeded its deadline of <n> ms.`
+
+Aborting the `RunInput.signal` supplied to an in-memory run persists `cancelled`, records an end time and releases the worker's lease. An already-aborted signal cancels before the runtime starts. Signals are process-local; use `cancel(id)` to cancel a run from another process.
+
+Lease stores must implement `withLease`: it checks the expected fence and holds ownership through the action and its optional renewal or release. Every lease mutation must serialize with this guard, including across processes. A controller rejects a custom lease store without it. When a renewal detects a missing or different fence, the controller aborts its runtime call and preserves the current owner's record and lease. Completion, failure and a caller-signal abort write only under the fence the worker wrote at claim, so a worker whose run was taken over writes nothing and releases nothing. `cancel(id)` is an operator's call: it writes under the lease stored now, whichever worker holds it, and releases that lease; when the lease changes hands between the read and the write, it reads it again, up to five times, then throws. A runtime that ignores its abort signal may still produce external side effects; its late result is discarded.
+
 <details>
 <summary>Source</summary>
 
-The controller's options and defaults: `packages/core/src/runs.ts:184-206`, `packages/core/src/runs.ts:482-488`. Leases written on claim and honoured by recovery: `packages/core/src/runs.ts:583-596`, `packages/core/src/runs.ts:691-706`. The default sink: `packages/core/src/default-trace-sink.ts:12-18`.
+The controller's options and defaults: `packages/core/src/runs.ts:162-195`, `packages/core/src/runs.ts:522-543`. Leases written on claim and honoured by recovery: `packages/core/src/runs.ts:696-711`, `packages/core/src/runs.ts:797-816`, `packages/core/src/runs.ts:848-858`. The heartbeat that renews a lease and notices a cancel: `packages/core/src/runs-supervision.ts:106-139`. The default sink: `packages/core/src/default-trace-sink.ts:12-18`.
 
 </details>
 
@@ -165,7 +173,7 @@ A run moves through these statuses:
 | `waiting_for_input` | `waitForInput(id)` | no; `resume(id)` releases it |
 | `running` | a claim | no |
 | `succeeded`, `failed` | the agent run finished, or threw | no; final |
-| `cancelled` | `cancel(id)` | no; final |
+| `cancelled` | `cancel(id)` or a caller signal abort | no; final |
 
 Pausing, waiting for input, resuming, cancelling and stale recovery each add a checkpoint with a reason to the record; a claim and its outcome update the record in place. The controller's operations:
 
@@ -178,7 +186,7 @@ Pausing, waiting for input, resuming, cancelling and stale recovery each add a c
 | `complete(id, output)`, `fail(id, error)` | record the outcome of a run you ran yourself |
 | `pause`, `waitForInput` | park a queued, paused or waiting run; a running or finished run is refused |
 | `resume(id, options)` | releases a paused or waiting run and runs it at once, in this process |
-| `cancel(id)` | marks a run cancelled; a model call already in flight still completes, and its output is dropped |
+| `cancel(id)` | marks a run cancelled and aborts its runtime call: at once in the controller that runs it, at the next heartbeat in another process |
 
 <CodeBlock title={"examples/docs/orchestration/durable-runs/options/durable-run-submit-options/lifecycle.ts"} language="ts">
 
@@ -212,7 +220,7 @@ Pausing, waiting for input, resuming, cancelling and stale recovery each add a c
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 17–39 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/options/durable-run-submit-options/lifecycle.ts#L17-L39) · Tested by: [`examples/docs/orchestration/durable-runs/options/durable-run-submit-options/lifecycle.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/options/durable-run-submit-options/lifecycle.test.ts)
+Source: [lines 17–39 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/options/durable-run-submit-options/lifecycle.ts#L17-L39) · Tested by: [`examples/docs/orchestration/durable-runs/options/durable-run-submit-options/lifecycle.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/options/durable-run-submit-options/lifecycle.test.ts)
 
 </div>
 
@@ -226,7 +234,7 @@ Source: [lines 17–39 on GitHub](https://github.com/future-agi/omega/blob/618ac
 <details>
 <summary>Source</summary>
 
-Statuses and the controller: `packages/core/src/runs.ts:21-28`, `packages/core/src/runs.ts:490-825`. What a claim accepts: `packages/core/src/runs.ts:1112-1120`. The worker loop: `packages/core/src/runs.ts:827-897`.
+Statuses and the controller: `packages/core/src/runs.ts:30-37`, `packages/core/src/runs.ts:545-962`. What a claim accepts: `packages/core/src/runs.ts:1273-1281`. The worker loop: `packages/core/src/runs.ts:964-1034`.
 
 </details>
 
@@ -243,7 +251,7 @@ A store implements `DurableRunStore` (`create`, `get`, `list`, `update`, `checkp
 <details>
 <summary>Source</summary>
 
-`packages/core/src/runs.ts:76-92`, `packages/core/src/runs.ts:338-473` (owner-only file modes at `packages/core/src/runs.ts:456-472`), `packages/core/src/runs.ts:1064-1106`, `packages/core/src/runs.ts:1126-1142`, `packages/core/src/sqlite.ts:1323-1383`.
+`packages/core/src/runs.ts:85-101`, `packages/core/src/runs.ts:341-505` (owner-only file modes at `packages/core/src/runs.ts:488-504`), `packages/core/src/runs.ts:1225-1267`, `packages/core/src/runs.ts:1287-1303`, `packages/core/src/sqlite.ts:1356-1432`.
 
 </details>
 
@@ -260,11 +268,11 @@ node packages/cli/dist/index.js worker --run-store runs.sqlite --fail-on-idle
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Verified by: [`examples/docs/orchestration/durable-runs/cli-transcript.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/cli-transcript.test.ts)
+Verified by: [`examples/docs/orchestration/durable-runs/cli-transcript.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/cli-transcript.test.ts)
 
 </div>
 
-With [`triage.agent.json`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/triage.agent.json), whose model is the keyless `echo`, and a second ticket queued the same way, this prints (ids replaced):
+With [`triage.agent.json`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/triage.agent.json), whose model is the keyless `echo`, and a second ticket queued the same way, this prints (ids replaced):
 
 Output of `node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/orchestration/durable-runs/cli-transcript.ts`:
 
@@ -325,19 +333,88 @@ Output checked in CI
 | `--poll-ms N` | 1000 | wait between empty polls |
 | `--recover-stale-after-ms N` | off | recover a run left `running` for N ms or more; see below |
 | `--worker-id <id>` | `omega-worker-<pid>` | recorded on each claimed run |
-| `--provider`, `--provider-id`, `--base-url`, `--model`, `--api-key-env` | `echo` | the one model provider |
+| `--provider`, `--provider-id`, `--base-url`, `--model`, `--api-key-env` | `echo` | the one model provider: `echo`, `chat-completions`, `anthropic`, `vertex`, or an API-key vendor (`openai`, `gemini`, `groq`, `openrouter`, `xai`, `deepseek`, `mistral`) |
 | `--max-turns N` | 8 | each run's turn limit |
 | `--fail-on-idle` | off | exit 1 when nothing was drained |
 | `--json` | off | print the result as JSON |
 
 Without `--watch`, a worker stops after `--max-runs` runs or at its first empty poll. The exit code is 0 when every drained run succeeded or nothing was queued, 1 when nothing was queued and `--fail-on-idle` was given, and 2 when a drained run failed.
 
-The CLI worker builds one model provider, so each queued spec's `model` must be that provider's id, and a run whose model it cannot serve fails. Its tools are the CLI's built-ins, plus stubs for tools a project declares in `omega.capabilities.json`. To drain runs with your own tools or models, run `DurableRunWorker` in your own process. No command lists, pauses, resumes or cancels runs; do that from code. `--server <url>` claims runs from an Omega server over HTTP instead, which omega-ee (the enterprise server) provides.
+The CLI worker builds one model provider, so each queued spec's `model` must be that provider's id, and a run whose model it cannot serve fails. Its tools are the CLI's built-ins, plus stubs for tools a project declares in `omega.capabilities.json`. `--provider vertex` reads a service-account key from `--service-account`, then the first non-blank value of `OMEGA_VERTEX_CREDS`, `OMEGA_VERTEX_SA` and `GOOGLE_APPLICATION_CREDENTIALS`, as the key's JSON or a path to it (a relative path is read from the working directory), the project from `--project`, `GOOGLE_CLOUD_PROJECT` or the key, and defaults to `gemini-3.5-flash` in the `global` location (`--location` picks another). To drain runs with your own tools, run `DurableRunWorker` in your own process. `--server <url>` claims runs from an Omega server over HTTP instead, which omega-ee (the enterprise server) provides.
 
 <details>
 <summary>Source</summary>
 
-`omega run --durable` is in `runSpec`: `packages/cli/src/cli-main.ts:1225`, `packages/cli/src/cli-main.ts:1260-1286`. `omega worker`: `packages/cli/src/cli-main.ts:5199-5281`. Exit codes: `packages/cli/src/worker-exit-code.ts:13-18`. The provider and tools: `packages/cli/src/cli-main.ts:6943-6980`, `packages/cli/src/project-capabilities.ts:17-33`.
+`omega run --durable` is in `runSpec`: `packages/cli/src/cli-main.ts:1234`, `packages/cli/src/cli-main.ts:1290-1317`. `omega worker`: `packages/cli/src/cli-main.ts:5271-5353`. Exit codes: `packages/cli/src/worker-exit-code.ts:13-18`. The provider and tools: `packages/cli/src/cli-main.ts:7030-7098`, `packages/cli/src/cli-model-providers.ts:67-115`, `packages/cli/src/project-capabilities.ts:17-33`.
+
+</details>
+
+## Steer queued runs from the CLI
+
+`omega runs` lists the runs in a store and pauses, resumes or cancels one, as the controller does in code. `resume` puts a paused or waiting run back to `queued` for the next `omega worker`; unlike `controller.resume`, it runs nothing itself:
+
+```bash
+node packages/cli/dist/index.js runs pause <run-id> --reason "Waiting on refund approval." --run-store runs.json
+node packages/cli/dist/index.js runs list --run-store runs.json
+node packages/cli/dist/index.js runs resume <run-id> --run-store runs.json
+node packages/cli/dist/index.js runs cancel <run-id> --run-store runs.json
+```
+
+With two runs queued as above, this prints (ids and times replaced):
+
+Output of `node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/orchestration/durable-runs/runs-transcript.ts`:
+
+```text
+$ omega run --spec triage.agent.json --input "Ticket 102: I was charged twice." --durable --queued --run-store runs.json
+
+Durable run: <run-1>
+Run store: runs.json
+(exit 0)
+
+$ omega run --spec triage.agent.json --input "Ticket 103: the export is empty." --durable --queued --run-store runs.json
+
+Durable run: <run-2>
+Run store: runs.json
+(exit 0)
+
+$ omega runs pause <run-1> --reason "Waiting on refund approval." --run-store runs.json
+paused: <run-1>  paused             ticket-triage  updated <time>
+(exit 0)
+
+$ omega runs list --run-store runs.json
+<run-1>  paused             ticket-triage  updated <time>
+<run-2>  queued             ticket-triage  updated <time>
+(exit 0)
+
+$ omega runs resume <run-1> --run-store runs.json
+re-queued: <run-1>  queued             ticket-triage  updated <time>
+(exit 0)
+
+$ omega runs cancel <run-2> --run-store runs.json
+cancelled: <run-2>  cancelled          ticket-triage  updated <time>
+(exit 0)
+
+$ omega runs resume <run-2> --run-store runs.json
+error: Durable run <run-2> is cancelled and cannot be resumed.
+(exit 1)
+
+$ omega runs list --status queued --run-store runs.json
+<run-1>  queued             ticket-triage  updated <time>
+(exit 0)
+```
+
+<div class="omega-code-caption text-xs -mt-3 mb-4">
+
+Output checked in CI
+
+</div>
+
+Each command takes `--run-store` (default `.omega/runs.json`; a `.sqlite`, `.sqlite3` or `.db` path opens SQLite) and `--json`. `list` takes `--status`, and `pause` and `cancel` take `--reason`. The exit code is 0 on success, 1 when the run does not exist or its status does not allow the change, and 2 on a usage error. A running run cannot be paused; cancel it instead.
+
+<details>
+<summary>Source</summary>
+
+`packages/cli/src/runs-command.ts:62-126`, dispatched at `packages/cli/src/cli-main.ts:1196-1199`. The test beside the example checks each output and exit code.
 
 </details>
 
@@ -368,7 +445,7 @@ A worker that is killed cannot mark its run failed, so the run stays `running`, 
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 12–25 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/stale-recovery.ts#L12-L25) · Tested by: [`examples/docs/orchestration/durable-runs/stale-recovery.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/stale-recovery.test.ts)
+Source: [lines 12–25 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/stale-recovery.ts#L12-L25) · Tested by: [`examples/docs/orchestration/durable-runs/stale-recovery.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/stale-recovery.test.ts)
 
 </div>
 
@@ -376,14 +453,14 @@ Source: [lines 12–25 on GitHub](https://github.com/future-agi/omega/blob/618ac
 2. A worker without recovery finds nothing to claim.
 3. Any run that started 0 ms ago or more counts as stale. The run is requeued with the reason `Recovered stale running job for redispatch.`, claimed and run.
 
-Recovery runs the whole agent again, from its first model call, so its tools run again: delivery is at least once. A run is stale by its start time alone, since workers send no heartbeat.
+Recovery runs the whole agent again, from its first model call, so its tools run again: delivery is at least once. A run is stale by its start time. With a lease store, a run whose lease another host holds and keeps renewing is skipped, and the next stale run is recovered instead.
 
 A threshold shorter than your longest run takes over runs that are still alive, and they then run twice. Set it well above the longest run you expect. Give it to one worker only, because finding and requeuing a stale run are two separate writes. For steps that must not repeat, journal them, as the next section shows.
 
 <details>
 <summary>Source</summary>
 
-`packages/core/src/runs.ts:679-738`, `packages/core/src/runs.ts:1144-1147`. The redispatch runs the agent from scratch: `packages/core/src/runs.ts:539-566`.
+`packages/core/src/runs.ts:793-846`, `packages/core/src/runs.ts:1329-1332`. The redispatch runs the agent from scratch: `packages/core/src/runs.ts:615-679`.
 
 </details>
 
@@ -449,7 +526,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 10–58 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/epoch.ts#L10-L58) · Tested by: [`examples/docs/orchestration/durable-runs/epoch.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/epoch.test.ts)
+Source: [lines 10–58 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/epoch.ts#L10-L58) · Tested by: [`examples/docs/orchestration/durable-runs/epoch.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/epoch.test.ts)
 
 </div>
 
@@ -508,7 +585,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 37–56 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/interrupted.ts#L37-L56) · Tested by: [`examples/docs/orchestration/durable-runs/interrupted.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/orchestration/durable-runs/interrupted.test.ts)
+Source: [lines 37–56 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/interrupted.ts#L37-L56) · Tested by: [`examples/docs/orchestration/durable-runs/interrupted.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/orchestration/durable-runs/interrupted.test.ts)
 
 </div>
 
@@ -555,7 +632,7 @@ A `memory_write` step comes with its own compensator, `createOmegaDurableTaskMem
 <details>
 <summary>Source</summary>
 
-The epoch runner: `packages/core/src/durable-task.ts:822-987`. Replay: `packages/core/src/durable-task.ts:996-1050`. The key: `packages/core/src/durable-task.ts:2102-2113`. Planning: `packages/core/src/durable-task.ts:1279-1467`. Applying: `packages/core/src/durable-task.ts:1480-1523`, `packages/core/src/runs.ts:905-962`, `packages/core/src/runs.ts:1225-1227`, `packages/core/src/durable-task.ts:2143-2151`. Compensation: `packages/core/src/durable-task.ts:2024-2100`. The journal's transitions: `packages/core/src/durable-task-journal-store.ts:368-375`.
+The epoch runner: `packages/core/src/durable-task.ts:822-987`. Replay: `packages/core/src/durable-task.ts:996-1050`. The key: `packages/core/src/durable-task.ts:2102-2113`. Planning: `packages/core/src/durable-task.ts:1279-1467`. Applying: `packages/core/src/durable-task.ts:1480-1523`, `packages/core/src/runs.ts:1042-1104`, `packages/core/src/runs.ts:1410-1412`, `packages/core/src/durable-task.ts:2143-2151`. Compensation: `packages/core/src/durable-task.ts:2024-2100`. The journal's transitions: `packages/core/src/durable-task-journal-store.ts:368-375`.
 
 </details>
 
@@ -570,7 +647,8 @@ An epoch journals steps you write. To journal the tool calls of one agent run in
 | The agent or a step throws | the run is `failed`, with the error; the CLI worker exits 2 | the step is `failed` and the epoch stops; the plan says `needs_compensation` or `terminal` |
 | The worker process is killed | the run stays `running` until stale recovery, then runs again from the start | the step stays `started`; the plan says `resume`, then `needs_review` or `restart` once stale |
 | Two workers race | a claim is atomic; the loser takes another run | not guarded: run one driver per epoch |
-| A run is cancelled while running | the record says `cancelled`; the model call completes and its output is dropped | |
+| A run is cancelled while running | the record says `cancelled`; the runtime call is aborted, and a tool that ignores the abort signal finishes its work unobserved | |
+| A run outlives its deadline | the runtime call is aborted and the run is `failed`, with the deadline in `error` | |
 | A re-run's compute step returns a different result | | the epoch rejects with `Omega durable-task journal transition conflict for <key>: cannot replace succeeded with succeeded.` |
 | A step's input changes under the same key | | an activity that succeeded replays its old result; a compute step, or a step left started, rejects with `journal identity conflict` |
 | A failed epoch is run again | | the failed step's save throws `cannot replace failed with started`; use a new `epochId` |
@@ -580,7 +658,7 @@ An epoch journals steps you write. To journal the tool calls of one agent run in
 <details>
 <summary>Source</summary>
 
-`packages/core/src/runs.ts:94-106`, `packages/core/src/runs.ts:539-566`, `packages/core/src/runs.ts:635-677`, `packages/core/src/runs.ts:1265-1275`. The epoch's rejections: `packages/core/src/durable-task.ts:952-973`, `packages/core/src/durable-task-journal-store.ts:325-354`.
+`packages/core/src/runs.ts:119-131`, `packages/core/src/runs.ts:615-679`, `packages/core/src/runs.ts:750-791`, `packages/core/src/runs.ts:1450-1460`. The epoch's rejections: `packages/core/src/durable-task.ts:952-973`, `packages/core/src/durable-task-journal-store.ts:325-354`.
 
 </details>
 
@@ -588,10 +666,8 @@ An epoch journals steps you write. To journal the tool calls of one agent run in
 
 <Warning title={"Limits"}>
 
-- A running agent run has no deadline, and `cancel` does not stop it; a claimed run cannot be paused. [Details](/docs/omega/help/known-issues#a-running-agent-run-has-no-deadline-and-cancel-does-not-stop-it)
-- Stale recovery restarts a run from scratch, at least once, with no heartbeat. [Details](/docs/omega/help/known-issues#stale-run-recovery-restarts-from-scratch)
-- Leases are never renewed, and a live lease on one stale run stops recovery of the others. [Leases](/docs/omega/help/known-issues#durable-run-leases-are-never-renewed) · [Blocked recovery](/docs/omega/help/known-issues#a-live-lease-on-one-stale-run-blocks-recovery-of-the-others)
-- The CLI covers durable runs only as queue and drain, with one provider and no custom tools. [Details](/docs/omega/help/known-issues#the-cli-covers-durable-runs-only-as-queue-and-drain)
+- A claimed run cannot be paused; cancel it instead.
+- Stale recovery restarts a run from scratch, at least once. [Details](/docs/omega/help/known-issues#stale-run-recovery-restarts-from-scratch)
 - A journaled step that was running when the process died runs again on re-drive: only succeeded steps are replayed.
 - Nothing plans, applies or re-drives epochs for you: call these functions from your own worker or cron job.
 - Undoing a `memory_write` step with `createOmegaDurableTaskMemoryWriteCompensator` puts the whole memory store back to its state before the write, so records written after it are removed too. [Details](/docs/omega/orchestration/durable-runs-options#undo-rollbackstore)
@@ -649,4 +725,4 @@ budgets and crash bookkeeping for one agent process.
 
 ---
 
-*Generated from `docs/public-docs/orchestration/durable-runs.md` in the Omega repository (future-agi/omega) at commit `618ac9a93140`.*
+*Generated from `docs/public-docs/orchestration/durable-runs.md` in the Omega repository (future-agi/omega) at commit `e62a8697f745`.*

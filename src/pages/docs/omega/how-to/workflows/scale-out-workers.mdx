@@ -25,10 +25,13 @@ sourcePath: "docs/public-docs/how-to/workflows/scale-out-workers.md"
 
 A lease records which host claimed a run, and until when. `InMemoryDurableRunLeaseStore` is shared only by workers in one process, so for several processes implement `DurableRunLeaseStore` over storage they all reach: here, SQLite on a shared volume.
 
+Implement `withLease` as an atomic fence check that holds ownership through the action and the requested renewal or release. All writes and releases must use the same lock. Here, `BEGIN IMMEDIATE` serializes the lease operations across connections and processes; a local queue prevents transactions from overlapping on one connection. Lock contention is retried asynchronously for up to five seconds. The file is in WAL mode, so another worker reading a lease never makes a write fail. The guarded action must not call another lease mutation on this store.
+
 <CodeBlock title={"examples/docs/how-to/workflows/hw2/scale-out-workers.ts"} language="ts">
 
-```ts title="examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L4-L41"
+```ts title="examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L4-L90"
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   DurableRunController,
   DurableRunWorker,
@@ -41,16 +44,18 @@ import {
 // Step 1: a lease store every worker reaches: one row per claimed run.
 export class SqliteLeaseStore implements DurableRunLeaseStore {
   private readonly db: DatabaseSync;
+  private writing = Promise.resolve();
 
   constructor(path: string) {
-    this.db = new DatabaseSync(path, { timeout: 5_000 });
+    this.db = new DatabaseSync(path, { timeout: 0 });
+    this.db.exec("PRAGMA journal_mode = WAL"); // reads never block a lease write, nor it them
     this.db.exec("CREATE TABLE IF NOT EXISTS run_leases (run_id TEXT PRIMARY KEY, lease TEXT)");
   }
 
   async writeLease(lease: DurableRunLease): Promise<void> {
-    this.db
+    await this.transaction(async () => { this.db
       .prepare("INSERT OR REPLACE INTO run_leases (run_id, lease) VALUES (?, ?)")
-      .run(lease.runId, JSON.stringify(lease));
+      .run(lease.runId, JSON.stringify(lease)); });
   }
 
   async readLease(runId: string): Promise<DurableRunLease | undefined> {
@@ -59,7 +64,53 @@ export class SqliteLeaseStore implements DurableRunLeaseStore {
   }
 
   async releaseLease(runId: string): Promise<void> {
-    this.db.prepare("DELETE FROM run_leases WHERE run_id = ?").run(runId);
+    await this.transaction(async () => { this.db.prepare("DELETE FROM run_leases WHERE run_id = ?").run(runId); });
+  }
+
+  async withLease<T>(
+    runId: string, fenceToken: string, action: () => Promise<T>,
+    update: { expiresAt?: string; release?: boolean } = {}
+  ): Promise<T | undefined> {
+    return this.transaction(async () => {
+      const lease = await this.readLease(runId);
+      if (lease?.fenceToken !== fenceToken) return undefined;
+      const result = await action();
+      if (update.release) this.db.prepare("DELETE FROM run_leases WHERE run_id = ?").run(runId);
+      else if (update.expiresAt !== undefined) {
+        this.db.prepare("UPDATE run_leases SET lease = ? WHERE run_id = ?")
+          .run(JSON.stringify({ ...lease, expiresAt: update.expiresAt }), runId);
+      }
+      return result;
+    });
+  }
+
+  private async transaction<T>(action: () => Promise<T>): Promise<T> {
+    const previous = this.writing;
+    let unlock!: () => void;
+    this.writing = new Promise<void>((resolve) => { unlock = resolve; });
+    await previous;
+    try {
+      // Await contention without blocking the event loop: another connection may hold its
+      // transaction while awaiting a run-store write. All worker processes use this guard.
+      const deadline = Date.now() + 5_000;
+      for (;;) {
+        try { this.db.exec("BEGIN IMMEDIATE"); break; }
+        catch (error) {
+          if (!(error instanceof Error) || !error.message.includes("database is locked") || Date.now() >= deadline) throw error;
+          await sleep(10);
+        }
+      }
+      try {
+        const result = await action();
+        this.db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        this.db.exec("ROLLBACK");
+        throw error;
+      }
+    } finally {
+      unlock();
+    }
   }
 
   close(): void {
@@ -72,7 +123,7 @@ export class SqliteLeaseStore implements DurableRunLeaseStore {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 4–41 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L4-L41) · Tested by: [`examples/docs/how-to/workflows/hw2/scale-out-workers.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/scale-out-workers.test.ts)
+Source: [lines 4–90 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L4-L90) · Tested by: [`examples/docs/how-to/workflows/hw2/scale-out-workers.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/scale-out-workers.test.ts)
 
 </div>
 
@@ -86,7 +137,7 @@ Each worker process opens both stores and a controller over them.
 
 <CodeBlock title={"examples/docs/how-to/workflows/hw2/scale-out-workers.ts"} language="ts">
 
-```ts title="examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L43-L58"
+```ts title="examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L92-L107"
 // Step 2: every worker process opens the same run store and lease store.
 export async function openController(dir: string) {
   const store = await SqliteDurableRunStore.open(`${dir}/runs.sqlite`);
@@ -109,13 +160,13 @@ export async function openController(dir: string) {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 43–58 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L43-L58) · Tested by: [`examples/docs/how-to/workflows/hw2/scale-out-workers.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/scale-out-workers.test.ts)
+Source: [lines 92–107 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L92-L107) · Tested by: [`examples/docs/how-to/workflows/hw2/scale-out-workers.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/scale-out-workers.test.ts)
 
 </div>
 
 1. One run store for every worker. Each claim is a SQLite transaction, so two workers never claim the same queued run.
 2. The runtime must serve every agent in the queue: here the keyless `echo` model.
-3. How long a claim's lease holds (5 minutes when omitted). The lease is written once, at the claim, and never renewed, so set it above your longest run.
+3. How long a claim's lease holds (5 minutes when omitted). The worker renews it every `heartbeatIntervalMs`, a third of this duration by default; choose a duration longer than expected pauses between heartbeats.
 
 </div>
 
@@ -127,7 +178,7 @@ Each worker's loop calls `claimNext`, runs the run it got, and repeats until the
 
 <CodeBlock title={"examples/docs/how-to/workflows/hw2/scale-out-workers.ts"} language="ts">
 
-```ts title="examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L60-L73"
+```ts title="examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L109-L122"
 // Step 3: start a worker in each process, and give one of them stale recovery.
 export async function startWorker(dir: string, workerId: string, recoverStaleAfterMs?: number) {
   const { controller, close } = await openController(dir);
@@ -148,7 +199,7 @@ export async function startWorker(dir: string, workerId: string, recoverStaleAft
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 60–73 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L60-L73) · Tested by: [`examples/docs/how-to/workflows/hw2/scale-out-workers.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/scale-out-workers.test.ts)
+Source: [lines 109–122 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L109-L122) · Tested by: [`examples/docs/how-to/workflows/hw2/scale-out-workers.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/scale-out-workers.test.ts)
 
 </div>
 
@@ -159,14 +210,14 @@ Source: [lines 60–73 on GitHub](https://github.com/future-agi/omega/blob/618ac
 
 </Steps>
 
-A recovering worker skips a stale run while an unexpired lease names another host, and takes it back once the lease expires. Hosts are compared by name, from `os.hostname()`, so leases fence workers in different containers or machines, not two processes on one host.
+A recovering worker skips a stale run while an unexpired lease names another host, recovers the next stale run instead, and takes the skipped run back once its lease expires. The worker running a run renews its lease while the run works, so only a dead or stalled worker's lease expires. Hosts are compared by name, from `os.hostname()`, so leases fence workers in different containers or machines, not two processes on one host.
 
 To keep a worker polling for new runs, add `idleTimeoutMs: Number.POSITIVE_INFINITY`, as in [Run background jobs](/docs/omega/how-to/workflows/run-background-jobs#drain-the-queue-with-a-worker).
 
 <details>
 <summary>Source</summary>
 
-The lease store interface and the in-memory one: `packages/core/src/runs.ts:114-153`. `leaseStore` and `leaseTtlMs`: `packages/core/src/runs.ts:184-206`, `packages/core/src/runs.ts:482-487`. A claim writes the lease: `packages/core/src/runs.ts:568-606`. `claimNext` and stale recovery with the host check: `packages/core/src/runs.ts:616-633`, `packages/core/src/runs.ts:679-738`. Leases released when a run ends: `packages/core/src/runs.ts:635-677`. The SQLite claim: `packages/core/src/sqlite.ts:1370-1380`.
+The lease store interface and the in-memory one: `packages/core/src/runs-lease-fencing.ts:10-88`. `leaseStore` and `leaseTtlMs`: `packages/core/src/runs.ts:162-195`, `packages/core/src/runs.ts:522-530`. A claim writes the lease: `packages/core/src/runs.ts:681-721`. `claimNext` and stale recovery with the host check: `packages/core/src/runs.ts:731-748`, `packages/core/src/runs.ts:793-846`. Leases released when a run ends: `packages/core/src/runs.ts:750-791`, through the fenced writes (`packages/core/src/runs-lease-fencing.ts:109-177`). The SQLite claim: `packages/core/src/sqlite.ts:1403-1413`.
 
 </details>
 
@@ -180,7 +231,7 @@ node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/how-
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Verified by: [`examples/docs/how-to/workflows/hw2/scale-out-workers-check.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/scale-out-workers-check.test.ts)
+Verified by: [`examples/docs/how-to/workflows/hw2/scale-out-workers-check.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/scale-out-workers-check.test.ts)
 
 </div>
 
@@ -216,7 +267,7 @@ node packages/cli/dist/index.js worker --run-store .omega/runs.sqlite --worker-i
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Verified by: [`examples/cookbook/40-background-job-queue/index.test.mjs`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/cookbook/40-background-job-queue/index.test.mjs)
+Verified by: [`examples/cookbook/40-background-job-queue/index.test.mjs`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/cookbook/40-background-job-queue/index.test.mjs)
 
 </div>
 
@@ -235,7 +286,7 @@ The run stores in `@omega/core` keep runs in memory, in a JSON file or in SQLite
 <details>
 <summary>Source</summary>
 
-The CLI worker builds its controller with no lease store: `packages/cli/src/cli-main.ts:5209-5222`. `--watch` and `--idle-timeout-ms`: `packages/cli/src/cli-main.ts:5275-5281`, `packages/core/src/runs.ts:873-882`. The store interfaces: `packages/core/src/runs.ts:76-92`.
+The CLI worker builds its controller with no lease store: `packages/cli/src/cli-main.ts:5281-5294`. `--watch` and `--idle-timeout-ms`: `packages/cli/src/cli-main.ts:5347-5353`, `packages/core/src/runs.ts:1010-1019`. The store interfaces: `packages/core/src/runs.ts:85-101`.
 
 </details>
 
@@ -246,16 +297,15 @@ The CLI worker builds its controller with no lease store: `packages/cli/src/cli-
 
 <Warning title={"Limits"}>
 
-- A recovered run starts again from its first model call, and workers send no heartbeat. [Details](/docs/omega/help/known-issues#stale-run-recovery-restarts-from-scratch)
-- A recovering worker checks the oldest stale run on each poll. While another host's lease blocks that run, it recovers no other stale run. [Details](/docs/omega/help/known-issues#a-live-lease-on-one-stale-run-blocks-recovery-of-the-others)
-- Leases are never renewed: a run that outlives `leaseTtlMs` can be recovered by another host while it still runs. [Details](/docs/omega/help/known-issues#durable-run-leases-are-never-renewed)
+- A recovered run starts again from its first model call. [Details](/docs/omega/help/known-issues#stale-run-recovery-restarts-from-scratch)
+- A worker renews its lease every `heartbeatIntervalMs` (a third of `leaseTtlMs` by default). A worker that stalls for longer than `leaseTtlMs` without a heartbeat, such as one paused in a debugger, can lose its run to another host.
 
 </Warning>
 
 <details>
 <summary>Source</summary>
 
-Only the first stale run is checked: `packages/core/src/runs.ts:684-704`. Runs are listed oldest first: `packages/core/src/sqlite.ts:1346-1351`. Recovery re-runs the agent from scratch: `packages/core/src/runs.ts:539-566`.
+Each stale run is checked in turn, and one held by a live remote lease is skipped: `packages/core/src/runs.ts:797-816`, `packages/core/src/runs.ts:848-858`. The lease is renewed while the run works: `packages/core/src/runs-supervision.ts:123-139`. Runs are listed oldest first: `packages/core/src/sqlite.ts:1379-1384`. Recovery re-runs the agent from scratch: `packages/core/src/runs.ts:615-679`.
 
 </details>
 
@@ -283,4 +333,4 @@ three CLI workers, and a worker killed mid-run and recovered.
 
 ---
 
-*Generated from `docs/public-docs/how-to/workflows/scale-out-workers.md` in the Omega repository (future-agi/omega) at commit `618ac9a93140`.*
+*Generated from `docs/public-docs/how-to/workflows/scale-out-workers.md` in the Omega repository (future-agi/omega) at commit `e62a8697f745`.*

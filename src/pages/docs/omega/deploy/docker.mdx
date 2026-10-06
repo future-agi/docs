@@ -21,7 +21,7 @@ sourcePath: "docs/public-docs/deploy/docker.md"
 
 ### Keep secrets out of the build context
 
-The Dockerfile copies the whole build context into the image. `.dockerignore` keeps out dependencies, build output, `.env` files, memory backups and `.omega/` state:
+The Dockerfile copies the whole build context into its build stage, whose layers keep it. `.dockerignore` keeps out dependencies, build output, `.env` files, memory backups and `.omega/` state:
 
 <CodeBlock title={".dockerignore"}>
 
@@ -33,9 +33,9 @@ The Dockerfile copies the whole build context into the image. `.dockerignore` ke
 **/coverage
 .omega
 design-review
-# Local secrets and state: the Dockerfile copies the whole context into both
-# image stages, so these must never reach it. scripts/check-dockerignore.test.mjs
-# holds this list to Docker's matching rules.
+# Local secrets and state: the Dockerfile copies the whole context into the
+# build stage, whose layers keep it, so these must never reach it.
+# scripts/check-dockerignore.test.mjs holds this list to Docker's matching rules.
 .env
 .env.*
 **/.env
@@ -51,11 +51,11 @@ memory-backup.json
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [view on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/.dockerignore)
+Source: [view on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/.dockerignore)
 
 </div>
 
-A test holds these rules to Docker's matching rules. Anything else in your checkout goes into the image, key files included, so build from a clean clone:
+A test holds these rules to Docker's matching rules. Anything else in your checkout goes into the build stage, key files included, so build from a clean clone:
 
 ```bash
 node --test scripts/check-dockerignore.test.mjs
@@ -63,7 +63,7 @@ node --test scripts/check-dockerignore.test.mjs
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Verified by: [`scripts/check-dockerignore.test.mjs`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/scripts/check-dockerignore.test.mjs)
+Verified by: [`scripts/check-dockerignore.test.mjs`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/scripts/check-dockerignore.test.mjs)
 
 </div>
 
@@ -81,15 +81,35 @@ FROM node:22-bookworm-slim AS build
 WORKDIR /app
 RUN corepack enable
 COPY . .
+# Build the CLI and the workspace packages it depends on, then deploy only what it runs with: its
+# dist/ and its production dependencies, the workspace ones copied in as packed packages.
 RUN pnpm install --frozen-lockfile \
  && pnpm --filter "@omega/cli..." build
+# The runtime tree: production dependencies only, and of each package the CLI needs (the ones built
+# above) its manifest, dist/, links and shipped files; no source, tests, docs, examples or scripts.
+RUN pnpm install --frozen-lockfile --offline --prod --config.confirmModulesPurge=false \
+ && mkdir -p /runtime/packages \
+ && cp -a package.json pnpm-workspace.yaml node_modules /runtime/ \
+ && for dir in packages/*; do \
+      if [ -d "$dir/dist" ]; then \
+        mkdir -p "/runtime/$dir"; \
+        for part in package.json dist node_modules provisioners README.md LICENSE; do \
+          if [ -e "$dir/$part" ]; then cp -a "$dir/$part" "/runtime/$dir/"; fi; \
+        done; \
+      fi; \
+    done
 
 FROM node:22-bookworm-slim AS runtime
+# /app and the tree in it are owned by, and run as, the image's unprivileged `node` user (uid 1000),
+# not root, so state written from the default working directory (/app/.omega) can be created.
+RUN mkdir -p /app && chown node:node /app
 WORKDIR /app
 RUN corepack enable
 ENV NODE_ENV=production
-COPY --from=build /app ./
-ENTRYPOINT ["node", "packages/cli/dist/index.js"]
+COPY --from=build --chown=node:node /runtime ./
+USER node
+# An absolute path, so `-w` can make a mounted directory the working directory.
+ENTRYPOINT ["node", "/app/packages/cli/dist/index.js"]
 CMD ["help"]
 ```
 
@@ -97,11 +117,11 @@ CMD ["help"]
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [view on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/Dockerfile)
+Source: [view on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/Dockerfile)
 
 </div>
 
-The build stage installs the locked dependencies and builds `@omega/cli` with the workspace packages it depends on. The runtime stage copies the whole build stage.
+The build stage installs the locked dependencies and builds `@omega/cli` with the workspace packages it depends on. It then reinstalls production dependencies only and gathers the [runtime tree](#what-the-image-contains), the only thing the runtime stage copies.
 
 <CodeBlock title={"Not run by CI: builds the image from the checkout"}>
 
@@ -134,7 +154,7 @@ docker run --rm -e NODE_NO_WARNINGS=1 omega-cli help
 
 ### Keep state and pass credentials
 
-Mount your project as the working directory, so `.omega/` state lands on the host, and pass keys by name, so each value comes from your environment.
+Mount your project and make it the working directory with `-w`, so `.omega/` state lands on the host, and pass keys by name, so each value comes from your environment.
 
 <Callout type="error" title={"Caution"}>
 
@@ -146,13 +166,13 @@ This command calls OpenAI with your key, and OpenAI bills your account.
 
 ```text title="Not run by CI: runs a spec on OpenAI"
 docker run --rm -e OPENAI_API_KEY -e NODE_NO_WARNINGS=1 -e OMEGA_NO_UPDATE_CHECK=1 \
-  -v "$PWD:/work" -w /work \
+  -v "$PWD:/work" \
   omega-cli run --spec omega.agent.json --input "hello" --backend openai
 ```
 
 </CodeBlock>
 
-Without `--backend`, only the built-in `echo` model is registered: a spec with another `model` stops with `No provider is registered for model …`. Without `-w`, the working directory is `/app` and run state leaves with the container.
+Without `--backend`, only the built-in `echo` model is registered: a spec with another `model` stops with `No provider is registered for model …`. Without `-w`, run state goes to `/app/.omega` and leaves with the container.
 
 </div>
 
@@ -161,13 +181,13 @@ Without `--backend`, only the built-in `echo` model is registered: a spec with a
 <details>
 <summary>Source</summary>
 
-`omega run` registers the `echo` provider and resolves a real one only when `--backend` is given (`packages/cli/src/cli-main.ts:1235-1250`), and a durable run writes `.omega/runs.json` under the working directory (`packages/cli/src/cli-main.ts:1261`).
+`omega run` registers the `echo` provider and resolves a real one only when `--backend` is given (`packages/cli/src/cli-main.ts:1244-1259`), and a durable run writes `.omega/runs.json` under the working directory (`packages/cli/src/cli-main.ts:1291`).
 
 </details>
 
 ## Check that it works
 
-The container runs `node packages/cli/dist/index.js help` from `/app`: its entrypoint, then its default command. The check reads both from the Dockerfile and runs that command from a built checkout, which holds the same files as `/app`. It prints what `docker run --rm omega-cli` prints on stdout:
+The container runs `node /app/packages/cli/dist/index.js help` from `/app`: its entrypoint, then its default command. The check reads both from the Dockerfile and runs that command with `/app` mapped to a built checkout, which holds every file `/app` does. It prints what `docker run --rm omega-cli` prints on stdout:
 
 ```bash
 node --import tsx examples/docs/deploy/docker/container-command.ts
@@ -175,14 +195,14 @@ node --import tsx examples/docs/deploy/docker/container-command.ts
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Verified by: [`examples/docs/deploy/docker/container-command.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/deploy/docker/container-command.test.ts)
+Verified by: [`examples/docs/deploy/docker/container-command.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/deploy/docker/container-command.test.ts)
 
 </div>
 
 Output of `node --import tsx examples/docs/deploy/docker/container-command.ts`:
 
 ```text
-$ node packages/cli/dist/index.js help
+$ node /app/packages/cli/dist/index.js help
 omega — terminal-first agent framework
 
 Getting started:
@@ -224,9 +244,9 @@ The test (`examples/docs/deploy/docker/container-command.test.ts`) checks the st
 | Part | In the image |
 | --- | --- |
 | Base | `node:22-bookworm-slim`, with `corepack` enabled and `NODE_ENV=production` |
-| `/app` | The build context after `.dockerignore`: every package's source, `node_modules` with dev dependencies, `docs/`, `examples/` and `scripts/` |
+| `/app` | The production tree: the root `package.json` and `node_modules` without dev dependencies, and of `@omega/cli` and the workspace packages it depends on, `package.json`, `dist/`, `node_modules` links, a README and LICENSE where there is one, and `@omega/core`'s `provisioners/`. No source, tests, `docs/`, `examples/` or `scripts/`. `tsx` stays, as a root runtime dependency, so an image built on this one can run TypeScript |
 | Built code | `dist/` of `@omega/cli` and the workspace packages it depends on; nothing from your host's `dist/` |
-| User | `root`, because the Dockerfile has no `USER` line; `HOME` is `/root`, so `~/.omega` is `/root/.omega` |
+| User | `node` (uid 1000), which owns `/app` and can write `/app/.omega`; `HOME` is `/home/node`, so `~/.omega` is `/home/node/.omega` |
 | Ports and health check | None. The CLI listens only when you run `omega web` |
 | Left out | `.git`, `.github`, your `node_modules` and `dist/`, `.env` files other than the root `.env.example`, `backup.json`, `memory-backup.json`, `*-backup.json` and every `.omega/` |
 
@@ -254,15 +274,15 @@ Pass these with `-e NAME` (the value comes from your shell) or `--env-file`:
 | [`OTEL_EXPORTER_OTLP_ENDPOINT`](/docs/omega/reference/env#tracing) | Sends traces to your collector. |
 
 - **Keys.** Pass keys as variables. Do not copy `~/.omega/connect.json` into an image.
-- **Working directory.** Commands that keep state write under `.omega/` in the working directory, so `-w` and a mount decide where it lives.
-- **Home.** Logins made with `omega login` inside the container land in `/root/.omega`, which leaves with the container unless `OMEGA_HOME` points at a volume.
+- **Working directory.** Commands that keep state write under `.omega/` in the working directory, so `-w` and a mount decide where it lives. The container runs as uid 1000, so mount a directory that uid can write to, or pass `--user` with your own uid.
+- **Home.** Logins made with `omega login` inside the container land in `/home/node/.omega`, which leaves with the container unless `OMEGA_HOME` points at a volume.
 
 [Environment variables](/docs/omega/reference/env#network-and-updates) lists every variable, and [Self-hosting](/docs/omega/deploy/self-hosting#state-and-secrets) lists every file Omega writes.
 
 <details>
 <summary>Source</summary>
 
-`OMEGA_NO_UPDATE_CHECK` is read at `packages/cli/src/update/update-command.ts:511-513`, and only `omega chat` starts the check (`packages/cli/src/chat-command/update-notice.ts:4-17`). `OMEGA_OFFLINE=1` keeps the models.dev catalog off the network (`packages/cli/src/connect/models-dev.ts:176-177`), and the full-screen chat is what loads it (`packages/cli/src/chat/tui/App.tsx:1066-1068`). `omega run --backend` resolves a provider the way `omega chat` does (`packages/cli/src/cli-main.ts:1240-1249`), `omega web` mirrors that (`packages/cli/src/web-command.ts:146-160`), and the gateway backend needs `OMEGA_MODEL_BASE_URL` (`packages/cli/src/chat/backend-resolution.ts:254-260`). `OMEGA_HOME` replaces `~/.omega` (`packages/cli/src/connect/store.ts:127-138`), where the credentials, `config.json` and `providers.json` live (`packages/cli/src/connect/store.ts:164-167`, `packages/cli/src/chat/config.ts:217`, `packages/cli/src/chat/custom-providers/path.ts:9`). `omega run` adds an OTLP exporter to its trace when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`packages/cli/src/cli-main.ts:1254`, `packages/core/src/default-trace-sink.ts:184-194`).
+`OMEGA_NO_UPDATE_CHECK` is read at `packages/cli/src/update/update-command.ts:511-513`, and only `omega chat` starts the check (`packages/cli/src/chat-command/update-notice.ts:4-17`). `OMEGA_OFFLINE=1` keeps the models.dev catalog off the network (`packages/cli/src/connect/models-dev.ts:176-177`), and the full-screen chat is what loads it (`packages/cli/src/chat/tui/App.tsx:1066-1068`). `omega run --backend` resolves a provider the way `omega chat` does (`packages/cli/src/cli-main.ts:1249-1258`), `omega web` mirrors that (`packages/cli/src/web-command.ts:148-162`), and the gateway backend needs `OMEGA_MODEL_BASE_URL` (`packages/cli/src/chat/backend-resolution.ts:253-259`). `OMEGA_HOME` replaces `~/.omega` (`packages/cli/src/connect/store.ts:127-138`), where the credentials, `config.json` and `providers.json` live (`packages/cli/src/connect/store.ts:164-167`, `packages/cli/src/chat/config.ts:217`, `packages/cli/src/chat/custom-providers/path.ts:9`). `omega run` adds an OTLP exporter to its trace when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`packages/cli/src/cli-main.ts:1283`, `packages/core/src/default-trace-sink.ts:226-236`).
 
 </details>
 
@@ -298,7 +318,7 @@ services:
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [view on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/docker-compose.yml)
+Source: [view on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/docker-compose.yml)
 
 </div>
 
@@ -313,7 +333,7 @@ OMEGA_SANDBOX_IMAGE=omega-agent-sandbox:latest
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [view on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/.env.example)
+Source: [view on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/.env.example)
 
 </div>
 
@@ -324,13 +344,13 @@ Run `docker compose build` to build both. To run tool calls in the sandbox image
 
 ## `omega web` in a container
 
-`omega web` binds `127.0.0.1` by default, which a published port cannot reach. `--host 0.0.0.0` makes it reachable and prints a warning: the [web console](/docs/omega/deploy/web-gui) has no authentication, and that bind drops its Host check. Publish the port on the host's loopback only:
+`omega web` binds `127.0.0.1` by default, which a published port cannot reach. `--host 0.0.0.0 --allow-remote` makes it reachable and prints a warning: the [web console](/docs/omega/deploy/web-gui) has no authentication, and that bind drops its Host check. Publish the port on the host's loopback only:
 
 <CodeBlock title={"Not run by CI: the web console on http://127.0.0.1:8787 of the host"}>
 
 ```text title="Not run by CI: the web console on http://127.0.0.1:8787 of the host"
 docker run --rm -e NODE_NO_WARNINGS=1 -p 127.0.0.1:8787:8787 \
-  omega-cli web --host 0.0.0.0 --port 8787
+  omega-cli web --host 0.0.0.0 --allow-remote --port 8787
 ```
 
 </CodeBlock>
@@ -340,7 +360,7 @@ docker run --rm -e NODE_NO_WARNINGS=1 -p 127.0.0.1:8787:8787 \
 <details>
 <summary>Source</summary>
 
-The bind default and the warning: `packages/cli/src/web-command.ts:336`, `packages/cli/src/web-command.ts:1447-1452`. The signal handler: `packages/cli/src/web-command.ts:1476-1490`; the close: `packages/cli/src/web-command.ts:534-536`.
+The bind default and the warning: `packages/cli/src/web-command.ts:341`, `packages/cli/src/web-command.ts:1471-1485`. The signal handler: `packages/cli/src/web-command.ts:1510-1524`; the close: `packages/cli/src/web-command.ts:535-537`.
 
 </details>
 
@@ -401,7 +421,7 @@ ENTRYPOINT ["node", "/app/examples/multinode/node.mjs"]
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 57–100 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/multinode/deploy/Dockerfile#L57-L100)
+Source: [lines 57–100 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/multinode/deploy/Dockerfile#L57-L100)
 
 </div>
 
@@ -419,14 +439,21 @@ Source: [lines 57–100 on GitHub](https://github.com/future-agi/omega/blob/618a
 | `Provider unavailable: No openai credential found. …`, exit 1 | No key reached the container | Pass `-e OPENAI_API_KEY`, or use `--env-file` |
 | `(node:1) ExperimentalWarning: SQLite is an experimental feature …` on stderr | The image's Node.js warns when the CLI loads `node:sqlite` | Pass `-e NODE_NO_WARNINGS=1` |
 | `omega update — no release server is configured …`, exit 1 | The image is not a git checkout | Rebuild the image from a newer checkout |
-| The published port of `omega web` gives no reply | It listens on the container's loopback | Add `--host 0.0.0.0` and publish on `127.0.0.1` |
+| The published port of `omega web` gives no reply | It listens on the container's loopback | Add `--host 0.0.0.0 --allow-remote` and publish on `127.0.0.1` |
+| `EACCES: permission denied, mkdir '/work/.omega'` | uid 1000 cannot write the mounted directory | Pass `--user "$(id -u):$(id -g)"` |
 
 [Deployment troubleshooting](/docs/omega/help/troubleshooting/deploy) collects deployment errors.
 
+<details>
+<summary>Source</summary>
+
+The image-context check: `.github/workflows/ci.yml:99-100`. The example and output jobs: `.github/workflows/ci.yml:194-203`, `.github/workflows/ci.yml:276-278`. The image build and run: `.github/workflows/ci.yml:475-482`.
+
+</details>
+
 <Warning title={"Limits"}>
 
-- CI checks the container files and runs the command the image runs; no CI job builds or starts an image.
-- The image runs as root and carries the whole build: source, dev dependencies, docs and examples. [Details](/docs/omega/help/known-issues#the-docker-image-runs-as-root-and-carries-the-build)
+- CI builds and runs the CLI image; it does not build the multinode or compose images.
 - The image is a CLI, not a server: `omega serve` exits 1 in the public CLI. [Self-hosting](/docs/omega/deploy/self-hosting)
 - No Omega image is published to a registry.
 
@@ -456,4 +483,4 @@ every variable the CLI reads.
 
 ---
 
-*Generated from `docs/public-docs/deploy/docker.md` in the Omega repository (future-agi/omega) at commit `618ac9a93140`.*
+*Generated from `docs/public-docs/deploy/docker.md` in the Omega repository (future-agi/omega) at commit `e62a8697f745`.*

@@ -26,17 +26,20 @@ One agent writes the question, the wait step parks the run, and a second agent r
 
 <CodeBlock title={"examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts"} language="ts">
 
-```ts title="examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts#L4-L56"
+```ts title="examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts#L4-L59"
 import {
   AgentWorkflowRunner,
   FileWorkflowRunStore,
   agentStep,
+  claimWaitingWorkflowRun,
   continueWorkflowRunRecord,
   createOmega,
   createProviderFromModel,
   defineWorkflow,
   inputStep,
   outputStep,
+  releaseWorkflowRunClaim,
+  saveClaimedWorkflowRun,
   waitStep,
   workflowRunCheckpoint,
   workflowRunCheckpointsThrough
@@ -86,7 +89,7 @@ export const support = defineWorkflow({
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 4–56 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts#L4-L56) · Tested by: [`examples/docs/how-to/workflows/hw2/wait-for-a-reply.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/wait-for-a-reply.test.ts)
+Source: [lines 4–59 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts#L4-L59) · Tested by: [`examples/docs/how-to/workflows/hw2/wait-for-a-reply.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/wait-for-a-reply.test.ts)
 
 </div>
 
@@ -104,7 +107,7 @@ Source: [lines 4–56 on GitHub](https://github.com/future-agi/omega/blob/618ac9
 
 <CodeBlock title={"examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts"} language="ts">
 
-```ts title="examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts#L58-L66"
+```ts title="examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts#L61-L69"
 // Step 2: run until the wait step, then save the waiting run.
 export async function startTicket(storePath: string, ticket: { id: string; text: string }) {
   const app = createOmega({ providers: [createProviderFromModel("openai:gpt-4o-mini")] });
@@ -120,7 +123,7 @@ export async function startTicket(storePath: string, ticket: { id: string; text:
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 58–66 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts#L58-L66) · Tested by: [`examples/docs/how-to/workflows/hw2/wait-for-a-reply.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/wait-for-a-reply.test.ts)
+Source: [lines 61–69 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts#L61-L69) · Tested by: [`examples/docs/how-to/workflows/hw2/wait-for-a-reply.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/wait-for-a-reply.test.ts)
 
 </div>
 
@@ -135,37 +138,40 @@ Send the question by email or chat, with the run id where the reply will find it
 
 ### Resume the run when the answer arrives
 
-The reply handler loads the record, resumes it from its waiting checkpoint with the answer in the run input's `metadata.workflowResumes`, and saves the result over the same record.
+The reply handler claims the record, resumes it from its waiting checkpoint with the answer in the run input's `metadata.workflowResumes`, and saves the result over the same record under the claim.
 
 <CodeBlock title={"examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts"} language="ts">
 
-```ts title="examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts#L68-L94"
-// Step 3: when the reply arrives, resume the stored run with it.
+```ts title="examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts#L71-L100"
+// Step 3: when the reply arrives, claim the stored run, then resume it with the reply.
 export async function deliverReply(storePath: string, runId: string, reply: string) {
   const store = new FileWorkflowRunStore(storePath);
-  const record = await store.get(runId);
-  if (record?.status !== "waiting") {
-    throw new Error(`Run ${runId} is not waiting for a reply.`);
+  const { claimId, record } = await claimWaitingWorkflowRun(store, runId, { source: "customer-email" });
+  try {
+    const checkpoint = workflowRunCheckpoint(record, "latest");
+    const input = {
+      ...record.input,
+      metadata: { ...record.input.metadata, workflowResumes: { "customer-reply": reply } }
+    };
+    const app = createOmega({ providers: [createProviderFromModel("openai:gpt-4o-mini")] });
+    const runner = new AgentWorkflowRunner({ runtime: app.runtime });
+    const run = await runner.resume(record.workflow, input, {
+      checkpoint,
+      previousCheckpoints: workflowRunCheckpointsThrough(record, checkpoint)
+    });
+    const continued = continueWorkflowRunRecord({
+      record,
+      workflow: record.workflow,
+      input,
+      run,
+      checkpointId: checkpoint.id,
+      source: "customer-email"
+    });
+    return await saveClaimedWorkflowRun(store, continued, claimId);
+  } catch (error) {
+    await releaseWorkflowRunClaim(store, runId, claimId);
+    throw error;
   }
-  const checkpoint = workflowRunCheckpoint(record, "latest");
-  const input = {
-    ...record.input,
-    metadata: { ...record.input.metadata, workflowResumes: { "customer-reply": reply } }
-  };
-  const app = createOmega({ providers: [createProviderFromModel("openai:gpt-4o-mini")] });
-  const runner = new AgentWorkflowRunner({ runtime: app.runtime });
-  const run = await runner.resume(record.workflow, input, {
-    checkpoint,
-    previousCheckpoints: workflowRunCheckpointsThrough(record, checkpoint)
-  });
-  return store.save(continueWorkflowRunRecord({
-    record,
-    workflow: record.workflow,
-    input,
-    run,
-    checkpointId: checkpoint.id,
-    source: "customer-email"
-  }));
 }
 ```
 
@@ -173,13 +179,14 @@ export async function deliverReply(storePath: string, runId: string, reply: stri
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 68–94 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts#L68-L94) · Tested by: [`examples/docs/how-to/workflows/hw2/wait-for-a-reply.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/wait-for-a-reply.test.ts)
+Source: [lines 71–100 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/wait-for-a-reply.ts#L71-L100) · Tested by: [`examples/docs/how-to/workflows/hw2/wait-for-a-reply.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/wait-for-a-reply.test.ts)
 
 </div>
 
-1. A second delivery of the same email finds the run finished and stops here, before any model call.
+1. The claim is one atomic save: only one caller can claim a waiting run. A second delivery, even at the same moment, is refused here, before any model call.
 2. `"latest"` is the newest checkpoint that still has steps to run: the waiting one.
 3. `continueWorkflowRunRecord` keeps the stored run's id and adds a lineage entry, so the save updates the record instead of adding a second one.
+4. A failed resume gives the claim back, so the reply can be delivered again.
 
 The resume does not run the asker again: finished steps never run twice. The graph comes from the stored record, so a run finishes with the graph it started with.
 
@@ -190,7 +197,7 @@ The resume does not run the asker again: finished steps never run twice. The gra
 <details>
 <summary>Source</summary>
 
-The wait step and its key: `packages/core/src/framework.ts:3136-3145`, `packages/core/src/workflow.ts:1489-1517`, `packages/core/src/workflow.ts:1555-1564`. What a waiting run returns: `packages/core/src/workflow.ts:484-543`. `inline`: `packages/core/src/framework.ts:3105-3113`, `packages/core/src/workflow.ts:933-950`. The file store: `packages/core/src/workflow-runs.ts:178-234`. `"latest"`: `packages/core/src/workflow-runs.ts:267-283`. Continuing a record: `packages/core/src/workflow-run-lineage.ts:74-115`.
+The wait step and its key: `packages/core/src/framework.ts:3328-3337`, `packages/core/src/workflow.ts:1731-1777`, `packages/core/src/workflow.ts:1829-1838`. What a waiting run returns: `packages/core/src/workflow.ts:565-624`. `inline`: `packages/core/src/framework.ts:3297-3305`, `packages/core/src/workflow.ts:1155-1172`. The file store: `packages/core/src/workflow-runs.ts:207-275`. `"latest"`: `packages/core/src/workflow-runs.ts:308-324`. Continuing a record: `packages/core/src/workflow-run-lineage.ts:77-119`.
 
 </details>
 
@@ -204,7 +211,7 @@ node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/how-
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Verified by: [`examples/docs/how-to/workflows/hw2/wait-for-a-reply-check.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/how-to/workflows/hw2/wait-for-a-reply-check.test.ts)
+Verified by: [`examples/docs/how-to/workflows/hw2/wait-for-a-reply-check.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/how-to/workflows/hw2/wait-for-a-reply-check.test.ts)
 
 </div>
 
@@ -213,7 +220,7 @@ Output of `node --import tsx --import ./examples/docs/_shared/preload.ts example
 ```text
 waiting: ask the customer "Could you send me your order number so I can trace the parcel?"
 succeeded: Thanks, I have opened a trace with the carrier for order 7731. You will hear from us within one business day.
-second delivery: Run <run id> is not waiting for a reply.
+second delivery: Workflow run <run id> is not waiting.
 store: 1 run, continued by customer-email
 ```
 
@@ -229,12 +236,13 @@ The first run stopped `waiting` with the question. The reply resumed it to `succ
 
 - **Many open tickets.** `SqliteWorkflowRunStore.open(path)` has the same `save`, `get` and `list` on `node:sqlite`; swap it in for the file store.
 - **Find what is still waiting.** `store.list("waiting")` returns every parked run, oldest first, so a daily job can remind the customer or close the ticket. From a terminal, `omega workflow list --status waiting --run-store <path>` lists the same runs.
+- **Answer from a terminal.** `omega workflow resume <run id> --value "It is order 7731." --run-store <path>` claims the run and answers the step it waits on.
 - **A person approves instead of answering.** Use an approval step, which `omega workflow approve` can answer from the CLI: see [Pause for human approval](/docs/omega/how-to/workflows/pause-for-human-approval).
 
 <details>
 <summary>Source</summary>
 
-`packages/core/src/sqlite.ts:1569-1595`, `packages/core/src/workflow-runs.ts:201-206`, `packages/cli/src/workflow-run-store-command.ts:38-44`.
+`packages/core/src/sqlite.ts:1618-1660`, `packages/core/src/workflow-runs.ts:242-247`, `packages/cli/src/workflow-run-store-command.ts:39-45`.
 
 </details>
 
@@ -242,13 +250,13 @@ The first run stopped `waiting` with the question. The reply resumed it to `succ
 
 - **The resumed run comes back `waiting` again.** The answer sits under a key that is neither the step's `resumeKey` nor its id, so the step parks again. Use the key from `output.waiting.resumeKey`. See [Workflows and durable runs](/docs/omega/help/troubleshooting/workflows-and-durable-runs).
 - **`Workflow node resolve references unknown agent: resolver`.** The graph was saved without `inline: true`, and the resuming runner does not know the agent. Set `inline`, or pass the specs as `new AgentWorkflowRunner({ runtime, agents })`.
-- **`Workflow run <id> already succeeded; there is nothing to resume.`** A reply reached a finished run and the status check was removed. Keep the check.
+- **`Workflow run <id> is already being resumed by another caller.`** Another delivery holds the claim and finishes the run, or a dead one left it (see Limits).
+- **`Workflow run <id> has advanced to another checkpoint; reload it before resuming.`** The run moved on to a later wait after you read it (`omega workflow resume`, or `expectedCheckpointId` on the claim). Read it again and answer the step it waits on now.
 
 <Warning title={"Limits"}>
 
-- A wait never expires and sends no reminder. [Details](/docs/omega/help/known-issues#waits-and-approvals-never-expire)
-- No CLI command supplies the answer: resume wait steps from code. [Details](/docs/omega/help/known-issues#wait-nodes-cannot-be-completed-from-the-cli)
-- The status check and the save are separate steps, so two deliveries at the same moment can both resume one run, and the last save wins. Deliver the answers for one run one at a time. [Details](/docs/omega/help/known-issues#two-replies-to-one-waiting-run-both-resume-it)
+- A wait's deadline applies only on a resume. [Details](/docs/omega/help/known-issues#a-wait-or-approval-expires-only-when-the-run-is-resumed)
+- A process that dies between claim and save leaves the run claimed; free it with `omega workflow resume <run id> --release-claim` or `releaseWorkflowRunClaim`.
 - The store keeps the ticket and the answer as plain text. [Details](/docs/omega/help/known-issues#plain-text-run-stores)
 
 </Warning>
@@ -256,7 +264,7 @@ The first run stopped `waiting` with the question. The reply resumed it to `succ
 <details>
 <summary>Source</summary>
 
-A wrong key parks the step again: `packages/core/src/workflow.ts:1494-1506`. An agent the runner does not know: `packages/core/src/workflow.ts:933-950`. A finished run: `packages/core/src/workflow-runs.ts:267-271`. Each file-store save re-reads the file and writes the whole record, with no version check: `packages/core/src/workflow-runs.ts:184-194`.
+A wrong key parks the step again: `packages/core/src/workflow.ts:1737-1766`. An agent the runner does not know: `packages/core/src/workflow.ts:1155-1172`. A finished run: `packages/core/src/workflow-runs.ts:308-312`. The claim and the claimed save: `packages/core/src/workflow-run-claim.ts:108-177`.
 
 </details>
 
@@ -284,4 +292,4 @@ keep checkpoints somewhere other than a run store.
 
 ---
 
-*Generated from `docs/public-docs/how-to/workflows/wait-for-a-reply.md` in the Omega repository (future-agi/omega) at commit `618ac9a93140`.*
+*Generated from `docs/public-docs/how-to/workflows/wait-for-a-reply.md` in the Omega repository (future-agi/omega) at commit `e62a8697f745`.*

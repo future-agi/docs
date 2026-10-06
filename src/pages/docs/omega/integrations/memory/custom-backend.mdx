@@ -24,12 +24,12 @@ sourcePath: "docs/public-docs/integrations/memory/custom-backend.md"
 
 ## Overview
 
-A backend stores records, and optionally their vectors; it never ranks. Every built-in store hands the records it loaded to one exported function, `searchMemoryRecords`. A backend that does the same returns byte-identical results to `InMemoryMemoryStore`, so switching backends changes where memory lives, not what a query returns.
+A backend stores records, and optionally their vectors; it never ranks. Every built-in store ranks with one exported function, `searchMemoryRecords`; backends reach it through `searchAdmittedMemory`, which adds gist and selection. A backend that does the same returns byte-identical results to `InMemoryMemoryStore`, so switching backends changes where memory lives, not what a query returns.
 
 <details>
 <summary>Source</summary>
 
-`MemoryStore` is `packages/memory/src/stores/memory.ts:160-181`, and `searchMemoryRecords` is `packages/memory/src/stores/memory.ts:9287-9294`. `InMemoryMemoryStore.search` loads, admits, resolves the legs and calls it at `packages/memory/src/stores/memory.ts:2517-2550`.
+`MemoryStore` is `packages/memory/src/stores/memory.ts:188-209`, and `searchMemoryRecords` is `packages/memory/src/stores/memory.ts:9494-9522`. `InMemoryMemoryStore.search` loads, admits, resolves the legs and calls it at `packages/memory/src/stores/memory.ts:2603-2636`. `searchAdmittedMemory` and `MemoryGistCache` are `packages/memory/src/stores/memory.ts:12292-12356`.
 
 </details>
 
@@ -45,7 +45,7 @@ Ingestion asks for even less: `put`, `list` and `delete`. Two capabilities are d
 <details>
 <summary>Source</summary>
 
-`MemoryConnector` is `packages/memory/src/stores/memory.ts:2215-2253` and `isMemoryConnector` is `packages/memory/src/stores/memory.ts:9208-9219`. The ingest store is `MemoryIngestStore` (`packages/memory/src/ingest/pipeline.ts:61-65`). Redaction support is `supportsMemoryOperationRedaction` (`packages/memory/src/stores/memory.ts:2272-2279`), used by erasure at `packages/memory/src/memory-deletion.ts:144-160`.
+`MemoryConnector` is `packages/memory/src/stores/memory.ts:2270-2308` and `isMemoryConnector` is `packages/memory/src/stores/memory.ts:9405-9416`. The ingest store is `MemoryIngestStore` (`packages/memory/src/ingest/pipeline.ts:64-68`). Redaction support is `supportsMemoryOperationRedaction` (`packages/memory/src/stores/memory.ts:2327-2334`), used by erasure at `packages/memory/src/memory-deletion.ts:144-160`.
 
 </details>
 
@@ -151,7 +151,7 @@ if (process.argv[1] === import.meta.filename) await main();
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 3–51 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/integrations/memory/m06/custom-backend.ts#L3-L51) · Tested by: [`examples/docs/integrations/memory/m06/custom-backend.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/integrations/memory/m06/custom-backend.test.ts)
+Source: [lines 3–51 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/integrations/memory/m06/custom-backend.ts#L3-L51) · Tested by: [`examples/docs/integrations/memory/m06/custom-backend.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/integrations/memory/m06/custom-backend.test.ts)
 
 </div>
 
@@ -177,11 +177,11 @@ This store has no retrieval legs, so it meets the kit's base-only bar: its resul
 
 ## Example: a SQLite backend
 
-A complete backend over `node:sqlite`, with the embedding, BM25 and graph legs. It keeps records in one table and vectors in another, one row per record and embedder:
+A complete backend over `node:sqlite`, with every retrieval leg and answer-time selection. It keeps records in one table and vectors in another, one row per record and embedder:
 
 <CodeBlock title={"examples/docs/integrations/memory/m06/custom-backend-sqlite.ts"} language="ts">
 
-```ts title="examples/docs/integrations/memory/m06/custom-backend-sqlite.ts#L3-L120"
+```ts title="examples/docs/integrations/memory/m06/custom-backend-sqlite.ts#L4-L127"
 import { DatabaseSync } from "node:sqlite";
 import {
   admittedMemoryRecords,
@@ -189,18 +189,20 @@ import {
   createMemoryLexicalRecall,
   createMemoryRecord,
   embedTextsBatched,
+  MemoryGistCache,
   memoryRecordEmbeddingText,
   resolveMemoryGraphSearchOptions,
   resolveMemoryLexicalSearchOptions,
   resolveMemoryRetrievalPlan,
   resolveMemoryVectorSearchOptions,
-  searchMemoryRecords,
+  searchAdmittedMemory,
   type MemoryEmbedder,
   type MemoryGraphRecall,
   type MemoryLexicalRecall,
   type MemoryQuery,
   type MemoryRecord,
   type MemoryScope,
+  type MemorySelector,
   type MemoryStore,
   type MemoryVectorSearchRequest,
   type MemoryVectorSource
@@ -211,12 +213,14 @@ export interface NotesStoreOptions {
   readonly embeddingWeight?: number;
   readonly graph?: boolean;
   readonly lexical?: boolean;
+  readonly selector?: MemorySelector;
 }
 
 export class NotesSqliteStore implements MemoryStore, MemoryVectorSource {
   readonly id = "notes-sqlite";
   private readonly graphRecall: MemoryGraphRecall | undefined;
   private readonly lexicalRecall: MemoryLexicalRecall | undefined;
+  private readonly gistCache = new MemoryGistCache();
 
   constructor(readonly db: DatabaseSync, private readonly options: NotesStoreOptions = {}) {
     db.exec(`CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, seq INTEGER, json TEXT);
@@ -262,7 +266,9 @@ export class NotesSqliteStore implements MemoryStore, MemoryVectorSource {
       ...(plan?.graphWeight !== undefined ? { weight: plan.graphWeight } : {})
     });
     const lexical = resolveMemoryLexicalSearchOptions(this.lexicalRecall, query, records, admitted);
-    return searchMemoryRecords(records, query, embedding, graph, lexical);
+    const { embedder, selector } = this.options;
+    const legs = { embedding, graph, lexical, embedder, gistCache: this.gistCache, selector };
+    return searchAdmittedMemory(records, admitted, query, legs);
   }
 
   async indexVectors(): Promise<number> {
@@ -306,7 +312,7 @@ export class NotesSqliteStore implements MemoryStore, MemoryVectorSource {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 3–120 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/integrations/memory/m06/custom-backend-sqlite.ts#L3-L120)
+Source: [lines 4–127 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/integrations/memory/m06/custom-backend-sqlite.ts#L4-L127)
 
 </div>
 
@@ -314,7 +320,7 @@ Source: [lines 3–120 on GitHub](https://github.com/future-agi/omega/blob/618ac
 2. The database assigns each record its position; replacing a record keeps it. Ranking ties follow it.
 3. The admitted set gates every leg.
 4. The store is its own vector source; the helper keeps only admitted ids.
-5. The same scorer, with the same arguments, as the built-in stores.
+5. The search every built-in backend store runs.
 6. Embed in batches; never store a degraded vector.
 7. Only admitted ids, in the current embedder's space.
 
@@ -333,7 +339,7 @@ Return `embedderId` too: results report it, and the kit compares it.
 <details>
 <summary>Source</summary>
 
-The private leg is `resolveMemoryEmbeddingSearchOptions` (`packages/memory/src/stores/memory.ts:296`, no `export`). The seam and its clamp are `packages/memory/src/memory-vector-capability.ts:106-112` and `packages/memory/src/memory-vector-capability.ts:210-268`.
+The private leg is `resolveMemoryEmbeddingSearchOptions` (`packages/memory/src/stores/memory.ts:324`, no `export`). The seam and its clamp are `packages/memory/src/memory-vector-capability.ts:107-113` and `packages/memory/src/memory-vector-capability.ts:211-269`.
 
 </details>
 
@@ -350,7 +356,7 @@ The private leg is `resolveMemoryEmbeddingSearchOptions` (`packages/memory/src/s
 <details>
 <summary>Source</summary>
 
-The replace pass is `packages/memory/src/ingest/pipeline.ts:201-207`, with `sameTenancy` at `packages/memory/src/ingest/pipeline.ts:275-284`, and the saved id at `packages/memory/src/ingest/pipeline.ts:249`. Erasure re-reads the store at `packages/memory/src/memory-deletion.ts:163`. The graph leg's authority gate is `packages/memory/src/memory-graph-recall.ts:211-216`, and the scorer's own admission check is `packages/memory/src/stores/memory.ts:9427-9430`.
+The replace pass is `packages/memory/src/ingest/pipeline.ts:231-237`, with `sameTenancy` at `packages/memory/src/ingest/pipeline.ts:308-317`, and the saved id at `packages/memory/src/ingest/pipeline.ts:282`. Erasure re-reads the store at `packages/memory/src/memory-deletion.ts:163`. The graph leg's authority gate is `packages/memory/src/memory-graph-recall.ts:211-216`, and the scorer's own admission check is `packages/memory/src/stores/memory.ts:9655-9658`.
 
 </details>
 
@@ -360,8 +366,9 @@ The replace pass is `packages/memory/src/ingest/pipeline.ts:201-207`, with `same
 
 | Part | What it checks |
 | --- | --- |
-| Instrument check | Each leg changes the reference's results on the kit's corpus, so a store that drops a leg cannot look identical |
+| Instrument check | Each leg and answer-time selection change the reference's results on the kit's corpus, so a store that drops one cannot look identical |
 | `base` | Your results equal the reference's, byte for byte, on 15 records and 5 queries, multi-hop included |
+| `gist`, `selector` | `base` again: gist leg on, then selection on with the kit's `legs.selector` |
 | Falsifiers | Results move when one record's importance moves by 1e-9, when one embedded vector moves by 1e-9, and when you corrupt one stored vector yourself (`perturbStoredVector`) |
 | Tenancy | Two tenants' records, swept with each tenant's queries: `REAL` must leak nothing, `CANARY` binds one tenant's records to the other and must leak, and `CLAMP` feeds a hostile vector source that returns every vector |
 
@@ -369,7 +376,7 @@ The verdict is `PASS` (everything, every leg on), `PASS-BASE-ONLY` (`legs: "none
 
 <CodeBlock title={"examples/docs/integrations/memory/m06/custom-backend-conformance.ts"} language="ts">
 
-```ts title="examples/docs/integrations/memory/m06/custom-backend-conformance.ts#L4-L48"
+```ts title="examples/docs/integrations/memory/m06/custom-backend-conformance.ts#L4-L49"
 import { DatabaseSync } from "node:sqlite";
 import { createForgeEmbedder } from "@omega/core";
 import { runMemoryStoreConformance, seedMemoryStoreExact, type MemoryStore } from "@omega/memory";
@@ -384,7 +391,8 @@ export async function main() {
         const store = new NotesSqliteStore(new DatabaseSync(":memory:"), {
           ...(legs.embedder ? { embedder: legs.embedder } : {}),
           graph: legs.graph === true,
-          lexical: legs.lexical === true
+          lexical: legs.lexical === true,
+          ...(legs.selector ? { selector: legs.selector } : {})
         });
         await seedMemoryStoreExact(store, bundle);
         await store.indexVectors();
@@ -421,7 +429,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 4–48 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/integrations/memory/m06/custom-backend-conformance.ts#L4-L48)
+Source: [lines 4–49 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/integrations/memory/m06/custom-backend-conformance.ts#L4-L49)
 
 </div>
 
@@ -437,7 +445,11 @@ verdict PASS (legs: full)
   legs-alive-embedding   expected different saw different
   legs-alive-graph       expected different saw different
   legs-alive-lexical     expected different saw different
+  legs-alive-gist        expected different saw different
+  legs-alive-selector    expected different saw different
   base                   expected identical saw identical
+  gist                   expected identical saw identical
+  selector               expected identical saw identical
   F-seed-perturb         expected different saw different
   F-embed-perturb-1e-9   expected different saw different
   F-stored-perturb       expected different saw different
@@ -457,7 +469,7 @@ A store that orders results its own way fails `base`, and the verdict is `FAIL`.
 <details>
 <summary>Source</summary>
 
-The kit is `packages/memory/src/memory-store-conformance.ts:359-580`: the corpus at `packages/memory/src/memory-store-conformance.ts:157-202`, the tenants at `packages/memory/src/memory-store-conformance.ts:297-326`, and the verdict at `packages/memory/src/memory-store-conformance.ts:539-579`.
+The kit is `packages/memory/src/memory-store-conformance.ts:383-625`: the corpus at `packages/memory/src/memory-store-conformance.ts:160-205`, the tenants at `packages/memory/src/memory-store-conformance.ts:321-350`, and the verdict at `packages/memory/src/memory-store-conformance.ts:584-624`.
 
 </details>
 
@@ -484,7 +496,7 @@ Processes can share one `OmegaMemoryBackend` through a server: `createMemoryBack
 | `/memory/decay` | `{ elapsedMs }` | The ids pruned |
 | `/memory/stats` | `{}` | The backend's counters |
 
-An unknown route answers `404`, a backend error `500`. `memoryHandlerToFetch(handler)` turns the handler into a `fetch` for use in the same process. Here the handler sits behind `node:http`:
+An unknown route answers `404`, a backend error `500`. Pass `{ token }` or `{ authorize }` to refuse callers with `401`. `memoryHandlerToFetch(handler)` turns the handler into a `fetch` for use in the same process. Here the handler sits behind `node:http`:
 
 <CodeBlock title={"examples/docs/integrations/memory/m06/custom-backend-http.ts"} language="ts">
 
@@ -539,7 +551,7 @@ if (process.argv[1] === import.meta.filename) await main();
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 3–46 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/integrations/memory/m06/custom-backend-http.ts#L3-L46) · Tested by: [`examples/docs/integrations/memory/m06/custom-backend-http.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/integrations/memory/m06/custom-backend-http.test.ts)
+Source: [lines 3–46 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/integrations/memory/m06/custom-backend-http.ts#L3-L46) · Tested by: [`examples/docs/integrations/memory/m06/custom-backend-http.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/integrations/memory/m06/custom-backend-http.test.ts)
 
 </div>
 
@@ -562,14 +574,14 @@ Output checked in CI
 
 <Callout type="error" title={"Caution"}>
 
-The handler checks no credential and no tenant: it answers every caller, whatever token the client sends. Put your own authentication in front of it and serve it only on a network your workers alone can reach.
+Without `token` or `authorize` (above), the handler answers every caller. It never checks a tenant: give each tenant its own backend, and serve it only on a network your workers alone can reach.
 
 </Callout>
 
 <details>
 <summary>Source</summary>
 
-The routes, the handler and the adapter are `packages/memory/src/remote-memory-backend.ts:53-60`, `packages/memory/src/remote-memory-backend.ts:141-172` and `packages/memory/src/remote-memory-backend.ts:175-196`. The client is `packages/memory/src/remote-memory-backend.ts:63-124`.
+The routes, the handler and the adapter are `packages/memory/src/remote-memory-backend.ts:54-61`, `packages/memory/src/remote-memory-backend.ts:178-216` and `packages/memory/src/remote-memory-backend.ts:219-245`. The client is `packages/memory/src/remote-memory-backend.ts:64-125`.
 
 </details>
 
@@ -595,7 +607,7 @@ The network drivers also take an injected transport, a `client` or a `fetch` in 
 <details>
 <summary>Source</summary>
 
-The imports of each driver in `packages/memory/src/backends/`: `fetch` in the HTTP drivers, `node:net` in `packages/memory/src/backends/memory-redis-client.ts:1`, `packages/memory/src/backends/memory-memgraph-client.ts`, `packages/memory/src/backends/memory-mongodb-client.ts:1-2` and `packages/memory/src/backends/memory-cassandra-client.ts:1`, `node:tls` in `packages/memory/src/backends/memory-mysql-client.ts:1-2`, and `node:child_process` in `packages/memory/src/backends/memory-pgvector-client.ts:1`. FalkorDB reuses the RESP client (`packages/memory/src/backends/memory-falkordb.ts:16`). The optional packages and their error are `packages/memory/src/memory-optional-dependency.ts:69-90`.
+The imports of each driver in `packages/memory/src/backends/`: `fetch` in the HTTP drivers, `node:net` in `packages/memory/src/backends/memory-redis-client.ts:1`, `packages/memory/src/backends/memory-memgraph-client.ts`, `packages/memory/src/backends/memory-mongodb-client.ts:1-2` and `packages/memory/src/backends/memory-cassandra-client.ts:1`, `node:tls` in `packages/memory/src/backends/memory-mysql-client.ts:1-2`, and `node:child_process` in `packages/memory/src/backends/memory-pgvector-client.ts:1`. FalkorDB reuses the RESP client (`packages/memory/src/backends/memory-falkordb.ts:19`). The optional packages and their error are `packages/memory/src/memory-optional-dependency.ts:69-90`.
 
 </details>
 
@@ -609,11 +621,11 @@ The imports of each driver in `packages/memory/src/backends/`: `fetch` in the HT
 | --- | --- | --- | --- | --- |
 | `baseUrl` | `string` | Yes | — | Base URL of the memory server, for example `http://coordinator:7070`. Required. |
 | `fetch` | `FetchLike` | No | — | The `fetch` implementation for every request, such as a proxy-aware fetch. Defaults to the global `fetch`. |
-| `token` | `string` | No | — | A bearer token, sent as `Authorization: Bearer <token>` when set. `createMemoryBackendHttpHandler` does not check it: the handler has no authentication, so enforce the token in your HTTP server in front of it. |
+| `token` | `string` | No | — | A bearer token, sent as `Authorization: Bearer <token>` when set. The handler checks it only when created with the same `token`. |
 | `backendId` | `string` | No | `"remote"` | Backend id reported by `stats().backend`. |
 
 - `baseUrl` (required) is the memory server's address. A trailing slash is dropped, and each call goes to `baseUrl` plus its route.
-- `token` is sent as `Authorization: Bearer <token>` on every request, and no such header is sent without it. The handler above does not read it: checking it is your server's job.
+- `token` is sent as `Authorization: Bearer <token>` on every request, and no such header is sent without it.
 - `fetch` replaces the global `fetch`. Pass `memoryHandlerToFetch(handler, baseUrl)` to reach a handler in the same process with no port, or a `fetch` that adds TLS client certificates or logging.
 - `backendId` is the client's own `backend` property, `"remote"` by default. `stats()` returns the server backend's counters; only when the call fails does it answer with a fallback that carries `backendId`.
 
@@ -650,7 +662,7 @@ if (process.argv[1] === import.meta.filename) console.log(await main());
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 3–24 on GitHub](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/integrations/memory/m06/options/remote-memory-backend-options/client.ts#L3-L24) · Tested by: [`examples/docs/integrations/memory/m06/options/remote-memory-backend-options/client.test.ts`](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/examples/docs/integrations/memory/m06/options/remote-memory-backend-options/client.test.ts)
+Source: [lines 3–24 on GitHub](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/integrations/memory/m06/options/remote-memory-backend-options/client.ts#L3-L24) · Tested by: [`examples/docs/integrations/memory/m06/options/remote-memory-backend-options/client.test.ts`](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/examples/docs/integrations/memory/m06/options/remote-memory-backend-options/client.test.ts)
 
 </div>
 
@@ -667,7 +679,7 @@ The first argument of `runMemoryStoreConformance` describes your store:
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `name` | `string` | Yes | — | Name of the store, used in the kit's report. |
-| `legs` | `"options"` \| `"none"` | Yes | — | `"options"` when the store accepts the retrieval options (embedder, graph, BM25), so the kit compares every leg; `"none"` when it has no way to accept them, so the kit checks base retrieval only and reports `PASS-BASE-ONLY`. |
+| `legs` | `"options"` \| `"none"` | Yes | — | `"options"` when the store accepts the retrieval options (embedder, graph, BM25, selector), so the kit compares every leg, the gist leg and answer-time selection included; `"none"` when it has no way to accept them, so the kit checks base retrieval only and reports `PASS-BASE-ONLY`. |
 | `create` | `(legs, bundle) => …` | Yes | — | Build a fresh store configured with `legs` and holding exactly `bundle.records`, with the same ids and timestamps. |
 | `perturbStoredVector` | `(store: MemoryStore, recordId: string) => Promise<boolean>` | No | — | Corrupt one stored vector outside the store's API (for example with SQL or REST), to prove scores come from what the backend stores rather than from a copy the process kept. Optional, and meaningful only for a backend that persists vectors. Resolve `false` to decline; that check is then reported as skipped. |
 | `dispose` | `(store: MemoryStore) => Promise<void> \| void` | No | — | Clean up a store the kit created, for example by dropping its tables. Called for every store after the run. |
@@ -683,7 +695,7 @@ The second argument is the legs to measure, a [`MemoryStoreEmbeddingOptions`](/d
 <details>
 <summary>Source</summary>
 
-The subject is `MemoryStoreConformanceSubject` (`packages/memory/src/memory-store-conformance.ts:55-77`) and `seedMemoryStoreExact` is `packages/memory/src/memory-store-conformance.ts:136-150`. The kit's signature and its reference legs, with the defaults for `graph` and `lexical` and the all-off legs of base-only mode, are `packages/memory/src/memory-store-conformance.ts:359-370`. The client's fallbacks are `packages/memory/src/remote-memory-backend.ts:77-123`.
+The subject is `MemoryStoreConformanceSubject` (`packages/memory/src/memory-store-conformance.ts:58-80`) and `seedMemoryStoreExact` is `packages/memory/src/memory-store-conformance.ts:139-153`. The kit's signature and its reference legs, with the defaults for `graph` and `lexical` and the all-off legs of base-only mode, are `packages/memory/src/memory-store-conformance.ts:383-394`. The client's fallbacks are `packages/memory/src/remote-memory-backend.ts:78-124`.
 
 </details>
 
@@ -702,7 +714,7 @@ The subject is `MemoryStoreConformanceSubject` (`packages/memory/src/memory-stor
 
 - The in-process embedding leg of the built-in stores is not exported. A store that does not persist vectors serves the embedding leg through `MemoryVectorSource`, or rebuilds it with `embedTextsBatched` and `memoryRecordEmbeddingText`.
 - The kit measures equivalence on its own corpus of 15 records and two tenants. It does not test concurrent writers, restarts or large corpora.
-- The HTTP handler has no authentication and no tenant check.
+- The HTTP handler checks no tenant.
 - The remote client turns every failure into an empty answer, so a server outage looks like an empty memory.
 - `OmegaRemoteMemoryBackend` implements `OmegaMemoryBackend`, not `MemoryStore`, so an agent's memory cannot run on it.
 
@@ -736,4 +748,4 @@ pass your store as `memory` to `runAgent` or `createOmega`, so agent runs recall
 
 ---
 
-*Generated from `docs/public-docs/integrations/memory/custom-backend.md` in the Omega repository (future-agi/omega) at commit `618ac9a93140`.*
+*Generated from `docs/public-docs/integrations/memory/custom-backend.md` in the Omega repository (future-agi/omega) at commit `e62a8697f745`.*

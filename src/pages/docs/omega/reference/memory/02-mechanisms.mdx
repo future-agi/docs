@@ -13,28 +13,29 @@ sourcePath: "docs/memory/02-mechanisms.md"
 
 ```
 caller
-  → put(record)                                  packages/memory/src/stores/memory.ts:2357 (in-memory) / :2924 (file)
-  → createMemoryRecord                           ````````packages/memory/src/stores/memory.ts:8667````````      id + createdAt + updatedAt
-  → assertPersistableMemoryRecord                ```````packages/memory/src/stores/memory.ts:8702```````      the write/read symmetry gate
+  → put(record)                                  `packages/memory/src/stores/memory.ts:168` (in-memory) / :3037 (file)
+  → createMemoryRecord                           `````````packages/memory/src/stores/memory.ts:8859`````````      id + createdAt + updatedAt
+  → assertPersistableMemoryRecord                ````````packages/memory/src/stores/memory.ts:8900````````      the write/read symmetry gate
   → records.set(id, saved)
   → recordOperation("record.put", …)                                 the audit entry
-  → flush()                                      packages/memory/src/stores/memory.ts:3390      (file store only)
+  → flush()                                      packages/memory/src/stores/memory.ts:3606      (file store only)
       → writeFileExclusively                     memory-file-lock.ts:…
-          → mergeExternalWrites                  packages/memory/src/stores/memory.ts:3435
+          → mergeExternalWrites                  packages/memory/src/stores/memory.ts:3666
           → serialize + rename over the target
 ```
 
 ### `assertPersistableMemoryRecord` — the write applies the read's predicate
 
 The read path filters the persisted document through `isMemoryRecord`
-(`packages/memory/src/stores/memory.ts:10284`) and silently drops anything that fails; the next flush writes
-the filtered map back. So a record the write path accepted but the read path
-rejects is not merely invisible — it is erased from disk by an unrelated later
-write.
+(`packages/memory/src/stores/memory.ts:10600`). It used to drop anything that failed silently, and the next
+flush wrote the filtered map back, so a record the write path accepted but the read
+path rejected was not merely invisible — it was erased from disk by an unrelated
+later write. Now an entry that fails is left out of reads, reported by
+`FileMemoryStore.loadReport()`, and written back verbatim by every flush.
 
 The fix states the symmetry: the write path applies **exactly** the predicate the
 read path applies, and **rejects rather than defaults**
-(`assertPersistableMemoryRecord`, `packages/memory/src/stores/memory.ts:8702-8725`). Running the shipped code:
+(`assertPersistableMemoryRecord`, `packages/memory/src/stores/memory.ts:8900-8923`). Running the shipped code:
 
 ```
 put rejected: Refusing to store a memory record the read path would reject (importance must be
@@ -44,11 +45,11 @@ records on disk: 0
 
 Rejecting rather than defaulting is the load-bearing half. Defaulting would keep
 the data and silently change its meaning — an unstated importance is not 0, and
-importance drives ranking (`memoryImportanceScore`, `packages/memory/src/stores/memory.ts:11889`), so a
+importance drives ranking (`memoryImportanceScore`, `packages/memory/src/stores/memory.ts:12146`), so a
 fabricated value would quietly
 distort recall.
 
-`load()` and the merge read share one `readMemoryDocument` (`packages/memory/src/stores/memory.ts:2842`) so
+`load()` and the merge read share one `readMemoryDocument` (`packages/memory/src/stores/memory.ts:2955`) so
 the two read paths cannot drift apart again.
 
 ### `writeFileExclusively` — mutual exclusion fused with publication
@@ -75,14 +76,24 @@ one tail promise per path, so they queue instead of spinning on the filesystem.
 
 ### `mergeExternalWrites` — and why a `forget` stays forgotten
 
-Inside the lock, `flush` re-reads the file and folds in anything another writer
-added (`mergeExternalWrites`, `packages/memory/src/stores/memory.ts:3435`). Two details matter:
+Inside the lock, `flush` re-reads the file and reconciles with it
+(`mergeExternalWrites`, `packages/memory/src/stores/memory.ts:3566`). What the file holds is the committed
+state; the only thing this instance lays over it is its own **pending** mutations, the
+operations it recorded and has not published yet. Three details matter:
 
 - It is **skipped** when the file's size:mtime stamp is exactly what this
-  instance last wrote — so the common single-writer case pays no read.
-- It honours this instance's own deletes (`deletedRecordIds` etc.), so a merge
-  cannot resurrect something deliberately removed. Without that, `forget`
-  followed by any concurrent write brings the record back.
+  instance last read or wrote — so the common single-writer case pays no read.
+- A record this instance deleted and has not published stays deleted, and one
+  another writer deleted is gone from this instance too, so a merge cannot
+  resurrect something deliberately removed. Without that, `forget` followed by
+  any concurrent write brings the record back.
+- Nothing this instance merely *cached* survives: a restore another instance ran,
+  an entry another writer made unreadable, and operation content another instance
+  redacted all win over the cached copy. The earlier union merge wrote cached,
+  unredacted operation content back over a redaction.
+
+Reads run the same reconcile when the stamp changed, outside the lock, so a
+long-lived instance sees other writers without writing itself.
 
 `restoreSnapshot` is the one mutation that passes `replaceDocument: true` and
 skips the merge, because merging would resurrect exactly the records the restore
@@ -116,13 +127,13 @@ the boot, unless `strictLoad` is set.
 ## 2.2 The recall path
 
 ```
-search(query)                                    packages/memory/src/stores/memory.ts:2519 (in-memory) / :2975 (file)
+search(query)                                    packages/memory/src/stores/memory.ts:2603 (in-memory) / :2999 (file)
   → load / list all records
-  → admittedMemoryRecords                        ```````packages/memory/src/stores/memory.ts:9251```````    ONE admission law
+  → admittedMemoryRecords                        ``````````packages/memory/src/stores/memory.ts:9454``````````    ONE admission law
   → resolveMemoryEmbeddingSearchOptions          memory-embedding.ts   (one async query embed)
   → resolveMemoryGraphSearchOptions              packages/memory/src/memory-graph-recall.ts:180
   → resolveMemoryLexicalSearchOptions            memory-lexical-recall.ts
-  → searchMemoryRecords                          ```````packages/memory/src/stores/memory.ts:9287```````    synchronous scorer
+  → searchMemoryRecords                          `````````packages/memory/src/stores/memory.ts:9494`````````    synchronous scorer
       per record:  base score by mode
                  + embedding component
                  + graph component
@@ -147,7 +158,7 @@ in [Governance §4.4](/docs/omega/reference/memory/04-governance#44-influence-is
 
 ### The admission law
 
-`memoryAdmissionVerdict(record, query)` (`packages/memory/src/stores/memory.ts:9827`) is the single
+`memoryAdmissionVerdict(record, query)` (`packages/memory/src/stores/memory.ts:9830`) is the single
 statement, evaluated in this order:
 
 | Order | Gate | Fires when |
@@ -163,8 +174,8 @@ statement, evaluated in this order:
 | 9 | `session_mismatch` | both sides name a session and they differ |
 | 10 | `tag_mismatch` | `query.tags` is set and the record carries none of them |
 
-`matchesMemoryQuery` (`:10022`) is `memoryAdmissionVerdict(...).admitted` and
-nothing else. `admittedMemoryRecords` (`:9251`) is exported specifically so the
+`matchesMemoryQuery` (`:10254`) is `memoryAdmissionVerdict(...).admitted` and
+nothing else. `admittedMemoryRecords` (`:9454`) is exported specifically so the
 graph component uses the same set as its authority gate: "a second, drifting copy
 of the admission predicate is precisely how a governed store acquires a scope
 leak. One predicate, two callers."
@@ -180,15 +191,15 @@ query names **nothing**, which is what makes it a boundary rather than a filter.
 ### Base score, by retrieval mode
 
 `query.retrieval.mode` selects one of three (`packages/memory/src/stores/memory.ts:8906-8910`). Default is
-`keyword` (`packages/memory/src/stores/memory.ts:9307`).
+`keyword` (`packages/memory/src/stores/memory.ts:9536`).
 
-**`keyword`** (`scoreKeywordMemoryRecord`, `packages/memory/src/stores/memory.ts:11784`):
+**`keyword`** (`scoreKeywordMemoryRecord`, `packages/memory/src/stores/memory.ts:12041`):
 
 ```
 score = matchedTokens * 2 + importance + recency
 ```
 
-**`hybrid`** (`scoreHybridMemoryRecord`, `packages/memory/src/stores/memory.ts:11817`) — the mode everything serious uses:
+**`hybrid`** (`scoreHybridMemoryRecord`, `packages/memory/src/stores/memory.ts:12074`) — the mode everything serious uses:
 
 ```
 score = matchedTokens   * keywordWeight     (default 1.6)
@@ -200,7 +211,7 @@ score = matchedTokens   * keywordWeight     (default 1.6)
       + kindBoost                                    (default 0)
 ```
 
-**`exact`** (`scoreExactMemoryRecord`, `packages/memory/src/stores/memory.ts:11748`) — literal substring over id, content, tags and
+**`exact`** (`scoreExactMemoryRecord`, `packages/memory/src/stores/memory.ts:12005`) — literal substring over id, content, tags and
 metadata entities; scores `exactPhraseWeight + importance + recency`. This mode
 **bypasses all three additive legs** by design: an exact lookup that returned
 semantically similar records would not be an exact lookup.
@@ -208,8 +219,8 @@ semantically similar records would not be an exact lookup.
 Sub-scores:
 
 ```
-importance = max(0, record.importance)          packages/memory/src/stores/memory.ts:11843  (0.5 if non-finite)
-recency    = max(0.1, 1 - ageDays / 30)         ```````packages/memory/src/stores/memory.ts:11921```````
+importance = max(0, record.importance)          packages/memory/src/stores/memory.ts:12147  (0.5 if non-finite)
+recency    = max(0.1, 1 - ageDays / 30)         `````````packages/memory/src/stores/memory.ts:12181`````````
 ```
 
 Every weight is overridable per query through `MemoryRetrievalPolicy`
@@ -306,7 +317,7 @@ scored zero, so a record is credited **at most once** however many legs re-admit
 ### A result can be more than one record
 
 `joinCompletion` (`packages/memory/src/memory-join-completion.ts`, **OFF by default since 2026-07-29** —
-see [JOIN-DEFAULT](https://github.com/future-agi/omega/blob/618ac9a9314054ab449b40c030409b93464d1fe5/docs/programs/memory-eval/JOIN-DEFAULT-2026-07-29.md)) lets a leading
+see [JOIN-DEFAULT](https://github.com/future-agi/omega/blob/e62a8697f745c234084e92ea98f2b2b12e0d8d48/docs/programs/memory-eval/JOIN-DEFAULT-2026-07-29.md)) lets a leading
 result carry the memory that **completes** it — the candidate adding the most query
 mass the anchor does not itself carry — spliced in immediately behind it. It exists
 because a question whose answer is the union of two memories cannot be served by a
@@ -334,7 +345,7 @@ Both ignore `mode: "exact"`, on the same rule: literal lookup stays literal.
 
 ### Why recall was not reproducible, and what is left
 
-`memoryRecencyScore` (`packages/memory/src/stores/memory.ts:11916`) compares the wall clock at *query* time
+`memoryRecencyScore` (`packages/memory/src/stores/memory.ts:12175`) compares the wall clock at *query* time
 against the wall clock at *write* time. It used to do that in milliseconds, so
 records written moments apart carried slightly different recency and the term
 broke ties between otherwise equal-scoring records differently on every run.
@@ -348,11 +359,11 @@ Three identical evaluation invocations over identical data:
 
 For a layer whose pitch is auditability that is a defect, not a rounding artifact,
 and it was closed on 2026-07-28 by quantizing the age to whole days
-(`MEMORY_RECENCY_QUANTUM_MS`, `packages/memory/src/stores/memory.ts:11894`). Two runs on the same day now
+(`MEMORY_RECENCY_QUANTUM_MS`, `packages/memory/src/stores/memory.ts:12151`). Two runs on the same day now
 agree exactly and same-day records tie exactly, with ties broken by deterministic
 insertion order. What remains open is a boundary, not a jitter: it is still a
 wall-clock function, so a run that straddles midnight can differ from one that
-does not (`packages/memory/src/stores/memory.ts:11190-11192`). See [Boundaries](/docs/omega/reference/memory/07-boundaries).
+does not (`packages/memory/src/stores/memory.ts:11193-11195`). See [Boundaries](/docs/omega/reference/memory/07-boundaries).
 
 ### The event log's ranking law
 
@@ -507,7 +518,7 @@ sentences → hard cut. Heading breadcrumbs are promoted into tags. Chunk ids ar
 `<documentId>#<index>`, so **re-ingest replaces rather than accumulates** — the
 previous generation is deleted first, so a failure mid-write leaves a shorter
 document rather than a mixture of two generations
-(`packages/memory/src/ingest/pipeline.ts:149-152`).
+(`packages/memory/src/ingest/pipeline.ts:200-201`).
 
 **Tenancy is declared, never inferred.** There is no default scope and no
 fallback tenant. A `workspace`-scoped document with no `workspaceId` is refused at
@@ -521,7 +532,7 @@ receipt.
 
 **Provenance is mandatory.** `sourceUri`, `channel` and `actor` are all required;
 an unattributed ingest "cannot be audited, retracted at source, or trusted later"
-(`packages/memory/src/ingest/pipeline.ts:133-140`).
+(`packages/memory/src/ingest/pipeline.ts:146-155`).
 
 Scope, every tenant id and the full provenance are **copied onto every chunk**,
 so the store's existing `matchesScopedIdentity` is sufficient and **no new
@@ -583,7 +594,7 @@ reports per-leg rank, raw score and contribution:
 **The record store's recall uses fusion only when asked.** By default it ranks by the additive
 law of §2.3. Set `retrieval.rankFusion` on the query, or on an agent's memory policy, to `true` or
 `"rrf"` (reciprocal rank fusion) or `"linear"` (min-max normalised sum); `rankFusion` is declared at
-`packages/memory/src/types.ts:362`, and `DEFAULT_MEMORY_RANK_FUSION` is `false`
+`packages/memory/src/types.ts:364`, and `DEFAULT_MEMORY_RANK_FUSION` is `false`
 (`packages/memory/src/rank/fusion.ts:54`). Fusion runs after admission and after `minScore`, so it
 can change the order a caller sees, never what a caller may see. Two consequences to know: with
 `includeDiagnostics` each result's `signals.fusion` carries the per-leg contributions that sum to
@@ -754,4 +765,4 @@ Next: [Using it](/docs/omega/reference/memory/03-using-it).
 
 ---
 
-*Generated from `docs/memory/02-mechanisms.md` in the Omega repository (future-agi/omega) at commit `618ac9a93140`.*
+*Generated from `docs/memory/02-mechanisms.md` in the Omega repository (future-agi/omega) at commit `e62a8697f745`.*
