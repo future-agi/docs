@@ -1,0 +1,150 @@
+{
+  "schema": "omega-hub-entry/v1",
+  "manifest": {
+    "$schema": "../../packages/hub/schema/omega.hub.schema.json",
+    "schema": "omega-hub/v1",
+    "id": "bank-voice-line",
+    "title": "A bank phone line you can talk to",
+    "tagline": "A phone agent reads a balance, blocks a card only after a spoken yes, and stops when the caller interrupts.",
+    "kind": "app",
+    "cover": {
+      "emoji": "📞",
+      "from": "green",
+      "to": "blue"
+    },
+    "author": {
+      "github": "future-agi",
+      "name": "Future AGI",
+      "kind": "maintainer"
+    },
+    "tags": [
+      "voice",
+      "phone",
+      "approval",
+      "barge-in"
+    ],
+    "difficulty": "intermediate",
+    "license": "Apache-2.0",
+    "added": "2026-10-08",
+    "models": {
+      "keyless": "scripted",
+      "live": [
+        {
+          "model": "openai:gpt-4o-mini",
+          "keys": [
+            "OPENAI_API_KEY"
+          ]
+        },
+        {
+          "model": "anthropic:claude-sonnet-4-6",
+          "keys": [
+            "ANTHROPIC_API_KEY"
+          ]
+        },
+        {
+          "model": "vertex:gemini-3.5-flash",
+          "keys": [
+            "OMEGA_VERTEX_CREDS"
+          ]
+        }
+      ],
+      "maxCalls": 8
+    },
+    "keys": [
+      {
+        "name": "OPENAI_API_KEY",
+        "why": "The model behind the agent, on OpenAI.",
+        "get": "https://platform.openai.com/api-keys",
+        "for": "live",
+        "secret": true
+      },
+      {
+        "name": "ANTHROPIC_API_KEY",
+        "why": "The model behind the agent, on Anthropic.",
+        "get": "https://console.anthropic.com/settings/keys",
+        "for": "live",
+        "secret": true
+      },
+      {
+        "name": "OMEGA_VERTEX_CREDS",
+        "why": "The model behind the agent, on Vertex AI.",
+        "get": "https://cloud.google.com/vertex-ai/docs/start/cloud-environment",
+        "for": "live",
+        "secret": true
+      }
+    ],
+    "run": {
+      "keyless": [
+        "node",
+        "--import",
+        "tsx",
+        "main.ts"
+      ]
+    },
+    "test": "main.test.ts",
+    "demo": {
+      "cast": "demo.cast"
+    }
+  },
+  "readme": "# A bank phone line you can talk to\n\n## What it does\n\nA bank's phone line as a voice turn: speech to text, the agent, text to speech. The agent has two tools: `check_balance`, which reads, and `block_card`, which changes the account and therefore waits for the caller to confirm out loud. The demo takes three calls: a balance question, a card block that is confirmed, and a card block where the caller talks over the assistant and the turn is cancelled before anything is spoken or done.\n\n## Run it with no key\n\n```bash\nomega hub run bank-voice-line\n```\n\nThe audio is a stand-in: a recording is the UTF-8 bytes of the words said, and the speech provider in `speech.ts` turns them back into text and speaks the reply the same way, so no audio service is called. A scripted model plays the agent. The voice-turn pipeline, the tools, the confirmation and the cancellation are real.\n\nIt prints:\n\n```text\ncaller: What is my balance?\nline: Your balance is $1284.50.\ncaller: My card was stolen, please block it. ... then says \"yes, block it\"\nline: Your card is blocked. A new one will arrive in five days.\ncaller: Block my card.\nline: (the caller interrupted; the turn was cancelled, spoken replies: 0)\ncard blocked at the end: true\n```\n\n## Run it with your key\n\n```bash\nexport OPENAI_API_KEY=...\nomega hub run bank-voice-line --live openai:gpt-4o-mini\n```\n\nYour model plays the agent. The speech stand-in stays; for real audio, replace it with `createOmegaOpenAISpeechProvider` from `@omega/core`. A live run makes at most eight model calls, billed to your account.\n\n## How it works\n\n- `speech.ts` is the stand-in `OmegaSpeechProvider`: `transcribe` decodes the bytes, `synthesize` encodes the reply.\n- `main.ts` wires `runOmegaVoiceTurn` to the agent. The callback receives an `AbortSignal`; a caller who interrupts aborts it and the turn stops between stages.\n- `block_card` is marked as always needing approval; the approval handler answers from what the caller said in the confirmation turn.\n- Teaching version with a latency governor and a room: the voice agent tutorial in the Omega docs.\n\n## Make it yours\n\n- Replace the account data in `main.ts` with your own system.\n- Plug in a real speech provider and add the latency budget the tutorial describes.\n\nAfter a change, run the test and record the demo again:\n\n```bash\nomega hub check bank-voice-line --record\n```\n",
+  "files": [
+    {
+      "path": "main.ts",
+      "lang": "ts",
+      "bytes": 4550,
+      "lines": 86,
+      "content": "// A bank phone line: voice turn = speech to text, agent, text to speech. Block-card waits for the\n// caller to confirm out loud. With no key a scripted model plays the agent and a stand-in plays speech.\nimport { runAgent, runOmegaVoiceTurn, tool, type ToolApprovalHandler } from \"@omega/core\";\nimport { lastToolOutputs, liveOrScripted } from \"@omega/core/testing\";\nimport { recordUtterance, standInSpeech } from \"./speech.ts\";\n\nconst ACCOUNT = { holder: \"Maya\", balanceUsd: 1284.5, cardBlocked: false };\n\nexport const checkBalance = tool({\n  name: \"check_balance\",\n  description: \"The caller's current balance in dollars.\",\n  inputSchema: {},\n  annotations: { readOnly: true },\n  execute: () => ({ balanceUsd: ACCOUNT.balanceUsd })\n});\n\nexport const blockCard = tool({\n  name: \"block_card\",\n  description: \"Block the caller's card. The caller must confirm out loud first.\",\n  inputSchema: {},\n  annotations: { destructive: true, approval: { mode: \"always\", reason: \"Blocking a card stops every payment.\" } },\n  execute: () => {\n    ACCOUNT.cardBlocked = true;\n    return { blocked: true };\n  }\n});\n\nfunction createModel() {\n  const call = (id: string, name: string) => ({ content: \"\", toolCalls: [{ id, name, arguments: {} }] });\n  const respond = (request: { messages: { role: string; content: unknown }[] }) => {\n    const said = String(request.messages.filter((m) => m.role === \"user\").at(-1)?.content ?? \"\").toLowerCase();\n    const [result] = lastToolOutputs<{ balanceUsd?: number; blocked?: boolean; approval?: string }>(request as never);\n    if (result === undefined) return /block|stolen|lost/.test(said) ? call(\"c-block\", \"block_card\") : call(\"c-balance\", \"check_balance\");\n    if (result.output.approval === \"rejected\") return { content: \"Okay, I left your card as it is.\" };\n    if (result.output.blocked) return { content: \"Your card is blocked. A new one will arrive in five days.\" };\n    return { content: `Your balance is $${Number(result.output.balanceUsd).toFixed(2)}.` };\n  };\n  return liveOrScripted({ maxCalls: Number(process.env.OMEGA_HUB_MAX_CALLS ?? 8), scripted: { id: \"scripted-phone-agent\", turns: Array.from({ length: 12 }, () => respond) } });\n}\n\n/** One call: the caller's words, whether they confirmed, and an optional interruption. */\nexport async function takeCall(words: string, { confirms = \"\", interruptAfterHearing = false } = {}) {\n  const speech = standInSpeech();\n  const model = createModel();\n  const interrupt = new AbortController();\n  const approveTool: ToolApprovalHandler = () =>\n    /\\byes\\b/i.test(confirms) ? { approved: true, reviewerId: \"caller\" } : { approved: false, reason: \"The caller did not confirm.\", reviewerId: \"caller\" };\n  try {\n    const turn = await runOmegaVoiceTurn({\n      speech,\n      audio: recordUtterance(words),\n      signal: interrupt.signal,\n      run: async (transcript, { signal }) => {\n        if (interruptAfterHearing) interrupt.abort(new Error(\"the caller started talking\"));\n        const result = await runAgent(\n          { name: \"Phone agent\", instructions: \"You answer a bank's phone line in one short sentence. Use check_balance for balances and block_card to block a card.\", model: model.id, tools: [checkBalance, blockCard] },\n          transcript,\n          { providers: [model], approveTool, ...(signal ? { run: { signal } } : {}) }\n        );\n        return String(result.content);\n      }\n    });\n    return { heard: turn.transcript, said: turn.responseText, cancelled: false, spoken: speech.spoken };\n  } catch (error) {\n    return { heard: words, said: \"\", cancelled: true, spoken: speech.spoken, reason: error instanceof Error ? error.message : String(error) };\n  }\n}\n\nexport async function demo() {\n  const lines: string[] = [];\n  const calls: [string, Parameters<typeof takeCall>[1]][] = [\n    [\"What is my balance?\", {}],\n    [\"My card was stolen, please block it.\", { confirms: \"yes, block it\" }],\n    [\"Block my card.\", { interruptAfterHearing: true }]\n  ];\n  for (const [words, options] of calls) {\n    const call = await takeCall(words, options);\n    lines.push(`caller: ${call.heard}${options?.confirms ? ` ... then says \"${options.confirms}\"` : \"\"}`);\n    lines.push(call.cancelled ? `line: (the caller interrupted; the turn was cancelled, spoken replies: ${call.spoken.length})` : `line: ${call.said}`);\n  }\n  lines.push(`card blocked at the end: ${ACCOUNT.cardBlocked}`);\n  return lines;\n}\n\nexport const accountState = () => ({ ...ACCOUNT });\nif (process.argv[1] === import.meta.filename) for (const line of await demo()) console.log(line);\n",
+      "truncated": false
+    },
+    {
+      "path": ".env.example",
+      "lang": "text",
+      "bytes": 55,
+      "lines": 3,
+      "content": "ANTHROPIC_API_KEY=\nOMEGA_VERTEX_CREDS=\nOPENAI_API_KEY=\n",
+      "truncated": false
+    },
+    {
+      "path": "README.md",
+      "lang": "md",
+      "bytes": 2366,
+      "lines": 52,
+      "content": "# A bank phone line you can talk to\n\n## What it does\n\nA bank's phone line as a voice turn: speech to text, the agent, text to speech. The agent has two tools: `check_balance`, which reads, and `block_card`, which changes the account and therefore waits for the caller to confirm out loud. The demo takes three calls: a balance question, a card block that is confirmed, and a card block where the caller talks over the assistant and the turn is cancelled before anything is spoken or done.\n\n## Run it with no key\n\n```bash\nomega hub run bank-voice-line\n```\n\nThe audio is a stand-in: a recording is the UTF-8 bytes of the words said, and the speech provider in `speech.ts` turns them back into text and speaks the reply the same way, so no audio service is called. A scripted model plays the agent. The voice-turn pipeline, the tools, the confirmation and the cancellation are real.\n\nIt prints:\n\n```text\ncaller: What is my balance?\nline: Your balance is $1284.50.\ncaller: My card was stolen, please block it. ... then says \"yes, block it\"\nline: Your card is blocked. A new one will arrive in five days.\ncaller: Block my card.\nline: (the caller interrupted; the turn was cancelled, spoken replies: 0)\ncard blocked at the end: true\n```\n\n## Run it with your key\n\n```bash\nexport OPENAI_API_KEY=...\nomega hub run bank-voice-line --live openai:gpt-4o-mini\n```\n\nYour model plays the agent. The speech stand-in stays; for real audio, replace it with `createOmegaOpenAISpeechProvider` from `@omega/core`. A live run makes at most eight model calls, billed to your account.\n\n## How it works\n\n- `speech.ts` is the stand-in `OmegaSpeechProvider`: `transcribe` decodes the bytes, `synthesize` encodes the reply.\n- `main.ts` wires `runOmegaVoiceTurn` to the agent. The callback receives an `AbortSignal`; a caller who interrupts aborts it and the turn stops between stages.\n- `block_card` is marked as always needing approval; the approval handler answers from what the caller said in the confirmation turn.\n- Teaching version with a latency governor and a room: the voice agent tutorial in the Omega docs.\n\n## Make it yours\n\n- Replace the account data in `main.ts` with your own system.\n- Plug in a real speech provider and add the latency budget the tutorial describes.\n\nAfter a change, run the test and record the demo again:\n\n```bash\nomega hub check bank-voice-line --record\n```\n",
+      "truncated": false
+    },
+    {
+      "path": "main.test.ts",
+      "lang": "ts",
+      "bytes": 1243,
+      "lines": 26,
+      "content": "// The keyless test `omega hub check` runs: a balance is read aloud, a block needs the spoken yes, and an\n// interruption cancels the turn before the card is touched.\nimport assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { accountState, takeCall } from \"./main.ts\";\n\ntest(\"the balance is spoken back\", async () => {\n  const call = await takeCall(\"What is my balance?\");\n  assert.equal(call.said, \"Your balance is $1284.50.\");\n  assert.deepEqual(call.spoken, [call.said]);\n});\n\ntest(\"a block without a yes leaves the card alone; with a yes it blocks it\", async () => {\n  const declined = await takeCall(\"Block my card.\", { confirms: \"no thanks\" });\n  assert.match(declined.said, /left your card as it is/);\n  assert.equal(accountState().cardBlocked, false);\n  const confirmed = await takeCall(\"Block my card.\", { confirms: \"yes please\" });\n  assert.match(confirmed.said, /Your card is blocked/);\n  assert.equal(accountState().cardBlocked, true);\n});\n\ntest(\"a caller who talks over the assistant cancels the turn and nothing is spoken\", async () => {\n  const call = await takeCall(\"What is my balance?\", { interruptAfterHearing: true });\n  assert.equal(call.cancelled, true);\n  assert.deepEqual(call.spoken, []);\n});\n",
+      "truncated": false
+    },
+    {
+      "path": "omega.hub.json",
+      "lang": "json",
+      "bytes": 1869,
+      "lines": 78,
+      "content": "{\n  \"$schema\": \"../../packages/hub/schema/omega.hub.schema.json\",\n  \"schema\": \"omega-hub/v1\",\n  \"id\": \"bank-voice-line\",\n  \"title\": \"A bank phone line you can talk to\",\n  \"tagline\": \"A phone agent reads a balance, blocks a card only after a spoken yes, and stops when the caller interrupts.\",\n  \"kind\": \"app\",\n  \"cover\": { \"emoji\": \"📞\", \"from\": \"green\", \"to\": \"blue\" },\n  \"author\": { \"github\": \"future-agi\", \"name\": \"Future AGI\", \"kind\": \"maintainer\" },\n  \"tags\": [\n    \"voice\",\n    \"phone\",\n    \"approval\",\n    \"barge-in\"\n  ],\n  \"difficulty\": \"intermediate\",\n  \"license\": \"Apache-2.0\",\n  \"added\": \"2026-10-08\",\n  \"models\": {\n    \"keyless\": \"scripted\",\n    \"live\": [\n      {\n        \"model\": \"openai:gpt-4o-mini\",\n        \"keys\": [\n          \"OPENAI_API_KEY\"\n        ]\n      },\n      {\n        \"model\": \"anthropic:claude-sonnet-4-6\",\n        \"keys\": [\n          \"ANTHROPIC_API_KEY\"\n        ]\n      },\n      {\n        \"model\": \"vertex:gemini-3.5-flash\",\n        \"keys\": [\n          \"OMEGA_VERTEX_CREDS\"\n        ]\n      }\n    ],\n    \"maxCalls\": 8\n  },\n  \"keys\": [\n    {\n      \"name\": \"OPENAI_API_KEY\",\n      \"why\": \"The model behind the agent, on OpenAI.\",\n      \"get\": \"https://platform.openai.com/api-keys\",\n      \"for\": \"live\",\n      \"secret\": true\n    },\n    {\n      \"name\": \"ANTHROPIC_API_KEY\",\n      \"why\": \"The model behind the agent, on Anthropic.\",\n      \"get\": \"https://console.anthropic.com/settings/keys\",\n      \"for\": \"live\",\n      \"secret\": true\n    },\n    {\n      \"name\": \"OMEGA_VERTEX_CREDS\",\n      \"why\": \"The model behind the agent, on Vertex AI.\",\n      \"get\": \"https://cloud.google.com/vertex-ai/docs/start/cloud-environment\",\n      \"for\": \"live\",\n      \"secret\": true\n    }\n  ],\n  \"run\": {\n    \"keyless\": [\n      \"node\",\n      \"--import\",\n      \"tsx\",\n      \"main.ts\"\n    ]\n  },\n  \"test\": \"main.test.ts\",\n  \"demo\": {\n    \"cast\": \"demo.cast\"\n  }\n}\n",
+      "truncated": false
+    },
+    {
+      "path": "package.json",
+      "lang": "json",
+      "bytes": 81,
+      "lines": 5,
+      "content": "{\n  \"name\": \"omega-hub-bank-voice-line\",\n  \"private\": true,\n  \"type\": \"module\"\n}\n",
+      "truncated": false
+    },
+    {
+      "path": "speech.ts",
+      "lang": "ts",
+      "bytes": 992,
+      "lines": 23,
+      "content": "// A stand-in speech provider with the OmegaSpeechProvider shape. \"Audio\" is the UTF-8 bytes of the words,\n// so a recording of what a caller said transcribes to those words and a spoken reply is its own bytes.\nimport type { OmegaSpeechProvider } from \"@omega/core\";\n\nconst encoder = new TextEncoder();\nconst decoder = new TextDecoder();\n\n/** What a microphone capture of `words` looks like to the stand-in. */\nexport const recordUtterance = (words: string): Uint8Array => encoder.encode(words);\n\nexport function standInSpeech(): OmegaSpeechProvider & { spoken: string[] } {\n  const spoken: string[] = [];\n  return {\n    id: \"stand-in-speech\",\n    supports: [\"audio\", \"text\"],\n    spoken,\n    transcribe: async ({ audio }) => ({ text: decoder.decode(audio instanceof Blob ? new Uint8Array(await audio.arrayBuffer()) : audio) }),\n    synthesize: async ({ text }) => {\n      spoken.push(text);\n      return { audio: encoder.encode(text), format: \"wav\", contentType: \"audio/wav\" };\n    }\n  };\n}\n",
+      "truncated": false
+    }
+  ],
+  "cast": "/omega-hub/casts/bank-voice-line.cast",
+  "codeUrl": "https://github.com/future-agi/omega/tree/0fdd0632014b8b95b9bd6d8a8f7b441c95f385b1/hub/bank-voice-line"
+}

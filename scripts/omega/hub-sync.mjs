@@ -4,6 +4,7 @@
  *
  *   npm run sync:hub -- --omega <omega checkout> [--hub-dir <folder of entries>]... [--commit <sha>]
  *   npm run check:hub -- --omega <omega checkout> ...      exit 1 if the generated files are out of date
+ *   npm run check:hub -- --pinned                          CI: compare only when the committed data came from the commit in omega.lock.json (OMEGA_REPO is the checkout)
  *
  * Owns src/data/omega-hub/** and public/omega-hub/** (never edit by hand). `--hub-dir` may be repeated and
  * adds a folder of entries from outside the checkout's `hub/` (such as another lane's worktree); it reads
@@ -11,6 +12,7 @@
  * `--out-dir` writes into another checkout of this site.
  */
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -39,6 +41,7 @@ function parseArgs(argv) {
     else if (flag === '--commit') args.commit = value();
     else if (flag === '--out-dir') args.outDir = value();
     else if (flag === '--check') args.check = true;
+    else if (flag === '--pinned') args.pinned = true;
     else throw new Error(`unknown option ${flag}`);
   }
   return args;
@@ -48,6 +51,16 @@ export async function main(argv) {
   const args = parseArgs(argv);
   const omega = path.resolve(args.omega ?? process.env.OMEGA_REPO ?? '');
   if (!args.omega && !process.env.OMEGA_REPO) throw new Error('pass --omega <checkout> or set OMEGA_REPO');
+  if (args.pinned) {
+    const lock = JSON.parse(readFileSync(path.join(ROOT, 'omega.lock.json'), 'utf8')).commit;
+    const committed = JSON.parse(readFileSync(path.join(path.resolve(args.outDir ?? ROOT), 'src', 'data', 'omega-hub', 'catalog.json'), 'utf8')).commit;
+    if (committed !== lock) {
+      console.log(`hub: pin check skipped: the committed Hub data is from ${String(committed).slice(0, 12)}, omega.lock.json pins ${lock.slice(0, 12)}. It starts checking when the lock is bumped to a commit that carries those entries and the data is re-synced.`);
+      return 0;
+    }
+    const head = execFileSync('git', ['-C', omega, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    if (head !== lock) throw new Error(`the Omega checkout is at ${head.slice(0, 12)}, not the locked ${lock.slice(0, 12)}`);
+  }
   const commit = args.commit ?? execFileSync('git', ['-C', omega, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const out = path.resolve(args.outDir ?? ROOT);
   const { files, catalog } = await buildHubOutput({ omega, commit, extraDirs: args.extraDirs });

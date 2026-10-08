@@ -8,9 +8,11 @@ export function initCopy(root = document) {
     button.dataset.bound = '1';
     button.addEventListener('click', async () => {
       const source = button.dataset.copy;
-      const text = source.startsWith('#') ? document.querySelector(source)?.textContent ?? '' : source;
-      try { await navigator.clipboard.writeText(text.trim()); } catch {
-        const area = Object.assign(document.createElement('textarea'), { value: text.trim() });
+      const isFile = source.startsWith('#');
+      // File and manifest copies are byte-for-byte; only inline commands are trimmed.
+      const text = isFile ? document.querySelector(source)?.textContent ?? '' : source.trim();
+      try { await navigator.clipboard.writeText(text); } catch {
+        const area = Object.assign(document.createElement('textarea'), { value: text });
         document.body.append(area); area.select(); document.execCommand('copy'); area.remove();
       }
       const label = button.querySelector('[data-label]') ?? button;

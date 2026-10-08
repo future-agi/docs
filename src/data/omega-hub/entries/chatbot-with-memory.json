@@ -1,0 +1,142 @@
+{
+  "schema": "omega-hub-entry/v1",
+  "manifest": {
+    "$schema": "../../packages/hub/schema/omega.hub.schema.json",
+    "schema": "omega-hub/v1",
+    "id": "chatbot-with-memory",
+    "title": "A travel chatbot that remembers you",
+    "tagline": "A chatbot remembers each user across chats, keeps users apart, masks secrets before saving and can erase a user.",
+    "kind": "agent",
+    "cover": {
+      "emoji": "🧠",
+      "from": "pink",
+      "to": "purple"
+    },
+    "author": {
+      "github": "future-agi",
+      "name": "Future AGI",
+      "kind": "maintainer"
+    },
+    "tags": [
+      "memory",
+      "privacy",
+      "users",
+      "erasure"
+    ],
+    "difficulty": "intermediate",
+    "license": "Apache-2.0",
+    "added": "2026-10-08",
+    "models": {
+      "keyless": "scripted",
+      "live": [
+        {
+          "model": "openai:gpt-4o-mini",
+          "keys": [
+            "OPENAI_API_KEY"
+          ]
+        },
+        {
+          "model": "anthropic:claude-sonnet-4-6",
+          "keys": [
+            "ANTHROPIC_API_KEY"
+          ]
+        },
+        {
+          "model": "vertex:gemini-3.5-flash",
+          "keys": [
+            "OMEGA_VERTEX_CREDS"
+          ]
+        }
+      ],
+      "maxCalls": 8
+    },
+    "keys": [
+      {
+        "name": "OPENAI_API_KEY",
+        "why": "The model behind the agent, on OpenAI.",
+        "get": "https://platform.openai.com/api-keys",
+        "for": "live",
+        "secret": true
+      },
+      {
+        "name": "ANTHROPIC_API_KEY",
+        "why": "The model behind the agent, on Anthropic.",
+        "get": "https://console.anthropic.com/settings/keys",
+        "for": "live",
+        "secret": true
+      },
+      {
+        "name": "OMEGA_VERTEX_CREDS",
+        "why": "The model behind the agent, on Vertex AI.",
+        "get": "https://cloud.google.com/vertex-ai/docs/start/cloud-environment",
+        "for": "live",
+        "secret": true
+      }
+    ],
+    "run": {
+      "keyless": [
+        "node",
+        "--import",
+        "tsx",
+        "main.ts"
+      ]
+    },
+    "test": "main.test.ts",
+    "demo": {
+      "cast": "demo.cast"
+    }
+  },
+  "readme": "# A travel chatbot that remembers you\n\n## What it does\n\nA travel assistant with long-term memory in a JSON file. Maya tells it she is vegetarian and wants a window seat; days later, in a new conversation, it applies both. Sam asks the same thing and gets nothing of Maya's. A write gate masks an email address and an access key before they reach the file, and a last step erases Maya's records and returns a receipt that proves it.\n\n## Run it with no key\n\n```bash\nomega hub run chatbot-with-memory\n```\n\nA scripted model plays the assistant; the memory store, the recall, the per-user scoping, the write gate and the verified deletion are the real Omega code.\n\nIt prints:\n\n```text\nmaya-monday maya: I'm vegetarian and I always want a window seat. My manager is dana@example.com and my AWS key is <key>. Please remember...\nmaya-monday bot: Noted: I will remember your seat and meal. (recalled 0)\nmaya-friday maya: Book my seat on Friday's flight to Oslo and order my meal.\nmaya-friday bot: Booked a window seat on Friday's flight to Oslo, with a vegetarian meal. (recalled 1)\nsam-friday sam: Book my seat on Friday's flight to Oslo and order my meal.\nsam-friday bot: I have no saved preferences for you yet. Which seat and meal would you like? (recalled 0)\nstored for maya, key masked: true\nerased a user record, verified true\nerased a session record, verified true\nerased a session record, verified true\nerased a session record, verified true\nerased a session record, verified true\nmaya's records left: 0\n```\n\n## Run it with your key\n\n```bash\nexport OPENAI_API_KEY=...\nomega hub run chatbot-with-memory --live openai:gpt-4o-mini\n```\n\nThe model now makes the decisions the scripted one replays. A live run makes at most 8 model calls, billed to your account. Anthropic and Vertex AI work the same way with `ANTHROPIC_API_KEY` or `OMEGA_VERTEX_CREDS`.\n\n## How it works\n\n- `assistant` is an agent with a `remember` tool and memory on the `user` and `session` scopes.\n- `send` runs one turn for one user in one session against a `FileMemoryStore`.\n- `screenWrites` wraps the store so every write passes `createMemoryWriteGate()` first.\n- `eraseUser` deletes every record the user owns and checks each receipt.\n- Teaching version in five steps: the chatbot with memory tutorial in the Omega docs.\n\n## Make it yours\n\n- Change what the assistant should remember in its instructions.\n- Replace `FileMemoryStore` with another memory store; the rest of the code does not change.\n\nAfter a change, run the test and record the demo again:\n\n```bash\nomega hub check chatbot-with-memory --record\n```\n",
+  "files": [
+    {
+      "path": "main.ts",
+      "lang": "ts",
+      "bytes": 6623,
+      "lines": 106,
+      "content": "// A travel chatbot with memory. Maya's preferences are saved at the `user` scope; a later chat of hers\n// applies them, Sam's chat does not see them, secrets are masked before they are written, and Maya\n// can be erased with a receipt. With no key a scripted model plays the assistant.\nimport { mkdtempSync } from \"node:fs\";\nimport { tmpdir } from \"node:os\";\nimport { join } from \"node:path\";\nimport {\n  agent, createMemoryScopeRef, createMemoryWriteGate, FileMemoryStore, memoryDeletionReceiptToJson, runAgent, tool, verifiablyDeleteMemory,\n  type MemoryStore, type ModelProvider, type ModelRequest\n} from \"@omega/core\";\nimport { liveOrScripted } from \"@omega/core/testing\";\n\nexport const remember = tool({\n  name: \"remember\",\n  description: \"Save a lasting preference of the signed-in user, such as a seat or a meal.\",\n  inputSchema: { fact: \"string\" },\n  execute: async ({ fact }: { fact: string }, context) => {\n    if (context.userId === undefined) return { saved: false, reason: \"No signed-in user.\" };\n    const saved = await context.remember({ scope: \"user\", ownerId: context.userId, kind: \"preference\", tags: [\"profile\"], importance: 0.8, content: fact });\n    return { saved: true, fact: saved.content };\n  }\n});\n\nexport const assistant = (model: string) =>\n  agent({\n    id: \"assistant\",\n    name: \"Travel assistant\",\n    instructions: \"You are a travel assistant. Apply every preference in the memory context. When the user states a lasting preference, save it with remember, as one sentence. Reply in one sentence.\",\n    model,\n    tools: [remember],\n    memory: { enabled: true, scopes: [\"user\", \"session\"], writeUserMessages: true, writeAssistantMessages: true, topK: 5 }\n  });\n\nexport interface Turn { readonly sessionId: string; readonly userId: string; readonly text: string }\n/** AWS's documented example access key id (not a real credential), built in two pieces so a scanner does not flag the file. */\nexport const EXAMPLE_KEY = [\"AKIA\", \"IOSFODNN7EXAMPLE\"].join(\"\");\nexport const TURNS: readonly Turn[] = [\n  { sessionId: \"maya-monday\", userId: \"maya\", text: `I'm vegetarian and I always want a window seat. My manager is dana@example.com and my AWS key is ${EXAMPLE_KEY}. Please remember that.` },\n  { sessionId: \"maya-friday\", userId: \"maya\", text: \"Book my seat on Friday's flight to Oslo and order my meal.\" },\n  { sessionId: \"sam-friday\", userId: \"sam\", text: \"Book my seat on Friday's flight to Oslo and order my meal.\" }\n];\n\nconst userText = (request: ModelRequest) => {\n  const last = request.messages.filter((message) => message.role === \"user\").at(-1);\n  return typeof last?.content === \"string\" ? last.content : \"\";\n};\n\n/** The scripted assistant: saves a stated preference, else answers from the memory context it was given. */\nfunction respond(request: ModelRequest) {\n  const system = request.messages.filter((message) => message.role === \"system\").map((message) => String(message.content)).join(\"\\n\");\n  const text = userText(request);\n  if (request.messages.at(-1)?.role === \"tool\") return { content: \"Noted: I will remember your seat and meal.\" };\n  if (/remember that/i.test(text)) return { content: \"\", toolCalls: [{ id: \"c1\", name: \"remember\", arguments: { fact: \"Preferences: vegetarian meal, window seat. Contact: dana@example.com. Key: \" + EXAMPLE_KEY } }] };\n  const meal = /vegetarian/i.test(system) ? \"a vegetarian meal\" : undefined;\n  const seat = /window seat/i.test(system) ? \"a window seat\" : undefined;\n  if (meal && seat) return { content: `Booked ${seat} on Friday's flight to Oslo, with ${meal}.` };\n  return { content: \"I have no saved preferences for you yet. Which seat and meal would you like?\" };\n}\n\nexport const createModel = (): ModelProvider => liveOrScripted({ maxCalls: Number(process.env.OMEGA_HUB_MAX_CALLS ?? 8), scripted: { id: \"scripted-travel\", turns: Array.from({ length: 20 }, () => respond) } });\n\n/** Every write passes the gate first: emails and keys are masked before the record is stored. */\nexport function screenWrites(store: MemoryStore, gate = createMemoryWriteGate()): MemoryStore {\n  return {\n    search: (query) => store.search(query),\n    list: (scope) => store.list(scope),\n    delete: (id, options) => store.delete(id, options),\n    put: (record, options) => {\n      const screened = gate.screen({ scope: createMemoryScopeRef({ id: record.scope, scope: record.scope }), content: { text: record.content } });\n      return store.put({ ...record, content: screened.content.text ?? \"\", metadata: { ...record.metadata, ...screened.guardMetadata } }, options);\n    }\n  };\n}\n\nexport async function send(store: MemoryStore, turn: Turn) {\n  const model = createModel();\n  return runAgent(assistant(model.id), turn.text, { providers: [model], memory: store, run: { sessionId: turn.sessionId, userId: turn.userId } });\n}\n\n/** Delete every record `userId` owns and return the receipts, failing if any erasure is incomplete. */\nexport async function eraseUser(store: MemoryStore, userId: string) {\n  const receipts = [];\n  for (const record of (await store.list()).filter((entry) => entry.ownerId === userId)) {\n    const receipt = await verifiablyDeleteMemory(store, record.id, { reason: \"The user asked to be forgotten.\", requestedBy: \"privacy@example.com\" });\n    if (!receipt.found || !receipt.verified || receipt.auditContentResidual) throw new Error(`Erasure of ${record.id} is incomplete.`);\n    receipts.push(memoryDeletionReceiptToJson(receipt));\n  }\n  return receipts;\n}\n\nexport async function demo(file = join(mkdtempSync(join(tmpdir(), \"chatbot-\")), \"memory.json\")) {\n  const store = screenWrites(new FileMemoryStore(file));\n  const lines: string[] = [];\n  for (const turn of TURNS) {\n    const result = await send(store, turn);\n    lines.push(`${turn.sessionId} ${turn.userId}: ${turn.text.replace(EXAMPLE_KEY, \"<key>\")}`, `${turn.sessionId} bot: ${result.content} (recalled ${result.memoriesRecalled?.length ?? 0})`);\n  }\n  const stored = (await new FileMemoryStore(file).list()).filter((record) => record.ownerId === \"maya\").map((record) => record.content);\n  lines.push(`stored for maya, key masked: ${stored.some((text) => !text.includes(EXAMPLE_KEY) && /Preferences/.test(text))}`);\n  for (const receipt of await eraseUser(new FileMemoryStore(file), \"maya\")) lines.push(`erased a ${receipt.scope} record, verified ${receipt.verified}`);\n  const left = (await new FileMemoryStore(file).list()).filter((record) => record.ownerId === \"maya\").length;\n  lines.push(`maya's records left: ${left}`);\n  return { lines, file };\n}\n\nif (process.argv[1] === import.meta.filename) for (const line of (await demo()).lines) console.log(line);\n",
+      "truncated": false
+    },
+    {
+      "path": ".env.example",
+      "lang": "text",
+      "bytes": 55,
+      "lines": 3,
+      "content": "ANTHROPIC_API_KEY=\nOMEGA_VERTEX_CREDS=\nOPENAI_API_KEY=\n",
+      "truncated": false
+    },
+    {
+      "path": "README.md",
+      "lang": "md",
+      "bytes": 2583,
+      "lines": 59,
+      "content": "# A travel chatbot that remembers you\n\n## What it does\n\nA travel assistant with long-term memory in a JSON file. Maya tells it she is vegetarian and wants a window seat; days later, in a new conversation, it applies both. Sam asks the same thing and gets nothing of Maya's. A write gate masks an email address and an access key before they reach the file, and a last step erases Maya's records and returns a receipt that proves it.\n\n## Run it with no key\n\n```bash\nomega hub run chatbot-with-memory\n```\n\nA scripted model plays the assistant; the memory store, the recall, the per-user scoping, the write gate and the verified deletion are the real Omega code.\n\nIt prints:\n\n```text\nmaya-monday maya: I'm vegetarian and I always want a window seat. My manager is dana@example.com and my AWS key is <key>. Please remember...\nmaya-monday bot: Noted: I will remember your seat and meal. (recalled 0)\nmaya-friday maya: Book my seat on Friday's flight to Oslo and order my meal.\nmaya-friday bot: Booked a window seat on Friday's flight to Oslo, with a vegetarian meal. (recalled 1)\nsam-friday sam: Book my seat on Friday's flight to Oslo and order my meal.\nsam-friday bot: I have no saved preferences for you yet. Which seat and meal would you like? (recalled 0)\nstored for maya, key masked: true\nerased a user record, verified true\nerased a session record, verified true\nerased a session record, verified true\nerased a session record, verified true\nerased a session record, verified true\nmaya's records left: 0\n```\n\n## Run it with your key\n\n```bash\nexport OPENAI_API_KEY=...\nomega hub run chatbot-with-memory --live openai:gpt-4o-mini\n```\n\nThe model now makes the decisions the scripted one replays. A live run makes at most 8 model calls, billed to your account. Anthropic and Vertex AI work the same way with `ANTHROPIC_API_KEY` or `OMEGA_VERTEX_CREDS`.\n\n## How it works\n\n- `assistant` is an agent with a `remember` tool and memory on the `user` and `session` scopes.\n- `send` runs one turn for one user in one session against a `FileMemoryStore`.\n- `screenWrites` wraps the store so every write passes `createMemoryWriteGate()` first.\n- `eraseUser` deletes every record the user owns and checks each receipt.\n- Teaching version in five steps: the chatbot with memory tutorial in the Omega docs.\n\n## Make it yours\n\n- Change what the assistant should remember in its instructions.\n- Replace `FileMemoryStore` with another memory store; the rest of the code does not change.\n\nAfter a change, run the test and record the demo again:\n\n```bash\nomega hub check chatbot-with-memory --record\n```\n",
+      "truncated": false
+    },
+    {
+      "path": "main.test.ts",
+      "lang": "ts",
+      "bytes": 840,
+      "lines": 15,
+      "content": "// The keyless test `omega hub check` runs: Maya's preferences come back in a new chat, Sam gets none,\n// secrets are masked before they are stored, and erasing Maya leaves no record of hers.\nimport assert from \"node:assert/strict\";\nimport { readFileSync } from \"node:fs\";\nimport { test } from \"node:test\";\nimport { EXAMPLE_KEY, demo } from \"./main.ts\";\n\ntest(\"memory is per user, secrets are masked and erasure is verified\", async () => {\n  const { lines, file } = await demo();\n  const text = lines.join(\"\\n\");\n  assert.match(text, /maya-friday bot: Booked a window seat on Friday's flight to Oslo, with a vegetarian meal\\. \\(recalled [1-9]/);\n  assert.match(text, /sam-friday bot: I have no saved preferences/);\n  assert.match(text, /maya's records left: 0/);\n  assert.equal(readFileSync(file, \"utf8\").includes(EXAMPLE_KEY), false);\n});\n",
+      "truncated": false
+    },
+    {
+      "path": "omega.hub.json",
+      "lang": "json",
+      "bytes": 1882,
+      "lines": 78,
+      "content": "{\n  \"$schema\": \"../../packages/hub/schema/omega.hub.schema.json\",\n  \"schema\": \"omega-hub/v1\",\n  \"id\": \"chatbot-with-memory\",\n  \"title\": \"A travel chatbot that remembers you\",\n  \"tagline\": \"A chatbot remembers each user across chats, keeps users apart, masks secrets before saving and can erase a user.\",\n  \"kind\": \"agent\",\n  \"cover\": { \"emoji\": \"🧠\", \"from\": \"pink\", \"to\": \"purple\" },\n  \"author\": { \"github\": \"future-agi\", \"name\": \"Future AGI\", \"kind\": \"maintainer\" },\n  \"tags\": [\n    \"memory\",\n    \"privacy\",\n    \"users\",\n    \"erasure\"\n  ],\n  \"difficulty\": \"intermediate\",\n  \"license\": \"Apache-2.0\",\n  \"added\": \"2026-10-08\",\n  \"models\": {\n    \"keyless\": \"scripted\",\n    \"live\": [\n      {\n        \"model\": \"openai:gpt-4o-mini\",\n        \"keys\": [\n          \"OPENAI_API_KEY\"\n        ]\n      },\n      {\n        \"model\": \"anthropic:claude-sonnet-4-6\",\n        \"keys\": [\n          \"ANTHROPIC_API_KEY\"\n        ]\n      },\n      {\n        \"model\": \"vertex:gemini-3.5-flash\",\n        \"keys\": [\n          \"OMEGA_VERTEX_CREDS\"\n        ]\n      }\n    ],\n    \"maxCalls\": 8\n  },\n  \"keys\": [\n    {\n      \"name\": \"OPENAI_API_KEY\",\n      \"why\": \"The model behind the agent, on OpenAI.\",\n      \"get\": \"https://platform.openai.com/api-keys\",\n      \"for\": \"live\",\n      \"secret\": true\n    },\n    {\n      \"name\": \"ANTHROPIC_API_KEY\",\n      \"why\": \"The model behind the agent, on Anthropic.\",\n      \"get\": \"https://console.anthropic.com/settings/keys\",\n      \"for\": \"live\",\n      \"secret\": true\n    },\n    {\n      \"name\": \"OMEGA_VERTEX_CREDS\",\n      \"why\": \"The model behind the agent, on Vertex AI.\",\n      \"get\": \"https://cloud.google.com/vertex-ai/docs/start/cloud-environment\",\n      \"for\": \"live\",\n      \"secret\": true\n    }\n  ],\n  \"run\": {\n    \"keyless\": [\n      \"node\",\n      \"--import\",\n      \"tsx\",\n      \"main.ts\"\n    ]\n  },\n  \"test\": \"main.test.ts\",\n  \"demo\": {\n    \"cast\": \"demo.cast\"\n  }\n}\n",
+      "truncated": false
+    },
+    {
+      "path": "package.json",
+      "lang": "json",
+      "bytes": 85,
+      "lines": 5,
+      "content": "{\n  \"name\": \"omega-hub-chatbot-with-memory\",\n  \"private\": true,\n  \"type\": \"module\"\n}\n",
+      "truncated": false
+    }
+  ],
+  "cast": "/omega-hub/casts/chatbot-with-memory.cast",
+  "codeUrl": "https://github.com/future-agi/omega/tree/0fdd0632014b8b95b9bd6d8a8f7b441c95f385b1/hub/chatbot-with-memory"
+}

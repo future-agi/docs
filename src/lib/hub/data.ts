@@ -26,10 +26,16 @@ const bundles = import.meta.glob('../../data/omega-hub/entries/*.json', { eager:
 const likeFiles = import.meta.glob('../../data/hub-likes.json', { eager: true, import: 'default' }) as Record<string, any>;
 
 export const catalog: HubCatalog = Object.values(catalogs)[0] ?? { schema: 'omega-hub-catalog/v1', repo: 'future-agi/omega', commit: '', entries: [] };
+/**
+ * While future-agi/omega is private every GitHub link and every 👍 count would be a 404 or an invented number.
+ * PUBLIC_HUB_DISCUSSIONS=on turns on the GitHub links and the likes; the default is off.
+ */
+export const discussionsOn = import.meta.env.PUBLIC_HUB_DISCUSSIONS === 'on';
 export const likes = (() => {
   const file = Object.values(likeFiles)[0];
-  return hasLikes(file) ? file : null;
+  return discussionsOn && hasLikes(file) ? file : null;
 })();
+export const LIKES_CLOSED = 'Likes open when the repository is public.';
 export const bundleOf = (id: string): HubBundle => {
   const found = Object.entries(bundles).find(([key]) => key.endsWith(`/entries/${id}.json`));
   if (!found) throw new Error(`no bundle for hub entry ${id}`);

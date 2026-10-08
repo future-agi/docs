@@ -77,3 +77,37 @@ test('commands', () => {
   assert.equal(envLines([{ name: 'A_KEY', for: 'live' }, { name: 'B_KEY', for: 'service' }]), 'A_KEY=\nB_KEY=');
   assert.match(agentPrompt(e('abc', { models: { keyless: 'scripted', live: [{ model: 'm:x', keys: ['K1'] }] } })), /K1/);
 });
+
+test('"needs no key at all" is the CLI meaning: no live model and no service key', async () => {
+  const { runsKeyless } = await import('./sort.mjs');
+  assert.equal(runsKeyless(e('a')), true);
+  assert.equal(runsKeyless(e('b', { models: { keyless: 'scripted', live: [{ model: 'm', keys: ['K'] }] } })), false);
+  assert.equal(runsKeyless(e('c', { keys: [{ name: 'S', for: 'service' }] })), false);
+});
+test('search finds model ids and key names', () => {
+  const x = e('x', { models: { keyless: 'scripted', live: [{ model: 'vertex:gemini-3.5-flash', keys: ['OMEGA_VERTEX_CREDS'] }] } });
+  assert.equal(filterEntries([x, e('y')], { q: 'gemini' }).length, 1);
+  assert.equal(filterEntries([x, e('y')], { q: 'vertex' }).length, 1);
+});
+test('timeline splits one big event into steady lines', () => {
+  const frames = timeline([[0.7, 'o', 'a\nb\nc\nd\n']]);
+  assert.equal(frames.length, 4);
+  assert.ok(frames.every((f, i) => i === 0 || f.at > frames[i - 1].at));
+  assert.equal(frames.map((f) => f.text).join(''), 'a\nb\nc\nd\n');
+});
+test('the commands run from a built checkout: omega is defined first', async () => {
+  const { PREREQUISITES, describeRequires, installFollowUp } = await import('./commands.mjs');
+  assert.ok(PREREQUISITES.some((line) => /^omega\(\) \{ node ".*packages\/cli\/dist\/index\.js"/.test(line)));
+  assert.deepEqual(describeRequires({ node: '>=22.13', playwright: true }).map((r) => r.text), ['Node 22.13 or later', 'Playwright Chromium']);
+  assert.match(installFollowUp({ id: 'p', install: { mcp: { name: 'notes' } } }).commands[0], /omega mcp get notes/);
+  assert.equal(installFollowUp({ id: 'p', install: null }), null);
+});
+test('README rendering: entities decoded once, unsafe URLs removed', async () => {
+  const { renderMarkdown, safeUrl } = await import('./render.mjs');
+  const html = await renderMarkdown('[a](javascript:alert(1)) [b](https://x.y) ![i](data:image/png;base64,AA)\n\n```bash\necho "<handle>" && x\n```\n');
+  assert.doesNotMatch(html, /javascript:|data:image/);
+  assert.match(html, /href="https:\/\/x\.y"/);
+  assert.doesNotMatch(html, /&amp;#x3C;|&#x26;#x3C;/);
+  assert.equal(safeUrl(' JaVa\nscript:alert(1)'), false);
+  assert.equal(safeUrl('/hub/x'), true);
+});

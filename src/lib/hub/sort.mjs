@@ -34,6 +34,7 @@ export function searchScore(entry, query) {
     const title = entry.title.toLowerCase();
     if (title.includes(term) || entry.id.includes(term)) best = 3;
     else if (entry.tags.some((tag) => tag.includes(term)) || entry.kind === term) best = 2;
+    else if ((entry.models.live ?? []).some((m) => m.model.toLowerCase().includes(term) || m.keys.some((k) => k.toLowerCase().includes(term))) || (entry.keys ?? []).some((k) => k.name.toLowerCase().includes(term))) best = 1;
     else if (entry.tagline.toLowerCase().includes(term) || String(entry.author.github).toLowerCase().includes(term) || String(entry.author.name ?? '').toLowerCase().includes(term)) best = 1;
     if (best === 0) return 0;
     total += best;
@@ -41,8 +42,11 @@ export function searchScore(entry, query) {
   return total;
 }
 
-/** Every entry runs with no key: the keyless mode is always scripted, recorded, echo or none. */
-export const runsKeyless = (entry) => ['scripted', 'recorded', 'echo', 'none'].includes(entry.models.keyless);
+/**
+ * "Needs no key at all", the CLI's meaning of `omega hub list --keyless`: no live models and no service keys.
+ * (Every entry has a keyless demo; this is the narrower set that never asks for a key of any kind.)
+ */
+export const runsKeyless = (entry) => (entry.models.live?.length ?? 0) === 0 && !(entry.keys ?? []).some((key) => key.for === 'service');
 
 /** Filter by {q, kind, tags, keyless, difficulty}; a query also orders by score when `sort` is "relevance". */
 export function filterEntries(entries, { q = '', kind = '', tags = [], keyless = false, difficulty = '' } = {}) {

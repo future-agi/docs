@@ -17,11 +17,13 @@ const CATALOG = path.join(ROOT, 'src', 'data', 'omega-hub', 'catalog.json');
 const MARKER = /<!-- omega-hub:id=([a-z][a-z0-9-]{2,39}) -->/;
 const DAY = 86_400_000;
 
-const QUERY = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){
-  discussionCategories(first:50){nodes{id name}}
-  discussions(first:50,after:$after){pageInfo{hasNextPage endCursor}nodes{number url body category{name}
+const REACTIONS = 'reactions(content:THUMBS_UP,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount pageInfo{hasNextPage endCursor} nodes{createdAt user{login}}}';
+const CATEGORIES = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){discussionCategories(first:50){nodes{id name}}}}`;
+const QUERY = `query($owner:String!,$name:String!,$after:String,$categoryId:ID!){repository(owner:$owner,name:$name){
+  discussions(first:50,after:$after,categoryId:$categoryId){pageInfo{hasNextPage endCursor}nodes{id number url body category{name}
     comments{totalCount}
-    reactions(content:THUMBS_UP,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{createdAt user{login}}}}}}}`;
+    ${REACTIONS}}}}}`;
+const MORE = `query($id:ID!,$after:String){node(id:$id){... on Discussion{${REACTIONS.replace('first:100,', 'first:100,after:$after,')}}}}`;
 
 /** Pure: discussions (GraphQL nodes) + the author of each entry -> the likes file. */
 export function buildLikes({ discussions, authors, now, repo = 'future-agi/omega', category = 'Hub' }) {
@@ -43,23 +45,46 @@ export function buildLikes({ discussions, authors, now, repo = 'future-agi/omega
   return { schema: 'omega-hub-likes/v1', repo, category, fetchedAt: new Date(now).toISOString(), entries };
 }
 
-export async function fetchDiscussions({ token, fetchImpl = fetch, owner = 'future-agi', name = 'omega' }) {
+async function graphql({ token, fetchImpl, query, variables }) {
+  const response = await fetchImpl('https://api.github.com/graphql', {
+    method: 'POST',
+    headers: { authorization: `bearer ${token}`, 'content-type': 'application/json', 'user-agent': 'omega-hub-likes' },
+    body: JSON.stringify({ query, variables })
+  });
+  if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+  const body = await response.json();
+  if (body.errors?.length) throw new Error(body.errors[0].message ?? 'GraphQL error');
+  return body.data;
+}
+
+/** Every 👍 of one discussion: the first page came with it; the rest are fetched by cursor. */
+async function allReactions({ token, fetchImpl, node }) {
+  const nodes = [...(node.reactions?.nodes ?? [])];
+  let page = node.reactions?.pageInfo;
+  for (let i = 0; page?.hasNextPage && i < 200; i += 1) {
+    const data = await graphql({ token, fetchImpl, query: MORE, variables: { id: node.id, after: page.endCursor } });
+    const more = data?.node?.reactions;
+    if (!more) throw new Error('reactions are not readable with this token');
+    nodes.push(...more.nodes);
+    page = more.pageInfo;
+  }
+  return { ...node, reactions: { ...node.reactions, nodes } };
+}
+
+/** Discussions of the Hub category only (resolved by name), with all their thumbs-up reactions. */
+export async function fetchDiscussions({ token, fetchImpl = fetch, owner = 'future-agi', name = 'omega', category = 'Hub' }) {
+  const cats = await graphql({ token, fetchImpl, query: CATEGORIES, variables: { owner, name } });
+  const found = cats?.repository?.discussionCategories?.nodes?.find((c) => c.name === category);
+  if (!found) throw new Error(`the "${category}" Discussions category was not found`);
   const discussions = [];
   let after = null;
   for (let page = 0; page < 40; page += 1) {
-    const response = await fetchImpl('https://api.github.com/graphql', {
-      method: 'POST',
-      headers: { authorization: `bearer ${token}`, 'content-type': 'application/json', 'user-agent': 'omega-hub-likes' },
-      body: JSON.stringify({ query: QUERY, variables: { owner, name, after } })
-    });
-    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-    const body = await response.json();
-    if (body.errors?.length) throw new Error(body.errors[0].message ?? 'GraphQL error');
-    const found = body.data?.repository?.discussions;
-    if (!found) throw new Error('the repository or its discussions are not readable with this token');
-    discussions.push(...found.nodes);
-    if (!found.pageInfo.hasNextPage) return discussions;
-    after = found.pageInfo.endCursor;
+    const data = await graphql({ token, fetchImpl, query: QUERY, variables: { owner, name, after, categoryId: found.id } });
+    const list = data?.repository?.discussions;
+    if (!list) throw new Error('the repository or its discussions are not readable with this token');
+    for (const node of list.nodes) discussions.push(await allReactions({ token, fetchImpl, node }));
+    if (!list.pageInfo.hasNextPage) return discussions;
+    after = list.pageInfo.endCursor;
   }
   throw new Error('too many discussion pages');
 }
