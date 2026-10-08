@@ -154,7 +154,7 @@ export const useCasesHub = firstKnown(['/docs/omega/get-started/use-cases']);
 
 /** The community strip: the Built with Omega gallery, the share tutorial and where people talk. */
 export const community = {
-  gallery: firstKnown(['/docs/omega/showcases/community']),
+  gallery: '/hub',
   share: firstKnown(['/docs/omega/tutorials/share-your-agent']),
   discussions: 'https://github.com/future-agi/omega/discussions',
   discord: 'https://discord.gg/QDVvTgA8Xp',
@@ -188,6 +188,7 @@ export const suggestions = (
 export const footerLinks = [
   { label: 'API reference', href: firstKnown(['/docs/api']) },
   { label: 'SDK', href: firstKnown(['/docs/sdk']) },
+  { label: 'Omega Hub', href: '/hub' },
   { label: 'GitHub', href: 'https://github.com/future-agi' },
   { label: 'Support', href: 'https://futureagi.com/contact-us' },
   { label: 'Status', href: 'https://status.futureagi.com' },
