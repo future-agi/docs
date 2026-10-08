@@ -1,0 +1,242 @@
+---
+title: "Omega Integration with Future AGI"
+description: "Send Omega agent traces to Observe and route Omega's model calls through Agent Command Center: what works today, the setup, and the gaps."
+---
+
+## About
+
+[Omega](/docs/omega) is Future AGI's open-source TypeScript framework for agents that work together. This page covers every way an Omega agent can reach the Future AGI platform today, what each way sends, and what is not connected yet.
+
+<Note>
+**There is no one-step integration yet.** Omega's `FutureAgiTraceExporter` does not deliver to the platform today ([why](#omegas-futureagitraceexporter)). The two paths that fit both products, OTLP export through an OpenTelemetry Collector and model calls through Agent Command Center, match each other's documented request formats, but neither product's test suite runs them together.
+</Note>
+
+## At a glance
+
+| You want | Path | Status |
+|---|---|---|
+| Every Omega run as a trace in Observe | Omega's OTLP exporter, through an OpenTelemetry Collector | Fits once the Collector adds `project_name`; not tested end to end. Spans carry no prompt or completion text |
+| Prompts, completions, tokens and cost for Omega's model calls | Agent Command Center as Omega's model endpoint | Same request format on both sides; not tested together |
+| Protect guardrails on an Omega agent | Guardrails on the Agent Command Center gateway | Applies only to model calls routed through the gateway |
+| Future AGI evals on Omega traces | Evals on the Observe project | Limited: the spans have no input or output text to score |
+| `omega eval`, `omega simulate`, `omega optimize` results in the platform | None | Not integrated |
+| `FutureAgiTraceExporter` | None | Its request does not match the platform's trace endpoint |
+
+## Before you start
+
+- **Omega, built from source.** Omega is pre-release: nothing is on npm, and `npm install @omega/core` does not install it, because the `@omega` scope on npm belongs to someone else. Follow [Omega installation](/docs/omega/get-started/installation).
+- **Your Future AGI keys**, `FI_API_KEY` and `FI_SECRET_KEY`, from **Dashboard → Build → Keys**.
+- **Docker**, to run the OpenTelemetry Collector.
+
+## Send Omega traces to Observe
+
+### Why a Collector sits in between
+
+Future AGI receives traces at `https://api.futureagi.com/tracer/v1/traces` as OTLP over HTTP, with a protobuf or JSON body. Omega's OTLP exporter already speaks that format and can send the two credential headers, but the endpoint also needs a `project_name` attribute on each batch's **resource**, and answers `400` without one. Omega's exporter writes only `service.name`, `service.version` and `telemetry.sdk.name` on the resource, does not read `OTEL_RESOURCE_ATTRIBUTES`, and has no option for other resource attributes.
+
+So a standard OpenTelemetry Collector sits between the two. Omega sends to it with no code changes, and its `resource` processor adds `project_name` before it forwards to Future AGI:
+
+<Mermaid chart={`
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart LR
+    O["Omega run<br/>OTLP/HTTP, JSON"] --> C["OpenTelemetry Collector<br/>adds project_name"]
+    C --> F["Future AGI<br/>/tracer/v1/traces"]
+    F --> V["Observe project"]
+`} />
+
+These are the same requirements any plain OpenTelemetry client meets: the two headers, `project_name` and `project_type` on the resource, and the `400`, `401` and `404` answers. [Instrument and verify a voice agent](/docs/cookbook/quickstart/instrument-and-verify-voice) walks through them.
+
+<Steps>
+
+<Step title="Write the Collector configuration">
+
+Save this as `otel-collector.yaml`. Set `project_name` to the Observe project the traces belong in.
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  resource:
+    attributes:
+      - key: project_name
+        value: omega-order-desk
+        action: upsert
+      - key: project_type
+        value: observe
+        action: upsert
+
+exporters:
+  otlp_http:
+    traces_endpoint: https://api.futureagi.com/tracer/v1/traces
+    headers:
+      X-Api-Key: ${env:FI_API_KEY}
+      X-Secret-Key: ${env:FI_SECRET_KEY}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [resource]
+      exporters: [otlp_http]
+```
+
+`traces_endpoint` is the full URL, used as given. The receiver listens on every interface inside the container, so the port mapping in the next step can reach it.
+
+</Step>
+
+<Step title="Start the Collector">
+
+The core Collector image includes the `resource` processor and the `otlp_http` exporter. Version `0.161.0` is the one Omega's OTLP guide uses.
+
+```bash
+export FI_API_KEY="your-api-key"
+export FI_SECRET_KEY="your-secret-key"
+
+docker run --rm -p 127.0.0.1:4318:4318 \
+  -e FI_API_KEY -e FI_SECRET_KEY \
+  -v "$PWD/otel-collector.yaml:/conf/otel-collector.yaml" \
+  otel/opentelemetry-collector:0.161.0 --config=/conf/otel-collector.yaml
+```
+
+</Step>
+
+<Step title="Point Omega at the Collector">
+
+Omega reads the standard OpenTelemetry variables and appends `/v1/traces` to the endpoint:
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+export OTEL_SERVICE_NAME=order-desk
+```
+
+With these set, `omega run`, `omega a2a` and any Omega runtime you give no `trace` export on their own. In your own code, build the exporter with `resolveOtelEgressFromEnv()` and keep an in-memory copy of each run beside it, as in the minimal example of Omega's [OTLP guide](/docs/omega/integrations/observability/otlp). A run's trace is posted when the run finishes.
+
+</Step>
+
+<Step title="Open the project in Observe">
+
+Open **Observe** and the project you named in `project_name`. A name the workspace does not have yet becomes a new Observe project on the first trace. Each Omega run is one trace, with the spans in the next section.
+
+</Step>
+
+</Steps>
+
+**Self-hosted Future AGI**: set `traces_endpoint` to your own deployment's collector instead, for example `http://<collector-host>:4318/tracer/v1/traces` (the collector also accepts the standard OTLP path `/v1/traces`). It serves OTLP over HTTP on port `4318`, bound to `127.0.0.1` by default ([Requirements](/docs/self-hosting/requirements)), so on the same host give this Collector a different host port.
+
+### What shows up in Observe
+
+Each run becomes one trace. Omega names its spans after the OpenTelemetry GenAI conventions, and Observe types them from `gen_ai.operation.name`:
+
+| Omega span | Observe span type | What it carries |
+|---|---|---|
+| `invoke_agent <agent id>`, the root of each run | Unknown | Agent id, session id, run and trace ids. Status `ERROR` when the run failed |
+| `chat <model>`, one per model call | LLM | The agent's model string, such as `openai:gpt-4o-mini`, the turn, and model-routing ids |
+| `execute_tool <tool>`, one per tool call | Tool | Tool name, call id, risk and approval mode. Status `ERROR` when the tool returned `ok: false` |
+| Point spans such as `memory.recalled`, `run.checkpointed` and the `agent.*`, `eval.*` and `simulation.*` events | Unknown | Counts, latencies, and the event kind |
+
+Timings, parent links and statuses come through as recorded. When a run has a session id, its root span carries `session.id`, and [Sessions](/docs/observe/concepts/sessions) groups those runs.
+
+Omega's OTLP exporter sends only span attributes on a closed allowlist of ids, names, counts and labels. By design, none of these leave the process:
+
+- prompts, completions and the final answer
+- tool arguments and tool results
+- token counts, and so no cost
+
+What that means in the platform:
+
+- **Evals** on the project have no input or output text to map an eval's variables to, so text evals such as toxicity or groundedness have nothing to score.
+- **Alerts** on error counts and span or LLM response time have data. Alerts on token usage, spend or eval scores do not.
+- **Model fields** report the provider as `omega`, and the model as the agent's model string, not the vendor's model name.
+
+[Observability and tracing](/docs/omega/production/observability) in the Omega docs lists every span attribute and the full allowlist.
+
+## Route Omega's model calls through Agent Command Center
+
+[Agent Command Center](/docs/command-center) is Future AGI's OpenAI-compatible gateway, at `https://gateway.futureagi.com/v1` with a key that starts `sk-agentcc-`. Omega's `chatCompletionsModel` sends the same request, a POST to `<baseUrl>/chat/completions` with `Authorization: Bearer <apiKey>`, so it can use the gateway as its model endpoint:
+
+```ts
+import { chatCompletionsModel, runAgent } from "@omega/core";
+
+const gateway = chatCompletionsModel({
+  id: "futureagi-gateway",
+  baseUrl: "https://gateway.futureagi.com/v1",
+  apiKey: process.env.AGENTCC_API_KEY, // your sk-agentcc- key
+  model: "gpt-4o-mini"
+});
+
+const result = await runAgent(
+  { name: "Helper", instructions: "Answer in one sentence.", model: gateway.id },
+  "What is the capital of France?",
+  { providers: [gateway] }
+);
+console.log(result.content);
+```
+
+`id` is the name an agent's `model` points at, and `model` is the model the gateway routes. Plans from Omega's `createAgentBuilderPlanFromBrief` default to the model id `futureagi-gateway`, which no public provider serves ([Build an agent from a brief](/docs/omega/how-to/agents/build-an-agent-from-a-brief)); a provider with that id, like this one, serves them. Omega's terminal agent needs no code: set `OMEGA_MODEL_BASE_URL=https://gateway.futureagi.com/v1`, `OMEGA_MODEL` and `OMEGA_MODEL_API_KEY`, then run `omega chat --backend gateway`. [OpenAI-compatible endpoints](/docs/omega/integrations/models/openai-compatible) in the Omega docs has every provider option.
+
+What you get in the platform:
+
+- **Request logs** in **Agent Command Center → Logs**: each model call with its model, provider, token counts, cost, latency, cache status and guardrail results ([Request logging](/docs/command-center/features/observability)).
+- **Guardrails** you turn on for the gateway run on these calls ([Protect](/docs/protect)). A guardrail set to **Block** answers `403`, and an Omega run fails on any HTTP error from its model with `Model provider <id> failed: <status> <body>`.
+
+Two things to know:
+
+- Omega streams with `stream_options: { include_usage: true }`. If the gateway refuses that field, pass `streamOptions: null` to `chatCompletionsModel`.
+- Neither product tests this pairing. Omega's CI runs `chatCompletionsModel` against a local Chat Completions server, not against Agent Command Center.
+
+You can use both paths at once: the gateway logs each model call with its text and tokens, and the OTLP path shows how those calls fit into the run.
+
+## Omega's FutureAgiTraceExporter
+
+Omega ships an exporter named for Future AGI, documented on Omega's [Future AGI](/docs/omega/integrations/observability/futureagi) page. Today its request does not match what the platform's trace endpoint accepts:
+
+| | `FutureAgiTraceExporter` sends | The trace endpoint expects |
+|---|---|---|
+| Credentials | `authorization: Bearer <apiKey>` | `X-Api-Key` and `X-Secret-Key`, or HTTP Basic |
+| Body | Omega's own `{ resource, scope, spans }` JSON | An OTLP `ExportTraceServiceRequest` |
+| Project | No `project_name` | `project_name` on the resource |
+| Content | Every event's data as recorded, including user text | Whatever the client sends |
+
+<Warning>
+Do not use `FutureAgiTraceExporter` with Future AGI. The endpoint refuses its bearer header with `401`. Adding the right headers through the exporter's `fetch` option does not help: the body decodes as an OTLP request with no spans in it, so a request that got past authentication would store nothing. Use the [OTLP path](#send-omega-traces-to-observe) instead.
+</Warning>
+
+## Not integrated yet
+
+- **Omega's evals, simulations and optimizations.** `omega eval`, `omega simulate` and `omega optimize` score runs inside Omega. Their results do not go to Future AGI [Evaluation](/docs/evaluation), [Simulation](/docs/simulation) or [Optimization](/docs/optimization); only their `eval.*`, `simulation.*` and `optimization.*` events reach Observe, as point spans.
+- **Future AGI simulations of an Omega agent.** Chat simulation drives an agent through a Python callback in the `agent-simulate` SDK ([SDK reference](/docs/simulation/reference/sdk-api)). There is no adapter that runs an Omega agent from it.
+- **Protect inside Omega.** Omega never calls Protect. A `guardrails` entry on an Omega agent is recorded on the spec and enforced by nothing; Omega's [security guide](/docs/omega/production/security) enforces the same rule with a pre-action authorizer. Protect reaches an Omega agent only through the gateway, as above.
+- **A traceAI instrumentor.** There is no traceAI package for Omega. Omega's own exporter is the only source of its spans.
+- **Project settings in Omega.** No Omega option, flag or variable sets `project_name`, which is why the Collector is needed.
+- **One install.** Omega and the Future AGI platform install and [self-host](/docs/self-hosting) separately; see [Host Omega yourself](/docs/omega/deploy/self-hosting).
+
+## Limits
+
+- The OTLP path is not tested end to end by either product. Omega's CI checks its exporter against a stand-in collector.
+- Spans carry no token usage, and the provider is always `omega`.
+- A run that goes idle for `OMEGA_OTEL_FLUSH_MS` (5 seconds by default), or runs longer than five minutes, is sent without its end, with an unset status.
+- Omega retries a failed POST once, then drops that trace and counts it in `stats().dropped.post_failed`. It sets no request timeout, and traces still buffered when the process is killed are lost.
+- Omega's two exporters default to different service names, `omega-os` and `omega`. Set `OTEL_SERVICE_NAME`.
+
+The span types and empty fields above come from decoding Omega's actual OTLP request with the Future AGI collector's own decoder and span converter, not from a live run against the hosted service.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Omega OTLP export" icon="plug" href="/docs/omega/integrations/observability/otlp">
+    Every variable, the delivery rules and the failure behavior of Omega's exporter
+  </Card>
+  <Card title="Observe quickstart" icon="eye" href="/docs/observe/quickstart">
+    How traces, spans and sessions look once they arrive
+  </Card>
+  <Card title="Agent Command Center quickstart" icon="server" href="/docs/command-center/quickstart">
+    Get a gateway key and make a first request
+  </Card>
+  <Card title="Choose your path" icon="compass" href="/docs/get-started/choose-your-path">
+    Where to start for building, testing, observing and protecting agents
+  </Card>
+</CardGroup>

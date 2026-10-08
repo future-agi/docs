@@ -1,6 +1,8 @@
-# Writing Documentation — Internal Guide
+# Writing Documentation: Internal Guide
 
-This guide covers everything you need to create and maintain pages on [docs.futureagi.com](https://docs.futureagi.com). Read this before writing your first page.
+This guide covers everything you need to create and maintain the Future AGI platform pages of the unified docs site. Read this before writing your first page.
+
+> **Two kinds of pages live in this site.** Platform pages (`src/pages/docs/**`, except `omega/`) are written here, and everything in this guide applies to them. Omega pages (`src/pages/docs/omega/**`) are generated from the [omega repo](https://github.com/future-agi/omega) by `npm run sync:omega`: never edit them here. Change them in the omega repo, which has its own authoring rules (`docs/public-docs/AGENTS.md` there), and re-sync. See [Unified Site Structure](#unified-site-structure).
 
 ---
 
@@ -8,15 +10,15 @@ This guide covers everything you need to create and maintain pages on [docs.futu
 
 ```bash
 # 1. Create a new page (auto-adds to navigation)
-pnpm new-doc docs/section/page-name "Page Title"
+npm run new-doc docs/section/page-name "Page Title"
 
 # 2. Write content in the created .mdx file (no imports needed)
 
 # 3. Preview
-pnpm dev
+npm run dev
 
 # 4. Check for broken links before pushing
-pnpm audit-links
+npm run audit-links
 ```
 
 That's it. No layout paths. No import statements. Just frontmatter + content.
@@ -111,15 +113,40 @@ src/pages/docs/
 - `index.mdx` serves at the directory URL
 - File path = URL path (no config needed)
 - Use lowercase, hyphenated names: `my-cool-page.mdx` not `MyCoolPage.mdx`
+- `src/pages/docs/omega/` is generated: Omega pages are served at `/docs/omega/...`, but their source is the omega repo. Do not create or edit files there.
+
+---
+
+## Unified Site Structure
+
+The site is organized by the agent lifecycle, like [docs.langchain.com](https://docs.langchain.com):
+
+| Menu | What goes there |
+|------|-----------------|
+| **Home** | Overview, quickstarts, first-trace and first-request guides, migration guides, release notes |
+| **Build** | Omega, the open-source framework (generated pages) |
+| **Test** | Evaluation, simulation, datasets, annotations, optimization, prompts, Agent Playground, knowledge base |
+| **Deploy** | Omega deployment and production (generated), Agent Command Center (the LLM gateway), Protect guardrails |
+| **Monitor** | Observe and tracing (alerts included), Error Feed |
+| **Products and setup** | Platform setup (self-hosting, admin and settings, billing), Falcon AI, the Omega terminal agent (generated), integrations, SDKs and API reference, cookbooks |
+
+A new platform page goes where a reader doing that job would look for it: writing agent code (Build), checking quality before release (Test), shipping or guarding traffic (Deploy), watching production (Monitor), or running the platform and its tools (Products and setup). URLs do not change when a page's menu changes: the menus are navigation only, and every page keeps its `/docs/...` path.
 
 ---
 
 ## Navigation
 
-Navigation is defined in `src/lib/navigation.ts`. The site uses **tabs → groups → items**:
+Navigation is defined in `src/lib/navigation.ts`, in two layers:
+
+- **`tabNavigation`** is the registry of every platform page: **tabs → groups → items**, as shown below. This is where you add and order pages. `npm run new-doc` inserts here, and `npm run audit-links` checks every `href` here.
+- **`lifecycleMenu`** (further down the same file) is what readers see at the top of the site: the **product menu** (Home, Build, Test, Deploy, Monitor, then Products and setup), each item with an icon, a description and its own tabs. It reuses the sidebar groups of `tabNavigation` **by group name**, and adds Omega's sections from `src/lib/omega-navigation.ts`, which `npm run sync:omega` generates.
+
+So a page added to an existing group appears in that group's menu and tab automatically. A **new** group must also be referenced from `lifecycleMenu`; until it is, the site shows it under **Platform setup > More** and the build prints a warning. Never edit `src/lib/omega-navigation.ts` by hand.
+
+The registry layer looks like this:
 
 ```
-[Docs]  [Integrations]  [Cookbooks]  [SDK]  [API]   ← Tabs
+[Docs]  [Integrations]  [Cookbooks]  [SDK]  [API]   ← Tabs (registry)
   │
   ├── Get Started          ← Group (sidebar section heading)
   │   ├── Introduction     ← Item (page link)
@@ -136,7 +163,7 @@ Navigation is defined in `src/lib/navigation.ts`. The site uses **tabs → group
 
 ### Adding a Page to Navigation
 
-The `pnpm new-doc` command does this automatically. To do it manually:
+The `npm run new-doc` command does this automatically. To do it manually:
 
 ```typescript
 // Simple page link
@@ -543,13 +570,14 @@ to evaluate your AI application.
 
 ## Workflow
 
-1. **Create page**: `pnpm new-doc docs/section/page "Title"`
+1. **Create page**: `npm run new-doc docs/section/page "Title"`
 2. **Write content** — use components directly, no imports
 3. **Add images** to `public/images/docs/` if needed
-4. **Preview**: `pnpm dev`
-5. **Audit links**: `pnpm audit-links` (catches broken links before deploy)
-6. **Build check**: `pnpm build` (catches syntax errors)
-7. **Push** to trigger deploy
+4. **Preview**: `npm run dev`
+5. **Audit links**: `npm run audit-links` (catches broken links)
+6. **Build check**: `npx astro build` or `npm run build` (catches syntax errors). Node's default heap is enough: the full site peaks near 1.2 GB of heap. If it runs out of memory, check that `astro.config.mjs` still has `mdx({ optimize: true })`.
+7. **Navigation and link checks**: `node scripts/tools/nav-reachability.mjs` (every page is in the navigation, or hidden with a reason in `scripts/tools/nav-hidden.json`) and, after the build, `node scripts/tools/internal-links.mjs` (every link and `#anchor` in the built site resolves).
+8. **Open a pull request** against `main`. CI repeats the build and all of these checks. This repository does not deploy.
 
 ---
 
@@ -557,12 +585,16 @@ to evaluate your AI application.
 
 | Command | What it does |
 |---------|-------------|
-| `pnpm dev` | Start dev server at `localhost:4321` |
-| `pnpm build` | Production build to `./dist/` |
-| `pnpm preview` | Preview production build locally |
-| `pnpm new-doc <path> [title]` | Create a new doc page + add to navigation |
-| `pnpm audit-links` | Find broken links and orphan pages |
-| `pnpm audit-links --verbose` | Also list orphan pages |
+| `npm run dev` | Start dev server at `localhost:4321` |
+| `npm run build` | Production build to `./dist/` |
+| `npm run preview` | Preview production build locally |
+| `npm run new-doc <path> [title]` | Create a new doc page + add to navigation |
+| `npm run audit-links` | Find broken links and orphan pages |
+| `npm run audit-links -- --verbose` | Also list orphan pages |
+| `npm run sync:omega -- --omega /path/to/omega` | Regenerate the Omega pages, `src/lib/omega-navigation.ts`, `public/omega/**` and `omega.lock.json` from an omega checkout (or set `OMEGA_REPO=/path/to/omega`) |
+| `npm run check:omega -- --omega /path/to/omega` | Same run, writes nothing; fails if any generated file differs (check out the commit in `omega.lock.json` first) |
+| `node scripts/tools/nav-reachability.mjs` | Every page is reachable from the menu, tabs or sidebar, or hidden on purpose |
+| `node scripts/tools/internal-links.mjs` | Every internal link and `#anchor` in the built `dist/` resolves (run after a build) |
 
 ---
 
@@ -602,7 +634,7 @@ A `---` on its own line gets parsed as a frontmatter delimiter. Use `***` or `<h
 
 ### Link goes to 404
 
-Run `pnpm audit-links` to find broken links. Common causes:
+Run `npm run audit-links` to find broken links. Common causes:
 - Old path from Mintlify migration
 - Missing leading `/` in href
 - Page was moved/renamed but links weren't updated
@@ -922,5 +954,5 @@ For POST/PUT endpoints, the `requestBody` prop pre-fills the request body editor
 6. Add Response section with `<ResponseField>` entries for each field
 7. Add Errors section with common error codes (400, 401, 403, 404, 500)
 8. Add the page to `src/lib/navigation.ts` under the API tab
-9. Run `pnpm build` to verify the page renders correctly
+9. Run `npm run build` to verify the page renders correctly
 10. Never write code example sections -- they are auto-generated

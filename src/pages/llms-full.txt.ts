@@ -1,8 +1,7 @@
 import type { APIRoute } from 'astro';
 import fs from 'fs/promises';
 import path from 'path';
-import { tabNavigation } from '../lib/navigation';
-import type { NavItem } from '../lib/navigation';
+import { allMenuPages, normalizeHref } from '../lib/navigation';
 
 const SITE = 'https://docs.futureagi.com';
 const DOCS_DIR = path.join(process.cwd(), 'src/pages/docs');
@@ -16,27 +15,24 @@ export const GET: APIRoute = async () => {
 
   lines.push('# Future AGI Documentation (Full)');
   lines.push('');
-  lines.push('> Complete documentation content for Future AGI — an AI lifecycle platform for building, evaluating, observing, and optimizing AI applications.');
+  lines.push('> Complete documentation content for building, testing, deploying and monitoring AI agents: Omega, the open-source TypeScript framework for agents that work together (pages under /docs/omega/), and Future AGI, the platform that evaluates, simulates, observes and protects them (every other page).');
   lines.push('');
 
-  // Primary source: curated navigation, in the order humans grouped them.
+  // Primary source: the lifecycle menu, in menu order (Home, Build, Test,
+  // Deploy, Monitor, then Products and setup). Each page says where it sits.
   const seen = new Set<string>();
-  const hrefs: { title: string; href: string }[] = [];
-  for (const tab of tabNavigation) {
-    for (const group of tab.groups) {
-      collectHrefs(group.items, hrefs);
-    }
-  }
-
-  for (const { title, href } of hrefs) {
+  for (const page of allMenuPages()) {
+    const href = normalizeHref(page.href);
+    if (seen.has(href)) continue;
     const content = await readPageContent(href);
     if (!content) continue;
     seen.add(href);
 
     lines.push(`---`);
     lines.push('');
-    lines.push(`## ${title}`);
+    lines.push(`## ${page.title === 'Overview' ? `${page.tab} overview` : page.title}`);
     lines.push(`URL: ${SITE}${href}`);
+    lines.push(`Section: ${page.item} / ${page.tab}${page.group && page.group !== page.tab ? ` / ${page.group}` : ''}${page.source === 'omega' ? ' (Omega)' : ''}`);
     lines.push('');
     lines.push(content);
     lines.push('');
@@ -47,7 +43,7 @@ export const GET: APIRoute = async () => {
   // update get their full content included automatically.
   const onDisk = await walkDocsPages(DOCS_DIR);
   const additional = onDisk
-    .filter(({ href }) => !seen.has(href))
+    .filter(({ href }) => !seen.has(normalizeHref(href)))
     .sort((a, b) => a.href.localeCompare(b.href));
 
   for (const { href, title } of additional) {
@@ -86,6 +82,8 @@ async function walkDocsPages(
     }
     if (!entry.name.endsWith('.mdx') && !entry.name.endsWith('.md')) continue;
     if (entry.name.startsWith('_')) continue;
+    // Unlisted pages (empty Omega stubs) are built so links resolve, but not listed.
+    if (await isUnlisted(full)) continue;
     const stem = entry.name.replace(/\.(mdx|md)$/, '');
     const href = stem === 'index' ? prefix : `${prefix}/${stem}`;
     const title = await readTitle(full).catch(() => null);
@@ -103,22 +101,18 @@ async function readTitle(file: string): Promise<string | null> {
   return match ? match[1].trim() : null;
 }
 
+/** Frontmatter `unlisted: true`: built, but left out of the navigation, search and llms files. */
+async function isUnlisted(file: string): Promise<boolean> {
+  const raw = await fs.readFile(file, 'utf-8').catch(() => '');
+  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  return !!fm && /^unlisted:\s*true\s*$/m.test(fm[1]);
+}
+
 function titlecase(slug: string): string {
   return slug
     .split('-')
     .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
     .join(' ');
-}
-
-function collectHrefs(items: NavItem[], out: { title: string; href: string }[]) {
-  for (const item of items) {
-    if (item.href) {
-      out.push({ title: item.title, href: item.href });
-    }
-    if (item.items) {
-      collectHrefs(item.items, out);
-    }
-  }
 }
 
 async function readPageContent(href: string): Promise<string | null> {
@@ -130,18 +124,41 @@ async function readPageContent(href: string): Promise<string | null> {
         path.join(DOCS_DIR, `${relativePath}.mdx`),
         path.join(DOCS_DIR, `${relativePath}/index.mdx`),
         path.join(DOCS_DIR, `${relativePath}.md`),
+        path.join(DOCS_DIR, `${relativePath}/index.md`),
       ]
     : [path.join(DOCS_DIR, 'index.mdx')];
 
   for (const filePath of candidates) {
     try {
       const raw = await fs.readFile(filePath, 'utf-8');
-      return stripFrontmatterAndImports(raw);
+      return withLead(raw, stripFrontmatterAndImports(raw));
     } catch {
       continue;
     }
   }
   return null;
+}
+
+/**
+ * The page's lead (frontmatter `description`, which the layout shows under the title) as the
+ * first line of its content, unless the body already opens with it (`descriptionInBody`) or
+ * it only restates the title (`hideDescription`).
+ */
+function withLead(raw: string, content: string): string {
+  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? '';
+  if (/^(descriptionInBody|hideDescription):\s*true\s*$/m.test(fm)) return content;
+  const quoted = fm.match(/^description:\s*"((?:[^"\\]|\\.)*)"\s*$/m);
+  let lead: string | undefined;
+  if (quoted) {
+    try {
+      lead = JSON.parse(`"${quoted[1]}"`);
+    } catch {
+      lead = quoted[1];
+    }
+  } else {
+    lead = fm.match(/^description:\s*'?(.+?)'?\s*$/m)?.[1];
+  }
+  return lead ? `> ${lead.trim()}\n\n${content}` : content;
 }
 
 function stripFrontmatterAndImports(content: string): string {

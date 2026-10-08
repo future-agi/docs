@@ -1,11 +1,61 @@
 // @ts-check
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import tailwindcss from '@tailwindcss/vite';
 import mdx from '@astrojs/mdx';
 import sitemap from '@astrojs/sitemap';
 import react from '@astrojs/react';
 import { viteDocsTransform } from './src/plugins/vite-docs-transform.mjs';
-import compression from 'vite-plugin-compression';
+import { redirectMap } from './src/lib/redirects.ts';
+
+/**
+ * GFM table alignment as an inline style, the way MDX's JSX output writes it.
+ * `mdx({ optimize: true })` serialises static HTML directly, which would keep
+ * the `align` attribute, and `th { text-align: left }` in global.css overrides it.
+ */
+function rehypeTableAlignToStyle() {
+  const visit = (node) => {
+    if (node.type === 'element' && (node.tagName === 'th' || node.tagName === 'td') && node.properties?.align) {
+      const rule = `text-align:${node.properties.align}`;
+      node.properties.style = node.properties.style ? `${rule};${node.properties.style}` : rule;
+      delete node.properties.align;
+    }
+    if (node.children) node.children.forEach(visit);
+  };
+  return (tree) => visit(tree);
+}
+
+/**
+ * Routes of pages whose frontmatter says `unlisted: true` (empty Omega stubs the
+ * sync writes so links resolve). They carry `noindex`, so the sitemap leaves
+ * them out.
+ */
+function unlistedRoutes() {
+  const docs = fileURLToPath(new URL('./src/pages/docs', import.meta.url));
+  const out = new Set();
+  const walk = (dir, route) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('_') || entry.name.startsWith('.')) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, `${route}/${entry.name}`);
+        continue;
+      }
+      if (!/\.mdx?$/.test(entry.name)) continue;
+      const fm = fs.readFileSync(full, 'utf8').match(/^---\r?\n([\s\S]*?)\r?\n---/);
+      if (!fm || !/^unlisted:\s*true\s*$/m.test(fm[1])) continue;
+      const stem = entry.name.replace(/\.mdx?$/, '');
+      out.add(stem === 'index' ? route : `${route}/${stem}`);
+    }
+  };
+  if (fs.existsSync(docs)) walk(docs, '/docs');
+  return out;
+}
+
+/** Sitemap URLs that are not pages to index: redirect stubs and unlisted pages. */
+const notInSitemap = new Set([...Object.keys(redirectMap), ...unlistedRoutes()].map((p) => p.replace(/\/+$/, '') || '/'));
 
 // https://astro.build/config
 export default defineConfig({
@@ -17,17 +67,26 @@ export default defineConfig({
   // Optimize build output
   compressHTML: true,
   vite: {
-    plugins: [tailwindcss(), viteDocsTransform(), compression({ algorithm: 'gzip' })]
+    // No vite-plugin-compression: it gzipped every SSR chunk at level 9 (about
+    // 13 s per build), shipped the .mjs.gz server modules in dist, and never
+    // compressed the HTML. CloudFront compresses on the fly.
+    plugins: [tailwindcss(), viteDocsTransform()]
   },
   integrations: [
     react(),
-    mdx(),
-    sitemap()
+    // optimize: static MDX subtrees (code blocks, tables, prose) are compiled to one
+    // HTML string instead of one JSX call per element and per Shiki token. This
+    // takes the build's live heap from about 8 GB to about 1.2 GB.
+    mdx({ optimize: true, rehypePlugins: [rehypeTableAlignToStyle] }),
+    sitemap({
+      filter: (page) => !notInSitemap.has(new URL(page).pathname.replace(/\/+$/, '') || '/'),
+    })
   ],
   markdown: {
     shikiConfig: {
       theme: 'github-dark-default',
-      wrap: true
+      // Long lines scroll sideways, so aligned CLI help and output columns stay intact.
+      wrap: false
     }
   }
 });
