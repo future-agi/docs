@@ -1,6 +1,8 @@
 import type { APIRoute } from 'astro';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { getModel } from '../lib/reference/load.mjs';
+import { LANG_LABEL } from '../lib/reference/model.mjs';
 import { lifecycleMenu, normalizeHref, type NavItem } from '../lib/navigation';
 
 const SITE = 'https://docs.futureagi.com';
@@ -69,6 +71,19 @@ export const GET: APIRoute = async () => {
     lines.push('');
     for (const { href, title } of additional) {
       lines.push(`- [${title}](${SITE}${href})`);
+    }
+    lines.push('');
+  }
+
+  // API reference: one line per package (21k pages are too many to list), each with a Markdown twin.
+  const refModel = getModel();
+  if (!refModel.fixtures && refModel.packages.size > 0) {
+    lines.push('## API Reference');
+    lines.push('');
+    lines.push(`Generated from source. Index of all packages: [reference llms.txt](${SITE}/reference/llms.txt). Add .md to any /reference URL for Markdown.`);
+    lines.push('');
+    for (const e of [...refModel.packages.values()].sort((a, b) => a.route.localeCompare(b.route))) {
+      lines.push(`- [${e.pkg.name}](${SITE}${e.route}.md) (${LANG_LABEL[e.pkg.language]}): ${e.pkg.summary || ''}`);
     }
     lines.push('');
   }
