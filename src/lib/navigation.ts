@@ -1826,7 +1826,7 @@ const lifecycleItems: (MenuItem | undefined)[] = [
     id: 'home',
     item: 'Home',
     icon: 'home',
-    description: 'Get started with Omega and Future AGI',
+    description: 'Get started with Future AGI',
     lifecycle: 'home',
     href: '/',
     tabs: [
@@ -1867,11 +1867,11 @@ const lifecycleItems: (MenuItem | undefined)[] = [
     id: 'deploy',
     item: 'Deploy',
     icon: 'rocket',
-    // The item lands on its first tab (Omega's deploy guides), so the description
-    // names both halves: Omega deployment, then the platform's gateway, guardrails
-    // and prompt serving. Prompts sits here as LangChain files its Prompt Hub under
-    // Deploy: versions and labels decide which prompt is live.
-    description: 'Ship Omega agents; route and guard traffic and serve versioned prompts with Future AGI',
+    // The description covers the item's tabs in order: shipping agents (the deploy
+    // guides), routing and guarding their traffic (Agent Command Center, Protect)
+    // and serving versioned prompts. Prompts sits here as LangChain files its
+    // Prompt Hub under Deploy: versions and labels decide which prompt is live.
+    description: 'Ship agents, route and guard their traffic, and serve versioned prompts',
     lifecycle: 'deploy',
     tabs: [
       ...omegaTabs('deploy'),
