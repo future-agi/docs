@@ -110,7 +110,8 @@ export async function generate({ lock, dirs, only }) {
         const rel = `${parent}/${e}`;
         const pp = join(dirs[c.source], rel, 'pyproject.toml');
         if (!existsSync(pp)) continue;
-        const inc = [...read(pp).matchAll(/include\s*=\s*"([^"]+)"/g)].map((m) => m[1]);
+        let inc = [...read(pp).matchAll(/include\s*=\s*"([^"]+)"/g)].map((m) => m[1]);
+        if (!inc.length) inc = readdirSync(join(dirs[c.source], rel)).filter((n) => /^traceai_\w+$/.test(n) && existsSync(join(dirs[c.source], rel, n, '__init__.py')));
         if (inc.length) entries.push({ source: c.source, dir: rel, root: rel, include: inc, sourcePrefix: rel });
       }
     } else entries.push(c);
