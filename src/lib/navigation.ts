@@ -935,6 +935,7 @@ export const tabNavigation: NavTab[] = [
         items: [
           { title: 'Overview', href: '/docs/integrations' },
           { title: 'Omega', href: '/docs/integrations/omega', badge: 'New' },
+          { title: 'OpenTelemetry (OTLP)', href: '/docs/integrations/opentelemetry' },
           {
             title: 'LLM Providers',
             items: [
@@ -1280,6 +1281,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Log prompt templates', href: '/docs/sdk/tracing/log-prompt-templates' },
               { title: 'Events, exceptions & status', href: '/docs/sdk/tracing/add-events-exceptions-status' },
               { title: 'Mask attributes', href: '/docs/sdk/tracing/mask-span-attributes' },
+              { title: 'Short-lived processes', href: '/docs/sdk/tracing/short-lived-processes' },
               { title: 'Create tool spans', href: '/docs/sdk/tracing/create-tool-spans' },
               { title: 'Get span context', href: '/docs/sdk/tracing/get-current-span-context' },
               { title: 'In-line evals', href: '/docs/sdk/tracing/in-line-evals' },
