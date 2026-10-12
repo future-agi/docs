@@ -1,0 +1,93 @@
+// "Quick" checks over the committed shards: they need no source checkouts, so
+// they are cheap enough to run on every pull request.
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { sha256, validateShard } from './model.mjs';
+
+export const SIZE_BUDGET_BYTES = 30 * 1024 * 1024;
+
+function* shardFiles(dir) {
+  if (!existsSync(dir)) return;
+  for (const e of readdirSync(dir)) {
+    const p = join(dir, e);
+    if (statSync(p).isDirectory()) yield* shardFiles(p);
+    else if (e.endsWith('.json') && e !== 'platform-index.json' && e !== 'index.json') yield p;
+  }
+}
+
+export function quickCheck({ lock, dataDir }) {
+  const problems = [];
+  for (const [id, s] of Object.entries(lock.sources ?? {})) if (!/^[0-9a-f]{40}$/.test(s.commit ?? '')) problems.push(`lock: source ${id} has no 40-hex commit`);
+  for (const [k, v] of Object.entries(lock.inputs ?? {})) if (!/^[0-9a-f]{64}$/.test(v.sha256 ?? '')) problems.push(`lock: input ${k} has no sha256`);
+  if (!lock.inputs?.swagger || !lock.inputs?.mcp) problems.push('lock: inputs.swagger / inputs.mcp missing (run sync:reference)');
+
+  const shards = [];
+  let bytes = 0;
+  for (const p of shardFiles(dataDir)) {
+    const text = readFileSync(p, 'utf8');
+    bytes += Buffer.byteLength(text);
+    let sh;
+    try { sh = JSON.parse(text); } catch (e) { problems.push(`${p}: invalid JSON`); continue; }
+    if (/\/(Users|home|private\/tmp|var\/folders)\//.test(text) || /"path":"[^"]*\/\//.test(text)) problems.push(`${p.slice(dataDir.length + 1)}: contains a local absolute path`);
+    shards.push({ p, sh, text });
+  }
+  const indexPath = join(dataDir, 'platform-index.json');
+  if (existsSync(indexPath)) {
+    const idx = JSON.parse(readFileSync(indexPath, 'utf8'));
+    bytes += Buffer.byteLength(readFileSync(indexPath));
+    const byFile = new Map(shards.map((s) => [s.p.slice(dataDir.length + 1), s]));
+    for (const e of idx.packages) {
+      const s = byFile.get(e.file);
+      if (!s) problems.push(`index lists ${e.file}, which does not exist`);
+      else if (sha256(s.text) !== e.sha256) problems.push(`${e.file}: sha256 differs from platform-index.json`);
+    }
+    const listed = new Set(idx.packages.map((e) => e.file));
+    for (const s of shards) if (s.sh.source?.id && lock.sources?.[s.sh.source.id] && !listed.has(s.p.slice(dataDir.length + 1))) problems.push(`${s.p.slice(dataDir.length + 1)} is not listed in platform-index.json`);
+    for (const id of Object.keys(lock.sources ?? {})) if (!idx.packages.some((e) => e.source === id)) problems.push(`lock: source ${id} has no shard`);
+    for (const s of shards) if (lock.sources?.[s.sh.source?.id] && s.sh.source.commit !== lock.sources[s.sh.source.id].commit) problems.push(`${s.p.slice(dataDir.length + 1)}: commit differs from the lock`);
+  } else problems.push('platform-index.json is missing (run sync:reference)');
+
+  const ids = new Set();
+  const routes = new Map();
+  for (const { sh } of shards) {
+    ids.add(sh.package.id);
+    for (const m of sh.modules) ids.add(m.id);
+    for (const s of sh.symbols) {
+      ids.add(s.id);
+      const key = s.id.toLowerCase();
+      if (routes.has(key)) problems.push(`route collision: ${s.id} and ${routes.get(key)}`);
+      routes.set(key, s.id);
+    }
+  }
+  for (const { p, sh } of shards) {
+    const rel = p.slice(dataDir.length + 1);
+    const errs = validateShard(sh);
+    if (errs.length) { problems.push(`${rel}: schema: ${errs[0]}`); continue; }
+    for (const m of sh.modules) if (!m.id.startsWith(sh.package.id + '/')) problems.push(`${rel}: module ${m.id} is outside ${sh.package.id}`);
+    const mods = new Set(sh.modules.map((m) => m.id));
+    for (const s of sh.symbols) {
+      if (!mods.has(s.module)) problems.push(`${rel}: ${s.id} refers to unknown module ${s.module}`);
+      if (!s.id.startsWith(s.module + '/')) problems.push(`${rel}: ${s.id} is not under ${s.module}`);
+      if (sh.package.language === 'rest' && s.module.endsWith('/schemas') && s.kind === 'operation') problems.push(`${rel}: operation ${s.id} sits in the reserved schemas module`);
+    }
+    let bad = 0;
+    const checkTT = (tt, where) => {
+      for (const r of tt?.refs ?? []) if (r.target && !ids.has(r.target.split('#')[0]) && bad++ < 5) problems.push(`${rel}: ${where} links to ${r.target}, which does not exist`);
+    };
+    const sigs = (list, where) => { for (const g of list ?? []) { checkTT(g.text, where); for (const q of g.parameters ?? []) checkTT(q.type, where); checkTT(g.returns?.type, where); } };
+    for (const s of sh.symbols) {
+      checkTT(s.type, s.id);
+      for (const e of s.extends ?? []) checkTT(e, s.id);
+      for (const e of s.implements ?? []) checkTT(e, s.id);
+      sigs(s.signatures, s.id);
+      for (const m of s.members ?? []) { checkTT(m.type, s.id); sigs(m.signatures, s.id); }
+      for (const q of s.rest?.parameters ?? []) checkTT(q.type, s.id);
+      checkTT(s.rest?.requestBody?.schema, s.id);
+      for (const r of s.rest?.responses ?? []) checkTT(r.schema, s.id);
+      for (const c of s.usages?.calledBy ?? []) if (!ids.has(c.split('#')[0])) problems.push(`${rel}: ${s.id} calledBy ${c}, which does not exist`);
+      if (s.tool?.operation && !ids.has(s.tool.operation)) problems.push(`${rel}: ${s.id} maps to missing operation ${s.tool.operation}`);
+    }
+  }
+  if (bytes > SIZE_BUDGET_BYTES) problems.push(`size: ${(bytes / 1048576).toFixed(1)} MB of reference data exceeds the ${SIZE_BUDGET_BYTES / 1048576} MB budget`);
+  return problems;
+}
