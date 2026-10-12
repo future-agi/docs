@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { quickCheck } from './checks.mjs';
+import { localPathIn, quickCheck } from './checks.mjs';
 import { finalizeShard, sha256, stableStringify } from './model.mjs';
 
 const commit = 'b'.repeat(40);
@@ -48,4 +48,21 @@ test('a tampered shard fails the index hash', () => {
 test('a local absolute path in a shard fails', () => {
   const { dir, lock } = setup(shard({ source: { path: 'pkg//' + 'Users/someone/x.py' } }));
   assert.match(quickCheck({ lock, dataDir: dir }).join('\n'), /local absolute path/);
+});
+test('a local path mentioned in documentation text passes', () => {
+  const doc = { summary: 'Canonicalize a path.', markdown: 'Kernel policies match REAL paths, so `/tmp/ws` must\nbecome `/private/tmp/ws` on macOS; `/Users/x` and `/home/x` too.' };
+  const sh = shard({ doc, signatures: [{ text: { text: "root(dir: string = '/var/folders/x/')" } }] });
+  const { dir, lock } = setup(sh);
+  assert.deepEqual(quickCheck({ lock, dataDir: dir }), []);
+  assert.equal(localPathIn(sh), null);
+});
+test('a local absolute path in a structural field fails', () => {
+  for (const extra of [{ source: { path: '/Users/someone/repo/x.py', line: 3 } }, { source: { path: 'pkg/x.py', url: 'file:///private/tmp/x/pkg/x.py' } }, { usages: { docs: [{ title: 'T', url: '/home/me/docs/x', how: 'mention' }] } }]) {
+    const { dir, lock } = setup(shard(extra));
+    assert.match(quickCheck({ lock, dataDir: dir }).join('\n'), /local absolute path \((path|url)\)/);
+  }
+});
+test('an id or URL segment named like a home directory is not a local path', () => {
+  assert.equal(localPathIn({ id: 'python:p/home/Page', url: 'https://example.com/home/x', path: 'src/home/x.py' }), null);
+  assert.equal(localPathIn({ id: 'python:/home/me/p' }), 'id: python:/home/me/p');
 });

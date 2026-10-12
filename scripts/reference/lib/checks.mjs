@@ -6,6 +6,31 @@ import { sha256, validateShard } from './model.mjs';
 
 export const SIZE_BUDGET_BYTES = 30 * 1024 * 1024;
 
+// A local absolute path in a structural field means an extractor leaked the
+// machine it ran on (a source path, URL or id built from a checkout path).
+// Documentation text and code (markdown, summaries, signatures, defaults,
+// samples) may legitimately mention such paths: omega-core's docs explain that
+// `/tmp/ws` is `/private/tmp/ws` on macOS. The root must start the value or
+// follow a separator (`file:///Users/…`, `python:/home/…`), so an id or URL
+// with a segment named `home` (`…/home/Page`) is not a local path.
+const LOCAL_PATH = /(^|[\s:/="'(])\/(Users|home|private\/tmp|var\/folders)\//;
+const STRUCTURAL_KEYS = new Set([
+  'path', 'file', 'url', 'href', 'docsUrl', 'id', 'module', 'slug', 'target', 'inheritedFrom', 'replacement',
+  'operation', 'calledBy', 'symbol', 'importPath', 'importPaths', 'exportPath', 'package', 'repo', 'generator', '$ref',
+]);
+
+/** The first structural field holding a local absolute path, as "key: value", or null. */
+export function localPathIn(value, key = '') {
+  if (Array.isArray(value)) {
+    for (const v of value) { const hit = localPathIn(v, key); if (hit) return hit; }
+  } else if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) { const hit = localPathIn(v, k); if (hit) return hit; }
+  } else if (typeof value === 'string' && STRUCTURAL_KEYS.has(key)) {
+    if (LOCAL_PATH.test(value) || (key === 'path' && value.includes('//'))) return `${key}: ${value}`;
+  }
+  return null;
+}
+
 function* shardFiles(dir) {
   if (!existsSync(dir)) return;
   for (const e of readdirSync(dir)) {
@@ -28,7 +53,8 @@ export function quickCheck({ lock, dataDir }) {
     bytes += Buffer.byteLength(text);
     let sh;
     try { sh = JSON.parse(text); } catch (e) { problems.push(`${p}: invalid JSON`); continue; }
-    if (/\/(Users|home|private\/tmp|var\/folders)\//.test(text) || /"path":"[^"]*\/\//.test(text)) problems.push(`${p.slice(dataDir.length + 1)}: contains a local absolute path`);
+    const local = localPathIn(sh);
+    if (local) problems.push(`${p.slice(dataDir.length + 1)}: contains a local absolute path (${local.split(':')[0]})`);
     shards.push({ p, sh, text });
   }
   const indexPath = join(dataDir, 'platform-index.json');
