@@ -157,7 +157,7 @@ export const community = {
   gallery: '/hub',
   share: firstKnown(['/docs/omega/tutorials/share-your-agent']),
   discussions: 'https://github.com/future-agi/omega/discussions',
-  discord: 'https://discord.gg/QDVvTgA8Xp',
+  hub: '/community',
 };
 
 /** "Jump to" chips under the search: what people type, each landing on the page that answers it. */
@@ -192,7 +192,7 @@ export const footerLinks = [
   { label: 'GitHub', href: 'https://github.com/future-agi' },
   { label: 'Support', href: 'https://futureagi.com/contact-us' },
   { label: 'Status', href: 'https://status.futureagi.com' },
-  { label: 'Community', href: 'https://discord.gg/QDVvTgA8Xp' },
+  { label: 'Community', href: '/community' },
   { label: 'llms.txt', href: '/llms.txt' },
 ].filter((l): l is { label: string; href: string } => !!l.href);
 
