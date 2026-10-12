@@ -26,8 +26,20 @@
         <kbd class="search-kbd">ESC</kbd>
       </div>
 
+      <!-- Scope: everything, guides, or the API reference (with language chips) -->
+      <div class="search-scope" role="group" aria-label="Search scope">
+        <button type="button" data-scope="all" aria-pressed="true">All</button>
+        <button type="button" data-scope="docs" aria-pressed="false">Docs</button>
+        <button type="button" data-scope="reference" aria-pressed="false">Reference</button>
+        <span class="sep" aria-hidden="true" data-ref-chips hidden></span>
+        <button type="button" data-lang="TypeScript" aria-pressed="false" data-ref-chips hidden>TypeScript</button>
+        <button type="button" data-lang="Python" aria-pressed="false" data-ref-chips hidden>Python</button>
+        <button type="button" data-lang="CLI" aria-pressed="false" data-ref-chips hidden>CLI</button>
+        <button type="button" data-lang="REST" aria-pressed="false" data-ref-chips hidden>REST</button>
+      </div>
+
       <!-- Results -->
-      <div id="search-results" class="search-results"></div>
+      <div id="search-results" class="search-results" aria-live="polite"></div>
 
       <!-- AI Suggestions -->
       <div class="search-footer">
@@ -37,9 +49,18 @@
   </div>
 </div>
 
+<!-- The identifier ranker: a bundled module (one cached file for every page), not inline, so the page HTML stays small. -->
+<script>
+import { rankSymbols } from '../lib/reference/rank.mjs';
+(window as any).__refRank = { rankSymbols };
+</script>
+
 <script is:inline>
 (function() {
   var pagefind = null;
+  var scope = 'all';
+  var refLang = '';
+  var symbolIndex = null;
   var fallbackPages = null; // JSON fallback for dev mode
   var debounceTimer = null;
   var activeIndex = -1;
@@ -104,6 +125,42 @@
         }
       });
     });
+  }
+
+  async function loadSymbols() {
+    if (symbolIndex) return symbolIndex;
+    try {
+      var r = await fetch('/reference/symbols.json');
+      symbolIndex = r.ok ? await r.json() : { rows: [], base: '/reference' };
+    } catch (e) { symbolIndex = { rows: [], base: '/reference' }; }
+    return symbolIndex;
+  }
+
+  var LANG_ID = { TypeScript: 'typescript', Python: 'python', CLI: 'cli', REST: 'rest' };
+  async function identifierHtml(query) {
+    if (scope === 'docs' || !window.__refRank) return '';
+    var idx = await loadSymbols();
+    var langId = refLang ? LANG_ID[refLang] : '';
+    var hits = window.__refRank.rankSymbols(idx.rows, query.trim(), { limit: 8 }).filter(function(r) {
+      return !langId || r[3] === langId || (langId === 'rest' && r[3] === 'mcp');
+    });
+    if (!hits.length) return '';
+    return '<div class="results-count">Reference</div>' + hits.map(function(r) {
+      return '<a href="' + escapeHtml(idx.base + r[4]) + '" class="result-item">' +
+        '<span class="result-breadcrumb">' + escapeHtml(r[2] + (r[6] ? ' \u203a ' + r[6] : '')) + '</span>' +
+        '<span class="result-ident"><span class="result-title">' + escapeHtml(r[0]) + '</span><span class="result-kind">' + escapeHtml(r[1]) + '</span></span>' +
+        (r[5] ? '<span class="result-excerpt">' + escapeHtml(r[5]) + '</span>' : '') + '</a>';
+    }).join('');
+  }
+
+  function pagefindOptions() {
+    if (scope === 'reference') {
+      var f = { section: 'Reference' };
+      if (refLang) f.language = refLang;
+      return { filters: f };
+    }
+    if (scope === 'docs') return { filters: { none: { section: 'Reference' } } };
+    return {};
   }
 
   async function initPagefind() {
@@ -182,6 +239,7 @@
         m.style.display = 'flex';
         document.body.style.overflow = 'hidden';
         initPagefind();
+        if (/^\/reference(\/|$)/.test(location.pathname)) loadSymbols();
         setTimeout(function() { if (i) i.focus(); }, 50);
         updateAiSuggestions('');
       }
@@ -196,6 +254,29 @@
       if (r) r.innerHTML = '';
       activeIndex = -1;
     };
+
+    modal.querySelectorAll('[data-scope]').forEach(function(b) {
+      if (b._scopeBound) return;
+      b._scopeBound = true;
+      b.addEventListener('click', function() {
+        scope = b.getAttribute('data-scope');
+        modal.querySelectorAll('[data-scope]').forEach(function(x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+        var showChips = scope === 'reference';
+        modal.querySelectorAll('[data-ref-chips]').forEach(function(x) { x.hidden = !showChips; });
+        if (!showChips) { refLang = ''; modal.querySelectorAll('[data-lang]').forEach(function(x) { x.setAttribute('aria-pressed', 'false'); }); }
+        doSearch(input.value); input.focus();
+      });
+    });
+    modal.querySelectorAll('[data-lang]').forEach(function(b) {
+      if (b._langBound) return;
+      b._langBound = true;
+      b.addEventListener('click', function() {
+        var on = b.getAttribute('aria-pressed') !== 'true';
+        refLang = on ? b.getAttribute('data-lang') : '';
+        modal.querySelectorAll('[data-lang]').forEach(function(x) { x.setAttribute('aria-pressed', x === b && on ? 'true' : 'false'); });
+        doSearch(input.value); input.focus();
+      });
+    });
 
     if (backdrop && !backdrop._listener) {
       backdrop._listener = true;
@@ -286,15 +367,18 @@
         resultsEl.innerHTML = '';
         return;
       }
+      // Dev mode has no Pagefind index, so the fallback below searches the guides only.
 
       var pf = await initPagefind();
 
       // --- Pagefind mode (production) ---
       if (pf) {
         try {
-          var search = await pf.search(query.trim());
+          var search = await pf.search(query.trim(), pagefindOptions());
+          var identHtml = await identifierHtml(query);
 
           if (!search.results || search.results.length === 0) {
+            if (identHtml) { resultsEl.innerHTML = identHtml; return; }
             resultsEl.innerHTML = '<div class="no-results">' +
               '<div class="no-results-text">No results for "<strong>' + escapeHtml(query) + '</strong>"</div>' +
               '<div class="no-results-hint">Try different keywords or ask the AI assistant below</div>' +
@@ -323,7 +407,7 @@
             }).join('');
           };
 
-          var html = '<div class="results-count">' + search.results.length + ' result' + (search.results.length > 1 ? 's' : '') + '</div>';
+          var html = identHtml + '<div class="results-count">' + search.results.length + ' result' + (search.results.length > 1 ? 's' : '') + '</div>';
           html += renderItems(ranked.slice(0, 20));
           resultsEl.innerHTML = html;
 

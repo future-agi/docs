@@ -1,3 +1,5 @@
+import { referenceRedirects } from './reference/redirects.mjs';
+
 // Auto-generated redirect map: old Mintlify URLs → new docs URLs
 // 275 redirects from futureagi.mintlify.app
 export const redirectMap: Record<string, string> = {
@@ -483,3 +485,13 @@ export const redirectMap: Record<string, string> = {
   '/docs/tracing/auto/vercel': '/docs/integrations/traceai/vercel',
   '/docs/tracing/auto/vertexai': '/docs/integrations/traceai/vertexai',
 };
+
+/**
+ * Reference redirects. '/reference/javascript/*' and former package slugs are live now.
+ * The old '/docs/api/**' pages stay (they still build, so their redirect would never
+ * fire): their targets are in apiRedirectMap, to be merged into redirectMap and the
+ * pages deleted when the reference goes live.
+ */
+const referenceMap = referenceRedirects();
+export const apiRedirectMap: Record<string, string> = Object.fromEntries(Object.entries(referenceMap).filter(([k]) => k.startsWith('/docs/')));
+for (const [from, to] of Object.entries(referenceMap)) if (from.startsWith('/reference/')) redirectMap[from] = to;
