@@ -175,18 +175,23 @@ function symbolView(model, id) {
   const toc = [];
   const imports = importLines(s, pkg);
   if (imports.length) toc.push({ id: 'import', text: 'Import' });
-  if (s.signatures?.length || s.type) toc.push({ id: 'signature', text: 'Signature' });
-  const sig0 = s.signatures?.[0];
-  const params = sig0?.parameters || [];
-  if (params.length) toc.push({ id: 'parameters', text: s.kind === 'tool' ? 'Input' : 'Parameters' });
-  if (s.signatures?.some((g) => g.returns)) toc.push({ id: 'returns', text: 'Returns' });
-  if (s.signatures?.some((g) => g.throws?.length)) toc.push({ id: 'throws', text: 'Throws' });
+  // Mirror PageView/SignatureBlock: REST operations render no signature section, and the
+  // sub-section ids of overload i carry the prefix `o<i>-` (none for the first).
+  const showSig = Boolean((s.signatures?.length || s.type) && !s.rest);
+  if (showSig) toc.push({ id: 'signature', text: 'Signature' });
+  const sigs = showSig ? s.signatures || [] : [];
+  const firstWith = (pred) => { const i = sigs.findIndex(pred); return i < 0 ? null : i === 0 ? '' : `o${i}-`; };
+  if ((sigs[0]?.parameters || []).length) toc.push({ id: 'parameters', text: s.kind === 'tool' ? 'Input' : 'Parameters' });
+  const ret = firstWith((g) => g.returns && (g.returns.type || g.returns.doc));
+  if (ret !== null) toc.push({ id: `${ret}returns`, text: 'Returns' });
+  const thr = firstWith((g) => g.throws?.length);
+  if (thr !== null) toc.push({ id: `${thr}throws`, text: 'Throws' });
   const mem = memberGroups(s.members);
   for (const g of mem.groups) toc.push({ id: idOf(g.heading), text: g.heading });
   if (mem.inherited.length) toc.push({ id: 'inherited', text: 'Inherited members' });
   const isRest = s.kind === 'operation';
   if (isRest) toc.push({ id: 'request', text: 'Request' }, { id: 'responses', text: 'Responses' }, { id: 'samples', text: 'Examples' });
-  if (s.kind === 'schema') toc.push({ id: 'schema', text: 'Fields' });
+  if (s.kind === 'schema' && s.schema) toc.push({ id: 'schema', text: 'Fields' });
   if (s.kind === 'command') toc.push({ id: 'usage', text: 'Usage' }, { id: 'options', text: 'Options' });
   const u = s.usages || {};
   const callers = (u.calledBy || []).filter((x) => model.symbols.has(x));

@@ -3,7 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getModel } from './load.mjs';
+import { getModel, readShards } from './load.mjs';
 import { BASE, buildModel, hrefOf, routeOf, sectionsOf, sourceUrl, summaryOf } from './model.mjs';
 import { docHtml, formatSignature, markdownFallback, typeHtml, highlight } from './render.mjs';
 import { viewFor, importLines, memberGroups } from './page.mjs';
@@ -181,6 +181,26 @@ test('sidebar is grouped by function, never by Omega-vs-platform, and opens the 
   assert.match(h, /class="sidebar-link is-current" href="\/reference\/typescript\/omega-sdk\/client" aria-current="page"/);
   assert.match(h, /<details class="ref-group" open>/);
   assert.doesNotMatch(h, /createClient/); // never lists symbols
+});
+
+test('"On this page" links only to sections the page renders (real-data shapes)', () => {
+  const shards = structuredClone(readShards(dir));
+  const all = shards.flatMap((sh) => sh.symbols);
+  const op = all.find((x) => x.id === 'rest:futureagi/datasets/listDatasets');
+  op.signatures = [{ text: { text: 'GET /datasets' }, parameters: [{ name: 'page', type: { text: 'integer' } }], returns: { type: { text: 'DatasetList' } } }];
+  const schema = all.find((x) => x.id === 'rest:futureagi/schemas/Dataset');
+  delete schema.schema;
+  const fn = all.find((x) => x.id === 'typescript:omega-sdk/client/createClient');
+  const sig = fn.signatures[0];
+  fn.signatures = [{ ...sig, returns: undefined, throws: undefined }, { ...sig, returns: { type: { text: 'OmegaClient' } }, throws: [{ type: { text: 'Error' } }] }];
+  const m = buildModel(shards, { fixtures: true });
+  const ids = (route) => viewFor(m, route).toc.map((t) => t.id);
+  const opIds = ids('/reference/rest/futureagi/datasets/listDatasets');
+  for (const gone of ['signature', 'parameters', 'returns']) assert.ok(!opIds.includes(gone), `REST operation toc has no #${gone} (no signature section)`);
+  assert.ok(!ids('/reference/rest/futureagi/schemas/Dataset').includes('schema'), 'a schema without a field tree has no #schema');
+  const fnIds = ids('/reference/typescript/omega-sdk/client/createClient');
+  assert.ok(fnIds.includes('o1-returns') && !fnIds.includes('returns'), 'returns links to the first overload that has one');
+  assert.ok(fnIds.includes('o1-throws') && !fnIds.includes('throws'));
 });
 
 test('memberGroups handles no members', () => {
