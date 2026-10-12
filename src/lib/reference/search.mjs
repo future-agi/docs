@@ -1,6 +1,6 @@
 /** Search records for /reference/symbols.json, in the layout rank.mjs reads. */
 import { SYMBOL_FIELDS } from './rank.mjs';
-import { BASE, routeOf, summaryOf } from './model.mjs';
+import { BASE, hrefOf, summaryOf } from './model.mjs';
 
 export function symbolRows(model) {
   const rows = [];
@@ -9,7 +9,7 @@ export function symbolRows(model) {
     const pkg = model.packages.get(mod?.pkgId)?.pkg;
     rows.push([
       s.name, s.kind, pkg?.name || '', pkg?.language || id.split(':')[0],
-      routeOf(id).slice(BASE.length), summaryOf(s.doc).slice(0, 140), mod?.mod.importPath || '',
+      hrefOf(model, id).slice(BASE.length), summaryOf(s.doc).slice(0, 140), mod?.mod.importPath || '',
     ]);
   }
   rows.sort((a, b) => (a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0));

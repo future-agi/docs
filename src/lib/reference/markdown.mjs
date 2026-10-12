@@ -2,13 +2,14 @@
  * Markdown twins: every reference route also answers at '<route>.md' with a
  * compact Markdown rendering for agents and "Copy page". Plain text, no HTML.
  */
-import { BASE, KIND_LABEL, LANG_LABEL, routeOf, summaryOf } from './model.mjs';
+import { BASE, KIND_LABEL, LANG_LABEL, hrefOf, routeOf, summaryOf } from './model.mjs';
 import { viewFor } from './page.mjs';
 
 const SITE = 'https://docs.futureagi.com';
 const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\n+/g, ' ');
 const mdDoc = (d) => (d ? d.markdown || d.summary || '' : '');
 const link = (r) => `${SITE}${r}`;
+const mdUrl = (h) => { const [p, a] = h.split('#'); return `${link(p)}.md${a ? '#' + a : ''}`; };
 
 function sigBlock(sig, lang) {
   const fence = lang === 'python' ? 'python' : lang === 'typescript' ? 'ts' : '';
@@ -70,11 +71,11 @@ export function markdownFor(model, route) {
     if (v.type === 'package') {
       if (v.pkg.install) out.push('```sh', v.pkg.install, '```', '');
       out.push('## Modules', '', ...v.mods.map((m) => `- [${m.mod.importPath}](${link(m.route)}.md) (${m.count}): ${m.mod.summary || ''}`), '');
-      for (const [h, list] of v.sections) out.push(`## ${h}`, '', ...list.map((s) => `- [${s.name}](${link(routeOf(s.id))}.md): ${summaryOf(s.doc)}`), '');
+      for (const [h, list] of v.sections) out.push(`## ${h}`, '', ...list.map((s) => `- [${s.name}](${mdUrl(hrefOf(model, s.id))}): ${summaryOf(s.doc)}`), '');
     }
     if (v.type === 'module' || v.type === 'listing') {
       for (const c of v.categories || []) out.push(`- [${c.name}](${link(c.href)}.md) (${c.count})`);
-      for (const [h, list] of v.sections) out.push(`## ${h}`, '', ...list.map((s) => `- [${s.name}](${link(routeOf(s.id))}.md): ${summaryOf(s.doc)}`), '');
+      for (const [h, list] of v.sections) out.push(`## ${h}`, '', ...list.map((s) => `- [${s.name}](${mdUrl(hrefOf(model, s.id))}): ${summaryOf(s.doc)}`), '');
       for (const c of v.commands || []) out.push(`## ${c.name}`, '', summaryOf(c.doc), '', '```', ...(c.cli?.usage || []), '```', '', ...(c.cli?.flags || []).map((f) => `- \`${f.name}${f.value ? ' ' + f.value : ''}\`${f.default ? ` (default ${f.default})` : ''}: ${summaryOf(f.doc)}`), '');
     }
   }

@@ -212,3 +212,15 @@ test('old API pages match REST operations by method and path template', () => {
   assert.equal(map['/docs/api/datasets/deletedataset'], '/reference/rest/futureagi/datasets/deleteDataset');
   assert.deepEqual(unmatched, ['/docs/api/x/y']);
 });
+
+test('search rows link CLI commands to their family anchor', () => {
+  const { rows } = symbolRows(model);
+  assert.equal(rows.find((r) => r[0] === 'omega mcp serve')[4], '/cli/omega/mcp#serve');
+  assert.equal(rankSymbols(rows, 'omega mcp serve')[0][0], 'omega mcp serve');
+});
+
+test('no listing links a CLI command to a page that does not exist', () => {
+  const md = markdownFor(model, '/reference/cli/omega');
+  assert.doesNotMatch(md, /\/reference\/cli\/omega\/mcp\/serve\)/);
+  assert.match(md, /omega\/mcp\.md#serve|omega\/mcp#serve/);
+});
