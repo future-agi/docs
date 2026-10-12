@@ -47,6 +47,13 @@
  *     hydration is reported as missing.
  *   - A broken target linked from most pages is labelled "site chrome": it comes from
  *     the header, sidebar or footer, so fix it once in src/components or src/lib.
+ *
+ * Memory: pages are processed one at a time and never all held at once (the
+ * site has ~25k pages, ~23k of them under /reference). A first pass records the
+ * redirect pages; the second checks each page's links as it reads it and queues
+ * only #anchors on OTHER pages, by target; a third reads just those targets for
+ * their ids. Peak memory is the route index plus the anchor queue, not the
+ * whole site, so the check fits the CI build heap (--max-old-space-size=4096).
  */
 
 import fs from 'node:fs';
@@ -170,8 +177,7 @@ const ATTR_RE = /([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))
 const STRIP_RE = /<script\b[\s\S]*?<\/script\s*>|<style\b[\s\S]*?<\/style\s*>|<template\b[\s\S]*?<\/template\s*>|<!--[\s\S]*?-->/gi;
 const SRC_TAGS = new Set(['img', 'script', 'source', 'iframe', 'video', 'audio', 'track', 'embed', 'input']);
 
-/** file → { route, ids:Set, links:Map<raw, attr>, redirect?:string } */
-const pages = new Map();
+/** → { ids:Set, links:Map<raw, attr>, redirect?:string } for one page */
 function parsePage(file) {
   const html = fs.readFileSync(file, 'utf8');
   const ids = new Set();
@@ -216,9 +222,15 @@ function attrs(s) {
 }
 
 const routeOfFile = new Map([...routes.entries()].map(([r, f]) => [f, r]));
+const routeOf = (file) => routeOfFile.get(file) ?? normalizePath(`/${path.relative(DIST, file).split(path.sep).join('/')}`);
+
+/** Pass 1: html file → its <meta http-equiv="refresh"> target, for redirect pages only. */
+const redirectOf = new Map();
 for (const file of htmlFiles) {
-  const route = routeOfFile.get(file) ?? normalizePath(`/${path.relative(DIST, file).split(path.sep).join('/')}`);
-  pages.set(file, { route, ...parsePage(file) });
+  const html = fs.readFileSync(file, 'utf8');
+  if (!/http-equiv/i.test(html)) continue; // cheap pre-filter; parsePage decides
+  const { redirect } = parsePage(file);
+  if (redirect) redirectOf.set(file, redirect);
 }
 
 // ── 3. Check every link ─────────────────────────────────────────────────────
@@ -245,12 +257,12 @@ function follow(res) {
   const chain = [];
   let cur = res;
   for (let i = 0; i < 5 && cur?.kind === 'page'; i++) {
-    const p = pages.get(cur.file);
-    if (!p?.redirect) return { res: cur, chain };
-    chain.push(p.redirect);
+    const redirect = redirectOf.get(cur.file);
+    if (!redirect) return { res: cur, chain };
+    chain.push(redirect);
     let next;
     try {
-      const u = new URL(p.redirect, `${ORIGIN}${cur.route}`);
+      const u = new URL(redirect, `${ORIGIN}${cur.route}`);
       next = ORIGIN_HOSTS.has(u.host) ? resolveFile(u.pathname) : { kind: 'external' };
     } catch {
       next = null;
@@ -262,9 +274,15 @@ function follow(res) {
   return { res: cur, chain };
 }
 
-for (const [file, page] of pages) {
-  if (fromPrefix && !(page.route === fromPrefix || page.route.startsWith(`${fromPrefix.replace(/\/$/, '')}/`))) continue;
-  if (page.redirect) continue; // a redirect page's only link is its target (checked from the linking side)
+/** #anchors on other pages, checked in pass 3: target file → fragment → { route, kind, sources: [route, …] } (in link order) */
+const pendingAnchors = new Map();
+
+// Pass 2: every page, one at a time.
+for (const file of htmlFiles) {
+  const route = routeOf(file);
+  if (fromPrefix && !(route === fromPrefix || route.startsWith(`${fromPrefix.replace(/\/$/, '')}/`))) continue;
+  if (redirectOf.has(file)) continue; // a redirect page's only link is its target (checked from the linking side)
+  const page = { route, ...parsePage(file) };
   pagesScanned++;
   for (const [rawHref, kind] of page.links) {
     const href = rawHref.trim();
@@ -316,12 +334,32 @@ for (const [file, page] of pages) {
     } catch {}
     if (/^top$/i.test(frag)) continue;
     checkedAnchors++;
-    const target = pages.get(res.file);
-    if (!target || target.ids.has(frag)) continue;
-    const key = `${res.route}#${frag}`;
-    record('missingAnchor', key, { target: res.route, anchor: frag, kind }, page.route);
+    if (res.file === file) {
+      if (!page.ids.has(frag)) record('missingAnchor', `${res.route}#${frag}`, { target: res.route, anchor: frag, kind }, page.route);
+      continue;
+    }
+    let byFrag = pendingAnchors.get(res.file);
+    if (!byFrag) pendingAnchors.set(res.file, (byFrag = new Map()));
+    const q = byFrag.get(frag);
+    if (q) q.sources.push(page.route);
+    else byFrag.set(frag, { route: res.route, kind, sources: [page.route] });
   }
 }
+
+// Pass 3: the ids of each page that other pages link into with an #anchor.
+for (const [targetFile, byFrag] of pendingAnchors) {
+  let ids;
+  try {
+    ids = parsePage(targetFile).ids;
+  } catch {
+    continue; // unreadable now: the page check above already resolved it
+  }
+  for (const [frag, q] of byFrag) {
+    if (ids.has(frag)) continue;
+    for (const source of q.sources) record('missingAnchor', `${q.route}#${frag}`, { target: q.route, anchor: frag, kind: q.kind }, source);
+  }
+}
+pendingAnchors.clear();
 
 // ── 4. Report ───────────────────────────────────────────────────────────────
 
