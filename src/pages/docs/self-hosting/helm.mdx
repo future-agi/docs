@@ -15,7 +15,7 @@ To run on a single machine with Docker instead, see [Choose a setup](/docs/self-
 - Verify the chart's signature
 - Install for evaluation, with every datastore in the cluster, or for production, against datastores you run
 - Create the first account and check the install
-- Configure, upgrade, back up, troubleshoot and uninstall the release
+- Configure, mirror images for an air-gapped cluster, upgrade, back up, troubleshoot and uninstall the release
 
 <TLDR>
 For an evaluation, install the chart with `--version`, `--timeout 20m` and the chart's `examples/bundled.yaml`, port-forward the UI and API, and create the first account with `kubectl exec ... create_user`. For production, write one values file for your own PostgreSQL, ClickHouse, Redis, Temporal and S3 storage and your hosts, pass it after a size preset, and pass the same files on every upgrade.
@@ -294,6 +294,47 @@ helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version "$VER
 ```
 
 This restarts the application pods, not the bundled datastores. `--reset-then-reuse-values` needs Helm 3.14 or newer, or Helm 4. The key is then only in the release's stored values, so also add it to `my-values.yaml`, or better to a Secret named by `secrets.llm.existingSecret`. Otherwise the next upgrade with your values files removes it from the chart's Secret.
+
+## Air-gapped clusters and private registries
+
+A cluster with no route to the internet needs three things: the chart and every image in a registry it can reach, the serving models on a volume, and a model endpoint inside your network. `global.airgap=true` turns off the platform's own calls out (see [Telemetry and air-gap](#configure)); this section covers the rest. `examples/airgap.yaml` holds the values and the same steps as comments. Layer it over `examples/external.yaml` (datastores inside your network).
+
+1. **List the images.** From a checkout of the repository at your release tag, list every image your values pull. Reset `global.imageRegistry` so the list names the upstream images, not your mirror:
+
+   ```bash
+   helm pull oci://ghcr.io/future-agi/charts/futureagi --version "$VERSION"
+   deploy/helm/futureagi/hack/list-images.sh futureagi-$VERSION.tgz -- \
+     -f external.yaml -f airgap.yaml --set global.imageRegistry= > images.txt
+   ```
+
+   The release also carries the list for the default setup: `futureagi-images-X.Y.Z.txt`, one `repository:tag@sha256:...` per line, and `futureagi-hauler-X.Y.Z.yaml`, the same images plus the chart as a Hauler manifest (`hauler store sync --filename futureagi-hauler-X.Y.Z.yaml`).
+
+2. **Copy them with their digests.** `crane copy` and `oras copy -r` keep digests, so the chart's digest pins still match:
+
+   ```bash
+   while read -r ref; do
+     crane copy "$ref" "registry.example.com/futureagi-mirror/${ref#*/}"
+   done < images.txt
+   helm push futureagi-$VERSION.tgz oci://registry.example.com/charts
+   ```
+
+   A mirror that re-pushes images gives them new digests, and the pull then fails against the pinned one. Set `image.pinDigests=false` for such a mirror.
+
+3. **Point the chart at the mirror.** `global.imageRegistry` replaces the registry of every image, datastores included, and `global.imagePullSecrets` adds your pull secret to every pod:
+
+   ```yaml
+   global:
+     airgap: true
+     imageRegistry: registry.example.com/futureagi-mirror
+     imagePullSecrets:
+       - name: registry-credentials
+   ```
+
+   A pull-through cache of Docker Hub alone is not the same thing: set `image.registry` and each Docker Hub `<datastore>.bundled.image.registry` to it instead, and leave the bundled MinIO (`objectStorage.bundled.image.registry`) on ghcr.io or a ghcr.io cache.
+
+4. **Pre-seed the serving models.** With `global.airgap` the serving pod runs with `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`, so it cannot download its embedding models. Run serving once on a connected staging cluster with the same `serving.persistence`, call each embedding type once, then copy the volume's `/models` into this cluster's PVC `<release>-futureagi-serving-models`. Or turn serving off.
+
+5. **Use a model endpoint inside your network** for LLM features, in a workspace's provider settings or the gateway's providers: hosted providers are unreachable. Allow private base URLs with `agentccGateway.allowPrivateProviderURLs=true`.
 
 ## Upgrade and roll back
 
