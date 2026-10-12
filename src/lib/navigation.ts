@@ -395,6 +395,7 @@ export const tabNavigation: NavTab[] = [
                 ]
               },
               { title: 'Create a custom eval', href: '/docs/evaluation/guides/custom-evals' },
+              { title: 'Write a code eval', href: '/docs/evaluation/guides/code-evals' },
               { title: 'Build a composite evals', href: '/docs/evaluation/guides/composite-evals' },
               { title: 'Set up guardrails', href: '/docs/evaluation/guides/guardrails' },
               { title: 'Add ground truth', href: '/docs/evaluation/guides/ground-truth' },
@@ -579,6 +580,12 @@ export const tabNavigation: NavTab[] = [
               { title: 'Use the MCP Server in your IDE', href: '/docs/falcon-ai/guides/use-the-mcp-server' },
             ]
           },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'MCP server tool reference', href: '/docs/falcon-ai/reference/mcp-tools' },
+            ]
+          },
         ]
       },
       {
@@ -723,6 +730,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Commit & compare versions', href: '/docs/prompt/guides/commit-and-compare-versions' },
               { title: 'Evaluate prompt outputs', href: '/docs/prompt/guides/evaluate-prompt-outputs' },
               { title: 'Track prompt performance', href: '/docs/prompt/guides/track-prompt-performance' },
+              { title: 'Fetch prompts in production', href: '/docs/prompt/guides/fetch-prompts-in-production' },
               { title: 'Organize prompts in folders', href: '/docs/prompt/guides/organize-prompts-in-folders' },
             ]
           },
@@ -830,6 +838,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Guides',
             items: [
               { title: 'Connect your agent', href: '/docs/simulation/guides/connect-your-agent' },
+              { title: 'Simulation environments', href: '/docs/simulation/guides/environments' },
               { title: 'Create scenarios', href: '/docs/simulation/guides/create-scenarios' },
               { title: 'Create personas', href: '/docs/simulation/guides/create-personas' },
               {
