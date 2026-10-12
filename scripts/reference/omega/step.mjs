@@ -1,0 +1,177 @@
+// The Omega step of scripts/reference/sync.mjs (`--omega <checkout>`).
+//
+// The extractors live in the Omega repository (DESIGN section 3.1) and Omega CI
+// tests them. This step runs them on an Omega checkout, exactly as Omega's own
+// CI does, into a temporary directory (nothing is written into the checkout),
+// then copies the shards the renderer can draw into src/data/reference/
+// unchanged, byte for byte, and writes omega-index.json: the Omega commit and
+// tree, and each shard's commit and sha256. check:reference compares that commit
+// with omega.lock.json (drift.mjs).
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, sep } from 'node:path';
+import { LANGS } from '../../../src/lib/reference/load.mjs';
+import { sha256 } from '../lib/model.mjs';
+import { OMEGA_INDEX, OMEGA_REPO, isOmegaShard, readOmegaIndex, readOmegaShards, short } from './drift.mjs';
+
+/** Omega's extraction driver, relative to the checkout. */
+export const EXTRACTOR = 'scripts/reference/extract.mjs';
+const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+function git(dir, args) {
+  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed in ${dir}: ${(r.stderr ?? '').trim()}`);
+  return r.stdout.trim();
+}
+
+/** The commit, tree and dirty state of an Omega checkout; throws when it has no reference extractors. */
+export function checkoutInfo(omegaDir) {
+  if (!existsSync(join(omegaDir, EXTRACTOR))) {
+    throw new Error(`${omegaDir} has no ${EXTRACTOR}: it is not an Omega checkout, or its commit predates the reference extractors`);
+  }
+  return {
+    commit: git(omegaDir, ['rev-parse', 'HEAD']),
+    tree: git(omegaDir, ['rev-parse', 'HEAD^{tree}']),
+    dirty: git(omegaDir, ['status', '--porcelain', '--untracked-files=no']) !== '',
+  };
+}
+
+/** The languages Omega's driver skipped for a missing optional tool ("reference: SKIPPED python: <why>"), as a Map. */
+export function skippedLanguages(stdout) {
+  const out = new Map();
+  for (const m of stdout.matchAll(/^reference: SKIPPED ([\w-]+): (.*)$/gm)) out.set(m[1], m[2]);
+  return out;
+}
+
+/** Runs `node scripts/reference/extract.mjs --out <outDir> --api-surface <surfaceDir>` in the checkout. */
+export function runExtractor({ omegaDir, outDir, surfaceDir, env = process.env }) {
+  const r = spawnSync(process.execPath, [EXTRACTOR, '--out', outDir, '--api-surface', surfaceDir], { cwd: omegaDir, env, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const stdout = r.stdout ?? '';
+  if (r.status !== 0) {
+    const tail = `${stdout}${r.stderr ?? ''}`.trim().split('\n').slice(-25).join('\n');
+    throw new Error(`Omega's extractor failed (exit ${r.status ?? r.signal}):\n${tail}`);
+  }
+  return { stdout, skipped: skippedLanguages(stdout) };
+}
+
+/**
+ * The extractor's output files the renderer can draw: `<language>/<name>.json` model shards from Omega, for a
+ * language in the renderer's list (src/lib/reference/load.mjs). Everything else (the omega web OpenAPI document
+ * under http/) is listed in `notRendered` and not copied.
+ */
+export function collectExtracted(outDir, langs = LANGS) {
+  const files = new Map();
+  const notRendered = [];
+  const walk = (dir) => {
+    for (const e of readdirSync(dir).sort()) {
+      const p = join(dir, e);
+      if (statSync(p).isDirectory()) { walk(p); continue; }
+      const file = relative(outDir, p).split(sep).join('/');
+      const parts = file.split('/');
+      let shard = null;
+      if (parts.length === 2 && langs.includes(parts[0]) && file.endsWith('.json')) {
+        try { shard = JSON.parse(readFileSync(p, 'utf8')); } catch { shard = null; }
+      }
+      if (!isOmegaShard(shard) || !shard.package?.id || shard.package.language !== parts[0]) { notRendered.push(file); continue; }
+      files.set(file, { text: readFileSync(p, 'utf8'), shard });
+    }
+  };
+  if (existsSync(outDir)) walk(outDir);
+  return { files, notRendered };
+}
+
+/**
+ * What the data directory should hold after this run: `next` (file -> text, including omega-index.json),
+ * `remove` (Omega files a fresh run no longer produces) and `kept` (committed shards of a skipped language).
+ */
+export function planOmega({ dataDir, extracted, skipped = new Map(), info }) {
+  const current = readOmegaShards(dataDir);
+  const owned = new Set([...current.map((s) => s.file), ...(readOmegaIndex(dataDir)?.packages ?? []).map((e) => e.file)]);
+  const next = new Map([...extracted.files].map(([f, { text }]) => [f, text]));
+  const kept = [];
+  for (const s of current) {
+    if (skipped.has(s.file.split('/')[0]) && !next.has(s.file)) { next.set(s.file, s.text); kept.push(s.file); }
+  }
+  for (const f of next.keys()) {
+    if (!owned.has(f) && existsSync(join(dataDir, f))) throw new Error(`${f} exists and is not an Omega shard; refusing to overwrite it`);
+  }
+  const packages = [...next].sort(([a], [b]) => byName(a, b)).map(([file, text]) => {
+    const sh = JSON.parse(text);
+    return { id: sh.package.id, language: sh.package.language, file, commit: sh.source.commit, symbols: sh.symbols.length, bytes: Buffer.byteLength(text), sha256: sha256(text) };
+  });
+  const index = {
+    schemaVersion: 1,
+    generator: 'scripts/reference/sync.mjs --omega',
+    extractor: `${OMEGA_REPO}:${EXTRACTOR}`,
+    repo: OMEGA_REPO,
+    commit: info.commit,
+    tree: info.tree,
+    ...(info.dirty ? { dirty: true } : {}),
+    ...(kept.length ? { keptFromEarlierRun: kept.sort() } : {}),
+    notRendered: extracted.notRendered,
+    packages,
+  };
+  next.set(OMEGA_INDEX, `${JSON.stringify(index, null, 2)}\n`);
+  return { next, remove: [...owned].filter((f) => !next.has(f)).sort(), kept };
+}
+
+/** added / changed / removed file lists between the plan and the data directory. */
+export function diffPlan(dataDir, plan) {
+  const diff = { added: [], changed: [], removed: plan.remove.filter((f) => existsSync(join(dataDir, f))) };
+  for (const [f, text] of plan.next) {
+    const p = join(dataDir, f);
+    if (!existsSync(p)) diff.added.push(f);
+    else if (readFileSync(p, 'utf8') !== text) diff.changed.push(f);
+  }
+  return diff;
+}
+
+export function applyPlan(dataDir, plan, diff) {
+  for (const f of [...diff.added, ...diff.changed]) {
+    mkdirSync(dirname(join(dataDir, f)), { recursive: true });
+    writeFileSync(join(dataDir, f), plan.next.get(f));
+  }
+  for (const f of diff.removed) rmSync(join(dataDir, f), { force: true });
+}
+
+/**
+ * The whole step. Returns { info, diff, differs }; with `check` nothing is written.
+ * `omegaLock` (parsed omega.lock.json or null) only feeds a note: the drift itself is check:reference's job.
+ */
+export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, check = false, allowDirty = false, env = process.env, log = console.log }) {
+  const info = checkoutInfo(omegaDir);
+  if (info.dirty && !allowDirty) {
+    throw new Error(`${omegaDir} has uncommitted changes to tracked files, so the shards would claim commit ${short(info.commit)} without matching it (commit or discard them; --allow-dirty is for local experiments, and check:reference fails on its output)`);
+  }
+  const tmp = mkdtempSync(join(tmpdir(), 'omega-reference-'));
+  try {
+    const t0 = Date.now();
+    const { skipped } = runExtractor({ omegaDir, outDir: join(tmp, 'out'), surfaceDir: join(tmp, 'api-surface'), env });
+    const extracted = collectExtracted(join(tmp, 'out'));
+    for (const [f, { shard }] of extracted.files) {
+      if (shard.source.commit !== info.commit) throw new Error(`${f} records commit ${short(shard.source.commit)}, but the checkout is at ${short(info.commit)}`);
+    }
+    const plan = planOmega({ dataDir, extracted, skipped, info });
+    const diff = diffPlan(dataDir, plan);
+    const differs = diff.added.length + diff.changed.length + diff.removed.length > 0;
+
+    const langs = {};
+    let symbols = 0;
+    for (const { shard } of extracted.files.values()) { langs[shard.package.language] = (langs[shard.package.language] ?? 0) + 1; symbols += shard.symbols.length; }
+    const perLang = Object.entries(langs).map(([l, n]) => `${n} ${l}`).join(', ');
+    log(`omega: ${extracted.files.size} shards (${perLang}), ${symbols} symbols from ${OMEGA_REPO}@${short(info.commit)} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+    for (const [lang, why] of skipped) log(`omega: SKIPPED ${lang}: ${why}`);
+    if (plan.kept.length) log(`omega: kept ${plan.kept.length} committed shard(s) of a skipped language as they are: ${plan.kept.join(', ')}`);
+    if (extracted.notRendered.length) log(`omega: not copied (the renderer has no page type for them): ${extracted.notRendered.join(', ')}`);
+    if (omegaLock?.commit && omegaLock.commit !== info.commit) {
+      log(`omega: note: the checkout is at ${short(info.commit)} but omega.lock.json pins ${short(omegaLock.commit)}; check:reference fails until \`npm run sync:omega\` syncs the docs pages from this same commit`);
+    }
+    if (!omegaLock) log('omega: note: there is no omega.lock.json; check:reference fails until `npm run sync:omega` writes one');
+    log(`omega: ${diff.added.length} added, ${diff.changed.length} changed, ${diff.removed.length} removed${check ? ' (check: nothing written)' : ''}`);
+    if (!check && differs) applyPlan(dataDir, plan, diff);
+    return { info, diff, differs };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}

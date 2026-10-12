@@ -3,6 +3,7 @@
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { sha256, validateShard } from './model.mjs';
+import { OMEGA_INDEX, omegaDrift } from '../omega/drift.mjs';
 
 export const SIZE_BUDGET_BYTES = 30 * 1024 * 1024;
 
@@ -36,11 +37,12 @@ function* shardFiles(dir) {
   for (const e of readdirSync(dir)) {
     const p = join(dir, e);
     if (statSync(p).isDirectory()) yield* shardFiles(p);
-    else if (e.endsWith('.json') && e !== 'platform-index.json' && e !== 'index.json') yield p;
+    else if (e.endsWith('.json') && e !== 'platform-index.json' && e !== OMEGA_INDEX && e !== 'index.json') yield p;
   }
 }
 
-export function quickCheck({ lock, dataDir }) {
+/** `omegaLock`: the parsed omega.lock.json, or null when it does not exist (drift.mjs). */
+export function quickCheck({ lock, dataDir, omegaLock = null }) {
   const problems = [];
   for (const [id, s] of Object.entries(lock.sources ?? {})) if (!/^[0-9a-f]{40}$/.test(s.commit ?? '')) problems.push(`lock: source ${id} has no 40-hex commit`);
   for (const [k, v] of Object.entries(lock.inputs ?? {})) if (!/^[0-9a-f]{64}$/.test(v.sha256 ?? '')) problems.push(`lock: input ${k} has no sha256`);
@@ -72,6 +74,9 @@ export function quickCheck({ lock, dataDir }) {
     for (const id of Object.keys(lock.sources ?? {})) if (!idx.packages.some((e) => e.source === id)) problems.push(`lock: source ${id} has no shard`);
     for (const s of shards) if (lock.sources?.[s.sh.source?.id] && s.sh.source.commit !== lock.sources[s.sh.source.id].commit) problems.push(`${s.p.slice(dataDir.length + 1)}: commit differs from the lock`);
   } else problems.push('platform-index.json is missing (run sync:reference)');
+  const omegaIndexPath = join(dataDir, OMEGA_INDEX);
+  if (existsSync(omegaIndexPath)) bytes += Buffer.byteLength(readFileSync(omegaIndexPath));
+  problems.push(...omegaDrift({ dataDir, omegaLock }));
 
   const ids = new Set();
   const routes = new Map();

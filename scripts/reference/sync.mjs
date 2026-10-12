@@ -8,9 +8,16 @@
 //   --offline    never fetch; fail when a pinned source is missing
 //   --only a,b   limit to package ids (not allowed with --check)
 //
-// Environment: REFERENCE_SOURCES_DIR (pre-cloned sources), REFERENCE_PYTHON (python with griffe).
+// Omega step (omega/step.mjs): Omega's own extractors on an Omega checkout -> the Omega shards and omega-index.json.
+//   node scripts/reference/sync.mjs --omega <checkout>           (or --omega alone with OMEGA_REPO set, as sync:omega reads it)
+//   node scripts/reference/sync.mjs --omega <checkout> --check   extract into a temp dir, exit 1 on any difference
+//   --allow-dirty   accept uncommitted changes in the checkout (local experiments; check:reference rejects the output)
+// The quick check fails when the Omega shards' commit differs from omega.lock.json (omega/drift.mjs).
+//
+// Environment: REFERENCE_SOURCES_DIR (pre-cloned sources), REFERENCE_PYTHON (python with griffe; the Omega
+// step passes it to Omega's driver, which then treats a missing griffe as an error instead of a skip).
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, rmSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { REPO_ROOT, resolveAll } from './fetch-sources.mjs';
 import { extractPython, pyprojectMeta } from './platform/python.mjs';
@@ -21,10 +28,12 @@ import { computeSdkCalls, routeConstants, unitsFromShard } from './platform/sdk-
 import { scanDocs, applyDocUsages } from './platform/usages.mjs';
 import { finalizeShard, npmSlug, pypiSlug, sha256, shardFile, stableStringify } from './lib/model.mjs';
 import { quickCheck } from './lib/checks.mjs';
+import { syncOmegaReference } from './omega/step.mjs';
 
 export const DATA = join(REPO_ROOT, 'src', 'data', 'reference');
 const INDEX = join(DATA, 'platform-index.json');
 const LOCK = join(REPO_ROOT, 'reference.lock.json');
+const OMEGA_LOCK = join(REPO_ROOT, 'omega.lock.json');
 const CONFIG = JSON.parse(readFileSync(join(REPO_ROOT, 'scripts', 'reference', 'reference.config.json'), 'utf8'));
 const read = (p) => readFileSync(p, 'utf8');
 
@@ -210,10 +219,26 @@ function reapplyUsages(lock) {
   return render(shards, lock);
 }
 
+const readOmegaLock = () => (existsSync(OMEGA_LOCK) ? JSON.parse(read(OMEGA_LOCK)) : null);
+
+function omegaMain() {
+  for (const f of ['--quick', '--only', '--usages', '--offline']) if (flag(f)) throw new Error(`${f} cannot be combined with --omega`);
+  const dir = argv.find((a) => !a.startsWith('--')) ?? process.env.OMEGA_REPO; // the only value-taking flags are refused above
+  if (!dir) throw new Error('--omega needs an Omega checkout: a path after it, or the OMEGA_REPO environment variable');
+  const check = flag('--check');
+  const { differs } = syncOmegaReference({ omegaDir: resolve(dir), dataDir: DATA, omegaLock: readOmegaLock(), check, allowDirty: flag('--allow-dirty') });
+  if (check && differs) {
+    console.error('omega: the committed Omega shards differ from a fresh extraction of that checkout: run npm run sync:reference -- --omega <checkout>');
+    process.exit(1);
+  }
+  if (check) console.log('omega: check passed: the committed Omega shards match a fresh extraction');
+}
+
 async function main() {
+  if (flag('--omega')) return omegaMain();
   const lock = JSON.parse(read(LOCK));
   if (flag('--check') && flag('--quick')) {
-    const problems = quickCheck({ lock, dataDir: DATA, repoRoot: REPO_ROOT });
+    const problems = quickCheck({ lock, dataDir: DATA, repoRoot: REPO_ROOT, omegaLock: readOmegaLock() });
     if (!problems.length) {
       const stale = [...reapplyUsages(lock)].filter(([f, t]) => existsSync(join(DATA, f)) && read(join(DATA, f)) !== t).map(([f]) => f);
       if (stale.length) problems.push(`docs usages are stale in ${stale.length} shard(s) (a docs page changed): run npm run sync:reference -- --usages`);
