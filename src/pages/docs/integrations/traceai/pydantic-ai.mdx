@@ -1,0 +1,137 @@
+---
+title: "Pydantic AI (traceAI)"
+description: "Trace Pydantic AI agents in Future AGI with traceAI-pydantic-ai: install, register a global provider, use the built-in mode, and read agent, model and tool spans."
+---
+
+## About
+
+`traceai-pydantic-ai` offers two modes through `PydanticAIInstrumentor`. **Built-in mode** (`use_builtin=True`) switches on Pydantic AI's own OpenTelemetry instrumentation, which produces a full trace of agent, model and tool spans. **Default mode** patches `Agent.run`, `Agent.run_sync` and `Agent.run_stream` with traceAI's own wrapper. Built-in mode is the recommended one: it is verified end to end and the default mode has defects listed below.
+
+<Warning>
+Two dependency details. `traceai-pydantic-ai` does not install `fi-instrumentation-otel`, so add it yourself or `from fi_instrumentation import register` fails. And the instrumentor checks for the `pydantic-ai` distribution; with only `pydantic-ai-slim` installed it logs that nothing can be instrumented and does nothing.
+</Warning>
+
+## Prerequisites
+
+| Requirement | Value |
+| --- | --- |
+| Python | Whatever your Pydantic AI release requires (the traceAI package itself declares >= 3.9) |
+| Packages | `traceai-pydantic-ai` (PyPI, version 0.1.0), `fi-instrumentation-otel`, and `pydantic-ai` |
+| Future AGI keys | `FI_API_KEY` and `FI_SECRET_KEY` |
+| Model key | For example `OPENAI_API_KEY` for `openai:` models |
+
+## Set up
+
+### 1. Install
+
+```bash
+pip install traceai-pydantic-ai fi-instrumentation-otel pydantic-ai
+```
+
+### 2. Set environment variables
+
+See [environment variables](/docs/sdk/tracing/environment-variables) for the full list, including `FI_BASE_URL` for self-hosted deployments.
+
+```python
+import os
+
+os.environ["FI_API_KEY"] = "your-futureagi-api-key"
+os.environ["FI_SECRET_KEY"] = "your-futureagi-secret-key"
+os.environ["OPENAI_API_KEY"] = "your-openai-api-key"
+```
+
+### 3. Register a trace provider
+
+Built-in mode needs the global provider, so pass `set_global_tracer_provider=True`.
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="pydantic_ai_project",
+    set_global_tracer_provider=True,   # built-in mode reads the global provider
+)
+```
+
+### 4. Instrument
+
+Use built-in mode:
+
+```python
+from traceai_pydantic_ai import PydanticAIInstrumentor
+
+PydanticAIInstrumentor().instrument(tracer_provider=trace_provider, use_builtin=True)
+```
+
+### 5. Run an agent as usual
+
+```python
+from pydantic_ai import Agent
+
+agent = Agent("openai:gpt-4o-mini", instructions="Answer in one sentence.")
+
+@agent.tool_plain
+def get_population(city: str) -> int:
+    """Return the population of a city."""
+    return 2_100_000
+
+result = agent.run_sync("What is the capital of France, and how many people live there?")
+print(result.output)
+```
+
+Streaming works in this mode: `async with agent.run_stream(...) as stream:` is unchanged.
+
+## What you see in Observe
+
+Captured by running an agent with Pydantic AI's `TestModel` (no model provider calls). One run with one tool call produces a trace with these spans:
+
+| Span | Notes |
+| --- | --- |
+| `invoke_agent agent` | Root span of the run |
+| `chat test` | One per model request (two here: the tool call, then the final answer) |
+| `execute_tool get_pop` | The tool call |
+
+| Attribute | On | Value |
+| --- | --- | --- |
+| `gen_ai.operation.name` | all | `invoke_agent`, `chat` or `execute_tool` |
+| `gen_ai.agent.name`, `gen_ai.agent.call.id`, `gen_ai.conversation.id` | all | Agent and conversation identifiers |
+| `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model` | chat | Provider and model |
+| `gen_ai.usage.input_tokens`, `.output_tokens` | chat | Per request usage |
+| `gen_ai.aggregated_usage.input_tokens`, `.output_tokens` | agent | Totals for the run |
+| `gen_ai.system_instructions` | chat, agent | Your `instructions` |
+| `gen_ai.tool.name`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result` | tool | Tool name, arguments, result |
+| `gen_ai.input.messages`, `gen_ai.output.messages` | chat | Message payloads |
+
+Pydantic AI sets the span status to unset rather than OK, and does not set `gen_ai.span.kind`. Future AGI recognises `gen_ai.operation.name` and `gen_ai.agent.name`.
+
+Open **Observe**, select the project you named in `register(...)`, and open **Tracing**. You see a trace per agent run with the agent span on top and model and tool spans beneath it. If nothing arrives, work through [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
+
+## Default mode (not recommended in 0.1.0)
+
+Without `use_builtin=True`, `PydanticAIInstrumentor().instrument(tracer_provider=trace_provider)` records `pydantic_ai.agent.run` spans with attributes such as `pydantic_ai.run.prompt`, `pydantic_ai.run.result`, `pydantic_ai.duration_ms`, `gen_ai.request.model` and `gen_ai.usage.*`. Observed problems with Pydantic AI 2.55:
+
+- `run_sync` produces **two** nested spans (the wrapped `run_sync` calls the wrapped `run`).
+- `pydantic_ai.agent.name` is the literal string `self`, and `pydantic_ai.agent.instructions` is the repr of a bound method.
+- `async with agent.run_stream(...)` **fails** with `TypeError: 'coroutine' object does not support the asynchronous context manager protocol`, because the wrapper turns `run_stream` into a coroutine.
+- Tool calls do not get their own spans (`wrap_tool_function` is a manual helper).
+
+Use built-in mode instead.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `ModuleNotFoundError: fi_instrumentation` | Install `fi-instrumentation-otel`; the package does not pull it in. |
+| `PydanticAIInstrumentor only instruments "pydantic-ai >= 0.0.1", but no installed version was found` | Install `pydantic-ai`, not only `pydantic-ai-slim`. |
+| Built-in mode records nothing | The provider is not global. Add `set_global_tracer_provider=True` to `register()` and instrument before running the agent. |
+| `run_stream` raises a `TypeError` | You are in default mode. Use `use_builtin=True`. |
+
+
+## Next steps
+
+- [All traceAI integrations](/docs/integrations/traceai)
+- [`register()` reference](/docs/sdk/tracing/register) and [environment variables](/docs/sdk/tracing/environment-variables)
+- [Add your own attributes, metadata and tags](/docs/sdk/tracing/add-attributes-metadata-tags) to the spans this package creates
+- [Spans](/docs/observe/concepts/spans) and [traces](/docs/observe/concepts/traces) explained

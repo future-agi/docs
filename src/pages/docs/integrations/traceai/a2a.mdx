@@ -1,0 +1,122 @@
+---
+title: "A2A (traceAI)"
+description: "Propagate trace context across Agent2Agent calls in Future AGI with traceAI-a2a: install from source, instrument the client, add server middleware, and read spans."
+---
+
+## About
+
+The `traceAI-a2a` package is built to connect traces across agent boundaries in the Agent2Agent (A2A) protocol. On the client it creates an `A2A_CLIENT` span and injects the W3C `traceparent` header into the outbound call; on the server an ASGI middleware reads `traceparent` and starts an `A2A_SERVER` span as a child, so both agents appear in one trace.
+
+<Warning>
+Read this before relying on the package:
+
+- **It is not on PyPI.** `pip install traceAI-a2a` returns "no matching distribution". Install from the traceAI repository (step 1).
+- **Client instrumentation matches no current A2A SDK.** `A2AInstrumentor` patches `A2AClient.send_task` and `A2AClient.send_task_streaming`. `a2a-sdk` 0.2.5, 0.3.0 and 1.2.2 expose `send_message` and `send_message_streaming` (1.2.2 has no `A2AClient` at all). With those versions `instrument()` logs that it is active but wraps nothing, so no client spans and no header injection happen.
+- **Async calls are closed early.** For an `async def send_task`, the wrapper ends the span as soon as the coroutine is created, so duration is near zero and the task id and state are not recorded.
+
+The server middleware does not depend on the A2A SDK and works as described.
+</Warning>
+
+## Prerequisites
+
+| Requirement | Value |
+| --- | --- |
+| Python | 3.10 to 3.13 (`> 3.9, < 3.14`) |
+| Package | `traceAI-a2a` 0.1.0, installed from GitHub (not on PyPI) |
+| A2A SDK | `a2a-sdk >= 0.2.0` must be installed or the instrumentor does nothing |
+| Future AGI keys | `FI_API_KEY` and `FI_SECRET_KEY` |
+
+## Set up
+
+### 1. Install
+
+```bash
+pip install "git+https://github.com/future-agi/traceAI@54421a6#subdirectory=python/frameworks/a2a" a2a-sdk
+```
+
+### 2. Set environment variables
+
+See [environment variables](/docs/sdk/tracing/environment-variables) for the full list, including `FI_BASE_URL` for self-hosted deployments.
+
+```python
+import os
+
+os.environ["FI_API_KEY"] = "your-futureagi-api-key"
+os.environ["FI_SECRET_KEY"] = "your-futureagi-secret-key"
+```
+
+### 3. Register a trace provider
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="a2a_project",
+)
+```
+
+### 4. Instrument
+
+**Calling agent.** Patch the client class:
+
+```python
+from traceai_a2a import A2AInstrumentor
+
+A2AInstrumentor().instrument(tracer_provider=trace_provider)
+```
+
+**Receiving agent.** Add the middleware to the ASGI app that serves your A2A endpoints (Starlette or FastAPI):
+
+```python
+from traceai_a2a import A2ATracingMiddleware
+
+app.add_middleware(
+    A2ATracingMiddleware,
+    tracer_provider=trace_provider,
+    agent_url="http://specialist-agent:8080",
+)
+```
+
+## What you see in Observe
+
+The attributes below were captured by running the instrumentor against a stand-in client class that has a `send_task` method (the package accepts a `_client_class` argument for this) and passing the injected `traceparent` header to the middleware. Both spans landed in the same trace, with the server span as the child.
+
+| Span | Kind | Created by |
+| --- | --- | --- |
+| `A2AClient.send_task` / `A2AClient.send_task_streaming` | `A2A_CLIENT` | `A2AInstrumentor`, around the call |
+| `A2AServer.handle_task` | `A2A_SERVER` | Middleware, for `POST /` |
+| `A2AServer.agent_card` | `A2A_SERVER` | Middleware, for `/.well-known/agent*` |
+| `A2AServer` plus the path, for example `A2AServer/tasks/send` | `A2A_SERVER` | Middleware, for paths starting `/a2a` or `/tasks` |
+
+| Attribute | On | Value |
+| --- | --- | --- |
+| `gen_ai.span.kind` | both | `A2A_CLIENT` or `A2A_SERVER` |
+| `gen_ai.a2a.agent.url` | both | The remote agent URL (client) or the `agent_url` you passed (server) |
+| `gen_ai.a2a.streaming` | client | `true` for streaming calls |
+| `gen_ai.a2a.message.role`, `gen_ai.a2a.message.parts.count` | client | From the payload |
+| `gen_ai.a2a.propagated_trace_id` | client | The trace id sent in `traceparent` |
+| `gen_ai.a2a.task.state` | server | Set to `completed` for any response with status below 400, including agent-card requests |
+| `gen_ai.a2a.task.id`, `gen_ai.a2a.artifact.type`, `gen_ai.a2a.agent.card.*` | client | Defined in source; filled from the returned task for synchronous calls |
+
+Non-A2A paths pass through the middleware untouched.
+
+Open **Observe**, select the project you named in `register(...)`, and open **Tracing**. With a working client patch you see one trace spanning both agents: the `A2A_CLIENT` span in the caller and the `A2A_SERVER` span in the specialist. If nothing arrives, work through [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `instrument()` says active, but there are no client spans | Your `a2a-sdk` has no `A2AClient.send_task`. Check with `hasattr(A2AClient, "send_task")`. This is the case for all current releases. |
+| `pip install traceAI-a2a` fails | Not published. Use the GitHub install in step 1. |
+| `A2AInstrumentor only instruments "a2a-sdk >= 0.2.0" ... no installed version was found` | Install `a2a-sdk`. |
+| Server spans exist but are not linked to the caller | The caller sent no `traceparent` header (client patch inactive). You can send one yourself with `opentelemetry.propagate.inject`. |
+
+
+## Next steps
+
+- [All traceAI integrations](/docs/integrations/traceai)
+- [`register()` reference](/docs/sdk/tracing/register) and [environment variables](/docs/sdk/tracing/environment-variables)
+- [Add your own attributes, metadata and tags](/docs/sdk/tracing/add-attributes-metadata-tags) to the spans this package creates
+- [Spans](/docs/observe/concepts/spans) and [traces](/docs/observe/concepts/traces) explained

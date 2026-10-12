@@ -1,0 +1,155 @@
+---
+title: "MongoDB Atlas Vector Search (traceAI)"
+description: "Trace MongoDB Atlas $vectorSearch aggregations and collection reads and writes in Future AGI with traceAI-mongodb and verify the spans in Observe."
+---
+
+## About
+
+The `traceAI-mongodb` package traces PyMongo collection calls and understands Atlas Vector Search. `MongoDBInstrumentor` patches `aggregate`, `insert_one`, `insert_many`, `update_one`, `update_many`, `delete_one`, `delete_many`, `find` and `find_one`. For an `aggregate` call whose pipeline has a `$vectorSearch` stage it also records the index, field, limit and number of candidates.
+
+Spans are plain OpenTelemetry client spans. They do not set `gen_ai.span.kind`, so Observe lists them with the span type **Unknown** (Observe falls back to that type when a span has no kind). When you call the database inside a traced pipeline (a LangChain retriever, an agent run, or your own parent span) the database spans nest under that parent, which is how you see retrieval latency inside a whole RAG request.
+
+<Note>
+This page was written from the package source (`traceai_mongodb/_wrappers.py` at traceAI commit `54421a6`). The operation was not executed against a live MongoDB server, so values such as result counts are described from the code path, not from a captured span.
+</Note>
+
+<Warning>
+The patch applies to every `pymongo.collection.Collection`, not only collections with vector indexes. Every query, insert, update and delete in the process becomes a span, which can add a lot of spans to a busy application.
+</Warning>
+
+## Prerequisites
+
+| Requirement | Value |
+| --- | --- |
+| Python | 3.9 to 3.13 |
+| Package | `traceAI-mongodb` (PyPI, version 0.1.0) |
+| Client library | `pymongo >= 4.6.0` |
+| Future AGI keys | `FI_API_KEY` and `FI_SECRET_KEY` |
+| Database | MongoDB Atlas with an Atlas Vector Search index for `$vectorSearch` |
+
+## 1. Install
+
+```bash
+pip install traceAI-mongodb pymongo
+```
+
+---
+
+## 2. Set environment variables
+
+```python
+import os
+
+os.environ["FI_API_KEY"] = "your-futureagi-api-key"
+os.environ["FI_SECRET_KEY"] = "your-futureagi-secret-key"
+os.environ["MONGODB_URI"] = "mongodb+srv://user:pass@cluster.mongodb.net"
+```
+
+---
+
+## 3. Register a trace provider
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="mongodb_project",
+)
+```
+
+---
+
+## 4. Instrument
+
+```python
+from traceai_mongodb import MongoDBInstrumentor
+
+MongoDBInstrumentor().instrument(tracer_provider=trace_provider)
+```
+
+Call `instrument()` before you create or use the database client's patched methods. Patching is done on the library classes, so clients you created earlier are covered too.
+
+---
+
+## 5. Use MongoDB as usual
+
+`instrument()` itself was executed (it patches `pymongo` 4.18.3 without error). The query below assumes an Atlas collection with a vector index named `vector_index`.
+```python
+import os
+from pymongo import MongoClient
+
+client = MongoClient(os.environ["MONGODB_URI"])
+collection = client["rag"]["docs"]
+
+results = list(collection.aggregate([
+    {
+        "$vectorSearch": {
+            "index": "vector_index",
+            "path": "embedding",
+            "queryVector": [0.1, 0.2, 0.3],
+            "numCandidates": 100,
+            "limit": 5,
+        }
+    },
+    {"$project": {"text": 1, "_id": 0}},
+]))
+```
+
+---
+
+## What you see in Observe
+
+One span per call:
+
+| Span name | Wraps |
+| --- | --- |
+| `mongodb aggregate` | `aggregate` |
+| `mongodb find` | `find` |
+| `mongodb find_one` | `find_one` |
+| `mongodb insert_one` | `insert_one` |
+| `mongodb insert_many` | `insert_many` |
+| `mongodb update_one` | `update_one` |
+| `mongodb update_many` | `update_many` |
+| `mongodb delete_one` | `delete_one` |
+| `mongodb delete_many` | `delete_many` |
+
+Attributes that every span from this package carries:
+
+| Attribute | Value |
+| --- | --- |
+| `db.system` | `mongodb` |
+| `db.operation.name` | The method name |
+| `db.namespace` and `db.vector.collection.name` | The collection name |
+| `db.name` | The database name |
+
+Operation-specific attributes:
+
+| Attribute | Set on |
+| --- | --- |
+| `db.vector.query.type` (`vector_search`), `db.vector.index.name`, `db.vector.query.field`, `db.vector.query.top_k`, `db.vector.query.num_candidates`, `db.vector.query.vector_dimensions` | `aggregate` with a `$vectorSearch` stage (`top_k` defaults to 10 when the stage has no `limit`) |
+| `db.mongodb.pipeline_stages` | `aggregate` |
+| `db.vector.upsert.count` | `insert_one` (1), `insert_many` (documents) |
+| `db.vector.update.matched_count`, `db.vector.update.modified_count` | `update_one`, `update_many` |
+| `db.vector.delete.count` | `delete_one`, `delete_many` |
+| `db.vector.results.count` | `find_one` only (1 if a document was found, else 0) |
+
+Open **Observe**, select the project you named in `register(...)`, and open **Tracing**. You see `mongodb aggregate` spans with the vector index name, `top_k` and `numCandidates`. If nothing arrives, work through [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| Far more spans than expected | Expected: all collection operations are traced. Filter to `db.vector.query.type = vector_search` in Observe, or instrument only in the process that performs retrieval. |
+| No spans from Motor or PyMongo Async | Only `pymongo.collection.Collection` (synchronous) is patched. |
+| No `db.vector.*` query attributes on `aggregate` | The pipeline has no `$vectorSearch` stage, so only the generic attributes are recorded. |
+
+
+## Next steps
+
+- [LLM provider integrations](/docs/integrations/traceai/openai) to trace the generation step of the same pipeline
+- [All traceAI integrations](/docs/integrations/traceai)
+- [`register()` reference](/docs/sdk/tracing/register) and [environment variables](/docs/sdk/tracing/environment-variables)
+- [Add your own attributes, metadata and tags](/docs/sdk/tracing/add-attributes-metadata-tags) to the spans this package creates
+- [Spans](/docs/observe/concepts/spans) and [traces](/docs/observe/concepts/traces) explained

@@ -1,0 +1,139 @@
+---
+title: "pgvector (traceAI)"
+description: "Trace pgvector similarity queries run through psycopg or psycopg2 in Future AGI with traceAI-pgvector and verify the spans, distance operators and top_k in Observe."
+---
+
+## About
+
+The `traceAI-pgvector` package traces SQL statements that use pgvector's distance operators. `PgVectorInstrumentor` patches `Cursor.execute` and `Cursor.executemany` in `psycopg` (v3) and the cursors created by `psycopg2` connections. A statement is traced only if its SQL text contains one of the operators `<->` (L2), `<=>` (cosine), `<#>` (inner product) or `<+>` (L1). All other SQL passes through untouched.
+
+Spans are plain OpenTelemetry client spans. They do not set `gen_ai.span.kind`, so Observe lists them with the span type **Unknown** (Observe falls back to that type when a span has no kind). When you call the database inside a traced pipeline (a LangChain retriever, an agent run, or your own parent span) the database spans nest under that parent, which is how you see retrieval latency inside a whole RAG request.
+
+<Note>
+This page was written from the package source (`traceai_pgvector/_wrappers.py` at traceAI commit `54421a6`). The wrapper functions were executed against a stub cursor, which produced the span names and attributes below; no PostgreSQL server was used.
+</Note>
+
+## Prerequisites
+
+| Requirement | Value |
+| --- | --- |
+| Python | 3.9 to 3.13 |
+| Package | `traceAI-pgvector` (PyPI, version 0.1.0) |
+| Client libraries | `psycopg2-binary >= 2.9.0` and `pgvector >= 0.2.0` (the package depends on them); `psycopg` v3 is used when installed |
+| Future AGI keys | `FI_API_KEY` and `FI_SECRET_KEY` |
+| Database | PostgreSQL with `CREATE EXTENSION vector` |
+
+## 1. Install
+
+```bash
+pip install traceAI-pgvector psycopg2-binary pgvector
+```
+
+---
+
+## 2. Set environment variables
+
+```python
+import os
+
+os.environ["FI_API_KEY"] = "your-futureagi-api-key"
+os.environ["FI_SECRET_KEY"] = "your-futureagi-secret-key"
+```
+
+---
+
+## 3. Register a trace provider
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="pgvector_project",
+)
+```
+
+---
+
+## 4. Instrument
+
+```python
+from traceai_pgvector import PgVectorInstrumentor
+
+PgVectorInstrumentor().instrument(tracer_provider=trace_provider)
+```
+
+Call `instrument()` before you create or use the database client's patched methods. Patching is done on the library classes, so clients you created earlier are covered too.
+
+---
+
+## 5. Use pgvector as usual
+
+Create connections and cursors after `instrument()`: the psycopg2 integration wraps `connection.cursor()`, so cursors created before instrumenting are not traced.
+```python
+import psycopg2
+
+conn = psycopg2.connect("postgresql://user:pass@localhost:5432/rag")
+cur = conn.cursor()
+
+cur.execute(
+    "SELECT id, content FROM items ORDER BY embedding <=> %s::vector LIMIT 5",
+    ("[0.1, 0.2, 0.3]",),
+)
+rows = cur.fetchall()
+```
+
+---
+
+## What you see in Observe
+
+Span names are built from the SQL verb: `pgvector query`, `pgvector insert`, `pgvector update` or `pgvector delete`.
+
+| Span name | Wraps |
+| --- | --- |
+| `pgvector query` | `SELECT` statements that contain a vector operator |
+| `pgvector insert` | `INSERT` statements (including `executemany`) that contain a vector operator |
+| `pgvector update` | `UPDATE` statements that contain a vector operator |
+| `pgvector delete` | `DELETE` statements that contain a vector operator |
+
+Attributes that every span from this package carries:
+
+| Attribute | Value |
+| --- | --- |
+| `db.system` | `postgresql` |
+| `db.vector.extension` | `pgvector` |
+| `db.operation.name` | `query`, `insert`, `update`, `delete` or `unknown` |
+
+Operation-specific attributes:
+
+| Attribute | Set on |
+| --- | --- |
+| `db.vector.distance_type` | `l2_distance`, `cosine_distance`, `inner_product` or `l1_distance` |
+| `db.vector.operator` | The operator found in the SQL, for example `<=>` |
+| `db.vector.query.type` | `similarity_search`, when the SQL has `ORDER BY ... <operator>` |
+| `db.vector.query.top_k` | The number after `LIMIT` |
+| `db.vector.collection.name` | The table after `FROM`, `INTO` or `UPDATE` (first match) |
+| `db.vector.batch.size` | `executemany` only |
+
+The SQL text and parameters are not recorded, only the metadata above, so vectors and row contents stay out of your traces.
+
+Open **Observe**, select the project you named in `register(...)`, and open **Tracing**. You see `pgvector query` spans with the distance type, `top_k` and table name next to your LLM spans. If nothing arrives, work through [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| A plain `INSERT INTO items (embedding) VALUES (%s)` is not traced | Detection is by operator. A statement without `<->`, `<=>`, `<#>` or `<+>` is not a pgvector operation to this package, so ordinary inserts of vectors produce no span. |
+| No spans from cursors created before `instrument()` | With psycopg2 the instrumentor replaces `connection.cursor`. Instrument first, then connect. |
+| No spans from an ORM (SQLAlchemy, Django) | Spans appear only when the driver's `Cursor.execute` receives SQL with a vector operator. ORM-built statements that use the operators are traced when they run through `psycopg` or `psycopg2`. |
+| `uninstrument()` does not restore the cursor | In 0.1.0 `uninstrument()` is a no-op for pgvector. Restart the process to remove the patch. |
+
+
+## Next steps
+
+- [LLM provider integrations](/docs/integrations/traceai/openai) to trace the generation step of the same pipeline
+- [All traceAI integrations](/docs/integrations/traceai)
+- [`register()` reference](/docs/sdk/tracing/register) and [environment variables](/docs/sdk/tracing/environment-variables)
+- [Add your own attributes, metadata and tags](/docs/sdk/tracing/add-attributes-metadata-tags) to the spans this package creates
+- [Spans](/docs/observe/concepts/spans) and [traces](/docs/observe/concepts/traces) explained

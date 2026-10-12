@@ -924,6 +924,14 @@ export const tabNavigation: NavTab[] = [
               { title: 'MistralAI', href: '/docs/integrations/traceai/mistralai' },
               { title: 'Together AI', href: '/docs/integrations/traceai/togetherai' },
               { title: 'Ollama', href: '/docs/integrations/traceai/ollama' },
+              { title: 'Cerebras', href: '/docs/integrations/traceai/cerebras' },
+              { title: 'Cohere', href: '/docs/integrations/traceai/cohere' },
+              { title: 'DeepSeek', href: '/docs/integrations/traceai/deepseek' },
+              { title: 'Fireworks AI', href: '/docs/integrations/traceai/fireworks' },
+              { title: 'Hugging Face', href: '/docs/integrations/traceai/huggingface' },
+              { title: 'MiniMax', href: '/docs/integrations/traceai/minimax' },
+              { title: 'vLLM', href: '/docs/integrations/traceai/vllm' },
+              { title: 'xAI', href: '/docs/integrations/traceai/xai' },
               { title: 'Portkey', href: '/docs/integrations/traceai/portkey' },
             ]
           },
@@ -947,6 +955,26 @@ export const tabNavigation: NavTab[] = [
               { title: 'MCP', href: '/docs/integrations/traceai/mcp' },
               { title: 'Mastra', href: '/docs/integrations/traceai/mastra' },
               { title: 'Vercel AI SDK', href: '/docs/integrations/traceai/vercel' },
+              { title: 'A2A', href: '/docs/integrations/traceai/a2a' },
+              { title: 'Agno', href: '/docs/integrations/traceai/agno' },
+              { title: 'BeeAI', href: '/docs/integrations/traceai/beeai' },
+              { title: 'Claude Agent SDK', href: '/docs/integrations/traceai/claude-agent-sdk' },
+              { title: 'Pydantic AI', href: '/docs/integrations/traceai/pydantic-ai' },
+              { title: 'Strands Agents', href: '/docs/integrations/traceai/strands' },
+            ]
+          },
+          {
+            title: 'Vector Databases',
+            items: [
+              { title: 'Chroma', href: '/docs/integrations/traceai/chromadb' },
+              { title: 'LanceDB', href: '/docs/integrations/traceai/lancedb' },
+              { title: 'Milvus', href: '/docs/integrations/traceai/milvus' },
+              { title: 'MongoDB Atlas', href: '/docs/integrations/traceai/mongodb' },
+              { title: 'pgvector', href: '/docs/integrations/traceai/pgvector' },
+              { title: 'Pinecone', href: '/docs/integrations/traceai/pinecone' },
+              { title: 'Qdrant', href: '/docs/integrations/traceai/qdrant' },
+              { title: 'Redis', href: '/docs/integrations/traceai/redis' },
+              { title: 'Weaviate', href: '/docs/integrations/traceai/weaviate' },
             ]
           },
           {
