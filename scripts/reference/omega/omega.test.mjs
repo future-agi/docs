@@ -87,6 +87,8 @@ test('the step writes the shards and index, removes stale Omega shards, keeps pl
   assert.equal(index.packages[1].sha256, sha256(readFileSync(join(data, 'typescript/omega-a.json'), 'utf8')));
 
   assert.equal(syncOmegaReference({ omegaDir: dir, dataDir: data, check: true, log: quiet }).differs, false);
+  const noPython = { ...process.env, FAKE_SKIP_PYTHON: '1' }; // skipping Python on the same commit changes nothing
+  assert.equal(syncOmegaReference({ omegaDir: dir, dataDir: data, check: true, env: noPython, log: quiet }).differs, false);
   assert.deepEqual(omegaDrift({ dataDir: data, omegaLock: { commit } }), []);
   const drift = omegaDrift({ dataDir: data, omegaLock: { commit: 'd'.repeat(40) } });
   assert.equal(drift.length, 1);

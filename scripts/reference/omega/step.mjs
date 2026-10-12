@@ -84,14 +84,21 @@ export function collectExtracted(outDir, langs = LANGS) {
 /**
  * What the data directory should hold after this run: `next` (file -> text, including omega-index.json),
  * `remove` (Omega files a fresh run no longer produces) and `kept` (committed shards of a skipped language).
+ * The index lists a kept shard under keptFromEarlierRun only when it comes from another commit, so a run that
+ * skips Python on the commit the Python shard already has changes nothing (and `--check` passes, as Omega's own
+ * `extract.mjs --check` does when it skips).
  */
 export function planOmega({ dataDir, extracted, skipped = new Map(), info }) {
   const current = readOmegaShards(dataDir);
   const owned = new Set([...current.map((s) => s.file), ...(readOmegaIndex(dataDir)?.packages ?? []).map((e) => e.file)]);
   const next = new Map([...extracted.files].map(([f, { text }]) => [f, text]));
   const kept = [];
+  const stale = []; // kept shards from another commit: what a full run would have replaced
   for (const s of current) {
-    if (skipped.has(s.file.split('/')[0]) && !next.has(s.file)) { next.set(s.file, s.text); kept.push(s.file); }
+    if (!skipped.has(s.file.split('/')[0]) || next.has(s.file)) continue;
+    next.set(s.file, s.text);
+    kept.push(s.file);
+    if (s.shard.source.commit !== info.commit) stale.push(s.file);
   }
   for (const f of next.keys()) {
     if (!owned.has(f) && existsSync(join(dataDir, f))) throw new Error(`${f} exists and is not an Omega shard; refusing to overwrite it`);
@@ -108,7 +115,7 @@ export function planOmega({ dataDir, extracted, skipped = new Map(), info }) {
     commit: info.commit,
     tree: info.tree,
     ...(info.dirty ? { dirty: true } : {}),
-    ...(kept.length ? { keptFromEarlierRun: kept.sort() } : {}),
+    ...(stale.length ? { keptFromEarlierRun: stale.sort() } : {}),
     notRendered: extracted.notRendered,
     packages,
   };
