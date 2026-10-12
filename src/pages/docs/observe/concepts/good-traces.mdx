@@ -1,0 +1,104 @@
+---
+title: "What a good trace looks like"
+description: "The span kinds, names, inputs and outputs, session and user ids, tags, and metadata that make traces searchable, graphable, and ready for evals."
+---
+
+## About
+
+A trace that only records timing tells you that something was slow. A good trace tells you which step, for which user, on which version, and why. Almost everything Observe can do for you (filters, the agent graph, evals, cost charts, session and user views) reads a handful of fields on your spans. This page lists them and shows what a well-formed trace looks like next to a poor one.
+
+Auto-instrumentors from [traceAI](/docs/observe/concepts/traceai) set most of these for you. You add the rest.
+
+## A good trace, end to end
+
+This runs locally with the `fi-instrumentation-otel` package and prints the attributes each span carries, with no network call:
+
+```python
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from fi_instrumentation import FITracer, using_session, using_user, using_metadata, using_tags
+from fi_instrumentation.fi_types import FiSpanKindValues
+
+exporter = InMemorySpanExporter()
+provider = TracerProvider()
+provider.add_span_processor(SimpleSpanProcessor(exporter))
+tracer = FITracer(provider.get_tracer(__name__))
+
+@tracer.tool(name="lookup_order", description="Look up an order by id")
+def lookup_order(order_id: str) -> dict:
+    return {"order_id": order_id, "status": "shipped"}
+
+@tracer.agent(name="support_agent")
+def support_agent(question: str) -> str:
+    order = lookup_order("A-1042")
+    with tracer.start_as_current_span("draft_reply", fi_span_kind=FiSpanKindValues.LLM) as span:
+        span.set_input(question)
+        span.set_attributes({
+            "gen_ai.request.model": "gpt-4o",
+            "gen_ai.usage.input_tokens": 120,
+            "gen_ai.usage.output_tokens": 40,
+        })
+        answer = f"Order {order['order_id']} has {order['status']}."
+        span.set_output(answer)
+    return answer
+
+with using_session("session-7f3c"), using_user("user_8821"), \
+     using_metadata({"app_version": "2026.10.1"}), using_tags(["support", "billing"]):
+    support_agent("Where is my order A-1042?")
+```
+
+To send it to Future AGI instead, replace the in-memory provider with `register(project_type=ProjectType.OBSERVE, project_name="support-agent")` and read the keys from `FI_API_KEY` and `FI_SECRET_KEY`. Every span from this run carries the same `session.id`, `user.id`, `metadata`, and `tag.tags`, while each has its own kind, input, and output:
+
+| Span | `gen_ai.span.kind` | Other fields |
+|---|---|---|
+| `support_agent` (root) | `AGENT` | input and output text |
+| `lookup_order` | `TOOL` | tool name, description, JSON parameters schema, JSON input and output |
+| `draft_reply` | `LLM` | model, input and output tokens, input and output text |
+
+## The fields that matter
+
+| Field | Attribute key | Why you set it | Where it shows up |
+|---|---|---|---|
+| Span kind | `gen_ai.span.kind` | Says what the step is | Agent graph node types, the `Node Type` and `Span Kind` filters |
+| Span name | the span `name` | Identifies the step | Agent graph nodes, the `Span Name` filter, trace table |
+| Input and output | `input.value`, `output.value` | What went in and came out | Trace and span detail, eval inputs, annotation, sharing |
+| Model | `gen_ai.request.model` (or `llm.model_name`) | Which model ran | Model filter, cost pricing, dashboards |
+| Tokens | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | Usage | Token and cost columns, charts. See [Token and cost tracking](/docs/observe/concepts/token-and-cost) |
+| Session | `session.id` | Groups traces of one conversation | [Sessions](/docs/observe/concepts/sessions) |
+| User | `user.id` | Ties a trace to an end user | [Users](/docs/observe/concepts/users) |
+| Tags | `tag.tags` (list of strings) | Cheap categories | The `Tag` filter |
+| Metadata | `metadata` (JSON object) | Free-form context such as version or tenant | Trace and span detail |
+
+Span kinds the platform recognises are `llm`, `chain`, `tool`, `retriever`, `embedding`, `agent`, `reranker`, `guardrail`, `evaluator`, `conversation`, and `unknown`. Any other value, including the SDK's `VECTOR_DB` and `A2A_*` kinds, is stored as `unknown`. The kind is read from `fi.span.kind`, `gen_ai.span.kind`, `llm.request.type`, or `openinference.span.kind` (first present wins). If none is set, the platform falls back to `gen_ai.operation.name`, where `chat`, `generate_content`, and `text_completion` map to `llm`, `embeddings` to `embedding`, `execute_tool` to `tool`, and `invoke` to `chain`.
+
+The full attribute catalog is in [semantic conventions](/docs/sdk/tracing/semantic-conventions). Setting session and user ids is covered in [Set session and user ids](/docs/sdk/tracing/set-session-user-id).
+
+## Make a trace filterable
+
+- Set `session.id` on every trace in a conversation, even one-turn ones. Without it the Sessions view stays empty.
+- Set `user.id` to a stable, non-sensitive identifier. A hashed id works; an email address does not need to appear.
+- Use tags for a small fixed vocabulary (`billing`, `needs-review`). Use metadata for open-ended values (a release number).
+- Keep span names stable and low-cardinality. Names become filter values and graph nodes.
+
+## Make a trace evaluable
+
+Evals read span inputs and outputs. A span with an empty `input.value` or `output.value` has nothing to score. Put the user question on the root span input and the final answer on its output, and put retrieved documents on retriever spans. For model spans record the model and token counts so cost-aware evals and alerts work.
+
+## Anti-patterns
+
+| Anti-pattern | What breaks | Do this instead |
+|---|---|---|
+| Ids or timestamps in span names (`handle_A-1042`) | A new graph node and filter value per request; the project graph folds extras into `__other_nodes__` | Keep the id in an attribute, the name constant |
+| Every span left as `unknown` | Graph shows one kind of node and the kind filters match nothing | Use an instrumentor or set `fi_span_kind` |
+| One flat list of spans with no parent | No tree, no graph edges | Start child spans inside the parent's context |
+| No `session.id` on multi-turn chat | No session view, no per-conversation evals | Set it with `using_session` |
+| Secrets or full documents in inputs | Leaked on [shared links](/docs/observe/guides/share-a-trace), expensive storage | Mask attributes; see [Mask span attributes](/docs/sdk/tracing/mask-span-attributes) |
+| Token counts missing on LLM spans | Cost and tokens read 0 | Record tokens or use the provider instrumentor |
+| New high-cardinality values as tags | Tag filter becomes unusable | Move them to metadata |
+
+## Next steps
+
+- [Spans](/docs/observe/concepts/spans) and [Traces](/docs/observe/concepts/traces) for the model behind these fields.
+- [Agent Graph and Agent Path](/docs/observe/guides/agent-graph) to see these fields drawn.
+- [Missing spans or fields](/docs/observe/troubleshooting/missing-attributes) when a field does not appear.
