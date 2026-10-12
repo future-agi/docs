@@ -6,7 +6,7 @@
 import {
   BASE, BIG_MODULE, INTERFACES, KIND_LABEL, LANG_LABEL, PAGE_SIZE, groupPackages, hrefOf, interfaceOf, routeOf, sectionsOf, sourceUrl, summaryOf,
 } from './model.mjs';
-import { shortCommit } from './render.mjs';
+import { paramTableAdds, shortCommit } from './render.mjs';
 
 const MEMBER_GROUPS = [
   ['Constructors', ['constructor']],
@@ -181,7 +181,7 @@ function symbolView(model, id) {
   if (showSig) toc.push({ id: 'signature', text: 'Signature' });
   const sigs = showSig ? s.signatures || [] : [];
   const firstWith = (pred) => { const i = sigs.findIndex(pred); return i < 0 ? null : i === 0 ? '' : `o${i}-`; };
-  if ((sigs[0]?.parameters || []).length) toc.push({ id: 'parameters', text: s.kind === 'tool' ? 'Input' : 'Parameters' });
+  if (sigs[0] && paramTableAdds(sigs[0], sigs[0].parameters)) toc.push({ id: 'parameters', text: s.kind === 'tool' ? 'Input' : 'Parameters' });
   const ret = firstWith((g) => g.returns && (g.returns.type || g.returns.doc));
   if (ret !== null) toc.push({ id: `${ret}returns`, text: 'Returns' });
   const thr = firstWith((g) => g.throws?.length);

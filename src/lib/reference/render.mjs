@@ -141,6 +141,18 @@ function codeBlock(b) {
 
 export const docHtml = (doc) => (doc ? doc.html ?? (doc.markdown ? markdownFallback(doc.markdown) : '') : '');
 
+/**
+ * Whether a signature's parameter table shows anything its code block does not:
+ * a description, an inline options object's properties, or a default missing
+ * from the signature text. Without one of those the table only repeats names,
+ * types and defaults, so it is left out (OmegaClient: 116 such tables, 277 kB
+ * of a 540 kB article; 0 of its 856 parameters has a description).
+ */
+export const paramTableAdds = (sig, params) => {
+  const text = sig?.text?.text || '';
+  return (params || []).some((p) => docHtml(p.doc).trim() !== '' || p.properties?.length > 0 || (p.default !== undefined && p.default !== null && !text.includes(String(p.default))));
+};
+
 /** Anchor id for a member: '#name' or '#static-name', taken from the model when present. */
 export const anchorOf = (member) => member.anchor || (member.static ? `static-${member.name}` : member.name);
 

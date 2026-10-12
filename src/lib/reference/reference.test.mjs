@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getModel, readShards } from './load.mjs';
 import { BASE, buildModel, hrefOf, routeOf, sectionsOf, sourceUrl, summaryOf } from './model.mjs';
-import { docHtml, formatSignature, markdownFallback, typeHtml, highlight } from './render.mjs';
+import { docHtml, formatSignature, markdownFallback, typeHtml, highlight, paramTableAdds } from './render.mjs';
 import { viewFor, importLines, memberGroups } from './page.mjs';
 import { markdownFor, llmsTxt } from './markdown.mjs';
 import { rankSymbols } from './rank.mjs';
@@ -199,6 +199,21 @@ test('a large package keeps its module list out of each page: current module, "A
   assert.doesNotMatch(list, /aria-current/); // the client marks the current page
   // A small package still inlines its list.
   assert.doesNotMatch(sidebarHtml(model, ctx), /data-ref-modules/);
+});
+
+test('a parameter table appears only when it adds to the signature', () => {
+  const sig = { text: { text: 'f(a: string, b: number = 3)' } };
+  const p = (x) => ({ name: 'a', type: { text: 'string' }, ...x });
+  assert.equal(paramTableAdds(sig, [p(), p({ name: 'b', default: '3' })]), false); // names, types, defaults: all in the code block
+  assert.equal(paramTableAdds(sig, [p({ doc: { markdown: 'What a is.' } })]), true);
+  assert.equal(paramTableAdds(sig, [p({ properties: [p({ name: 'x' })] })]), true); // an inline options object expands
+  assert.equal(paramTableAdds(sig, [p({ name: 'env', default: 'process.env' })]), true); // a default the code block lacks
+  assert.equal(paramTableAdds(sig, [p({ doc: { markdown: '' } })]), false);
+  assert.equal(paramTableAdds(sig, []), false);
+  // The toc follows: no "Parameters" entry when the table is left out.
+  const ids = (id) => viewFor(model, routeOf(id)).toc.map((t) => t.id);
+  assert.ok(!ids(`${SDK}/index/connectLegacy`).includes('parameters'));
+  assert.ok(ids(`${SDK}/client/createClient`).includes('parameters'));
 });
 
 test('"On this page" links only to sections the page renders (real-data shapes)', () => {
