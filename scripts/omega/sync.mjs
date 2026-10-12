@@ -103,9 +103,7 @@ function leadOf(page) {
     return { body, description: prose ? describe(prose) : `${title}, from the Omega documentation.`, leadInBody: false, noLead: true };
   }
   const lead = dropLeadParagraph(body, page.lead);
-  // A count token or any other comment in the lead is markup, not text: keep the token's value, drop the rest.
-  const clean = String(lead.description ?? '').replace(/<!--\s*n:[^>]*-->([^<]*)<!--\s*\/n\s*-->/g, '$1').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim();
-  return { ...lead, description: endsWithColon(clean) ? describe(clean) : clean, noLead: false };
+  return { ...lead, description: endsWithColon(lead.description) ? describe(lead.description) : lead.description, noLead: false };
 }
 
 /**
