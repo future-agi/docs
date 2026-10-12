@@ -16,7 +16,10 @@ const itemById = (id: string): MenuItem | undefined => menuItems.find((i) => i.i
 /** The first of `hrefs` the menu lists, else undefined. */
 const firstKnown = (hrefs: string[]): string | undefined => hrefs.find((h) => isKnownHref(h));
 
-/** Every page the menu lists (the same list search and llms.txt use). */
+/**
+ * Every page the menu lists. Search indexes these plus Hub and unlisted pages,
+ * so "Search N pages" is a true lower bound.
+ */
 export const totalPages = allMenuPages().length;
 
 // ── Hero: the two first-run starts ──────────────────────────────────────────
@@ -47,12 +50,11 @@ export interface Station {
 
 /**
  * The card sentence where the menu description names products instead of the
- * work (Future AGI is one platform; Omega sits inside Build). Test and Monitor
- * use their menu descriptions as they are.
+ * work (Future AGI is one platform; Omega sits inside Build). Test, Deploy and
+ * Monitor use their menu descriptions as they are.
  */
 const stationSummary: Partial<Record<StageId, string>> = {
   build: 'Build with Omega, our open-source framework, or your own.',
-  deploy: 'Ship agents, route and guard traffic, and serve versioned prompts.',
 };
 
 const asSentence = (t: string) => (/[.!?]$/.test(t.trim()) ? t.trim() : `${t.trim()}.`);

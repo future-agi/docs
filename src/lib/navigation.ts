@@ -1871,7 +1871,7 @@ const lifecycleItems: (MenuItem | undefined)[] = [
     // guides), routing and guarding their traffic (Agent Command Center, Protect)
     // and serving versioned prompts. Prompts sits here as LangChain files its
     // Prompt Hub under Deploy: versions and labels decide which prompt is live.
-    description: 'Ship agents, route and guard their traffic, and serve versioned prompts',
+    description: 'Ship agents, route and guard traffic, and serve versioned prompts',
     lifecycle: 'deploy',
     tabs: [
       ...omegaTabs('deploy'),
