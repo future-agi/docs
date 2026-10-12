@@ -1,3 +1,5 @@
+import { PREREQUISITES } from '../hub/commands.mjs';
+
 /** The three first-contribution tracks. Commands are the ones the Omega docs and the Hub submit page already publish. */
 export const TRACKS = [
   {
@@ -6,8 +8,8 @@ export const TRACKS = [
     title: 'Fix a docs page',
     who: 'A typo, an unclear step, a broken link or a missing example.',
     steps: [
-      { text: 'Find the file. Every Omega docs page ends with a Source note that names its Markdown file.' },
-      { text: 'Edit it in your fork of the repository.' },
+      { text: 'Find the file. A page at /docs/omega/<path> is docs/public-docs/<path>.md in the repository.' },
+      { text: 'Fork the repository, clone your fork, and edit the file there.', cmd: 'gh repo fork future-agi/omega --clone' },
       { text: 'Check the page you changed.', cmd: 'node scripts/check-public-docs.mjs --paths docs/public-docs/<page>.md' },
       { text: 'Open a pull request and say what was wrong.' }
     ],
@@ -19,6 +21,7 @@ export const TRACKS = [
     title: 'Share something you built',
     who: 'An app, agent, team, workflow, skill, plugin or MCP server.',
     steps: [
+      { text: 'Get a built checkout of Omega first. The last two lines define the omega command in your shell.', cmd: PREREQUISITES.join('\n') },
       { text: 'Start from a template.', cmd: 'omega hub new my-entry --kind app --author your-github-handle' },
       { text: 'Edit it. Keep a run that works with no key at all.' },
       { text: 'Check it and record the demo.', cmd: 'omega hub check my-entry --record' },

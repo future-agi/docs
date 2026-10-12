@@ -150,7 +150,7 @@ test('kind labels: MCP stays an acronym', () => {
 });
 
 test('copy: prelaunch wording exists only when GitHub is closed', () => {
-  assert.match(copy(false).submitWhere, /opens to the public soon/);
+  assert.match(copy(false).submitWhere, /not public yet/);
   assert.equal(copy(true).submitWhere, null);
   assert.equal(copy(true).submitRules, null);
   assert.equal(copy(false).makersLead(false), 'Sorted by number of entries.');
