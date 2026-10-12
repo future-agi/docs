@@ -10,7 +10,7 @@ import { viewFor, importLines, memberGroups } from './page.mjs';
 import { markdownFor, llmsTxt } from './markdown.mjs';
 import { rankSymbols } from './rank.mjs';
 import { symbolRows } from './search.mjs';
-import { sidebarHtml } from './sidebar.mjs';
+import { sidebarHtml, moduleNavHtml, moduleNavUrl, INLINE_MODULES } from './sidebar.mjs';
 import { auditModel } from './audit.mjs';
 import { matchOperations, normPath } from './redirects.mjs';
 
@@ -181,6 +181,24 @@ test('sidebar is grouped by function, never by Omega-vs-platform, and opens the 
   assert.match(h, /class="sidebar-link is-current" href="\/reference\/typescript\/omega-sdk\/client" aria-current="page"/);
   assert.match(h, /<details class="ref-group" open>/);
   assert.doesNotMatch(h, /createClient/); // never lists symbols
+});
+
+test('a large package keeps its module list out of each page: current module, "All N modules", and a JSON list', () => {
+  const big = getModel({ dir, fixtures: true, fresh: true });
+  const e = big.packages.get(SDK);
+  for (let i = 0; e.modules.length <= INLINE_MODULES; i++) e.modules.push({ mod: { id: `${SDK}/extra${i}`, slug: `extra${i}` }, route: `${e.route}/extra${i}` });
+  const ctx = { route: '/reference/typescript/omega-sdk/client/createClient', language: 'typescript', pkgId: SDK, moduleId: `${SDK}/client`, kind: 'symbol' };
+  const h = sidebarHtml(big, ctx);
+  assert.match(h, new RegExp(`<ul class="ref-nav ref-modules" data-ref-modules="${moduleNavUrl(e)}">`));
+  assert.equal(moduleNavUrl(e), '/reference/-/nav/typescript/omega-sdk.json');
+  assert.match(h, /href="\/reference\/typescript\/omega-sdk\/client">client<\/a>/); // the current module, without JS
+  assert.match(h, new RegExp(`href="/reference/typescript/omega-sdk#modules">All ${e.modules.length} modules</a>`)); // the no-JS path
+  assert.doesNotMatch(h, /extra3/);
+  const list = moduleNavHtml(big, SDK);
+  assert.equal((list.match(/<li>/g) || []).length, e.modules.length);
+  assert.doesNotMatch(list, /aria-current/); // the client marks the current page
+  // A small package still inlines its list.
+  assert.doesNotMatch(sidebarHtml(model, ctx), /data-ref-modules/);
 });
 
 test('"On this page" links only to sections the page renders (real-data shapes)', () => {

@@ -79,7 +79,8 @@ export default defineConfig({
     // takes the build's live heap from about 8 GB to about 1.2 GB.
     mdx({ optimize: true, rehypePlugins: [rehypeTableAlignToStyle] }),
     sitemap({
-      filter: (page) => !notInSitemap.has(new URL(page).pathname.replace(/\/+$/, '') || '/'),
+      // /reference/-/… are fragments the reference pages load (widgets, nav), not pages.
+      filter: (page) => !notInSitemap.has(new URL(page).pathname.replace(/\/+$/, '') || '/') && !new URL(page).pathname.startsWith('/reference/-/'),
     })
   ],
   markdown: {
