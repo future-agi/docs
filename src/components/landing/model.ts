@@ -149,6 +149,51 @@ export const intents = (
   .map((i) => ({ ...i, stage: stageOf(i.href), where: pageInfo.get(normalizeHref(i.href))?.item ?? '' }))
   .slice(0, 9);
 
+// ── Search-first home ───────────────────────────────────────────────────────
+
+/**
+ * The common tasks under the home search (at most five), each kept only when
+ * the menu lists its page. The first two are the first-run starts: build an
+ * agent with Omega, and send a first trace to Future AGI.
+ */
+export const heroTasks = (
+  [
+    ['Build an agent with Omega', omegaQuickstart],
+    // A first trace lands in Monitor, though the page sits under Get started.
+    ['Send your first trace', platformQuickstart, 'monitor'],
+    ['Detect hallucination', '/docs/evaluation/builtin/detect-hallucination'],
+    ['Connect an MCP server', '/docs/omega/how-to/tools/connect-an-mcp-server'],
+    ['Block prompt injection', '/docs/protect/guides/turn-on-a-guardrail'],
+  ] as [string, string | undefined, StageId?][]
+)
+  .filter((t): t is [string, string, StageId?] => !!t[1] && isKnownHref(t[1]))
+  .map(([label, href, stage]) => ({ label, href, stage: stage ?? stageOf(href) }))
+  .slice(0, 5);
+
+/**
+ * One sentence per lifecycle card on the home page. Build names Omega as one
+ * way to build; Deploy says what the stage does without splitting it by
+ * product. Test and Monitor use their menu descriptions.
+ */
+const stationSummary: Partial<Record<StageId, string>> = {
+  build: 'Build with Omega, our open-source framework, or your own.',
+  deploy: 'Ship agents, route and guard their traffic, and serve versioned prompts.',
+};
+export const summaryOf = (s: Station) => stationSummary[s.id] ?? `${s.description.replace(/\.$/, '')}.`;
+
+/** Secondary destinations under the lifecycle cards, kept only when they resolve. */
+export const moreLinks = (
+  [
+    ['Hub', '/hub', 'box'],
+    ['Reference', itemById('sdk-api')?.href, 'code'],
+    ['Community', '/community', 'message'],
+    ['Changelog', firstKnown(['/docs/release-notes']), 'tag'],
+    ['Status', 'https://status.futureagi.com', 'gauge'],
+  ] as [string, string | undefined, string][]
+)
+  .filter((l): l is [string, string, string] => !!l[1])
+  .map(([label, href, icon]) => ({ label, href, icon, external: /^https?:/.test(href) }));
+
 /** Every use case in one place (Omega's "What you can build" hub), when the menu lists it. */
 export const useCasesHub = firstKnown(['/docs/omega/get-started/use-cases']);
 
