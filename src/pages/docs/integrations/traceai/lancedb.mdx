@@ -1,0 +1,141 @@
+---
+title: "LanceDB (traceAI)"
+description: "Trace LanceDB table creation, add, update, delete and vector search calls in Future AGI with traceAI-lancedb and verify the spans in Observe."
+---
+
+## About
+
+The `traceAI-lancedb` package traces LanceDB operations. `LanceDBInstrumentor` patches table writes (`add`, `update`, `delete`), connection calls (`create_table`, `open_table`, `drop_table`) and vector search execution (`to_list` and `to_arrow` on the vector query builder).
+
+Spans are plain OpenTelemetry client spans. They do not set `gen_ai.span.kind`, so Observe lists them with the span type **Unknown** (Observe falls back to that type when a span has no kind). When you call the database inside a traced pipeline (a LangChain retriever, an agent run, or your own parent span) the database spans nest under that parent, which is how you see retrieval latency inside a whole RAG request.
+
+## Prerequisites
+
+| Requirement | Value |
+| --- | --- |
+| Python | 3.9 to 3.13 |
+| Package | `traceAI-lancedb` (PyPI, version 0.1.0) |
+| Client library | `lancedb >= 0.4.0` |
+| Future AGI keys | `FI_API_KEY` and `FI_SECRET_KEY` |
+
+## 1. Install
+
+```bash
+pip install traceAI-lancedb lancedb
+```
+
+---
+
+## 2. Set environment variables
+
+```python
+import os
+
+os.environ["FI_API_KEY"] = "your-futureagi-api-key"
+os.environ["FI_SECRET_KEY"] = "your-futureagi-secret-key"
+```
+
+---
+
+## 3. Register a trace provider
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="lancedb_project",
+)
+```
+
+---
+
+## 4. Instrument
+
+```python
+from traceai_lancedb import LanceDBInstrumentor
+
+LanceDBInstrumentor().instrument(tracer_provider=trace_provider)
+```
+
+Call `instrument()` before you create or use the database client's patched methods. Patching is done on the library classes, so clients you created earlier are covered too.
+
+---
+
+## 5. Use LanceDB as usual
+
+This example uses a local directory, so it needs no server.
+```python
+import tempfile
+import lancedb
+
+db = lancedb.connect(tempfile.mkdtemp())
+table = db.create_table(
+    "docs",
+    data=[
+        {"vector": [0.1, 0.2], "text": "a"},
+        {"vector": [0.3, 0.4], "text": "b"},
+    ],
+)
+table.add([{"vector": [0.5, 0.6], "text": "c"}])
+
+rows = table.search([0.1, 0.2]).limit(2).to_list()
+print(rows[0]["text"])
+```
+
+---
+
+## What you see in Observe
+
+Executed with `lancedb` 0.40.0 against a local directory.
+
+| Span name | Wraps |
+| --- | --- |
+| `lancedb create_table` | `connection.create_table` |
+| `lancedb open_table` | `connection.open_table` |
+| `lancedb drop_table` | `connection.drop_table` |
+| `lancedb add` | `table.add` |
+| `lancedb update` | `table.update` |
+| `lancedb delete` | `table.delete` |
+| `lancedb search` | `to_list()` or `to_arrow()` on a vector query |
+
+Attributes that every span from this package carries:
+
+| Attribute | Value |
+| --- | --- |
+| `db.system` | Database id, for example `chroma` (always set; for pgvector it is `postgresql`) |
+| `db.operation.name` | The operation, for example `query` |
+| `db.namespace` and `db.vector.collection.name` | Collection, table or index name |
+
+Operation-specific attributes:
+
+| Attribute | Set on |
+| --- | --- |
+| `db.vector.upsert.count` | `add` |
+| `db.vector.query.filter` | `update` and `delete` (the `where` expression) |
+| `db.vector.query.top_k`, `db.vector.search.output_format` (`to_list` or `to_arrow`), `db.vector.results.count` | `search` |
+
+<Note>
+Two behaviours observed in the run. First, a vector search records `db.namespace` and `db.vector.collection.name` as `unknown`, because the query builder does not carry the table name. Second, `to_list()` calls `to_arrow()` internally, so one `.to_list()` produces two `lancedb search` spans: a parent with `output_format = to_list` and a child with `to_arrow`. Count one logical search per parent span.
+</Note>
+
+Open **Observe**, select the project you named in `register(...)`, and open **Tracing**. You see `lancedb <operation>` spans with the table name, and `lancedb search` spans with `top_k` and the number of rows returned. If nothing arrives, work through [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| Search spans show collection `unknown` | Expected, see the note above. Filter on the `create_table`, `add` or `open_table` spans to see the table name. |
+| Two spans for one search | `to_list` wraps `to_arrow`. Use the parent span. |
+| No search span for other terminal methods such as `.to_pandas()` | Only `to_list` and `to_arrow` on the vector query builder are patched. Use `.to_list()` to be sure the search is traced. |
+| `async` LanceDB (`connect_async`) produces no spans | Only the synchronous `LanceDBConnection`, `LanceTable` and `LanceVectorQueryBuilder` classes are patched. |
+
+
+## Next steps
+
+- [LLM provider integrations](/docs/integrations/traceai/openai) to trace the generation step of the same pipeline
+- [All traceAI integrations](/docs/integrations/traceai)
+- [`register()` reference](/docs/sdk/tracing/register) and [environment variables](/docs/sdk/tracing/environment-variables)
+- [Add your own attributes, metadata and tags](/docs/sdk/tracing/add-attributes-metadata-tags) to the spans this package creates
+- [Spans](/docs/observe/concepts/spans) and [traces](/docs/observe/concepts/traces) explained

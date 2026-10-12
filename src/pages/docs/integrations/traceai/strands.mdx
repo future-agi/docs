@@ -1,0 +1,135 @@
+---
+title: "Strands Agents (traceAI)"
+description: "Trace AWS Strands Agents in Future AGI: install traceai-strands, register a global trace provider, and read agent, event loop and model spans in Observe."
+---
+
+## About
+
+Strands Agents emits OpenTelemetry spans on its own. To send them to Future AGI, register the Future AGI provider as the **global** OpenTelemetry tracer provider. `traceai-strands` adds a convenience function and a callback handler on top, but the verified, simplest path needs only `register(...)` with `set_global_tracer_provider=True`.
+
+<Warning>
+Two behaviours of the 0.1.0 helpers, both reproduced with `strands-agents` 1.59.0:
+
+- `configure_strands_tracing(tracer_provider=trace_provider)` **does not make the provider global**. Unless you also pass `set_global_tracer_provider=True` to `register()`, Strands finds no provider and records 0 spans.
+- `configure_strands_tracing()` also calls Strands' `setup_otlp_exporter()`, which adds a second OTLP exporter configured from `OTEL_EXPORTER_OTLP_ENDPOINT` (default `http://localhost:4318`). Without a collector there, you see repeated export-retry warnings.
+
+`StrandsCallbackHandler` creates one span per streamed event with the event dictionary as its name. Do not use it for production tracing in 0.1.0.
+</Warning>
+
+## Prerequisites
+
+| Requirement | Value |
+| --- | --- |
+| Python | >= 3.10 |
+| Package | `traceai-strands` (PyPI, version 0.1.0); only needed if you want its helpers |
+| Framework | `strands-agents[otel]` (1.59.0 verified) |
+| Future AGI keys | `FI_API_KEY` and `FI_SECRET_KEY` |
+| Model access | For the default Bedrock model, AWS credentials; or pass any Strands model provider |
+
+## Set up
+
+### 1. Install
+
+```bash
+pip install "strands-agents[otel]" traceai-strands
+```
+
+### 2. Set environment variables
+
+See [environment variables](/docs/sdk/tracing/environment-variables) for the full list, including `FI_BASE_URL` for self-hosted deployments.
+
+```python
+import os
+
+os.environ["FI_API_KEY"] = "your-futureagi-api-key"
+os.environ["FI_SECRET_KEY"] = "your-futureagi-secret-key"
+```
+
+### 3. Register a trace provider
+
+Strands reads the global OpenTelemetry provider, so pass `set_global_tracer_provider=True`.
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="strands_project",
+    set_global_tracer_provider=True,   # Strands looks up the global provider
+)
+```
+
+### 4. Instrument
+
+No instrumentor call is needed. Strands uses the global provider that `register()` just installed.
+
+### 5. Run an agent as usual
+
+```python
+from strands import Agent
+
+agent = Agent(
+    name="geo",
+    system_prompt="Answer in one sentence.",
+)
+
+result = agent("What is the capital of France?")
+print(result)
+```
+
+The default model is Amazon Bedrock. To use another provider, pass a Strands model object as `model=`.
+
+## What you see in Observe
+
+The attributes below were captured by running a Strands agent with a scripted model (no calls to a model provider), with the Future AGI provider registered as global. Spans were produced and exported to `{FI_BASE_URL}/tracer/v1/traces` (checked against a local dead port, so no data left the machine).
+
+| Span | Notes |
+| --- | --- |
+| `invoke_agent geo` | Root span for the agent call |
+| `execute_event_loop_cycle` | One per event loop cycle, child of the agent span |
+| `chat` | One per model call, child of the cycle span |
+
+Tool calls add Strands' own tool spans; they were not executed for this page.
+
+| Attribute | On | Value |
+| --- | --- | --- |
+| `gen_ai.operation.name` | all | `invoke_agent`, `execute_event_loop_cycle` or `chat` |
+| `gen_ai.system` | all | `strands-agents` |
+| `gen_ai.agent.name` | agent | The agent name |
+| `event_loop.cycle_id` | cycle | Cycle id |
+| `gen_ai.usage.input_tokens`, `.output_tokens`, `.total_tokens` (and `prompt_tokens`, `completion_tokens`) | agent, chat | Token usage |
+| `gen_ai.server.request.duration` | chat | Model latency in ms |
+| `gen_ai.usage.cache_read_input_tokens`, `gen_ai.usage.cache_write_input_tokens` | agent | Cache usage (also under the `cache_read.input_tokens` and `cache_creation.input_tokens` names) |
+
+Future AGI reads `gen_ai.operation.name` and `gen_ai.agent.name` on ingestion. It maps `chat` to the LLM type and `execute_tool` to Tool; `invoke_agent` and `execute_event_loop_cycle` are not in its mapping, so those spans show the type Unknown. Strands does not set `gen_ai.span.kind`.
+
+Open **Observe**, select the project you named in `register(...)`, and open **Tracing**. You see a trace per agent call with the agent span on top and the cycle and model spans beneath it. If nothing arrives, work through [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
+
+## Using the helper function
+
+`configure_strands_tracing` is available if you want it, but note the two behaviours in the warning above.
+
+```python
+from traceai_strands import configure_strands_tracing
+
+# Only after register(..., set_global_tracer_provider=True)
+configure_strands_tracing(tracer_provider=trace_provider, enable_metrics=False)
+```
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| No spans appear, no error | The tracer provider is not global. Add `set_global_tracer_provider=True` to `register()`, and create the agent after registering. |
+| Repeated `Transient error ... localhost:4318` warnings | `configure_strands_tracing()` added a second OTLP exporter. Remove the call (the verified path does not need it), or set `OTEL_EXPORTER_OTLP_ENDPOINT` to a reachable collector. |
+| Many spans named after event dictionaries | That is `StrandsCallbackHandler`. Remove `callback_handler=StrandsCallbackHandler(...)` from the agent. |
+| `ModuleNotFoundError: strands.telemetry` | Install `strands-agents[otel]`. |
+
+
+## Next steps
+
+- [All traceAI integrations](/docs/integrations/traceai)
+- [`register()` reference](/docs/sdk/tracing/register) and [environment variables](/docs/sdk/tracing/environment-variables)
+- [Add your own attributes, metadata and tags](/docs/sdk/tracing/add-attributes-metadata-tags) to the spans this package creates
+- [Spans](/docs/observe/concepts/spans) and [traces](/docs/observe/concepts/traces) explained
