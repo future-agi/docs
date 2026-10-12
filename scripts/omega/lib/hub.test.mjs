@@ -21,8 +21,14 @@ test('merging catalogs: sorted, remixes recomputed, same files twice count once,
   assert.throws(() => mergeCatalogs([{ entries: [entry('a-a-a')] }, { entries: [entry('a-a-a', { digest: 'sha256:other' })] }], { commit: 'x' }), /different files/);
 });
 
-const OMEGA = process.env.OMEGA_REPO ?? '/Users/nikhilpareek/Documents/futureAGI/code/core/oss-wave2/hub';
-test('a real checkout builds the same bytes twice, with bundles and casts', { skip: !existsSync(`${OMEGA}/packages/hub/src/index.mjs`) }, async () => {
+// As with sync:hub and check:hub there is no default Omega checkout: this test reads OMEGA_REPO and skips, saying why, without it.
+const OMEGA = process.env.OMEGA_REPO;
+const realCheckoutSkip = !OMEGA
+  ? 'set OMEGA_REPO to an omega checkout to run this test'
+  : !existsSync(`${OMEGA}/packages/hub/src/index.mjs`)
+    ? `OMEGA_REPO (${OMEGA}) has no packages/hub/src/index.mjs`
+    : false;
+test('a real checkout builds the same bytes twice, with bundles and casts', { skip: realCheckoutSkip }, async () => {
   const commit = 'a'.repeat(40);
   const first = await buildHubOutput({ omega: OMEGA, commit });
   const second = await buildHubOutput({ omega: OMEGA, commit });

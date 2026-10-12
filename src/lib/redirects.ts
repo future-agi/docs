@@ -1,3 +1,5 @@
+import { referenceRedirects } from './reference/redirects.mjs';
+
 // Auto-generated redirect map: old Mintlify URLs → new docs URLs
 // 275 redirects from futureagi.mintlify.app
 export const redirectMap: Record<string, string> = {
@@ -376,6 +378,9 @@ export const redirectMap: Record<string, string> = {
   '/sdk-reference/python-sdk-client': '/docs/sdk',
   '/sdk-reference/testcase': '/docs/sdk/testcase',
   '/sdk-reference/tracing': '/docs/sdk/tracing',
+  // Orphaned self-hosting pages removed with the Standalone / Distributed / Helm rewrite
+  '/docs/self-hosting/docker-compose': '/docs/self-hosting/installation',
+  '/docs/self-hosting/configuration': '/docs/self-hosting/configuration/system',
   '/docs/self-hosting/environment': '/docs/self-hosting/configuration/environment',
   '/docs/simulation/features/run-simulation': '/docs/simulation/guides/run-voice-simulation',
   '/docs/simulation/features/simulation-using-sdk': '/docs/simulation/guides/run-chat-simulation',
@@ -483,3 +488,13 @@ export const redirectMap: Record<string, string> = {
   '/docs/tracing/auto/vercel': '/docs/integrations/traceai/vercel',
   '/docs/tracing/auto/vertexai': '/docs/integrations/traceai/vertexai',
 };
+
+/**
+ * Reference redirects. '/reference/javascript/*' and former package slugs are live now.
+ * The old '/docs/api/**' pages stay (they still build, so their redirect would never
+ * fire): their targets are in apiRedirectMap, to be merged into redirectMap and the
+ * pages deleted when the reference goes live.
+ */
+const referenceMap = referenceRedirects();
+export const apiRedirectMap: Record<string, string> = Object.fromEntries(Object.entries(referenceMap).filter(([k]) => k.startsWith('/docs/')));
+for (const [from, to] of Object.entries(referenceMap)) if (from.startsWith('/reference/')) redirectMap[from] = to;

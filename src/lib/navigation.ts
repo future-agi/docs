@@ -64,13 +64,18 @@ export const tabNavigation: NavTab[] = [
               { title: 'Overview', href: '/docs/self-hosting' },
               { title: 'Requirements', href: '/docs/self-hosting/requirements' },
               { title: 'Installation', href: '/docs/self-hosting/installation' },
+              { title: 'Helm (Kubernetes)', href: '/docs/self-hosting/helm' },
+              { title: 'Container images', href: '/docs/self-hosting/images' },
               {
                 title: 'Configuration',
                 items: [
+                  { title: 'First-run setup', href: '/docs/self-hosting/configuration/launch-mode' },
                   { title: 'System configuration', href: '/docs/self-hosting/configuration/system' },
                   { title: 'Environment variables', href: '/docs/self-hosting/configuration/environment' },
+                  { title: 'Configuration reference', href: '/docs/self-hosting/configuration/reference' },
                   { title: 'Profiles', href: '/docs/self-hosting/configuration/profiles' },
-                  { title: 'Launch mode', href: '/docs/self-hosting/configuration/launch-mode' },
+                  { title: 'Users & sign-in', href: '/docs/self-hosting/user-management' },
+                  { title: 'Telemetry', href: '/docs/self-hosting/configuration/telemetry' },
                 ]
               },
               {
@@ -84,6 +89,7 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Upgrades & rollback', href: '/docs/self-hosting/production/upgrades-rollback' },
                 ]
               },
+              { title: 'Local development', href: '/docs/self-hosting/development' },
               { title: 'Troubleshooting & FAQs', href: '/docs/self-hosting/troubleshooting' },
               { title: 'Support', href: '/docs/self-hosting/support' },
             ]
@@ -395,6 +401,7 @@ export const tabNavigation: NavTab[] = [
                 ]
               },
               { title: 'Create a custom eval', href: '/docs/evaluation/guides/custom-evals' },
+              { title: 'Write a code eval', href: '/docs/evaluation/guides/code-evals' },
               { title: 'Build a composite evals', href: '/docs/evaluation/guides/composite-evals' },
               { title: 'Set up guardrails', href: '/docs/evaluation/guides/guardrails' },
               { title: 'Add ground truth', href: '/docs/evaluation/guides/ground-truth' },
@@ -579,6 +586,12 @@ export const tabNavigation: NavTab[] = [
               { title: 'Use the MCP Server in your IDE', href: '/docs/falcon-ai/guides/use-the-mcp-server' },
             ]
           },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'MCP server tool reference', href: '/docs/falcon-ai/reference/mcp-tools' },
+            ]
+          },
         ]
       },
       {
@@ -617,6 +630,8 @@ export const tabNavigation: NavTab[] = [
               { title: 'Users', href: '/docs/observe/concepts/users' },
               { title: 'Voice observability', href: '/docs/observe/concepts/voice-observability' },
               { title: 'Observability model', href: '/docs/observe/concepts/observability-model' },
+              { title: 'What a good trace looks like', href: '/docs/observe/concepts/good-traces' },
+              { title: 'Token and cost tracking', href: '/docs/observe/concepts/token-and-cost' },
             ]
           },
           {
@@ -631,6 +646,10 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Display options', href: '/docs/observe/guides/explore-dashboard/display-options' },
                 ]
               },
+              { title: 'Custom dashboards and widgets', href: '/docs/observe/guides/custom-dashboards' },
+              { title: 'Share a trace', href: '/docs/observe/guides/share-a-trace' },
+              { title: 'Agent Graph and Agent Path', href: '/docs/observe/guides/agent-graph' },
+              { title: 'Compare app versions', href: '/docs/observe/guides/compare-app-versions' },
               { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
               { title: 'Voice Observability', href: '/docs/observe/features/voice' },
@@ -723,6 +742,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Commit & compare versions', href: '/docs/prompt/guides/commit-and-compare-versions' },
               { title: 'Evaluate prompt outputs', href: '/docs/prompt/guides/evaluate-prompt-outputs' },
               { title: 'Track prompt performance', href: '/docs/prompt/guides/track-prompt-performance' },
+              { title: 'Fetch prompts in production', href: '/docs/prompt/guides/fetch-prompts-in-production' },
               { title: 'Organize prompts in folders', href: '/docs/prompt/guides/organize-prompts-in-folders' },
             ]
           },
@@ -788,11 +808,14 @@ export const tabNavigation: NavTab[] = [
               { title: 'API Keys', href: '/docs/admin-settings/api-keys' },
               { title: 'Profile & Security', href: '/docs/admin-settings/profile-security' },
               { title: 'Organization Settings', href: '/docs/admin-settings/organization-settings' },
+              { title: 'Single Sign-On', href: '/docs/admin-settings/sso' },
               { title: 'User Management', href: '/docs/admin-settings/user-management' },
               { title: 'Workspace Management', href: '/docs/admin-settings/workspace-management' },
               { title: 'AI Providers', href: '/docs/admin-settings/ai-providers' },
               { title: 'Integrations', href: '/docs/admin-settings/integrations' },
               { title: 'Usage Summary', href: '/docs/admin-settings/usage-summary' },
+              { title: 'Data Retention', href: '/docs/admin-settings/data-retention' },
+              { title: 'Delete Data', href: '/docs/admin-settings/delete-data' },
             ]
           },
           { title: 'Roles & Permissions', href: '/docs/roles-and-permissions' },
@@ -830,6 +853,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Guides',
             items: [
               { title: 'Connect your agent', href: '/docs/simulation/guides/connect-your-agent' },
+              { title: 'Simulation environments', href: '/docs/simulation/guides/environments' },
               { title: 'Create scenarios', href: '/docs/simulation/guides/create-scenarios' },
               { title: 'Create personas', href: '/docs/simulation/guides/create-personas' },
               {
@@ -911,6 +935,7 @@ export const tabNavigation: NavTab[] = [
         items: [
           { title: 'Overview', href: '/docs/integrations' },
           { title: 'Omega', href: '/docs/integrations/omega', badge: 'New' },
+          { title: 'OpenTelemetry (OTLP)', href: '/docs/integrations/opentelemetry' },
           {
             title: 'LLM Providers',
             items: [
@@ -924,6 +949,14 @@ export const tabNavigation: NavTab[] = [
               { title: 'MistralAI', href: '/docs/integrations/traceai/mistralai' },
               { title: 'Together AI', href: '/docs/integrations/traceai/togetherai' },
               { title: 'Ollama', href: '/docs/integrations/traceai/ollama' },
+              { title: 'Cerebras', href: '/docs/integrations/traceai/cerebras' },
+              { title: 'Cohere', href: '/docs/integrations/traceai/cohere' },
+              { title: 'DeepSeek', href: '/docs/integrations/traceai/deepseek' },
+              { title: 'Fireworks AI', href: '/docs/integrations/traceai/fireworks' },
+              { title: 'Hugging Face', href: '/docs/integrations/traceai/huggingface' },
+              { title: 'MiniMax', href: '/docs/integrations/traceai/minimax' },
+              { title: 'vLLM', href: '/docs/integrations/traceai/vllm' },
+              { title: 'xAI', href: '/docs/integrations/traceai/xai' },
               { title: 'Portkey', href: '/docs/integrations/traceai/portkey' },
             ]
           },
@@ -947,6 +980,26 @@ export const tabNavigation: NavTab[] = [
               { title: 'MCP', href: '/docs/integrations/traceai/mcp' },
               { title: 'Mastra', href: '/docs/integrations/traceai/mastra' },
               { title: 'Vercel AI SDK', href: '/docs/integrations/traceai/vercel' },
+              { title: 'A2A', href: '/docs/integrations/traceai/a2a' },
+              { title: 'Agno', href: '/docs/integrations/traceai/agno' },
+              { title: 'BeeAI', href: '/docs/integrations/traceai/beeai' },
+              { title: 'Claude Agent SDK', href: '/docs/integrations/traceai/claude-agent-sdk' },
+              { title: 'Pydantic AI', href: '/docs/integrations/traceai/pydantic-ai' },
+              { title: 'Strands Agents', href: '/docs/integrations/traceai/strands' },
+            ]
+          },
+          {
+            title: 'Vector Databases',
+            items: [
+              { title: 'Chroma', href: '/docs/integrations/traceai/chromadb' },
+              { title: 'LanceDB', href: '/docs/integrations/traceai/lancedb' },
+              { title: 'Milvus', href: '/docs/integrations/traceai/milvus' },
+              { title: 'MongoDB Atlas', href: '/docs/integrations/traceai/mongodb' },
+              { title: 'pgvector', href: '/docs/integrations/traceai/pgvector' },
+              { title: 'Pinecone', href: '/docs/integrations/traceai/pinecone' },
+              { title: 'Qdrant', href: '/docs/integrations/traceai/qdrant' },
+              { title: 'Redis', href: '/docs/integrations/traceai/redis' },
+              { title: 'Weaviate', href: '/docs/integrations/traceai/weaviate' },
             ]
           },
           {
@@ -1228,6 +1281,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Log prompt templates', href: '/docs/sdk/tracing/log-prompt-templates' },
               { title: 'Events, exceptions & status', href: '/docs/sdk/tracing/add-events-exceptions-status' },
               { title: 'Mask attributes', href: '/docs/sdk/tracing/mask-span-attributes' },
+              { title: 'Short-lived processes', href: '/docs/sdk/tracing/short-lived-processes' },
               { title: 'Create tool spans', href: '/docs/sdk/tracing/create-tool-spans' },
               { title: 'Get span context', href: '/docs/sdk/tracing/get-current-span-context' },
               { title: 'In-line evals', href: '/docs/sdk/tracing/in-line-evals' },

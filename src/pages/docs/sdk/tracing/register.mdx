@@ -28,14 +28,26 @@ Creates an OpenTelemetry tracer provider configured to export spans to your Futu
     | `project_version_name` | str / None | None | Version label (EXPERIMENT only) |
     | `eval_tags` | list / None | None | Evaluation configs for automated span scoring (EXPERIMENT only) |
     | `metadata` | dict / None | None | Custom metadata attached to all spans |
-    | `batch` | bool | True | True = BatchSpanProcessor, False = SimpleSpanProcessor |
+    | `batch` | bool | True | True = batch span processor, False = simple span processor (each span is exported as it ends) |
     | `set_global_tracer_provider` | bool | False | Register as the global OpenTelemetry default |
     | `headers` | dict / None | None | Custom HTTP headers (auto-populated from API keys if not set) |
     | `verbose` | bool | True | Print configuration details on startup |
     | `transport` | Transport | `HTTP` | `HTTP` or `GRPC` |
     | `semantic_convention` | SemanticConvention | `FI` | Attribute naming convention |
+    | `max_queue_size` | int / None | None (OpenTelemetry default 2048) | Spans buffered before new ones are dropped. Batch only |
+    | `schedule_delay_millis` | float / None | None (default 5000) | Delay between exports, in **milliseconds**. Batch only |
+    | `max_export_batch_size` | int / None | None (default 512) | Most spans in one export request. Must be at most `max_queue_size`. Batch only |
+    | `export_timeout_millis` | float / None | None (default 30000) | Batch export timeout, in **milliseconds**. Batch only |
+    | `span_exporter` | SpanExporter / None | None | Your own exporter. Replaces the default OTLP exporter, and `timeout` is then unused |
+    | `timeout` | float / None | None | Timeout of each request made by the default exporter, in **seconds** |
+    | `sampler` | Sampler / None | None (OpenTelemetry default, or `OTEL_TRACES_SAMPLER`) | Head sampler that decides which traces are recorded. See [Sampling](#sampling) |
+    | `span_limits` | SpanLimits / None | None | Caps on attributes, events and links per span. See [Cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size) |
+
+    The tuning parameters default to `None`, which means the matching OpenTelemetry environment variable (`OTEL_BSP_*`, `OTEL_TRACES_SAMPLER`) or the OpenTelemetry default applies. Passing a batch setting with `batch=False` emits a warning and is ignored.
 
     **Returns:** `TracerProvider` - pass this to `.instrument(tracer_provider=...)` on any instrumentor.
+
+    `register()` also installs an `atexit` hook and `SIGINT` / `SIGTERM` handlers that flush the queue. For Lambda, cron jobs and workers, see [Short-lived processes and serverless](/docs/sdk/tracing/short-lived-processes).
   </Tab>
   <Tab title="TypeScript">
     ```typescript
@@ -58,7 +70,7 @@ Creates an OpenTelemetry tracer provider configured to export spans to your Futu
     | `evalTags` | EvalTag[] | undefined | Evaluation configs (EXPERIMENT only) |
     | `sessionName` | string | undefined | Session name (OBSERVE only) |
     | `metadata` | Record | undefined | Custom metadata |
-    | `batch` | boolean | false | Use batch span processor |
+    | `batch` | boolean | false | Accepted, but in `@traceai/fi-core` 1.0.0 the provider keeps the simple processor whatever the value. See [Short-lived processes](/docs/sdk/tracing/short-lived-processes) |
     | `setGlobalTracerProvider` | boolean | true | Register as global provider |
     | `headers` | FIHeaders | undefined | Custom HTTP headers |
     | `verbose` | boolean | false | Verbose logging |
@@ -66,6 +78,8 @@ Creates an OpenTelemetry tracer provider configured to export spans to your Futu
     | `transport` | Transport | `HTTP` | `HTTP` or `GRPC` |
 
     **Returns:** `FITracerProvider`
+
+    There are no batch-tuning or `sampler` parameters in TypeScript. Sample with the standard `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` environment variables (see [Sampling](#sampling)), and call `await tracerProvider.forceFlush()` before a short-lived process ends.
   </Tab>
   <Tab title="Java">
     ```java
@@ -179,4 +193,90 @@ Controls how span attributes are named. We recommend `OTEL_GENAI` for standard O
 <Tip>
   Pass `semantic_convention=SemanticConvention.OTEL_GENAI` for the best interoperability with other OpenTelemetry tools.
 </Tip>
+
+## Sampling
+
+Sampling decides which traces are recorded at all. It happens when a trace starts (head sampling), so a dropped trace costs almost nothing: no attributes are stored and nothing is exported. Use it to cut volume and cost on high-traffic services.
+
+A sampler decides once per trace, at the root span. Wrap it in `ParentBased` so every child span follows its root's decision. Without that, a trace could keep a child and lose its root.
+
+<Tabs>
+  <Tab title="Python">
+    Pass any OpenTelemetry sampler to `register(sampler=...)`.
+
+    ```python
+    import random
+
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace.sampling import (
+        Decision,
+        ParentBased,
+        Sampler,
+        SamplingResult,
+    )
+
+    from fi_instrumentation import register
+    from fi_instrumentation.fi_types import ProjectType
+
+
+    class RandomRatio(Sampler):
+        """Keep a fixed fraction of new traces, chosen at random per trace."""
+
+        def __init__(self, rate: float):
+            self._rate = rate
+
+        def should_sample(self, parent_context, trace_id, name, kind=None,
+                          attributes=None, links=None, trace_state=None):
+            parent = trace.get_current_span(parent_context).get_span_context()
+            decision = (
+                Decision.RECORD_AND_SAMPLE
+                if random.random() < self._rate
+                else Decision.DROP
+            )
+            return SamplingResult(decision, attributes, parent.trace_state)
+
+        def get_description(self) -> str:
+            return f"RandomRatio{{{self._rate}}}"
+
+
+    trace_provider = register(
+        project_name="my-project",
+        project_type=ProjectType.OBSERVE,
+        # Children follow the decision made for their root span.
+        sampler=ParentBased(RandomRatio(0.1)),
+    )
+    ```
+
+    With this sampler, 5,000 traces of two spans each produced 472 roots and 472 children, about 10%, and no child without its root.
+
+    <Warning>
+      Do not use `TraceIdRatioBased` with `register()` in Python. The SDK generates trace IDs from UUID version 4 values, and the fixed variant bits of a UUID put the part of the ID that `TraceIdRatioBased` reads in a narrow band. The result is not the ratio you asked for: in a local run with 2,000 traces, rates of 0.1, 0.25 and 0.5 kept **none**, 0.6 kept about 40%, and 0.75 or more kept all. The same applies to `OTEL_TRACES_SAMPLER=traceidratio` and `parentbased_traceidratio` in Python: any `OTEL_TRACES_SAMPLER_ARG` below 0.75 gives the wrong fraction. Use a sampler that does not read the trace ID, such as the `RandomRatio` above. `ALWAYS_ON`, `ALWAYS_OFF` and `ParentBased` around either are unaffected.
+    </Warning>
+
+    A custom sampler can also decide on the span name or attributes. [Advanced tracing examples](/docs/sdk/tracing/advanced-tracing-examples) shows one that drops spans for a given `user.id`.
+  </Tab>
+  <Tab title="TypeScript">
+    `register()` has no `sampler` argument. The provider reads the standard OpenTelemetry environment variables when it starts:
+
+    ```bash
+    export OTEL_TRACES_SAMPLER=parentbased_traceidratio
+    export OTEL_TRACES_SAMPLER_ARG=0.1
+    ```
+
+    | `OTEL_TRACES_SAMPLER` | Behaviour |
+    |---|---|
+    | `always_on` | Record every trace |
+    | `always_off` | Record none |
+    | `traceidratio` | Record the fraction in `OTEL_TRACES_SAMPLER_ARG` (0 to 1) |
+    | `parentbased_traceidratio` | The same for new traces; spans follow their parent's decision |
+
+    In a local run of 200 traces, `traceidratio` with an argument of 0.1, 0.5 and 0.9 exported 16, 100 and 178 traces. `always_off` exported none.
+  </Tab>
+</Tabs>
+
+### What sampling does to the rest of Future AGI
+
+- Evaluations, dashboards, alerts and cost totals only see the traces that were recorded. A 10% sample shows 10% of your traffic, not an estimate of 100%.
+- A dropped trace cannot be recovered later. Sampling here cannot keep "all traces with errors", because the decision is made before the trace has finished.
+- Sampling is separate from [masking](/docs/sdk/tracing/mask-span-attributes), which keeps the trace but hides parts of it.
 

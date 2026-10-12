@@ -1,0 +1,345 @@
+---
+title: "Send OpenTelemetry traces directly"
+description: "Export traces to Future AGI from any OpenTelemetry SDK or Collector over OTLP: endpoints, API key headers, required resource attributes and troubleshooting."
+---
+
+## About
+
+Future AGI accepts standard OpenTelemetry Protocol (OTLP) traces. You do not need a Future AGI SDK: any OpenTelemetry SDK, in any language, or an OpenTelemetry Collector can send spans straight to the platform, and they appear in [Observe](/docs/observe) like spans from the Future AGI SDKs.
+
+```
+Your app (any OTel SDK)  ──OTLP/HTTP──►  Future AGI  /tracer/v1/traces
+Your app ─► OTel Collector ──OTLP/HTTP or gRPC──►     (fi-collector → ClickHouse → Observe)
+```
+
+Three things make a request work. Everything else on this page is detail on those three:
+
+1. **The right URL**: `<base URL>/tracer/v1/traces` for OTLP/HTTP.
+2. **Both keys as headers**: `X-Api-Key` and `X-Secret-Key`.
+3. **`project_name` on the resource**: not on the span.
+
+The Future AGI SDKs (`fi-instrumentation-otel` and `@traceai/fi-core`) are OpenTelemetry SDKs with these three things filled in for you. If your app is Python or TypeScript and you want that, use [Set up tracing](/docs/sdk/tracing/set-up-tracing). Use this page when you already have OpenTelemetry in place, work in another language, or run a Collector.
+
+## When to use
+
+- **You already export OpenTelemetry traces** to another backend and want to add or switch to Future AGI without changing your instrumentation.
+- **Your language has no Future AGI SDK**: Go, Ruby, Rust, PHP, .NET and others all work, because the protocol is the standard one.
+- **You run an OpenTelemetry Collector** and want one place to fan traces out to several backends.
+- **You self-host** Future AGI and need the receiver ports and paths for your own network setup.
+
+## Endpoints
+
+| Where | OTLP/HTTP | OTLP/gRPC |
+|---|---|---|
+| Future AGI Cloud | `https://api.futureagi.com/tracer/v1/traces` | `grpc.futureagi.com` (the address the Future AGI SDKs use by default for gRPC) |
+| Self-hosted, Docker Compose | `http://localhost:4318/tracer/v1/traces` | `localhost:4317` |
+| Self-hosted, inside a Kubernetes cluster | `http://<release>-fi-collector.<namespace>.svc:4318/tracer/v1/traces` | `<release>-fi-collector.<namespace>.svc:4317` |
+| Self-hosted, through a Gateway or Ingress | `https://<api or otlp host>/tracer/v1/traces` | the host set in `gatewayApi.otlpGrpc.host`, port 443 |
+
+Notes:
+
+- The receiver (`fi-collector`) listens on **4317** for gRPC and **4318** for HTTP. Docker Compose publishes both on `127.0.0.1` by default, and the ports can be changed with `FI_COLLECTOR_OTLP_PORT` and `FI_COLLECTOR_OTLP_HTTP_PORT`.
+- The receiver serves the HTTP signal at **both** `/tracer/v1/traces` and `/v1/traces`. Use `/tracer/v1/traces`: it is the path the Future AGI SDKs and the platform's own setup screen use.
+- `/tracer/v1/traces` is served by `fi-collector` behind your ingress, not by the Django API. A plain Django server without the collector in front does not accept traces.
+- A Gateway API route forwards `/v1/traces` and `/tracer/v1/traces` to the collector. The chart's plain Ingress option (`ingress.otlp.enabled`) is documented to route `/v1/traces` on the API host. Check that your ingress forwards `/tracer/v1/traces` too if your clients use that path, which the Future AGI Python SDK always does.
+- For self-hosted installs, the app shows the right base URL in its SDK snippet and setup screen. For the Kubernetes chart, set `urls.otlp` when you expose the collector another way. See [Self-hosting](/docs/self-hosting).
+
+## Authentication
+
+Send both keys on every request. Create them in your workspace settings: see [Get your API keys](/docs/admin-settings).
+
+| Transport | How |
+|---|---|
+| OTLP/HTTP | Headers `X-Api-Key: <api key>` and `X-Secret-Key: <secret key>` |
+| OTLP/HTTP, alternative | `Authorization: Basic <base64 of "api key:secret key">`, the form the Langfuse SDK sends |
+| OTLP/gRPC | Metadata `x-api-key` and `x-secret-key` (gRPC lowercases metadata keys) |
+
+A request with either key missing is rejected with `401`. The platform resolves the keys to an organization and workspace, so the traces land in the workspace that owns the key.
+
+## Resource attributes
+
+Future AGI reads the project from the **resource** of each batch of spans, not from individual spans.
+
+| Resource attribute | Required | Value |
+|---|---|---|
+| `project_name` | **Yes** | The project the traces belong to. If a project with this name does not exist in the key's workspace, it is created automatically as an `observe` project |
+| `project_type` | Recommended | `observe` for production tracing. It is what turns on end-user records for `user.id` |
+
+If any resource in a request has no `project_name`, the **whole request** is rejected with `400`, even if other resources in it are fine. The most common cause is putting `project_name` on a span instead of the resource.
+
+## Send traces from code
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+    ```
+
+    ```python
+    import os
+
+    from opentelemetry import trace
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    base_url = os.getenv("FI_BASE_URL", "https://api.futureagi.com")
+
+    provider = TracerProvider(
+        # project_name and project_type go on the RESOURCE.
+        resource=Resource.create(
+            {
+                "project_name": os.getenv("FI_PROJECT_NAME", "my-app"),
+                "project_type": "observe",
+            }
+        )
+    )
+    provider.add_span_processor(
+        BatchSpanProcessor(
+            OTLPSpanExporter(
+                endpoint=f"{base_url}/tracer/v1/traces",
+                headers={
+                    "X-Api-Key": os.getenv("FI_API_KEY", ""),
+                    "X-Secret-Key": os.getenv("FI_SECRET_KEY", ""),
+                },
+            )
+        )
+    )
+    trace.set_tracer_provider(provider)
+
+    tracer = trace.get_tracer("my-app")
+    with tracer.start_as_current_span("hello") as span:
+        span.set_attribute("session.id", "session-1")
+        span.set_attribute("user.id", "user-1")
+
+    provider.force_flush()
+    ```
+
+    The batch processor sends spans on a timer, so call `provider.force_flush()` before a short script or function ends. See [Short-lived processes and serverless](/docs/sdk/tracing/short-lived-processes).
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @opentelemetry/api @opentelemetry/sdk-trace-node @opentelemetry/exporter-trace-otlp-http @opentelemetry/resources
+    ```
+
+    ```typescript
+    import { NodeTracerProvider, BatchSpanProcessor } from "@opentelemetry/sdk-trace-node";
+    import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
+    import { resourceFromAttributes } from "@opentelemetry/resources";
+
+    const baseUrl = process.env.FI_BASE_URL ?? "https://api.futureagi.com";
+
+    export const provider = new NodeTracerProvider({
+      // project_name and project_type must be on the RESOURCE, not on spans.
+      resource: resourceFromAttributes({
+        project_name: process.env.FI_PROJECT_NAME ?? "my-app",
+        project_type: "observe",
+      }),
+      spanProcessors: [
+        new BatchSpanProcessor(
+          new OTLPTraceExporter({
+            url: `${baseUrl}/tracer/v1/traces`,
+            headers: {
+              "X-Api-Key": process.env.FI_API_KEY ?? "",
+              "X-Secret-Key": process.env.FI_SECRET_KEY ?? "",
+            },
+          }),
+        ),
+      ],
+    });
+    provider.register();
+    ```
+
+    Import this file first in your entry point. Then create spans with `trace.getTracer("my-app")` from `@opentelemetry/api`, and call `await provider.forceFlush()` before a short-lived process ends.
+  </Tab>
+  <Tab title="Environment variables only">
+    Most OpenTelemetry SDKs read the standard `OTEL_*` variables, so you can configure the export without code. This is Python; other SDKs have the same variables.
+
+    ```bash
+    export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="https://api.futureagi.com/tracer/v1/traces"
+    export OTEL_EXPORTER_OTLP_TRACES_HEADERS="X-Api-Key=your-api-key,X-Secret-Key=your-secret-key"
+    export OTEL_RESOURCE_ATTRIBUTES="project_name=my-app,project_type=observe"
+    ```
+
+    ```python
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    # Endpoint, headers and resource attributes all come from the environment.
+    provider = TracerProvider()
+    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+    ```
+
+    `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is used as the full URL, so it must include `/tracer/v1/traces`. The variable without `TRACES` (`OTEL_EXPORTER_OTLP_ENDPOINT`) is a base URL to which the SDK appends `/v1/traces` for HTTP; that path is also accepted by the receiver, but the explicit form above is the one to use.
+  </Tab>
+</Tabs>
+
+Run the first example against a local receiver to see the request without touching a real project. The throwaway receiver in [Short-lived processes and serverless](/docs/sdk/tracing/short-lived-processes#check-it-locally) works unchanged: set `FI_BASE_URL` to it and the headers, path and resource arrive as shown above.
+
+## Send traces through an OpenTelemetry Collector
+
+Run a Collector next to your apps when you want batching, retries or several destinations in one place. The apps send OTLP to the Collector; the Collector sends it to Future AGI.
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # Future AGI reads the project from the resource, not from spans.
+  resource/futureagi:
+    attributes:
+      - key: project_name
+        value: my-app
+        action: upsert
+      - key: project_type
+        value: observe
+        action: upsert
+  batch:
+    send_batch_size: 512
+    timeout: 5s
+
+exporters:
+  otlphttp/futureagi:
+    traces_endpoint: ${env:FI_BASE_URL}/tracer/v1/traces
+    headers:
+      X-Api-Key: ${env:FI_API_KEY}
+      X-Secret-Key: ${env:FI_SECRET_KEY}
+    # fi-collector reads the request body as sent and does not decode
+    # Content-Encoding, so turn the exporter's default gzip off.
+    compression: none
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [resource/futureagi, batch]
+      exporters: [otlphttp/futureagi]
+```
+
+Set the environment of the Collector process:
+
+```bash
+export FI_BASE_URL="https://api.futureagi.com"
+export FI_API_KEY="your-api-key"
+export FI_SECRET_KEY="your-secret-key"
+```
+
+This file was run with `otelcol-contrib` 0.162.0: it passed `otelcol-contrib validate`, and a span sent to the Collector's HTTP receiver reached a local receiver at `/tracer/v1/traces` carrying both key headers and no `Content-Encoding`. With the `compression: none` line removed, the same run sent a gzip body, which a receiver that does not decode gzip cannot parse.
+
+### Collector to a self-hosted install over gRPC
+
+A self-hosted install receives gRPC on port 4317. Use the `otlp` (gRPC) exporter and send the keys as headers:
+
+```yaml
+exporters:
+  otlp/futureagi:
+    endpoint: ${env:FI_COLLECTOR_HOST}:4317
+    tls:
+      insecure: true # plain text inside your own network; use TLS across the internet
+    headers:
+      x-api-key: ${env:FI_API_KEY}
+      x-secret-key: ${env:FI_SECRET_KEY}
+```
+
+Add `otlp/futureagi` to the `exporters` list of your pipeline in place of `otlphttp/futureagi`. The `resource/futureagi` processor above is still needed. This snippet validated with `otelcol-contrib validate` as part of a complete pipeline.
+
+### Send to Future AGI and another backend
+
+Use one pipeline per destination, so the `project_name` and `project_type` attributes are added only on the path to Future AGI:
+
+This is the `service` section only. It validated with `otelcol-contrib validate` together with the receivers, processors and exporters above and an `otlphttp/other` exporter for your second backend.
+
+```yaml
+service:
+  pipelines:
+    traces/futureagi:
+      receivers: [otlp]
+      processors: [resource/futureagi, batch]
+      exporters: [otlphttp/futureagi]
+    traces/other:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/other]
+```
+
+## Limits and protocol details
+
+| Item | Value |
+|---|---|
+| HTTP methods | `POST` only. Anything else returns `405` |
+| HTTP content types | `application/x-protobuf` and `application/json`. Anything else returns `415` |
+| Compression on HTTP | Not decoded by the receiver. Send uncompressed (`OTEL_EXPORTER_OTLP_COMPRESSION` unset or `none`) |
+| Largest HTTP body | 16 MiB. Larger returns `413` |
+| Largest gRPC message | 16 MiB by default; self-hosted installs can change it with `FI_GRPC_MAX_RECV_MIB` |
+| Response | `200` with an empty OTLP response, in the same content type as the request |
+| Delivery | At least once. A batch the receiver cannot write to storage is kept in a dead-letter file rather than dropped |
+
+For a long-lived exporter, the OpenTelemetry batch size and timeout settings (`OTEL_BSP_*`) decide how many spans go in each request. Keep requests well under the 16 MiB limit: very large prompts and outputs are the usual cause of an oversized request. See [Cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size).
+
+## Attributes Future AGI reads
+
+You can send any attributes, and they are all stored and shown on the span. A few well-known keys are read to fill the structured fields in Observe. The receiver accepts the names from several conventions, so spans from OpenInference, OpenLLMetry and OpenTelemetry GenAI instrumentation work without renaming.
+
+| What it fills | Attribute names, first one present wins |
+|---|---|
+| Span type | `fi.span.kind`, `gen_ai.span.kind`, `llm.request.type`, `openinference.span.kind`; then `gen_ai.operation.name` |
+| Model | `llm.model_name`, `gen_ai.request.model`, `gen_ai.response.model`, `llm.request.model` |
+| Provider | `gen_ai.provider.name`, `llm.system`, `gen_ai.system`, `llm.vendor`, `llm.provider` |
+| Prompt tokens | `llm.token_count.prompt`, `gen_ai.usage.input_tokens`, `llm.usage.prompt_tokens` |
+| Completion tokens | `llm.token_count.completion`, `gen_ai.usage.output_tokens`, `llm.usage.completion_tokens` |
+| Total tokens | `llm.token_count.total`, `gen_ai.usage.total_tokens`, `llm.usage.total_tokens` (the sum of prompt and completion when absent) |
+| Cost (total) | `gen_ai.cost.total`, `llm.cost.total` |
+| Cost (parts, added together) | `gen_ai.cost.input` and `gen_ai.cost.output`, or `llm.cost.prompt` and `llm.cost.completion` |
+| End user | `user.id`, with `user.id.type`, `user.id.hash` and `user.metadata` (on `observe` projects) |
+| Session | `session.id` |
+
+How a few of them behave:
+
+- **Span type** is lowercased and must be one of `tool`, `chain`, `llm`, `retriever`, `embedding`, `agent`, `reranker`, `guardrail`, `evaluator`, `conversation` or `unknown`. Anything else becomes `unknown`. From `gen_ai.operation.name`, the values `chat`, `generate_content` and `text_completion` map to `llm`, `embeddings` to `embedding`, `execute_tool` to `tool`, and `invoke` to `chain`. Set the span type: spans left `unknown` are harder to filter and evaluate.
+- **Cost** you send is used as it is. When a span has a model and token counts but no cost, the receiver prices it from a model pricing table, with a per-organization fallback for custom models. If neither applies, the cost is `0`.
+- **Message content** (`llm.prompt`, `llm.completion`, `llm.messages`, `input.value`, `output.value`, `retrieval.documents`, `embedding.embeddings`) is stored as a JSON payload on the span instead of in the typed attribute maps.
+- The Future AGI SDK attribute names are listed on [Semantic conventions](/docs/sdk/tracing/semantic-conventions). To get those attributes from OpenTelemetry instrumentation libraries, use [traceAI instrumentors](/docs/integrations/traceai).
+
+## Troubleshooting
+
+| Response or symptom | Cause | Fix |
+|---|---|---|
+| `401` with `missing credentials` | `X-Api-Key` or `X-Secret-Key` is missing, or a proxy removes custom headers | Set both headers. Check that a gateway or Collector in between forwards them |
+| `401` with `authentication failed` | The keys are wrong, revoked, or belong to another deployment | Create a new key pair in the workspace settings and use the matching base URL |
+| `400` mentioning `no project_name` | `project_name` is not on the resource of every `ResourceSpans` in the request | Put it in `Resource.create(...)`, `OTEL_RESOURCE_ATTRIBUTES` or a Collector `resource` processor |
+| `400` mentioning `decode protobuf` | The body is not a valid OTLP protobuf message: compressed, truncated, or not OTLP | Turn compression off; check the content type matches the body |
+| `413` | Request body over 16 MiB | Reduce the batch size (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`) or cap attribute size |
+| `415` | Content type other than `application/x-protobuf` or `application/json` | Use the OTLP/HTTP exporter, not a custom client |
+| `429` (gRPC `ResourceExhausted`) | The organization's tracing usage quota is used up | Read the response body; it names the reason. Check the plan and usage of the organization that owns the key |
+| `503` | The platform could not reach its authentication store | Retry with backoff; on a self-hosted install check the collector's database connection |
+| `404` | The request reached the Django API instead of the collector | Route `/tracer/v1/traces` to `fi-collector` in your ingress; the Django API does not serve it |
+| Exporter logs success but nothing shows in Observe | Wrong workspace or project name; the project is shown under a different name | Open the workspace that owns the keys and look for the `project_name` you set. A new name creates a new project |
+| Traces appear with no user or session | `user.id` and `session.id` are span attributes, not resource attributes | Set them with `span.set_attribute(...)`. User records need `project_type` `observe` on the resource |
+| Self-hosted: `Connection refused` on 4317 or 4318 | The ports are bound to `127.0.0.1` by default, or no route is exposed | Call from the same host, or publish the collector with a LoadBalancer, Gateway or Ingress |
+| Spans from a Lambda or short script are missing | The process ended before the batch was sent | Flush before exit: [Short-lived processes and serverless](/docs/sdk/tracing/short-lived-processes) |
+
+To prove an integration end to end, with the keys, the route and the span fields checked by a script that passes or names the failing check, follow [Instrument and verify](/docs/cookbook/quickstart/instrument-and-verify).
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Set up tracing" icon="gear" href="/docs/sdk/tracing/set-up-tracing">
+    The Future AGI SDK, which fills in the URL, headers and resource for you.
+  </Card>
+  <Card title="Instrument and verify" icon="circle-check" href="/docs/cookbook/quickstart/instrument-and-verify">
+    Add tracing to an app and prove it worked with ten checks.
+  </Card>
+  <Card title="Auto instrumentation" icon="wand-magic-sparkles" href="/docs/integrations/traceai">
+    Framework and provider instrumentors that emit the attributes above.
+  </Card>
+  <Card title="Self-hosting" icon="server" href="/docs/self-hosting">
+    Run the platform and the collector yourself.
+  </Card>
+</CardGroup>
