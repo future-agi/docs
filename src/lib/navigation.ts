@@ -617,6 +617,8 @@ export const tabNavigation: NavTab[] = [
               { title: 'Users', href: '/docs/observe/concepts/users' },
               { title: 'Voice observability', href: '/docs/observe/concepts/voice-observability' },
               { title: 'Observability model', href: '/docs/observe/concepts/observability-model' },
+              { title: 'What a good trace looks like', href: '/docs/observe/concepts/good-traces' },
+              { title: 'Token and cost tracking', href: '/docs/observe/concepts/token-and-cost' },
             ]
           },
           {
@@ -631,6 +633,10 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Display options', href: '/docs/observe/guides/explore-dashboard/display-options' },
                 ]
               },
+              { title: 'Custom dashboards and widgets', href: '/docs/observe/guides/custom-dashboards' },
+              { title: 'Share a trace', href: '/docs/observe/guides/share-a-trace' },
+              { title: 'Agent Graph and Agent Path', href: '/docs/observe/guides/agent-graph' },
+              { title: 'Compare app versions', href: '/docs/observe/guides/compare-app-versions' },
               { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
               { title: 'Voice Observability', href: '/docs/observe/features/voice' },
