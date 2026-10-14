@@ -268,3 +268,29 @@ document.addEventListener('keydown', (e) => {
   n.focus();
   n.click();
 });
+
+// A table that scrolls sideways must be reachable from the keyboard (WCAG 2.1.1). Only wraps that
+// actually overflow become a focusable, labelled region, so narrow tables add no extra tab stops.
+function syncScrollableTables() {
+  document.querySelectorAll('.ref-table-wrap').forEach((w) => {
+    const scrolls = w.clientWidth > 0 && w.scrollWidth > w.clientWidth + 1;
+    if (scrolls) {
+      const t = w.querySelector('table');
+      const cap = t && t.querySelector('caption');
+      const name = (t && t.getAttribute('aria-label')) || (cap && cap.textContent.trim()) || 'Table';
+      w.setAttribute('tabindex', '0');
+      w.setAttribute('role', 'region');
+      w.setAttribute('aria-label', name + ' (scrolls sideways)');
+    } else if (w.getAttribute('role') === 'region') {
+      w.removeAttribute('tabindex');
+      w.removeAttribute('role');
+      w.removeAttribute('aria-label');
+    }
+  });
+}
+let tableSyncTimer = 0;
+const scheduleTableSync = () => { clearTimeout(tableSyncTimer); tableSyncTimer = setTimeout(syncScrollableTables, 100); };
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', syncScrollableTables);
+else syncScrollableTables();
+window.addEventListener('resize', scheduleTableSync);
+document.addEventListener('click', (e) => { if (e.target && e.target.getAttribute && e.target.getAttribute('role') === 'tab') scheduleTableSync(); });
