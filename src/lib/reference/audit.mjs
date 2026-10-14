@@ -15,7 +15,8 @@ import { hrefOf } from './model.mjs';
 
 export function auditModel(model) {
   const bad = [];
-  const check = (from, target, what) => { if (target && !hrefOf(model, target)) bad.push(`${from}: ${what} ${target} has no page`); };
+  // A target that publish.exclude hid is printed as plain text on purpose (plan D1), not a broken link.
+  const check = (from, target, what) => { if (target && !hrefOf(model, target) && !model.excludedIds?.has(target.split('#')[0])) bad.push(`${from}: ${what} ${target} has no page`); };
   const text = (from, tt) => { for (const r of tt?.refs || []) if (r.target) check(from, r.target, 'type link'); };
   const sig = (from, g) => {
     text(from, g.text); for (const p of [...(g.parameters || []), ...(g.typeParameters || [])]) { text(from, p.type); for (const q of p.properties || []) text(from, q.type); }

@@ -130,6 +130,7 @@ export function excludedBy(cfg) {
 export function buildModel(shards, opts = {}) {
   const cfg = opts.config || referenceConfig();
   const excluded = excludedBy(cfg);
+  const excludedIds = new Set(); // what publish.exclude hid: a link to one of these prints as plain text
   const packages = new Map(); // id -> entry
   const modules = new Map(); // id -> { mod, pkgId, symbols: [], route, root }
   const symbols = new Map();
@@ -157,7 +158,7 @@ export function buildModel(shards, opts = {}) {
       entry.modules.push(m);
     }
     for (const s of shard.symbols) {
-      if (excluded(s)) { const m = modules.get(s.module); if (m) m.excluded = (m.excluded || 0) + 1; continue; }
+      if (excluded(s)) { excludedIds.add(s.id); const m = modules.get(s.module); if (m) m.excluded = (m.excluded || 0) + 1; continue; }
       if (symbols.has(s.id)) { problems.push(`duplicate symbol ${s.id}`); continue; }
       symbols.set(s.id, s);
       symModule.set(s.id, s.module);
@@ -226,7 +227,7 @@ export function buildModel(shards, opts = {}) {
   }
   for (const s of pageSymbols) addRoute(routeOf(s.id), { type: 'symbol', id: s.id });
 
-  return { packages, modules, symbols, symModule, symTopic, routes, toolByOperation, callsBySymbol, implementedBy, problems, config: cfg, fixtures: !!opts.fixtures, sidebarCache: new Map() };
+  return { packages, modules, symbols, symModule, symTopic, routes, toolByOperation, callsBySymbol, implementedBy, problems, excludedIds, config: cfg, fixtures: !!opts.fixtures, sidebarCache: new Map() };
 }
 
 /** One interface's packages by product and group: [{ product, label, blurb, groups: [{ name, slug, summary, packages }] }]. */
