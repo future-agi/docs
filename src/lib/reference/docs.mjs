@@ -1,0 +1,368 @@
+/**
+ * The one Markdown pipeline of the reference (spec section 2.12). Every doc,
+ * README and member doc goes through it once and the HTML is cached on a
+ * WeakMap (never written back to the shards).
+ *
+ *   pre-pass  {@link X}, RST roles and literals, admonitions, Google-style
+ *             sections, relative links: normalised to plain CommonMark
+ *   micromark CommonMark + GFM; raw HTML is escaped, javascript: links dropped
+ *   post      headings shifted to the page's level, tables wrapped, fenced
+ *             code highlighted with the site's Shiki theme and given a copy button
+ *
+ * textOf() is the plain-text form used by cards, list rows, search, <meta>
+ * and llms.txt, so raw markup never reaches a snippet.
+ */
+import { micromark } from 'micromark';
+import { gfm, gfmHtml } from 'micromark-extension-gfm';
+import { createHighlighterCoreSync } from 'shiki/core';
+import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
+import langTs from 'shiki/langs/typescript.mjs';
+import langJs from 'shiki/langs/javascript.mjs';
+import langTsx from 'shiki/langs/tsx.mjs';
+import langPy from 'shiki/langs/python.mjs';
+import langBash from 'shiki/langs/bash.mjs';
+import langJson from 'shiki/langs/json.mjs';
+import langYaml from 'shiki/langs/yaml.mjs';
+import langToml from 'shiki/langs/toml.mjs';
+import themeDark from 'shiki/themes/github-dark-default.mjs';
+import { hrefOf } from './model.mjs';
+
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const unesc = (s) => s.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+// ── Shiki: one synchronous highlighter for the whole build ──────────────────
+let shiki = null;
+const LANG = { ts: 'typescript', typescript: 'typescript', mts: 'typescript', js: 'javascript', javascript: 'javascript', mjs: 'javascript', jsx: 'tsx', tsx: 'tsx',
+  py: 'python', python: 'python', python3: 'python', pycon: 'python', bash: 'bash', sh: 'bash', shell: 'bash', zsh: 'bash', console: 'bash', shellscript: 'bash',
+  json: 'json', jsonc: 'json', json5: 'json', yaml: 'yaml', yml: 'yaml', toml: 'toml' };
+function highlighter() {
+  if (!shiki) {
+    shiki = createHighlighterCoreSync({
+      themes: [themeDark],
+      langs: [langTs, langJs, langTsx, langPy, langBash, langJson, langYaml, langToml],
+      engine: createJavaScriptRegexEngine({ forgiving: true }),
+    });
+  }
+  return shiki;
+}
+/** A code card: highlighted when the language is known, escaped text otherwise. */
+export function codeCard(code, lang = '', title = '') {
+  const id = LANG[String(lang).toLowerCase()];
+  let pre;
+  if (id) {
+    try {
+      pre = highlighter().codeToHtml(code, { lang: id, theme: 'github-dark-default' })
+        .replace(/^<pre class="shiki[^"]*"[^>]*>/, '<pre class="shiki" tabindex="0">');
+    } catch { pre = null; }
+  }
+  if (!pre) pre = `<pre tabindex="0"><code>${esc(code)}</code></pre>`;
+  const bar = title ? `<div class="ref-code-title">${esc(title)}</div>` : '';
+  return `<div class="ref-code${title ? ' has-title' : ''}" data-lang="${esc(id || lang || 'text')}">${bar}${pre}<button type="button" class="ref-copy" data-copy aria-label="Copy code">Copy</button></div>`;
+}
+
+// ── Link resolution ─────────────────────────────────────────────────────────
+const nameIndex = new WeakMap(); // model -> Map(pkgId -> Map(name -> id))
+function lookupName(model, pkgId, name) {
+  if (!model || !pkgId) return null;
+  let byPkg = nameIndex.get(model);
+  if (!byPkg) nameIndex.set(model, (byPkg = new Map()));
+  let names = byPkg.get(pkgId);
+  if (!names) {
+    names = new Map();
+    for (const id of model.packages.get(pkgId)?.symbolIds || []) {
+      const s = model.symbols.get(id);
+      if (!names.has(s.name)) names.set(s.name, id);
+    }
+    byPkg.set(pkgId, names);
+  }
+  return names.get(name) || null;
+}
+/** Href for a symbolic reference ('Foo', 'Foo.bar', 'a.b.Foo#bar'), or null. */
+export function resolveRef(ref, ctx = {}) {
+  const { model, pkgId, links } = ctx;
+  const expr = String(ref).trim().replace(/\(\)$/, '');
+  const link = (links || []).find((l) => l.text === expr || l.text === ref);
+  if (link?.target && model) {
+    // A '#member' target links to the member only when the page renders it (no private or missing members).
+    const [base, anchor] = link.target.split('#');
+    const owner = model.symbols.get(base);
+    const shown = anchor && owner?.members?.some((x) => (x.anchor || x.name) === anchor && !x.inheritedFrom && x.visibility !== 'private' && !/^_[^_]/.test(x.name));
+    const h = hrefOf(model, shown ? link.target : base);
+    if (h) return h;
+  }
+  if (link?.href && /^https?:\/\//.test(link.href)) return link.href;
+  if (/^https?:\/\//.test(expr)) return expr;
+  const parts = expr.split(/[.#]/).filter(Boolean);
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const id = lookupName(model, pkgId, parts[i]);
+    if (!id) continue;
+    const member = parts[i + 1];
+    const s = model.symbols.get(id);
+    const m = member && s.members?.find((x) => x.name === member);
+    return hrefOf(model, m ? `${id}#${m.anchor || m.name}` : id);
+  }
+  return null;
+}
+const mdLink = (label, href) => (href ? `[\`${label.replace(/`/g, '')}\`](${href})` : `\`${label.replace(/`/g, '')}\``);
+
+// ── Pre-pass ────────────────────────────────────────────────────────────────
+const ROLE = /:(?:py:)?(?:meth|class|func|attr|mod|exc|data|obj|const|ref):`(~?)([^`<]+?)(?:\s*<([^>]+)>)?`/g;
+const LINK_TAG = /\{@(link|linkcode|linkplain)\s+([^}|\s]+)(?:\s*\|\s*([^}]+)|\s+([^}]+))?\}/g;
+const ADMONITION = /^(?:!!!|\?\?\?\+?)\s*(\w+)(?:\s+"([^"]*)")?\s*$/;
+const RST_ADMONITION = /^\.\.\s+(note|tip|hint|important|warning|caution|danger|attention|error|seealso|deprecated|versionadded|versionchanged)::\s*(.*)$/i;
+const TONE = { tip: 'tip', hint: 'tip', success: 'tip', warning: 'warning', caution: 'warning', attention: 'warning', deprecated: 'warning', danger: 'danger', error: 'danger', bug: 'danger', failure: 'danger' };
+const GOOGLE = /^(Args|Arguments|Parameters|Params|Keyword Args|Keyword Arguments|Kwargs|Returns|Return|Yields|Raises|Throws|Attributes|Example|Examples|Note|Notes|Warning|Warnings|See Also|Todo|Usage):\s*$/;
+const LISTY = new Set(['Args', 'Arguments', 'Parameters', 'Params', 'Keyword Args', 'Keyword Arguments', 'Kwargs', 'Raises', 'Throws', 'Attributes']);
+
+/** Symbolic references: {@link}, RST roles. Unambiguous, so they run before code spans are split off. */
+function refPass(text, ctx) {
+  return text
+    .replace(LINK_TAG, (_, tag, target, label1, label2) => {
+      const label = (label1 || label2 || target).trim();
+      const href = resolveRef(target, ctx);
+      return tag === 'linkplain' && href ? `[${label}](${href})` : mdLink(label, href);
+    })
+    .replace(ROLE, (_, tilde, target, explicit) => {
+      const t = (explicit || target).trim().replace(/^~/, '');
+      const label = explicit ? target.trim() : tilde ? t.split('.').pop() : t;
+      return mdLink(label, resolveRef(t, ctx));
+    });
+}
+/** Text outside code spans: relative links (private repos: the label alone). */
+function textPass(text) {
+  return text.replace(/\[([^\]]+)\]\((?!https?:|\/|#|mailto:)([^)\s]+)\)/g, (_, label) => label);
+}
+const inlinePass = (text, ctx) => textPass(refPass(text, ctx));
+/** Run `fn` on every stretch outside fenced code (inline code spans are protected by `fn`). */
+function outsideCode(md, fn) {
+  const out = [];
+  const lines = md.split('\n');
+  let fence = null;
+  let buf = [];
+  const flush = () => { if (buf.length) { out.push(fn(buf.join('\n'))); buf = []; } };
+  for (const l of lines) {
+    const f = l.match(/^\s*(```+|~~~+)/);
+    if (fence) { out.push(l); if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null; continue; }
+    if (f) { flush(); fence = f[1]; out.push(l); continue; }
+    buf.push(l);
+  }
+  flush();
+  return out.join('\n');
+}
+const indentOf = (l) => l.match(/^\s*/)[0].length;
+function dedent(lines) {
+  const ind = Math.min(...lines.filter((l) => l.trim()).map(indentOf), 99);
+  return lines.map((l) => l.slice(Math.min(ind, indentOf(l))));
+}
+/**
+ * Block pass: admonitions become placeholders rendered separately; Google
+ * sections become headings with lists; `.. code-block::` becomes a fence.
+ * Returns { md, asides: [{tone, title, md}] }.
+ */
+function blockPass(md) {
+  const lines = md.split('\n');
+  const out = [];
+  const asides = [];
+  let i = 0;
+  let fence = null;
+  const block = (from) => { // the indented block after line `from`
+    let j = from;
+    const body = [];
+    while (j < lines.length && (lines[j].trim() === '' || indentOf(lines[j]) > indentOf(lines[from - 1]))) { body.push(lines[j]); j++; }
+    while (body.length && !body[body.length - 1].trim()) { body.pop(); j--; }
+    return { body: dedent(body), end: j };
+  };
+  while (i < lines.length) {
+    const l = lines[i];
+    const f = l.match(/^\s*(```+|~~~+)/);
+    if (fence) { out.push(l); if (f && f[1][0] === fence[0]) fence = null; i++; continue; }
+    if (f) { fence = f[1]; out.push(l); i++; continue; }
+    let m;
+    if ((m = l.trim().match(ADMONITION)) || (m = l.trim().match(RST_ADMONITION))) {
+      const kind = m[1].toLowerCase();
+      const { body, end } = block(i + 1);
+      const inline = m[2] && RST_ADMONITION.test(l.trim()) ? [m[2]] : [];
+      const title = ADMONITION.test(l.trim()) ? (m[2] ?? kind[0].toUpperCase() + kind.slice(1)) : kind[0].toUpperCase() + kind.slice(1);
+      asides.push({ tone: TONE[kind] || 'note', title, md: [...inline, ...body].join('\n') });
+      out.push('', `REFASIDE${asides.length - 1}`, '');
+      i = end; continue;
+    }
+    if ((m = l.trim().match(/^\.\.\s+code(?:-block)?::\s*(\w*)/))) {
+      const { body, end } = block(i + 1);
+      out.push('```' + (m[1] || ''), ...body.filter((x, k) => k > 0 || x.trim()), '```');
+      i = end; continue;
+    }
+    if ((m = l.match(GOOGLE)) && indentOf(l) === 0 && i + 1 < lines.length && indentOf(lines[i + 1]) > 0 && lines[i + 1].trim()) {
+      const name = m[1];
+      const { body, end } = block(i + 1);
+      out.push('', `#### ${name}`, '');
+      if (LISTY.has(name)) {
+        for (const b of body) {
+          const e = b.match(/^(\*{0,2}[\w.]+)\s*(?:\(([^)]*)\))?\s*:\s*(.*)$/);
+          if (e && indentOf(b) === 0) out.push(`- \`${e[1]}\`${e[2] ? ` (${e[2]})` : ''}: ${e[3]}`);
+          else if (b.trim()) out.push(`  ${b.trim()}`);
+        }
+        out.push('');
+      } else out.push(...body, '');
+      i = end; continue;
+    }
+    out.push(l);
+    i++;
+  }
+  return { md: out.join('\n'), asides };
+}
+
+// ── Render ──────────────────────────────────────────────────────────────────
+const mm = (md) => micromark(md, { extensions: [gfm()], htmlExtensions: [gfmHtml()] });
+function post(html, base) {
+  const levels = [...html.matchAll(/<h([1-6])>/g)].map((m) => Number(m[1]));
+  const top = levels.length ? Math.min(...levels) : base;
+  return html
+    .replace(/<(\/?)h([1-6])>/g, (_, close, n) => `<${close}h${Math.min(6, base + Number(n) - top)}>`)
+    .replace(/<table>/g, '<div class="ref-table-wrap"><table class="ref-table ref-table--doc">').replace(/<\/table>/g, '</table></div>')
+    .replace(/<pre><code(?: class="language-([^"]+)")?>([\s\S]*?)<\/code><\/pre>/g, (_, lang, code) => codeCard(unesc(code).replace(/\n$/, ''), lang || ''))
+    .replace(/<a href="(https?:\/\/[^"]+)">/g, '<a href="$1" rel="noopener">');
+}
+function renderMd(md, ctx, base) {
+  const { md: body, asides } = blockPass(outsideCode(md.replace(/\r\n/g, '\n'), (t) => inlinePass(t, ctx)));
+  let html = post(mm(body), base);
+  html = html.replace(/<p>REFASIDE(\d+)<\/p>/g, (_, n) => {
+    const a = asides[Number(n)];
+    return `<aside class="ref-callout" data-tone="${a.tone}"><p class="ref-callout-title">${esc(a.title)}</p>${renderMd(a.md, ctx, base)}</aside>`;
+  });
+  return html;
+}
+
+const cache = new WeakMap();
+/** Full HTML of a doc body (or a Markdown string). `level` is the heading level of the doc's top headings. */
+export function mdHtml(markdown, ctx = {}, level = 4) {
+  if (!markdown || !String(markdown).trim()) return '';
+  return renderMd(String(markdown), ctx, level);
+}
+export function docHtml(doc, ctx = {}, level = 4) {
+  if (!doc) return '';
+  if (typeof doc === 'string') return mdHtml(doc, ctx, level);
+  let byLevel = cache.get(doc);
+  if (!byLevel) cache.set(doc, (byLevel = new Map()));
+  if (!byLevel.has(level)) byLevel.set(level, mdHtml(doc.markdown || doc.summary || '', { ...ctx, links: doc.links }, level));
+  return byLevel.get(level);
+}
+/** Inline HTML of a one-line text (a summary): code and links, no blocks. */
+export function inlineHtml(text, ctx = {}) {
+  if (!text) return '';
+  const html = mm(outsideCode(String(text).replace(/\s*\n\s*/g, ' '), (t) => inlinePass(t, ctx)).replace(/^(#+|[-*+]|\d+[.)])\s+/, ''));
+  return html.replace(/^<p>|<\/p>\s*$/g, '').replace(/<\/?(p|h\d|ul|ol|li|pre|blockquote)>/g, ' ').trim();
+}
+
+/** Plain text: Markdown stripped, link labels kept, code ticks removed, whitespace collapsed. */
+export function textOf(s) {
+  if (!s) return '';
+  return String(s)
+    .replace(LINK_TAG, (_, __, target, a, b) => (a || b || target).trim())
+    .replace(ROLE, (_, tilde, target, explicit) => (explicit ? target.trim() : tilde ? target.trim().split('.').pop() : target.trim()))
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/`+([^`]*)`+/g, '$1')
+    .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .replace(/(^|[\s(])[*_]([^*_\s][^*_]*?)[*_](?=[\s).,;:!?]|$)/g, '$1$2')
+    .replace(/^\s{0,3}(#{1,6}|>|!!!\s*\w+)\s*/gm, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const firstPara = (md) => String(md || '').trim().split(/\n\s*\n/)[0] || '';
+const firstSentence = (t) => { const m = t.match(/^(.+?[.!?])(\s|$)/); return m ? m[1] : t; };
+/**
+ * The lede of a symbol, as Markdown: the doc summary, unless the extractor's
+ * summary runs past the first paragraph (griffe joins lines), then the first
+ * sentence of the first paragraph.
+ */
+export function ledeOf(doc) {
+  if (!doc) return '';
+  const para = firstPara(doc.markdown);
+  const sum = doc.summary || firstSentence(para.replace(/\s+/g, ' '));
+  if (para && doc.summary) {
+    const tp = textOf(para);
+    const ts = textOf(doc.summary);
+    if (ts.length > tp.length && ts.startsWith(tp)) return para.replace(/\s+/g, ' ');
+  }
+  return sum.length > 400 ? firstSentence(sum) : sum;
+}
+/** The description Markdown with the sentences that repeat the lede removed. */
+export function bodyWithoutLede(markdown, lede) {
+  const md = String(markdown || '').trim();
+  if (!md || !lede) return md;
+  const target = textOf(lede).replace(/[.!?:]$/, '');
+  const paras = md.split(/\n\s*\n/);
+  const p0 = paras[0];
+  if (/^\s*(```|~~~|[-*+] |\d+\. |#|\||>)/.test(p0)) return md;
+  const sentences = p0.replace(/\s*\n\s*/g, ' ').split(/(?<=[.!?:])\s+/);
+  let acc = '';
+  for (let k = 0; k < sentences.length; k++) {
+    acc = (acc ? acc + ' ' : '') + sentences[k];
+    const t = textOf(acc).replace(/[.!?:]$/, '');
+    if (t === target) {
+      const rest = sentences.slice(k + 1).join(' ');
+      return [rest, ...paras.slice(1)].filter((x) => x.trim()).join('\n\n');
+    }
+    if (t.length > target.length) break;
+  }
+  return md;
+}
+
+const EXAMPLE_HEAD = /^(#{1,6})\s+(Examples?|Usage)\b.*$|^(Examples?|Usage):\s*$/;
+/**
+ * Moves example sections out of a doc: '## Example', '#### Examples', 'Example:'.
+ * Returns { markdown, examples: [{ title, lang, code }] }. Fences elsewhere stay.
+ */
+export function splitExamples(markdown) {
+  const lines = String(markdown || '').split('\n');
+  const keep = [];
+  const examples = [];
+  let i = 0;
+  while (i < lines.length) {
+    const m = lines[i].match(EXAMPLE_HEAD);
+    if (!m) { keep.push(lines[i]); i++; continue; }
+    const depth = m[1] ? m[1].length : 0;
+    const sectionTitle = (m[2] || m[3]).replace(/s$/, '');
+    let j = i + 1;
+    const body = [];
+    let inFence = false;
+    for (; j < lines.length; j++) {
+      const l = lines[j];
+      if (/^\s*(```|~~~)/.test(l)) inFence = !inFence;
+      if (!inFence) {
+        const h = l.match(/^(#{1,6})\s/);
+        if (h && (depth === 0 || h[1].length <= depth)) break;
+        if (depth === 0 && /^\S/.test(l) && GOOGLE.test(l) && !EXAMPLE_HEAD.test(l)) break;
+      }
+      body.push(l);
+    }
+    const text = depth === 0 ? dedent(body) : body;
+    let caption = '';
+    let found = 0;
+    for (let k = 0; k < text.length; k++) {
+      const f = text[k].match(/^\s*(```+|~~~+)\s*([\w+-]*)/);
+      if (!f) { if (text[k].trim()) caption = textOf(text[k]).replace(/:$/, ''); continue; }
+      const code = [];
+      let e = k + 1;
+      for (; e < text.length && !text[e].trim().startsWith(f[1]); e++) code.push(text[e]);
+      examples.push({ title: caption && caption.length <= 80 ? caption : sectionTitle, lang: f[2] || '', code: dedent(code).join('\n').replace(/\n+$/, '') });
+      found++;
+      caption = '';
+      k = e;
+    }
+    if (!found) { keep.push(...lines.slice(i, j)); }
+    i = j;
+  }
+  return { markdown: keep.join('\n').replace(/\n{3,}/g, '\n\n').trim(), examples };
+}
+
+/** Markdown for the .md twins: the pre-pass output with links made absolute. */
+export function mdForTwin(markdown, ctx = {}, site = 'https://docs.futureagi.com') {
+  if (!markdown) return '';
+  return outsideCode(String(markdown), (t) => inlinePass(t, ctx))
+    .replace(/\]\((\/reference\/[^)#\s]+)(#[^)\s]*)?\)/g, (_, p, a) => `](${site}${p}.md${a || ''})`)
+    .replace(/\]\((\/docs\/[^)\s]*)\)/g, (_, p) => `](${site}${p})`);
+}

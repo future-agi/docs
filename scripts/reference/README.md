@@ -17,8 +17,9 @@ refresh that keeps both current is in the top-level README ("Reference refresh")
 | Command | What it does |
 |---|---|
 | `npm run sync:reference` | Fetch the sources pinned in `reference.lock.json`, regenerate every shard, record the swagger/MCP input hashes. |
-| `npm run sync:reference -- --usages` | Refresh only the `usages.docs` links after a docs page changed (no sources needed). |
-| `npm run check:reference` | Quick check (every PR, no sources): schema, routes, link targets, lock and hashes, size budget, absolute paths, stale docs usages, and Omega drift (shards from another commit than `omega.lock.json`, shards missing from or edited since `omega-index.json`). |
+| `npm run sync:reference -- --usages` | Refresh only the `usages.docs` links and the usages sidecar `src/data/reference/usages.json` after a docs page changed (no sources needed). |
+| `npm run check:reference` | Quick check (every PR, no sources): schema, routes, link targets, lock and hashes, data budget (all reference JSON at most 8 MiB gzip, each shard at most 24 MiB raw), absolute paths, stale docs usages and sidecar, and Omega drift (shards from another commit than `omega.lock.json`, shards missing from or edited since `omega-index.json`). Then the site config (`lib/site-checks.mjs`): v2 route collisions, topics (every package over 400 symbols, none empty, catch-all at most 10%), counterparts, a guide for every package, featured symbols, and the publish lint against `publish-lint.baseline.json` (`--update-lint-baseline` rewrites it). |
+| `npm run check:reference:pages` | On a built `dist`: page sizes (median 60 kB, max 400 kB), word and link budgets per page type, every v1 route's HTML and `.md` stub, and each search index at most 3.5 MB. |
 | `npm run check:reference:full` | Regenerate everything and compare byte for byte. |
 | `npm run sync:reference:omega -- <omega checkout>` | Run Omega's extractors on a clean checkout (or `OMEGA_REPO`) into a temp dir and write the Omega shards and `omega-index.json`. `REFERENCE_PYTHON` names a Python with griffe; without one, Omega skips Python and the committed Python shard is kept. |
 | `npm run check:reference:omega -- <omega checkout>` | The same extraction; exit 1 if the committed Omega shards differ. |

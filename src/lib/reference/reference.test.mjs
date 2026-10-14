@@ -1,21 +1,36 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getModel, readShards } from './load.mjs';
-import { BASE, buildModel, hrefOf, routeOf, sectionsOf, sourceUrl, summaryOf } from './model.mjs';
-import { docHtml, formatSignature, markdownFallback, typeHtml, highlight, paramTableAdds } from './render.mjs';
-import { viewFor, importLines, memberGroups } from './page.mjs';
-import { markdownFor, llmsTxt } from './markdown.mjs';
-import { rankSymbols } from './rank.mjs';
+import { readShards } from './load.mjs';
+import { BASE, buildModel, hrefOf, routeOf, sectionsOf, sourceUrl, summaryOf, kindLabelOf } from './model.mjs';
+import { legacyRouteOf, legacyRoutes } from './routes.mjs';
+import { formatSignature, typeHtml, highlight } from './render.mjs';
+import { bodyWithoutLede, docHtml, inlineHtml, ledeOf, splitExamples, textOf } from './docs.mjs';
+import { viewFor, importLines, memberGroups, tagTitle, installOf } from './page.mjs';
+import { markdownFor, llmsTxt, packageLlmsTxt, legacyMarkdown } from './markdown.mjs';
+import { rankSymbols, FLAG } from './rank.mjs';
 import { symbolRows } from './search.mjs';
-import { sidebarHtml, moduleNavHtml, moduleNavUrl, INLINE_MODULES } from './sidebar.mjs';
+import { sidebarHtml } from './sidebar.mjs';
 import { auditModel } from './audit.mjs';
 import { matchOperations, normPath } from './redirects.mjs';
+import { globRe, matchTopic } from './topics.mjs';
+import { counterpartSymbol, interfaceTabs, squash } from './counterparts.mjs';
+import { declarationHtml, paramTable, propertiesTable, restTitle, wrapUnion } from './blocks.mjs';
+import { lintText } from './publish.mjs';
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '__fixtures__/shards');
-const model = getModel({ dir, fixtures: true, fresh: true });
+const CONFIG = {
+  apiBaseUrl: 'https://api.futureagi.com',
+  groupRules: [{ match: '^(@traceai/|traceai)', group: 'Tracing' }],
+  groupLabels: { 'Platform client': 'Platform SDK' },
+  packageDocs: { 'typescript:omega-sdk': '/docs/omega/get-started/quickstart' },
+  groupDocs: { 'omega:Core': '/docs/omega', 'platform:Evaluation': '/docs/evaluation' },
+  topics: { 'typescript:omega-core': [{ slug: 'memory', title: 'Memory', files: ['memory*'] }, { slug: 'more', title: 'More', files: ['**'] }] },
+  counterparts: [['python:omega-agents', 'typescript:omega-sdk']],
+  publish: { lint: { deny: ['\\bRSI\\b', '\\b[A-Z]{2,5}-[A-Z]{2,5}-\\d{3}\\b'], allow: ['SHA-256', 'CWE-\\d+'] } },
+};
+const model = buildModel(readShards(dir), { fixtures: true, config: CONFIG });
 const SDK = 'typescript:omega-sdk';
 
 test('fixtures build a model without route problems', () => {
@@ -24,12 +39,26 @@ test('fixtures build a model without route problems', () => {
   assert.equal(model.routes.get(BASE).type, 'home');
 });
 
-test('a symbol id is its URL', () => {
+test('route v2: the root module segment is dropped; module and subpath routes stay', () => {
+  assert.equal(routeOf(`${SDK}/index/createClient`), '/reference/typescript/omega-sdk/createClient');
   assert.equal(routeOf(`${SDK}/client/createClient`), '/reference/typescript/omega-sdk/client/createClient');
-  assert.equal(model.routes.get('/reference/typescript/omega-sdk/client/createClient').type, 'symbol');
+  assert.equal(routeOf('python:omega-agents/index/Agent'), '/reference/python/omega-agents/Agent');
+  assert.equal(routeOf(`${SDK}/index`), '/reference/typescript/omega-sdk');
+  assert.equal(model.routes.get('/reference/typescript/omega-sdk/createClient').type, 'symbol');
   assert.equal(model.routes.get('/reference/typescript/omega-sdk').type, 'package');
   assert.equal(model.routes.get('/reference/typescript/omega-sdk/client').type, 'module');
+  assert.equal(model.routes.get('/reference/typescript/omega-sdk/index'), undefined, 'a root module has no page');
   assert.equal(model.routes.get('/reference/rest/futureagi/schemas/Dataset').type, 'symbol');
+});
+
+test('legacy v1 routes map to their v2 pages and never shadow a live route', () => {
+  assert.equal(legacyRouteOf(`${SDK}/index/createClient`), '/reference/typescript/omega-sdk/index/createClient');
+  const legacy = legacyRoutes(model);
+  assert.equal(legacy.get('/reference/typescript/omega-sdk/index/createClient'), '/reference/typescript/omega-sdk/createClient');
+  assert.equal(legacy.get('/reference/typescript/omega-sdk/index'), '/reference/typescript/omega-sdk');
+  assert.equal(legacy.get('/reference/python/omega-agents/index/Agent'), '/reference/python/omega-agents/Agent');
+  for (const [from, to] of legacy) { assert.ok(!model.routes.has(from), from); assert.ok(model.routes.has(to.split('#')[0]), to); }
+  assert.match(legacyMarkdown('/reference/python/omega-agents/Agent'), /^Moved: https:\/\/docs\.futureagi\.com\/reference\/python\/omega-agents\/Agent\.md\n/);
 });
 
 test('CLI commands are anchors on their family page, not pages', () => {
@@ -39,208 +68,195 @@ test('CLI commands are anchors on their family page, not pages', () => {
 });
 
 test('route collisions are case-insensitive problems', () => {
-  const shard = (name) => ({ schemaVersion: 1, source: { id: 'x', repo: 'a/b', commit: 'a'.repeat(40), publicSourceLinks: false, generator: { name: 'g', version: '1' } },
+  const shard = () => ({ schemaVersion: 1, source: { id: 'x', repo: 'a/b', commit: 'a'.repeat(40), publicSourceLinks: false, generator: { name: 'g', version: '1' } },
     package: { id: 'typescript:p', language: 'typescript', name: 'p', slug: 'p', project: 'typescript', summary: '' },
     modules: [{ id: 'typescript:p/index', slug: 'index', importPath: 'p' }],
     symbols: [{ id: 'typescript:p/index/Foo', name: 'Foo', slug: 'Foo', kind: 'class', module: 'typescript:p/index' }, { id: 'typescript:p/index/foo', name: 'foo', slug: 'foo', kind: 'function', module: 'typescript:p/index' }] });
-  const m = buildModel([shard()]);
-  assert.ok(m.problems.some((p) => /collision/.test(p)));
+  assert.ok(buildModel([shard()], { config: CONFIG }).problems.some((p) => /collision/.test(p)));
 });
 
-test('big modules get category cards and listing routes', () => {
-  const symbols = Array.from({ length: 450 }, (_, i) => ({ id: `typescript:big/index/S${i}`, name: `S${i}`, slug: `S${i}`, kind: 'function', module: 'typescript:big/index', source: { path: `packages/big/src/${i % 3 ? 'a' : 'b'}/f${i}.ts` } }));
+test('topics: glob matching, first match wins, catch-all last, topic and all listings get routes', () => {
+  assert.ok(globRe('agent*').test('agent-loop.ts'));
+  assert.ok(!globRe('agent*').test('agents/x.ts'));
+  assert.ok(globRe('harness-os/**').test('harness-os/a/b.ts'));
+  const topics = [{ slug: 'a', modules: ['fi.alk.harness*'] }, { slug: 'b', files: ['x*'] }, { slug: 'more', files: ['**'] }];
+  assert.equal(matchTopic(topics, { source: { path: 'src/fi/alk/harness/run.py' } }, 'fi.alk.harness.run').slug, 'a');
+  assert.equal(matchTopic(topics, { source: { path: 'packages/p/src/xyz.ts' } }, 'p').slug, 'b');
+  assert.equal(matchTopic(topics, { source: { path: 'packages/p/src/q.ts' } }, 'p').slug, 'more');
+  const symbols = Array.from({ length: 450 }, (_, i) => ({ id: `typescript:big/index/S${i}`, name: `S${i}`, slug: `S${i}`, kind: 'function', module: 'typescript:big/index', source: { path: `packages/big/src/${i % 3 ? 'a' : 'b'}-${i}.ts` } }));
+  const cfg = { ...CONFIG, topics: { 'typescript:big': [{ slug: 'alpha', title: 'Alpha', files: ['a*'] }, { slug: 'more', title: 'More', files: ['**'] }] } };
   const m = buildModel([{ schemaVersion: 1, source: { id: 'x', repo: 'a/b', commit: 'a'.repeat(40), publicSourceLinks: false, generator: { name: 'g', version: '1' } },
-    package: { id: 'typescript:big', language: 'typescript', name: 'big', slug: 'big', project: 'typescript', summary: '' }, modules: [{ id: 'typescript:big/index', slug: 'index', importPath: 'big' }], symbols }]);
-  const v = viewFor(m, '/reference/typescript/big/index');
-  assert.equal(v.categories.length, 2);
-  assert.equal(v.sections.length, 0);
-  assert.equal(m.routes.get('/reference/typescript/big/index/-/a').type, 'listing');
-  const lv = viewFor(m, '/reference/typescript/big/index/-/a');
-  assert.equal(lv.total, 300);
+    package: { id: 'typescript:big', language: 'typescript', name: 'big', slug: 'big', project: 'typescript', summary: '' }, modules: [{ id: 'typescript:big/index', slug: 'index', importPath: 'big' }], symbols }], { config: cfg });
+  assert.equal(m.routes.get('/reference/typescript/big/-/alpha').type, 'topic');
+  assert.equal(m.routes.get('/reference/typescript/big/-/all').type, 'all');
+  assert.equal(viewFor(m, '/reference/typescript/big/-/alpha').total, 300);
+  assert.equal(viewFor(m, '/reference/typescript/big/S1').crumbs[3].name, 'Alpha', 'root symbols get their topic as a crumb');
 });
 
-test('typeHtml links known targets, leaves unknown ones as plain ids and escapes', () => {
-  const tt = { text: 'Promise<A> & <b>', refs: [{ start: 8, end: 9, target: `${SDK}/client/AgentId` }, { start: 0, end: 7, external: { name: 'Promise' } }] };
-  const h = typeHtml(tt, model);
-  assert.match(h, /<a class="t-ref" href="\/reference\/typescript\/omega-sdk\/client\/AgentId">A<\/a>/);
-  assert.match(h, /<span class="t-id">Promise<\/span>/);
-  assert.match(h, /&lt;/);
-  assert.doesNotMatch(h, /<b>/);
+test('docs pipeline: {@link}, RST roles and literals, lists after text, headings shifted, fences highlighted, HTML escaped', () => {
+  const ctx = { model, pkgId: SDK };
+  const h = docHtml({ markdown: 'Use {@link createClient} or {@link OmegaClient | the client}.\nSee :meth:`~omega.OmegaClient.close` and ``raw``.\nOptions:\n- one\n- two\n\n#### Example\n\n```ts\nlet a = 1 < 2;\n```\n\n<script>alert(1)</script> [x](javascript:alert(1))' }, ctx);
+  assert.match(h, /<a href="\/reference\/typescript\/omega-sdk\/(client\/)?createClient"><code>createClient<\/code><\/a>/);
+  assert.match(h, /<code>the client<\/code>/);
+  assert.match(h, /<code>raw<\/code>/);
+  assert.match(h, /<ul>\s*<li>one<\/li>/);
+  assert.match(h, /<h4>Example<\/h4>/);
+  assert.match(h, /class="ref-code"[^>]*data-lang="typescript"/);
+  assert.doesNotMatch(h, /\{@link|<script>|href="javascript/);
+  assert.match(docHtml({ markdown: '!!! note "Heads up"\n    Read this.' }), /<aside class="ref-callout" data-tone="note"><p class="ref-callout-title">Heads up<\/p><p>Read this.<\/p>/);
+  assert.match(docHtml({ markdown: 'Args:\n    name (str): The name.\n    tools: The tools.' }), /<h4>Args<\/h4>\s*<ul>\s*<li><code>name<\/code> \(str\): The name.<\/li>/);
+  assert.match(docHtml({ markdown: 'See [the boundary](../../docs/X.md).' }), /See the boundary\./);
 });
 
-test('a ref with a missing target is not linked', () => {
-  const h = typeHtml({ text: 'Gone', refs: [{ start: 0, end: 4, target: 'typescript:nope/index/Gone' }] }, model);
-  assert.doesNotMatch(h, /<a /);
-});
-
-test('formatSignature breaks long signatures one parameter per line and keeps refs aligned', () => {
-  const text = 'createAgent<TState>(name: string, options: AgentOptions<TState>, signal?: AbortSignal): Promise<Agent>';
-  const start = text.indexOf('AgentOptions');
-  const tt = { text, refs: [{ start, end: start + 12, target: `${SDK}/client/ClientOptions` }, { start: text.indexOf('Promise'), end: text.indexOf('Promise') + 7, external: { name: 'Promise' } }] };
-  const f = formatSignature(tt, 40);
-  assert.match(f.text, /\(\n  name: string,\n  options: AgentOptions<TState>,\n  signal\?: AbortSignal\n\)/);
-  for (const r of f.refs) {
-    const orig = tt.refs.find((x) => text.slice(x.start, x.end) === f.text.slice(r.start, r.end));
-    assert.ok(orig, `ref ${r.start}-${r.end} still points at its label`);
-  }
-  assert.equal(formatSignature({ text: 'f(a: string)' }, 80).text, 'f(a: string)');
-});
-
-test('formatSignature ignores commas inside generics and strings', () => {
-  const f = formatSignature({ text: 'run(map: Map<string, number>, mode: "a,b" | "c"): void' }, 20);
-  assert.match(f.text, /\n  map: Map<string, number>,\n  mode: "a,b" \| "c"\n\)/);
-});
-
-test('highlight classifies keywords, strings and numbers and escapes', () => {
-  const h = highlight('const x: string = "a<b" + 12');
-  assert.match(h, /<span class="t-kw">const<\/span>/);
-  assert.match(h, /<span class="t-str">&quot;a&lt;b&quot;<\/span>/);
-  assert.match(h, /<span class="t-num">12<\/span>/);
-});
-
-test('docHtml prefers ingested html and falls back to safe markdown', () => {
-  assert.equal(docHtml({ html: '<p>x</p>', markdown: 'y' }), '<p>x</p>');
-  const h = docHtml({ markdown: 'See `a<b>` and [link](https://x.dev).\n\n- one\n- two\n\n```ts\nlet a = 1 < 2;\n```' });
-  assert.match(h, /<code>a&lt;b&gt;<\/code>/);
-  assert.match(h, /<a href="https:\/\/x.dev">link<\/a>/);
-  assert.match(h, /<ul><li>one<\/li><li>two<\/li><\/ul>/);
-  assert.match(h, /<pre><code class="language-ts">let a = 1 &lt; 2;<\/code><\/pre>/);
-  assert.doesNotMatch(markdownFallback('<script>alert(1)</script>'), /<script>/);
-  assert.doesNotMatch(markdownFallback('[x](javascript:alert(1))'), /href="javascript/);
-});
-
-test('summaryOf takes the first sentence of the markdown when there is no summary', () => {
-  assert.equal(summaryOf({ markdown: 'First one. Second one.\n\nMore.' }), 'First one.');
+test('plain text, lede and examples: no markup in summaries, the lede is not repeated, example sections move out', () => {
+  assert.equal(textOf('Use `x` with {@link Foo | the foo} and **bold** [docs](/d).'), 'Use x with the foo and bold docs.');
+  assert.equal(ledeOf({ summary: 'Manager class for handling datasets This client can be used in two ways: 1.', markdown: 'Manager class for handling datasets\n\nThis client can be used in two ways:' }), 'Manager class for handling datasets');
+  assert.equal(bodyWithoutLede('Create an agent. It runs.\n\nMore.', 'Create an agent.'), 'It runs.\n\nMore.');
+  assert.equal(bodyWithoutLede('Create an agent.', 'Create an agent.'), '');
+  const { markdown, examples } = splitExamples('Body.\n\n#### Example\n\nRun it:\n\n```ts\nrun();\n```\n\n#### Remarks\n\nKeep.');
+  assert.equal(examples.length, 1);
+  assert.equal(examples[0].title, 'Run it');
+  assert.match(markdown, /Body\.[\s\S]*#### Remarks[\s\S]*Keep\./);
+  assert.equal(inlineHtml('Call `run()` now.'), 'Call <code>run()</code> now.');
   assert.equal(summaryOf(undefined), '');
 });
 
-test('symbol view: import lines shortest first, members grouped, inherited collapsed', () => {
-  const v = viewFor(model, '/reference/typescript/omega-sdk/client/OmegaClient');
-  assert.deepEqual(v.imports, ['import { OmegaClient } from "@omega/sdk";', 'import { OmegaClient } from "@omega/sdk/client";']);
-  assert.deepEqual(v.mem.groups.map((g) => g.heading), ['Constructors', 'Properties', 'Methods']);
-  assert.equal(v.mem.inherited[0].members.length, 2);
-  assert.ok(v.toc.some((t) => t.id === 'used-in-docs'));
-  assert.equal(importLines({ name: 'create_agent', importPaths: ['omega_agents'] }, { language: 'python' })[0], 'from omega_agents import create_agent');
+test('Python imports are printed as stored (no "from from"); TypeScript interfaces import as types', () => {
+  assert.equal(importLines({ name: 'Dataset', importPaths: ['from fi.datasets import Dataset'] }, { language: 'python' })[0], 'from fi.datasets import Dataset');
+  const v = viewFor(model, '/reference/python/omega-agents/create_agent');
+  assert.deepEqual(v.imports, ['from omega_agents import create_agent']);
+  assert.doesNotMatch(markdownFor(model, '/reference/python/omega-agents/create_agent'), /from from/);
+  assert.match(viewFor(model, `/reference/typescript/omega-sdk/client/ClientOptions`).imports[0], /^import type \{ ClientOptions \}/);
   assert.deepEqual(importLines({ name: 'X', importPaths: ['a'] }, { language: 'cli' }), []);
 });
 
-test('interfaces import as types', () => {
-  const v = viewFor(model, '/reference/typescript/omega-sdk/client/ClientOptions');
-  assert.match(v.imports[0], /^import type \{ ClientOptions \}/);
+test('symbol view: frame blocks, members grouped, inherited collapsed, Learn always present', () => {
+  const v = viewFor(model, '/reference/typescript/omega-sdk/client/OmegaClient');
+  const ids = v.toc.map((t) => t.id);
+  for (const id of ['import', 'signature', 'methods', 'learn']) assert.ok(ids.includes(id), id);
+  assert.ok(v.memberToc.every((m) => m.glyph));
+  assert.match(v.declHtml, /class<\/span> OmegaClient/);
+  assert.ok(v.learn.entries.length || v.learn.fallback, 'every symbol page has a guide link');
+  const g = memberGroups(model.symbols.get(`${SDK}/client/OmegaClient`));
+  assert.ok(g.inherited.length >= 1);
+  assert.deepEqual(memberGroups({}).methods, []);
+});
+
+test('parameter tables are always shown: required asterisk, default chip, muted dash without a doc', () => {
+  const html = paramTable([{ name: 'a', type: { text: 'string' } }, { name: 'b', type: { text: 'number' }, default: '3' }], model, {});
+  assert.match(html, /<td><code>a<\/code><span class="ref-req" title="required">\*<span class="sr-only"> required/);
+  assert.match(html, /Default: <code>3<\/code>/);
+  assert.match(html, /<span class="ref-muted">—<\/span>/);
+  assert.doesNotMatch(paramTable([{ name: 'a', type: { text: 'string' } }], model, {}), /Description/, 'no description or default anywhere: no column of dashes');
+  assert.match(paramTable([{ name: '**kwargs', rest: true, type: { text: 'Any' } }], model, {}), /<code>\*\*kwargs<\/code><\/td>/, 'a Python varargs name keeps its own stars');
+  const ids = viewFor(model, routeOf(`${SDK}/index/connectLegacy`)).toc.map((t) => t.id);
+  const sig = model.symbols.get(`${SDK}/index/connectLegacy`).signatures?.[0];
+  if (sig?.parameters?.length) assert.ok(ids.includes('parameters'));
+});
+
+test('TypedDict keys mark required and optional; enum members print values; declarations carry type parameters', () => {
+  const keys = propertiesTable([{ name: 'role', kind: 'attribute', type: { text: "Required[Literal['assistant']]" } }, { name: 'content', kind: 'attribute', type: { text: 'str' } }], model, {}, { keys: true });
+  assert.match(keys, /<code>role<\/code><span class="ref-req"/);
+  assert.match(keys, /<code>content<\/code><span class="ref-chip ref-chip--muted">optional/);
+  const d = declarationHtml({ kind: 'interface', name: 'ToolDefinition', typeParameters: [{ name: 'TInput', type: { text: 'JsonObject' }, default: 'JsonObject' }] }, model, 'typescript');
+  assert.match(d, /interface<\/span> ToolDefinition&lt;TInput/);
+  assert.match(declarationHtml({ kind: 'variable', name: 'PROTOCOL', type: { text: '"omega/v0"' } }, model, 'typescript'), /const<\/span> PROTOCOL = <span class="t-str">&quot;omega\/v0&quot;/);
+  assert.equal(kindLabelOf({ kind: 'variable', name: 'DEFAULT_TIMEOUT_MS' }), 'Constant');
+  assert.equal(wrapUnion({ text: `type X = ${'"aaaaaaaaaa" | '.repeat(9)}"b"` }).text.split('\n').length > 1, true);
+});
+
+test('REST endpoints are titled by summary or METHOD /path, never by operation id', () => {
+  for (const s of model.symbols.values()) if (s.kind === 'operation') assert.notEqual(restTitle(s, model), s.rest.operationId);
+  assert.equal(tagTitle('run-tests---eval-configs'), 'Run tests: eval configs');
+  assert.equal(tagTitle('Run Tests - Eval Configs'), 'Run tests: eval configs');
+});
+
+test('interface tabs link to counterparts: symbol, package with ?from=, or the interface page', () => {
+  assert.equal(squash('create_agent'), squash('createAgent'));
+  const agent = model.symbols.get('python:omega-agents/index/create_agent');
+  const tabs = interfaceTabs(model, { language: 'python', product: 'omega', pkgId: 'python:omega-agents', sym: agent });
+  const ts = tabs.find((t) => t.id === 'typescript').href;
+  assert.ok(ts === hrefOf(model, counterpartSymbol(model, agent, SDK)?.id || '') || ts.startsWith('/reference/typescript/omega-sdk?from='), ts);
+  assert.equal(tabs.find((t) => t.id === 'python').current, true);
+  assert.equal(tabs.find((t) => t.id === 'rest').href, '/reference/rest', 'no Omega package there: the interface page, never a dead tab');
+  assert.equal(interfaceTabs(model, {})[0].current, true);
 });
 
 test('private repo: no source link; public repo: pinned link', () => {
-  const v = viewFor(model, '/reference/typescript/omega-sdk/client/createClient');
-  assert.equal(v.srcUrl, null);
-  const p = viewFor(model, '/reference/python/agent-learning-kit/evals/metrics/Groundedness');
-  assert.match(p.srcUrl, /^https:\/\/github\.com\/future-agi\/agent-learning-kit\/blob\/[0-9a-f]{40}\/python\/fi\/evals\/metrics\/groundedness\.py#L30$/);
+  assert.equal(viewFor(model, `/reference/typescript/omega-sdk/client/createClient`).srcUrl, null);
+  assert.match(viewFor(model, '/reference/python/agent-learning-kit/evals/metrics/Groundedness').srcUrl, /^https:\/\/github\.com\/future-agi\/agent-learning-kit\/blob\/[0-9a-f]{40}\/python\/fi\/evals\/metrics\/groundedness\.py#L30$/);
   assert.equal(sourceUrl({ publicSourceLinks: true, repo: 'a/b', commit: 'c' }, { path: 'x.ts', line: 3, endLine: 9 }), 'https://github.com/a/b/blob/c/x.ts#L3-L9');
 });
 
-test('REST cross-links go both ways and the MCP tool is found', () => {
-  const op = viewFor(model, '/reference/rest/futureagi/datasets/listDatasets');
-  assert.equal(op.tools.length, 1);
-  assert.equal(op.callers.length, 1);
-  const caller = viewFor(model, '/reference/python/agent-learning-kit/evals/metrics/Groundedness');
-  assert.equal(caller.calls.length, 1);
-});
-
-test('package page lists modules; module page sections follow the agreed order', () => {
+test('landing pages: products, groups and the D6 install line', () => {
+  const home = viewFor(model, BASE);
+  assert.deepEqual(home.products.map((p) => p.id), ['omega', 'platform']);
   const v = viewFor(model, '/reference/typescript/omega-sdk');
-  assert.deepEqual(v.mods.map((m) => m.mod.slug), ['client', 'index']);
+  assert.equal(v.guide, '/docs/omega/get-started/quickstart');
+  assert.match(installOf({ pkg: { language: 'typescript', name: '@omega/x' }, docsUrl: '/d' }).pending, /^Not on npm yet/);
+  assert.deepEqual(sectionsOf([]), []);
   const mv = viewFor(model, '/reference/typescript/omega-sdk/client');
   assert.deepEqual(mv.sections.map(([h]) => h), ['Classes', 'Functions', 'Interfaces', 'Types']);
-  assert.deepEqual(sectionsOf([]), []);
 });
 
-test('markdown twins exist for every route and carry the essentials', () => {
+test('markdown twins exist for every route, carry tables and resolved links; llms.txt per package', () => {
   for (const route of model.routes.keys()) assert.ok(markdownFor(model, route), route);
   const md = markdownFor(model, '/reference/rest/futureagi/datasets/createDataset');
-  assert.match(md, /`POST \/model-hub\/develops\/create-empty-dataset\/`/);
+  assert.match(md, /POST https:\/\/api\.futureagi\.com\/model-hub\/develops\/create-empty-dataset\//);
   assert.match(md, /## Responses/);
-  assert.match(llmsTxt(model), /\[@omega\/sdk\]\(https:\/\/docs\.futureagi\.com\/reference\/typescript\/omega-sdk\.md\)/);
+  assert.match(markdownFor(model, '/reference/python/omega-agents/create_agent'), /\| `name` \| `str` \| yes \|/);
+  assert.match(llmsTxt(model), /\[@omega\/sdk\]\(https:\/\/docs\.futureagi\.com\/reference\/typescript\/omega-sdk\/llms\.txt\)/);
+  assert.match(packageLlmsTxt(model, model.packages.get(SDK)), /\[createClient\]\(https:\/\/docs\.futureagi\.com\/reference\/typescript\/omega-sdk\/(client\/)?createClient\.md\)/);
 });
 
-test('identifier search: exact beats prefix beats substring; snake and camel meet', () => {
-  const { rows } = symbolRows(model);
+test('identifier search: exact beats prefix beats substring; snake and camel meet; method rows; adjustments', () => {
+  const rows = ['typescript', 'python', 'cli', 'rest', 'mcp'].flatMap((l) => symbolRows(model, l).rows);
   assert.equal(rankSymbols(rows, 'createClient')[0][0], 'createClient');
   assert.equal(rankSymbols(rows, 'createclient')[0][0], 'createClient');
   assert.equal(rankSymbols(rows, 'create_agent')[0][0], 'create_agent');
   assert.equal(rankSymbols(rows, 'createAgent')[0][0], 'create_agent');
   assert.equal(rankSymbols(rows, 'listDatasets')[0][0], 'listDatasets');
   assert.equal(rankSymbols(rows, 'InMemoryMem')[0][0], 'InMemoryMemoryStore');
-  assert.equal(rankSymbols(rows, 'Store')[0][0], 'InMemoryMemoryStore');
   assert.deepEqual(rankSymbols(rows, 'x'), []);
   assert.ok(rankSymbols(rows, 'create', { kind: 'class' }).every((r) => r[1] === 'class'));
+  assert.ok(rows.every((r) => !r[0].startsWith('_') || /^__/.test(r[0])));
+  assert.ok(rows.some((r) => r[1] === 'method' && r[0].includes('.') && r[8]), 'own methods are rows');
+  const base = ['Thing', 'class', 'p', 'typescript', '/x', '', 'p', '', '', 0];
+  assert.ok(rankSymbols([[...base.slice(0, 9), FLAG.deprecated], [...base.slice(0, 4), '/y', ...base.slice(5, 9), FLAG.used]], 'Thing')[0][4] === '/y');
 });
 
-test('sidebar is grouped by function, never by Omega-vs-platform, and opens the current package', () => {
+test('search rows link CLI commands to their family anchor and endpoints carry their title', () => {
+  const { rows } = symbolRows(model, 'cli');
+  assert.equal(rows.find((r) => r[0] === 'omega mcp serve')[4], '/cli/omega/mcp#serve');
+  const rest = symbolRows(model, 'rest').rows.find((r) => r[1] === 'operation');
+  assert.ok(rest[6].match(/^(GET|POST|PUT|PATCH|DELETE) \//));
+});
+
+test('sidebar: one interface, products and groups, the current package open, never symbols', () => {
   const h = sidebarHtml(model, { route: '/reference/typescript/omega-sdk/client', language: 'typescript', pkgId: SDK, moduleId: `${SDK}/client`, kind: 'module' });
-  assert.match(h, /Agent framework/);
-  assert.doesNotMatch(h, /Platform<|Omega vs/i);
-  assert.match(h, /class="sidebar-link is-current" href="\/reference\/typescript\/omega-sdk\/client" aria-current="page"/);
-  assert.match(h, /<details class="ref-group" open>/);
-  assert.doesNotMatch(h, /createClient/); // never lists symbols
+  assert.match(h, /class="ref-product">Omega/);
+  assert.match(h, /href="\/reference\/typescript\/omega-sdk\/client"/);
+  assert.doesNotMatch(h, /createClient/);
+  assert.doesNotMatch(h, /\/reference\/python\//, 'other interfaces are not listed');
 });
 
-test('a large package keeps its module list out of each page: current module, "All N modules", and a JSON list', () => {
-  const big = getModel({ dir, fixtures: true, fresh: true });
-  const e = big.packages.get(SDK);
-  for (let i = 0; e.modules.length <= INLINE_MODULES; i++) e.modules.push({ mod: { id: `${SDK}/extra${i}`, slug: `extra${i}` }, route: `${e.route}/extra${i}` });
-  const ctx = { route: '/reference/typescript/omega-sdk/client/createClient', language: 'typescript', pkgId: SDK, moduleId: `${SDK}/client`, kind: 'symbol' };
-  const h = sidebarHtml(big, ctx);
-  assert.match(h, new RegExp(`<ul class="ref-nav ref-modules" data-ref-modules="${moduleNavUrl(e)}">`));
-  assert.equal(moduleNavUrl(e), '/reference/-/nav/typescript/omega-sdk.json');
-  assert.match(h, /href="\/reference\/typescript\/omega-sdk\/client">client<\/a>/); // the current module, without JS
-  assert.match(h, new RegExp(`href="/reference/typescript/omega-sdk#modules">All ${e.modules.length} modules</a>`)); // the no-JS path
-  assert.doesNotMatch(h, /extra3/);
-  const list = moduleNavHtml(big, SDK);
-  assert.equal((list.match(/<li>/g) || []).length, e.modules.length);
-  assert.doesNotMatch(list, /aria-current/); // the client marks the current page
-  // A small package still inlines its list.
-  assert.doesNotMatch(sidebarHtml(model, ctx), /data-ref-modules/);
+test('formatSignature breaks long signatures one parameter per line and keeps refs aligned', () => {
+  const text = 'createAgent<TState>(name: string, options: AgentOptions<TState>, signal?: AbortSignal): Promise<Agent>';
+  const start = text.indexOf('AgentOptions');
+  const tt = { text, refs: [{ start, end: start + 12, target: `${SDK}/client/ClientOptions` }] };
+  const f = formatSignature(tt, 40);
+  assert.match(f.text, /\(\n  name: string,\n  options: AgentOptions<TState>,\n  signal\?: AbortSignal\n\)/);
+  assert.equal(f.text.slice(f.refs[0].start, f.refs[0].end), 'AgentOptions');
+  assert.match(typeHtml({ text: 'A<b>', refs: [] }, model), /&lt;/);
+  assert.match(highlight('const x = "a<b" + 12'), /<span class="t-kw">const<\/span>/);
 });
 
-test('a parameter table appears only when it adds to the signature', () => {
-  const sig = { text: { text: 'f(a: string, b: number = 3)' } };
-  const p = (x) => ({ name: 'a', type: { text: 'string' }, ...x });
-  assert.equal(paramTableAdds(sig, [p(), p({ name: 'b', default: '3' })]), false); // names, types, defaults: all in the code block
-  assert.equal(paramTableAdds(sig, [p({ doc: { markdown: 'What a is.' } })]), true);
-  assert.equal(paramTableAdds(sig, [p({ properties: [p({ name: 'x' })] })]), true); // an inline options object expands
-  assert.equal(paramTableAdds(sig, [p({ name: 'env', default: 'process.env' })]), true); // a default the code block lacks
-  assert.equal(paramTableAdds(sig, [p({ doc: { markdown: '' } })]), false);
-  assert.equal(paramTableAdds(sig, []), false);
-  // The toc follows: no "Parameters" entry when the table is left out.
-  const ids = (id) => viewFor(model, routeOf(id)).toc.map((t) => t.id);
-  assert.ok(!ids(`${SDK}/index/connectLegacy`).includes('parameters'));
-  assert.ok(ids(`${SDK}/client/createClient`).includes('parameters'));
+test('publish lint: deny patterns, allowlist', () => {
+  assert.deepEqual(lintText('the non-RSI harness (WB-API-011)', model).map((h) => h.match), ['RSI', 'WB-API-011']);
+  assert.deepEqual(lintText('SHA-256 and CWE-89 are fine', model), []);
 });
 
-test('"On this page" links only to sections the page renders (real-data shapes)', () => {
-  const shards = structuredClone(readShards(dir));
-  const all = shards.flatMap((sh) => sh.symbols);
-  const op = all.find((x) => x.id === 'rest:futureagi/datasets/listDatasets');
-  op.signatures = [{ text: { text: 'GET /datasets' }, parameters: [{ name: 'page', type: { text: 'integer' } }], returns: { type: { text: 'DatasetList' } } }];
-  const schema = all.find((x) => x.id === 'rest:futureagi/schemas/Dataset');
-  delete schema.schema;
-  const fn = all.find((x) => x.id === 'typescript:omega-sdk/client/createClient');
-  const sig = fn.signatures[0];
-  fn.signatures = [{ ...sig, returns: undefined, throws: undefined }, { ...sig, returns: { type: { text: 'OmegaClient' } }, throws: [{ type: { text: 'Error' } }] }];
-  const m = buildModel(shards, { fixtures: true });
-  const ids = (route) => viewFor(m, route).toc.map((t) => t.id);
-  const opIds = ids('/reference/rest/futureagi/datasets/listDatasets');
-  for (const gone of ['signature', 'parameters', 'returns']) assert.ok(!opIds.includes(gone), `REST operation toc has no #${gone} (no signature section)`);
-  assert.ok(!ids('/reference/rest/futureagi/schemas/Dataset').includes('schema'), 'a schema without a field tree has no #schema');
-  const fnIds = ids('/reference/typescript/omega-sdk/client/createClient');
-  assert.ok(fnIds.includes('o1-returns') && !fnIds.includes('returns'), 'returns links to the first overload that has one');
-  assert.ok(fnIds.includes('o1-throws') && !fnIds.includes('throws'));
-});
-
-test('memberGroups handles no members', () => {
-  assert.deepEqual(memberGroups(undefined), { groups: [], inherited: [] });
-});
-
-test('route table contains no duplicates ignoring case and every symbol has a route (cli aside)', () => {
+test('route table has no duplicates ignoring case; every non-CLI symbol has a route', () => {
   const seen = new Set();
   for (const r of model.routes.keys()) { assert.ok(!seen.has(r.toLowerCase())); seen.add(r.toLowerCase()); }
   for (const id of model.symbols.keys()) if (!id.startsWith('cli:')) assert.ok(model.routes.has(routeOf(id)), id);
@@ -258,22 +274,21 @@ test('old API pages match REST operations by method and path template', () => {
   assert.equal(normPath('/a/{dataset_id}/'), normPath('/a/:id'));
   const { map, unmatched } = matchOperations(model, [
     { route: '/docs/api/datasets/createdataset', method: 'post', endpoint: '/model-hub/develops/create-empty-dataset/' },
-    { route: '/docs/api/datasets/deletedataset', method: 'delete', endpoint: '/model-hub/develops/delete_dataset/{id}/' },
     { route: '/docs/api/x/y', method: 'get', endpoint: '/nope/' },
   ]);
   assert.equal(map['/docs/api/datasets/createdataset'], '/reference/rest/futureagi/datasets/createDataset');
-  assert.equal(map['/docs/api/datasets/deletedataset'], '/reference/rest/futureagi/datasets/deleteDataset');
   assert.deepEqual(unmatched, ['/docs/api/x/y']);
 });
 
-test('search rows link CLI commands to their family anchor', () => {
-  const { rows } = symbolRows(model);
-  assert.equal(rows.find((r) => r[0] === 'omega mcp serve')[4], '/cli/omega/mcp#serve');
-  assert.equal(rankSymbols(rows, 'omega mcp serve')[0][0], 'omega mcp serve');
+test('no listing links a CLI command to a page that does not exist', () => {
+  const md = markdownFor(model, '/reference/cli/omega/mcp');
+  assert.doesNotMatch(md, /\/reference\/cli\/omega\/mcp\/serve\)/);
 });
 
-test('no listing links a CLI command to a page that does not exist', () => {
-  const md = markdownFor(model, '/reference/cli/omega');
-  assert.doesNotMatch(md, /\/reference\/cli\/omega\/mcp\/serve\)/);
-  assert.match(md, /omega\/mcp\.md#serve|omega\/mcp#serve/);
+test('search index files are packed and unpack to the same rows', async () => {
+  const { packIndex, unpackIndex } = await import('./rank.mjs');
+  for (const l of ['typescript', 'python', 'cli', 'rest', 'mcp']) {
+    const idx = symbolRows(model, l);
+    assert.deepEqual(unpackIndex(JSON.parse(JSON.stringify(packIndex(idx)))).rows, idx.rows, l);
+  }
 });

@@ -1,220 +1,253 @@
 /**
- * View models: everything a reference page needs, computed from the model for
- * one route. Pure data in, plain objects out, so pages, the Markdown twins and
- * the tests all read the same thing.
+ * View models of the reference pages (spec section 1.6): home, interface,
+ * group, package, README, topic, all symbols, modules and module pages; symbol
+ * pages are in page-symbol.mjs. Pure data in, plain objects out, so pages, the
+ * Markdown twins and the tests all read the same thing.
  */
-import {
-  BASE, BIG_MODULE, INTERFACES, KIND_LABEL, LANG_LABEL, PAGE_SIZE, groupPackages, hrefOf, interfaceOf, routeOf, sectionsOf, sourceUrl, summaryOf,
-} from './model.mjs';
-import { paramTableAdds, shortCommit } from './render.mjs';
+import { BASE, INTERFACES, LANG_LABEL, PAGE_SIZE, PRODUCTS, byListing, interfaceOf, productGroups, sectionsOf } from './model.mjs';
+import { textOf } from './docs.mjs';
+import { interfaceTabs } from './counterparts.mjs';
+import { readmeOf } from './publish.mjs';
+import { badgesOf, importLines, memberGroups, symbolView, tagTitle, versionOf } from './page-symbol.mjs';
+import { usagesOf } from './learn.mjs';
+import { restTitle } from './blocks.mjs';
 
-const MEMBER_GROUPS = [
-  ['Constructors', ['constructor']],
-  ['Properties', ['property', 'field', 'attribute']],
-  ['Methods', ['method', 'classmethod', 'staticmethod']],
-  ['Accessors', ['accessor']],
-  ['Enum members', ['enum-member']],
-  ['Call signatures', ['call-signature']],
-  ['Index signatures', ['index-signature']],
-];
+export { importLines, memberGroups, badgesOf };
+export const START_HERE = 6;
 
-export function importLines(sym, pkg) {
-  const paths = [...(sym.importPaths || [])].sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
-  if (!paths.length) return [];
-  if (pkg.language === 'typescript') {
-    const typeOnly = sym.kind === 'interface' || sym.kind === 'type';
-    return paths.map((p) => `import ${typeOnly ? 'type ' : ''}{ ${sym.name} } from "${p}";`);
-  }
-  if (pkg.language === 'python') return paths.map((p) => `from ${p} import ${sym.name}`);
-  return [];
-}
-
-export function memberGroups(members = []) {
-  const own = members.filter((m) => !m.inheritedFrom);
-  const groups = [];
-  for (const [heading, kinds] of MEMBER_GROUPS) {
-    const list = own.filter((m) => kinds.includes(m.kind));
-    if (list.length) groups.push({ heading, members: list });
-  }
-  const inherited = new Map();
-  for (const m of members.filter((m) => m.inheritedFrom)) {
-    (inherited.get(m.inheritedFrom) || inherited.set(m.inheritedFrom, []).get(m.inheritedFrom)).push(m);
-  }
-  return { groups, inherited: [...inherited.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([from, list]) => ({ from, members: list })) };
-}
-
-const badge = (label, tone) => ({ label, tone });
-export function badgesOf(sym, pkg) {
-  const out = [];
-  const edition = sym.edition || pkg.edition;
-  if (edition === 'ee') out.push(badge('Enterprise', 'ee'));
-  else if (edition === 'cloud') out.push(badge('Cloud', 'cloud'));
-  if (sym.experimental) out.push(badge('Experimental', 'warn'));
-  if (sym.deprecated) out.push(badge('Deprecated', 'danger'));
-  for (const b of sym.rest?.badges || []) if (b === 'sdk') out.push(badge('SDK', 'info')); else if (b === 'mcp') out.push(badge('MCP', 'info')); else if (b === 'deprecated' && !sym.deprecated) out.push(badge('Deprecated', 'danger')); else if (b === 'ee') out.push(badge('Enterprise', 'ee'));
-  return out;
-}
-
-function crumbsFor(model, route, trail) {
-  const out = [{ name: 'Reference', href: BASE }, ...trail];
-  return out.map((c, i) => (i === out.length - 1 ? { name: c.name } : c));
-}
-
-function packageOf(model, id) {
-  return model.packages.get(model.modules.get(model.symModule.get(id))?.pkgId);
-}
-
-/** Pagefind filters and meta for a page. */
-function finder(pkg, kind) {
-  return { language: pkg ? LANG_LABEL[pkg.pkg.language] : '', package: pkg?.pkg.name || '', kind: kind || '' };
-}
+const crumbs = (...trail) => [{ name: 'Reference', href: BASE }, ...trail].map((c, i, a) => (i === a.length - 1 ? { name: c.name } : c));
+const finder = (e, kind = '') => ({ language: e ? LANG_LABEL[e.pkg.language] : '', package: e?.pkg.name || '', kind });
+const plain = (s) => textOf(s);
+const title = (...parts) => [...parts, 'API reference', 'Future AGI Docs'].join(' | ');
 
 export function viewFor(model, route) {
   const r = model.routes.get(route);
   if (!r) return null;
-  let v = null;
+  let v;
   switch (r.type) {
     case 'home': v = homeView(model); break;
     case 'language': v = languageView(model, r.language); break;
+    case 'group': v = groupView(model, r); break;
     case 'package': v = packageView(model, r.id); break;
-    case 'module': v = moduleView(model, r.id); break;
-    case 'listing': v = listingView(model, r); break;
+    case 'readme': v = readmeView(model, r.id); break;
+    case 'topic': case 'all': v = listingView(model, r); break;
+    case 'modules': v = modulesView(model, r.id); break;
+    case 'module': v = moduleView(model, r); break;
     case 'symbol': v = symbolView(model, r.id); break;
     default: return null;
   }
-  v.sidebar.kind = r.type;
+  v.route = route;
+  v.sidebar = { ...v.sidebar, kind: r.type, route };
+  v.mdHref = v.mdHref || `${route}.md`;
   return v;
 }
 
+const packageCount = (model, lang, product) => [...model.packages.values()].filter((e) => e.pkg.language === lang && e.product === product);
+
 function homeView(model) {
-  const interfaces = INTERFACES.map((i) => {
-    const pkgs = [...model.packages.values()].filter((e) => i.langs.includes(e.pkg.language));
-    return { ...i, href: `${BASE}/${i.langs[0]}`, packages: pkgs.length, symbols: pkgs.reduce((n, e) => n + e.symbolCount, 0), groups: groupPackages(model, i.langs) };
-  }).filter((i) => i.packages > 0);
+  const card = (lang, product, label, extra) => {
+    const pkgs = packageCount(model, lang, product).sort((a, b) => b.usageScore - a.usageScore || b.symbolCount - a.symbolCount);
+    if (!pkgs.length) return null;
+    const pinned = ((model.config.homeNames || {})[`${lang}:${product}`] || []).filter((n) => pkgs.some((e) => e.pkg.name === n));
+    const names = (pinned.length ? pinned : pkgs.slice(0, lang === 'cli' ? 1 : 2).map((e) => e.pkg.name));
+    const more = pkgs.length - names.length;
+    return { label, href: `${BASE}/${lang}${['rest', 'mcp'].includes(lang) ? '' : `#${product}`}`, names, note: extra || (more ? `and ${more} more` : '') };
+  };
+  const count = (lang, kind) => [...model.symbols.values()].filter((s) => s.id.startsWith(`${lang}:`) && s.kind === kind).length;
+  const products = [
+    { ...PRODUCTS[0], cards: [card('typescript', 'omega', 'TypeScript'), card('python', 'omega', 'Python'), card('cli', 'omega', 'CLI', `and ${Math.max(0, packageCount(model, 'cli', 'omega').length - 1)} kits`)] },
+    { ...PRODUCTS[1], cards: [card('python', 'platform', 'Python'), card('typescript', 'platform', 'TypeScript'), card('rest', 'platform', 'REST API', `${count('rest', 'operation').toLocaleString('en-US')} endpoints`), card('mcp', 'platform', 'MCP server', `${count('mcp', 'tool').toLocaleString('en-US')} tools`)] },
+  ].map((p) => ({ ...p, cards: p.cards.filter(Boolean) })).filter((p) => p.cards.length);
   return {
-    type: 'home', title: 'API reference | Future AGI Docs', heading: 'API reference',
-    description: 'Every package, command and endpoint of Omega and the Future AGI platform, generated from source.',
-    crumbs: [{ name: 'Reference' }], interfaces, totals: { packages: model.packages.size, symbols: model.symbols.size },
-    sidebar: { route: BASE }, finder: finder(null), toc: [],
+    type: 'home', pageType: 'home', title: 'API reference | Future AGI Docs', heading: 'API reference',
+    description: 'Every class, function, command and endpoint of Omega and the Future AGI platform, generated from source at a pinned commit.',
+    crumbs: [{ name: 'Reference' }], products, tabs: interfaceTabs(model, {}), toc: [], sidebar: {}, finder: finder(null),
   };
 }
 
 function languageView(model, language) {
   const iface = interfaceOf(language);
-  const groups = groupPackages(model, [language]);
+  const products = productGroups(model, language).map((p) => ({
+    ...p,
+    groups: p.groups.map((g) => ({ ...g, top: g.packages.slice(0, 3), more: Math.max(0, g.packages.length - 3) })),
+  }));
+  const single = ['rest', 'mcp'].includes(language) ? [...model.packages.values()].find((e) => e.pkg.language === language) : null;
+  let facts = null;
+  if (single) {
+    const n = single.symbolCount;
+    const ops = single.counts.operation || 0;
+    facts = language === 'rest'
+      ? [['Base URL', model.config.apiBaseUrl || 'https://api.futureagi.com'], ['Authentication', 'X-Api-Key and X-Secret-Key headers'], ['Endpoints', ops.toLocaleString('en-US')], ['Schemas', (single.counts.schema || 0).toLocaleString('en-US')]]
+      : [['Transport', 'Streamable HTTP'], ['Authentication', 'Your Future AGI API key'], ['Tools', n.toLocaleString('en-US')]];
+  }
   return {
-    type: 'language', title: `${LANG_LABEL[language]} reference | Future AGI Docs`, heading: `${LANG_LABEL[language]} reference`,
-    description: iface?.blurb || '', crumbs: crumbsFor(model, '', [{ name: LANG_LABEL[language] }]), language, iface, groups,
-    sidebar: { route: `${BASE}/${language}`, language }, finder: { language: LANG_LABEL[language], package: '', kind: '' },
-    toc: groups.map((g) => ({ id: idOf(g.group), text: g.group })),
+    type: 'language', pageType: 'interface', title: title(`${iface.label} reference`), heading: `${iface.label} reference`,
+    description: iface.lede, crumbs: crumbs({ name: iface.label }), language, iface, products, single, facts,
+    tabs: interfaceTabs(model, { language }), sidebar: { language }, finder: { language: LANG_LABEL[language], package: '', kind: '' },
+    toc: single ? [] : products.map((p) => ({ id: p.product, text: p.label })),
   };
 }
-const idOf = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+function groupView(model, r) {
+  const p = productGroups(model, r.language).flatMap((x) => x.groups.map((g) => ({ ...g, product: x.product }))).find((g) => g.slug === r.group);
+  const rows = [...p.packages].sort((a, b) => (a.pkg.name.toLowerCase() < b.pkg.name.toLowerCase() ? -1 : 1));
+  return {
+    type: 'group', pageType: 'group', title: title(p.name, LANG_LABEL[r.language]), heading: p.name, description: p.summary || `${p.name} packages.`,
+    crumbs: crumbs({ name: LANG_LABEL[r.language], href: `${BASE}/${r.language}` }, { name: p.name }), language: r.language, group: p, rows,
+    tabs: interfaceTabs(model, { language: r.language }), sidebar: { language: r.language, group: p.name }, finder: { language: LANG_LABEL[r.language], package: '', kind: '' }, toc: [],
+  };
+}
+
+/** Install line (D6): the registry command, or "Not on npm yet" with the guide as the way in. */
+export function installOf(e) {
+  const { pkg } = e;
+  if (['rest', 'mcp'].includes(pkg.language)) return null;
+  if (pkg.install) return { command: pkg.install };
+  if (pkg.language === 'cli') return { pending: 'Ships with @omega/cli', href: e.docsUrl };
+  const reg = pkg.language === 'python' ? 'PyPI' : 'npm';
+  return { pending: `Not on ${reg} yet · install from source`, href: e.docsUrl };
+}
+function importOf(e) {
+  const { pkg } = e;
+  if (pkg.language === 'typescript') return `import { … } from "${pkg.name}";`;
+  if (pkg.language === 'python') { const p = e.rootModule?.mod.importPath || e.modules[0]?.mod.importPath; return p ? `import ${p}` : null; }
+  return null;
+}
+/** Start here: config `featured`, then symbols the docs use most, classes and functions first. */
+function startHere(model, e) {
+  const featured = (model.config.featured || {})[e.pkg.id] || [];
+  const out = featured.map((id) => model.symbols.get(id)).filter(Boolean);
+  const rank = (s) => (['class', 'function', 'module-function', 'dataclass', 'pydantic-model', 'command', 'operation', 'tool'].includes(s.kind) ? 0 : 1);
+  const pool = e.symbolIds.map((id) => model.symbols.get(id)).filter((s) => !out.includes(s) && !s.name.startsWith('_') && (!s.id.startsWith('cli:') || s.slug === model.modules.get(s.module)?.mod.slug));
+  pool.sort((a, b) => usagesOf(model, b).length - usagesOf(model, a).length || rank(a) - rank(b) || byListing(a, b));
+  for (const s of pool) { if (out.length >= START_HERE) break; if (usagesOf(model, s).length || out.length < 3) out.push(s); }
+  return out.slice(0, START_HERE);
+}
 
 function packageView(model, id) {
   const e = model.packages.get(id);
   const { pkg } = e;
-  const mods = e.modules.map((m) => ({ mod: m.mod, route: m.route, count: m.symbols.length })).sort((a, b) => (a.mod.slug < b.mod.slug ? -1 : 1));
-  const sections = e.symbolCount <= BIG_MODULE ? sectionsOf(e.symbolIds.map((k) => model.symbols.get(k))).map(([h, list]) => [h, list.sort((a, b) => a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)]) : [];
+  const cli = pkg.language === 'cli';
+  const code = pkg.language === 'typescript' || pkg.language === 'python';
+  const topics = e.topics.map((t) => ({ title: t.title, summary: t.summary, count: t.symbols.length, href: `${e.route}/-/${t.slug}` }));
+  // REST tags and MCP tool groups are the topics of those packages; they keep their module URLs.
+  const moduleTopics = !code && !cli ? e.subModules.map((m) => ({ title: tagTitle(m.mod.slug), summary: plain(m.mod.summary || ''), count: m.symbols.length, href: m.route })) : [];
+  const modules = code || cli ? e.subModules.map((m) => ({ name: m.mod.importPath || m.mod.slug, summary: plain(m.mod.summary || ''), count: m.symbols.length, href: m.route })) : [];
+  const list = e.symbolIds.map((x) => model.symbols.get(x)).filter((s) => !s.name.startsWith('_') && !s.id.startsWith('cli:'));
+  const inline = code && e.symbolCount <= 30 ? sectionsOf(list.sort(byListing)) : [];
+  const rootCommands = cli && e.rootModule ? e.rootModule.symbols : [];
+  const toc = [];
+  const start = startHere(model, e);
+  if (rootCommands.length) toc.push(...cliToc(rootCommands[0]).filter((t) => !(e.subModules.length && t.id === 'subcommands')));
+  else if (start.length) toc.push({ id: 'start-here', text: 'Start here' });
+  if (topics.length || moduleTopics.length) toc.push({ id: 'topics', text: 'Topics' });
+  else if (modules.length && modules.length <= 24) toc.push({ id: 'modules', text: cli ? 'Commands' : 'Modules' });
+  if (inline.length) toc.push({ id: 'symbols', text: 'Symbols' });
   return {
-    type: 'package', title: `${pkg.name} | API reference | Future AGI Docs`, heading: pkg.name,
-    description: pkg.summary, crumbs: crumbsFor(model, '', [{ name: LANG_LABEL[pkg.language], href: `${BASE}/${pkg.language}` }, { name: pkg.name }]),
-    entry: e, pkg, source: e.source, mods, sections, byKind: e.counts,
-    sidebar: { route: e.route, language: pkg.language, pkgId: id }, finder: finder(e),
-    toc: [{ id: 'modules', text: 'Modules' }, ...sections.map(([h]) => ({ id: idOf(h), text: h }))],
-    version: versionLine(pkg, e.source),
+    type: 'package', pageType: 'package', title: title(pkg.name), heading: pkg.name, description: plain(e.summary) || pkg.name,
+    crumbs: crumbs({ name: LANG_LABEL[pkg.language], href: `${BASE}/${pkg.language}` }, { name: pkg.name }),
+    entry: e, pkg, source: e.source, lede: e.summary, version: versionOf(pkg, e.source), install: installOf(e), importLine: importOf(e),
+    guide: e.docsUrl, repo: e.source?.publicSourceLinks && e.source?.repo ? `https://github.com/${e.source.repo}` : null,
+    start, topics: topics.length ? topics : moduleTopics, modules: topics.length || moduleTopics.length ? [] : modules, inline, rootCommands,
+    links: {
+      all: model.routes.has(`${e.route}/-/all`) ? { href: `${e.route}/-/all`, count: e.symbolCount } : null,
+      modules: model.routes.has(`${e.route}/-/modules`) ? { href: `${e.route}/-/modules`, count: e.subModules.length } : null,
+      readme: model.routes.has(`${e.route}/-/readme`) ? `${e.route}/-/readme` : null,
+    },
+    restFacts: pkg.language === 'rest' ? { base: model.config.apiBaseUrl || 'https://api.futureagi.com' } : null,
+    toc, tabs: interfaceTabs(model, { language: pkg.language, product: e.product, pkgId: id }),
+    sidebar: { language: pkg.language, pkgId: id }, finder: finder(e), product: e.product,
+  };
+}
+export { tagTitle };
+
+function readmeView(model, id) {
+  const e = model.packages.get(id);
+  return {
+    type: 'readme', pageType: 'readme', title: title('README', e.pkg.name), heading: `${e.pkg.name} README`, description: plain(e.summary),
+    crumbs: crumbs({ name: LANG_LABEL[e.pkg.language], href: `${BASE}/${e.pkg.language}` }, { name: e.pkg.name, href: e.route }, { name: 'README' }),
+    entry: e, pkg: e.pkg, markdown: readmeOf(model, e), ctx: { model, pkgId: id, links: e.pkg.readme?.links, language: e.pkg.language },
+    tabs: interfaceTabs(model, { language: e.pkg.language, product: e.product, pkgId: id }), sidebar: { language: e.pkg.language, pkgId: id }, finder: finder(e), toc: [],
   };
 }
 
-export function versionLine(pkg, source) {
-  const parts = [];
-  if (pkg.version) parts.push(pkg.version);
-  if (source?.commit) parts.push(shortCommit(source.commit));
-  return parts.join(' · ');
-}
-
-function moduleView(model, id) {
-  const m = model.modules.get(id);
-  const e = model.packages.get(m.pkgId);
-  const { pkg } = e;
-  const isCli = pkg.language === 'cli';
-  const commands = isCli ? [...m.symbols].sort((a, b) => (a.slug === m.mod.slug ? -1 : b.slug === m.mod.slug ? 1 : a.slug < b.slug ? -1 : 1)) : [];
-  const sections = m.big || isCli ? [] : sectionsOf(m.symbols);
-  return {
-    type: 'module', commands, title: `${m.mod.importPath} | ${pkg.name} | API reference | Future AGI Docs`, heading: m.mod.importPath,
-    description: m.mod.summary || pkg.summary, crumbs: crumbsFor(model, '', [{ name: LANG_LABEL[pkg.language], href: `${BASE}/${pkg.language}` }, { name: pkg.name, href: e.route }, { name: m.mod.slug }]),
-    m, entry: e, pkg, source: e.source, sections, categories: m.big ? m.categories.map((c) => ({ name: c.name, count: c.symbols.length, href: `${m.route}/-/${c.slug}`, sample: c.symbols.slice(0, 3).map((s) => s.name) })) : [],
-    sidebar: { route: m.route, language: pkg.language, pkgId: e.pkg.id, moduleId: id }, finder: finder(e),
-    toc: isCli ? commands.map((c) => ({ id: c.slug, text: c.name })) : m.big ? [{ id: 'categories', text: 'Categories' }] : sections.map(([h]) => ({ id: idOf(h), text: h })),
-    version: versionLine(pkg, e.source),
-  };
-}
+const pager = (base, page, pages, at = (n) => (n === 1 ? base : `${base}/${n}`)) => ({ page, pages, prev: page > 1 ? at(page - 1) : null, next: page < pages ? at(page + 1) : null });
 
 function listingView(model, r) {
-  const m = model.modules.get(r.id);
-  const e = model.packages.get(m.pkgId);
-  const cat = m.categories.find((c) => c.slug === r.category);
-  const slice = cat.symbols.slice((r.page - 1) * PAGE_SIZE, r.page * PAGE_SIZE);
-  const base = `${m.route}/-/${cat.slug}`;
+  const e = model.packages.get(r.id);
+  const t = r.type === 'topic' ? e.topics.find((x) => x.slug === r.topic) : null;
+  const all = t ? t.symbols : e.allOrder.map((id) => model.symbols.get(id));
+  const base = `${e.route}/-/${t ? t.slug : 'all'}`;
+  const pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
+  const slice = all.slice((r.page - 1) * PAGE_SIZE, r.page * PAGE_SIZE).filter((s) => !s.name.startsWith('_'));
+  const sections = sectionsOf(slice);
+  const guides = [];
+  const key = [];
+  if (t && r.page === 1) {
+    // Key symbols: the ones the docs use most. Guides: the pages that use the most of them.
+    const used = t.symbols.map((s) => [s, usagesOf(model, s)]).filter(([, u]) => u.length).sort((a, b) => b[1].length - a[1].length || byListing(a[0], b[0]));
+    key.push(...used.slice(0, 12).map(([s]) => s));
+    const pages = new Map();
+    for (const [, u] of used) for (const x of u) { const p = pages.get(x.url) || pages.set(x.url, { ...x, n: 0 }).get(x.url); p.n++; }
+    guides.push(...[...pages.values()].sort((a, b) => (/^Tested in CI/.test(b.evidence || '') - /^Tested in CI/.test(a.evidence || '')) || b.n - a.n || (a.url < b.url ? -1 : 1)).slice(0, 5));
+  }
+  const heading = t ? t.title : `All ${e.pkg.name} symbols`;
+  const toc = [...(guides.length ? [{ id: 'guides', text: 'Guides' }] : []), ...(key.length ? [{ id: 'key-symbols', text: 'Key symbols' }] : []), ...sections.map(([h]) => ({ id: idOf(h), text: h }))];
   return {
-    type: 'listing', title: `${cat.name} | ${m.mod.importPath} | API reference | Future AGI Docs`, heading: cat.name,
-    description: `${cat.symbols.length} exports of ${m.mod.importPath} in ${cat.name}.`,
-    crumbs: crumbsFor(model, '', [{ name: LANG_LABEL[e.pkg.language], href: `${BASE}/${e.pkg.language}` }, { name: e.pkg.name, href: e.route }, { name: m.mod.slug, href: m.route }, { name: cat.name }]),
-    m, entry: e, pkg: e.pkg, category: cat, page: r.page, pages: cat.pages, sections: sectionsOf(slice), total: cat.symbols.length,
-    prev: r.page > 1 ? (r.page === 2 ? base : `${base}/${r.page - 1}`) : null, next: r.page < cat.pages ? `${base}/${r.page + 1}` : null,
-    sidebar: { route: r.route, language: e.pkg.language, pkgId: e.pkg.id, moduleId: m.mod.id }, finder: finder(e), toc: sectionsOf(slice).map(([h]) => ({ id: idOf(h), text: h })),
-    noindexPage: r.page > 1,
+    type: r.type, pageType: 'listing', title: title(heading, e.pkg.name), heading, description: t ? t.summary || `${t.title} in ${e.pkg.name}.` : `Every symbol of ${e.pkg.name}, by kind.`,
+    crumbs: crumbs({ name: LANG_LABEL[e.pkg.language], href: `${BASE}/${e.pkg.language}` }, { name: e.pkg.name, href: e.route }, { name: t ? t.title : 'All symbols' }),
+    entry: e, pkg: e.pkg, topic: t, total: all.length, sections, guides, key, ...pager(base, r.page, pages), noindexPage: r.page > 1,
+    tabs: interfaceTabs(model, { language: e.pkg.language, product: e.product, pkgId: e.pkg.id }), sidebar: { language: e.pkg.language, pkgId: e.pkg.id, topic: t?.slug || (r.type === 'all' ? '-all' : null) },
+    finder: finder(e), toc,
+  };
+}
+export const idOf = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+function modulesView(model, id) {
+  const e = model.packages.get(id);
+  const rows = e.subModules.map((m) => {
+    const fam = e.pkg.language === 'cli' ? m.symbols.find((s) => s.slug === m.mod.slug) || m.symbols[0] : null;
+    return { name: fam ? fam.cli?.path || fam.name : m.mod.importPath || m.mod.slug, summary: plain(m.mod.summary || fam?.doc?.summary || ''), count: fam ? fam.cli?.subcommands?.length || 0 : m.symbols.length, href: m.route };
+  });
+  return {
+    type: 'modules', pageType: 'listing', title: title('Modules', e.pkg.name), heading: e.pkg.language === 'cli' ? `${e.pkg.name} commands` : `${e.pkg.name} modules`, description: `${rows.length} ${e.pkg.language === 'cli' ? 'command families' : 'modules'} of ${e.pkg.name}.`,
+    crumbs: crumbs({ name: LANG_LABEL[e.pkg.language], href: `${BASE}/${e.pkg.language}` }, { name: e.pkg.name, href: e.route }, { name: 'Modules' }),
+    entry: e, pkg: e.pkg, rows, tabs: interfaceTabs(model, { language: e.pkg.language, product: e.product, pkgId: id }),
+    sidebar: { language: e.pkg.language, pkgId: id, topic: '-modules' }, finder: finder(e), toc: [],
   };
 }
 
-function symbolView(model, id) {
-  const s = model.symbols.get(id);
-  const m = model.modules.get(s.module);
+function moduleView(model, r) {
+  const m = model.modules.get(r.id);
   const e = model.packages.get(m.pkgId);
   const { pkg } = e;
-  const toc = [];
-  const imports = importLines(s, pkg);
-  if (imports.length) toc.push({ id: 'import', text: 'Import' });
-  // Mirror PageView/SignatureBlock: REST operations render no signature section, and the
-  // sub-section ids of overload i carry the prefix `o<i>-` (none for the first).
-  const showSig = Boolean((s.signatures?.length || s.type) && !s.rest);
-  if (showSig) toc.push({ id: 'signature', text: 'Signature' });
-  const sigs = showSig ? s.signatures || [] : [];
-  const firstWith = (pred) => { const i = sigs.findIndex(pred); return i < 0 ? null : i === 0 ? '' : `o${i}-`; };
-  if (sigs[0] && paramTableAdds(sigs[0], sigs[0].parameters)) toc.push({ id: 'parameters', text: s.kind === 'tool' ? 'Input' : 'Parameters' });
-  const ret = firstWith((g) => g.returns && (g.returns.type || g.returns.doc));
-  if (ret !== null) toc.push({ id: `${ret}returns`, text: 'Returns' });
-  const thr = firstWith((g) => g.throws?.length);
-  if (thr !== null) toc.push({ id: `${thr}throws`, text: 'Throws' });
-  const mem = memberGroups(s.members);
-  for (const g of mem.groups) toc.push({ id: idOf(g.heading), text: g.heading });
-  if (mem.inherited.length) toc.push({ id: 'inherited', text: 'Inherited members' });
-  const isRest = s.kind === 'operation';
-  if (isRest) toc.push({ id: 'request', text: 'Request' }, { id: 'responses', text: 'Responses' }, { id: 'samples', text: 'Examples' });
-  if (s.kind === 'schema' && s.schema) toc.push({ id: 'schema', text: 'Fields' });
-  if (s.kind === 'command') toc.push({ id: 'usage', text: 'Usage' }, { id: 'options', text: 'Options' });
-  const u = s.usages || {};
-  const callers = (u.calledBy || []).filter((x) => model.symbols.has(x));
-  const tools = model.toolByOperation.get(id) || [];
-  const calls = model.callsBySymbol.get(id) || [];
-  if (u.docs?.length) toc.push({ id: 'used-in-docs', text: 'Used in docs' });
-  if (u.examples?.length) toc.push({ id: 'tested-examples', text: 'Tested examples' });
-  if (callers.length || tools.length) toc.push({ id: 'called-by', text: 'Called by' });
-  if (calls.length) toc.push({ id: 'calls', text: 'Calls' });
-  const others = (s.importPaths || []).length;
-  const trail = [{ name: LANG_LABEL[pkg.language], href: `${BASE}/${pkg.language}` }, { name: pkg.name, href: e.route }];
-  if (!id.startsWith('cli:') || s.slug !== m.mod.slug) trail.push({ name: m.mod.slug, href: m.route });
-  trail.push({ name: s.name });
-  const kindLabel = KIND_LABEL[s.kind] || s.kind;
+  const cli = pkg.language === 'cli';
+  const commands = cli ? [...m.symbols].sort((a, b) => (a.slug === m.mod.slug ? -1 : b.slug === m.mod.slug ? 1 : a.slug < b.slug ? -1 : 1)) : [];
+  const pages = Math.max(1, Math.ceil(m.symbols.length / PAGE_SIZE));
+  const slice = cli ? [] : m.symbols.slice((r.page - 1) * PAGE_SIZE, r.page * PAGE_SIZE).filter((s) => !s.name.startsWith('_'));
+  const sections = sectionsOf(slice);
+  const family = cli ? commands[0] : null;
+  const heading = cli ? family?.cli?.path || family?.name || m.mod.slug : pkg.language === 'rest' || pkg.language === 'mcp' ? tagTitle(m.mod.slug) : m.mod.importPath || m.mod.slug;
+  const desc = plain(m.mod.summary || (cli ? family?.doc?.summary : '') || '');
   return {
-    type: 'symbol', title: `${s.name} | ${pkg.name} | API reference | Future AGI Docs`, heading: s.name,
-    description: summaryOf(s.doc) || `${kindLabel} in ${pkg.name}`, crumbs: crumbsFor(model, '', trail),
-    sym: s, mod: m, entry: e, pkg, source: e.source, kindLabel, badges: badgesOf(s, pkg), imports, mem, toc,
-    callers, tools, calls, otherPaths: others,
-    replacementHref: s.deprecated?.replacement ? hrefOf(model, s.deprecated.replacement) : null,
-    replacementName: s.deprecated?.replacement ? s.deprecated.replacement.split('/').pop().replace('#', '.') : null, srcUrl: sourceUrl(e.source, s.source), version: versionLine(pkg, e.source),
-    sidebar: { route: routeOf(id), language: pkg.language, pkgId: pkg.id, moduleId: m.mod.id }, finder: finder(e, s.kind),
-    mdHref: `${routeOf(id)}.md`,
+    type: 'module', pageType: cli ? 'command' : 'listing', title: title(heading, pkg.name), heading, description: desc || `${heading} in ${pkg.name}.`, summary: desc,
+    crumbs: crumbs({ name: LANG_LABEL[pkg.language], href: `${BASE}/${pkg.language}` }, { name: pkg.name, href: e.route }, { name: cli || pkg.language === 'rest' || pkg.language === 'mcp' ? heading : m.mod.slug }),
+    m, entry: e, pkg, source: e.source, sections, commands, cli, version: versionOf(pkg, e.source), ...pager(m.route, r.page, pages, (n) => (n === 1 ? m.route : `${m.route}/-/${n}`)), noindexPage: r.page > 1,
+    tabs: interfaceTabs(model, { language: pkg.language, product: e.product, pkgId: pkg.id, sym: family || undefined }),
+    sidebar: { language: pkg.language, pkgId: pkg.id, moduleId: m.mod.id }, finder: finder(e, cli ? 'Command' : ''),
+    toc: cli ? cliToc(family) : sections.map(([h]) => ({ id: idOf(h), text: h })),
   };
 }
-export { hrefOf };
+
+/** TOC of a CLI family page, in the order CliCommand renders its blocks. */
+function cliToc(c) {
+  const x = c?.cli || {};
+  return [
+    x.usage?.length && { id: 'usage', text: 'Usage' }, x.subcommands?.length && { id: 'subcommands', text: 'Subcommands' },
+    x.arguments?.length && { id: 'arguments', text: 'Arguments' }, x.flags?.length && { id: 'options', text: 'Options' },
+    x.exitCodes?.length && { id: 'exit-codes', text: 'Exit codes' }, x.localEndpoints?.length && { id: 'local-routes', text: 'Local HTTP routes' },
+    { id: 'learn', text: 'Learn' },
+  ].filter(Boolean);
+}
+
+export { restTitle, INTERFACES };

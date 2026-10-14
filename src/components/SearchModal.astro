@@ -37,6 +37,7 @@
         <button type="button" data-lang="Python" aria-pressed="false" data-ref-chips hidden>Python</button>
         <button type="button" data-lang="CLI" aria-pressed="false" data-ref-chips hidden>CLI</button>
         <button type="button" data-lang="REST" aria-pressed="false" data-ref-chips hidden>REST</button>
+        <button type="button" data-lang="MCP" aria-pressed="false" data-ref-chips hidden>MCP</button>
       </div>
 
       <!-- Results -->
@@ -44,6 +45,7 @@
 
       <!-- AI Suggestions -->
       <div class="search-footer">
+        <p class="search-keys" aria-hidden="true"><kbd>↑</kbd> <kbd>↓</kbd> to navigate · <kbd>↵</kbd> to open · <kbd>esc</kbd> to close</p>
         <div class="search-ai-suggestions" id="ai-suggestions"></div>
       </div>
     </div>
@@ -52,8 +54,8 @@
 
 <!-- The identifier ranker: a bundled module (one cached file for every page), not inline, so the page HTML stays small. -->
 <script>
-import { rankSymbols } from '../lib/reference/rank.mjs';
-(window as any).__refRank = { rankSymbols };
+import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
+(window as any).__refRank = { rankSymbols, unpackIndex };
 </script>
 
 <script is:inline>
@@ -129,30 +131,54 @@ import { rankSymbols } from '../lib/reference/rank.mjs';
     });
   }
 
-  async function loadSymbols() {
-    if (symbolIndex) return symbolIndex;
-    try {
-      var r = await fetch('/reference/symbols.json');
-      symbolIndex = r.ok ? await r.json() : { rows: [], base: '/reference' };
-    } catch (e) { symbolIndex = { rows: [], base: '/reference' }; }
-    return symbolIndex;
+  // Symbol indexes, one per interface (/reference/-/search/<lang>.json), each
+  // loaded the first time it is needed and kept for the page's life.
+  var LANGS = ['typescript', 'python', 'cli', 'rest', 'mcp'];
+  var LANG_ID = { TypeScript: 'typescript', Python: 'python', CLI: 'cli', REST: 'rest', MCP: 'mcp' };
+  var LANG_NAME = { typescript: 'TypeScript', python: 'Python', cli: 'CLI', rest: 'REST', mcp: 'MCP' };
+  var KIND_TOKEN = { class: 'class', dataclass: 'class', 'pydantic-model': 'class', exception: 'class', interface: 'interface', protocol: 'interface', 'typed-dict': 'interface', function: 'function', 'module-function': 'function', method: 'function', type: 'type', enum: 'enum', command: 'command', tool: 'tool', schema: 'interface' };
+  var KIND_LABEL = { 'module-function': 'function', 'typed-dict': 'TypedDict', 'pydantic-model': 'model', operation: 'endpoint', variable: 'constant' };
+  var indexes = {};
+  function loadIndex(lang) {
+    if (!indexes[lang]) {
+      indexes[lang] = fetch('/reference/-/search/' + lang + '.json')
+        .then(function(r) { return r.ok ? r.json() : { rows: [], base: '/reference' }; })
+        .then(function(j) { return window.__refRank && window.__refRank.unpackIndex ? window.__refRank.unpackIndex(j) : j; })
+        .catch(function() { return { rows: [], base: '/reference' }; });
+    }
+    return indexes[lang];
   }
-
-  var LANG_ID = { TypeScript: 'typescript', Python: 'python', CLI: 'cli', REST: 'rest' };
+  function pageLang() {
+    var m = location.pathname.match(/^\/reference\/(typescript|python|cli|rest|mcp)(\/|$)/);
+    return m ? m[1] : '';
+  }
+  function loadSymbols() { var l = pageLang(); return l ? loadIndex(l) : Promise.resolve(null); }
+  function rowHtml(r, base) {
+    var rest = r[1] === 'operation';
+    var name = rest && r[7] ? r[7] : r[0];
+    var crumb = r[2] + (r[6] && !rest ? ' \u203a ' + r[6] : '');
+    return '<a href="' + escapeHtml(base + r[4]) + '" class="result-item result-symbol">' +
+      '<span class="result-ident">' + (rest ? '<span class="result-method" data-m="' + escapeHtml((r[6] || '').split(' ')[0].toLowerCase()) + '">' + escapeHtml((r[6] || '').split(' ')[0]) + '</span>' : '<span class="result-kind" data-kind="' + (KIND_TOKEN[r[1]] || 'constant') + '">' + escapeHtml(KIND_LABEL[r[1]] || r[1]) + '</span>') +
+      '<span class="result-title result-mono">' + escapeHtml(name) + '</span></span>' +
+      '<span class="result-breadcrumb result-mono">' + escapeHtml(rest ? (r[6] || '') : crumb) + '</span>' +
+      (r[5] ? '<span class="result-excerpt">' + escapeHtml(r[5]) + '</span>' : '') + '</a>';
+  }
   async function identifierHtml(query) {
     if (scope === 'docs' || !window.__refRank) return '';
-    var idx = await loadSymbols();
-    var langId = refLang ? LANG_ID[refLang] : '';
-    var hits = window.__refRank.rankSymbols(idx.rows, query.trim(), { limit: 8 }).filter(function(r) {
-      return !langId || r[3] === langId || (langId === 'rest' && r[3] === 'mcp');
-    });
-    if (!hits.length) return '';
-    return '<div class="results-count">Reference</div>' + hits.map(function(r) {
-      return '<a href="' + escapeHtml(idx.base + r[4]) + '" class="result-item">' +
-        '<span class="result-breadcrumb">' + escapeHtml(r[2] + (r[6] ? ' \u203a ' + r[6] : '')) + '</span>' +
-        '<span class="result-ident"><span class="result-title">' + escapeHtml(r[0]) + '</span><span class="result-kind">' + escapeHtml(r[1]) + '</span></span>' +
-        (r[5] ? '<span class="result-excerpt">' + escapeHtml(r[5]) + '</span>' : '') + '</a>';
-    }).join('');
+    var q = query.trim();
+    var active = refLang ? [LANG_ID[refLang]] : (scope === 'reference' || pageLang() ? LANGS : ['typescript', 'python']);
+    var loaded = await Promise.all(active.map(loadIndex));
+    var rows = [].concat.apply([], loaded.map(function(x) { return x.rows; }));
+    var hits = window.__refRank.rankSymbols(rows, q, { limit: 8 });
+    var base = (loaded[0] && loaded[0].base) || '/reference';
+    if (hits.length) return '<div class="results-count">Symbols</div>' + hits.map(function(r) { return rowHtml(r, base); }).join('');
+    if (!refLang || scope !== 'reference') return '';
+    // No match in the chosen interface: count the others and offer to switch.
+    var others = LANGS.filter(function(l) { return l !== LANG_ID[refLang]; });
+    var counts = await Promise.all(others.map(function(l) { return loadIndex(l).then(function(x) { return [l, window.__refRank.rankSymbols(x.rows, q, { limit: 50 }).length]; }); }));
+    var best = counts.filter(function(c) { return c[1] > 0; }).sort(function(a, b) { return b[1] - a[1]; })[0];
+    if (!best) return '';
+    return '<div class="results-count">Symbols</div><button type="button" class="result-item result-hint" data-switch-lang="' + LANG_NAME[best[0]] + '">No match in ' + escapeHtml(refLang) + ' \u00b7 ' + best[1] + (best[1] === 50 ? '+' : '') + ' match' + (best[1] === 1 ? '' : 'es') + ' in ' + LANG_NAME[best[0]] + ' \u2192</button>';
   }
 
   function pagefindOptions() {
@@ -234,17 +260,33 @@ import { rankSymbols } from '../lib/reference/rank.mjs';
       items[activeIndex].scrollIntoView({ block: 'nearest' });
     }
 
-    window.openSearchModal = function() {
+    function setScope(next, lang) {
+      scope = next;
+      modal.querySelectorAll('[data-scope]').forEach(function(x) { x.setAttribute('aria-pressed', x.getAttribute('data-scope') === scope ? 'true' : 'false'); });
+      var showChips = scope === 'reference';
+      modal.querySelectorAll('[data-ref-chips]').forEach(function(x) { x.hidden = !showChips; });
+      refLang = showChips ? (lang || '') : '';
+      modal.querySelectorAll('[data-lang]').forEach(function(x) { x.setAttribute('aria-pressed', x.getAttribute('data-lang') === refLang ? 'true' : 'false'); });
+    }
+    // opts: { query, scope: 'all' | 'docs' | 'reference', lang: 'TypeScript' | ... }.
+    // On /reference pages search opens in Reference scope with the page's interface.
+    window.openSearchModal = function(opts) {
+      opts = opts && typeof opts === 'object' && !(opts instanceof Event) ? opts : {};
       var m = document.getElementById('search-modal');
       var i = document.getElementById('search-input');
       if (m) {
-        if (m.style.display !== 'flex') returnFocusTo = document.activeElement;
+        var fresh = m.style.display !== 'flex';
+        if (fresh) returnFocusTo = document.activeElement;
         m.style.display = 'flex';
         document.body.style.overflow = 'hidden';
         initPagefind();
-        if (/^\/reference(\/|$)/.test(location.pathname)) loadSymbols();
+        var pl = pageLang();
+        if (opts.scope) setScope(opts.scope, opts.lang);
+        else if (fresh && /^\/reference(\/|$)/.test(location.pathname)) setScope('reference', pl ? LANG_NAME[pl] : '');
+        loadSymbols();
         setTimeout(function() { if (i) i.focus(); }, 50);
-        updateAiSuggestions('');
+        if (opts.query && i) { i.value = opts.query; doSearch(opts.query); }
+        else updateAiSuggestions('');
       }
     };
 
@@ -266,14 +308,19 @@ import { rankSymbols } from '../lib/reference/rank.mjs';
       if (b._scopeBound) return;
       b._scopeBound = true;
       b.addEventListener('click', function() {
-        scope = b.getAttribute('data-scope');
-        modal.querySelectorAll('[data-scope]').forEach(function(x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
-        var showChips = scope === 'reference';
-        modal.querySelectorAll('[data-ref-chips]').forEach(function(x) { x.hidden = !showChips; });
-        if (!showChips) { refLang = ''; modal.querySelectorAll('[data-lang]').forEach(function(x) { x.setAttribute('aria-pressed', 'false'); }); }
+        setScope(b.getAttribute('data-scope'), refLang);
         doSearch(input.value); input.focus();
       });
     });
+    if (!resultsEl._hintBound) {
+      resultsEl._hintBound = true;
+      resultsEl.addEventListener('click', function(e) {
+        var t = e.target.closest ? e.target.closest('[data-switch-lang]') : null;
+        if (!t) return;
+        setScope('reference', t.getAttribute('data-switch-lang'));
+        doSearch(input.value); input.focus();
+      });
+    }
     modal.querySelectorAll('[data-lang]').forEach(function(b) {
       if (b._langBound) return;
       b._langBound = true;
@@ -310,6 +357,7 @@ import { rankSymbols } from '../lib/reference/rank.mjs';
         } else if (e.key === 'Enter') {
           e.preventDefault();
           if (activeIndex >= 0 && activeIndex < items.length) {
+            if (items[activeIndex].tagName === 'BUTTON') { items[activeIndex].click(); return; }
             // Read the target first: closing resets activeIndex and clears the list.
             var href = items[activeIndex].getAttribute('href');
             window.closeSearchModal();
@@ -416,13 +464,14 @@ import { rankSymbols } from '../lib/reference/rank.mjs';
             }).join('');
           };
 
-          var html = identHtml + '<div class="results-count">' + search.results.length + ' result' + (search.results.length > 1 ? 's' : '') + '</div>';
-          html += renderItems(ranked.slice(0, 20));
+          var cap = scope === 'reference' && identHtml ? 5 : 20;
+          var html = identHtml + '<div class="results-count">' + (identHtml ? 'Docs' : search.results.length + ' result' + (search.results.length > 1 ? 's' : '')) + '</div>';
+          html += renderItems(ranked.slice(0, cap));
           resultsEl.innerHTML = html;
 
           // Infinite scroll for the remaining results: the rest of the re-ranked
           // head first, then Pagefind's order.
-          var shown = 20;
+          var shown = cap;
           var loading = false;
           var onScroll = async function() {
             if (loading || shown >= search.results.length) return;
@@ -455,7 +504,9 @@ import { rankSymbols } from '../lib/reference/rank.mjs';
       }
 
       // --- Fallback mode (dev) — search titles + descriptions + headings ---
+      var identDev = await identifierHtml(query);
       var results = fallbackSearch(query);
+      if (identDev && scope === 'reference') { resultsEl.innerHTML = identDev; activeIndex = -1; return; }
       var terms = query.trim().toLowerCase().split(/\s+/).filter(function(t) { return t; });
 
       if (results.length === 0) {
@@ -466,7 +517,7 @@ import { rankSymbols } from '../lib/reference/rank.mjs';
         return;
       }
 
-      var html = '<div class="results-count">' + results.length + ' result' + (results.length > 1 ? 's' : '') + '</div>';
+      var html = identDev + '<div class="results-count">' + results.length + ' result' + (results.length > 1 ? 's' : '') + '</div>';
       html += results.slice(0, 30).map(function(r) {
         var p = r.page;
         var breadcrumb = p.item
@@ -497,6 +548,20 @@ import { rankSymbols } from '../lib/reference/rank.mjs';
 </script>
 
 <style is:global>
+  /* Symbol rows (reference search): kind chip coloured by kind, mono name and breadcrumb. */
+  .result-symbol .result-ident { display: flex; gap: 0.5rem; align-items: center; min-width: 0; }
+  .result-mono { font-family: var(--font-mono); overflow-wrap: anywhere; }
+  .result-symbol .result-breadcrumb.result-mono { font-size: 0.75rem; }
+  .result-kind, .result-method { font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.02em; border-radius: 4px; padding: 0 0.35rem; flex-shrink: 0; border: 1px solid currentColor; color: var(--color-text-tertiary); }
+  .result-kind[data-kind="class"] { color: #c4b5fd; } .result-kind[data-kind="interface"] { color: #93c5fd; } .result-kind[data-kind="function"] { color: #86efac; }
+  .result-kind[data-kind="type"] { color: #5eead4; } .result-kind[data-kind="enum"] { color: #fcd34d; } .result-kind[data-kind="command"] { color: #f9a8d4; } .result-kind[data-kind="tool"] { color: #f0abfc; }
+  .result-method[data-m="get"] { color: #86efac; } .result-method[data-m="post"] { color: #93c5fd; } .result-method[data-m="put"], .result-method[data-m="patch"] { color: #fcd34d; } .result-method[data-m="delete"] { color: #fca5a5; }
+  html[data-theme="light"] .result-kind[data-kind="class"] { color: #6d28d9; } html[data-theme="light"] .result-kind[data-kind="interface"] { color: #1d4ed8; } html[data-theme="light"] .result-kind[data-kind="function"] { color: #15803d; }
+  html[data-theme="light"] .result-kind[data-kind="type"] { color: #0f766e; } html[data-theme="light"] .result-kind[data-kind="enum"] { color: #a16207; } html[data-theme="light"] .result-kind[data-kind="command"] { color: #be185d; } html[data-theme="light"] .result-kind[data-kind="tool"] { color: #a21caf; }
+  html[data-theme="light"] .result-method[data-m="get"] { color: #15803d; } html[data-theme="light"] .result-method[data-m="post"] { color: #1d4ed8; } html[data-theme="light"] .result-method[data-m="put"], html[data-theme="light"] .result-method[data-m="patch"] { color: #a16207; } html[data-theme="light"] .result-method[data-m="delete"] { color: #b91c1c; }
+  .result-hint { width: 100%; text-align: left; cursor: pointer; background: none; border: 0; font: inherit; color: var(--color-text-secondary); }
+  .search-keys { margin: 0 0 0.5rem; font-size: 0.75rem; color: var(--color-text-tertiary); }
+  .search-keys kbd { font-family: var(--font-mono); font-size: 0.6875rem; border: 1px solid var(--color-border-default); border-radius: 4px; padding: 0 0.25rem; }
   .search-modal-overlay {
     position: fixed;
     inset: 0;

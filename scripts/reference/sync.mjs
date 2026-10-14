@@ -26,6 +26,8 @@ import { discoverTsPackages } from './platform/typescript.mjs';
 import { buildRest, buildMcp, linkMcp } from './platform/openapi.mjs';
 import { computeSdkCalls, routeConstants, unitsFromShard } from './platform/sdk-routes.mjs';
 import { scanDocs, applyDocUsages } from './platform/usages.mjs';
+import { SIDECAR, buildSidecar } from './platform/usages-sidecar.mjs';
+import { referenceChecks } from './lib/site-checks.mjs';
 import { finalizeShard, npmSlug, pypiSlug, sha256, shardFile, stableStringify } from './lib/model.mjs';
 import { quickCheck } from './lib/checks.mjs';
 import { syncOmegaReference } from './omega/step.mjs';
@@ -41,7 +43,16 @@ const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(n);
 const arg = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : null; };
 
-const groupFor = (name) => { for (const r of CONFIG.groupRules) if (new RegExp(r.match).test(name)) return r.group; return 'Platform client'; };
+const groupFor = (name) => { for (const r of CONFIG.groupRules) if (new RegExp(r.match, 'i').test(name)) return r.group; return 'Platform client'; };
+
+/** Writes src/data/reference/usages.json (all shards, Omega's included) when it changed. */
+function writeSidecar() {
+  const text = buildSidecar(REPO_ROOT, DATA);
+  const p = join(DATA, SIDECAR);
+  if (existsSync(p) && read(p) === text) return false;
+  writeFileSync(p, text);
+  return true;
+}
 
 function pythonBin() {
   if (process.env.REFERENCE_PYTHON) return process.env.REFERENCE_PYTHON;
@@ -232,6 +243,7 @@ function omegaMain() {
     process.exit(1);
   }
   if (check) console.log('omega: check passed: the committed Omega shards match a fresh extraction');
+  else if (writeSidecar()) console.log('reference: usages sidecar refreshed');
 }
 
 async function main() {
@@ -242,6 +254,9 @@ async function main() {
     if (!problems.length) {
       const stale = [...reapplyUsages(lock)].filter(([f, t]) => existsSync(join(DATA, f)) && read(join(DATA, f)) !== t).map(([f]) => f);
       if (stale.length) problems.push(`docs usages are stale in ${stale.length} shard(s) (a docs page changed): run npm run sync:reference -- --usages`);
+      const side = join(DATA, SIDECAR);
+      if (!existsSync(side) || read(side) !== buildSidecar(REPO_ROOT, DATA)) problems.push(`${SIDECAR} is stale (a docs page or a shard changed): run npm run sync:reference -- --usages`);
+      problems.push(...(await referenceChecks({ repoRoot: REPO_ROOT, updateLintBaseline: flag('--update-lint-baseline') })));
     }
     if (problems.length) { console.error(problems.map((p) => 'reference: ' + p).join('\n')); process.exit(1); }
     console.log('reference: quick check ok');
@@ -251,6 +266,7 @@ async function main() {
     const files = reapplyUsages(lock);
     let n = 0;
     for (const [f, text] of files) if (!existsSync(join(DATA, f)) || read(join(DATA, f)) !== text) { writeFileSync(join(DATA, f), text); n++; }
+    if (writeSidecar()) n++;
     console.log(`reference: usages refreshed in ${n} file(s)`);
     return;
   }
@@ -278,6 +294,7 @@ async function main() {
   if (!only) for (const f of ownedFiles()) rmSync(join(DATA, f), { force: true });
   for (const [f, text] of files) { mkdirSync(join(DATA, f, '..'), { recursive: true }); writeFileSync(join(DATA, f), text); }
   writeFileSync(LOCK, JSON.stringify({ ...lock, inputs }, null, 2) + '\n');
+  writeSidecar();
   const sym = shards.reduce((n, s) => n + s.symbols.length, 0);
   console.log(`reference: wrote ${shards.length} shards, ${sym} symbols (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
 }

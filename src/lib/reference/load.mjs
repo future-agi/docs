@@ -30,6 +30,16 @@ export function resolveDataDir(env = process.env, cwd = process.cwd()) {
   return { dir: path.join(cwd, FIXTURE_DIR), fixtures: true };
 }
 
+/** The usages sidecar (usages.json, compact form) as Map(symbol id -> [{ url, title, type, how, evidence }]). */
+export function readUsages(dir) {
+  const HOW = ['import', 'mention', 'command'];
+  const out = new Map();
+  let json;
+  try { json = JSON.parse(fs.readFileSync(path.join(dir, 'usages.json'), 'utf8')); } catch { return out; }
+  for (const [id, list] of Object.entries(json.usages || {})) out.set(id, list.map(([p, h]) => { const [url, title, type, evidence] = json.pages[p]; return { url, title, type, how: HOW[h], evidence }; }));
+  return out;
+}
+
 export function readShards(dir) {
   const shards = [];
   for (const lang of LANGS) {
@@ -51,6 +61,8 @@ export function getModel(opts = {}) {
   if (!opts.fresh && g[KEY]) return g[KEY];
   const { dir, fixtures } = opts.dir ? { dir: opts.dir, fixtures: !!opts.fixtures } : resolveDataDir();
   const model = buildModel(readShards(dir), { fixtures });
+  model.usages = readUsages(dir);
+  for (const e of model.packages.values()) e.usageScore += e.symbolIds.reduce((n, id) => n + (model.usages.has(id) ? 1 : 0), 0);
   if (!opts.fresh) g[KEY] = model;
   return model;
 }

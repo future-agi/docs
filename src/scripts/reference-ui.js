@@ -8,9 +8,8 @@
  *    loads them from /reference/-/widgets (the same components, rendered once)
  *    when the browser is idle, or at once when the reader asks for search or
  *    Ask AI first. A request made before they arrive is replayed after.
- * 3. Large packages' sidebar module lists, from /reference/-/nav/*.json (see
- *    INLINE_MODULES in src/lib/reference/sidebar.mjs). Without JS the sidebar
- *    keeps the current module and the "All N modules" link.
+ * 3. The '?from=' notice of the interface switch, opening a '#member' inside a
+ *    closed disclosure, the TOC scroll-spy, and the page-actions menu.
  *
  * Reference pages do not use the client router (BaseLayout `clientRouter`), so
  * this runs once per page load.
@@ -81,7 +80,12 @@ function whenDefined(name, tries = 100) {
 function replay() {
   const p = pending;
   pending = null;
-  if (p) whenDefined(OPENER[p]);
+  if (p === 'search' && window.__refSearchOpts) {
+    const opts = window.__refSearchOpts;
+    window.__refSearchOpts = null;
+    const call = (tries) => (typeof window.openSearchModal === 'function' ? window.openSearchModal(opts) : tries > 0 && setTimeout(() => call(tries - 1), 50));
+    call(100);
+  } else if (p) whenDefined(OPENER[p]);
 }
 
 function request(what) {
@@ -111,24 +115,75 @@ document.addEventListener('keydown', (e) => {
 // Prefetch while the reader reads, so the menu panel and ⌘K are instant.
 (window.requestIdleCallback || ((cb) => setTimeout(cb, 300)))(() => loadWidgets(), { timeout: 3000 });
 
-// ── 3. Large packages' module lists ─────────────────────────────────────────
+// ── 3. The ?from= notice, opening #member, TOC scroll-spy ──────────────────
 
-const here = location.pathname.replace(/\/+$/, '') || '/';
-for (const ul of document.querySelectorAll('#sidebar ul[data-ref-modules]')) {
-  fetch(ul.getAttribute('data-ref-modules'), { credentials: 'same-origin' })
-    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-    .then(({ html }) => {
-      const focused = ul.contains(document.activeElement);
-      ul.innerHTML = html;
-      for (const a of ul.querySelectorAll('a.sidebar-link')) {
-        if (a.getAttribute('href') !== here) continue;
-        a.classList.add('is-current');
-        a.setAttribute('aria-current', 'page');
-        if (focused) a.focus();
-      }
-    })
-    .catch(() => {}); // keep the current module and the "All N modules" link
+const LANG = { typescript: 'TypeScript', python: 'Python', cli: 'CLI', rest: 'REST', mcp: 'MCP' };
+const pageLang = (location.pathname.split('/')[2] || '');
+
+function openSearch(opts) {
+  const go = () => window.openSearchModal(opts);
+  if (ready('search')) go();
+  else { pending = 'search'; window.__refSearchOpts = opts; loadWidgets(); }
 }
+// The interface switch landed here without an exact counterpart: say so, offer a search.
+(function fromNotice() {
+  const from = new URLSearchParams(location.search).get('from');
+  const box = document.querySelector('[data-ref-from]');
+  if (!from || !box) return;
+  const name = from.split('/').pop().split('#')[0];
+  const here = document.querySelector('h1')?.textContent?.trim() || '';
+  const lang = LANG[pageLang] || 'this interface';
+  box.textContent = '';
+  box.append(`No ${lang} version of `);
+  const code = document.createElement('code'); code.textContent = name; box.append(code);
+  box.append(here ? `. Showing ${here}. ` : '. ');
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'ref-link-btn'; b.textContent = `Search ${lang} for "${name}"`;
+  b.addEventListener('click', () => openSearch({ query: name, scope: 'reference', lang: LANG[pageLang] || '' }));
+  box.append(b);
+  box.hidden = false;
+})();
+
+// A '#member' inside a closed <details> (inherited, protected, "show all"): open it.
+function openTarget() {
+  const id = decodeURIComponent(location.hash.slice(1));
+  if (!id) return;
+  const el = document.getElementById(id);
+  if (!el) return;
+  let d = el.closest('details');
+  while (d) { d.open = true; d = d.parentElement?.closest('details'); }
+  el.scrollIntoView({ block: 'start' });
+}
+window.addEventListener('hashchange', openTarget);
+if (location.hash) requestAnimationFrame(openTarget);
+
+// Scroll-spy: mark the TOC entry of the section in view.
+(function spy() {
+  const toc = document.querySelector('.ref-toc [data-toc]');
+  if (!toc || !('IntersectionObserver' in window)) return;
+  const links = new Map([...toc.querySelectorAll('a[href^="#"]')].map((a) => [decodeURIComponent(a.getAttribute('href').slice(1)), a]));
+  let current = null;
+  const io = new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      const a = links.get(en.target.id);
+      if (!a) continue;
+      if (current) current.classList.remove('is-active');
+      a.classList.add('is-active');
+      current = a;
+    }
+  }, { rootMargin: '-15% 0px -75% 0px' });
+  for (const id of links.keys()) { const el = document.getElementById(id); if (el) io.observe(el); }
+})();
+
+// Close an open actions menu on an outside click or Escape.
+document.addEventListener('click', (e) => {
+  for (const d of document.querySelectorAll('details.ref-menu[open]')) if (!d.contains(e.target)) d.open = false;
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  for (const d of document.querySelectorAll('details.ref-menu[open]')) { d.open = false; d.querySelector('summary')?.focus(); }
+});
 
 // ── 1. Delegated handlers ───────────────────────────────────────────────────
 
@@ -153,6 +208,10 @@ document.addEventListener('click', (e) => {
     copy(t.getAttribute('data-copy-text'), t);
   } else if (t.hasAttribute('data-copy-md')) {
     fetch(t.getAttribute('data-copy-md')).then((r) => r.text()).then((x) => copy(x, t), () => flash(t, 'Failed'));
+  } else if (t.hasAttribute('data-copy-link')) {
+    copy(new URL(t.getAttribute('data-copy-link'), location.href).href, t);
+  } else if (t.hasAttribute('data-ref-search')) {
+    openSearch({ scope: 'reference', lang: LANG[pageLang] || '' });
   } else if (t.hasAttribute('data-ask-ai')) {
     if (ready('ai')) window.openAiChat();
     else request('ai');

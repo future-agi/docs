@@ -1,56 +1,73 @@
 /**
- * The renderer's model: packages, modules, symbols, the route table and the
- * reverse indexes (who calls an operation, which tool wraps it). Pure: it takes
- * parsed shards and returns plain data, so it is tested without Astro.
+ * The renderer's model: packages, modules, symbols, topics, the route table and
+ * the reverse indexes (who calls an operation, which tool wraps it). Pure: it
+ * takes parsed shards (plus the site config) and returns plain data, so it is
+ * tested without Astro.
  *
- * Route rule (DESIGN section 3.4): a symbol id '<language>:<package>/<module...>/<slug>'
- * is the URL '/reference/<language>/<package>/<module...>/<slug>'. The renderer
- * never invents a slug.
+ * Route rule v2 (spec section 1.3, routes.mjs): a symbol id
+ * '<language>:<package>/<module...>/<slug>' is the URL
+ * '/reference/<language>/<package>/<module...>/<slug>' without the root
+ * module's 'index' segment. The renderer never invents a slug.
  */
+import { BASE, ROOT_SLUG, routeOf } from './routes.mjs';
+import { referenceConfig, topicsFor } from './topics.mjs';
 
-export const BASE = '/reference';
-export const BIG_MODULE = 400; // symbols; above this a module shows category cards
+export { BASE, routeOf };
 export const PAGE_SIZE = 500; // rows on one listing page
+export const ALL_MIN = 30; // packages with more symbols get a '-/all' listing and no inline list
 
 export const INTERFACES = [
-  { id: 'typescript', label: 'TypeScript', langs: ['typescript'], blurb: 'Libraries and SDKs for Node and the browser' },
-  { id: 'python', label: 'Python', langs: ['python'], blurb: 'Python packages, SDKs and instrumentors' },
-  { id: 'cli', label: 'CLI', langs: ['cli'], blurb: 'Commands, flags and exit codes' },
-  { id: 'rest-mcp', label: 'REST & MCP', langs: ['rest', 'mcp'], blurb: 'HTTP endpoints, schemas and MCP tools' },
+  { id: 'typescript', label: 'TypeScript', lede: 'Packages for Node.js and the browser.' },
+  { id: 'python', label: 'Python', lede: 'Python packages, SDKs and instrumentors.' },
+  { id: 'cli', label: 'CLI', lede: 'Commands, options and exit codes of the Omega command line.' },
+  { id: 'rest', label: 'REST', lede: 'Every endpoint of the Future AGI management API.' },
+  { id: 'mcp', label: 'MCP', lede: 'Every tool of the Future AGI MCP server.' },
 ];
-export const GROUP_ORDER = ['Agent framework', 'Evaluation', 'Tracing', 'Simulation', 'Optimization', 'Gateway', 'Platform client'];
-export const SUBGROUP_ORDER = ['Core', 'Providers', 'Adapter kits', 'Tooling'];
+export const PRODUCTS = [
+  { id: 'omega', label: 'Omega', blurb: 'Build, run and ship agents.' },
+  { id: 'platform', label: 'Future AGI platform', blurb: 'Evaluate, trace, simulate and optimize agents in production.' },
+];
+export const GROUP_ORDER = ['Core', 'Providers', 'Adapter kits', 'Tooling', 'Platform SDK', 'Evaluation', 'Tracing', 'Simulation', 'Optimization', 'Gateway'];
 export const LANG_LABEL = { typescript: 'TypeScript', python: 'Python', cli: 'CLI', rest: 'REST', mcp: 'MCP' };
 
 export const KIND_LABEL = {
   class: 'Class', interface: 'Interface', type: 'Type', function: 'Function', variable: 'Variable', enum: 'Enum', namespace: 'Namespace',
   attribute: 'Attribute', 'module-function': 'Function', exception: 'Exception', protocol: 'Protocol', 'typed-dict': 'TypedDict',
-  dataclass: 'Dataclass', 'pydantic-model': 'Model', command: 'Command', operation: 'Operation', schema: 'Schema', tool: 'Tool',
+  dataclass: 'Dataclass', 'pydantic-model': 'Model', command: 'Command', operation: 'Endpoint', schema: 'Schema', tool: 'Tool',
 };
-/** Module and package listing sections, in order: [heading, kinds]. */
+/** Kind label of one symbol: 'Constant' for const, readonly and UPPER_SNAKE values (section 2.6). */
+export function kindLabelOf(s) {
+  if (s.kind === 'variable' || s.kind === 'attribute') {
+    const t = s.signatures?.[0]?.text?.text || s.type?.text || '';
+    if (/^[A-Z][A-Z0-9_]+$/.test(s.name) || /^(export\s+)?(declare\s+)?const\b/.test(t) || s.readonly) return 'Constant';
+  }
+  return KIND_LABEL[s.kind] || s.kind;
+}
+/** Listing sections, in order: [heading, kinds]. */
 export const SECTIONS = [
   ['Classes', ['class', 'dataclass', 'pydantic-model']],
   ['Functions', ['function', 'module-function']],
   ['Interfaces', ['interface', 'protocol', 'typed-dict']],
   ['Types', ['type']],
   ['Enums', ['enum']],
-  ['Variables', ['variable']],
+  ['Constants and variables', ['variable']],
   ['Attributes', ['attribute']],
   ['Namespaces', ['namespace']],
   ['Exceptions', ['exception']],
   ['Commands', ['command']],
-  ['Operations', ['operation']],
+  ['Endpoints', ['operation']],
   ['Schemas', ['schema']],
   ['Tools', ['tool']],
 ];
+const SECTION_RANK = new Map(SECTIONS.flatMap(([, kinds], i) => kinds.map((k) => [k, i])));
 
-export const routeOf = (id) => `${BASE}/${id.replace(':', '/')}`;
-export const idOfRoute = (route) => route.slice(BASE.length + 1).replace('/', ':');
-export const slugify = (s) => String(s).toLowerCase().replace(/[^a-z0-9._]+/g, '-').replace(/^-+|-+$/g, '') || 'other';
-
+export const slugify = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'other';
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-const byName = (a, b) => cmp(a.name.toLowerCase(), b.name.toLowerCase()) || cmp(a.name, b.name);
+export const byName = (a, b) => cmp(a.name.toLowerCase(), b.name.toLowerCase()) || cmp(a.name, b.name);
+/** Listing order: kind section, then name. */
+export const byListing = (a, b) => (SECTION_RANK.get(a.kind) ?? 99) - (SECTION_RANK.get(b.kind) ?? 99) || byName(a, b);
 
+/** First sentence of a doc, Markdown kept (textOf in docs.mjs strips it). */
 export function summaryOf(doc) {
   if (!doc) return '';
   if (doc.summary) return doc.summary;
@@ -61,42 +78,45 @@ export function summaryOf(doc) {
   return (m ? m[1] : para).slice(0, 240);
 }
 
-export function categoryOf(sym) {
-  if (sym.category) return sym.category;
-  const p = sym.source?.path || '';
-  const m = p.match(/(?:^|\/)src\/((?:[^/]+\/)+)[^/]+$/);
-  if (m) return m[1].replace(/\/$/, '').split('/').slice(0, 2).join('/');
-  const parts = p.split('/');
-  return parts.length > 2 ? parts[parts.length - 2] : 'Other';
+/** Product of a package: Omega when its shard comes from the Omega repo. */
+export const productOf = (e) => (e.source?.id === 'omega' ? 'omega' : 'platform');
+/** Group label: Omega's subgroup; for the platform the config rules (case-insensitive), then the shard's group. */
+export function groupOf(e, cfg = referenceConfig()) {
+  if (productOf(e) === 'omega') return e.pkg.subgroup || 'Core';
+  let g = e.pkg.group;
+  for (const r of cfg.groupRules || []) if (new RegExp(r.match, 'i').test(e.pkg.name)) { g = r.group; break; }
+  return (cfg.groupLabels || {})[g] || g || 'Other';
 }
 
 /**
  * @param {object[]} shards parsed shards
- * @param {{fixtures?: boolean}} opts
+ * @param {{fixtures?: boolean, config?: object}} opts
  */
 export function buildModel(shards, opts = {}) {
-  const packages = new Map(); // id -> { pkg, source, modules: [], symbolIds: [], route }
-  const modules = new Map(); // id -> { mod, pkgId, symbols: [], route }
-  const symbols = new Map(); // id -> symbol
-  const symModule = new Map(); // symbol id -> module id
-  const routes = new Map(); // route -> { type, id, ... }
+  const cfg = opts.config || referenceConfig();
+  const packages = new Map(); // id -> entry
+  const modules = new Map(); // id -> { mod, pkgId, symbols: [], route, root }
+  const symbols = new Map();
+  const symModule = new Map();
+  const symTopic = new Map();
+  const routes = new Map(); // route -> { route, type, ... }
   const problems = [];
-  const lower = new Map(); // lower-case route -> route, collisions
-
+  const lower = new Map();
   const addRoute = (route, desc) => {
     const k = route.toLowerCase();
-    if (lower.has(k)) { problems.push(`route collision: ${route} and ${lower.get(k)}`); return; }
+    if (lower.has(k)) { problems.push(`route collision: ${route} and ${lower.get(k)}`); return false; }
     lower.set(k, route);
     routes.set(route, { route, ...desc });
+    return true;
   };
 
   for (const shard of shards) {
     const pkg = shard.package;
-    const entry = { pkg, source: shard.source, modules: [], symbolIds: [], route: routeOf(pkg.id), counts: {} };
     if (packages.has(pkg.id)) { problems.push(`duplicate package ${pkg.id}`); continue; }
+    const entry = { pkg, source: shard.source, modules: [], symbolIds: [], route: routeOf(pkg.id), counts: {}, topics: [] };
     packages.set(pkg.id, entry);
     for (const mod of shard.modules) {
-      const m = { mod, pkgId: pkg.id, symbols: [], route: routeOf(mod.id) };
+      const m = { mod, pkgId: pkg.id, symbols: [], route: routeOf(mod.id), root: mod.slug === ROOT_SLUG };
       modules.set(mod.id, m);
       entry.modules.push(m);
     }
@@ -113,93 +133,92 @@ export function buildModel(shards, opts = {}) {
   // Reverse indexes
   const toolByOperation = new Map();
   const callsBySymbol = new Map();
+  const implementedBy = new Map();
   for (const s of symbols.values()) {
-    if (s.kind === 'tool' && s.tool?.operation) {
-      const list = toolByOperation.get(s.tool.operation) || [];
-      list.push(s.id); toolByOperation.set(s.tool.operation, list);
-    }
-    if (s.kind === 'operation') for (const caller of s.usages?.calledBy || []) {
-      const list = callsBySymbol.get(caller) || [];
-      list.push(s.id); callsBySymbol.set(caller, list);
-    }
+    if (s.kind === 'tool' && s.tool?.operation) (toolByOperation.get(s.tool.operation) || toolByOperation.set(s.tool.operation, []).get(s.tool.operation)).push(s.id);
+    if (s.kind === 'operation') for (const caller of s.usages?.calledBy || []) (callsBySymbol.get(caller) || callsBySymbol.set(caller, []).get(caller)).push(s.id);
+    for (const t of s.implements || []) for (const r of t.refs || []) if (r.target) (implementedBy.get(r.target) || implementedBy.set(r.target, []).get(r.target)).push(s.id);
   }
 
-  // Routes: language, package, module, listing, symbol (a symbol wins over a module at the same route)
-  const langs = new Map();
-  for (const e of packages.values()) langs.set(e.pkg.language, (langs.get(e.pkg.language) || 0) + 1);
+  // Packages: product, group, docs URL, summary override, topics, counts
+  const docsFor = (e) => (cfg.packageDocs || {})[e.pkg.id] || e.pkg.docsUrl || (cfg.groupDocs || {})[`${productOf(e)}:${e.group}`] || (cfg.groupDocs || {})[e.group] || null;
+  for (const e of packages.values()) {
+    e.product = productOf(e);
+    e.group = groupOf(e, cfg);
+    e.groupSlug = slugify(e.group);
+    e.docsUrl = docsFor(e);
+    e.summary = (cfg.publish?.summaries || {})[e.pkg.id] || e.pkg.summary || '';
+    e.symbolCount = e.symbolIds.length;
+    for (const k of e.symbolIds) { const kind = symbols.get(k).kind; e.counts[kind] = (e.counts[kind] || 0) + 1; }
+    e.rootModule = e.modules.find((m) => m.root) || null;
+    e.subModules = e.modules.filter((m) => !m.root).sort((a, b) => cmp(a.mod.slug, b.mod.slug));
+    const syms = e.symbolIds.map((k) => symbols.get(k)).sort(byListing);
+    e.allOrder = syms.map((s) => s.id);
+    e.topics = topicsFor(e, syms, (s) => modules.get(s.module)?.mod, (cfg.topics || {})[e.pkg.id], symTopic);
+    e.usageScore = syms.reduce((n, s) => n + (s.usages?.docs?.length ? 1 : 0), 0);
+  }
+
+  // Routes
+  const langs = [...new Set([...packages.values()].map((e) => e.pkg.language))];
   addRoute(BASE, { type: 'home' });
-  for (const l of langs.keys()) addRoute(`${BASE}/${l}`, { type: 'language', language: l });
+  for (const l of langs) addRoute(`${BASE}/${l}`, { type: 'language', language: l });
+  for (const l of ['typescript', 'python', 'cli']) {
+    const groups = new Map();
+    for (const e of packages.values()) if (e.pkg.language === l) groups.set(e.groupSlug, (groups.get(e.groupSlug) || 0) + 1);
+    for (const [slug, n] of groups) if (n > 1) addRoute(`${BASE}/${l}/-/${slug}`, { type: 'group', language: l, group: slug });
+  }
   const pageSymbols = [...symbols.values()].filter((s) => !s.id.startsWith('cli:'));
   const symbolRoutes = new Set(pageSymbols.map((s) => routeOf(s.id)));
+  const pages = (base, n, desc) => { for (let i = 1; i <= Math.max(1, Math.ceil(n / PAGE_SIZE)); i++) addRoute(i === 1 ? base : `${base}/${i}`, { ...desc, page: i }); };
   for (const e of packages.values()) {
     if (symbolRoutes.has(e.route)) { problems.push(`package route is also a symbol: ${e.route}`); continue; }
     addRoute(e.route, { type: 'package', id: e.pkg.id });
+    const code = e.pkg.language === 'typescript' || e.pkg.language === 'python';
+    if (e.pkg.readme?.markdown) addRoute(`${e.route}/-/readme`, { type: 'readme', id: e.pkg.id });
+    for (const t of e.topics) pages(`${e.route}/-/${t.slug}`, t.symbols.length, { type: 'topic', id: e.pkg.id, topic: t.slug });
+    if (code && e.symbolCount > ALL_MIN) pages(`${e.route}/-/all`, e.symbolCount, { type: 'all', id: e.pkg.id });
+    if ((code || e.pkg.language === 'cli') && e.subModules.length > 1) addRoute(`${e.route}/-/modules`, { type: 'modules', id: e.pkg.id });
   }
   for (const m of modules.values()) {
-    m.symbols.sort(byName);
-    const big = m.symbols.length > BIG_MODULE;
-    m.big = big;
-    if (big) {
-      const cats = new Map();
-      for (const s of m.symbols) {
-        const c = categoryOf(s);
-        (cats.get(c) || cats.set(c, []).get(c)).push(s);
-      }
-      m.categories = [...cats.entries()].sort((a, b) => cmp(a[0].toLowerCase(), b[0].toLowerCase())).map(([name, list]) => ({ name, slug: slugify(name), symbols: list }));
-      const seen = new Set();
-      for (const c of m.categories) { while (seen.has(c.slug)) c.slug += '-x'; seen.add(c.slug); }
-      for (const c of m.categories) {
-        const pages = Math.max(1, Math.ceil(c.symbols.length / PAGE_SIZE));
-        c.pages = pages;
-        for (let n = 1; n <= pages; n++) {
-          addRoute(n === 1 ? `${m.route}/-/${c.slug}` : `${m.route}/-/${c.slug}/${n}`, { type: 'listing', id: m.mod.id, category: c.slug, page: n });
-        }
-      }
-    }
-    if (!symbolRoutes.has(m.route)) addRoute(m.route, { type: 'module', id: m.mod.id });
+    m.symbols.sort(byListing);
+    if (m.root || symbolRoutes.has(m.route)) continue;
+    addRoute(m.route, { type: 'module', id: m.mod.id, page: 1 });
+    for (let i = 2; i <= Math.ceil(m.symbols.length / PAGE_SIZE); i++) addRoute(`${m.route}/-/${i}`, { type: 'module', id: m.mod.id, page: i });
   }
   for (const s of pageSymbols) addRoute(routeOf(s.id), { type: 'symbol', id: s.id });
 
-  for (const e of packages.values()) {
-    for (const k of e.symbolIds) { const kind = symbols.get(k).kind; e.counts[kind] = (e.counts[kind] || 0) + 1; }
-    e.symbolCount = e.symbolIds.length;
-    e.big = e.symbolCount > BIG_MODULE;
+  return { packages, modules, symbols, symModule, symTopic, routes, toolByOperation, callsBySymbol, implementedBy, problems, config: cfg, fixtures: !!opts.fixtures, sidebarCache: new Map() };
+}
+
+/** One interface's packages by product and group: [{ product, label, blurb, groups: [{ name, slug, summary, packages }] }]. */
+export function productGroups(model, language) {
+  const out = [];
+  for (const p of PRODUCTS) {
+    const list = [...model.packages.values()].filter((e) => e.pkg.language === language && e.product === p.id);
+    if (!list.length) continue;
+    const groups = new Map();
+    for (const e of list) (groups.get(e.group) || groups.set(e.group, []).get(e.group)).push(e);
+    const rank = (g) => { const i = GROUP_ORDER.indexOf(g); return i < 0 ? 99 : i; };
+    out.push({
+      product: p.id, label: p.label, blurb: p.blurb,
+      groups: [...groups.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || cmp(a[0], b[0])).map(([name, pkgs]) => ({
+        name, slug: slugify(name), summary: (model.config.groupSummaries || {})[name] || '',
+        href: model.routes.has(`${BASE}/${language}/-/${slugify(name)}`) ? `${BASE}/${language}/-/${slugify(name)}` : null,
+        packages: pkgs.sort((a, b) => b.usageScore - a.usageScore || b.symbolCount - a.symbolCount || cmp(a.pkg.name.toLowerCase(), b.pkg.name.toLowerCase())),
+      })),
+    });
   }
-
-  return { packages, modules, symbols, symModule, routes, toolByOperation, callsBySymbol, problems, fixtures: !!opts.fixtures, sidebarCache: new Map() };
+  return out;
 }
 
-/** Packages of one interface, grouped: [{group, subgroups:[{name, packages}]}], in the agreed order. */
-export function groupPackages(model, langs) {
-  const list = [...model.packages.values()].filter((e) => langs.includes(e.pkg.language));
-  const rank = (arr, v) => { const i = arr.indexOf(v); return i < 0 ? arr.length : i; };
-  const groups = new Map();
-  for (const e of list) {
-    const g = e.pkg.group || 'Other';
-    const sg = e.pkg.subgroup || '';
-    const gm = groups.get(g) || groups.set(g, new Map()).get(g);
-    (gm.get(sg) || gm.set(sg, []).get(sg)).push(e);
-  }
-  return [...groups.entries()]
-    .sort((a, b) => rank(GROUP_ORDER, a[0]) - rank(GROUP_ORDER, b[0]) || cmp(a[0], b[0]))
-    .map(([group, sgs]) => ({
-      group,
-      subgroups: [...sgs.entries()]
-        .sort((a, b) => rank(SUBGROUP_ORDER, a[0]) - rank(SUBGROUP_ORDER, b[0]) || cmp(a[0], b[0]))
-        .map(([name, pkgs]) => ({ name, packages: pkgs.sort((a, b) => cmp(a.pkg.name.toLowerCase(), b.pkg.name.toLowerCase())) })),
-    }));
-}
+export const interfaceOf = (language) => INTERFACES.find((i) => i.id === language);
 
-export function interfaceOf(language) {
-  return INTERFACES.find((i) => i.langs.includes(language));
-}
-
-/** Symbols of a module split by SECTIONS: [[heading, symbols]] with empty sections left out. */
-export function sectionsOf(symbols) {
+/** Symbols split by SECTIONS: [[heading, symbols]] with empty sections left out. */
+export function sectionsOf(list) {
   const out = [];
   for (const [heading, kinds] of SECTIONS) {
-    const list = symbols.filter((s) => kinds.includes(s.kind));
-    if (list.length) out.push([heading, list]);
+    const l = list.filter((s) => kinds.includes(s.kind));
+    if (l.length) out.push([heading, l]);
   }
   return out;
 }
