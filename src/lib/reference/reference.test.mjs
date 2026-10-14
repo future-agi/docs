@@ -111,6 +111,8 @@ test('docs pipeline: {@link}, RST roles and literals, lists after text, headings
   assert.match(docHtml({ markdown: '!!! note "Heads up"\n    Read this.' }), /<aside class="ref-callout" data-tone="note"><p class="ref-callout-title">Heads up<\/p><p>Read this.<\/p>/);
   assert.match(docHtml({ markdown: 'Args:\n    name (str): The name.\n    tools: The tools.' }), /<h4>Args<\/h4>\s*<ul>\s*<li><code>name<\/code> \(str\): The name.<\/li>/);
   assert.match(docHtml({ markdown: 'See [the boundary](../../docs/X.md).' }), /See the boundary\./);
+  // An old docs URL keeps its page, not its heading anchor (the redirect target has other headings).
+  assert.match(docHtml({ markdown: 'Start: https://docs.futureagi.com/future-agi/get-started/evaluation/running-your-first-eval#evaluate-using-sdk' }), /href="https:\/\/docs\.futureagi\.com\/future-agi\/get-started\/evaluation\/running-your-first-eval" rel="noopener"/);
 });
 
 test('plain text, lede and examples: no markup in summaries, the lede is not repeated, example sections move out', () => {

@@ -261,6 +261,9 @@ function post(html, base) {
     .replace(/<(\/?)h([1-6])>/g, (_, close, n) => `<${close}h${Math.min(6, base + Number(n) - top)}>`)
     .replace(/<table>/g, '<div class="ref-table-wrap"><table class="ref-table ref-table--doc">').replace(/<\/table>/g, '</table></div>')
     .replace(/<pre><code(?: class="language-([^"]+)")?>([\s\S]*?)<\/code><\/pre>/g, (_, lang, code) => codeCard(unesc(code).replace(/\n$/, ''), lang || ''))
+    // A docstring link to the previous docs site's paths (docs.futureagi.com/future-agi/...) reaches its page through
+    // a redirect, but that page's heading anchors did not move with it: the link keeps the page, not the anchor.
+    .replace(/<a href="(https:\/\/docs\.futureagi\.com\/future-agi\/[^"#]+)#[^"]*">/g, '<a href="$1">')
     .replace(/<a href="(https?:\/\/[^"]+)">/g, '<a href="$1" rel="noopener">');
 }
 function renderMd(md, ctx, base) {
