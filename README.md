@@ -153,7 +153,7 @@ The API reference under `/reference` is generated as well: the Omega packages fr
 - When Omega `dev` moves: Omega's `reference-dispatch.yml` sends a `repository_dispatch` of type `omega-dev-updated` with the commit. It does so for pushes that touch `packages/`, `docs/api-surface/` or `scripts/reference/`; a docs-only change waits for the daily run.
 - By hand: Actions > Reference refresh > Run workflow, or `gh workflow run reference-refresh.yml -f omega_ref=dev -f auto_merge=false`. `omega_ref` takes a branch, a tag or a full commit SHA.
 
-**What a run does.** It checks out omega at that ref, installs and builds it, and runs these from that one checkout: `sync:omega` (the pages and `omega.lock.json`), `sync:hub`, `sync:reference:omega` (Omega's own extractors write the Omega shards and `src/data/reference/omega-index.json`) and `sync:reference` (the platform shards at the pinned commits; `reference-bump.yml` moves those pins weekly). It then runs `test:reference`, `check:reference`, the navigation audit, `astro build`, the reference page budgets, `audit-links`, `internal-links` and the reference link audit. If any generated file changed, it force-pushes one commit on top of the base branch to `bot/reference-refresh` and opens a pull request, or updates the open one. When nothing changed, it closes an open one. Runs never overlap.
+**What a run does.** It checks out omega at that ref, installs and builds it, and runs these from that one checkout: `sync:omega` (the pages and `omega.lock.json`), `sync:reference:omega` (Omega's own extractors write the Omega shards and `src/data/reference/omega-index.json`) and `sync:reference` (the platform shards at the pinned commits; `reference-bump.yml` moves those pins weekly). It then runs `test:reference`, `check:reference`, the navigation audit, `astro build`, the reference page budgets, `audit-links`, `internal-links` and the reference link audit. If any generated file changed, it force-pushes one commit on top of the base branch to `bot/reference-refresh` and opens a pull request, or updates the open one. When nothing changed, it closes an open one. Runs never overlap.
 
 **Failed checks and auto-merge.** A failed check does not stop the pull request: its body lists every check with its exit code, and the run ends red. Auto-merge is turned on only for a run started by hand with `auto_merge: true` in which every check passed. Every other run turns auto-merge off, because it may have just pushed changes nobody has reviewed. Today `check:reference` fails on the 30 MB budget for the reference data, so no run can auto-merge until that budget is settled.
 
@@ -171,7 +171,7 @@ The API reference under `/reference` is generated as well: the Omega packages fr
 (cd /path/to/omega && pnpm install && pnpm build)   # the CLI extractor reads the built omega binary
 export OMEGA_REPO=/path/to/omega
 export REFERENCE_PYTHON=/path/to/venv/bin/python     # griffe from omega's scripts/reference/python/requirements.txt
-npm run sync:omega && npm run sync:hub -- --omega "$OMEGA_REPO"
+npm run sync:omega
 npm run sync:reference:omega
 npm run sync:reference                               # platform; its griffe venv is .cache/reference-venv
 npm run check:reference
