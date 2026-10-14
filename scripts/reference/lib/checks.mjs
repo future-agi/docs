@@ -2,10 +2,18 @@
 // they are cheap enough to run on every pull request.
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { sha256, validateShard } from './model.mjs';
 import { OMEGA_INDEX, omegaDrift } from '../omega/drift.mjs';
 
-export const SIZE_BUDGET_BYTES = 30 * 1024 * 1024;
+/**
+ * Data budget (Reference v2 spec, decision D5). Git stores objects
+ * zlib-compressed, so the repository cost of the committed data is its
+ * compressed size: all reference JSON together at most 8 MiB gzip, and no
+ * single shard over 24 MiB raw (one file the renderer parses in one go).
+ */
+export const SIZE_BUDGET = { gzipTotal: 8 * 1024 * 1024, shardRaw: 24 * 1024 * 1024 };
+const gz = (text) => gzipSync(text, { level: 6 }).length;
 
 // A local absolute path in a structural field means an extractor leaked the
 // machine it ran on (a source path, URL or id built from a checkout path).
@@ -37,7 +45,7 @@ function* shardFiles(dir) {
   for (const e of readdirSync(dir)) {
     const p = join(dir, e);
     if (statSync(p).isDirectory()) yield* shardFiles(p);
-    else if (e.endsWith('.json') && e !== 'platform-index.json' && e !== OMEGA_INDEX && e !== 'index.json') yield p;
+    else if (e.endsWith('.json') && e !== 'platform-index.json' && e !== OMEGA_INDEX && e !== 'index.json' && e !== 'usages.json') yield p;
   }
 }
 
@@ -49,10 +57,12 @@ export function quickCheck({ lock, dataDir, omegaLock = null }) {
   if (!lock.inputs?.swagger || !lock.inputs?.mcp) problems.push('lock: inputs.swagger / inputs.mcp missing (run sync:reference)');
 
   const shards = [];
-  let bytes = 0;
+  let gzBytes = 0;
   for (const p of shardFiles(dataDir)) {
     const text = readFileSync(p, 'utf8');
-    bytes += Buffer.byteLength(text);
+    gzBytes += gz(text);
+    const raw = Buffer.byteLength(text);
+    if (raw > SIZE_BUDGET.shardRaw) problems.push(`size: ${p.slice(dataDir.length + 1)} is ${(raw / 1048576).toFixed(1)} MiB raw, over the ${SIZE_BUDGET.shardRaw / 1048576} MiB per-shard budget`);
     let sh;
     try { sh = JSON.parse(text); } catch (e) { problems.push(`${p}: invalid JSON`); continue; }
     const local = localPathIn(sh);
@@ -62,7 +72,7 @@ export function quickCheck({ lock, dataDir, omegaLock = null }) {
   const indexPath = join(dataDir, 'platform-index.json');
   if (existsSync(indexPath)) {
     const idx = JSON.parse(readFileSync(indexPath, 'utf8'));
-    bytes += Buffer.byteLength(readFileSync(indexPath));
+    gzBytes += gz(readFileSync(indexPath));
     const byFile = new Map(shards.map((s) => [s.p.slice(dataDir.length + 1), s]));
     for (const e of idx.packages) {
       const s = byFile.get(e.file);
@@ -75,7 +85,9 @@ export function quickCheck({ lock, dataDir, omegaLock = null }) {
     for (const s of shards) if (lock.sources?.[s.sh.source?.id] && s.sh.source.commit !== lock.sources[s.sh.source.id].commit) problems.push(`${s.p.slice(dataDir.length + 1)}: commit differs from the lock`);
   } else problems.push('platform-index.json is missing (run sync:reference)');
   const omegaIndexPath = join(dataDir, OMEGA_INDEX);
-  if (existsSync(omegaIndexPath)) bytes += Buffer.byteLength(readFileSync(omegaIndexPath));
+  if (existsSync(omegaIndexPath)) gzBytes += gz(readFileSync(omegaIndexPath));
+  const usagesPath = join(dataDir, 'usages.json');
+  if (existsSync(usagesPath)) gzBytes += gz(readFileSync(usagesPath));
   problems.push(...omegaDrift({ dataDir, omegaLock }));
 
   const ids = new Set();
@@ -119,6 +131,6 @@ export function quickCheck({ lock, dataDir, omegaLock = null }) {
       if (s.tool?.operation && !ids.has(s.tool.operation)) problems.push(`${rel}: ${s.id} maps to missing operation ${s.tool.operation}`);
     }
   }
-  if (bytes > SIZE_BUDGET_BYTES) problems.push(`size: ${(bytes / 1048576).toFixed(1)} MB of reference data exceeds the ${SIZE_BUDGET_BYTES / 1048576} MB budget`);
+  if (gzBytes > SIZE_BUDGET.gzipTotal) problems.push(`size: ${(gzBytes / 1048576).toFixed(1)} MiB of reference data (gzip) exceeds the ${SIZE_BUDGET.gzipTotal / 1048576} MiB budget`);
   return problems;
 }
