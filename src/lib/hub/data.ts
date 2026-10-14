@@ -1,7 +1,8 @@
 /**
  * The Hub data a build renders: the registry export (`omega-hub-registry/v1`) and the per-entry reads,
  * from OMEGA_HUB_DATA_DIR (default src/data/omega-hub). See registry.mjs for the layout.
- * With no data, `hub.connected` is false and every Hub page shows the "not connected" state.
+ * With no data, `hub.connected` is false and every Hub page shows the "not connected" state. Data from the
+ * test fixture has `hub.fixture` true, and every Hub page says it shows sample data.
  */
 import { dataDirOf, loadRegistry } from './registry.mjs';
 import { rulesView } from './rules-view.mjs';
@@ -45,6 +46,7 @@ const loaded = loadRegistry(dataDirOf());
 export const hub = {
   connected: loaded.connected as boolean,
   reason: loaded.reason as string | null,
+  fixture: loaded.fixture as boolean,
   registry: loaded.registry as HubRegistry | null,
   detail: loaded.detail as (ref: string) => HubDetail | null,
   avatarFile: loaded.avatarFile as (handle: string, ext: string) => Buffer | null

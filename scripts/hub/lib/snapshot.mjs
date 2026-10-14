@@ -22,6 +22,7 @@ export const CAST_LIMIT = 256 * 1024;
 export const AVATAR_LIMIT = 256 * 1024;
 const SLUG = /^[a-z][a-z0-9-]{1,39}$/;
 const REF = /^([a-z][a-z0-9-]{1,39})\/([a-z][a-z0-9-]{1,39})$/;
+const VERSION = /^\d+\.\d+\.\d+$/;
 
 /** "png" or "jpg" from the magic bytes, else null: only those two are ever written. */
 export function imageType(bytes) {
@@ -44,15 +45,39 @@ export function assertSnapshot(snapshot) {
   if (!Array.isArray(snapshot.entries)) throw new Error('the export has no entries array');
 }
 
-/** The export as registry.json holds it: no details, no avatar bytes, `avatar` instead of `avatarUrl`. */
-export function registryDoc(snapshot) {
-  const { details, avatars, $comment, ...exported } = snapshot;
+/**
+ * The snapshot's avatars that are what they say: a publisher handle, PNG or JPEG bytes of the declared
+ * type, within the size limit. Only these are written, and only these are claimed in registry.json.
+ */
+export function verifiedAvatars(snapshot) {
+  const verified = new Map();
+  for (const [handle, avatar] of Object.entries(snapshot?.avatars ?? {})) {
+    if (!SLUG.test(handle) || typeof avatar?.base64 !== 'string') continue;
+    const bytes = Buffer.from(avatar.base64, 'base64');
+    const type = imageType(bytes);
+    if (!type || type !== avatar.type || bytes.length > AVATAR_LIMIT) continue;
+    verified.set(handle, { type, bytes });
+  }
+  return verified;
+}
+
+/**
+ * An entry a page can be built for: its reference is publisher/name and agrees with both fields (so it is
+ * a safe path), and its latest version is x.y.z (it goes into a copyable command). A saved snapshot is
+ * held to the same rules as a live read.
+ */
+export function usableEntry(entry) {
+  const match = REF.exec(String(entry?.ref ?? ''));
+  return Boolean(match && match[1] === entry.publisher && match[2] === entry.name && VERSION.test(String(entry.latest?.version ?? '')));
+}
+
+/** The export as registry.json holds it: usable entries only, no details, no avatar bytes, `avatar` instead of `avatarUrl`. */
+export function registryDoc(snapshot, avatars = verifiedAvatars(snapshot)) {
+  const { details, avatars: bytes, $comment, ...exported } = snapshot;
   return {
     ...exported,
-    publishers: (exported.publishers ?? []).map(({ avatarUrl, ...publisher }) => {
-      const type = avatars?.[publisher.handle]?.type;
-      return { ...publisher, avatar: type === 'png' || type === 'jpg' ? type : null };
-    })
+    entries: (exported.entries ?? []).filter(usableEntry),
+    publishers: (exported.publishers ?? []).map(({ avatarUrl, ...publisher }) => ({ ...publisher, avatar: avatars.get(publisher.handle)?.type ?? null }))
   };
 }
 
@@ -86,33 +111,24 @@ export async function writeData(snapshot, outDir) {
   const stage = `${target}.tmp-${process.pid}-${Date.now()}`;
   await mkdir(stage, { recursive: true });
   try {
-    const registry = registryDoc(snapshot);
-    const entries = registry.entries.filter((entry) => {
-      const match = REF.exec(String(entry?.ref ?? ''));
-      return match && match[1] === entry.publisher && match[2] === entry.name;
-    });
-    registry.entries = entries;
+    const avatars = verifiedAvatars(snapshot);
+    const registry = registryDoc(snapshot, avatars);
+    const { entries } = registry;
     await writeFile(path.join(stage, 'registry.json'), `${JSON.stringify(registry, null, 2)}\n`);
     for (const entry of entries) {
       const dir = path.join(stage, 'entries', entry.publisher);
       await mkdir(dir, { recursive: true });
       await writeFile(path.join(dir, `${entry.name}.json`), `${JSON.stringify(entryDoc(entry, snapshot.details?.[entry.ref]), null, 2)}\n`);
     }
-    let avatars = 0;
-    for (const [handle, avatar] of Object.entries(snapshot.avatars ?? {})) {
-      if (!SLUG.test(handle) || typeof avatar?.base64 !== 'string') continue;
-      const bytes = Buffer.from(avatar.base64, 'base64');
-      const type = imageType(bytes);
-      if (!type || type !== avatar.type || bytes.length > AVATAR_LIMIT) continue;
+    for (const [handle, { type, bytes }] of avatars) {
       await mkdir(path.join(stage, 'avatars'), { recursive: true });
       await writeFile(path.join(stage, 'avatars', `${handle}.${type}`), bytes);
-      avatars += 1;
     }
     const old = `${target}.old-${process.pid}-${Date.now()}`;
     if (existsSync(target)) await rename(target, old);
     await rename(stage, target);
     await rm(old, { recursive: true, force: true });
-    return { entries: entries.length, publishers: registry.publishers.length, avatars, generatedAt: registry.generatedAt };
+    return { entries: entries.length, publishers: registry.publishers.length, avatars: avatars.size, generatedAt: registry.generatedAt, fixture: registry.fixture === true };
   } catch (error) {
     await rm(stage, { recursive: true, force: true });
     throw error;

@@ -71,8 +71,12 @@ export async function collect(base, { fetchImpl = fetch, timeoutMs = 15_000, con
   const avatars = {};
   for (const publisher of exported.publishers ?? []) {
     const url = String(publisher?.avatarUrl ?? '');
-    // Only the registry's own avatar endpoint: a build never fetches an image from anywhere else.
-    if (!url || url !== `${base}/publishers/${publisher.handle}/avatar`) continue;
+    if (!url) continue;
+    // Only the registry's own avatar endpoint: a build never fetches an image from anywhere else. A
+    // mismatch (say OMEGA_HUB_REGISTRY names another host than the backend's public URL) is logged, so
+    // monograms in place of every avatar have a visible cause.
+    const own = `${base}/publishers/${publisher.handle}/avatar`;
+    if (url !== own) { log(`  skipped the avatar of ${JSON.stringify(String(publisher.handle))}: ${JSON.stringify(url)} is not ${own}`); continue; }
     const bytes = await get(fetchImpl, url, { ...opts, as: 'bytes', limit: AVATAR_LIMIT });
     const type = imageType(bytes);
     if (type) avatars[publisher.handle] = { type, base64: bytes.toString('base64') };

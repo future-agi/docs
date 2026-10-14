@@ -10,8 +10,11 @@ export const PREREQUISITES = Object.freeze([
   'omega() { node "$OMEGA_HOME/packages/cli/dist/index.js" "$@"; }'
 ]);
 
-/** `hub:publisher/name[@version]`, the CLI's registry reference (§2.3). */
-export const hubRef = (ref, version = null) => `hub:${ref}${version ? `@${version}` : ''}`;
+/**
+ * `hub:publisher/name[@version]`, the CLI's registry reference (§2.3). The version is pinned only when it is
+ * x.y.z: this text is copied into a shell, so nothing else ever follows the `@`.
+ */
+export const hubRef = (ref, version = null) => `hub:${ref}${version && /^\d+\.\d+\.\d+$/.test(String(version)) ? `@${version}` : ''}`;
 export const addCommand = (ref, version) => `omega hub add ${hubRef(ref, version)}`;
 export const runCommand = (ref) => `omega hub run ${hubRef(ref)}`;
 export const installCommand = (ref, version) => `${addCommand(ref, version)} --install`;
@@ -47,5 +50,14 @@ export function describeRequires(requires) {
 
 export const keylessLabel = (keyless) => ({ scripted: 'a scripted model', recorded: 'recorded model replies', echo: 'an echo model', none: 'no model' })[keyless] ?? String(keyless ?? 'no model');
 
+const VENDORS = Object.freeze({ OPENAI_API_KEY: 'OpenAI', ANTHROPIC_API_KEY: 'Anthropic', OMEGA_VERTEX_CREDS: 'Vertex AI', GEMINI_API_KEY: 'Gemini', GOOGLE_API_KEY: 'Google', OPENROUTER_API_KEY: 'OpenRouter' });
+
 /** A key name as the vendor a reader recognises. */
-export const keyVendor = (name) => ({ OPENAI_API_KEY: 'OpenAI', ANTHROPIC_API_KEY: 'Anthropic', OMEGA_VERTEX_CREDS: 'Vertex AI', GEMINI_API_KEY: 'Gemini', GOOGLE_API_KEY: 'Google', OPENROUTER_API_KEY: 'OpenRouter' })[name] ?? name;
+export const keyVendor = (name) => (Object.hasOwn(VENDORS, name) ? VENDORS[name] : name);
+
+/** The link to where a key comes from: "Get an OpenAI key", "Get a Vertex AI key"; a key we do not know, by its name. */
+export function keyLinkText(name) {
+  if (!Object.hasOwn(VENDORS, name)) return `Where to get ${name}`;
+  const vendor = VENDORS[name];
+  return `Get ${/^[aeiou]/i.test(vendor) ? 'an' : 'a'} ${vendor} key`;
+}

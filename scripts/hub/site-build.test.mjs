@@ -54,7 +54,7 @@ test('the fixture build: entry, tombstone, redirect, legacy and publisher pages'
   try {
     const first = page(dist, 'hub/future-agi/first-agent');
     for (const text of ['Confirmed in review', 'Reviewed by Future AGI', 'omega hub add hub:future-agi/first-agent@1.0.0', 'Discuss on Discord',
-      'https://discord.com/invite/n2tCUKBkAw', 'Like on Future AGI', 'https://app.futureagi.com/dashboard/hub/future-agi/first-agent?report=1',
+      'https://discord.com/invite/n2tCUKBkAw', 'Like on Future AGI', 'https://app.example.com/dashboard/hub/future-agi/first-agent?report=1',
       'Maintainer pick', 'Checked live with', 'Remixes (1)', 'from commit']) assert.ok(first.includes(text), `first-agent: ${text}`);
     const csv = page(dist, 'hub/acme-labs/csv-answers');
     for (const text of ['Derived from', 'href="/hub/future-agi/first-agent"', 'Image: A chart of the sample data', 'Yanked: Ran a shell command', 'Verified publisher', '1 flagged call reviewed'])
@@ -73,6 +73,13 @@ test('the fixture build: entry, tombstone, redirect, legacy and publisher pages'
     assert.match(browse, /<li class="hub-card" data-card data-ref="sam-dev\/notes-tools" hidden/);
     for (const handle of ['acme-labs', 'future-agi', 'sam-dev']) assert.ok(existsSync(path.join(dist, 'hub', 'publishers', handle, 'index.html')), handle);
     assert.ok(page(dist, 'hub/publishers').includes('Acme Labs'));
+    // Fixture data never reads as the registry: every Hub page says so and stays out of search.
+    for (const route of ['hub', 'hub/future-agi/first-agent', 'hub/publishers/sam-dev', 'hub/submit', 'hub/someone/thing']) {
+      const html = page(dist, route);
+      assert.ok(html.includes('data-hub-sample'), `${route}: the sample-data notice`);
+      assert.ok(html.includes('<meta name="robots" content="noindex">'), `${route}: noindex`);
+      assert.ok(!html.includes('app.futureagi.com/dashboard/hub/'), `${route}: a fixture link into the production app`);
+    }
   } finally { await done(); }
 });
 
@@ -83,6 +90,7 @@ test('a build with no registry data succeeds and says the registry is not connec
     assert.ok(page(dist, 'hub/submit').includes('The Hub registry is not connected to this build'));
     assert.equal(refreshTo(page(dist, 'hub/first-agent')), '/hub');
     assert.ok(!existsSync(path.join(dist, 'hub', 'future-agi')));
+    assert.ok(!page(dist, 'hub').includes('data-hub-sample'), 'no data is not sample data');
   } finally { await done(); }
 });
 

@@ -7,7 +7,8 @@
  *   <dir>/avatars/<handle>.<png|jpg>    uploaded avatars, copied from the registry
  *
  * The directory is OMEGA_HUB_DATA_DIR, default src/data/omega-hub. With no data the Hub pages render a
- * "not connected" state; a build never fails for want of it.
+ * "not connected" state; a build never fails for want of it. Data written from the test fixture carries
+ * `fixture: true`, and every Hub page built from it says so (it is never presented as the registry).
  */
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -17,6 +18,8 @@ export const ENTRY_SCHEMA = 'omega-hub-docs-entry/v1';
 export const DEFAULT_DATA_DIR = 'src/data/omega-hub';
 /** Publisher handles and entry names share this shape (SPEC §2.3); anything else is never a path. */
 export const SLUG = /^[a-z][a-z0-9-]{1,39}$/;
+/** A published version number; it goes into copyable commands, so nothing else is accepted. */
+export const VERSION = /^\d+\.\d+\.\d+$/;
 
 export const dataDirOf = (env = process.env, cwd = process.cwd()) => path.resolve(cwd, env.OMEGA_HUB_DATA_DIR || DEFAULT_DATA_DIR);
 
@@ -47,32 +50,47 @@ function readJson(file) {
 
 const byRef = (a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0);
 
-/** Keeps only rows a page can be built for; reports what it dropped instead of failing the build. */
-function normalize(raw, warn) {
+/**
+ * Keeps only rows a page can be built for; reports what it dropped instead of failing the build. When
+ * the data is inconsistent, removal wins: an entry that also has a tombstone is shown as removed only.
+ * A publisher's `avatar` stays only when its file is in the data directory.
+ */
+function normalize(raw, warn, hasAvatar) {
+  const tombstones = (Array.isArray(raw.tombstones) ? raw.tombstones : []).filter((t) => parseRef(t?.ref));
+  const removed = new Set(tombstones.map((t) => parseRef(t.ref).ref));
   const entries = [];
   for (const entry of Array.isArray(raw.entries) ? raw.entries : []) {
     const ref = parseRef(entry?.ref);
     if (!ref || ref.publisher !== entry.publisher || ref.name !== entry.name || !entry.latest) { warn(`hub: skipped an entry with an unusable reference: ${String(entry?.ref)}`); continue; }
+    if (!VERSION.test(String(entry.latest.version ?? ''))) { warn(`hub: skipped ${ref.ref}: its latest version is not x.y.z`); continue; }
+    if (removed.has(ref.ref)) { warn(`hub: ${ref.ref} is both listed and removed; it is shown as removed`); continue; }
     entries.push(entry);
   }
-  const publishers = (Array.isArray(raw.publishers) ? raw.publishers : []).filter((p) => SLUG.test(String(p?.handle ?? '')));
-  const tombstones = (Array.isArray(raw.tombstones) ? raw.tombstones : []).filter((t) => parseRef(t?.ref));
+  const publishers = (Array.isArray(raw.publishers) ? raw.publishers : []).filter((p) => SLUG.test(String(p?.handle ?? '')))
+    .map((p) => ((p.avatar === 'png' || p.avatar === 'jpg') && hasAvatar(p.handle, p.avatar) ? p : { ...p, avatar: null }));
   const redirects = (Array.isArray(raw.redirects) ? raw.redirects : []).filter((r) => parseRef(r?.from) && parseRef(r?.to));
   return { ...raw, entries: entries.sort(byRef), publishers, tombstones, redirects, picks: Array.isArray(raw.picks) ? raw.picks : [] };
 }
 
 /**
- * Loads a data directory. Returns { connected, reason, registry, detail(ref), avatarFile(handle, ext) }.
+ * Loads a data directory. Returns { connected, reason, fixture, registry, detail(ref), avatarFile(handle, ext) }.
  * `connected` is false (with a reason) when there is no export or it is not `omega-hub-registry/v1`.
+ * `fixture` is true when the data came from the test fixture.
  */
 export function loadRegistry(dir, { warn = (message) => console.warn(message) } = {}) {
   const file = path.join(dir, 'registry.json');
-  const offline = (reason) => ({ connected: false, reason, registry: null, detail: () => null, avatarFile: () => null });
+  const offline = (reason) => ({ connected: false, reason, fixture: false, registry: null, detail: () => null, avatarFile: () => null });
   if (!existsSync(file)) return offline(`no registry.json in ${dir}`);
   let raw;
   try { raw = readJson(file); } catch (error) { warn(`hub: ${file} is not JSON: ${error.message}`); return offline(`${file} is not JSON`); }
   if (raw?.schema !== REGISTRY_SCHEMA) { warn(`hub: ${file} is ${String(raw?.schema)}, not ${REGISTRY_SCHEMA}`); return offline(`unknown schema ${String(raw?.schema)}`); }
-  const registry = normalize(raw, warn);
+  const avatarPath = (handle, ext) => (SLUG.test(handle) && ['png', 'jpg'].includes(ext) ? path.join(dir, 'avatars', `${handle}.${ext}`) : null);
+  const registry = normalize(raw, warn, (handle, ext) => {
+    const at = avatarPath(handle, ext);
+    if (at && existsSync(at)) return true;
+    warn(`hub: ${handle} claims a ${ext} avatar that is not in ${dir}; showing the monogram`);
+    return false;
+  });
   const cache = new Map();
   const detail = (ref) => {
     const parts = parseRef(ref);
@@ -89,29 +107,29 @@ export function loadRegistry(dir, { warn = (message) => console.warn(message) } 
     return cache.get(parts.ref);
   };
   const avatarFile = (handle, ext) => {
-    if (!SLUG.test(handle) || !['png', 'jpg'].includes(ext)) return null;
-    const at = path.join(dir, 'avatars', `${handle}.${ext}`);
-    return existsSync(at) ? readFileSync(at) : null;
+    const at = avatarPath(handle, ext);
+    return at && existsSync(at) ? readFileSync(at) : null;
   };
-  return { connected: true, reason: null, registry, detail, avatarFile };
+  return { connected: true, reason: null, fixture: raw.fixture === true, registry, detail, avatarFile };
 }
 
 /**
- * Every page under /hub/<publisher>/<name>: entry pages, then tombstones, then moved references. A
- * reference is built once, in that order of precedence, so a redirect can never shadow a live entry.
+ * Every page under /hub/<publisher>/<name>: tombstones, then entry pages, then moved references. A
+ * reference is built once, in that order of precedence: removal wins over a listing the data still
+ * holds, and a redirect can never shadow a live entry.
  */
 export function entryPagePlan(registry) {
   if (!registry) return [];
   const taken = new Set();
   const pages = [];
-  for (const entry of registry.entries ?? []) {
-    if (!parseRef(entry?.ref) || taken.has(entry.ref)) continue;
-    taken.add(entry.ref); pages.push({ kind: 'entry', ref: entry.ref, entry });
-  }
   for (const tombstone of registry.tombstones ?? []) {
     const ref = parseRef(tombstone?.ref)?.ref;
     if (!ref || taken.has(ref)) continue;
     taken.add(ref); pages.push({ kind: 'tombstone', ref, tombstone });
+  }
+  for (const entry of registry.entries ?? []) {
+    if (!parseRef(entry?.ref) || taken.has(entry.ref)) continue;
+    taken.add(entry.ref); pages.push({ kind: 'entry', ref: entry.ref, entry });
   }
   for (const redirect of registry.redirects ?? []) {
     const from = parseRef(redirect?.from)?.ref;

@@ -8,7 +8,10 @@
  *                                                                 registry: its generatedAt is newer and
  *                                                                 its content differs
  *   node scripts/hub/fetch-registry.mjs --from-file <snapshot.json> [--out <dir>]
- *                                                                 the same files from a saved snapshot, no network
+ *                                                                 the same files from a saved snapshot, no network.
+ *                                                                 A snapshot marked `fixture: true` (the test
+ *                                                                 fixture) is refused for src/data/omega-hub,
+ *                                                                 so fixture data is never committed as real
  *   ... --save <snapshot.json>                                    also keep what was fetched, for --from-file
  *
  * `--registry <url>` overrides OMEGA_HUB_REGISTRY. With no registry configured, or none answering, the data
@@ -24,6 +27,9 @@ import { contentKey, writeData } from './lib/snapshot.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const DEFAULT_OUT = path.join(ROOT, 'src', 'data', 'omega-hub');
+
+/** True when `dir` is the committed data directory, or inside it. */
+const isCommittedData = (dir) => dir === DEFAULT_OUT || dir.startsWith(`${DEFAULT_OUT}${path.sep}`);
 
 export function parseArgs(argv) {
   const args = { out: null, check: false, fromFile: null, save: null, registry: null };
@@ -60,9 +66,13 @@ export async function main(argv = process.argv.slice(2), { env = process.env, fe
   if (args.fromFile) {
     let snapshot;
     try { snapshot = JSON.parse(readFileSync(args.fromFile, 'utf8')); } catch (problem) { error(`fetch-registry: cannot read ${args.fromFile}: ${problem.message}`); return 1; }
+    if (snapshot?.fixture === true && isCommittedData(out)) {
+      error(`fetch-registry: ${args.fromFile} is the test fixture (fixture: true); it never goes to ${DEFAULT_OUT}. Pass --out <dir> outside it.`);
+      return 2;
+    }
     try {
       const wrote = await writeData(snapshot, out);
-      log(`fetch-registry: wrote ${wrote.entries} entries, ${wrote.publishers} publishers from ${args.fromFile} (generated ${wrote.generatedAt}) to ${out}`);
+      log(`fetch-registry: wrote ${wrote.entries} entries, ${wrote.publishers} publishers from ${args.fromFile} (generated ${wrote.generatedAt}${wrote.fixture ? ', test fixture' : ''}) to ${out}`);
       return 0;
     } catch (problem) { error(`fetch-registry: ${problem.message}`); return 1; }
   }

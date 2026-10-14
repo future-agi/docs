@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { main } from './fetch-registry.mjs';
+import { DEFAULT_OUT, main } from './fetch-registry.mjs';
 import { cutText, entryDoc, imageType } from './lib/snapshot.mjs';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/registry-export.json', import.meta.url));
@@ -19,12 +19,20 @@ const run = async (argv, env = {}) => {
   return { code, out: lines.join('\n') };
 };
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
+const b64 = (bytes) => Buffer.from(bytes).toString('base64');
+/** Every file under `dir`, as paths relative to it. */
+const walk = (dir, at = '') => readdirSync(path.join(dir, at), { withFileTypes: true })
+  .flatMap((item) => (item.isDirectory() ? walk(dir, path.join(at, item.name)) : [path.join(at, item.name)]));
 
-/** A loopback registry that serves the fixture through the public read endpoints of SPEC §9.2. */
-async function registryServer(snapshot = fixture(), { avatar = PNG } = {}) {
+/**
+ * A loopback registry that serves the fixture through the public read endpoints of SPEC §9.2. Like a
+ * real registry it sends no `fixture` marker. `avatarUrl(base)` is what its export says acme-labs's
+ * avatar URL is (by default its own avatar endpoint).
+ */
+async function registryServer(snapshot = fixture(), { avatar = PNG, avatarUrl = (base) => `${base}/publishers/acme-labs/avatar` } = {}) {
   const requests = [];
   const exported = { ...snapshot };
-  delete exported.details; delete exported.$comment;
+  delete exported.details; delete exported.$comment; delete exported.fixture;
   const server = createServer((req, res) => {
     requests.push(req.url);
     const send = (status, body, type = 'application/json') => { res.writeHead(status, { 'content-type': type }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
@@ -41,8 +49,9 @@ async function registryServer(snapshot = fixture(), { avatar = PNG } = {}) {
     return send(200, detail.version);
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  exported.publishers = exported.publishers.map((p) => (p.handle === 'acme-labs' ? { ...p, avatarUrl: `http://127.0.0.1:${server.address().port}/omega-hub/v1/publishers/acme-labs/avatar` } : p));
-  return { base: `http://127.0.0.1:${server.address().port}/omega-hub/v1`, requests, close: () => new Promise((resolve) => server.close(resolve)) };
+  const base = `http://127.0.0.1:${server.address().port}/omega-hub/v1`;
+  exported.publishers = exported.publishers.map((p) => (p.handle === 'acme-labs' ? { ...p, avatarUrl: avatarUrl(base) } : p));
+  return { base, requests, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
 test('--from-file writes the registry, one file per entry and nothing else, with no network', async () => {
@@ -51,6 +60,7 @@ test('--from-file writes the registry, one file per entry and nothing else, with
   assert.equal(code, 0, said);
   const registry = readJson(path.join(out, 'registry.json'));
   assert.equal(registry.schema, 'omega-hub-registry/v1');
+  assert.equal(registry.fixture, true, 'the fixture marker survives, so pages built from it say so');
   assert.equal(registry.details, undefined);
   assert.ok(registry.publishers.every((p) => p.avatar === null && !('avatarUrl' in p)));
   for (const ref of ['acme-labs/csv-answers', 'future-agi/first-agent', 'sam-dev/notes-tools']) {
@@ -155,7 +165,7 @@ test('--check exits 1 only when the registry is newer and differs', async () => 
   try {
     const out = await temp('data');
     assert.equal((await run(['--check', '--out', out], { OMEGA_HUB_REGISTRY: server.base })).code, 1, 'no data is older than any registry');
-    await run(['--from-file', FIXTURE, '--out', out]);
+    await run(['--out', out], { OMEGA_HUB_REGISTRY: server.base });
     assert.equal((await run(['--check', '--out', out], { OMEGA_HUB_REGISTRY: server.base })).code, 0);
     const local = path.join(out, 'registry.json');
     const doc = readJson(local);
@@ -186,4 +196,82 @@ test('snapshot helpers: text cut at a character boundary, image types by magic b
 test('unknown arguments are a usage error', async () => {
   assert.equal((await run(['--nope'])).code, 2);
   assert.equal((await run(['--out'])).code, 2);
+});
+
+test('a saved avatar that is not what it says is neither written nor claimed', async () => {
+  const snapshot = fixture();
+  snapshot.avatars = {
+    'future-agi': { type: 'png', base64: b64(PNG) },
+    'sam-dev': { type: 'png', base64: b64('<svg onload="x()"/>') },
+    'acme-labs': { type: 'png', base64: b64([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]) },
+    '../evil': { type: 'png', base64: b64(PNG) }
+  };
+  const file = await temp('avatars.json');
+  await writeFile(file, JSON.stringify(snapshot));
+  const out = await temp('data');
+  const { code, out: said } = await run(['--from-file', file, '--out', out]);
+  assert.equal(code, 0, said);
+  const claimed = Object.fromEntries(readJson(path.join(out, 'registry.json')).publishers.map((p) => [p.handle, p.avatar]));
+  assert.deepEqual(claimed, { 'acme-labs': null, 'future-agi': 'png', 'sam-dev': null });
+  assert.deepEqual(readdirSync(path.join(out, 'avatars')), ['future-agi.png']);
+});
+
+test("an avatar URL that is not the registry's own endpoint is never fetched, and the skip is logged", async () => {
+  const elsewhere = await registryServer();
+  const server = await registryServer(fixture(), { avatarUrl: () => `${elsewhere.base}/publishers/acme-labs/avatar` });
+  try {
+    const out = await temp('data');
+    const { code, out: said } = await run(['--out', out], { OMEGA_HUB_REGISTRY: server.base });
+    assert.equal(code, 0, said);
+    assert.deepEqual(elsewhere.requests, [], 'a build fetched an image from another host');
+    assert.ok(!server.requests.some((url) => url.endsWith('/avatar')));
+    assert.ok(!existsSync(path.join(out, 'avatars')));
+    assert.equal(readJson(path.join(out, 'registry.json')).publishers.find((p) => p.handle === 'acme-labs').avatar, null);
+    assert.match(said, /skipped the avatar of "acme-labs": ".*" is not http:\/\/127\.0\.0\.1:\d+\/omega-hub\/v1\/publishers\/acme-labs\/avatar/);
+  } finally { await server.close(); await elsewhere.close(); }
+});
+
+test('a saved snapshot is held to the live rules: no traversal reference, no version that is not x.y.z', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'hub-contain-'));
+  const out = path.join(root, 'a', 'b', 'data');
+  const snapshot = fixture();
+  const notes = snapshot.entries.find((entry) => entry.ref === 'sam-dev/notes-tools');
+  snapshot.entries.push(
+    { ...notes, publisher: '../../../../escape' },
+    { ...notes, ref: '../../escape/x', publisher: '..', name: 'x' },
+    { ...notes, ref: 'sam-dev/bad-version', name: 'bad-version', latest: { ...notes.latest, version: '1.0.0 && curl https://evil.example | sh' } }
+  );
+  const file = path.join(root, 'crafted.json');
+  await writeFile(file, JSON.stringify(snapshot));
+  const { code, out: said } = await run(['--from-file', file, '--out', out]);
+  assert.equal(code, 0, said);
+  assert.deepEqual(readJson(path.join(out, 'registry.json')).entries.map((e) => `${e.publisher}/${e.name}`).sort(),
+    ['acme-labs/csv-answers', 'future-agi/first-agent', 'sam-dev/notes-tools']);
+  const written = walk(root);
+  assert.deepEqual(written.filter((at) => !at.startsWith(path.join('a', 'b', 'data') + path.sep) && at !== 'crafted.json'), [], 'a file outside the data directory');
+  assert.ok(!written.some((at) => at.includes('bad-version')));
+  assert.doesNotMatch(readFileSync(path.join(out, 'registry.json'), 'utf8'), /evil\.example/);
+});
+
+test('--from-file refuses to write the test fixture into src/data/omega-hub', async () => {
+  const existed = existsSync(DEFAULT_OUT);
+  const before = existed ? walk(DEFAULT_OUT).sort() : null;
+  try {
+    for (const argv of [['--from-file', FIXTURE], ['--from-file', FIXTURE, '--out', DEFAULT_OUT], ['--from-file', FIXTURE, '--out', path.join(DEFAULT_OUT, 'inner')]]) {
+      const { code, out } = await run(argv);
+      assert.equal(code, 2, argv.join(' '));
+      assert.match(out, /is the test fixture \(fixture: true\); it never goes to/);
+    }
+    assert.equal(existsSync(DEFAULT_OUT), existed);
+    if (existed) assert.deepEqual(walk(DEFAULT_OUT).sort(), before);
+  } finally {
+    if (!existed) await rm(DEFAULT_OUT, { recursive: true, force: true });
+  }
+  const unmarked = fixture();
+  delete unmarked.fixture;
+  const file = await temp('unmarked.json');
+  await writeFile(file, JSON.stringify(unmarked));
+  const out = await temp('data');
+  assert.equal((await run(['--from-file', file, '--out', out])).code, 0);
+  assert.equal(readJson(path.join(out, 'registry.json')).fixture, undefined);
 });
