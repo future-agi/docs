@@ -54,6 +54,13 @@ const SAMPLES = {
   'rest-body': '/reference/rest/futureagi/v1/v1_self-hosted_activations_create',
   schema: '/reference/rest/futureagi/schemas/ActivationRequest',
   mcp: '/reference/mcp/futureagi/agents/get_agent',
+  // Wide option tables (scrollable regions must be keyboard-reachable) and the folded class.
+  'cli-wide': '/reference/cli/omega/delegated-work',
+  'cli-eval': '/reference/cli/omega/eval',
+  'class-folded': '/reference/python/omega-agents/OmegaClient',
+  'constant-python': '/reference/python/futureagi/datasets/dataset/DEFAULT_API_TIMEOUT',
+  'interface-cli': '/reference/cli',
+  'interface-rest': '/reference/rest',
 };
 const routes = arg('routes') ? Object.fromEntries(arg('routes').split(',').map((r, i) => [`r${i}`, r])) : SAMPLES;
 const VIEWPORTS = [[375, 800], [768, 900], [1280, 900], [1440, 1000]];

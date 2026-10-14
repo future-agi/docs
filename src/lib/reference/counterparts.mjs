@@ -50,8 +50,21 @@ const tail = (model, s) => squash(model.modules.get(s.module)?.mod.slug.split('/
 /** Counterpart packages (ids) of a package in another language. */
 export const counterpartPackages = (model, pkgId) => pairs(model).pairOf.get(pkgId) || [];
 
+/** A configured counterpart of a renamed pair (`counterpartSymbols`: defineTool and omega_agents.tool) in `lang`, or null. */
+export function symbolOverride(model, sym, lang) {
+  for (const pair of model.config.counterpartSymbols || []) {
+    const i = pair.indexOf(sym.id);
+    if (i < 0) continue;
+    const other = pair[1 - i];
+    if (other?.startsWith(`${lang}:`) && model.symbols.has(other)) return other;
+  }
+  return null;
+}
+
 /** The counterpart of a symbol in another package, or null. */
 export function counterpartSymbol(model, sym, otherPkgId) {
+  const over = symbolOverride(model, sym, otherPkgId.split(':')[0]);
+  if (over && over.startsWith(`${otherPkgId}/`)) return model.symbols.get(over);
   const list = namesOf(model, otherPkgId).get(squash(sym.name));
   if (!list?.length) return null;
   if (list.length === 1) return list[0];
@@ -115,6 +128,8 @@ function tabHref(model, ctx, lang) {
       if (t) return hrefOf(model, t);
     }
   }
+  const over = s ? symbolOverride(model, s, lang) : null;
+  if (over) return hrefOf(model, over);
   const other = counterpartPackages(model, ctx.pkgId).find((p) => p.startsWith(`${lang}:`));
   if (other) {
     if (!s) return model.packages.get(other).route;
@@ -145,6 +160,7 @@ export function alsoAvailable(model, sym, pkgId) {
     out.push({ label, name, href: hrefOf(model, id) });
   };
   const lbl = (id) => ({ typescript: 'TypeScript', python: 'Python', rest: 'REST', mcp: 'MCP', cli: 'CLI' })[id.split(':')[0]];
+  for (const lang of ['typescript', 'python']) { const over = symbolOverride(model, sym, lang); if (over) add(lbl(over), over); }
   for (const other of counterpartPackages(model, pkgId)) { const hit = counterpartSymbol(model, sym, other); if (hit) add(lbl(other), hit.id); }
   if (sym.kind === 'operation') {
     for (const t of model.toolByOperation.get(sym.id) || []) add('MCP', t);

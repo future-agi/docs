@@ -145,11 +145,17 @@ function openSearch(opts) {
   box.hidden = false;
 })();
 
-// A '#member' inside a closed <details> (inherited, protected, "show all"): open it.
+// A '#member' inside a closed <details> (inherited, protected, folded methods, a long property
+// table): open it. Section ids carry 'sec-' (a member may be named description or signature), so an
+// old '#parameters' link lands on '#sec-parameters'.
 function openTarget() {
   const id = decodeURIComponent(location.hash.slice(1));
   if (!id) return;
-  const el = document.getElementById(id);
+  let el = document.getElementById(id);
+  if (!el && !id.startsWith('sec-')) {
+    el = document.getElementById(`sec-${id}`);
+    if (el) history.replaceState(null, '', `#sec-${id}`);
+  }
   if (!el) return;
   let d = el.closest('details');
   while (d) { d.open = true; d = d.parentElement?.closest('details'); }
@@ -164,6 +170,14 @@ if (location.hash) requestAnimationFrame(openTarget);
   if (!toc || !('IntersectionObserver' in window)) return;
   const links = new Map([...toc.querySelectorAll('a[href^="#"]')].map((a) => [decodeURIComponent(a.getAttribute('href').slice(1)), a]));
   let current = null;
+  // Keep the active entry inside the rail's own scroll box (the window never moves for it).
+  const rail = toc.closest('.ref-rail-inner');
+  const reveal = (a) => {
+    if (!rail || a.offsetParent === null) return;
+    const box = rail.getBoundingClientRect();
+    const r = a.getBoundingClientRect();
+    if (r.top < box.top + 8 || r.bottom > box.bottom - 8) rail.scrollTop += r.top - box.top - box.height / 3;
+  };
   const io = new IntersectionObserver((entries) => {
     for (const en of entries) {
       if (!en.isIntersecting) continue;
@@ -172,6 +186,7 @@ if (location.hash) requestAnimationFrame(openTarget);
       if (current) current.classList.remove('is-active');
       a.classList.add('is-active');
       current = a;
+      reveal(a);
     }
   }, { rootMargin: '-15% 0px -75% 0px' });
   for (const id of links.keys()) { const el = document.getElementById(id); if (el) io.observe(el); }

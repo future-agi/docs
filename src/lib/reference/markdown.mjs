@@ -7,9 +7,9 @@
  */
 import { BASE, LANG_LABEL, hrefOf, sectionsOf } from './model.mjs';
 import { viewFor } from './page.mjs';
-import { mdForTwin, textOf } from './docs.mjs';
+import { cliLede, mdForTwin, summaryText, textOf } from './docs.mjs';
 import { readmeOf } from './publish.mjs';
-import { restTitle } from './blocks.mjs';
+import { constantParts, restTitle, throwsRows } from './blocks.mjs';
 import { bodySchemaOf, restExample } from './rest-body.mjs';
 
 export const SITE = 'https://docs.futureagi.com';
@@ -32,10 +32,11 @@ function paramTable(params, ctx) {
   return ['| Name | Type | Required | Default | Description |', '|---|---|---|---|---|', ...rows].join('\n');
 }
 function sigMd(out, g, lang, ctx) {
+  const throws = throwsRows(g, ctx.model, ctx.pkgId);
   out.push('```' + fence(lang), plainCode(g.text.text), '```', '');
   if (g.parameters?.length) out.push('**Parameters**', '', paramTable(g.parameters, ctx), '');
   if (g.returns?.type || g.returns?.doc) out.push(`**Returns** ${g.returns.type ? '`' + plainCode(g.returns.type.text) + '`' : ''} ${mdForTwin(g.returns.doc?.markdown || '', ctx)}`.trim(), '');
-  if (g.throws?.length) out.push(`**${lang === 'python' ? 'Raises' : 'Throws'}**`, '', ...g.throws.map((t) => `- \`${t.type?.text || ''}\` ${textOf(t.doc?.summary || t.doc?.markdown || '')}`), '');
+  if (throws.length) out.push(`**${lang === 'python' ? 'Raises' : 'Throws'}**`, '', ...throws.map((t) => `- ${t.type?.text ? `\`${t.type.text}\` ` : ''}${textOf(t.doc?.summary || t.doc?.markdown || '')}`), '');
 }
 
 function symbolMd(model, v, out) {
@@ -68,7 +69,12 @@ function symbolMd(model, v, out) {
     if (decl) out.push(`Declaration: \`${s.name}${s.typeParameters?.length ? `<${s.typeParameters.map((t) => t.name).join(', ')}>` : ''} ${decl}\``, '');
     if (s.typeParameters?.length) out.push('## Type parameters', '', paramTable(s.typeParameters.map((t) => ({ ...t, optional: true })), ctx), '');
     for (const g of s.signatures || []) { out.push('## Signature', ''); sigMd(out, g, pkg.language, ctx); }
-    if (s.type && !s.signatures?.length) out.push('## Type', '', '```' + fence(pkg.language), plainCode(s.type.text), '```', '');
+    if ((s.type || s.value) && !s.signatures?.length) {
+      // A constant: its type and its value, never the value printed as a type (plan SP0-3).
+      const { type, value } = constantParts(s, pkg.language);
+      if (type) out.push('## Type', '', '```' + fence(pkg.language), plainCode(type.text), '```', '');
+      if (value) out.push('## Value', '', /…$/.test(value.text) ? 'Truncated; see the source.' : '```' + fence(pkg.language) + '\n' + value.text + '\n```', '');
+    }
   }
   const groups = [['Properties', v.sym.members?.filter((m) => ['property', 'field', 'attribute', 'accessor'].includes(m.kind) && !m.inheritedFrom && !m.name.startsWith('_'))], ['Members', v.sym.members?.filter((m) => m.kind === 'enum-member')]];
   for (const [h, list] of groups) {
@@ -86,12 +92,12 @@ function symbolMd(model, v, out) {
   }
   const learn = v.learn;
   if (learn.entries.length) out.push('## Learn', '', ...learn.entries.slice(0, 10).map((e) => `- [${e.title}](${link(e.url)})${e.tested ? ' (tested in CI)' : ''}`), '');
-  else if (learn.fallback) out.push('## Learn', '', `- Guide for this package: [${learn.fallback.title}](${link(learn.fallback.url)})`, '');
+  else if (learn.fallback) out.push('## Learn', '', `- Guide: [${learn.fallback.title}](${link(learn.fallback.url)})`, '');
   if (v.also.length) out.push('## Also available as', '', ...v.also.map((x) => `- ${x.label}: [${x.name}](${mdUrl(x.href)})`), '');
   if (s.source?.path) out.push(`Source: ${s.source.path}${s.source.line ? `:${s.source.line}` : ''} at ${(v.commit || '').slice(0, 7)}`, '');
 }
 
-const listMd = (model, list) => list.map((s) => `- [${s.kind === 'operation' ? restTitle(s, model) : s.name}](${mdUrl(hrefOf(model, s.id))}): ${textOf(s.doc?.summary || '')}`);
+const listMd = (model, list) => list.map((s) => `- [${s.kind === 'operation' ? restTitle(s, model) : s.name}](${mdUrl(hrefOf(model, s.id))})${summaryText(s.doc) ? `: ${summaryText(s.doc)}` : ''}`);
 
 export function markdownFor(model, route) {
   const v = viewFor(model, route);
@@ -103,14 +109,15 @@ export function markdownFor(model, route) {
     out.push(`Page: ${link(route)}`, '');
     if (v.type === 'home') for (const p of v.products) { out.push(`## ${p.label}`, ''); for (const c of p.cards) out.push(`- [${c.label}](${link(c.href.split('#')[0])}.md): ${c.names.join(', ')} ${c.note}`); out.push(''); }
     if (v.type === 'language') {
-      if (v.single) out.push(`- [${v.single.pkg.name}](${link(v.single.route)}.md): ${textOf(v.single.summary)}`, '');
+      if (v.single) out.push(`- [${v.single.pkg.name}](${link(v.single.route)}.md): ${textOf(v.single.summary)}`, '', ...v.areas.map((a) => `- [${a.title}](${link(a.href)}.md) (${a.count})${a.summary ? `: ${a.summary}` : ''}`), '');
+      if (v.cli) for (const c of v.cli.categories) out.push(`## omega: ${c.name}`, '', ...c.commands.map((x) => `- [${x.name}](${mdUrl(x.href)})${x.summary ? `: ${x.summary}` : ''}`), '');
       for (const p of v.products) { out.push(`## ${p.label}`, ''); for (const g of p.groups) for (const e of g.packages) out.push(`- [${e.pkg.name}](${link(e.route)}.md) (${g.name}): ${textOf(e.summary)}`); out.push(''); }
     }
     if (v.type === 'group') out.push(...v.rows.map((e) => `- [${e.pkg.name}](${link(e.route)}.md): ${textOf(e.summary)}`), '');
     if (v.type === 'package') {
-      if (v.install?.command) out.push('```sh', v.install.command, '```', '');
+      if (v.install?.command) out.push('```sh', v.install.command, '```', '', ...(v.install.note ? [v.install.note, ''] : []));
       if (v.install?.pending) out.push(v.install.pending, '');
-      if (v.guide) out.push(`Guide: ${link(v.guide)}`, '', `Symbols: ${link(v.entry.route)}/llms.txt`, '');
+      if (v.guides?.length) out.push(...v.guides.map((g) => `Guide: [${g.title}](${link(g.url)})`), '', `Symbols: ${link(v.entry.route)}/llms.txt`, '');
       if (v.topics.length) out.push('## Topics', '', ...v.topics.map((t) => `- [${t.title}](${link(t.href)}.md) (${t.count}): ${t.summary}`), '');
       if (v.modules.length) out.push('## Modules', '', ...v.modules.map((m) => `- [${m.name}](${link(m.href)}.md) (${m.count}): ${m.summary}`), '');
       for (const [h, list] of v.inline) out.push(`## ${h}`, '', ...listMd(model, list), '');
@@ -119,7 +126,7 @@ export function markdownFor(model, route) {
     if (v.type === 'modules') out.push(...v.rows.map((m) => `- [${m.name}](${link(m.href)}.md) (${m.count}): ${m.summary}`), '');
     if (['topic', 'all', 'module'].includes(v.type)) for (const [h, list] of v.sections || []) out.push(`## ${h}`, '', ...listMd(model, list), '');
     for (const c of v.commands || []) {
-      out.push(`## ${c.cli?.path || c.name}`, '', textOf(c.doc?.summary || ''), '', '```sh', ...(c.cli?.usage || []), '```', '');
+      out.push(`## ${c.cli?.path || c.name}`, '', textOf(cliLede(c)), '', '```sh', ...(c.cli?.usage || []), '```', '');
       for (const f of c.cli?.flags || []) out.push(`- \`${f.name}${f.value ? ' ' + f.value : ''}\`${f.default ? ` (default ${f.default})` : ''}: ${textOf(f.doc?.summary || f.doc?.markdown || '')}`);
       for (const sc of c.cli?.subcommands || []) out.push(`### ${sc.path}`, '', '```sh', ...(sc.usage || []), '```', '', ...(sc.flags || []).map((f) => `- \`${f.name}${f.value ? ' ' + f.value : ''}\``), '');
     }

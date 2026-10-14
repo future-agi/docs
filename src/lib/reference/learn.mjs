@@ -15,10 +15,12 @@ export function pageTitle(url) {
     let t = null;
     const base = path.join(process.cwd(), 'src/pages', url.split('#')[0].replace(/\/$/, ''));
     for (const f of [`${base}.mdx`, `${base}.md`, path.join(base, 'index.mdx'), path.join(base, 'index.md')]) {
-      try { t = fs.readFileSync(f, 'utf8').match(/^---\r?\n[\s\S]*?\ntitle:\s*["']?(.+?)["']?\s*\r?\n[\s\S]*?---/)?.[1] ?? null; } catch { continue; }
+      // The title may be the first frontmatter line (no newline before it inside the block).
+      try { t = fs.readFileSync(f, 'utf8').match(/^---\r?\n(?:[\s\S]*?\r?\n)?title:\s*["']?(.+?)["']?\s*\r?\n[\s\S]*?---/)?.[1] ?? null; } catch { continue; }
       if (t) break;
     }
-    titles.set(url, t);
+    // A site-name suffix ("API Reference — Future AGI") is noise in a link.
+    titles.set(url, t ? t.replace(/\s+[—–|-]\s+Future AGI(?: Docs)?$/i, '') : t);
   }
   return titles.get(url);
 }
@@ -41,6 +43,9 @@ export function usagesOf(model, sym) {
 export function learnFor(model, sym, entry) {
   const entries = usagesOf(model, sym).map((e) => ({ url: e.url, title: e.title || pageTitle(e.url) || e.url, type: e.type, tested: tested(e), evidence: e.evidence }));
   let fallback = null;
-  if (!entries.length && entry.docsUrl) fallback = { url: entry.docsUrl, title: pageTitle(entry.docsUrl) || entry.pkg.name };
+  // No page uses the symbol: the guide of its topic (config `topicDocs`), else the package's guide.
+  const topic = model.symTopic?.get(sym.id);
+  const url = (topic && (model.config.topicDocs || {})[`${entry.pkg.id}/${topic.slug}`]) || entry.docsUrl;
+  if (!entries.length && url) fallback = { url, title: pageTitle(url) || entry.pkg.name };
   return { entries, fallback };
 }

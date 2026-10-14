@@ -6,8 +6,9 @@
  * Every value is escaped here; doc bodies come from docs.mjs.
  */
 import { anchorOf, breakableIdent, esc, highlight, signatureHtml, typeHtml } from './render.mjs';
-import { docHtml, inlineHtml, summaryText, textOf } from './docs.mjs';
+import { docHtml, inlineHtml, summaryText, symbolIdByName, textOf } from './docs.mjs';
 import { hrefOf, kindLabelOf } from './model.mjs';
+import { tagTitle } from './tags.mjs';
 
 export const GLYPH = { constructor: 'C', property: 'P', field: 'P', attribute: 'P', method: 'M', classmethod: 'M', staticmethod: 'M', accessor: 'A', 'enum-member': 'E', key: 'K', 'call-signature': 'M', 'index-signature': 'P' };
 const KIND_TOKEN = { class: 'class', dataclass: 'class', 'pydantic-model': 'class', exception: 'class', interface: 'interface', protocol: 'interface', 'typed-dict': 'interface', function: 'function', 'module-function': 'function', method: 'function', type: 'type', enum: 'enum', 'enum-member': 'enum', variable: 'constant', attribute: 'constant', namespace: 'constant', command: 'command', operation: 'function', schema: 'interface', tool: 'tool', property: 'property' };
@@ -16,7 +17,8 @@ export const kindBadge = (sym) => `<span class="ref-kind-badge" data-kind="${kin
 export const glyph = (kind, title) => `<span class="ref-glyph" data-kind="${kindToken(kind === 'method' ? 'function' : kind === 'property' || kind === 'field' || kind === 'attribute' ? 'property' : kind)}" title="${esc(title || kind)}" aria-hidden="true">${GLYPH[kind] || (kind[0] || '?').toUpperCase()}</span>`;
 const sr = (t) => `<span class="sr-only">${esc(t)}</span>`;
 
-const codeBox = (inner, label = 'Copy') => `<div class="ref-code"><pre tabindex="0"><code>${inner}</code></pre><button type="button" class="ref-copy" data-copy aria-label="${esc(label)}">Copy</button></div>`;
+/** A code card. `copy: false` for text that is not valid code (a truncated value or type): no Copy button. */
+const codeBox = (inner, label = 'Copy', { copy = true, note = '' } = {}) => `<div class="ref-code${copy ? '' : ' is-partial'}"><pre tabindex="0"><code>${inner}</code></pre>${copy ? `<button type="button" class="ref-copy" data-copy aria-label="${esc(label)}">Copy</button>` : ''}</div>${note ? `<p class="ref-note">${esc(note)}</p>` : ''}`;
 const isPublic = (name) => !String(name).startsWith('_') || /^__\w+__$/.test(name);
 const withoutDunder = (name) => name !== '__init__';
 
@@ -67,6 +69,19 @@ export function wrapUnion(tt, width = 80) {
   return { text: out, refs: (tt.refs || []).map((r) => ({ ...r, start: r.start + shift(r.start), end: r.end + shift(r.end - 1) })) };
 }
 
+// A Python expression that is a value, not a type annotation: a literal, a call, a container, an operation.
+const PY_VALUE = /^(?:["'`]|-?\d|[([{]|True$|False$|None$|lambda\b)|^[\w.]+\(|\s[-+*/%]\s/;
+/**
+ * Type and value of a constant or attribute: { type, value, truncated }. Python shards from an older
+ * extractor put an unannotated value where the type belongs (`T: TypeVar('T')`): read it as the value.
+ */
+export function constantParts(s, language) {
+  let type = s.type?.text ? s.type : null;
+  let value = s.value?.text ? s.value : null;
+  if (!value && type && language === 'python' && PY_VALUE.test(type.text.trim())) { value = type; type = null; }
+  return { type, value, truncated: /…$/.test(value?.text || '') || /…$/.test(type?.text || '') };
+}
+
 /** The declaration line of a class, interface, enum, type alias or constant (S7), as HTML, or ''. */
 export function declarationHtml(s, model, language) {
   const py = language === 'python';
@@ -82,13 +97,20 @@ export function declarationHtml(s, model, language) {
     tt = py ? concat(`class ${s.name}`, ext ? concat('(', ext, ')') : '(Enum)') : { text: `enum ${s.name}` };
   } else if (s.kind === 'type' && s.type) {
     tt = concat(`type ${s.name}`, tp, ' = ', wrapUnion(s.type));
-  } else if ((s.kind === 'variable' || s.kind === 'attribute') && s.type) {
-    const literal = /^(["'`].*["'`]|-?\d[\d_.]*|true|false|null)$/.test(s.type.text.trim());
+  } else if ((s.kind === 'variable' || s.kind === 'attribute') && (s.type || s.value)) {
+    const { type, value } = constantParts(s, language);
     const kw = py ? '' : kindLabelOf(s) === 'Constant' ? 'const ' : 'let ';
-    tt = literal ? concat(`${kw}${s.name} = `, s.type) : concat(`${kw}${s.name}: `, wrapUnion(s.type));
+    if (!py && type && !value && /^(["'`].*["'`]|-?\d[\d_.]*|true|false|null)$/.test(type.text.trim())) tt = concat(`${kw}${s.name} = `, type);
+    else {
+      // NAME: T = value, NAME = value or NAME: T. A value cut at 200 characters prints as '…'.
+      const v = value && (/…$/.test(value.text) ? { text: '…' } : value);
+      tt = concat(`${kw}${s.name}`, type ? concat(': ', wrapUnion(type)) : '', v ? concat(' = ', v) : '');
+    }
   }
   if (!tt) return '';
-  return codeBox(typeHtml(tt, model), 'Copy declaration');
+  // A declaration that was cut (a long type or value ends in '…') is not valid code: no Copy button.
+  const partial = /…/.test(tt.text);
+  return codeBox(typeHtml(tt, model), 'Copy declaration', partial ? { copy: false, note: /…$/.test(s.value?.text || '') || (s.kind === 'attribute' && !s.value && constantParts(s, language).value) ? 'Value truncated; the source has the full value.' : 'Type truncated; the source has the full declaration.' } : {});
 }
 
 // ── Tables ──────────────────────────────────────────────────────────────────
@@ -113,7 +135,7 @@ export function paramTable(params, model, ctx, label = 'Parameters') {
   if (!flat.length) return '';
   const third = flat.some(([p]) => (p.default !== undefined && p.default !== null && p.default !== '') || docHtml(p.doc, ctx, 5));
   const rows = flat.map(([p, depth, prefix]) => {
-    const star = /^\*/.test(p.name) ? '' : p.rest ? (p.kind === 'var-keyword' ? '**' : p.kind === 'var-positional' ? '*' : '...') : '';
+    const star = /^\*/.test(p.name) ? '' : p.rest ? (ctx?.language === 'python' ? '*' : '...') : '';
     const required = !p.optional && (p.default === undefined || p.default === null) && !p.rest && !/^\*/.test(p.name);
     const chips = [p.kind === 'keyword-only' && 'keyword-only', p.kind === 'positional-only' && 'positional-only'].filter(Boolean).map((c) => `<span class="ref-chip">${c}</span>`).join('');
     return `<tr${depth ? ` data-depth="${depth}"` : ''}><td><code>${breakableIdent(`${star}${prefix}${p.name}`, NAME_BREAK)}</code>${required ? req : ''}${chips}</td><td>${typeHtml(p.type, model) || NONE}</td>${third ? `<td>${defaultChip(p.default)}${docCell(p.doc, ctx, p.default)}</td>` : ''}</tr>`;
@@ -132,9 +154,26 @@ export function returnsHtml(sig, model, ctx) {
   if (!r.doc && (!t || t === 'void' || t === 'None' || t === 'Promise<void>')) return '';
   return `<div class="ref-returns"><code class="ref-type">${typeHtml(r.type, model)}</code>${r.doc ? `<div class="ref-prose">${docHtml(r.doc, ctx, 5)}</div>` : ''}</div>`;
 }
+// "Error when x is empty.", "{TypeError} if ...", "Error - When ...": the error name belongs in the Type column.
+const THROW_NAME = /^\{?((?:[A-Z]\w*)?(?:Error|Exception))\}?(\s*[-–—:]\s+|\s+)/;
+const THROW_WHEN = /^(when|if|unless|on|for|while|after|before|because|during|in|once)\b/i;
+/** Throws entries with the error name moved out of the text into the type when the extractor left the type empty. */
+export function throwsRows(sig, model, pkgId) {
+  return (sig.throws || []).map((t) => {
+    if (t.type?.text) return t;
+    const md = t.doc?.markdown || t.doc?.summary || '';
+    const m = md.match(THROW_NAME);
+    if (!m) return t;
+    const rest = md.slice(m[0].length);
+    if (!/[-–—:]/.test(m[2]) && !THROW_WHEN.test(rest)) return t;
+    const target = model && pkgId ? symbolIdByName(model, pkgId, m[1]) : null;
+    const text = rest.charAt(0).toUpperCase() + rest.slice(1);
+    return { type: { text: m[1], ...(target ? { refs: [{ start: 0, end: m[1].length, target }] } : {}) }, doc: text ? { ...t.doc, summary: text.split('\n')[0], markdown: text } : undefined };
+  });
+}
 export function throwsTable(sig, model, ctx) {
   if (!sig.throws?.length) return '';
-  return table('ref-throws', 'Throws', ['Type', 'When'], sig.throws.map((t) => `<tr><td>${typeHtml(t.type, model) || NONE}</td><td>${docCell(t.doc, ctx)}</td></tr>`));
+  return table('ref-throws', 'Throws', ['Type', 'When'], throwsRows(sig, model, ctx?.pkgId).map((t) => `<tr><td>${typeHtml(t.type, model) || NONE}</td><td>${docCell(t.doc, ctx)}</td></tr>`));
 }
 
 /** The contract of one signature: type parameters, parameters, returns, throws. `h` is the heading tag, `pre` the id prefix (none for nested). */
@@ -192,14 +231,19 @@ export function methodCards(members, ctx, idOf = anchorOf) {
   return `<ul class="ref-member-cards">${members.map((m) => {
     const sig = shortSig(m, ctx?.language);
     const sum = textOf(m.doc?.summary || m.doc?.markdown?.split('\n\n')[0] || '');
-    return `<li><a class="ref-member-card" href="#${esc(idOf(m))}"><span class="ref-glyph" data-g="${GLYPH[m.kind] || 'M'}" aria-hidden="true">${GLYPH[m.kind] || 'M'}</span><span class="ref-mc-name"><code>${esc(m.name)}</code><span class="ref-mc-sig">${esc(sig)}</span></span>${m.static ? '<span class="ref-chip">static</span>' : ''}${sum ? `<span class="ref-mc-sum">${esc(sum)}</span>` : ''}</a></li>`;
+    return `<li><a class="ref-member-card" href="#${esc(idOf(m))}"><span class="ref-glyph" data-g="${GLYPH[m.kind] || 'M'}" aria-hidden="true">${GLYPH[m.kind] || 'M'}</span><span class="ref-mc-name"><code>${breakableIdent(m.name, NAME_BREAK)}</code><span class="ref-mc-sig">${esc(sig)}</span></span>${m.static ? '<span class="ref-chip">static</span>' : ''}${sum ? `<span class="ref-mc-sum">${esc(sum)}</span>` : ''}</a></li>`;
   }).join('')}</ul>`;
 }
-/** Detail section of one method (Part 1: anchored on the class page). */
-export function methodDetail(m, model, ctx, srcHtml = '') {
+/**
+ * Detail section of one method (Part 1: anchored on the class page). `collapsed` (classes with more than
+ * 40 methods, plan D7): the heading and the one-line signature stay visible, the contract and the
+ * description fold into a disclosure, so OmegaClient is not 120 screens long.
+ */
+export function methodDetail(m, model, ctx, srcHtml = '', { collapsed = false } = {}) {
   const id = anchorOf(m);
   const sigs = m.signatures || [];
-  let out = `<section class="ref-member" id="${esc(id)}"><h3><a href="#${esc(id)}">${esc(m.name)}</a>${memberFlags(m)}</h3>`;
+  let head = `<h3><a href="#${esc(id)}">${esc(m.name)}</a>${memberFlags(m)}</h3>`;
+  let out = '';
   if (m.deprecated?.message) out += `<p class="ref-banner-inline">Deprecated. ${esc(m.deprecated.message)}</p>`;
   sigs.forEach((g, i) => {
     if (sigs.length > 1) out += `<p class="ref-sig-label">Overload ${i + 1} of ${sigs.length}</p>`;
@@ -209,7 +253,13 @@ export function methodDetail(m, model, ctx, srcHtml = '') {
   if (!sigs.length && m.type) out += `<p><span class="ref-type">${typeHtml(m.type, model)}</span></p>`;
   const body = docHtml(m.doc, ctx, 5);
   if (body) out += `<div class="ref-prose">${body}</div>`;
-  return out + srcHtml + '</section>';
+  out += srcHtml;
+  if (collapsed) {
+    const sum = textOf(m.doc?.summary || '');
+    const line = `<code class="ref-fold-sig">${esc(m.name)}${esc(shortSig(m, ctx?.language))}</code>${sum ? `<span class="ref-fold-sum">${esc(sum)}</span>` : ''}`;
+    return `<section class="ref-member is-folded" id="${esc(id)}">${head}<details class="ref-member-fold"><summary>${line}</summary>${out}</details></section>`;
+  }
+  return `<section class="ref-member" id="${esc(id)}">${head}${out}</section>`;
 }
 
 /** Inherited members, collapsed per base, as compact rows linking to the base's member. */
@@ -229,33 +279,77 @@ export function inheritedHtml(groups, model) {
 }
 
 // ── Listings ────────────────────────────────────────────────────────────────
+/** Where a symbol lives, for a row with no summary: 'Interface in @omega/core/framework' (spec S P2-20). */
+export function whereText(s, model) {
+  const m = model.modules.get(s.module);
+  const e = m && model.packages.get(m.pkgId);
+  const where = s.kind === 'operation' && s.rest ? `${s.rest.method.toUpperCase()} ${s.rest.path}` : m && !m.root ? (e?.pkg.language === 'rest' || e?.pkg.language === 'mcp' ? tagTitle(m.mod.slug) : m.mod.importPath || m.mod.slug) : e?.pkg.name || '';
+  return `${kindLabelOf(s)}${where ? ` in ${where}` : ''}`;
+}
+const rowSum = (s, model, cls) => { const t = summaryText(s.doc); return t ? `<span class="${cls}">${esc(t)}</span>` : `<span class="${cls} is-empty">${esc(whereText(s, model))}</span>`; };
 /** One compact row per symbol: glyph, mono name, plain summary. */
 export function compactRows(list, model) {
   return `<ul class="ref-rows">${list.map((s) => {
     const title = s.kind === 'operation' ? restTitle(s, model) : s.name;
-    return `<li>${glyph(s.kind, kindLabelOf(s))}${sr(kindLabelOf(s) + ' ')}<a href="${esc(hrefOf(model, s.id))}"><code>${esc(title)}</code></a><span class="ref-row-sum">${esc(summaryText(s.doc))}</span>${s.deprecated ? '<span class="ref-chip" data-tone="danger">deprecated</span>' : ''}</li>`;
+    return `<li>${glyph(s.kind, kindLabelOf(s))}${sr(kindLabelOf(s) + ' ')}<a href="${esc(hrefOf(model, s.id))}"><code>${esc(title)}</code></a>${rowSum(s, model, 'ref-row-sum')}${s.deprecated ? '<span class="ref-chip" data-tone="danger">deprecated</span>' : ''}</li>`;
   }).join('')}</ul>`;
 }
 /** Member-style cards for 'Start here' and 'Key symbols'. */
 export function symbolCards(list, model) {
-  return `<ul class="ref-sym-cards">${list.map((s) => `<li><a class="ref-sym-card" href="${esc(hrefOf(model, s.id))}">${kindBadge(s)}<code class="ref-sym-name">${esc(s.kind === 'operation' ? restTitle(s, model) : s.name)}</code><span class="ref-sym-sum">${esc(summaryText(s.doc))}</span></a></li>`).join('')}</ul>`;
+  return `<ul class="ref-sym-cards">${list.map((s) => `<li><a class="ref-sym-card" href="${esc(hrefOf(model, s.id))}">${kindBadge(s)}<code class="ref-sym-name">${esc(s.kind === 'operation' ? restTitle(s, model) : s.name)}</code>${rowSum(s, model, 'ref-sym-sum')}</a></li>`).join('')}</ul>`;
 }
 
 // ── REST titles (2.8) ───────────────────────────────────────────────────────
 const titleCache = new WeakMap();
-/** Display title of an endpoint: its summary when short and unique in its tag, else 'METHOD /path'. */
+const TITLE_MAX = 60;
+const GENERIC_TITLE = /^(request(?: body)?|response(?: body)?|returns?|examples?|parameters|params|body|query(?: params| parameters)?|notes?|usage)$/i;
+export const LEAD_PATH = /^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)(?:\s*\/\s*(?:GET|POST|PUT|PATCH|DELETE))*\s+)?\/[^\s]*\s*(?:[-–—:]\s*)?/i;
+const ACTION_SEGMENTS = new Set(['list', 'create', 'update', 'delete', 'detail', 'details', 'get', 'set', 'setup', 'confirm', 'options', 'verify', 'regenerate', 'status', 'retry', 'run', 'start', 'stop', 'bulk']);
+const words = (t) => new Set(String(t).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).flatMap((w) => [w, w.replace(/s$/, '')]));
+/**
+ * An endpoint's title from its summary (spec 2.8, plan SP1-15): the first sentence, without a leading
+ * 'METHOD /path' (65 summaries start with it), cut to the clause before ':' or at a word within 60
+ * characters, and prefixed with its area when it names nothing of the path ('2FA: Get remaining count').
+ * '' when there is no usable summary.
+ */
+export function restTitleText(o) {
+  let t = summaryText(o.doc).replace(LEAD_PATH, '').trim();
+  // "Edit scenario Updates scenario name, ..." (a heading and a sentence run together): keep the heading.
+  const run = t.match(/^([A-Z][a-z]+(?: [a-z][\w-]*){1,4}) (?=(?:[A-Z][a-z]+-)?[A-Z]?[a-z]+s\b [a-z])/);
+  if (run && /^[A-Z][a-z]+(?:-[a-z]+)?s$/.test(t.slice(run[0].length).split(' ')[0])) t = run[1];
+  t = t.replace(/\.$/, '').trim();
+  // A summary that only opens a list ("Supports two modes: 1") or is a section label ("Request body") names nothing.
+  if (!t || /:\s*(?:\d+|[a-z])?$/i.test(t) || GENERIC_TITLE.test(t.split(/:\s/)[0])) return '';
+  if (t.length > TITLE_MAX) {
+    const clause = t.split(/:\s|\s[—–-]\s/)[0].trim();
+    if (clause.length >= 8 && clause.length <= TITLE_MAX && !GENERIC_TITLE.test(clause)) t = clause;
+    else {
+      const cut = t.slice(0, TITLE_MAX + 1).replace(/\s+\S*$/, '').replace(/[\s,;:(]+(?:and|or|the|a|an|of|to|for|with|by|in|on)?$/i, '').replace(/[\s,;:(]+$/, '');
+      t = `${cut}…`;
+    }
+  }
+  t = t.charAt(0).toUpperCase() + t.slice(1);
+  // The resource the path names after the tag ('/accounts/2fa/recovery-codes/' -> 2fa, recovery-codes).
+  const segs = o.rest.path.split('/').filter((x) => x && !/^[{<:]/.test(x)).slice(1).filter((x) => !ACTION_SEGMENTS.has(x));
+  if (segs.length) {
+    const have = words(t);
+    const named = segs.some((seg) => seg.split(/[-_]/).some((w) => w.length > 1 && have.has(w.toLowerCase())));
+    if (!named && t.split(' ').length <= 5) t = `${tagTitle(segs[0])}: ${t}`;
+  }
+  return t;
+}
+/** Display title of an endpoint: restTitleText when it is unique in its tag, else 'METHOD /path'. */
 export function restTitle(s, model) {
   if (s.kind !== 'operation' || !s.rest) return s.name;
   let byTag = titleCache.get(model);
   if (!byTag) {
     byTag = new Map();
     const counts = new Map();
-    const clean = (x) => textOf(x?.doc?.summary || '').replace(/\.$/, '');
-    for (const o of model.symbols.values()) if (o.kind === 'operation') { const k = `${o.module}|${clean(o).toLowerCase()}`; counts.set(k, (counts.get(k) || 0) + 1); }
-    for (const o of model.symbols.values()) if (o.kind === 'operation') {
-      const t = clean(o);
-      const ok = t && t.length <= 60 && counts.get(`${o.module}|${t.toLowerCase()}`) === 1;
-      byTag.set(o.id, ok ? t : `${o.rest.method.toUpperCase()} ${o.rest.path}`);
+    const titles = new Map();
+    for (const o of model.symbols.values()) if (o.kind === 'operation' && o.rest) { const t = restTitleText(o); titles.set(o.id, t); const k = `${o.module}|${t.toLowerCase()}`; counts.set(k, (counts.get(k) || 0) + 1); }
+    for (const [id, t] of titles) {
+      const o = model.symbols.get(id);
+      byTag.set(id, t && counts.get(`${o.module}|${t.toLowerCase()}`) === 1 ? t : `${o.rest.method.toUpperCase()} ${o.rest.path}`);
     }
     titleCache.set(model, byTag);
   }

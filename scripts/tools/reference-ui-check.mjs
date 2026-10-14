@@ -11,7 +11,7 @@
  *   U1  no horizontal page scroll at 390 on every sampled page, both themes
  *   U2  words and links of home / interface / package pages within budget
  *   U3  home at most 1,800 px tall at 1280
- *   U4  block ids per kind (#parameters on functions with parameters, ...)
+ *   U4  block ids per kind (#sec-parameters on functions with parameters, ...)
  *   U5  v1 HTML URLs land on the v2 URL; v1 .md stubs name an existing twin; #member survives
  *   U6  "Show all N" in the On this page rail reveals every member (OmegaClient)
  *   U7  sidebar: no symbol links, at most 130 links
@@ -178,11 +178,12 @@ for (const theme of ['dark', 'light']) {
   for (const [key, route] of sample.filter(([k]) => k.startsWith('symbol'))) {
     const s = model.symbols.get(model.routes.get(route).id);
     const m = await shoot(page, route);
-    const want = ['learn'];
-    if (['function', 'module-function'].includes(s.kind) && s.signatures?.[0]?.parameters?.length) want.push('parameters');
-    if (s.typeParameters?.length && !['function', 'module-function'].includes(s.kind)) want.push('type-parameters');
-    if (s.kind === 'enum' && s.members?.some((x) => x.kind === 'enum-member')) want.push('members');
-    if (s.kind === 'tool' && s.schema) want.push('input');
+    // Section ids carry 'sec-' (a member named description or signature keeps its own anchor).
+    const want = ['sec-learn'];
+    if (['function', 'module-function'].includes(s.kind) && s.signatures?.[0]?.parameters?.length) want.push('sec-parameters');
+    if (s.typeParameters?.length && !['function', 'module-function'].includes(s.kind)) want.push('sec-type-parameters');
+    if (s.kind === 'enum' && s.members?.some((x) => x.kind === 'enum-member')) want.push('sec-members');
+    if (s.kind === 'tool' && s.schema) want.push('sec-input');
     check(`U4 ${key}`, want.every((w) => m.ids.includes(w)), { route, missing: want.filter((w) => !m.ids.includes(w)) });
     check(`U7 sample ${key}`, m.sideLinks.length <= 130 && !m.sideLinks.some((h) => h === route), { route, links: m.sideLinks.length });
   }

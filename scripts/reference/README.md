@@ -18,13 +18,13 @@ refresh that keeps both current is in the top-level README ("Reference refresh")
 |---|---|
 | `npm run sync:reference` | Fetch the sources pinned in `reference.lock.json`, regenerate every shard, record the swagger/MCP input hashes. |
 | `npm run sync:reference -- --usages` | Refresh only the `usages.docs` links and the usages sidecar `src/data/reference/usages.json` after a docs page changed (no sources needed). |
-| `npm run check:reference` | Quick check (every PR, no sources): schema, routes, link targets, lock and hashes, data budget (all reference JSON at most 8 MiB gzip, each shard at most 24 MiB raw), absolute paths, stale docs usages and sidecar, and Omega drift (shards from another commit than `omega.lock.json`, shards missing from or edited since `omega-index.json`). Then the site config (`lib/site-checks.mjs`): v2 route collisions, topics (every package over 400 symbols, none empty, catch-all at most 10%), counterparts, a guide for every package, featured symbols, and the publish lint against `publish-lint.baseline.json` (`--update-lint-baseline` rewrites it). |
+| `npm run check:reference` | Quick check (every PR, no sources): schema, routes, link targets, lock and hashes, data budget (all reference JSON at most 8 MiB gzip, each shard at most 24 MiB raw), absolute paths, stale docs usages and sidecar, and Omega drift (shards from another commit than `omega.lock.json`, shards missing from or edited since `omega-index.json`). Then the site config (`lib/site-checks.mjs`): v2 route collisions, topics (every package over 400 symbols, none empty, catch-all at most 10%), counterparts, a guide for every package, featured symbols, registry versions (a published version below the documented one fails unless `publish.versionLag` gives a reason), and the publish lint against `publish-lint.baseline.json`. The lint is a ratchet: a hit not in the baseline fails, `--update-lint-baseline` only removes fixed entries, and `--reset-lint-baseline` rewrites it (only when `publish.lint.deny` changes). It also prints warnings about the REST source (a description that names an undeclared parameter, a GET that returns a write serializer). |
 | `npm run check:reference:pages` | On a built `dist`: page sizes (median 60 kB, max 400 kB), word and link budgets per page type, every v1 route's HTML and `.md` stub, and each search index at most 3.5 MB. |
 | `npm run check:reference:full` | Regenerate everything and compare byte for byte. |
 | `npm run sync:reference:omega -- <omega checkout>` | Run Omega's extractors on a clean checkout (or `OMEGA_REPO`) into a temp dir and write the Omega shards and `omega-index.json`. `REFERENCE_PYTHON` names a Python with griffe; without one, Omega skips Python and the committed Python shard is kept. |
 | `npm run check:reference:omega -- <omega checkout>` | The same extraction; exit 1 if the committed Omega shards differ. |
 | `node scripts/reference/bump.mjs` | Move the pins to each repository's newest commit (`ls-remote`, read-only). |
-| `node scripts/reference/registry.mjs` | Record npm/PyPI publication and latest version in the lock. |
+| `node scripts/reference/registry.mjs` | Record npm/PyPI publication and latest version in the lock. A name counts as published only when its registry metadata names Future AGI or the shard's source repository (`traceai` on PyPI is another publisher's). `publish.registry` in the config can override an entry. |
 
 Sources come from `REFERENCE_SOURCES_DIR/<id>` when that directory is at the
 pinned commit, otherwise from a shallow fetch into `.cache/reference-sources/`.
@@ -38,3 +38,10 @@ Layout: `lib/` (model helpers, checks), `omega/step.mjs` (the Omega step),
 (docs pages that use a symbol). The REST API is read from the swagger file
 committed in the platform repository; it is never regenerated and no running
 service is contacted.
+
+Site-side curation lives in `reference.config.json` (read by the renderer, never written into shards):
+`publish.summaries` and `publish.summaryTemplates` (package summaries), `publish.exclude` (source files and
+REST paths the site does not publish), `publish.lint` (deny list), `featured` (Start here), `topics`,
+`topicOrder` (display order) and `topicDocs` (a guide per topic), `moduleSummaries` (REST tags, MCP tool groups),
+`groupSummariesBy` (a group summary per interface), `counterpartSymbols` (renamed pairs across languages) and
+`extraGuides`.

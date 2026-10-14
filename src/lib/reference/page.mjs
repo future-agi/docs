@@ -4,12 +4,12 @@
  * pages are in page-symbol.mjs. Pure data in, plain objects out, so pages, the
  * Markdown twins and the tests all read the same thing.
  */
-import { BASE, INTERFACES, LANG_LABEL, PAGE_SIZE, PRODUCTS, byListing, interfaceOf, productGroups, sectionsOf } from './model.mjs';
-import { textOf } from './docs.mjs';
+import { BASE, INTERFACES, LANG_LABEL, PAGE_SIZE, PRODUCTS, byListing, hrefOf, interfaceOf, moduleSummaryOf, productGroups, sectionsOf } from './model.mjs';
+import { cliLede, summaryText, textOf } from './docs.mjs';
 import { interfaceTabs } from './counterparts.mjs';
 import { readmeOf } from './publish.mjs';
 import { badgesOf, importLines, memberGroups, symbolView, tagTitle, versionOf } from './page-symbol.mjs';
-import { usagesOf } from './learn.mjs';
+import { pageTitle, usagesOf } from './learn.mjs';
 import { restTitle } from './blocks.mjs';
 
 export { importLines, memberGroups, badgesOf };
@@ -45,18 +45,20 @@ export function viewFor(model, route) {
 const packageCount = (model, lang, product) => [...model.packages.values()].filter((e) => e.pkg.language === lang && e.product === product);
 
 function homeView(model) {
-  const card = (lang, product, label, extra) => {
+  const card = (lang, product, label, extra, prose = false) => {
     const pkgs = packageCount(model, lang, product).sort((a, b) => b.usageScore - a.usageScore || b.symbolCount - a.symbolCount);
     if (!pkgs.length) return null;
     const pinned = ((model.config.homeNames || {})[`${lang}:${product}`] || []).filter((n) => pkgs.some((e) => e.pkg.name === n));
     const names = (pinned.length ? pinned : pkgs.slice(0, lang === 'cli' ? 1 : 2).map((e) => e.pkg.name));
     const more = pkgs.length - names.length;
-    return { label, href: `${BASE}/${lang}${['rest', 'mcp'].includes(lang) ? '' : `#${product}`}`, names, note: extra || (more ? `and ${more} more` : '') };
+    // REST and MCP cards name a product ("Future AGI Management API"), set in the body font, not as code.
+    return { label, href: `${BASE}/${lang}${['rest', 'mcp'].includes(lang) ? '' : `#${product}`}`, names, prose, note: extra || (more ? `and ${more} more` : '') };
   };
   const count = (lang, kind) => [...model.symbols.values()].filter((s) => s.id.startsWith(`${lang}:`) && s.kind === kind).length;
   const products = [
-    { ...PRODUCTS[0], cards: [card('typescript', 'omega', 'TypeScript'), card('python', 'omega', 'Python'), card('cli', 'omega', 'CLI', `and ${Math.max(0, packageCount(model, 'cli', 'omega').length - 1)} kits`)] },
-    { ...PRODUCTS[1], cards: [card('python', 'platform', 'Python'), card('typescript', 'platform', 'TypeScript'), card('rest', 'platform', 'REST API', `${count('rest', 'operation').toLocaleString('en-US')} endpoints`), card('mcp', 'platform', 'MCP server', `${count('mcp', 'tool').toLocaleString('en-US')} tools`)] },
+    { ...PRODUCTS[0], cards: [card('typescript', 'omega', 'TypeScript'), card('python', 'omega', 'Python'), card('cli', 'omega', 'CLI', ((k) => `and ${k} more ${k === 1 ? 'command' : 'commands'}`)(Math.max(0, packageCount(model, 'cli', 'omega').length - 1)))] },
+    // One interface order everywhere: TypeScript, Python, then the platform's REST API and MCP server.
+    { ...PRODUCTS[1], cards: [card('typescript', 'platform', 'TypeScript'), card('python', 'platform', 'Python'), card('rest', 'platform', 'REST API', `${count('rest', 'operation').toLocaleString('en-US')} endpoints`, true), card('mcp', 'platform', 'MCP server', `${count('mcp', 'tool').toLocaleString('en-US')} tools`, true)] },
   ].map((p) => ({ ...p, cards: p.cards.filter(Boolean) })).filter((p) => p.cards.length);
   return {
     type: 'home', pageType: 'home', title: 'API reference | Future AGI Docs', heading: 'API reference',
@@ -73,19 +75,39 @@ function languageView(model, language) {
   }));
   const single = ['rest', 'mcp'].includes(language) ? [...model.packages.values()].find((e) => e.pkg.language === language) : null;
   let facts = null;
+  let areas = [];
   if (single) {
     const n = single.symbolCount;
     const ops = single.counts.operation || 0;
+    const groups = single.subModules.filter((m) => m.symbols.some((s) => s.kind !== 'schema'));
     facts = language === 'rest'
       ? [['Base URL', model.config.apiBaseUrl || 'https://api.futureagi.com'], ['Authentication', 'X-Api-Key and X-Secret-Key headers'], ['Endpoints', ops.toLocaleString('en-US')], ['Schemas', (single.counts.schema || 0).toLocaleString('en-US')]]
-      : [['Transport', 'Streamable HTTP'], ['Authentication', 'Your Future AGI API key'], ['Tools', n.toLocaleString('en-US')]];
+      : [['Transport', 'Streamable HTTP'], ['Authentication', 'Your Future AGI API key'], ['Tools', n.toLocaleString('en-US')], ['Tool groups', String(groups.length)]];
+    // The API's areas (REST tags, MCP tool groups) with their counts: the landing is a map, not one card.
+    areas = groups.map((m) => ({ title: tagTitle(m.mod.slug), count: m.symbols.filter((s) => s.kind !== 'schema').length, href: m.route, summary: textOf(moduleSummaryOf(model, m)) }))
+      .sort((a, b) => b.count - a.count || (a.title < b.title ? -1 : 1));
   }
+  const cli = language === 'cli' ? cliLanding(model) : null;
   return {
     type: 'language', pageType: 'interface', title: title(`${iface.label} reference`), heading: `${iface.label} reference`,
-    description: iface.lede, crumbs: crumbs({ name: iface.label }), language, iface, products, single, facts,
+    description: iface.lede, crumbs: crumbs({ name: iface.label }), language, iface, products, single, facts, areas, cli,
     tabs: interfaceTabs(model, { language }), sidebar: { language }, finder: { language: LANG_LABEL[language], package: '', kind: '' },
-    toc: single ? [] : products.map((p) => ({ id: p.product, text: p.label })),
+    toc: single ? [] : cli ? [{ id: 'omega-command', text: 'omega' }, ...products.map((p) => ({ id: p.product, text: p.label === 'Omega' ? 'Kits and harness' : p.label }))] : products.map((p) => ({ id: p.product, text: p.label })),
   };
+}
+
+/**
+ * The CLI landing leads with the omega command (plan SP1-16): its command categories from the shard
+ * ('Getting started', 'Build & run agents'), each command linked, and a link to all commands. The kits follow.
+ */
+function cliLanding(model) {
+  const e = model.packages.get('cli:omega');
+  if (!e) return null;
+  const families = e.symbolIds.map((id) => model.symbols.get(id)).filter((s) => s.kind === 'command' && s.slug === model.modules.get(s.module)?.mod.slug && s.category && !/^more\b/i.test(s.category));
+  const cats = new Map();
+  for (const s of families) (cats.get(s.category) || cats.set(s.category, []).get(s.category)).push({ name: s.cli?.path || s.name, href: hrefOf(model, s.id), summary: textOf(cliLede(s)) });
+  const total = e.subModules.length;
+  return { route: e.route, summary: textOf(e.summary), categories: [...cats].map(([name, commands]) => ({ name: name.replace(/&/g, 'and'), commands })), total, all: model.routes.has(`${e.route}/-/modules`) ? `${e.route}/-/modules` : e.route };
 }
 
 function groupView(model, r) {
@@ -98,15 +120,33 @@ function groupView(model, r) {
   };
 }
 
-/** Install line (D6): the registry command, or "Not on npm yet" with the guide as the way in. */
-export function installOf(e) {
+export const OMEGA_INSTALL = '/docs/omega/get-started/installation';
+/**
+ * Install line (D6): the registry command, or how to get it. A CLI ships with the npm package that
+ * owns its bin (`agent-harness` with @omega/agent-harness), linked to that package's page; an Omega
+ * package that is not on a registry yet links the installation guide (the package guide is its own fact).
+ * `note`: the documented version when the registry's latest differs ("Documents 0.2.3; the latest release is 0.3.0.").
+ */
+export function installOf(e, model) {
   const { pkg } = e;
   if (['rest', 'mcp'].includes(pkg.language)) return null;
-  if (pkg.install) return { command: pkg.install };
-  if (pkg.language === 'cli') return { pending: 'Ships with @omega/cli', href: e.docsUrl };
+  const latest = pkg.registry?.published ? pkg.registry.latest : null;
+  const note = latest && pkg.version && latest !== pkg.version ? `Documents ${pkg.version}; the latest release is ${latest}.` : '';
+  if (pkg.install) return { command: pkg.install, note };
+  if (pkg.language === 'cli') {
+    const owner = pkg.registry?.name || '@omega/cli';
+    const page = model ? [...model.packages.values()].find((x) => x.pkg.language === 'typescript' && x.pkg.name === owner) : null;
+    return { pending: `Ships with ${owner}`, href: page?.route || OMEGA_INSTALL };
+  }
   const reg = pkg.language === 'python' ? 'PyPI' : 'npm';
-  return { pending: `Not on ${reg} yet · install from source`, href: e.docsUrl };
+  return { pending: `Not on ${reg} yet · install from source`, href: e.product === 'omega' ? OMEGA_INSTALL : e.docsUrl };
 }
+/** Guides of a package: its guide, then config `extraGuides`, each with its page title. */
+export function guidesOf(model, e) {
+  const list = [e.docsUrl && { url: e.docsUrl }, ...((model.config.extraGuides || {})[e.pkg.id] || [])].filter(Boolean);
+  return list.map((g) => ({ url: g.url, title: g.title || pageTitle(g.url) || 'Guide' }));
+}
+const documented = (s) => (summaryText(s.doc) ? 1 : 0);
 function importOf(e) {
   const { pkg } = e;
   if (pkg.language === 'typescript') return `import { … } from "${pkg.name}";`;
@@ -119,7 +159,8 @@ function startHere(model, e) {
   const out = featured.map((id) => model.symbols.get(id)).filter(Boolean);
   const rank = (s) => (['class', 'function', 'module-function', 'dataclass', 'pydantic-model', 'command', 'operation', 'tool'].includes(s.kind) ? 0 : 1);
   const pool = e.symbolIds.map((id) => model.symbols.get(id)).filter((s) => !out.includes(s) && !s.name.startsWith('_') && (!s.id.startsWith('cli:') || s.slug === model.modules.get(s.module)?.mod.slug));
-  pool.sort((a, b) => usagesOf(model, b).length - usagesOf(model, a).length || rank(a) - rank(b) || byListing(a, b));
+  // Documented symbols first (a blank card says nothing), then the ones the docs use most.
+  pool.sort((a, b) => documented(b) - documented(a) || usagesOf(model, b).length - usagesOf(model, a).length || rank(a) - rank(b) || byListing(a, b));
   for (const s of pool) { if (out.length >= START_HERE) break; if (usagesOf(model, s).length || out.length < 3) out.push(s); }
   return out.slice(0, START_HERE);
 }
@@ -131,13 +172,14 @@ function packageView(model, id) {
   const code = pkg.language === 'typescript' || pkg.language === 'python';
   const topics = e.topics.map((t) => ({ title: t.title, summary: t.summary, count: t.symbols.length, href: `${e.route}/-/${t.slug}` }));
   // REST tags and MCP tool groups are the topics of those packages; they keep their module URLs.
-  const moduleTopics = !code && !cli ? e.subModules.map((m) => ({ title: tagTitle(m.mod.slug), summary: plain(m.mod.summary || ''), count: m.symbols.length, href: m.route })) : [];
-  const modules = code || cli ? e.subModules.map((m) => ({ name: m.mod.importPath || m.mod.slug, summary: plain(m.mod.summary || ''), count: m.symbols.length, href: m.route })) : [];
+  const moduleTopics = !code && !cli ? e.subModules.map((m) => ({ title: tagTitle(m.mod.slug), summary: plain(moduleSummaryOf(model, m)), count: m.symbols.length, href: m.route })) : [];
+  const modules = code || cli ? e.subModules.map((m) => ({ name: m.mod.importPath || m.mod.slug, summary: plain(moduleSummaryOf(model, m)), count: m.symbols.length, href: m.route })) : [];
   const list = e.symbolIds.map((x) => model.symbols.get(x)).filter((s) => !s.name.startsWith('_') && !s.id.startsWith('cli:'));
   const inline = code && e.symbolCount <= 30 ? sectionsOf(list.sort(byListing)) : [];
   const rootCommands = cli && e.rootModule ? e.rootModule.symbols : [];
   const toc = [];
-  const start = startHere(model, e);
+  // A small package lists all its symbols below: 'Start here' would repeat them (plan SP2-12).
+  const start = e.symbolCount > START_HERE ? startHere(model, e) : [];
   if (rootCommands.length) toc.push(...cliToc(rootCommands[0]).filter((t) => !(e.subModules.length && t.id === 'subcommands')));
   else if (start.length) toc.push({ id: 'start-here', text: 'Start here' });
   if (topics.length || moduleTopics.length) toc.push({ id: 'topics', text: 'Topics' });
@@ -146,8 +188,8 @@ function packageView(model, id) {
   return {
     type: 'package', pageType: 'package', title: title(pkg.name), heading: pkg.name, description: plain(e.summary) || pkg.name,
     crumbs: crumbs({ name: LANG_LABEL[pkg.language], href: `${BASE}/${pkg.language}` }, { name: pkg.name }),
-    entry: e, pkg, source: e.source, lede: e.summary, version: versionOf(pkg, e.source), install: installOf(e), importLine: importOf(e),
-    guide: e.docsUrl, repo: e.source?.publicSourceLinks && e.source?.repo ? `https://github.com/${e.source.repo}` : null,
+    entry: e, pkg, source: e.source, lede: e.summary, version: versionOf(pkg, e.source), install: installOf(e, model), importLine: importOf(e),
+    guide: e.docsUrl, guides: guidesOf(model, e), overridden: !!(model.config.publish?.summaries || {})[pkg.id], repo: e.source?.publicSourceLinks && e.source?.repo ? `https://github.com/${e.source.repo}` : null,
     start, topics: topics.length ? topics : moduleTopics, modules: topics.length || moduleTopics.length ? [] : modules, inline, rootCommands,
     links: {
       all: model.routes.has(`${e.route}/-/all`) ? { href: `${e.route}/-/all`, count: e.symbolCount } : null,
@@ -185,7 +227,7 @@ function listingView(model, r) {
   const key = [];
   if (t && r.page === 1) {
     // Key symbols: the ones the docs use most. Guides: the pages that use the most of them.
-    const used = t.symbols.map((s) => [s, usagesOf(model, s)]).filter(([, u]) => u.length).sort((a, b) => b[1].length - a[1].length || byListing(a[0], b[0]));
+    const used = t.symbols.map((s) => [s, usagesOf(model, s)]).filter(([, u]) => u.length).sort((a, b) => documented(b[0]) - documented(a[0]) || b[1].length - a[1].length || byListing(a[0], b[0]));
     key.push(...used.slice(0, 12).map(([s]) => s));
     const pages = new Map();
     for (const [, u] of used) for (const x of u) { const p = pages.get(x.url) || pages.set(x.url, { ...x, n: 0 }).get(x.url); p.n++; }
@@ -207,7 +249,7 @@ function modulesView(model, id) {
   const e = model.packages.get(id);
   const rows = e.subModules.map((m) => {
     const fam = e.pkg.language === 'cli' ? m.symbols.find((s) => s.slug === m.mod.slug) || m.symbols[0] : null;
-    return { name: fam ? fam.cli?.path || fam.name : m.mod.importPath || m.mod.slug, summary: plain(m.mod.summary || fam?.doc?.summary || ''), count: fam ? fam.cli?.subcommands?.length || 0 : m.symbols.length, href: m.route };
+    return { name: fam ? fam.cli?.path || fam.name : m.mod.importPath || m.mod.slug, summary: plain(moduleSummaryOf(model, m) || (fam ? cliLede(fam) : '')), count: fam ? fam.cli?.subcommands?.length || 0 : m.symbols.length, href: m.route };
   });
   return {
     type: 'modules', pageType: 'listing', title: title('Modules', e.pkg.name), heading: e.pkg.language === 'cli' ? `${e.pkg.name} commands` : `${e.pkg.name} modules`, description: `${rows.length} ${e.pkg.language === 'cli' ? 'command families' : 'modules'} of ${e.pkg.name}.`,
@@ -228,7 +270,7 @@ function moduleView(model, r) {
   const sections = sectionsOf(slice);
   const family = cli ? commands[0] : null;
   const heading = cli ? family?.cli?.path || family?.name || m.mod.slug : pkg.language === 'rest' || pkg.language === 'mcp' ? tagTitle(m.mod.slug) : m.mod.importPath || m.mod.slug;
-  const desc = plain(m.mod.summary || (cli ? family?.doc?.summary : '') || '');
+  const desc = plain(moduleSummaryOf(model, m) || (cli && family ? cliLede(family) : '') || '');
   return {
     type: 'module', pageType: cli ? 'command' : 'listing', title: title(heading, pkg.name), heading, description: desc || `${heading} in ${pkg.name}.`, summary: desc,
     crumbs: crumbs({ name: LANG_LABEL[pkg.language], href: `${BASE}/${pkg.language}` }, { name: pkg.name, href: e.route }, { name: cli || pkg.language === 'rest' || pkg.language === 'mcp' ? heading : m.mod.slug }),

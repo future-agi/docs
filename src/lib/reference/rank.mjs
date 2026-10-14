@@ -11,6 +11,10 @@
  */
 export const SYMBOL_FIELDS = ['name', 'kind', 'package', 'language', 'url', 'summary', 'module', 'title', 'parent', 'flags'];
 export const FLAG = { used: 1, root: 2, deprecated: 4, member: 8 };
+/** flags >> USES_SHIFT: how many docs pages use the symbol (at most USES_MAX). */
+export const USES_SHIFT = 4;
+export const USES_MAX = 63;
+export const usesOf = (flags) => ((flags || 0) >> USES_SHIFT) & USES_MAX || ((flags || 0) & FLAG.used ? 1 : 0);
 
 /**
  * The index files are packed: each package once in `packages` ([name, route
@@ -62,9 +66,12 @@ export function scoreRow(row, q, qs, tokens) {
   }
   if (s <= 0) return 0;
   const f = row[9] || 0;
+  const uses = usesOf(f);
   if (row[1] === 'class' || row[1] === 'function' || row[1] === 'command' || row[1] === 'operation') s += 5;
-  if (f & FLAG.used) s += 15;
-  if (f & FLAG.root) s += 10;
+  // Weighted by how many pages use it: 1 use +6, 3 uses +12, 50 uses +30 (the cap).
+  if (uses) s += Math.min(30, 6 * Math.log2(1 + uses));
+  // The root export bonus only for a symbol the docs use: a root export nobody calls is not a better hit.
+  if (f & FLAG.root && uses) s += 10;
   if (f & FLAG.member) s -= 5;
   if (f & FLAG.deprecated) s -= 50;
   return s;

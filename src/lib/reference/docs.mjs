@@ -25,6 +25,7 @@ import langJson from 'shiki/langs/json.mjs';
 import langYaml from 'shiki/langs/yaml.mjs';
 import langToml from 'shiki/langs/toml.mjs';
 import themeDark from 'shiki/themes/github-dark-default.mjs';
+import themeLight from 'shiki/themes/github-light-default.mjs';
 import { hrefOf } from './model.mjs';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -38,7 +39,7 @@ const LANG = { ts: 'typescript', typescript: 'typescript', mts: 'typescript', js
 function highlighter() {
   if (!shiki) {
     shiki = createHighlighterCoreSync({
-      themes: [themeDark],
+      themes: [themeDark, themeLight],
       langs: [langTs, langJs, langTsx, langPy, langBash, langJson, langYaml, langToml],
       engine: createJavaScriptRegexEngine({ forgiving: true }),
     });
@@ -51,7 +52,9 @@ export function codeCard(code, lang = '', title = '') {
   let pre;
   if (id) {
     try {
-      pre = highlighter().codeToHtml(code, { lang: id, theme: 'github-dark-default' })
+      // Both themes as CSS variables (--shiki-light / --shiki-dark): code cards follow the site theme
+      // (spec 4.6 as amended by plan D3), reference.css picks one.
+      pre = highlighter().codeToHtml(code, { lang: id, themes: { light: 'github-light-default', dark: 'github-dark-default' }, defaultColor: false })
         .replace(/^<pre class="shiki[^"]*"[^>]*>/, '<pre class="shiki" tabindex="0">');
     } catch { pre = null; }
   }
@@ -77,6 +80,8 @@ function lookupName(model, pkgId, name) {
   }
   return names.get(name) || null;
 }
+/** The id of the symbol named `name` in package `pkgId` (the first one in shard order), or null. */
+export const symbolIdByName = (model, pkgId, name) => lookupName(model, pkgId, name);
 /** Href for a symbolic reference ('Foo', 'Foo.bar', 'a.b.Foo#bar'), or null. */
 export function resolveRef(ref, ctx = {}) {
   const { model, pkgId, links } = ctx;
@@ -107,12 +112,30 @@ const mdLink = (label, href) => (href ? `[\`${label.replace(/`/g, '')}\`](${href
 
 // ── Pre-pass ────────────────────────────────────────────────────────────────
 const ROLE = /:(?:py:)?(?:meth|class|func|attr|mod|exc|data|obj|const|ref):`(~?)([^`<]+?)(?:\s*<([^>]+)>)?`/g;
+// The same role with its backticks already stripped by an extractor (':func:run_bench').
+const ROLE_BARE = /:(?:py:)?(?:meth|class|func|attr|mod|exc|data|obj|const|ref):(~?)([A-Za-z_][\w.]*)/g;
 const LINK_TAG = /\{@(link|linkcode|linkplain)\s+([^}|\s]+)(?:\s*\|\s*([^}]+)|\s+([^}]+))?\}/g;
 const ADMONITION = /^(?:!!!|\?\?\?\+?)\s*(\w+)(?:\s+"([^"]*)")?\s*$/;
 const RST_ADMONITION = /^\.\.\s+(note|tip|hint|important|warning|caution|danger|attention|error|seealso|deprecated|versionadded|versionchanged)::\s*(.*)$/i;
 const TONE = { tip: 'tip', hint: 'tip', success: 'tip', warning: 'warning', caution: 'warning', attention: 'warning', deprecated: 'warning', danger: 'danger', error: 'danger', bug: 'danger', failure: 'danger' };
 const GOOGLE = /^(Args|Arguments|Parameters|Params|Keyword Args|Keyword Arguments|Kwargs|Returns|Return|Yields|Raises|Throws|Attributes|Example|Examples|Note|Notes|Warning|Warnings|See Also|Todo|Usage):\s*$/;
 const LISTY = new Set(['Args', 'Arguments', 'Parameters', 'Params', 'Keyword Args', 'Keyword Arguments', 'Kwargs', 'Raises', 'Throws', 'Attributes']);
+
+/**
+ * Text clean-up that runs before everything else, outside fenced code (plan SP1-20, SP2-2, SP2-4, SP2-5):
+ *   - a sentence "Tested in `examples/...`" (a repository path) is dropped: the Learn block shows "Tested in CI";
+ *   - an RST literal-block marker ("Usage::") becomes a colon;
+ *   - a word split by a line wrap at its hyphen ("short-\nlived") is joined again;
+ *   - a {@link} that spans two comment lines loses the comment's " * ".
+ */
+export function cleanDoc(md) {
+  if (!md) return md;
+  return outsideCode(String(md), (t) => t
+    .replace(/\{@(link|linkcode|linkplain)\b[^}]*\}/g, (m) => m.replace(/\s*\n\s*\*?\s*/g, ' '))
+    .replace(/(^|[.!?]\s+)Tested in `?(?:examples|packages)\/[^\n]*?(?:[.!?](?=\s|$)|$)/gm, '$1')
+    .replace(/([A-Za-z])-\n[ \t]*(?:\*[ \t]+)?([a-z])/g, '$1-$2')
+    .replace(/(\w)::[ \t]*$/gm, '$1:'));
+}
 
 /** Symbolic references: {@link}, RST roles. Unambiguous, so they run before code spans are split off. */
 function refPass(text, ctx) {
@@ -126,7 +149,8 @@ function refPass(text, ctx) {
       const t = (explicit || target).trim().replace(/^~/, '');
       const label = explicit ? target.trim() : tilde ? t.split('.').pop() : t;
       return mdLink(label, resolveRef(t, ctx));
-    });
+    })
+    .replace(ROLE_BARE, (_, tilde, target) => mdLink(tilde ? target.split('.').pop() : target, resolveRef(target, ctx)));
 }
 /** Text outside code spans: relative links (private repos: the label alone). */
 function textPass(text) {
@@ -224,7 +248,7 @@ function post(html, base) {
     .replace(/<a href="(https?:\/\/[^"]+)">/g, '<a href="$1" rel="noopener">');
 }
 function renderMd(md, ctx, base) {
-  const { md: body, asides } = blockPass(outsideCode(md.replace(/\r\n/g, '\n'), (t) => inlinePass(t, ctx)));
+  const { md: body, asides } = blockPass(outsideCode(cleanDoc(md.replace(/\r\n/g, '\n')), (t) => inlinePass(t, ctx)));
   let html = post(mm(body), base);
   html = html.replace(/<p>REFASIDE(\d+)<\/p>/g, (_, n) => {
     const a = asides[Number(n)];
@@ -257,16 +281,18 @@ export function inlineHtml(text, ctx = {}) {
 /** Plain text: Markdown stripped, link labels kept, code ticks removed, whitespace collapsed. */
 export function textOf(s) {
   if (!s) return '';
-  return String(s)
+  return cleanDoc(String(s))
     .replace(LINK_TAG, (_, __, target, a, b) => (a || b || target).trim())
     .replace(ROLE, (_, tilde, target, explicit) => (explicit ? target.trim() : tilde ? target.trim().split('.').pop() : target.trim()))
+    .replace(ROLE_BARE, (_, tilde, target) => (tilde ? target.split('.').pop() : target))
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/`+([^`]*)`+/g, '$1')
     .replace(/(\*\*|__)(.+?)\1/g, '$2')
     .replace(/(^|[\s(])[*_]([^*_\s][^*_]*?)[*_](?=[\s).,;:!?]|$)/g, '$1$2')
     .replace(/^\s{0,3}(#{1,6}|>|!!!\s*\w+)\s*/gm, '')
-    .replace(/<[^>]+>/g, '')
+    // Only HTML tags go: a placeholder such as <url>, <kit-module>, <value> or <T> is text (plan SP1-1).
+    .replace(/<\/?(?:br|code|a|span|p|em|strong|sup|sub|div|b|i|u|ul|ol|li|pre|kbd|small|img|hr|table|thead|tbody|tr|td|th)\b[^>]*>/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -297,6 +323,21 @@ export function ledeOf(doc) {
   if (para && ABBR.test(textOf(sum))) return firstSentence(para.replace(/\s+/g, ' '));
   return sum.length > 400 ? firstSentence(sum) : sum;
 }
+/**
+ * The lede of a CLI command (spec 2.7), as Markdown: the sentence after the dash of its help title
+ * ('omega run — Run an agent spec once.'), else its doc summary. A stray help line is no lede: one that
+ * ends in ':' ('Options:'), starts with '--', or is an 'Example' line (plan SP0-12).
+ */
+export function cliLede(sym) {
+  const c = sym?.cli || {};
+  const first = (c.helpText || '').split('\n')[0] || '';
+  const dash = first.match(/^\S.*?\s[—–-]{1,2}\s(.+)$/);
+  const raw = String(dash ? dash[1] : sym?.doc?.summary || '').trim();
+  const t = textOf(raw);
+  if (!t || /:$/.test(t) || /^--/.test(t) || /^Examples?\b/i.test(t)) return '';
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
 /** A card or row summary as plain text: the doc summary, or the whole first sentence when the summary stops at an abbreviation. */
 export function summaryText(doc) {
   const s = doc?.summary || '';
@@ -317,6 +358,8 @@ export function bodyWithoutLede(markdown, lede) {
     const t = textOf(acc).replace(/[.!?:]$/, '');
     if (t === target) {
       const rest = sentences.slice(k + 1).join(' ');
+      // "It ..." / "This ..." right after the lede needs the lede: keep the paragraph whole (plan SP1-3).
+      if (/^(It|Its|This|These|They|Their)\b/.test(rest.trim())) return md;
       return [rest, ...paras.slice(1)].filter((x) => x.trim()).join('\n\n');
     }
     if (t.length > target.length) break;
@@ -375,7 +418,7 @@ export function splitExamples(markdown) {
 /** Markdown for the .md twins: the pre-pass output with links made absolute. */
 export function mdForTwin(markdown, ctx = {}, site = 'https://docs.futureagi.com') {
   if (!markdown) return '';
-  return outsideCode(String(markdown), (t) => inlinePass(t, ctx))
+  return outsideCode(cleanDoc(String(markdown)), (t) => inlinePass(t, ctx))
     .replace(/\]\((\/reference\/[^)#\s]+)(#[^)\s]*)?\)/g, (_, p, a) => `](${site}${p}.md${a || ''})`)
     .replace(/\]\((\/docs\/[^)\s]*)\)/g, (_, p) => `](${site}${p})`);
 }

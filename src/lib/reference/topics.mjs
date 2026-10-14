@@ -51,7 +51,7 @@ export function matchTopic(topics, sym, importPath) {
  * Topics of one package entry: [{ slug, title, summary, symbols, catchAll }] in
  * config order, empty ones dropped. Fills `assign` (symbol id -> topic).
  */
-export function topicsFor(entry, symbols, moduleOf, rules, assign) {
+export function topicsFor(entry, symbols, moduleOf, rules, assign, order = []) {
   if (!rules?.length) return [];
   const topics = rules.map((r, i) => ({ slug: r.slug, title: r.title, summary: r.summary || '', files: r.files, modules: r.modules, symbols: [], catchAll: i === rules.length - 1 }));
   for (const s of symbols) {
@@ -59,7 +59,10 @@ export function topicsFor(entry, symbols, moduleOf, rules, assign) {
     t.symbols.push(s);
     assign.set(s.id, t);
   }
-  return topics.filter((t) => t.symbols.length);
+  // Display order (config `topicOrder`) is separate from match order: the first matching rule wins,
+  // so narrow rules come first in the config, while readers see Agents before the managed-agent kernel.
+  const rank = (t) => { const i = order.indexOf(t.slug); return i < 0 ? order.length + topics.indexOf(t) : i; };
+  return topics.filter((t) => t.symbols.length).sort((a, b) => (a.catchAll - b.catchAll) || rank(a) - rank(b));
 }
 
 /** Problems with a package's topics (check:reference): missing, empty, catch-all over 10%. */

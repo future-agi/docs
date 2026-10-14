@@ -116,11 +116,13 @@ test('docs pipeline: {@link}, RST roles and literals, lists after text, headings
 test('plain text, lede and examples: no markup in summaries, the lede is not repeated, example sections move out', () => {
   assert.equal(textOf('Use `x` with {@link Foo | the foo} and **bold** [docs](/d).'), 'Use x with the foo and bold docs.');
   assert.equal(ledeOf({ summary: 'Manager class for handling datasets This client can be used in two ways: 1.', markdown: 'Manager class for handling datasets\n\nThis client can be used in two ways:' }), 'Manager class for handling datasets');
-  assert.equal(bodyWithoutLede('Create an agent. It runs.\n\nMore.', 'Create an agent.'), 'It runs.\n\nMore.');
+  assert.equal(bodyWithoutLede('Create an agent. Pass a model.\n\nMore.', 'Create an agent.'), 'Pass a model.\n\nMore.');
+  // "It ..." right after the lede needs the lede: the paragraph stays whole.
+  assert.equal(bodyWithoutLede('Create an agent. It runs.\n\nMore.', 'Create an agent.'), 'Create an agent. It runs.\n\nMore.');
   assert.equal(bodyWithoutLede('Create an agent.', 'Create an agent.'), '');
-  const cut = { summary: 'Build a ModelProvider from a vendor:model string (e.g.', markdown: 'Build a ModelProvider from a vendor:model string (e.g.\n`openai:gpt-4o`). It caches.' };
+  const cut = { summary: 'Build a ModelProvider from a vendor:model string (e.g.', markdown: 'Build a ModelProvider from a vendor:model string (e.g.\n`openai:gpt-4o`). Results are cached.' };
   assert.equal(ledeOf(cut), 'Build a ModelProvider from a vendor:model string (e.g. `openai:gpt-4o`).', 'a summary cut at an abbreviation becomes the whole sentence');
-  assert.equal(bodyWithoutLede(cut.markdown, ledeOf(cut)), 'It caches.');
+  assert.equal(bodyWithoutLede(cut.markdown, ledeOf(cut)), 'Results are cached.');
   const { markdown, examples } = splitExamples('Body.\n\n#### Example\n\nRun it:\n\n```ts\nrun();\n```\n\n#### Remarks\n\nKeep.');
   assert.equal(examples.length, 1);
   assert.equal(examples[0].title, 'Run it');
@@ -141,9 +143,20 @@ test('Python imports are printed as stored (no "from from"); TypeScript interfac
 test('symbol view: frame blocks, members grouped, inherited collapsed, Learn always present', () => {
   const v = viewFor(model, '/reference/typescript/omega-sdk/client/OmegaClient');
   const ids = v.toc.map((t) => t.id);
-  for (const id of ['import', 'signature', 'methods', 'learn']) assert.ok(ids.includes(id), id);
-  assert.ok(v.memberToc.every((m) => m.glyph));
+  // Section ids carry 'sec-' so a member named 'description' keeps its own anchor.
+  for (const id of ['sec-signature', 'sec-methods', 'sec-learn']) assert.ok(ids.includes(id), id);
+  assert.ok(v.memberToc.every((m) => m.glyph && m.group.startsWith('sec-')));
+  // The import is a caption on the declaration card, and a class lists Methods before Properties.
   assert.match(v.declHtml, /class<\/span> OmegaClient/);
+  assert.equal(v.importOwn, false);
+  assert.ok(ids.indexOf('sec-methods') < ids.indexOf('sec-properties'));
+  // 'class X' alone says nothing the badge does not: no Declaration block, the import gets its own.
+  const bare = buildModel([{ schemaVersion: 1, source: { id: 'x', repo: 'a/b', commit: 'a'.repeat(40), publicSourceLinks: false, generator: { name: 'g', version: '1' } },
+    package: { id: 'typescript:q', language: 'typescript', name: 'q', slug: 'q', project: 'typescript', summary: '' }, modules: [{ id: 'typescript:q/index', slug: 'index', importPath: 'q' }],
+    symbols: [{ id: 'typescript:q/index/Plain', name: 'Plain', slug: 'Plain', kind: 'class', module: 'typescript:q/index', importPaths: ['q'] }] }], { config: CONFIG });
+  const bv = viewFor(bare, '/reference/typescript/q/Plain');
+  assert.equal(bv.declHtml, '');
+  assert.ok(bv.importOwn && bv.toc[0].id === 'sec-import');
   assert.ok(v.learn.entries.length || v.learn.fallback, 'every symbol page has a guide link');
   const g = memberGroups(model.symbols.get(`${SDK}/client/OmegaClient`));
   assert.ok(g.inherited.length >= 1);
@@ -159,7 +172,7 @@ test('parameter tables are always shown: required asterisk, default chip, muted 
   assert.match(paramTable([{ name: '**kwargs', rest: true, type: { text: 'Any' } }], model, {}), /<code>\*\*kwargs<\/code><\/td>/, 'a Python varargs name keeps its own stars');
   const ids = viewFor(model, routeOf(`${SDK}/index/connectLegacy`)).toc.map((t) => t.id);
   const sig = model.symbols.get(`${SDK}/index/connectLegacy`).signatures?.[0];
-  if (sig?.parameters?.length) assert.ok(ids.includes('parameters'));
+  if (sig?.parameters?.length) assert.ok(ids.includes('sec-parameters'));
 });
 
 test('TypedDict keys mark required and optional; enum members print values; declarations carry type parameters', () => {
@@ -376,4 +389,83 @@ test('search index files are packed and unpack to the same rows', async () => {
     const idx = symbolRows(model, l);
     assert.deepEqual(unpackIndex(JSON.parse(JSON.stringify(packIndex(idx)))).rows, idx.rows, l);
   }
+});
+
+// ── Polish (plan 2026-10-14) ────────────────────────────────────────────────
+import { constantParts, throwsRows, restTitleText, whereText } from './blocks.mjs';
+import { cliLede, cleanDoc } from './docs.mjs';
+import { readmeOf } from './publish.mjs';
+import { excludedBy } from './model.mjs';
+import { usesOf } from './rank.mjs';
+
+test('a TypeScript class whose constructor is on the class itself gets a Constructor block', () => {
+  const sh = { schemaVersion: 1, source: { id: 'x', repo: 'a/b', commit: 'a'.repeat(40), publicSourceLinks: false, generator: { name: 'g', version: '1' } },
+    package: { id: 'typescript:p', language: 'typescript', name: 'p', slug: 'p', project: 'typescript', summary: '' },
+    modules: [{ id: 'typescript:p/index', slug: 'index', importPath: 'p' }],
+    symbols: [{ id: 'typescript:p/index/AgentCC', name: 'AgentCC', slug: 'AgentCC', kind: 'class', module: 'typescript:p/index', importPaths: ['p'],
+      signatures: [{ text: { text: 'new AgentCC(options: Options)' }, parameters: [{ name: 'options', type: { text: 'Options' } }] }] }] };
+  const m = buildModel([sh], { config: CONFIG });
+  const v = viewFor(m, '/reference/typescript/p/AgentCC');
+  assert.equal(v.constructors.length, 1);
+  assert.ok(v.toc.some((t) => t.id === 'sec-constructor'));
+});
+
+test('constants print their value as a value: NAME = value, NAME: T = value, a cut value as …', () => {
+  assert.match(declarationHtml({ kind: 'attribute', name: 'MODES', value: { text: "('push', 'pull')" } }, model, 'python'), /MODES = \(<span class="t-str">&#39;push&#39;|MODES = \(/);
+  assert.doesNotMatch(declarationHtml({ kind: 'attribute', name: 'MODES', value: { text: "('push', 'pull')" } }, model, 'python'), /MODES: /);
+  assert.match(declarationHtml({ kind: 'attribute', name: 'LIMIT', type: { text: 'int' }, value: { text: '5' } }, model, 'python'), /LIMIT: int = <span class="t-num">5<\/span>/);
+  // An older shard put the value where the type belongs: read back as a value.
+  assert.deepEqual(constantParts({ type: { text: "TypeVar('T')" } }, 'python').type, null);
+  const cut = declarationHtml({ kind: 'attribute', name: 'BIG', value: { text: `{${'"a": 1, '.repeat(40)}…` } }, model, 'python');
+  assert.match(cut, /BIG = …/);
+  assert.doesNotMatch(cut, /data-copy/, 'a cut value has no Copy button');
+});
+
+test('Throws rows: the error name moves from the text into the Type column', () => {
+  const rows = throwsRows({ throws: [{ doc: { markdown: 'Error when `id` is blank.' } }, { doc: { markdown: 'Error - When a connector id is unknown.' } }, { doc: { markdown: 'Errors are rare.' } }, { type: { text: 'TypeError' }, doc: { markdown: 'x' } }] }, model, SDK);
+  assert.deepEqual(rows.map((r) => [r.type?.text || '', r.doc?.markdown]), [['Error', 'When `id` is blank.'], ['Error', 'When a connector id is unknown.'], ['', 'Errors are rare.'], ['TypeError', 'x']]);
+});
+
+test('REST titles: no leading METHOD /path, a clause or a cut at a word, the area when the title names nothing', () => {
+  const op = (summary, path, method = 'get') => ({ kind: 'operation', doc: { summary }, rest: { method, path } });
+  assert.equal(restTitleText(op('POST /accounts/organization/invite/ Create invites for one or more email addresses.', '/accounts/organization/invite/', 'post')), 'Create invites for one or more email addresses');
+  assert.equal(restTitleText(op('Get remaining count.', '/accounts/2fa/recovery-codes/')), '2FA: Get remaining count');
+  assert.equal(restTitleText(op('Non-terminal per-call status ping (currently only ongoing): the SDK marks a row', '/simulate/calls/{id}/ping/', 'post')), 'Non-terminal per-call status ping (currently only ongoing)');
+  assert.match(restTitleText(op('Create a single row with empty cells pre-created for every column in the dataset.', '/model-hub/rows/', 'post')), /^Create a single row with empty cells pre-created for.*…$/);
+  assert.equal(restTitleText(op('Supports two modes: 1.', '/model-hub/x/upload/', 'post')), '');
+  assert.equal(whereText({ kind: 'operation', module: 'none', rest: { method: 'get', path: '/a/' } }, model), 'Endpoint in GET /a/');
+});
+
+test('CLI ledes: a stray help line is no lede', () => {
+  assert.equal(cliLede({ cli: { helpText: 'omega run — run an agent spec once.\n' } }), 'Run an agent spec once.');
+  assert.equal(cliLede({ doc: { summary: 'Options:' } }), '');
+  assert.equal(cliLede({ doc: { summary: '--provider defaults to echo.' } }), '');
+  assert.equal(cliLede({ doc: { summary: 'Examples: omega x' } }), '');
+});
+
+test('docs pre-pass: repository test notes, RST markers, wrapped hyphens and {@link} continuations', () => {
+  assert.equal(cleanDoc('Runs it. Tested in `examples/cookbook/01.ts`.'), 'Runs it. ');
+  assert.equal(cleanDoc('Usage::'), 'Usage:');
+  assert.equal(cleanDoc('a short-\n  lived token'), 'a short-lived token');
+  assert.equal(cleanDoc('{@link Foo\n * bar}'), '{@link Foo bar}');
+  assert.equal(textOf('Pass <url> with <code>x</code> and :func:run_bench.'), 'Pass <url> with x and run_bench.');
+});
+
+test('README: include comments and a heading that repeats the package name are not published', () => {
+  const e = { pkg: { id: 'typescript:p', name: '@omega/core', readme: { markdown: '# @omega/core\n\nIntro.\n\n<!-- include: examples/cookbook/01.ts#L1-L5 -->\n```ts\nx\n```' } } };
+  assert.equal(readmeOf({ config: {} }, e), 'Intro.\n\n```ts\nx\n```');
+});
+
+test('publish.exclude hides research source files and internal REST paths from the model', () => {
+  const ex = excludedBy({ publish: { exclude: { sources: ['packages/core/src/rsi-*.ts'], restPaths: ['^/internal/'] } } });
+  assert.ok(ex({ source: { path: 'packages/core/src/rsi-goal-runtime.ts' } }));
+  assert.ok(!ex({ source: { path: 'packages/core/src/runtime.ts' } }));
+  assert.ok(ex({ kind: 'operation', rest: { path: '/internal/x/' } }));
+});
+
+test('search rows carry how many pages use a symbol; the rank weighs it', () => {
+  const rows = symbolRows(model, 'typescript').rows;
+  assert.ok(rows.some((r) => usesOf(r[9]) > 0) || rows.every((r) => !(r[9] & FLAG.used)));
+  const r = (name, uses) => [name, 'function', 'p', 'typescript', `/x/${name}`, '', '', '', '', uses ? FLAG.used | FLAG.root | (uses << 4) : FLAG.root];
+  assert.equal(rankSymbols([r('runRarely', 0), r('runAgent', 50)], 'run')[0][0], 'runAgent');
 });

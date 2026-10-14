@@ -6,28 +6,27 @@
  */
 import { BASE, LANG_LABEL, byListing, hrefOf, kindLabelOf, routeOf, sourceUrl } from './model.mjs';
 import { bodyWithoutLede, codeCard, docHtml, inlineHtml, ledeOf, splitExamples, textOf } from './docs.mjs';
-import { GLYPH, compactRows, contractHtml, declarationHtml, enumTable, inheritedHtml, isPublic, kindToken, methodCards, methodDetail, propertiesTable, restTitle } from './blocks.mjs';
+import { GLYPH, LEAD_PATH, compactRows, contractHtml, declarationHtml, enumTable, inheritedHtml, isPublic, kindToken, methodCards, methodDetail, propertiesTable, restTitle } from './blocks.mjs';
 import { alsoAvailable, interfaceTabs } from './counterparts.mjs';
 import { learnFor } from './learn.mjs';
 import { anchorOf, esc, shortCommit } from './render.mjs';
+import { tagTitle } from './tags.mjs';
 
-// Words a tag title keeps in capitals or in their brand spelling (not 'Api', 'Mcp', 'V1').
-const TAG_WORDS = { ai: 'AI', api: 'API', mcp: 'MCP', sdk: 'SDK', saml2: 'SAML2', saml: 'SAML', sso: 'SSO', llm: 'LLM', id: 'ID', url: 'URL', http: 'HTTP', json: 'JSON', csv: 'CSV', '2fa': '2FA', totp: 'TOTP', otel: 'OTel', agentcc: 'AgentCC', websocket: 'WebSocket' };
-/** 'run-tests---eval-configs' or 'Run Tests - Eval Configs' -> 'Run tests: eval configs'; 'ai-tools' -> 'AI tools', 'v1' -> 'V1 API'. */
-export function tagTitle(s) {
-  const t = String(s).replace(/\s*-{2,}\s*|\s+-\s+/g, ': ').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
-  if (/^v\d+$/.test(t)) return `${t.toUpperCase()} API`;
-  const words = t.split(' ').map((w) => TAG_WORDS[w] || w);
-  return words.join(' ').replace(/^[a-z]/, (c) => c.toUpperCase());
-}
+export { tagTitle };
 
 const CLASSY = ['class', 'dataclass', 'pydantic-model', 'exception'];
 const IFACE = ['interface', 'protocol', 'typed-dict'];
 const METHOD = ['method', 'classmethod', 'staticmethod', 'call-signature'];
 const PROP = ['property', 'field', 'attribute', 'index-signature'];
 
+/**
+ * Import lines, the one to use first (spec S6 as amended by plan D4): the symbol's own package root, then
+ * its own subpaths, then other packages that re-export it (shortest first in each group). A @omega/memory
+ * symbol is imported from @omega/memory even though @omega/core re-exports it.
+ */
 export function importLines(sym, pkg) {
-  const paths = [...(sym.importPaths || [])].sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
+  const own = (p) => (pkg.language === 'python' ? 0 : p === pkg.name ? 0 : p.startsWith(`${pkg.name}/`) ? 1 : 2);
+  const paths = [...(sym.importPaths || [])].sort((a, b) => own(a) - own(b) || a.length - b.length || (a < b ? -1 : 1));
   if (!paths.length) return [];
   if (pkg.language === 'typescript') {
     const typeOnly = sym.kind === 'interface' || sym.kind === 'type';
@@ -81,6 +80,12 @@ function neighbours(model, s, e, m) {
   return { prev: at(i - 1), next: at(i + 1) };
 }
 
+/** Section ids of a symbol page carry a prefix, so a member named description, source or signature keeps its own anchor (plan SP2-8). */
+export const SEC = 'sec-';
+export const secId = (id) => `${SEC}${id}`;
+const BIG_CLASS = 40; // over this many methods, method details are collapsed to their signature (plan D7)
+const MANY_PROPS = 12; // over this many properties, the table is collapsed
+
 export function symbolView(model, id) {
   const s = model.symbols.get(id);
   const m = model.modules.get(s.module);
@@ -89,23 +94,36 @@ export function symbolView(model, id) {
   const ctx = { model, pkgId: pkg.id, links: s.doc?.links, language: pkg.language };
   const route = routeOf(id);
   const toc = [];
-  const T = (tid, text, extra = {}) => toc.push({ id: tid, text, ...extra });
+  // Entries go in the order SymbolPage renders its blocks (plan SP2-9).
+  const T = (tid, text, extra = {}) => toc.push({ id: secId(tid), text, ...extra });
   const name = s.kind === 'operation' ? restTitle(s, model) : s.name;
 
-  // Lede, description, examples
-  const lede = ledeOf(s.doc);
+  // Lede, description, examples. An endpoint's summary that starts with its own 'METHOD /path' loses it
+  // (the H1 and the endpoint bar already say it); one that is nothing else is no lede.
+  const lede = s.kind === 'operation' ? ledeOf(s.doc).replace(LEAD_PATH, '').replace(/^[a-z]/, (c) => c.toUpperCase()) : ledeOf(s.doc);
   const split = splitExamples(bodyWithoutLede(s.doc?.markdown || '', lede));
   const descriptionHtml = split.markdown ? docHtml(split.markdown, ctx, 4) : '';
-  const examples = split.examples.map((x) => codeCard(x.code, x.lang || (pkg.language === 'python' ? 'python' : 'ts'), x.title));
+  // An example under the Example heading needs no "Example" title of its own (plan SP2-1).
+  const examples = split.examples.map((x) => codeCard(x.code, x.lang || (pkg.language === 'python' ? 'python' : 'ts'), /^(Examples?|Usage)$/i.test(x.title) ? '' : x.title));
 
   // Import, declaration, signatures
   const imports = importLines(s, pkg);
-  if (imports.length) T('import', 'Import');
-  const declHtml = s.kind === 'operation' || s.kind === 'tool' || s.kind === 'schema' ? '' : declarationHtml(s, model, pkg.language);
+  let declHtml = s.kind === 'operation' || s.kind === 'tool' || s.kind === 'schema' ? '' : declarationHtml(s, model, pkg.language);
+  // A declaration that only says 'class X' or 'interface X' tells nothing the badge does not (plan SP1-8).
+  if (declHtml && bareDeclaration(s, pkg.language)) declHtml = '';
   const fnLike = s.kind === 'function' || s.kind === 'module-function' || (s.kind === 'type' && s.signatures?.length) || ((s.kind === 'variable' || s.kind === 'attribute') && s.signatures?.length);
-  const sigs = fnLike ? (s.signatures || []).map((g, i) => ({ html: g, contract: contractHtml(g, model, ctx, { h: 'h3', pre: i === 0 ? '' : `o${i}-` }) })) : [];
+  const sigs = fnLike ? (s.signatures || []).map((g, i) => ({ html: g, contract: contractHtml(g, model, ctx, { h: 'h3', pre: i === 0 ? SEC : `${SEC}o${i}-` }) })) : [];
+  // The import is a caption on the first code card when there is one, else a block of its own.
+  const importOwn = imports.length > 0 && !declHtml && !sigs.length;
+  if (importOwn) T('import', 'Import');
+
+  // Kind-specific blocks (rendered right after the import)
+  if (s.kind === 'operation') T('endpoint', 'Request'), T('responses', 'Responses'), T('examples', 'Example');
+  if (s.kind === 'tool') { T('call', 'Call'); if (s.schema) T('input', 'Input'); if (s.tool?.operation) T('backed-by', 'Backed by'); }
+  if (s.kind === 'schema' && s.schema) T('fields', 'Fields');
+
   if (declHtml || sigs.length) T('signature', declHtml ? 'Declaration' : 'Signature');
-  if (s.typeParameters?.length && !fnLike) T('type-parameters', 'Type parameters');
+  if (s.typeParameters?.length && !fnLike && declHtml) T('type-parameters', 'Type parameters');
   // Each contract entry links to the first overload that has it (ids of overload i carry 'o<i>-').
   const sigList = fnLike ? s.signatures || [] : [];
   const firstWith = (pred) => { const i = sigList.findIndex(pred); return i < 0 ? null : i === 0 ? '' : `o${i}-`; };
@@ -115,7 +133,7 @@ export function symbolView(model, id) {
     if (pre !== null) T(`${pre}${key}`, text);
   }
   if (descriptionHtml) T('description', 'Description');
-  if (examples.length) T('examples', 'Examples');
+  if (examples.length && s.kind !== 'operation') T('examples', examples.length > 1 ? 'Examples' : 'Example');
 
   // Members
   const g = memberGroups(s);
@@ -123,35 +141,38 @@ export function symbolView(model, id) {
   const isTypedDict = s.kind === 'typed-dict';
   const fieldsMode = s.kind === 'dataclass' || s.kind === 'pydantic-model';
   const memberToc = [];
-  const add = (gid, label, list) => { if (!list.length) return; T(gid, label); for (const x of list) memberToc.push({ id: anchorOf(x), text: x.name, glyph: GLYPH[isTypedDict && PROP.includes(x.kind) ? 'key' : x.kind] || 'M', group: gid }); };
-  // Constructor: TS 'constructor' member, or a Python class's own signature.
+  const add = (gid, label, list) => { if (!list.length) return; T(gid, label); for (const x of list) memberToc.push({ id: anchorOf(x), text: x.name, glyph: GLYPH[isTypedDict && PROP.includes(x.kind) ? 'key' : x.kind] || 'M', group: secId(gid) }); };
+  // Constructor: a 'constructor' member, or the class's own signature (Python __init__, and TypeScript
+  // classes whose extractor put the constructor on the class: AgentCC, Dataset, every traceAI instrumentor).
   const ctorSigs = g.constructors.flatMap((c) => c.signatures || []);
-  const pyCtor = isClass && !ctorSigs.length && pkg.language === 'python' && s.signatures?.length ? s.signatures : [];
-  const constructors = (fieldsMode && g.properties.length ? [] : [...ctorSigs, ...pyCtor]).map((sg) => ({ sig: sg, contract: contractHtml(sg, model, ctx, { h: 'h3', pre: null }) }));
+  const ownCtor = isClass && !ctorSigs.length && s.signatures?.length ? s.signatures : [];
+  const constructors = (fieldsMode && g.properties.length ? [] : [...ctorSigs, ...ownCtor]).map((sg) => ({ sig: sg, contract: contractHtml(sg, model, ctx, { h: 'h3', pre: null }) }));
   if (constructors.length) T('constructor', 'Constructor');
+  const collapseMethods = g.methods.length > BIG_CLASS;
+  const propLabel = isTypedDict ? 'Keys' : fieldsMode ? 'Fields' : 'Properties';
+  const propsTable = g.properties.length ? propertiesTable(g.properties, model, ctx, { keys: isTypedDict, label: propLabel }) : '';
   const membersHtml = {
-    properties: g.properties.length ? propertiesTable(g.properties, model, ctx, { keys: isTypedDict, label: isTypedDict ? 'Keys' : fieldsMode ? 'Fields' : 'Properties' }) : '',
-    methods: g.methods.length ? methodCards(g.methods, ctx) : '',
-    methodDetails: g.methods.map((x) => methodDetail(x, model, ctx, sourceLine(e.source, x.source))).join(''),
+    properties: propsTable && g.properties.length > MANY_PROPS ? `<details class="ref-more ref-props-more"><summary>Show all ${g.properties.length} ${propLabel.toLowerCase()}</summary>${propsTable}</details>` : propsTable,
+    // Folded details are their own index: no cards above them (they would repeat every signature).
+    methods: g.methods.length && !collapseMethods ? methodCards(g.methods, ctx) : '',
+    methodDetails: g.methods.map((x) => methodDetail(x, model, ctx, sourceLine(e.source, x.source), { collapsed: collapseMethods })).join(''),
     accessors: g.accessors.length ? propertiesTable(g.accessors, model, ctx, { label: 'Accessors' }) : '',
     enumMembers: g.enumMembers.length ? enumTable(g.enumMembers, ctx) : '',
     protected: g.protectedMembers.length ? propertiesTable(g.protectedMembers.filter((x) => !METHOD.includes(x.kind)), model, ctx, { label: 'Protected properties' }) + g.protectedMembers.filter((x) => METHOD.includes(x.kind)).map((x) => methodDetail(x, model, ctx)).join('') : '',
     inherited: g.inherited.length ? inheritedHtml(g.inherited, model) : '',
   };
-  const propLabel = isTypedDict ? 'Keys' : fieldsMode ? 'Fields' : 'Properties';
-  add(isTypedDict ? 'keys' : fieldsMode ? 'fields' : 'properties', propLabel, g.properties);
-  add('methods', 'Methods', g.methods);
+  // A class reads by what it does: Methods before Properties (plan SP1-9). Interfaces and models keep their fields first.
+  const methodsFirst = isClass && !fieldsMode;
+  const propId = isTypedDict ? 'keys' : fieldsMode ? 'fields' : 'properties';
+  if (methodsFirst) add('methods', 'Methods', g.methods);
+  add(propId, propLabel, g.properties);
   add('accessors', 'Accessors', g.accessors);
   add('members', 'Members', g.enumMembers);
+  if (!methodsFirst) add('methods', 'Methods', g.methods);
   if (g.protectedMembers.length) T('protected', 'Protected');
   if (g.inherited.length) T('inherited', 'Inherited');
   const implementedBy = IFACE.includes(s.kind) ? (model.implementedBy.get(id) || []).map((x) => ({ name: model.symbols.get(x)?.name, href: hrefOf(model, x) })).filter((x) => x.href) : [];
   if (implementedBy.length) T('implemented-by', 'Implemented by');
-
-  // Kind-specific blocks
-  if (s.kind === 'operation') T('endpoint', 'Request'), T('responses', 'Responses'), T('examples', 'Example');
-  if (s.kind === 'tool') { T('call', 'Call'); if (s.schema) T('input', 'Input'); if (s.tool?.operation) T('backed-by', 'Backed by'); }
-  if (s.kind === 'schema' && s.schema) T('fields', 'Fields');
 
   // Learn, also, source
   const learn = learnFor(model, s, e);
@@ -175,7 +196,7 @@ export function symbolView(model, id) {
     crumbs: [{ name: 'Reference', href: BASE }, ...trail].map((c, i, a) => (i === a.length - 1 ? { name: c.name } : c)),
     sym: s, mod: m, entry: e, pkg, source: e.source, kindLabel, kindToken: kindToken(s.kind), badges: badgesOf(s, pkg),
     version: versionOf(pkg, e.source), commit: e.source?.commit || '', repo: e.source?.repo || '',
-    ledeHtml: inlineHtml(lede, ctx), imports, declHtml, sigs, constructors, fieldsMode,
+    hasMethods: g.methods.length > 0, ledeHtml: inlineHtml(lede, ctx), imports, importOwn, declHtml, sigs, constructors, fieldsMode, methodsFirst, propId, propLabel, collapseMethods,
     descriptionHtml, examples, membersHtml, memberToc, implementedBy, learn, also, srcUrl, ctx,
     replacementHref: s.deprecated?.replacement ? hrefOf(model, s.deprecated.replacement) : null,
     replacementName: s.deprecated?.replacement ? s.deprecated.replacement.split('/').pop().replace('#', '.') : null,
@@ -183,6 +204,16 @@ export function symbolView(model, id) {
     sidebar: { route, language: pkg.language, pkgId: pkg.id, moduleId: m.mod.id, topic: topic?.slug || null },
     finder: { language: LANG_LABEL[pkg.language], package: pkg.name, kind: kindLabel }, mdHref: `${route}.md`, product: e.product,
   };
+}
+
+/** True when a class, interface or enum declaration would print only its keyword and name. */
+export function bareDeclaration(s, language) {
+  const py = language === 'python';
+  if (s.typeParameters?.length || s.extends?.length || s.implements?.length) return false;
+  if (['class', 'dataclass', 'pydantic-model', 'exception'].includes(s.kind)) return true;
+  if (['interface'].includes(s.kind)) return !py;
+  if (s.kind === 'enum') return !py;
+  return false;
 }
 
 /** 'Source: path:line' for a member; a link only when the repository is public (D7). */

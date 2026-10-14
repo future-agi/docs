@@ -9,9 +9,16 @@
  */
 import { textOf } from './docs.mjs';
 
-/** A package README with the configured sections dropped (`publish.readme.<id>.dropSections`: heading substrings). */
+/**
+ * A package README as the reference publishes it: HTML comments removed (README include markers such as
+ * `<!-- include: examples/... -->` name repository paths), the first heading dropped when it only repeats the
+ * package name (the page has its own H1), and the configured sections dropped
+ * (`publish.readme.<id>.dropSections`: heading substrings).
+ */
 export function readmeOf(model, e) {
-  const md = e.pkg.readme?.markdown || '';
+  let md = (e.pkg.readme?.markdown || '').replace(/<!--[\s\S]*?-->\n?/g, '');
+  const first = md.match(/^\s*#{1,6}\s+(.+?)\s*#*\s*\n/);
+  if (first && first[1].replace(/`/g, '').trim().toLowerCase() === e.pkg.name.toLowerCase()) md = md.slice(first[0].length).replace(/^\s+/, '');
   const drop = model.config.publish?.readme?.[e.pkg.id]?.dropSections || [];
   if (!md || !drop.length) return md;
   const out = [];
