@@ -1,4 +1,4 @@
-/** Browser helpers shared by the hub pages: tabs, copy buttons, the cast player and card previews. */
+/** Browser helpers shared by the hub pages: tabs, copy buttons and the recorded-run player. */
 import { parseAnsi } from './ansi.mjs';
 import { fullText, lastLines, parseCast, timeline } from './cast.mjs';
 
@@ -42,7 +42,8 @@ export function initTabs(root = document) {
     tabs.forEach((tab, index) => {
       tab.addEventListener('click', () => select(tab));
       tab.addEventListener('keydown', (event) => {
-        const move = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+        const vertical = tab.parentElement?.getAttribute('aria-orientation') === 'vertical';
+        const move = (vertical ? { ArrowDown: 1, ArrowUp: -1 } : { ArrowRight: 1, ArrowLeft: -1 })[event.key];
         if (move) { event.preventDefault(); select(tabs[(index + move + tabs.length) % tabs.length], true); }
         if (event.key === 'Home') { event.preventDefault(); select(tabs[0], true); }
         if (event.key === 'End') { event.preventDefault(); select(tabs[tabs.length - 1], true); }
@@ -67,8 +68,12 @@ export function paint(target, text) {
   }
 }
 
-/** The animated replay of a recording. Nothing here is a live run; reduced motion shows the final frame. */
-export async function initCast(player) {
+/**
+ * The animated replay of a recording. Nothing here is a live run; reduced motion shows the final frame.
+ * The recording is inline in the page (a JSON string in <script type="application/json" data-cast-text>),
+ * so the player makes no request.
+ */
+export function initCast(player) {
   const screen = player.querySelector('[data-screen]');
   const play = player.querySelector('[data-play]');
   const speed = player.querySelector('[data-speed]');
@@ -78,8 +83,7 @@ export async function initCast(player) {
   let frames = [];
   let events = [];
   try {
-    const response = await fetch(player.dataset.cast);
-    ({ events } = parseCast(await response.text()));
+    ({ events } = parseCast(JSON.parse(player.querySelector('[data-cast-text]').textContent)));
     frames = timeline(events);
   } catch {
     screen.textContent = 'The recording could not be loaded.';
@@ -111,29 +115,4 @@ export async function initCast(player) {
   if (reduce) { index = frames.length; draw(); setPlaying(false); return; }
   paint(screen, '');
   new IntersectionObserver((items, observer) => { if (items.some((item) => item.isIntersecting)) { observer.disconnect(); start(); } }).observe(player);
-}
-
-/** Hover/focus on a card cover types the last lines of the recording over it (fine pointers, motion allowed). */
-export function initCardPreviews(root = document) {
-  if (!matchMedia('(hover: hover) and (pointer: fine)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  root.querySelectorAll('[data-preview-cast]').forEach((cover) => {
-    let loaded = null, typing = null;
-    const term = cover.querySelector('[data-preview]');
-    const show = async () => {
-      if (!loaded) loaded = fetch(cover.dataset.previewCast).then((r) => r.text()).then((t) => lastLines(fullText(parseCast(t).events), 8)).catch(() => []);
-      const lines = await loaded;
-      if (lines.length === 0) return;
-      term.hidden = false;
-      let i = 0;
-      term.textContent = '';
-      clearInterval(typing);
-      typing = setInterval(() => { term.textContent = lines.slice(0, ++i).join('\n'); if (i >= lines.length) clearInterval(typing); }, 120);
-    };
-    const hide = () => { clearInterval(typing); term.hidden = true; };
-    const card = cover.closest('[data-card]');
-    card.addEventListener('pointerenter', show);
-    card.addEventListener('focusin', show);
-    card.addEventListener('pointerleave', hide);
-    card.addEventListener('focusout', hide);
-  });
 }

@@ -8,7 +8,8 @@ import { codeToHtml } from 'shiki';
 
 const THEME = 'github-dark-default';
 const LANGS = new Set(['ts', 'tsx', 'js', 'mjs', 'json', 'bash', 'sh', 'html', 'css', 'md', 'yaml', 'yml', 'text']);
-const alias = { mts: 'ts', shell: 'bash', zsh: 'bash', txt: 'text', ts: 'ts' };
+// The registry's file languages (typescript, javascript, markdown, csv, cast, svg) and fenced-code names.
+const alias = { mts: 'ts', typescript: 'ts', javascript: 'js', markdown: 'md', shell: 'bash', zsh: 'bash', txt: 'text', csv: 'text', cast: 'text', svg: 'text', ts: 'ts' };
 const lang = (name) => { const l = alias[name] ?? name; return LANGS.has(l) ? l : 'text'; };
 
 export const highlight = (code, language) => codeToHtml(code, { lang: lang(language), theme: THEME });
@@ -22,19 +23,37 @@ export function safeUrl(value, schemes = ['http', 'https', 'mailto']) {
 
 const textOf = (node) => (node.type === 'text' ? node.value : (node.children ?? []).map(textOf).join(''));
 
-/** Walks the hast: drops unsafe href/src, marks external links, drops the first h1, highlights fenced code. */
-function rehypeHub() {
+const isRemote = (src) => /^https?:/i.test(src);
+
+/**
+ * An image becomes a link to it, never an <img> (SPEC §1.2: no third-party loads, no tracking pixels).
+ * A remote image links to its URL; an image in the bundle links to the registry's copy when `fileBase`
+ * is known; anything else, or an image already inside a link, is left as its alt text.
+ */
+function imageAsLink(props, insideLink, fileBase) {
+  const src = String(props.src ?? '').trim();
+  const alt = String(props.alt ?? '').trim();
+  const label = { type: 'text', value: `Image: ${alt || src.split('/').pop() || 'untitled'}` };
+  if (insideLink || !safeUrl(src, ['http', 'https']) || !src) return { type: 'text', value: alt ? `[${alt}]` : '' };
+  if (isRemote(src)) return { type: 'element', tagName: 'a', properties: { href: src, rel: 'nofollow noopener noreferrer', className: ['hub-img-link'] }, children: [label] };
+  const clean = src.replace(/^\.\//, '');
+  if (!fileBase || clean.startsWith('/') || clean.split('/').includes('..') || /^[a-z][a-z0-9+.-]*:/i.test(clean)) return { type: 'text', value: alt ? `[${alt}]` : '' };
+  return { type: 'element', tagName: 'a', properties: { href: `${fileBase}/${clean.split('/').map(encodeURIComponent).join('/')}`, rel: 'nofollow noopener noreferrer', className: ['hub-img-link'] }, children: [label] };
+}
+
+/** Walks the hast: images become links, unsafe href is dropped, external links are marked, the first h1 goes, fenced code is highlighted. */
+function rehypeHub({ fileBase = null } = {}) {
   return async (tree) => {
     const blocks = [];
     let droppedH1 = false;
-    const walk = (node, parent) => {
+    const walk = (node, parent, insideLink = false) => {
       if (node.type === 'element') {
         const props = node.properties ?? (node.properties = {});
         if (node.tagName === 'a') {
           if (props.href !== undefined && !safeUrl(props.href)) delete props.href;
-          else if (/^https?:/i.test(String(props.href ?? ''))) props.rel = 'noopener noreferrer';
+          else if (/^https?:/i.test(String(props.href ?? ''))) props.rel = 'nofollow noopener noreferrer';
         }
-        if (node.tagName === 'img' && props.src !== undefined && !safeUrl(props.src, ['http', 'https'])) delete props.src;
+        if (node.tagName === 'img' && parent) { parent.children[parent.children.indexOf(node)] = imageAsLink(props, insideLink, fileBase); return; }
         if (node.tagName === 'h1' && !droppedH1 && parent) { droppedH1 = true; parent.children.splice(parent.children.indexOf(node), 1); return; }
         const code = node.tagName === 'pre' && node.children?.length === 1 && node.children[0].tagName === 'code' ? node.children[0] : null;
         if (code) {
@@ -43,7 +62,7 @@ function rehypeHub() {
           return;
         }
       }
-      for (const child of [...(node.children ?? [])]) walk(child, node);
+      for (const child of [...(node.children ?? [])]) walk(child, node, insideLink || (node.type === 'element' && node.tagName === 'a'));
     };
     walk(tree, null);
     for (const block of blocks) {
@@ -53,7 +72,10 @@ function rehypeHub() {
   };
 }
 
-/** Markdown -> HTML. Raw HTML in the source is dropped, unsafe URLs are removed, fenced code is highlighted. */
-export async function renderMarkdown(markdown) {
-  return String(await unified().use(remarkParse).use(remarkGfm).use(remarkRehype).use(rehypeHub).use(rehypeStringify, { allowDangerousHtml: true }).process(markdown));
+/**
+ * Markdown -> HTML. Raw HTML in the source is dropped, unsafe URLs are removed, images become links and
+ * fenced code is highlighted. `fileBase` is the registry URL of the version's files, for relative images.
+ */
+export async function renderMarkdown(markdown, { fileBase = null } = {}) {
+  return String(await unified().use(remarkParse).use(remarkGfm).use(remarkRehype).use(rehypeHub, { fileBase }).use(rehypeStringify, { allowDangerousHtml: true }).process(String(markdown ?? '')));
 }
