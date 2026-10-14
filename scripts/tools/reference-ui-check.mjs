@@ -273,7 +273,10 @@ for (const theme of ['dark', 'light']) {
   check('L1 OmegaClient Python -> TypeScript', (await tabHref('/reference/python/omega-agents/OmegaClient', 'TypeScript')) === '/reference/typescript/omega-sdk/client/OmegaClient', await tabHref('/reference/python/omega-agents/OmegaClient', 'TypeScript'));
   const l2 = [...model.symbols.values()].find((s) => s.id.startsWith('python:agentcc/') && s.name === 'redact_callback_request');
   if (l2) { const h = await tabHref(`/reference/${l2.id.replace(':', '/').replace('/index/', '/')}`, 'TypeScript'); check('L2 agentcc redact_callback_request -> TypeScript', /\/typescript\/agentcc-client\/.*redactCallbackRequest$/.test(h || ''), h); }
-  check('L3 defineTool -> Python', /^\/reference\/python\/omega-agents\?from=/.test((await tabHref('/reference/typescript/omega-core/defineTool', 'Python')) || ''), await tabHref('/reference/typescript/omega-core/defineTool', 'Python'));
+  // A renamed pair (config counterpartSymbols): defineTool's Python tab is omega_agents.tool.
+  check('L3 defineTool -> Python tool', (await tabHref('/reference/typescript/omega-core/defineTool', 'Python')) === '/reference/python/omega-agents/tool', await tabHref('/reference/typescript/omega-core/defineTool', 'Python'));
+  // No counterpart: the Python package with ?from=, which shows the notice.
+  check('L3 OmegaRuntime -> Python ?from=', /^\/reference\/python\/omega-agents\?from=/.test((await tabHref('/reference/typescript/omega-core/OmegaRuntime', 'Python')) || ''), await tabHref('/reference/typescript/omega-core/OmegaRuntime', 'Python'));
   const wrapped = [...model.toolByOperation.entries()][0];
   if (wrapped) { const [op, tools] = wrapped; const h = await tabHref(`/reference/${op.replace(':', '/')}`, 'MCP'); check('L5 REST -> MCP tool', h === `/reference/${tools[0].replace(':', '/')}`, h); }
   await ctx.close();
