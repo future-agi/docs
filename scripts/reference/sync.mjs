@@ -79,9 +79,11 @@ function assemble({ id, lock, tool, frag, pkg }) {
 }
 
 function registryOf(lock, id, kind, name) {
-  const r = lock.registry?.[id];
+  // publish.registry in the config overrides the lock (spec D6: a registry name we do not own is "not published").
+  const over = CONFIG.publish?.registry?.[id];
+  const r = over ? { ...(lock.registry?.[id] ?? {}), ...over } : lock.registry?.[id];
   if (!r) return { reg: { kind, name }, install: undefined };
-  return { reg: { kind, name, published: r.published, ...(r.latest ? { latest: r.latest } : {}) }, published: r.published };
+  return { reg: { kind, name, published: r.published, ...(r.published && r.latest ? { latest: r.latest } : {}) }, published: r.published };
 }
 
 function pyPackage(meta, c, lock) {
@@ -256,7 +258,7 @@ async function main() {
       if (stale.length) problems.push(`docs usages are stale in ${stale.length} shard(s) (a docs page changed): run npm run sync:reference -- --usages`);
       const side = join(DATA, SIDECAR);
       if (!existsSync(side) || read(side) !== buildSidecar(REPO_ROOT, DATA)) problems.push(`${SIDECAR} is stale (a docs page or a shard changed): run npm run sync:reference -- --usages`);
-      problems.push(...(await referenceChecks({ repoRoot: REPO_ROOT, updateLintBaseline: flag('--update-lint-baseline') })));
+      problems.push(...(await referenceChecks({ repoRoot: REPO_ROOT, updateLintBaseline: flag('--update-lint-baseline'), resetLintBaseline: flag('--reset-lint-baseline') })));
     }
     if (problems.length) { console.error(problems.map((p) => 'reference: ' + p).join('\n')); process.exit(1); }
     console.log('reference: quick check ok');

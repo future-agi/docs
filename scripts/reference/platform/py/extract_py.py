@@ -114,11 +114,25 @@ def expr_text(expr):
     return tt
 
 
+# A default that names `self.` or a private name says nothing to a reader: hidden.
+_PRIVATE_DEFAULT = re.compile(r"\bself\.|(?<![\w.'\"])_[A-Za-z]")
+_FACTORY = {"list": "[]", "dict": "{}", "set": "set()", "tuple": "()"}
+
+
 def default_text(v):
     if v is None:
         return None
     s = str(v)
+    # field(default_factory=list) / Field(default_factory=dict): the value a reader gets.
+    m = re.fullmatch(r"(?:dataclasses\.)?[Ff]ield\(\s*default_factory\s*=\s*(\w+)\s*\)", s)
+    if m and m.group(1) in _FACTORY:
+        return _FACTORY[m.group(1)]
+    if _PRIVATE_DEFAULT.search(s):
+        return HIDDEN
     return s if len(s) <= 200 else s[:199] + "…"
+
+
+HIDDEN = object()  # default_text(): the default exists but is not printed
 
 
 # ---------- docstrings ----------
@@ -151,15 +165,27 @@ def parse_doc(obj):
     return mk_doc(body), pdocs, rdoc, raises
 
 
+# A sentence never ends at an abbreviation: "(e.g. a LiveKit URL)" stays in one sentence.
+_ABBR = re.compile(r"(?:^|[\s(])(?:e\.g|i\.e|etc|vs|cf|approx|incl|esp|viz)\.$", re.I)
+
+
 def first_sentence(text):
-    flat = re.sub(r"```[\s\S]*?```", " ", text)
+    # The first paragraph only: griffe keeps the docstring's line breaks, and a summary
+    # that runs into the next paragraph reads "... datasets This client can be used ...".
+    flat = re.sub(r"```[\s\S]*?```", " ", text).strip()
+    flat = re.split(r"\n\s*\n", flat)[0]
     flat = re.sub(r"`([^`]*)`", r"\1", flat)
     flat = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", flat)
     flat = re.sub(r"\s+", " ", flat).strip()
     if not flat:
         return None
-    m = re.match(r"^(.+?[.!?])(\s|$)", flat)
-    s = (m.group(1) if m else flat).strip()
+    s = flat
+    for m in re.finditer(r"[.!?](?=\s|$)", flat):
+        head = flat[: m.end()]
+        if not _ABBR.search(head):
+            s = head
+            break
+    s = s.strip()
     return s if len(s) <= 240 else s[:239].rstrip() + "…"
 
 
@@ -188,13 +214,17 @@ def build_signature(fn, name, drop_first=False):
         plist = plist[1:]
     kw_marker = False
     for p in plist:
-        kind = p.kind.value if hasattr(p.kind, "value") else str(p.kind)
+        kind = p.kind
+        # griffe's ParameterKind values read "variadic positional" / "variadic keyword", never
+        # "var-positional": compare the enum, or **kwargs prints as kwargs={} (its default).
+        variadic = kind in (griffe.ParameterKind.var_positional, griffe.ParameterKind.var_keyword)
         if not first:
             text += ", "
         first = False
-        prefix = {"var-positional": "*", "var-keyword": "**"}.get(kind, "")
+        prefix = {griffe.ParameterKind.var_positional: "*", griffe.ParameterKind.var_keyword: "**"}.get(kind, "")
         text += prefix + p.name
-        pm = {"name": p.name}
+        # The Omega shards' form: the name carries the stars, `rest` marks it, no default.
+        pm = {"name": prefix + p.name}
         if p.annotation is not None:
             ann = expr_text(p.annotation)
             text += ": "
@@ -203,16 +233,17 @@ def build_signature(fn, name, drop_first=False):
             for r in ann.get("refs", []):
                 refs.append({"start": r["start"] + off, "end": r["end"] + off, "_cp": r["_cp"], "_name": r["_name"]})
             pm["type"] = ann
-        if p.default is not None:
+        if p.default is not None and not variadic:
             dv = default_text(p.default)
-            text += (" = " if p.annotation is not None else "=") + dv
-            pm["default"] = dv
+            text += (" = " if p.annotation is not None else "=") + (dv if isinstance(dv, str) else "…")
+            if isinstance(dv, str):
+                pm["default"] = dv
             pm["optional"] = True
-        if kind == "var-positional":
+        if variadic:
             pm["rest"] = True
-        if kind == "keyword-only":
+        if kind == griffe.ParameterKind.keyword_only:
             pm["keywordOnly"] = True
-        if kind == "positional-only":
+        if kind == griffe.ParameterKind.positional_only:
             pm["positionalOnly"] = True
         d = mk_doc(pdocs.get(p.name))
         if d:
@@ -304,6 +335,38 @@ def mk_member_func(fn, cls=None):
     return m
 
 
+def _literal(expr):
+    """A plain string literal's value ("'A unique name.'" -> "A unique name."), or None."""
+    t = str(expr)
+    if len(t) >= 2 and t[0] == t[-1] and t[0] in "'\"":
+        return t[1:-1].replace("\\'", "'").replace('\\"', '"')
+    return None
+
+
+def field_default(value):
+    """(default, description) of a dataclass or Pydantic field value.
+
+    Field(...) and Field(description=...) have no default (the field is required);
+    Field(None, ...) and Field(default=X) default to None and X; default_factory is
+    printed as the value it builds. A plain value is the default itself."""
+    fn = str(getattr(value, "function", "") or "")
+    if value.__class__.__name__ != "ExprCall" or fn.split(".")[-1] not in ("Field", "field"):
+        return default_text(value), None
+    dflt, desc = None, None
+    for i, a in enumerate(getattr(value, "arguments", []) or []):
+        if a.__class__.__name__ == "ExprKeyword":
+            v = getattr(a, "value", None)
+            if a.name == "default":
+                dflt = default_text(v)
+            elif a.name == "default_factory":
+                dflt = _FACTORY.get(str(v), f"{v}()")
+            elif a.name == "description":
+                desc = _literal(v)
+        elif i == 0 and str(a) != "...":
+            dflt = default_text(a)
+    return dflt, desc
+
+
 def build_class(c, modid):
     kind = classify_class(c)
     doc, *_ = parse_doc(c)
@@ -333,12 +396,24 @@ def build_class(c, modid):
         if m.is_function:
             members.append(mk_member_func(m, c))
         elif m.is_attribute:
-            mm = {"name": name, "kind": "enum-member" if kind == "enum" else "attribute", "anchor": name}
+            fields = kind in ("dataclass", "pydantic-model")
+            labels = getattr(m, "labels", set()) or set()
+            # A model's fields: not its configuration, and not a ClassVar (class-attribute only).
+            if fields and (name == "model_config" or ("class-attribute" in labels and "instance-attribute" not in labels)):
+                continue
+            mm = {"name": name, "kind": "enum-member" if kind == "enum" else "field" if fields else "attribute", "anchor": name}
             if m.annotation is not None:
                 mm["type"] = expr_text(m.annotation)
+            fdoc = None
             if m.value is not None:
-                mm["default"] = default_text(m.value)
+                dv, fdoc = field_default(m.value) if fields else (default_text(m.value), None)
+                if isinstance(dv, str):
+                    mm["default"] = dv
+                elif dv is HIDDEN:
+                    mm["optional"] = True
             d, *_ = parse_doc(m)
+            if not d and fdoc:
+                d = mk_doc(fdoc)
             if d:
                 mm["doc"] = d
             members.append(mm)
@@ -361,8 +436,11 @@ def build_attribute(a, modid):
     sym = {"name": a.name, "kind": "attribute", "module": modid}
     if a.annotation is not None:
         sym["type"] = expr_text(a.annotation)
-    elif a.value is not None:
-        sym["type"] = {"text": default_text(a.value)}
+    # The value is not a type: `CONTROL_MODES = ('push', 'pull')`, `T = TypeVar('T')`.
+    if a.value is not None:
+        v = default_text(a.value)
+        if isinstance(v, str):
+            sym["value"] = {"text": v}
     d, *_ = parse_doc(a)
     if d:
         sym["doc"] = d
