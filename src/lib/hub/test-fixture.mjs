@@ -14,6 +14,28 @@ export async function fixtureDataDir(mutate = (snapshot) => snapshot) {
   return dir;
 }
 
+/**
+ * The fixture with markup where nobody reviews it: a publisher's display name and bio (profile edits go
+ * live without review), plus one entry's title and tagline (the checker blocks markup there; this is depth).
+ */
+export const HOSTILE = Object.freeze({
+  displayName: '</script><script>window.__hubx=1</script>',
+  bio: '</SCRIPT><script>window.__hubx=2</script> <!--<script>',
+  title: '</script><script>window.__hubx=3</script>',
+  tagline: '<!--<script>window.__hubx=4</script>'
+});
+
+export function hostileSnapshot(snapshot) {
+  const copy = structuredClone(snapshot);
+  const sam = copy.publishers.find((publisher) => publisher.handle === 'sam-dev');
+  sam.displayName = HOSTILE.displayName;
+  sam.bio = HOSTILE.bio;
+  const notes = copy.entries.find((entry) => entry.ref === 'sam-dev/notes-tools');
+  notes.title = HOSTILE.title;
+  notes.tagline = HOSTILE.tagline;
+  return copy;
+}
+
 /** Every text of the rules replaced by a random token: what the page shows must be exactly those tokens. */
 export function randomizeRules(rules, token = () => `r${Math.random().toString(36).slice(2, 12)}`) {
   const copy = structuredClone(rules);
