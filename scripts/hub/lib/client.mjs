@@ -16,12 +16,29 @@ export function registryBase(value) {
 
 export class RegistryError extends Error {}
 
+/**
+ * The registry throttles anonymous reads (SPEC §9.6: 120 a minute per address) and a full fetch makes a few
+ * hundred, so a 429 is waited out: `Retry-After` seconds (at most a minute and a bit; 5 s when it is missing
+ * or unreadable), at most THROTTLE_RETRIES times per read before the fetch gives up like any other failure.
+ */
+export const THROTTLE_RETRIES = 8;
+export function retryAfterMs(value) {
+  const seconds = Number(value);
+  return value !== null && value !== '' && Number.isFinite(seconds) && seconds >= 0 ? Math.min(seconds * 1000, 65_000) : 5_000;
+}
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function get(fetchImpl, url, { timeoutMs, as = 'json', limit = Infinity }) {
   let response;
-  try {
-    response = await fetchImpl(url, { headers: { accept: as === 'json' ? 'application/json' : '*/*' }, signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
-  } catch (error) {
-    throw new RegistryError(`${url}: ${error.name === 'TimeoutError' ? `no answer in ${timeoutMs} ms` : error.message}`);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      response = await fetchImpl(url, { headers: { accept: as === 'json' ? 'application/json' : '*/*' }, signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
+    } catch (error) {
+      throw new RegistryError(`${url}: ${error.name === 'TimeoutError' ? `no answer in ${timeoutMs} ms` : error.message}`);
+    }
+    if (response.status !== 429 || attempt >= THROTTLE_RETRIES) break;
+    await response.arrayBuffer().catch(() => {});
+    await pause(retryAfterMs(response.headers.get('retry-after')));
   }
   if (!response.ok) throw new RegistryError(`${url}: HTTP ${response.status}`);
   const bytes = Buffer.from(await response.arrayBuffer());

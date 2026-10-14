@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_OUT, main } from './fetch-registry.mjs';
 import { cutText, entryDoc, imageType } from './lib/snapshot.mjs';
+import { retryAfterMs, THROTTLE_RETRIES } from './lib/client.mjs';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/registry-export.json', import.meta.url));
 const fixture = () => JSON.parse(readFileSync(FIXTURE, 'utf8'));
@@ -29,12 +30,17 @@ const walk = (dir, at = '') => readdirSync(path.join(dir, at), { withFileTypes: 
  * real registry it sends no `fixture` marker. `avatarUrl(base)` is what its export says acme-labs's
  * avatar URL is (by default its own avatar endpoint).
  */
-async function registryServer(snapshot = fixture(), { avatar = PNG, avatarUrl = (base) => `${base}/publishers/acme-labs/avatar` } = {}) {
+async function registryServer(snapshot = fixture(), { avatar = PNG, avatarUrl = (base) => `${base}/publishers/acme-labs/avatar`, throttleFirst = 0, retryAfter = '0' } = {}) {
   const requests = [];
+  const seen = new Map();
   const exported = { ...snapshot };
   delete exported.details; delete exported.$comment; delete exported.fixture;
   const server = createServer((req, res) => {
     requests.push(req.url);
+    // `throttleFirst`: the first N reads of every URL get the registry's 429, as DRF sends it.
+    const hits = (seen.get(req.url) ?? 0) + 1;
+    seen.set(req.url, hits);
+    if (hits <= throttleFirst) { res.writeHead(429, { 'content-type': 'application/json', 'retry-after': retryAfter }); return res.end('{"detail":"Request was throttled."}'); }
     const send = (status, body, type = 'application/json') => { res.writeHead(status, { 'content-type': type }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
     const url = new URL(req.url, 'http://x');
     const at = url.pathname.replace(/^\/omega-hub\/v1/, '');
@@ -133,6 +139,40 @@ test('fetching a registry over loopback writes the same pages as the saved snaps
     await run(['--from-file', FIXTURE, '--out', fromFixture]);
     assert.deepEqual(readJson(path.join(out, 'entries', 'future-agi', 'first-agent.json')), readJson(path.join(fromFixture, 'entries', 'future-agi', 'first-agent.json')));
   } finally { await server.close(); }
+});
+
+test('a throttled read (HTTP 429) is retried after Retry-After, so a full fetch survives the anonymous rate limit', async () => {
+  const server = await registryServer(fixture(), { throttleFirst: 2 });
+  try {
+    const out = await temp('data');
+    const { code, out: said } = await run(['--out', out], { OMEGA_HUB_REGISTRY: server.base });
+    assert.equal(code, 0, said);
+    assert.match(said, /wrote 3 entries, 3 publishers, 1 avatars/);
+    const file = '/omega-hub/v1/entries/future-agi/first-agent/versions/1.0.0/files/main.mjs';
+    assert.equal(server.requests.filter((url) => url === file).length, 3, 'two 429s, then the file');
+  } finally { await server.close(); }
+});
+
+test('a read still throttled after every retry fails the fetch and keeps the old data', async () => {
+  const server = await registryServer(fixture(), { throttleFirst: 1000 });
+  try {
+    const out = await temp('data');
+    await run(['--from-file', FIXTURE, '--out', out]);
+    const before = await readFile(path.join(out, 'registry.json'), 'utf8');
+    const { code, out: said } = await run(['--out', out], { OMEGA_HUB_REGISTRY: server.base });
+    assert.equal(code, 0);
+    assert.match(said, /HTTP 429.*keeping what is there/);
+    assert.equal(server.requests.length, 1 + THROTTLE_RETRIES, 'the export read, tried once and retried THROTTLE_RETRIES times');
+    assert.equal(await readFile(path.join(out, 'registry.json'), 'utf8'), before);
+  } finally { await server.close(); }
+});
+
+test('Retry-After: seconds, capped, with a 5 s default for a missing or unreadable header', () => {
+  assert.equal(retryAfterMs('3'), 3000);
+  assert.equal(retryAfterMs('0'), 0);
+  assert.equal(retryAfterMs('600'), 65_000);
+  assert.equal(retryAfterMs(null), 5000);
+  assert.equal(retryAfterMs('Wed, 21 Oct 2026 07:28:00 GMT'), 5000);
 });
 
 test('an avatar that is not a PNG or JPEG is not written', async () => {
