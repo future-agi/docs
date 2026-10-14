@@ -122,6 +122,14 @@ export const signatureHtml = (sig, model) => typeHtml(formatSignature(sig.text),
 export { docHtml } from './docs.mjs';
 
 /** Anchor id for a member: '#name' or '#static-name', taken from the model when present. */
+/**
+ * An identifier as HTML with line-break points at its own seams (spec 2.11: never
+ * mid-name): after '_', '.', '/' and ':', and at camelCase humps. Escaped. Names
+ * shorter than `min` characters get none (tables: a short name never needs one,
+ * and OmegaClient alone has 856 parameters).
+ */
+export const breakableIdent = (name, min = 0) => (String(name ?? '').length < min ? esc(name) : esc(name).replace(/([_./:])(?=[^_./:])/g, '$1<wbr>').replace(/([a-z0-9])(?=[A-Z])/g, '$1<wbr>'));
+
 export const anchorOf = (member) => member.anchor || (member.static ? `static-${member.name}` : member.name);
 
 export const kindClass = (k) => `kind-${String(k).replace(/[^a-z-]/g, '')}`;

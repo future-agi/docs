@@ -94,7 +94,7 @@ function groupView(model, r) {
   return {
     type: 'group', pageType: 'group', title: title(p.name, LANG_LABEL[r.language]), heading: p.name, description: p.summary || `${p.name} packages.`,
     crumbs: crumbs({ name: LANG_LABEL[r.language], href: `${BASE}/${r.language}` }, { name: p.name }), language: r.language, group: p, rows,
-    tabs: interfaceTabs(model, { language: r.language }), sidebar: { language: r.language, group: p.name }, finder: { language: LANG_LABEL[r.language], package: '', kind: '' }, toc: [],
+    tabs: interfaceTabs(model, { language: r.language }), sidebar: { language: r.language, group: p.name }, finder: { language: LANG_LABEL[r.language], package: '', kind: '' }, toc: [], product: p.product,
   };
 }
 
@@ -167,7 +167,7 @@ function readmeView(model, id) {
     type: 'readme', pageType: 'readme', title: title('README', e.pkg.name), heading: `${e.pkg.name} README`, description: plain(e.summary),
     crumbs: crumbs({ name: LANG_LABEL[e.pkg.language], href: `${BASE}/${e.pkg.language}` }, { name: e.pkg.name, href: e.route }, { name: 'README' }),
     entry: e, pkg: e.pkg, markdown: readmeOf(model, e), ctx: { model, pkgId: id, links: e.pkg.readme?.links, language: e.pkg.language },
-    tabs: interfaceTabs(model, { language: e.pkg.language, product: e.product, pkgId: id }), sidebar: { language: e.pkg.language, pkgId: id }, finder: finder(e), toc: [],
+    tabs: interfaceTabs(model, { language: e.pkg.language, product: e.product, pkgId: id }), sidebar: { language: e.pkg.language, pkgId: id }, finder: finder(e), toc: [], product: e.product,
   };
 }
 
@@ -198,7 +198,7 @@ function listingView(model, r) {
     crumbs: crumbs({ name: LANG_LABEL[e.pkg.language], href: `${BASE}/${e.pkg.language}` }, { name: e.pkg.name, href: e.route }, { name: t ? t.title : 'All symbols' }),
     entry: e, pkg: e.pkg, topic: t, total: all.length, sections, guides, key, ...pager(base, r.page, pages), noindexPage: r.page > 1,
     tabs: interfaceTabs(model, { language: e.pkg.language, product: e.product, pkgId: e.pkg.id }), sidebar: { language: e.pkg.language, pkgId: e.pkg.id, topic: t?.slug || (r.type === 'all' ? '-all' : null) },
-    finder: finder(e), toc,
+    finder: finder(e), toc, product: e.product,
   };
 }
 export const idOf = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -213,7 +213,7 @@ function modulesView(model, id) {
     type: 'modules', pageType: 'listing', title: title('Modules', e.pkg.name), heading: e.pkg.language === 'cli' ? `${e.pkg.name} commands` : `${e.pkg.name} modules`, description: `${rows.length} ${e.pkg.language === 'cli' ? 'command families' : 'modules'} of ${e.pkg.name}.`,
     crumbs: crumbs({ name: LANG_LABEL[e.pkg.language], href: `${BASE}/${e.pkg.language}` }, { name: e.pkg.name, href: e.route }, { name: 'Modules' }),
     entry: e, pkg: e.pkg, rows, tabs: interfaceTabs(model, { language: e.pkg.language, product: e.product, pkgId: id }),
-    sidebar: { language: e.pkg.language, pkgId: id, topic: '-modules' }, finder: finder(e), toc: [],
+    sidebar: { language: e.pkg.language, pkgId: id, topic: '-modules' }, finder: finder(e), toc: [], product: e.product,
   };
 }
 
@@ -234,7 +234,7 @@ function moduleView(model, r) {
     crumbs: crumbs({ name: LANG_LABEL[pkg.language], href: `${BASE}/${pkg.language}` }, { name: pkg.name, href: e.route }, { name: cli || pkg.language === 'rest' || pkg.language === 'mcp' ? heading : m.mod.slug }),
     m, entry: e, pkg, source: e.source, sections, commands, cli, version: versionOf(pkg, e.source), ...pager(m.route, r.page, pages, (n) => (n === 1 ? m.route : `${m.route}/-/${n}`)), noindexPage: r.page > 1,
     tabs: interfaceTabs(model, { language: pkg.language, product: e.product, pkgId: pkg.id, sym: family || undefined }),
-    sidebar: { language: pkg.language, pkgId: pkg.id, moduleId: m.mod.id }, finder: finder(e, cli ? 'Command' : ''),
+    sidebar: { language: pkg.language, pkgId: pkg.id, moduleId: m.mod.id }, finder: finder(e, cli ? 'Command' : ''), product: e.product,
     toc: cli ? cliToc(family) : sections.map(([h]) => ({ id: idOf(h), text: h })),
   };
 }

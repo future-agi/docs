@@ -8,6 +8,9 @@ import { legacyRouteOf, legacyRoutes } from './routes.mjs';
 import { formatSignature, typeHtml, highlight } from './render.mjs';
 import { bodyWithoutLede, docHtml, inlineHtml, ledeOf, splitExamples, textOf } from './docs.mjs';
 import { viewFor, importLines, memberGroups, tagTitle, installOf } from './page.mjs';
+import { tocEntries } from './page-symbol.mjs';
+import vm from 'node:vm';
+import { El } from './__fixtures__/mini-dom.mjs';
 import { markdownFor, llmsTxt, packageLlmsTxt, legacyMarkdown } from './markdown.mjs';
 import { rankSymbols, FLAG } from './rank.mjs';
 import { symbolRows } from './search.mjs';
@@ -18,6 +21,8 @@ import { globRe, matchTopic } from './topics.mjs';
 import { counterpartSymbol, interfaceTabs, squash } from './counterparts.mjs';
 import { declarationHtml, paramTable, propertiesTable, restTitle, wrapUnion } from './blocks.mjs';
 import { lintText } from './publish.mjs';
+import { bodySchemaOf, fieldTreeHtml, restExample } from './rest-body.mjs';
+import fs from 'node:fs';
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '__fixtures__/shards');
 const CONFIG = {
@@ -113,6 +118,9 @@ test('plain text, lede and examples: no markup in summaries, the lede is not rep
   assert.equal(ledeOf({ summary: 'Manager class for handling datasets This client can be used in two ways: 1.', markdown: 'Manager class for handling datasets\n\nThis client can be used in two ways:' }), 'Manager class for handling datasets');
   assert.equal(bodyWithoutLede('Create an agent. It runs.\n\nMore.', 'Create an agent.'), 'It runs.\n\nMore.');
   assert.equal(bodyWithoutLede('Create an agent.', 'Create an agent.'), '');
+  const cut = { summary: 'Build a ModelProvider from a vendor:model string (e.g.', markdown: 'Build a ModelProvider from a vendor:model string (e.g.\n`openai:gpt-4o`). It caches.' };
+  assert.equal(ledeOf(cut), 'Build a ModelProvider from a vendor:model string (e.g. `openai:gpt-4o`).', 'a summary cut at an abbreviation becomes the whole sentence');
+  assert.equal(bodyWithoutLede(cut.markdown, ledeOf(cut)), 'It caches.');
   const { markdown, examples } = splitExamples('Body.\n\n#### Example\n\nRun it:\n\n```ts\nrun();\n```\n\n#### Remarks\n\nKeep.');
   assert.equal(examples.length, 1);
   assert.equal(examples[0].title, 'Run it');
@@ -169,6 +177,83 @@ test('REST endpoints are titled by summary or METHOD /path, never by operation i
   for (const s of model.symbols.values()) if (s.kind === 'operation') assert.notEqual(restTitle(s, model), s.rest.operationId);
   assert.equal(tagTitle('run-tests---eval-configs'), 'Run tests: eval configs');
   assert.equal(tagTitle('Run Tests - Eval Configs'), 'Run tests: eval configs');
+});
+
+// REST schemas store their fields as members (the ingest's shape, openapi.mjs), not as a
+// JSON Schema object: the request body block and the example must read those members.
+test('REST request body: a 2-level field tree and an example body built from the schema members', () => {
+  const op = model.symbols.get('rest:futureagi/datasets/createDataset');
+  const body = bodySchemaOf(model, op.rest);
+  assert.ok(body, 'the body schema resolves');
+  assert.deepEqual(body.fields.map((m) => m.name), ['new_dataset_name', 'model_type', 'source', 'tags']);
+  const tree = fieldTreeHtml(model, body, { model, pkgId: 'rest:futureagi' });
+  assert.match(tree, /<code>new_dataset_name<\/code><span class="ref-req"/, 'level 1 with the required mark');
+  assert.match(tree, /<code>kind<\/code>/, 'level 2: the fields of the referenced DatasetSource');
+  assert.match(tree, /href="\/reference\/rest\/futureagi\/schemas\/DatasetSource"/, 'nested schemas link to their page');
+  const ex = restExample(model, op).code;
+  assert.doesNotMatch(ex, /-d '\{\}'/);
+  assert.match(ex, /"new_dataset_name": "<string>"/);
+  assert.match(ex, /"source": \{\s*"kind": "upload"\s*\}/, 'required nested fields, enums print their first value');
+  assert.doesNotMatch(ex, /"model_type"|"tags"/, 'optional fields stay out of the example');
+  assert.match(ex, /^curl -X POST "https:\/\/api\.futureagi\.com\/model-hub\/develops\/create-empty-dataset\/"/, 'the shard sample is kept, only its body is replaced');
+  // A schema without fields: no -d '{}' and no Content-Type for an empty body.
+  const empty = restExample(model, model.symbols.get('rest:futureagi/datasets/refreshDataset')).code;
+  assert.doesNotMatch(empty, /-d |Content-Type/);
+  assert.match(markdownFor(model, '/reference/rest/futureagi/datasets/createDataset'), /"new_dataset_name": "<string>"/, 'the .md twin carries the same example');
+});
+
+test('REST request body on the real shard: no endpoint with a body shows -d \'{}\'', { skip: !fs.existsSync('src/data/reference/rest/futureagi.json') }, () => {
+  const shard = JSON.parse(fs.readFileSync('src/data/reference/rest/futureagi.json', 'utf8'));
+  const real = buildModel([shard], { config: CONFIG });
+  let bodies = 0;
+  for (const s of real.symbols.values()) {
+    if (s.kind !== 'operation' || !s.rest.requestBody) continue;
+    bodies++;
+    assert.doesNotMatch(restExample(real, s).code, /-d '\{\}'/, s.id);
+  }
+  assert.ok(bodies > 700, `${bodies} endpoints with a body`);
+  const act = real.symbols.get('rest:futureagi/v1/v1_self-hosted_activations_create');
+  assert.match(restExample(real, act).code, /"instance_id": "<uuid>"/);
+  assert.match(fieldTreeHtml(real, bodySchemaOf(real, act.rest), {}), /<code>instance_id<\/code><span class="ref-req"/);
+  const queue = fieldTreeHtml(real, bodySchemaOf(real, real.symbols.get('rest:futureagi/model-hub/model-hub_annotation-queues_create').rest), {});
+  assert.match(queue, /<code>name<\/code><span class="ref-req"/);
+  assert.doesNotMatch(queue, /<code>organization<\/code>/, 'read-only fields are not request fields');
+  assert.match(queue, /\d+ read-only fields of <a class="ref-link" href="\/reference\/rest\/futureagi\/schemas\/AnnotationQueue">AnnotationQueue<\/a> are not sent/);
+});
+
+test('"On this page": every member is listed, the first 60 shown, then "Show all N" at the cut', () => {
+  const toc = [{ id: 'import', text: 'Import' }, { id: 'properties', text: 'Properties' }, { id: 'methods', text: 'Methods' }];
+  const memberToc = [...Array.from({ length: 50 }, (_, i) => ({ id: `p${i}`, text: `p${i}`, glyph: 'P', group: 'properties' })), ...Array.from({ length: 73 }, (_, i) => ({ id: `m${i}`, text: `m${i}`, glyph: 'M', group: 'methods' }))];
+  const { entries, total, cut } = tocEntries(toc, memberToc, 60);
+  assert.equal(total, 123);
+  assert.equal(entries.flatMap((e) => e.list).length, 123, 'every member is in the TOC');
+  assert.equal(entries.flatMap((e) => e.list).filter((m) => !m.more).length, 60);
+  assert.deepEqual(cut, { entry: 2, index: 10 }, 'the button follows the 60th entry');
+  assert.equal(tocEntries(toc, memberToc.slice(0, 60), 60).cut, null, 'no button at 60 or fewer');
+  assert.deepEqual(tocEntries(toc, memberToc.slice(0, 50).concat(memberToc.slice(50, 60)).concat(memberToc.slice(60, 70)), 60).cut, { entry: 2, index: 10 });
+  assert.deepEqual(tocEntries([toc[1], toc[2]], memberToc.slice(0, 50).concat(memberToc.slice(110)), 50).cut, { entry: 0, index: 50 }, 'a cut at a group end closes that group');
+});
+
+test('reference-ui.js: "Show all N" reveals every hidden TOC member and retires the button', () => {
+  const listeners = {};
+  const document = { addEventListener: (t, f) => (listeners[t] ||= []).push(f), querySelector: () => null, querySelectorAll: () => [], activeElement: null, createElement: (t) => new El(t) };
+  const ctx = { document, location: { pathname: '/reference/python/omega-agents/OmegaClient', search: '', hash: '' }, URLSearchParams, console, setTimeout, fetch: () => new Promise(() => {}), CSS: { escape: (x) => x } };
+  ctx.window = ctx;
+  ctx.addEventListener = () => {};
+  ctx.requestIdleCallback = () => {};
+  vm.runInNewContext(fs.readFileSync(new URL('../../scripts/reference-ui.js', import.meta.url), 'utf8'), ctx);
+  const item = (i, more) => new El('li', more ? { hidden: '', 'data-g': 'M' } : {}, [new El('a', { href: `#m${i}` })]);
+  const button = new El('button', { type: 'button', class: 'ref-toc-all', 'data-toc-all': '', 'aria-expanded': 'false' });
+  const row = new El('li', { class: 'ref-toc-all-row' }, [button]);
+  const nav = new El('nav', { class: 'ref-toc' }, [new El('ul', { 'data-toc': '' }, [new El('li', {}, [new El('ul', { class: 'ref-toc-members' }, [item(0), item(1), row, item(2, true), item(3, true)])]), new El('li', {}, [new El('ul', {}, [item(4, true)])])])]);
+  const links = () => nav.querySelectorAll('a').filter((a) => !a.closest('[hidden]'));
+  assert.equal(links().length, 2);
+  for (const f of listeners.click) f({ target: button });
+  assert.equal(links().length, 5, 'all members visible after the click');
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+  assert.equal(row.hidden, true);
+  assert.equal(El.focused.getAttribute('href'), '#m2', 'focus moves to the first revealed member');
+  assert.equal(nav.querySelectorAll('.ref-glyph').length, 3, 'revealed entries get their glyph');
 });
 
 test('interface tabs link to counterparts: symbol, package with ?from=, or the interface page', () => {

@@ -5,8 +5,8 @@
  * Strings, not components: a 22k-page build pays no per-row component cost.
  * Every value is escaped here; doc bodies come from docs.mjs.
  */
-import { anchorOf, esc, highlight, signatureHtml, typeHtml } from './render.mjs';
-import { docHtml, inlineHtml, textOf } from './docs.mjs';
+import { anchorOf, breakableIdent, esc, highlight, signatureHtml, typeHtml } from './render.mjs';
+import { docHtml, inlineHtml, summaryText, textOf } from './docs.mjs';
 import { hrefOf, kindLabelOf } from './model.mjs';
 
 export const GLYPH = { constructor: 'C', property: 'P', field: 'P', attribute: 'P', method: 'M', classmethod: 'M', staticmethod: 'M', accessor: 'A', 'enum-member': 'E', key: 'K', 'call-signature': 'M', 'index-signature': 'P' };
@@ -96,6 +96,7 @@ const defaultChip = (d) => (d === undefined || d === null || d === '' ? '' : `<s
 const NONE = '<span class="ref-muted">—</span>';
 /** A description cell: the doc, else a muted dash (none when a default chip already fills the cell). */
 const docCell = (doc, ctx, dflt) => { const h = docHtml(doc, ctx, 5); return h ? `<div class="ref-prose">${h}</div>` : dflt !== undefined && dflt !== null && dflt !== '' ? '' : NONE; };
+const NAME_BREAK = 24; // table names this long or longer get break points at their seams
 const req = '<span class="ref-req" title="required">*<span class="sr-only"> required</span></span>';
 const table = (cls, label, head, rows) => `<div class="ref-table-wrap"><table class="ref-table ${cls}" aria-label="${esc(label)}"><thead><tr>${head.map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
 
@@ -115,7 +116,7 @@ export function paramTable(params, model, ctx, label = 'Parameters') {
     const star = /^\*/.test(p.name) ? '' : p.rest ? (p.kind === 'var-keyword' ? '**' : p.kind === 'var-positional' ? '*' : '...') : '';
     const required = !p.optional && (p.default === undefined || p.default === null) && !p.rest && !/^\*/.test(p.name);
     const chips = [p.kind === 'keyword-only' && 'keyword-only', p.kind === 'positional-only' && 'positional-only'].filter(Boolean).map((c) => `<span class="ref-chip">${c}</span>`).join('');
-    return `<tr${depth ? ` data-depth="${depth}"` : ''}><td><code>${esc(`${star}${prefix}${p.name}`)}</code>${required ? req : ''}${chips}</td><td>${typeHtml(p.type, model) || NONE}</td>${third ? `<td>${defaultChip(p.default)}${docCell(p.doc, ctx, p.default)}</td>` : ''}</tr>`;
+    return `<tr${depth ? ` data-depth="${depth}"` : ''}><td><code>${breakableIdent(`${star}${prefix}${p.name}`, NAME_BREAK)}</code>${required ? req : ''}${chips}</td><td>${typeHtml(p.type, model) || NONE}</td>${third ? `<td>${defaultChip(p.default)}${docCell(p.doc, ctx, p.default)}</td>` : ''}</tr>`;
   });
   return table('ref-params', label, third ? ['Name', 'Type', 'Description'] : ['Name', 'Type'], rows);
 }
@@ -162,20 +163,26 @@ export function propertiesTable(members, model, ctx, { keys = false, label = 'Pr
     if (keys) required = anyReq ? /^Required\[/.test(typed(m)) : anyNot ? !/^NotRequired\[/.test(typed(m)) : false;
     else required = m.kind === 'field' && !m.optional && (m.default === undefined || m.default === null);
     const optional = keys ? ((anyReq || anyNot) && !required) : false;
-    return `<tr id="${esc(anchorOf(m))}"><td><code>${esc(m.name)}</code>${required ? req : ''}${optional ? '<span class="ref-chip ref-chip--muted">optional</span>' : ''}${memberFlags(m)}</td><td>${typeHtml(m.type, model) || NONE}</td><td>${defaultChip(m.default)}${docCell(m.doc, ctx, m.default)}</td></tr>`;
+    return `<tr id="${esc(anchorOf(m))}"><td><code>${breakableIdent(m.name, NAME_BREAK)}</code>${required ? req : ''}${optional ? '<span class="ref-chip ref-chip--muted">optional</span>' : ''}${memberFlags(m)}</td><td>${typeHtml(m.type, model) || NONE}</td><td>${defaultChip(m.default)}${docCell(m.doc, ctx, m.default)}</td></tr>`;
   });
   return table('ref-props', label, ['Name', 'Type', 'Description'], rows);
 }
 export function enumTable(members, ctx) {
   if (!members.length) return '';
-  return table('ref-enum', 'Members', ['Name', 'Value', 'Description'], members.map((m) => `<tr id="${esc(anchorOf(m))}"><td><code>${esc(m.name)}</code></td><td>${m.default !== undefined && m.default !== null ? `<code>${esc(m.default)}</code>` : m.type?.text ? `<code>${esc(m.type.text)}</code>` : NONE}</td><td>${docCell(m.doc, ctx)}</td></tr>`));
+  return table('ref-enum', 'Members', ['Name', 'Value', 'Description'], members.map((m) => `<tr id="${esc(anchorOf(m))}"><td><code>${breakableIdent(m.name, NAME_BREAK)}</code></td><td>${m.default !== undefined && m.default !== null ? `<code>${esc(m.default)}</code>` : m.type?.text ? `<code>${esc(m.type.text)}</code>` : NONE}</td><td>${docCell(m.doc, ctx)}</td></tr>`));
 }
 
-/** One-line signature of a method for its card: 'name(a, b) → R'. */
-function shortSig(m) {
+/** One-line signature of a method for its card: '(a, b?) → R', in Python '(a, b=…, **kwargs) → R'. */
+function shortSig(m, language) {
   const g = m.signatures?.[0];
   if (!g) return m.type?.text ? `: ${m.type.text}` : '';
-  const ps = (g.parameters || []).filter((p) => p.name !== 'self' && p.name !== 'cls').map((p) => `${p.rest ? '...' : ''}${p.name}${p.optional || p.default !== undefined ? '?' : ''}`).join(', ');
+  const py = language === 'python';
+  const one = (p) => {
+    const starred = /^\*/.test(p.name);
+    if (py) return `${!starred && p.rest ? (p.kind === 'var-keyword' ? '**' : '*') : ''}${p.name}${!p.rest && !starred && (p.optional || p.default !== undefined) ? '=…' : ''}`;
+    return `${p.rest ? '...' : ''}${p.name}${p.optional || p.default !== undefined ? '?' : ''}`;
+  };
+  const ps = (g.parameters || []).filter((p) => p.name !== 'self' && p.name !== 'cls').map(one).join(', ');
   const r = g.returns?.type?.text;
   return `(${ps})${r ? ` → ${r}` : ''}`;
 }
@@ -183,7 +190,7 @@ function shortSig(m) {
 export function methodCards(members, ctx, idOf = anchorOf) {
   if (!members.length) return '';
   return `<ul class="ref-member-cards">${members.map((m) => {
-    const sig = shortSig(m);
+    const sig = shortSig(m, ctx?.language);
     const sum = textOf(m.doc?.summary || m.doc?.markdown?.split('\n\n')[0] || '');
     return `<li><a class="ref-member-card" href="#${esc(idOf(m))}"><span class="ref-glyph" data-g="${GLYPH[m.kind] || 'M'}" aria-hidden="true">${GLYPH[m.kind] || 'M'}</span><span class="ref-mc-name"><code>${esc(m.name)}</code><span class="ref-mc-sig">${esc(sig)}</span></span>${m.static ? '<span class="ref-chip">static</span>' : ''}${sum ? `<span class="ref-mc-sum">${esc(sum)}</span>` : ''}</a></li>`;
   }).join('')}</ul>`;
@@ -226,12 +233,12 @@ export function inheritedHtml(groups, model) {
 export function compactRows(list, model) {
   return `<ul class="ref-rows">${list.map((s) => {
     const title = s.kind === 'operation' ? restTitle(s, model) : s.name;
-    return `<li>${glyph(s.kind, kindLabelOf(s))}${sr(kindLabelOf(s) + ' ')}<a href="${esc(hrefOf(model, s.id))}"><code>${esc(title)}</code></a><span class="ref-row-sum">${esc(textOf(s.doc?.summary || ''))}</span>${s.deprecated ? '<span class="ref-chip" data-tone="danger">deprecated</span>' : ''}</li>`;
+    return `<li>${glyph(s.kind, kindLabelOf(s))}${sr(kindLabelOf(s) + ' ')}<a href="${esc(hrefOf(model, s.id))}"><code>${esc(title)}</code></a><span class="ref-row-sum">${esc(summaryText(s.doc))}</span>${s.deprecated ? '<span class="ref-chip" data-tone="danger">deprecated</span>' : ''}</li>`;
   }).join('')}</ul>`;
 }
 /** Member-style cards for 'Start here' and 'Key symbols'. */
 export function symbolCards(list, model) {
-  return `<ul class="ref-sym-cards">${list.map((s) => `<li><a class="ref-sym-card" href="${esc(hrefOf(model, s.id))}">${kindBadge(s)}<code class="ref-sym-name">${esc(s.kind === 'operation' ? restTitle(s, model) : s.name)}</code><span class="ref-sym-sum">${esc(textOf(s.doc?.summary || ''))}</span></a></li>`).join('')}</ul>`;
+  return `<ul class="ref-sym-cards">${list.map((s) => `<li><a class="ref-sym-card" href="${esc(hrefOf(model, s.id))}">${kindBadge(s)}<code class="ref-sym-name">${esc(s.kind === 'operation' ? restTitle(s, model) : s.name)}</code><span class="ref-sym-sum">${esc(summaryText(s.doc))}</span></a></li>`).join('')}</ul>`;
 }
 
 // ── REST titles (2.8) ───────────────────────────────────────────────────────

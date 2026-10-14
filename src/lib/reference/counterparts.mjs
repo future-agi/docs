@@ -133,7 +133,7 @@ function tabHref(model, ctx, lang) {
 /** "Also available as" rows for a symbol: [{ label, name, href }]. */
 export function alsoAvailable(model, sym, pkgId) {
   const out = [];
-  const seen = new Set();
+  const seen = new Set([sym.id]); // a page never lists itself (the operation's calledBy holds its own MCP tool)
   const add = (label, id) => {
     if (!id || seen.has(id)) return;
     const [base, anchor] = id.split('#');

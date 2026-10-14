@@ -80,7 +80,11 @@ export default defineConfig({
     mdx({ optimize: true, rehypePlugins: [rehypeTableAlignToStyle] }),
     sitemap({
       // /reference/-/… are fragments the reference pages load (widgets, nav), not pages.
-      filter: (page) => !notInSitemap.has(new URL(page).pathname.replace(/\/+$/, '') || '/') && !new URL(page).pathname.startsWith('/reference/-/'),
+      // Reference listing pages 2..N (…/-/all/2, …/-/<topic>/2, <module>/-/2) are noindex.
+      filter: (page) => {
+        const p = new URL(page).pathname.replace(/\/+$/, '') || '/';
+        return !notInSitemap.has(p) && !p.startsWith('/reference/-/') && !(p.startsWith('/reference/') && /\/-\/(?:[^/]+\/)?\d+$/.test(p));
+      },
     })
   ],
   markdown: {

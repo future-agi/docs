@@ -11,10 +11,14 @@ import { alsoAvailable, interfaceTabs } from './counterparts.mjs';
 import { learnFor } from './learn.mjs';
 import { anchorOf, esc, shortCommit } from './render.mjs';
 
-/** 'run-tests---eval-configs' or 'Run Tests - Eval Configs' -> 'Run tests: eval configs'. */
+// Words a tag title keeps in capitals or in their brand spelling (not 'Api', 'Mcp', 'V1').
+const TAG_WORDS = { ai: 'AI', api: 'API', mcp: 'MCP', sdk: 'SDK', saml2: 'SAML2', saml: 'SAML', sso: 'SSO', llm: 'LLM', id: 'ID', url: 'URL', http: 'HTTP', json: 'JSON', csv: 'CSV', '2fa': '2FA', totp: 'TOTP', otel: 'OTel', agentcc: 'AgentCC', websocket: 'WebSocket' };
+/** 'run-tests---eval-configs' or 'Run Tests - Eval Configs' -> 'Run tests: eval configs'; 'ai-tools' -> 'AI tools', 'v1' -> 'V1 API'. */
 export function tagTitle(s) {
   const t = String(s).replace(/\s*-{2,}\s*|\s+-\s+/g, ': ').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
-  return t.charAt(0).toUpperCase() + t.slice(1);
+  if (/^v\d+$/.test(t)) return `${t.toUpperCase()} API`;
+  const words = t.split(' ').map((w) => TAG_WORDS[w] || w);
+  return words.join(' ').replace(/^[a-z]/, (c) => c.toUpperCase());
 }
 
 const CLASSY = ['class', 'dataclass', 'pydantic-model', 'exception'];
@@ -182,6 +186,32 @@ export function symbolView(model, id) {
 }
 
 /** 'Source: path:line' for a member; a link only when the repository is public (D7). */
+/**
+ * "On this page" entries (3.4): each block, with the members of its group. Every
+ * member is listed; those past the first `limit` carry `more` (rendered hidden
+ * until "Show all N" reveals them), and `cut` says where the button goes: the
+ * entry and the position of the first hidden member in it.
+ */
+export function tocEntries(toc, memberToc, limit = 60) {
+  const groups = new Map();
+  for (const m of memberToc || []) (groups.get(m.group) || groups.set(m.group, []).get(m.group)).push(m);
+  let n = 0;
+  let cut = null;
+  const entries = (toc || []).map((t, i) => {
+    const list = (groups.get(t.id) || []).map((m) => ({ ...m, more: n++ >= limit }));
+    const at = list.findIndex((m) => m.more);
+    if (!cut && at >= 0) cut = { entry: i, index: at };
+    return { ...t, list };
+  });
+  // The first `limit` members end exactly at a group's end: the button closes that group.
+  if (cut && cut.index === 0 && cut.entry > 0) {
+    let e = cut.entry - 1;
+    while (e > 0 && !entries[e].list.length) e--;
+    if (entries[e].list.length) cut = { entry: e, index: entries[e].list.length };
+  }
+  return { entries, total: n, cut };
+}
+
 export function sourceLine(source, ref) {
   if (!ref?.path) return '';
   const url = sourceUrl(source, ref);

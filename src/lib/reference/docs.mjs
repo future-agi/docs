@@ -272,7 +272,13 @@ export function textOf(s) {
 }
 
 const firstPara = (md) => String(md || '').trim().split(/\n\s*\n/)[0] || '';
-const firstSentence = (t) => { const m = t.match(/^(.+?[.!?])(\s|$)/); return m ? m[1] : t; };
+// A sentence never ends at an abbreviation: 'a vendor:model string (e.g. openai:gpt-4o).' is one.
+const ABBR = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|cf|approx|incl|esp|viz)\.$/i;
+const firstSentence = (t) => {
+  const re = /[.!?](?=\s|$)/g;
+  for (let m; (m = re.exec(t));) { const head = t.slice(0, m.index + 1); if (!ABBR.test(head)) return head; }
+  return t;
+};
 /**
  * The lede of a symbol, as Markdown: the doc summary, unless the extractor's
  * summary runs past the first paragraph (griffe joins lines), then the first
@@ -287,7 +293,14 @@ export function ledeOf(doc) {
     const ts = textOf(doc.summary);
     if (ts.length > tp.length && ts.startsWith(tp)) return para.replace(/\s+/g, ' ');
   }
+  // The extractor cut its summary at an abbreviation ('(e.g.'): take the whole first sentence.
+  if (para && ABBR.test(textOf(sum))) return firstSentence(para.replace(/\s+/g, ' '));
   return sum.length > 400 ? firstSentence(sum) : sum;
+}
+/** A card or row summary as plain text: the doc summary, or the whole first sentence when the summary stops at an abbreviation. */
+export function summaryText(doc) {
+  const s = doc?.summary || '';
+  return textOf(ABBR.test(textOf(s)) ? ledeOf(doc) : s);
 }
 /** The description Markdown with the sentences that repeat the lede removed. */
 export function bodyWithoutLede(markdown, lede) {

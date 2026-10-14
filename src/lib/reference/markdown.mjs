@@ -10,6 +10,7 @@ import { viewFor } from './page.mjs';
 import { mdForTwin, textOf } from './docs.mjs';
 import { readmeOf } from './publish.mjs';
 import { restTitle } from './blocks.mjs';
+import { bodySchemaOf, restExample } from './rest-body.mjs';
 
 export const SITE = 'https://docs.futureagi.com';
 const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\n+/g, ' ');
@@ -50,9 +51,15 @@ function symbolMd(model, v, out) {
     out.push('## Request', '', `\`${r.method.toUpperCase()} ${(model.config.apiBaseUrl || '')}${r.path}\``, '');
     const params = (r.parameters || []).map((p) => ({ ...p, name: `${p.name} (${p.in})`, optional: !p.required }));
     if (params.length) out.push(paramTable(params, ctx), '');
-    if (r.requestBody) out.push(`Body (${r.requestBody.contentType || 'application/json'}): \`${r.requestBody.schema?.text || ''}\``, '');
+    if (r.requestBody) {
+      out.push(`Body (${r.requestBody.contentType || 'application/json'}): \`${r.requestBody.schema?.text || ''}\``, '');
+      const body = bodySchemaOf(model, r);
+      const sent = (body?.fields || []).filter((f) => !f.readonly); // read-only fields stay on the schema's twin
+      if (sent.length) out.push(paramTable(sent, ctx), '');
+    }
     out.push('## Responses', '', ...(r.responses || []).map((x) => `- \`${x.status}\` ${x.description || ''}${x.schema ? ' — `' + x.schema.text + '`' : ''}`), '');
-    for (const sm of (r.samples || []).slice(0, 1)) out.push('## Example', '', '```' + (sm.lang === 'curl' ? 'bash' : sm.lang), sm.code, '```', '');
+    const ex = restExample(model, s);
+    out.push('## Example', '', '```' + ex.lang, ex.code, '```', '');
   }
   if (s.schema) out.push(s.kind === 'tool' ? '## Input' : '## Fields', '', '```json', JSON.stringify(s.schema, null, 2), '```', '');
   if (s.tool?.operation) out.push(`Backed by: [${restTitle(model.symbols.get(s.tool.operation) || s, model)}](${mdUrl(hrefOf(model, s.tool.operation) || '')})`, '');

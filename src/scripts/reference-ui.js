@@ -9,7 +9,8 @@
  *    when the browser is idle, or at once when the reader asks for search or
  *    Ask AI first. A request made before they arrive is replayed after.
  * 3. The '?from=' notice of the interface switch, opening a '#member' inside a
- *    closed disclosure, the TOC scroll-spy, and the page-actions menu.
+ *    closed disclosure, the TOC scroll-spy and its "Show all N", and the
+ *    page-actions menu.
  *
  * Reference pages do not use the client router (BaseLayout `clientRouter`), so
  * this runs once per page load.
@@ -175,6 +176,38 @@ if (location.hash) requestAnimationFrame(openTarget);
   }, { rootMargin: '-15% 0px -75% 0px' });
   for (const id of links.keys()) { const el = document.getElementById(id); if (el) io.observe(el); }
 })();
+
+// "Show all N" in the On this page rail: the TOC holds every member, and those
+// past the first 60 are hidden, their glyph letter in data-g, until this reveals
+// them (spec 3.4).
+function showAllMembers(button) {
+  const toc = button.closest('.ref-toc');
+  if (!toc) return 0;
+  const more = toc.querySelectorAll('li[hidden]');
+  for (const li of more) {
+    const g = li.getAttribute('data-g');
+    const a = li.querySelector('a');
+    if (g && a) {
+      const span = document.createElement('span');
+      span.className = 'ref-glyph';
+      span.setAttribute('data-g', g);
+      span.setAttribute('aria-hidden', 'true');
+      span.textContent = g;
+      a.prepend(span);
+    }
+    li.hidden = false;
+  }
+  button.setAttribute('aria-expanded', 'true');
+  const row = button.closest('li');
+  if (row) row.hidden = true; // nothing left to show: the button goes
+  const first = more[0] && more[0].querySelector('a');
+  if (first) first.focus();
+  return more.length;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest ? e.target.closest('[data-toc-all]') : null;
+  if (b) showAllMembers(b);
+});
 
 // Close an open actions menu on an outside click or Escape.
 document.addEventListener('click', (e) => {

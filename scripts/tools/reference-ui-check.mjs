@@ -13,11 +13,14 @@
  *   U3  home at most 1,800 px tall at 1280
  *   U4  block ids per kind (#parameters on functions with parameters, ...)
  *   U5  v1 HTML URLs land on the v2 URL; v1 .md stubs name an existing twin; #member survives
+ *   U6  "Show all N" in the On this page rail reveals every member (OmegaClient)
  *   U7  sidebar: no symbol links, at most 130 links
  *   U8  interface tabs at 1280, drawer switch at 390, "Reference" current
  *   U9  Copy page copies the .md twin
  *   L1-L5 interface switch targets, the ?from= notice, the /reference 404 helper
- *   S1-S8 symbol search (the ranker over the built indexes) and the modal
+ *   S1-S8 symbol search (the ranker over the built indexes) and the modal;
+ *       S7 times the modal in the page: warm keystroke to symbol rows at most 100 ms,
+ *       cold open to the first result at most 1.5 s at 4x CPU throttle
  * Exit 1 when a check fails.
  */
 import fs from 'node:fs';
@@ -226,6 +229,44 @@ for (const theme of ['dark', 'light']) {
   const clip = await page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
   const twin = await (await fetch(`${BASE}/reference/typescript/omega-core/defineTool.md`)).text();
   check('U9 copy page', clip.replace(/\n+$/, '') === twin.replace(/\n+$/, ''), { clip: clip.length, twin: twin.length });
+  // U6: "Show all N" on a class with more than 60 members reveals every member.
+  await page.goto(`${BASE}/reference/python/omega-agents/OmegaClient`, { waitUntil: 'load', timeout: 180000 });
+  const tocCount = () => page.evaluate(() => { const a = [...document.querySelectorAll('.ref-rail .ref-toc-members a')]; return { all: a.length, visible: a.filter((x) => x.offsetParent !== null).length, label: document.querySelector('.ref-rail .ref-toc-all')?.textContent || '' }; });
+  const before = await tocCount();
+  await page.click('.ref-rail .ref-toc-all').catch(() => {});
+  const after = await tocCount();
+  const n = Number((before.label.match(/\d+/) || [0])[0]);
+  check('U6 Show all', before.visible === 60 && n === before.all && after.visible === before.all, { before, after: after.visible });
+  // S7: keystroke to rendered symbol rows (the modal's own path, measured in the page).
+  for (const rate of [1, 4]) {
+    const cdp = await page.context().newCDPSession(page);
+    await page.goto(`${BASE}/reference/typescript/omega-core`, { waitUntil: 'load', timeout: 180000 });
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate });
+    const t0 = Date.now();
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
+    await page.waitForSelector('#search-input', { state: 'visible', timeout: 30000 });
+    await page.fill('#search-input', 'createOmega');
+    await page.waitForSelector('#search-results .result-symbol', { timeout: 60000 }).catch(() => {});
+    const cold = Date.now() - t0;
+    const warm = await page.evaluate(async () => {
+      const input = document.getElementById('search-input');
+      const res = document.getElementById('search-results');
+      const out = [];
+      for (const q of ['OmegaRuntime', 'defineTool', 'agent', 'createOm', 'Dataset', 'memory']) {
+        const t = performance.now();
+        const done = new Promise((resolve) => { const mo = new MutationObserver(() => { if (res.querySelector('.result-symbol')) { mo.disconnect(); resolve(performance.now() - t); } }); mo.observe(res, { childList: true, subtree: true }); setTimeout(() => { mo.disconnect(); resolve(-1); }, 5000); });
+        input.value = q;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        out.push(Math.round(await done));
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      return out;
+    });
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    await cdp.detach();
+    if (rate === 4) check('S7 cold open to first result (4x CPU)', cold <= 1500, { ms: cold });
+    else check('S7 warm keystroke to symbol rows', warm.every((x) => x >= 0 && x <= 100), { warm, cold });
+  }
   // L1, L2, L5: tab targets.
   const tabHref = async (route, label) => { await page.goto(BASE + route, { waitUntil: 'load' }); return page.evaluate((l) => [...document.querySelectorAll('.nav-tabs-row .nav-tab')].find((a) => a.textContent.trim() === l)?.getAttribute('href'), label); };
   check('L1 OmegaClient Python -> TypeScript', (await tabHref('/reference/python/omega-agents/OmegaClient', 'TypeScript')) === '/reference/typescript/omega-sdk/client/OmegaClient', await tabHref('/reference/python/omega-agents/OmegaClient', 'TypeScript'));
