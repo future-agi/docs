@@ -127,6 +127,51 @@ export function excludedBy(cfg) {
  * @param {object[]} shards parsed shards
  * @param {{fixtures?: boolean, config?: object}} opts
  */
+/**
+ * A Python type with its forward references unquoted: `'AgentSpec'` prints as AgentSpec (recheck P2).
+ * Strings stay strings inside Literal[...] and in default values (`mode: str = 'Fast'`); refs move with the text.
+ */
+export function unquoteForwardRefs(tt) {
+  const text = tt?.text;
+  if (typeof text !== 'string' || !/['"][A-Za-z_]/.test(text)) return tt;
+  const drop = [];
+  const brackets = [];
+  let paren = 0;
+  let dflt = null; // the paren depth of the default value being read, if any
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '[') brackets.push(/Literal\s*$/.test(text.slice(0, i)));
+    else if (c === ']') brackets.pop();
+    else if (c === '(') paren++;
+    else if (c === ')') { paren--; if (dflt !== null && paren < dflt) dflt = null; }
+    else if (c === ',' && dflt === paren && !brackets.length) dflt = null;
+    else if (c === '=' && !'=!<>'.includes(text[i - 1] || '') && text[i + 1] !== '=' && text[i + 1] !== '>') dflt = paren;
+    else if (c === "'" || c === '"') {
+      const m = text.slice(i).match(/^(['"])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?:\[[^'"\]]*\])?)\1/);
+      if (!m) { const end = text.indexOf(c, i + 1); if (end > i) i = end; continue; }
+      if (dflt === null && !brackets.includes(true) && /^[A-Z]|\./.test(m[2])) drop.push(i, i + m[0].length - 1);
+      i += m[0].length - 1;
+    }
+  }
+  if (!drop.length) return tt;
+  const shift = (p) => drop.filter((d) => d < p).length;
+  let out = '';
+  for (let i = 0; i < text.length; i++) if (!drop.includes(i)) out += text[i];
+  return { ...tt, text: out, ...(tt.refs ? { refs: tt.refs.map((r) => ({ ...r, start: r.start - shift(r.start), end: r.end - shift(r.end) })) } : {}) };
+}
+/** Every type text of a Python symbol (signatures, parameters, returns, members, bases), forward references unquoted. */
+function unquotePyTypes(o, depth = 0) {
+  if (!o || typeof o !== 'object' || depth > 14) return;
+  const isType = (v) => v && typeof v === 'object' && !Array.isArray(v) && typeof v.text === 'string';
+  if (Array.isArray(o)) { o.forEach((v, i) => { if (isType(v)) o[i] = unquoteForwardRefs(v); else unquotePyTypes(v, depth + 1); }); return; }
+  for (const [k, v] of Object.entries(o)) {
+    if (k === 'doc' || k === 'source') continue;
+    if (k === 'value' || k === 'default') continue; // a value's strings stay strings
+    if (isType(v) && (k === 'type' || k === 'text' || Array.isArray(v.refs))) o[k] = unquoteForwardRefs(v);
+    else if (v && typeof v === 'object') unquotePyTypes(v, depth + 1);
+  }
+}
+
 export function buildModel(shards, opts = {}) {
   const cfg = opts.config || referenceConfig();
   const excluded = excludedBy(cfg);
@@ -160,6 +205,7 @@ export function buildModel(shards, opts = {}) {
     for (const s of shard.symbols) {
       if (excluded(s)) { excludedIds.add(s.id); const m = modules.get(s.module); if (m) m.excluded = (m.excluded || 0) + 1; continue; }
       if (symbols.has(s.id)) { problems.push(`duplicate symbol ${s.id}`); continue; }
+      if (pkg.language === 'python') { unquotePyTypes(s.signatures); unquotePyTypes(s.members); unquotePyTypes(s.extends); if (s.type && !['attribute', 'variable'].includes(s.kind)) s.type = unquoteForwardRefs(s.type); }
       symbols.set(s.id, s);
       symModule.set(s.id, s.module);
       entry.symbolIds.push(s.id);

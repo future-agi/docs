@@ -11,6 +11,8 @@ import { esc } from './render.mjs';
 import { tagTitle } from './page-symbol.mjs';
 
 export const INLINE_MODULES = 24;
+/** The package an interface's sidebar lists first, outside the groups (plan SP1-16: the CLI leads with omega). */
+const LEAD = { cli: 'cli:omega' };
 
 const link = (cur) => (href, label, o = {}) => {
   const here = href === cur;
@@ -54,8 +56,13 @@ export function sidebarHtml(model, ctx = {}) {
     h += `<ul class="ref-nav">${`<li>${a(BASE, 'Overview')}</li>`}${['typescript', 'python', 'cli', 'rest', 'mcp'].filter((l) => model.routes.has(`${BASE}/${l}`)).map((l) => `<li>${a(`${BASE}/${l}`, LANG_LABEL[l] + (l === 'rest' ? ' API' : l === 'mcp' ? ' server' : ''))}</li>`).join('')}</ul>`;
   } else {
     h += `<ul class="ref-nav"><li>${a(`${BASE}/${ctx.language}`, 'Overview')}</li></ul>`;
-    for (const p of productGroups(model, ctx.language)) {
+    for (const p0 of productGroups(model, ctx.language)) {
+      // The interface's lead package (the omega command on the CLI) comes first, on its own, not inside a group.
+      const leadId = LEAD[ctx.language];
+      const lead = leadId ? p0.groups.flatMap((g) => g.packages).find((e) => e.pkg.id === leadId) : null;
+      const p = lead ? { ...p0, groups: p0.groups.map((g) => ({ ...g, packages: g.packages.filter((e) => e !== lead) })).filter((g) => g.packages.length) } : p0;
       h += `<p class="ref-product">${esc(p.label)}</p>`;
+      if (lead) { const open = lead.pkg.id === ctx.pkgId; h += `<ul class="ref-nav ref-pkgs ref-pkgs--flat"><li>${a(lead.route, lead.pkg.name, { cls: `is-mono${open ? ' is-open' : ''}` })}${open ? packageItems(model, lead, ctx, a) : ''}</li></ul>`; }
       const flat = p.groups.length === 1 && p.groups[0].packages.length <= 3;
       // A group that holds one package needs no disclosure: those packages are listed flat, first.
       const singles = flat ? [] : p.groups.filter((g) => g.packages.length === 1);

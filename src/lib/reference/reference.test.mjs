@@ -6,7 +6,7 @@ import { readShards } from './load.mjs';
 import { BASE, buildModel, hrefOf, routeOf, sectionsOf, sourceUrl, summaryOf, kindLabelOf } from './model.mjs';
 import { legacyRouteOf, legacyRoutes } from './routes.mjs';
 import { formatSignature, typeHtml, highlight } from './render.mjs';
-import { bodyWithoutLede, docHtml, inlineHtml, ledeOf, splitExamples, textOf } from './docs.mjs';
+import { bodyWithoutLede, docHtml, inlineHtml, ledeOf, splitExamples, summaryText, textOf } from './docs.mjs';
 import { viewFor, importLines, memberGroups, tagTitle, installOf } from './page.mjs';
 import { tocEntries } from './page-symbol.mjs';
 import vm from 'node:vm';
@@ -120,9 +120,21 @@ test('plain text, lede and examples: no markup in summaries, the lede is not rep
   // "It ..." right after the lede needs the lede: the paragraph stays whole.
   assert.equal(bodyWithoutLede('Create an agent. It runs.\n\nMore.', 'Create an agent.'), 'Create an agent. It runs.\n\nMore.');
   assert.equal(bodyWithoutLede('Create an agent.', 'Create an agent.'), '');
+  // The pronoun opens the next paragraph (defineTool), or the doc itself: the lede goes in front, in one paragraph (R1-3).
+  assert.equal(bodyWithoutLede('Define a tool from a full definition.\n\nIt returns the definition unchanged.\n\nMore.', 'Define a tool from a full definition.'), 'Define a tool from a full definition. It returns the definition unchanged.\n\nMore.');
+  assert.equal(bodyWithoutLede('This never retries.', 'Run once'), 'Run once. This never retries.');
+  assert.equal(bodyWithoutLede('Create an agent.\n\nThe model is required.', 'Create an agent.'), 'The model is required.');
+  // A summary that runs past its paragraph, or stops at the start of a list, is cut to a sentence.
+  assert.equal(summaryText({ summary: 'Client for API key operations This client can be used in two ways: 1.', markdown: 'Client for API key operations\n\nThis client can be used in two ways:' }), 'Client for API key operations');
+  assert.equal(summaryText({ summary: 'Score a run in two passes: 1.', markdown: 'Score a run in two passes: 1. Grade. 2. Rank.' }), 'Score a run in two passes.');
+  assert.equal(summaryText({ summary: 'Build a brief by: 1.', markdown: 'Build a brief by: 1. Reading. 2. Writing.' }), 'Build a brief.');
+  assert.equal(summaryText({ summary: 'Constraints: minimum: 1.', markdown: 'Constraints: minimum: 1.' }), 'Constraints: minimum: 1.', 'a value, not a list');
   const cut = { summary: 'Build a ModelProvider from a vendor:model string (e.g.', markdown: 'Build a ModelProvider from a vendor:model string (e.g.\n`openai:gpt-4o`). Results are cached.' };
   assert.equal(ledeOf(cut), 'Build a ModelProvider from a vendor:model string (e.g. `openai:gpt-4o`).', 'a summary cut at an abbreviation becomes the whole sentence');
   assert.equal(bodyWithoutLede(cut.markdown, ledeOf(cut)), 'Results are cached.');
+  // A quoted '> **example**' section (Python docstrings) is an Example section too.
+  const quoted = splitExamples('Body.\n\n> **example**\n> ```python\n> run()\n> ```');
+  assert.deepEqual([quoted.markdown, quoted.examples.length, quoted.examples[0].code], ['Body.', 1, 'run()']);
   const { markdown, examples } = splitExamples('Body.\n\n#### Example\n\nRun it:\n\n```ts\nrun();\n```\n\n#### Remarks\n\nKeep.');
   assert.equal(examples.length, 1);
   assert.equal(examples[0].title, 'Run it');
@@ -188,8 +200,10 @@ test('TypedDict keys mark required and optional; enum members print values; decl
 
 test('REST endpoints are titled by summary or METHOD /path, never by operation id', () => {
   for (const s of model.symbols.values()) if (s.kind === 'operation') assert.notEqual(restTitle(s, model), s.rest.operationId);
-  assert.equal(tagTitle('run-tests---eval-configs'), 'Run tests: eval configs');
+  assert.equal(tagTitle('run-tests---eval-configs'), 'Run test eval configs');
   assert.equal(tagTitle('Run Tests - Eval Configs'), 'Run tests: eval configs');
+  assert.equal(tagTitle('agentcc'), 'Agent Command Center');
+  assert.equal(tagTitle('agentcc', { names: false }), 'AgentCC');
 });
 
 // REST schemas store their fields as members (the ingest's shape, openapi.mjs), not as a
@@ -395,7 +409,7 @@ test('search index files are packed and unpack to the same rows', async () => {
 import { constantParts, throwsRows, restTitleText, whereText } from './blocks.mjs';
 import { cliLede, cleanDoc } from './docs.mjs';
 import { readmeOf } from './publish.mjs';
-import { excludedBy } from './model.mjs';
+import { excludedBy, unquoteForwardRefs } from './model.mjs';
 import { usesOf } from './rank.mjs';
 
 test('a TypeScript class whose constructor is on the class itself gets a Constructor block', () => {
@@ -426,14 +440,23 @@ test('Throws rows: the error name moves from the text into the Type column', () 
   assert.deepEqual(rows.map((r) => [r.type?.text || '', r.doc?.markdown]), [['Error', 'When `id` is blank.'], ['Error', 'When a connector id is unknown.'], ['', 'Errors are rare.'], ['TypeError', 'x']]);
 });
 
-test('REST titles: no leading METHOD /path, a clause or a cut at a word, the area when the title names nothing', () => {
+test('REST titles: no leading METHOD /path, never cut mid-sentence, the area when the title names nothing', () => {
   const op = (summary, path, method = 'get') => ({ kind: 'operation', doc: { summary }, rest: { method, path } });
   assert.equal(restTitleText(op('POST /accounts/organization/invite/ Create invites for one or more email addresses.', '/accounts/organization/invite/', 'post')), 'Create invites for one or more email addresses');
   assert.equal(restTitleText(op('Get remaining count.', '/accounts/2fa/recovery-codes/')), '2FA: Get remaining count');
-  assert.equal(restTitleText(op('Non-terminal per-call status ping (currently only ongoing): the SDK marks a row', '/simulate/calls/{id}/ping/', 'post')), 'Non-terminal per-call status ping (currently only ongoing)');
-  assert.match(restTitleText(op('Create a single row with empty cells pre-created for every column in the dataset.', '/model-hub/rows/', 'post')), /^Create a single row with empty cells pre-created for.*…$/);
+  assert.equal(restTitleText(op('Non-terminal per-call status ping (currently only ongoing): the SDK marks a row as still in progress for the dashboard', '/simulate/calls/{id}/ping/', 'post')), 'Non-terminal per-call status ping (currently only ongoing)');
+  // Up to 100 characters the whole sentence is the title (recheck R1-6: no '…').
+  assert.equal(restTitleText(op('Create a single row with empty cells pre-created for every column.', '/model-hub/rows/', 'post')), 'Create a single row with empty cells pre-created for every column');
+  // Longer: without its parentheticals, else its clause, else no title (the page falls back to the path).
+  assert.equal(restTitleText(op('Return non-template graphs whose non-draft versions (active or inactive) can be used as a reference version.', '/agent-playground/graphs/referenceable/')), 'Return non-template graphs whose non-draft versions can be used as a reference version');
+  assert.equal(restTitleText(op('Soft-deactivate an organization membership and cascade the change to every workspace membership that the member holds today.', '/accounts/organization/members/remove/', 'post')), '');
+  assert.equal(restTitleText(op('Get paginated list of call executions for the organization Query Parameters: - search: filter by phone number', '/simulate/call-executions/')), 'Get paginated list of call executions for the organization');
+  // A heading and a sentence run together, and a trailing 'METHOD /path' (the endpoint bar shows it).
+  assert.equal(restTitleText(op('Complete AWS Marketplace customer signup This endpoint is called after token verification to create a new user account.', '/accounts/aws-marketplace/signup/', 'post')), 'Complete AWS Marketplace customer signup');
+  assert.equal(restTitleText(op('Get current task configuration for a project GET /api/trace-error-task/<project_id>/', '/tracer/trace-error-task/{project_id}/')), 'Get current task configuration for a project');
   assert.equal(restTitleText(op('Supports two modes: 1.', '/model-hub/x/upload/', 'post')), '');
-  assert.equal(whereText({ kind: 'operation', module: 'none', rest: { method: 'get', path: '/a/' } }, model), 'Endpoint in GET /a/');
+  // A row with no summary names the endpoint's area, never its own path (recheck R1-5).
+  assert.equal(whereText({ kind: 'operation', module: 'none', rest: { method: 'get', path: '/a/' } }, model), 'Endpoint');
 });
 
 test('CLI ledes: a stray help line is no lede', () => {
@@ -468,4 +491,14 @@ test('search rows carry how many pages use a symbol; the rank weighs it', () => 
   assert.ok(rows.some((r) => usesOf(r[9]) > 0) || rows.every((r) => !(r[9] & FLAG.used)));
   const r = (name, uses) => [name, 'function', 'p', 'typescript', `/x/${name}`, '', '', '', '', uses ? FLAG.used | FLAG.root | (uses << 4) : FLAG.root];
   assert.equal(rankSymbols([r('runRarely', 0), r('runAgent', 50)], 'run')[0][0], 'runAgent');
+});
+
+test('Python forward references print without quotes; Literal strings and default values keep theirs', () => {
+  const u = (text) => unquoteForwardRefs({ text }).text;
+  assert.equal(u("(self, spec: 'AgentSpec') -> 'AgentSpec'"), '(self, spec: AgentSpec) -> AgentSpec');
+  assert.equal(u("Optional['Foo']"), 'Optional[Foo]');
+  assert.equal(u("Literal['Fast', 'slow']"), "Literal['Fast', 'slow']");
+  assert.equal(u("(mode: str = 'Fast', other: 'Bar' = None)"), "(mode: str = 'Fast', other: Bar = None)");
+  const r = unquoteForwardRefs({ text: "(a: 'Foo') -> Run", refs: [{ start: 14, end: 17, target: 'x' }] });
+  assert.equal(r.text.slice(r.refs[0].start, r.refs[0].end), 'Run');
 });

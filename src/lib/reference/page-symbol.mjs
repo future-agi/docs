@@ -6,7 +6,7 @@
  */
 import { BASE, LANG_LABEL, byListing, hrefOf, kindLabelOf, routeOf, sourceUrl } from './model.mjs';
 import { bodyWithoutLede, codeCard, docHtml, inlineHtml, ledeOf, splitExamples, textOf } from './docs.mjs';
-import { GLYPH, LEAD_PATH, compactRows, contractHtml, declarationHtml, enumTable, inheritedHtml, isPublic, kindToken, methodCards, methodDetail, propertiesTable, restTitle } from './blocks.mjs';
+import { GLYPH, LEAD_PATH, TAIL_PATH, compactRows, contractHtml, declarationHtml, enumTable, inheritedHtml, isPublic, kindToken, methodCards, methodDetail, propertiesTable, restTitle } from './blocks.mjs';
 import { alsoAvailable, interfaceTabs } from './counterparts.mjs';
 import { learnFor } from './learn.mjs';
 import { anchorOf, esc, shortCommit } from './render.mjs';
@@ -70,8 +70,18 @@ export function badgesOf(sym, pkg) {
 
 export const versionOf = (pkg, source) => [pkg.version, source?.commit && shortCommit(source.commit)].filter(Boolean).join(' · ');
 
-/** Previous and next symbol in the same topic (or module), in listing order. */
+/**
+ * Previous and next symbol in the same topic (or module), in listing order. A package's Start here symbols
+ * (config `featured`) lead to each other in that order instead: createOmega, agent, tool, runAgent, not
+ * their alphabetical neighbours.
+ */
 function neighbours(model, s, e, m) {
+  const featured = ((model.config.featured || {})[e.pkg.id] || []).filter((id) => id.startsWith(`${e.pkg.id}/`) && model.symbols.has(id) && hrefOf(model, id));
+  const fi = featured.indexOf(s.id);
+  if (fi >= 0 && featured.length > 1) {
+    const atF = (k) => (k >= 0 && k < featured.length ? (() => { const x = model.symbols.get(featured[k]); return { name: x.kind === 'operation' ? restTitle(x, model) : x.name, href: hrefOf(model, x.id) }; })() : null);
+    return { prev: atF(fi - 1), next: atF(fi + 1) };
+  }
   const t = model.symTopic.get(s.id);
   const list = (t ? t.symbols : m.symbols).filter((x) => !x.id.startsWith('cli:'));
   const sorted = t ? list : [...list].sort(byListing);
@@ -100,8 +110,11 @@ export function symbolView(model, id) {
 
   // Lede, description, examples. An endpoint's summary that starts with its own 'METHOD /path' loses it
   // (the H1 and the endpoint bar already say it); one that is nothing else is no lede.
-  const lede = s.kind === 'operation' ? ledeOf(s.doc).replace(LEAD_PATH, '').replace(/^[a-z]/, (c) => c.toUpperCase()) : ledeOf(s.doc);
-  const split = splitExamples(bodyWithoutLede(s.doc?.markdown || '', lede));
+  // A trailing 'GET /api/…' (the endpoint bar shows the real method and path) goes from the lede too; the
+  // description drops the sentence the lede came from.
+  const ledeFull = s.kind === 'operation' ? ledeOf(s.doc).replace(LEAD_PATH, '').replace(/^[a-z]/, (c) => c.toUpperCase()) : ledeOf(s.doc);
+  const lede = s.kind === 'operation' ? ledeFull.replace(TAIL_PATH, '') : ledeFull;
+  const split = splitExamples(bodyWithoutLede(s.doc?.markdown || '', ledeFull));
   const descriptionHtml = split.markdown ? docHtml(split.markdown, ctx, 4) : '';
   // An example under the Example heading needs no "Example" title of its own (plan SP2-1).
   const examples = split.examples.map((x) => codeCard(x.code, x.lang || (pkg.language === 'python' ? 'python' : 'ts'), /^(Examples?|Usage)$/i.test(x.title) ? '' : x.title));
@@ -141,18 +154,22 @@ export function symbolView(model, id) {
   const isTypedDict = s.kind === 'typed-dict';
   const fieldsMode = s.kind === 'dataclass' || s.kind === 'pydantic-model';
   const memberToc = [];
-  const add = (gid, label, list) => { if (!list.length) return; T(gid, label); for (const x of list) memberToc.push({ id: anchorOf(x), text: x.name, glyph: GLYPH[isTypedDict && PROP.includes(x.kind) ? 'key' : x.kind] || 'M', group: secId(gid) }); };
+  // `listed: false`: the group's entry only, not one rail entry per member (a folded properties table).
+  const add = (gid, label, list, listed = true) => { if (!list.length) return; T(gid, label); if (listed) for (const x of list) memberToc.push({ id: anchorOf(x), text: x.name, glyph: GLYPH[isTypedDict && PROP.includes(x.kind) ? 'key' : x.kind] || 'M', group: secId(gid) }); };
   // Constructor: a 'constructor' member, or the class's own signature (Python __init__, and TypeScript
   // classes whose extractor put the constructor on the class: AgentCC, Dataset, every traceAI instrumentor).
   const ctorSigs = g.constructors.flatMap((c) => c.signatures || []);
   const ownCtor = isClass && !ctorSigs.length && s.signatures?.length ? s.signatures : [];
-  const constructors = (fieldsMode && g.properties.length ? [] : [...ctorSigs, ...ownCtor]).map((sg) => ({ sig: sg, contract: contractHtml(sg, model, ctx, { h: 'h3', pre: null }) }));
+  const constructors = (fieldsMode && g.properties.length ? [] : [...ctorSigs, ...ownCtor]).map((sg) => ({ sig: namedConstructor(sg, s.name), contract: contractHtml(sg, model, ctx, { h: 'h3', pre: null }) }));
   if (constructors.length) T('constructor', 'Constructor');
   const collapseMethods = g.methods.length > BIG_CLASS;
   const propLabel = isTypedDict ? 'Keys' : fieldsMode ? 'Fields' : 'Properties';
   const propsTable = g.properties.length ? propertiesTable(g.properties, model, ctx, { keys: isTypedDict, label: propLabel }) : '';
+  // A class's long properties table folds (OmegaRuntime: 41 rows). Fields of a dataclass or model, keys of a
+  // TypedDict and properties of an interface are what readers come for: they stay open (recheck R1-15).
+  const foldProps = isClass && !fieldsMode && g.properties.length > MANY_PROPS;
   const membersHtml = {
-    properties: propsTable && g.properties.length > MANY_PROPS ? `<details class="ref-more ref-props-more"><summary>Show all ${g.properties.length} ${propLabel.toLowerCase()}</summary>${propsTable}</details>` : propsTable,
+    properties: propsTable && foldProps ? `<details class="ref-more ref-props-more"><summary>Show all ${g.properties.length} ${propLabel.toLowerCase()}</summary>${propsTable}</details>` : propsTable,
     // Folded details are their own index: no cards above them (they would repeat every signature).
     methods: g.methods.length && !collapseMethods ? methodCards(g.methods, ctx) : '',
     methodDetails: g.methods.map((x) => methodDetail(x, model, ctx, sourceLine(e.source, x.source), { collapsed: collapseMethods })).join(''),
@@ -165,7 +182,7 @@ export function symbolView(model, id) {
   const methodsFirst = isClass && !fieldsMode;
   const propId = isTypedDict ? 'keys' : fieldsMode ? 'fields' : 'properties';
   if (methodsFirst) add('methods', 'Methods', g.methods);
-  add(propId, propLabel, g.properties);
+  add(propId, propLabel, g.properties, !foldProps);
   add('accessors', 'Accessors', g.accessors);
   add('members', 'Members', g.enumMembers);
   if (!methodsFirst) add('methods', 'Methods', g.methods);
@@ -196,7 +213,8 @@ export function symbolView(model, id) {
     crumbs: [{ name: 'Reference', href: BASE }, ...trail].map((c, i, a) => (i === a.length - 1 ? { name: c.name } : c)),
     sym: s, mod: m, entry: e, pkg, source: e.source, kindLabel, kindToken: kindToken(s.kind), badges: badgesOf(s, pkg),
     version: versionOf(pkg, e.source), commit: e.source?.commit || '', repo: e.source?.repo || '',
-    hasMethods: g.methods.length > 0, ledeHtml: inlineHtml(lede, ctx), imports, importOwn, declHtml, sigs, constructors, fieldsMode, methodsFirst, propId, propLabel, collapseMethods,
+    // An endpoint whose title is its summary needs no lede that says it again.
+    hasMethods: g.methods.length > 0, ledeHtml: s.kind === 'operation' && textOf(lede).replace(/[.!?]$/, '').toLowerCase() === String(name).toLowerCase() ? '' : inlineHtml(lede, ctx), imports, importOwn, declHtml, sigs, constructors, fieldsMode, methodsFirst, propId, propLabel, collapseMethods,
     descriptionHtml, examples, membersHtml, memberToc, implementedBy, learn, also, srcUrl, ctx,
     replacementHref: s.deprecated?.replacement ? hrefOf(model, s.deprecated.replacement) : null,
     replacementName: s.deprecated?.replacement ? s.deprecated.replacement.split('/').pop().replace('#', '.') : null,
@@ -204,6 +222,17 @@ export function symbolView(model, id) {
     sidebar: { route, language: pkg.language, pkgId: pkg.id, moduleId: m.mod.id, topic: topic?.slug || null },
     finder: { language: LANG_LABEL[pkg.language], package: pkg.name, kind: kindLabel }, mdHref: `${route}.md`, product: e.product,
   };
+}
+
+/** A constructor signature with its class name: 'new (options: …)' prints as 'new OmegaRuntime(options: …)'. */
+export function namedConstructor(sig, name) {
+  const text = sig?.text?.text || '';
+  const m = text.match(/^new\s*(?=[<(])/);
+  if (!m || !name) return sig;
+  const at = m[0].length;
+  const add = (m[0].endsWith(' ') ? '' : ' ') + name;
+  const shift = add.length;
+  return { ...sig, text: { ...sig.text, text: `${text.slice(0, at).trimEnd()} ${name}${text.slice(at)}`, refs: (sig.text.refs || []).map((r) => (r.start >= at ? { ...r, start: r.start + shift, end: r.end + shift } : r)) } };
 }
 
 /** True when a class, interface or enum declaration would print only its keyword and name. */

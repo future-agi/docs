@@ -10,7 +10,7 @@ import { interfaceTabs } from './counterparts.mjs';
 import { readmeOf } from './publish.mjs';
 import { badgesOf, importLines, memberGroups, symbolView, tagTitle, versionOf } from './page-symbol.mjs';
 import { pageTitle, usagesOf } from './learn.mjs';
-import { restTitle } from './blocks.mjs';
+import { cardWorthy, restTitle } from './blocks.mjs';
 
 export { importLines, memberGroups, badgesOf };
 export const START_HERE = 6;
@@ -153,14 +153,19 @@ function importOf(e) {
   if (pkg.language === 'python') { const p = e.rootModule?.mod.importPath || e.modules[0]?.mod.importPath; return p ? `import ${p}` : null; }
   return null;
 }
-/** Start here: config `featured`, then symbols the docs use most, classes and functions first. */
-function startHere(model, e) {
-  const featured = (model.config.featured || {})[e.pkg.id] || [];
-  const out = featured.map((id) => model.symbols.get(id)).filter(Boolean);
+/**
+ * Start here: config `featured`, then symbols the docs use most, classes and functions first. Every card
+ * has a summary it can stand on (cardWorthy): a featured symbol without one gives its place to the next
+ * documented symbol, so no card is blank or broken (recheck R1-4). `featured: { id: [] }` turns Start here off.
+ */
+export function startHere(model, e) {
+  const cfg = model.config.featured || {};
+  if (Array.isArray(cfg[e.pkg.id]) && cfg[e.pkg.id].length === 0) return [];
+  const out = (cfg[e.pkg.id] || []).map((id) => model.symbols.get(id)).filter((s) => s && cardWorthy(s));
   const rank = (s) => (['class', 'function', 'module-function', 'dataclass', 'pydantic-model', 'command', 'operation', 'tool'].includes(s.kind) ? 0 : 1);
-  const pool = e.symbolIds.map((id) => model.symbols.get(id)).filter((s) => !out.includes(s) && !s.name.startsWith('_') && (!s.id.startsWith('cli:') || s.slug === model.modules.get(s.module)?.mod.slug));
-  // Documented symbols first (a blank card says nothing), then the ones the docs use most.
-  pool.sort((a, b) => documented(b) - documented(a) || usagesOf(model, b).length - usagesOf(model, a).length || rank(a) - rank(b) || byListing(a, b));
+  const pool = e.symbolIds.map((id) => model.symbols.get(id)).filter((s) => !out.includes(s) && !s.name.startsWith('_') && (!s.id.startsWith('cli:') || s.slug === model.modules.get(s.module)?.mod.slug) && cardWorthy(s));
+  // The ones the docs use most, then classes and functions.
+  pool.sort((a, b) => usagesOf(model, b).length - usagesOf(model, a).length || rank(a) - rank(b) || byListing(a, b));
   for (const s of pool) { if (out.length >= START_HERE) break; if (usagesOf(model, s).length || out.length < 3) out.push(s); }
   return out.slice(0, START_HERE);
 }
@@ -185,8 +190,11 @@ function packageView(model, id) {
   if (topics.length || moduleTopics.length) toc.push({ id: 'topics', text: 'Topics' });
   else if (modules.length && modules.length <= 24) toc.push({ id: 'modules', text: cli ? 'Commands' : 'Modules' });
   if (inline.length) toc.push({ id: 'symbols', text: 'Symbols' });
+  // A CLI whose one command renders here in full (agent-harness, the kits: usage, subcommands, options, exit codes)
+  // is that command's page, with a command page's budget; omega, whose families have pages of their own, stays a package page.
+  const commandPage = cli && rootCommands.length > 0 && !e.subModules.length;
   return {
-    type: 'package', pageType: 'package', title: title(pkg.name), heading: pkg.name, description: plain(e.summary) || pkg.name,
+    type: 'package', pageType: commandPage ? 'command' : 'package', title: title(pkg.name), heading: pkg.name, description: plain(e.summary) || pkg.name,
     crumbs: crumbs({ name: LANG_LABEL[pkg.language], href: `${BASE}/${pkg.language}` }, { name: pkg.name }),
     entry: e, pkg, source: e.source, lede: e.summary, version: versionOf(pkg, e.source), install: installOf(e, model), importLine: importOf(e),
     guide: e.docsUrl, guides: guidesOf(model, e), overridden: !!(model.config.publish?.summaries || {})[pkg.id], repo: e.source?.publicSourceLinks && e.source?.repo ? `https://github.com/${e.source.repo}` : null,
@@ -228,7 +236,8 @@ function listingView(model, r) {
   if (t && r.page === 1) {
     // Key symbols: the ones the docs use most. Guides: the pages that use the most of them.
     const used = t.symbols.map((s) => [s, usagesOf(model, s)]).filter(([, u]) => u.length).sort((a, b) => documented(b[0]) - documented(a[0]) || b[1].length - a[1].length || byListing(a[0], b[0]));
-    key.push(...used.slice(0, 12).map(([s]) => s));
+    // Key symbols are cards: only those with a summary to show (recheck R1-4).
+    key.push(...used.filter(([s]) => cardWorthy(s)).slice(0, 12).map(([s]) => s));
     const pages = new Map();
     for (const [, u] of used) for (const x of u) { const p = pages.get(x.url) || pages.set(x.url, { ...x, n: 0 }).get(x.url); p.n++; }
     guides.push(...[...pages.values()].sort((a, b) => (/^Tested in CI/.test(b.evidence || '') - /^Tested in CI/.test(a.evidence || '')) || b.n - a.n || (a.url < b.url ? -1 : 1)).slice(0, 5));

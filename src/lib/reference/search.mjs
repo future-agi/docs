@@ -44,11 +44,12 @@ export function symbolRows(model, language = null) {
     const modName = lang === 'cli' || mod?.root || mod?.mod.importPath === pkg?.name ? '' : mod?.mod.importPath || '';
     rows.push([s.name, s.kind, pkg?.name || '', lang, url, s.kind === 'command' ? cut(cliLede(s)) : cut(s.doc), modName, '', '', flags]);
     if (lang === 'cli') {
-      for (const sc of s.cli?.subcommands || []) {
+      // Subcommands and their own subcommands, anchored as CliCommand anchors them: the words after the command's path.
+      const own = (s.cli?.path || s.name).trim().split(/\s+/);
+      const slugOf = (p) => { const w = String(p || '').trim().split(/\s+/); const rest = w.slice(0, own.length).join(' ') === own.join(' ') ? w.slice(own.length) : w.slice(-1); return rest.join('-') || w.pop(); };
+      for (const sc of (s.cli?.subcommands || []).flatMap((x) => [x, ...(x.subcommands || [])])) {
         if (sc.path !== s.cli?.path && cliPaths.has(sc.path)) continue; // the subcommand has its own row
-        const slug = (sc.path || '').trim().split(/\s+/).pop();
-        // A usage line is not a summary (397 of 487 rows repeated one): no summary is better.
-        rows.push([sc.path, 'command', pkg?.name || '', lang, `${url.split('#')[0]}#${s.slug}-${slug}`, cut(sc.doc), '', '', s.name, 0]);
+        rows.push([sc.path, 'command', pkg?.name || '', lang, `${url.split('#')[0]}#${s.slug}-${slugOf(sc.path)}`, cut(sc.doc), '', '', s.name, 0]);
       }
       continue;
     }

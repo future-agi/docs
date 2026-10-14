@@ -128,7 +128,8 @@ export function markdownFor(model, route) {
     for (const c of v.commands || []) {
       out.push(`## ${c.cli?.path || c.name}`, '', textOf(cliLede(c)), '', '```sh', ...(c.cli?.usage || []), '```', '');
       for (const f of c.cli?.flags || []) out.push(`- \`${f.name}${f.value ? ' ' + f.value : ''}\`${f.default ? ` (default ${f.default})` : ''}: ${textOf(f.doc?.summary || f.doc?.markdown || '')}`);
-      for (const sc of c.cli?.subcommands || []) out.push(`### ${sc.path}`, '', '```sh', ...(sc.usage || []), '```', '', ...(sc.flags || []).map((f) => `- \`${f.name}${f.value ? ' ' + f.value : ''}\``), '');
+      // Each subcommand, then its own subcommands (agent-harness bench list), with its summary and flags.
+      for (const sc of (c.cli?.subcommands || []).flatMap((x) => [x, ...(x.subcommands || [])])) out.push(`### ${sc.path}`, '', ...(sc.doc?.summary ? [textOf(sc.doc.summary), ''] : []), ...(sc.usage?.length ? ['```sh', ...sc.usage, '```', ''] : []), ...(sc.flags || []).map((f) => `- \`${f.name}${f.value ? ' ' + f.value : ''}\`${f.default ? ` (default ${f.default})` : ''}: ${textOf(f.doc?.summary || f.doc?.markdown || '')}`), '');
     }
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';

@@ -17,6 +17,7 @@
  *   U7  sidebar: no symbol links, at most 130 links
  *   U8  interface tabs at 1280, drawer switch at 390, "Reference" current
  *   U9  Copy page copies the .md twin
+ *   U10 the Copy page menu is fully visible at 1280, 1440, 1920 and 390 (elementFromPoint at both ends of each item)
  *   L1-L5 interface switch targets, the ?from= notice, the /reference 404 helper
  *   S1-S8 symbol search (the ranker over the built indexes) and the modal;
  *       S7 times the modal in the page: warm keystroke to symbol rows at most 100 ms,
@@ -230,6 +231,28 @@ for (const theme of ['dark', 'light']) {
   const clip = await page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
   const twin = await (await fetch(`${BASE}/reference/typescript/omega-core/defineTool.md`)).text();
   check('U9 copy page', clip.replace(/\n+$/, '') === twin.replace(/\n+$/, ''), { clip: clip.length, twin: twin.length });
+  // U10: the Copy page menu opens fully visible: both ends of every item are the topmost element there (recheck R0-1).
+  const menuBad = [];
+  for (const w of [1280, 1440, 1920, 390]) {
+    const mctx = await newContext(browser, w, 'light');
+    const mp = await mctx.newPage();
+    await mp.goto(`${BASE}/reference/typescript/omega-core/framework/createOmega`, { waitUntil: 'load', timeout: 180000 });
+    for (const sm of await mp.$$('summary.ref-split-more')) if (await sm.isVisible()) { await sm.click(); break; }
+    await mp.waitForTimeout(300);
+    const r = await mp.evaluate(() => {
+      const d = [...document.querySelectorAll('details.ref-menu[open]')][0];
+      if (!d) return { open: false, bad: ['menu did not open'] };
+      const bad = [...d.querySelectorAll('.ref-menu-list a, .ref-menu-list button')].filter((a) => {
+        const b = a.getBoundingClientRect();
+        if (b.left < 0 || b.right > innerWidth || b.bottom > innerHeight) return true;
+        return [b.left + 4, b.right - 4].some((x) => { const el = document.elementFromPoint(x, b.top + b.height / 2); return !el || !a.contains(el); });
+      }).map((a) => a.textContent.trim());
+      return { open: true, bad };
+    });
+    if (r.bad.length) menuBad.push(`${w}: ${r.bad.join(', ')}`);
+    await mctx.close();
+  }
+  check('U10 Copy page menu visible at 1280, 1440, 1920 and 390', menuBad.length === 0, menuBad.join(' | ') || 'all items visible');
   // U6: "Show all N" on a class with more than 60 members reveals every member.
   await page.goto(`${BASE}/reference/python/omega-agents/OmegaClient`, { waitUntil: 'load', timeout: 180000 });
   const tocCount = () => page.evaluate(() => { const a = [...document.querySelectorAll('.ref-rail .ref-toc-members a')]; return { all: a.length, visible: a.filter((x) => x.offsetParent !== null).length, label: document.querySelector('.ref-rail .ref-toc-all')?.textContent || '' }; });

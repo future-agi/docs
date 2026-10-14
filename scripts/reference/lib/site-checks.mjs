@@ -68,7 +68,14 @@ export async function referenceChecks({ repoRoot, updateLintBaseline = false, re
     if (!model.packages.has(a) || !model.packages.has(b)) problems.push(`counterparts: [${pair.join(', ')}] names a package that does not exist`);
     else if (a.split(':')[0] === b.split(':')[0]) problems.push(`counterparts: [${pair.join(', ')}] are the same language`);
   }
-  for (const [pkgId, ids] of Object.entries(model.config.featured || {})) for (const id of ids) if (!model.symbols.has(id)) problems.push(`featured: ${pkgId} lists ${id}, which does not exist`);
+  const { cardWorthy } = await import('../../../src/lib/reference/blocks.mjs');
+  for (const [pkgId, ids] of Object.entries(model.config.featured || {})) {
+    for (const id of ids) {
+      if (!model.symbols.has(id)) problems.push(`featured: ${pkgId} lists ${id}, which does not exist`);
+      // Start here skips it for the next documented symbol; the config should name one that has a summary.
+      else if (!cardWorthy(model.symbols.get(id))) console.log(`reference: warning: featured: ${pkgId} lists ${id}, which has no summary a card can show (Start here skips it)`);
+    }
+  }
   for (const e of model.packages.values()) {
     if (!e.docsUrl) problems.push(`docs links: ${e.pkg.id} has no guide (add it to packageDocs or groupDocs in reference.config.json)`);
     else if (e.docsUrl.startsWith('/') && !pageExists(repoRoot, e.docsUrl)) problems.push(`docs links: ${e.pkg.id} guide ${e.docsUrl} is not a page of this site`);

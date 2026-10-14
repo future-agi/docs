@@ -128,6 +128,22 @@ const LISTY = new Set(['Args', 'Arguments', 'Parameters', 'Params', 'Keyword Arg
  *   - a word split by a line wrap at its hyphen ("short-\nlived") is joined again;
  *   - a {@link} that spans two comment lines loses the comment's " * ".
  */
+/**
+ * A quoted example section ('> **example**' then '> ```python …'), as some Python docstring renderers write
+ * Google-style 'Example:': unquoted under `heading`, so it reads as an Example section, not a lowercase label.
+ */
+export function unquoteExamples(md, heading = '**Example**') {
+  if (!md || !/^>\s*\*\*(?:examples?|usage)\*\*\s*$/im.test(md)) return md;
+  const lines = String(md).split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^>\s*\*\*(examples?|usage)\*\*\s*$/i);
+    if (!m) { out.push(lines[i]); continue; }
+    out.push(heading.replace('Example', m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase()), '');
+    while (i + 1 < lines.length && /^>/.test(lines[i + 1])) out.push(lines[++i].replace(/^>\s?/, ''));
+  }
+  return out.join('\n');
+}
 export function cleanDoc(md) {
   if (!md) return md;
   return outsideCode(String(md), (t) => t
@@ -248,7 +264,7 @@ function post(html, base) {
     .replace(/<a href="(https?:\/\/[^"]+)">/g, '<a href="$1" rel="noopener">');
 }
 function renderMd(md, ctx, base) {
-  const { md: body, asides } = blockPass(outsideCode(cleanDoc(md.replace(/\r\n/g, '\n')), (t) => inlinePass(t, ctx)));
+  const { md: body, asides } = blockPass(outsideCode(cleanDoc(unquoteExamples(md.replace(/\r\n/g, '\n'))), (t) => inlinePass(t, ctx)));
   let html = post(mm(body), base);
   html = html.replace(/<p>REFASIDE(\d+)<\/p>/g, (_, n) => {
     const a = asides[Number(n)];
@@ -321,7 +337,12 @@ export function ledeOf(doc) {
   }
   // The extractor cut its summary at an abbreviation ('(e.g.'): take the whole first sentence.
   if (para && ABBR.test(textOf(sum))) return firstSentence(para.replace(/\s+/g, ' '));
-  return sum.length > 400 ? firstSentence(sum) : sum;
+  return listCut(sum.length > 400 ? firstSentence(sum) : sum, doc);
+}
+/** A summary cut at the start of a numbered list the doc goes on with ('Build a brief by: 1.') keeps the clause before it. */
+function listCut(t, doc) {
+  if (!/:\s*1\.$/.test(t) || textOf(doc?.markdown).length <= textOf(t).length + 3) return t;
+  return `${t.replace(/:\s*1\.$/, '').replace(/[\s,;]+(?:by|as follows|in|with|to)?$/i, '').replace(/[\s,;]+$/, '')}.`;
 }
 /**
  * The lede of a CLI command (spec 2.7), as Markdown: the sentence after the dash of its help title
@@ -335,18 +356,41 @@ export function cliLede(sym) {
   const raw = String(dash ? dash[1] : sym?.doc?.summary || '').trim();
   const t = textOf(raw);
   if (!t || /:$/.test(t) || /^--/.test(t) || /^Examples?\b/i.test(t)) return '';
-  return raw.charAt(0).toUpperCase() + raw.slice(1);
+  const out = raw.charAt(0).toUpperCase() + raw.slice(1);
+  // A lede is a sentence: 'Browse and install hub entries' gets its period.
+  return /[\p{L}\p{N}`'")\]]$/u.test(out) ? `${out}.` : out;
 }
 
-/** A card or row summary as plain text: the doc summary, or the whole first sentence when the summary stops at an abbreviation. */
+/**
+ * A card or row summary as plain text: the doc summary; the first paragraph when the extractor's summary
+ * runs past it ('Client for API key operations This client can be used in two ways: 1.'); the whole first
+ * sentence when the summary stops at an abbreviation. A summary cut at the start of a list ('… as
+ * follows: 1.') ends at the colon's clause instead.
+ */
 export function summaryText(doc) {
   const s = doc?.summary || '';
-  return textOf(ABBR.test(textOf(s)) ? ledeOf(doc) : s);
+  const ts = textOf(s);
+  const tp = textOf(firstPara(doc?.markdown));
+  let t = ABBR.test(ts) || (tp && ts.length > tp.length && ts.startsWith(tp)) ? textOf(ledeOf(doc)) : ts;
+  return listCut(t, doc);
 }
-/** The description Markdown with the sentences that repeat the lede removed. */
+// A paragraph that opens with a pronoun ('It returns the definition unchanged.') needs the sentence it refers to.
+const PRONOUN = /^(It|Its|This|These|They|Their)\b/;
+/**
+ * The description Markdown with the sentences that repeat the lede removed. When what is left opens
+ * with a pronoun ("It ...", "This ..."), in the lede's paragraph or the next one, the lede stays in
+ * front of it, in one paragraph (plan SP1-3, recheck R1-3).
+ */
 export function bodyWithoutLede(markdown, lede) {
   const md = String(markdown || '').trim();
   if (!md || !lede) return md;
+  const body = withoutLede(md, lede);
+  const paras = body.split(/\n\s*\n/);
+  if (!body || /^\s*(```|~~~|[-*+] |\d+\. |#|\||>)/.test(paras[0]) || !PRONOUN.test(textOf(paras[0]))) return body;
+  const head = String(lede).trim().replace(/\s+/g, ' ');
+  return [`${/[.!?]$/.test(head) ? head : `${head}.`} ${paras[0].trim().replace(/\s*\n\s*/g, ' ')}`, ...paras.slice(1)].join('\n\n');
+}
+function withoutLede(md, lede) {
   const target = textOf(lede).replace(/[.!?:]$/, '');
   const paras = md.split(/\n\s*\n/);
   const p0 = paras[0];
@@ -356,12 +400,7 @@ export function bodyWithoutLede(markdown, lede) {
   for (let k = 0; k < sentences.length; k++) {
     acc = (acc ? acc + ' ' : '') + sentences[k];
     const t = textOf(acc).replace(/[.!?:]$/, '');
-    if (t === target) {
-      const rest = sentences.slice(k + 1).join(' ');
-      // "It ..." / "This ..." right after the lede needs the lede: keep the paragraph whole (plan SP1-3).
-      if (/^(It|Its|This|These|They|Their)\b/.test(rest.trim())) return md;
-      return [rest, ...paras.slice(1)].filter((x) => x.trim()).join('\n\n');
-    }
+    if (t === target) return [sentences.slice(k + 1).join(' '), ...paras.slice(1)].filter((x) => x.trim()).join('\n\n');
     if (t.length > target.length) break;
   }
   return md;
@@ -373,7 +412,7 @@ const EXAMPLE_HEAD = /^(#{1,6})\s+(Examples?|Usage)\b.*$|^(Examples?|Usage):\s*$
  * Returns { markdown, examples: [{ title, lang, code }] }. Fences elsewhere stay.
  */
 export function splitExamples(markdown) {
-  const lines = String(markdown || '').split('\n');
+  const lines = unquoteExamples(String(markdown || ''), '#### Example').split('\n');
   const keep = [];
   const examples = [];
   let i = 0;

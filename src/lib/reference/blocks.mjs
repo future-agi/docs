@@ -114,7 +114,10 @@ export function declarationHtml(s, model, language) {
 }
 
 // ── Tables ──────────────────────────────────────────────────────────────────
-const defaultChip = (d) => (d === undefined || d === null || d === '' ? '' : `<span class="ref-default">Default: <code>${esc(d)}</code></span>`);
+// A dataclass default written as a factory reads as the value it makes: field(default_factory=list) is [] (plan SP2-3).
+const FACTORY = { list: '[]', dict: '{}', set: 'set()', tuple: '()' };
+const defaultText = (d) => String(d).replace(/^(?:dataclasses\.)?field\(\s*default_factory\s*=\s*(list|dict|set|tuple)\s*\)$/, (_, f) => FACTORY[f]);
+const defaultChip = (d) => (d === undefined || d === null || d === '' ? '' : `<span class="ref-default">Default: <code>${esc(defaultText(d))}</code></span>`);
 const NONE = '<span class="ref-muted">—</span>';
 /** A description cell: the doc, else a muted dash (none when a default chip already fills the cell). */
 const docCell = (doc, ctx, dflt) => { const h = docHtml(doc, ctx, 5); return h ? `<div class="ref-prose">${h}</div>` : dflt !== undefined && dflt !== null && dflt !== '' ? '' : NONE; };
@@ -245,14 +248,16 @@ export function methodDetail(m, model, ctx, srcHtml = '', { collapsed = false } 
   let head = `<h3><a href="#${esc(id)}">${esc(m.name)}</a>${memberFlags(m)}</h3>`;
   let out = '';
   if (m.deprecated?.message) out += `<p class="ref-banner-inline">Deprecated. ${esc(m.deprecated.message)}</p>`;
+  // The description follows the (first) signature and comes before Parameters and Returns, so it never reads as Returns text.
+  const body = docHtml(m.doc, ctx, 5);
+  const bodyHtml = body ? `<div class="ref-prose">${body}</div>` : '';
   sigs.forEach((g, i) => {
     if (sigs.length > 1) out += `<p class="ref-sig-label">Overload ${i + 1} of ${sigs.length}</p>`;
     out += codeBox(signatureHtml(g, model), 'Copy signature');
+    if (i === 0) out += bodyHtml;
     out += contractHtml(g, model, ctx, { h: 'h4', pre: null });
   });
-  if (!sigs.length && m.type) out += `<p><span class="ref-type">${typeHtml(m.type, model)}</span></p>`;
-  const body = docHtml(m.doc, ctx, 5);
-  if (body) out += `<div class="ref-prose">${body}</div>`;
+  if (!sigs.length) out += `${m.type ? `<p><span class="ref-type">${typeHtml(m.type, model)}</span></p>` : ''}${bodyHtml}`;
   out += srcHtml;
   if (collapsed) {
     const sum = textOf(m.doc?.summary || '');
@@ -279,29 +284,67 @@ export function inheritedHtml(groups, model) {
 }
 
 // ── Listings ────────────────────────────────────────────────────────────────
-/** Where a symbol lives, for a row with no summary: 'Interface in @omega/core/framework' (spec S P2-20). */
+/**
+ * Where a symbol lives, for a row with no summary: 'Interface in @omega/core/framework' (spec S P2-20).
+ * An endpoint names its area ('Endpoint in Model hub'), never its own 'METHOD /path' (recheck R1-5).
+ */
 export function whereText(s, model) {
   const m = model.modules.get(s.module);
   const e = m && model.packages.get(m.pkgId);
-  const where = s.kind === 'operation' && s.rest ? `${s.rest.method.toUpperCase()} ${s.rest.path}` : m && !m.root ? (e?.pkg.language === 'rest' || e?.pkg.language === 'mcp' ? tagTitle(m.mod.slug) : m.mod.importPath || m.mod.slug) : e?.pkg.name || '';
+  const where = m && !m.root ? (e?.pkg.language === 'rest' || e?.pkg.language === 'mcp' ? tagTitle(m.mod.slug) : m.mod.importPath || m.mod.slug) : e?.pkg.name || '';
   return `${kindLabelOf(s)}${where ? ` in ${where}` : ''}`;
 }
-const rowSum = (s, model, cls) => { const t = summaryText(s.doc); return t ? `<span class="${cls}">${esc(t)}</span>` : `<span class="${cls} is-empty">${esc(whereText(s, model))}</span>`; };
+/** A summary as a sentence for a card or row: a final period when the source left it out. */
+export const asSentence = (t) => (t && /[\p{L}\p{N}`'")\]]$/u.test(t) ? `${t}.` : t);
+/** A symbol's card and row summary: for an endpoint, without the 'METHOD /path' its summary may start with. */
+export function cardText(s) {
+  const t = summaryText(s.doc);
+  if (s.kind !== 'operation') return t;
+  const r = t.replace(LEAD_PATH, '').trim();
+  return r.charAt(0).toUpperCase() + r.slice(1);
+}
+// Words a summary cannot end on (an extractor cut it: 'Types for'); 'turns on' and 'runs in' are whole.
+const DANGLING = /\b(?:for|of|the|a|an|and|or|via|into)$/i;
+/** True when a card can stand on the symbol's summary: three words or more, not stopping mid-phrase ('Types for'). */
+export function cardWorthy(s) {
+  const t = cardText(s).replace(/[.!?:…]+$/, '').trim();
+  return t.split(/\s+/).filter(Boolean).length >= 3 && !DANGLING.test(t);
+}
+const rowSum = (s, model, cls) => {
+  // An endpoint titled from its summary shows its method and path under the title, not the summary again;
+  // one titled by its path shows the summary, else its area (recheck R1-5).
+  if (s.kind === 'operation' && s.rest) {
+    const path = `${s.rest.method.toUpperCase()} ${s.rest.path}`;
+    if (restTitle(s, model) !== path) return `<span class="${cls} is-path"><code>${esc(path)}</code></span>`;
+  }
+  const t = cardText(s);
+  return t ? `<span class="${cls}">${esc(asSentence(t))}</span>` : `<span class="${cls} is-empty">${esc(whereText(s, model))}</span>`;
+};
+/** An endpoint titled by a sentence ('Retrieve a trace by its ID') reads as prose, not code. */
+const proseTitle = (s, model) => s.kind === 'operation' && s.rest && restTitle(s, model) !== `${s.rest.method.toUpperCase()} ${s.rest.path}`;
 /** One compact row per symbol: glyph, mono name, plain summary. */
 export function compactRows(list, model) {
   return `<ul class="ref-rows">${list.map((s) => {
     const title = s.kind === 'operation' ? restTitle(s, model) : s.name;
-    return `<li>${glyph(s.kind, kindLabelOf(s))}${sr(kindLabelOf(s) + ' ')}<a href="${esc(hrefOf(model, s.id))}"><code>${esc(title)}</code></a>${rowSum(s, model, 'ref-row-sum')}${s.deprecated ? '<span class="ref-chip" data-tone="danger">deprecated</span>' : ''}</li>`;
+    const name = proseTitle(s, model) ? `<span class="ref-op-title">${esc(title)}</span>` : `<code>${esc(title)}</code>`;
+    return `<li>${glyph(s.kind, kindLabelOf(s))}${sr(kindLabelOf(s) + ' ')}<a href="${esc(hrefOf(model, s.id))}">${name}</a>${rowSum(s, model, 'ref-row-sum')}${s.deprecated ? '<span class="ref-chip" data-tone="danger">deprecated</span>' : ''}</li>`;
   }).join('')}</ul>`;
 }
 /** Member-style cards for 'Start here' and 'Key symbols'. */
 export function symbolCards(list, model) {
-  return `<ul class="ref-sym-cards">${list.map((s) => `<li><a class="ref-sym-card" href="${esc(hrefOf(model, s.id))}">${kindBadge(s)}<code class="ref-sym-name">${esc(s.kind === 'operation' ? restTitle(s, model) : s.name)}</code>${rowSum(s, model, 'ref-sym-sum')}</a></li>`).join('')}</ul>`;
+  return `<ul class="ref-sym-cards">${list.map((s) => `<li><a class="ref-sym-card" href="${esc(hrefOf(model, s.id))}">${kindBadge(s)}<code class="ref-sym-name${proseTitle(s, model) ? ' is-prose' : ''}">${esc(s.kind === 'operation' ? restTitle(s, model) : s.name)}</code>${rowSum(s, model, 'ref-sym-sum')}</a></li>`).join('')}</ul>`;
 }
 
 // ── REST titles (2.8) ───────────────────────────────────────────────────────
 const titleCache = new WeakMap();
-const TITLE_MAX = 60;
+// Longer titles lose their parentheticals, or become their clause before ':' or a dash, or the path: a title is never cut mid-sentence (recheck R1-6).
+const TITLE_MAX = 100;
+// 'Complete AWS Marketplace customer signup This endpoint is called after ...': a heading and a sentence run together.
+const RUN_ON = /\s+(?=(?:This|The|It)\s+(?:endpoint|API|view|viewset|method|function|route|call)\b)/;
+// 'Get error analysis for a specific trace GET /api/trace-error-analysis/<trace_id>/': the endpoint bar shows the method and path.
+export const TAIL_PATH = /\s+(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\/\S*.*$/;
+// 'Get paginated list of call executions Query Parameters: - search: ...': a parameter list run into the sentence.
+const TAIL_PARAMS = /\s+(?:Query|Path|Request|Body)\s+(?:[Pp]arameters|[Pp]arams|[Bb]ody)\s*:.*$/;
 const GENERIC_TITLE = /^(request(?: body)?|response(?: body)?|returns?|examples?|parameters|params|body|query(?: params| parameters)?|notes?|usage)$/i;
 export const LEAD_PATH = /^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)(?:\s*\/\s*(?:GET|POST|PUT|PATCH|DELETE))*\s+)?\/[^\s]*\s*(?:[-–—:]\s*)?/i;
 const ACTION_SEGMENTS = new Set(['list', 'create', 'update', 'delete', 'detail', 'details', 'get', 'set', 'setup', 'confirm', 'options', 'verify', 'regenerate', 'status', 'retry', 'run', 'start', 'stop', 'bulk']);
@@ -313,20 +356,25 @@ const words = (t) => new Set(String(t).toLowerCase().split(/[^a-z0-9]+/).filter(
  * '' when there is no usable summary.
  */
 export function restTitleText(o) {
-  let t = summaryText(o.doc).replace(LEAD_PATH, '').trim();
+  let t = summaryText(o.doc).replace(LEAD_PATH, '').trim().replace(TAIL_PATH, '').replace(TAIL_PARAMS, '').trim();
+  const runOn = t.split(RUN_ON);
+  if (runOn.length > 1 && runOn[0].length >= 8) t = runOn[0].trim();
   // "Edit scenario Updates scenario name, ..." (a heading and a sentence run together): keep the heading.
   const run = t.match(/^([A-Z][a-z]+(?: [a-z][\w-]*){1,4}) (?=(?:[A-Z][a-z]+-)?[A-Z]?[a-z]+s\b [a-z])/);
   if (run && /^[A-Z][a-z]+(?:-[a-z]+)?s$/.test(t.slice(run[0].length).split(' ')[0])) t = run[1];
   t = t.replace(/\.$/, '').trim();
   // A summary that only opens a list ("Supports two modes: 1") or is a section label ("Request body") names nothing.
   if (!t || /:\s*(?:\d+|[a-z])?$/i.test(t) || GENERIC_TITLE.test(t.split(/:\s/)[0])) return '';
+  // A long 'Heading: explanation' is titled by its heading.
+  const head = t.split(/:\s|\s[—–-]\s/)[0].trim();
+  if (t.length > 60 && head !== t && head.length >= 8 && !GENERIC_TITLE.test(head)) t = head;
   if (t.length > TITLE_MAX) {
-    const clause = t.split(/:\s|\s[—–-]\s/)[0].trim();
-    if (clause.length >= 8 && clause.length <= TITLE_MAX && !GENERIC_TITLE.test(clause)) t = clause;
-    else {
-      const cut = t.slice(0, TITLE_MAX + 1).replace(/\s+\S*$/, '').replace(/[\s,;:(]+(?:and|or|the|a|an|of|to|for|with|by|in|on)?$/i, '').replace(/[\s,;:(]+$/, '');
-      t = `${cut}…`;
-    }
+    // Without its parentheticals, else its clause before ';', else no title (the page uses the path).
+    const bare = t.replace(/\s*\([^()]*\)/g, '').replace(/\s{2,}/g, ' ').replace(/\s+([,.;:])/g, '$1').trim();
+    const clause = bare.split(/;\s/)[0].trim();
+    if (bare.length <= TITLE_MAX) t = bare;
+    else if (clause.length >= 8 && clause.length <= TITLE_MAX && !GENERIC_TITLE.test(clause)) t = clause;
+    else return '';
   }
   t = t.charAt(0).toUpperCase() + t.slice(1);
   // The resource the path names after the tag ('/accounts/2fa/recovery-codes/' -> 2fa, recovery-codes).
@@ -334,7 +382,7 @@ export function restTitleText(o) {
   if (segs.length) {
     const have = words(t);
     const named = segs.some((seg) => seg.split(/[-_]/).some((w) => w.length > 1 && have.has(w.toLowerCase())));
-    if (!named && t.split(' ').length <= 5) t = `${tagTitle(segs[0])}: ${t}`;
+    if (!named && t.split(' ').length <= 5) t = `${tagTitle(segs[0], { names: false })}: ${t}`;
   }
   return t;
 }
