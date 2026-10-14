@@ -7,6 +7,7 @@
  * - Numbers: the page count is counted from the menu at build time, never typed in.
  */
 import { menuItems, allMenuPages, isKnownHref, type MenuItem } from '../../lib/navigation';
+import { discordUrl } from '../../lib/discord';
 
 export type StageId = 'build' | 'test' | 'deploy' | 'monitor';
 const STAGE_IDS: StageId[] = ['build', 'test', 'deploy', 'monitor'];
@@ -81,7 +82,7 @@ export const moreLinks = (
   [
     ['Hub', '/hub', 'box'],
     ['Reference', itemById('sdk-api')?.href, 'code'],
-    ['Community', '/community', 'message'],
+    ['Discord', discordUrl, 'message'],
     ['Changelog', changelog, 'tag'],
     ['GitHub', 'https://github.com/future-agi', 'github'],
     ['Support', 'https://futureagi.com/contact-us', 'help'],
@@ -101,7 +102,7 @@ export const footerLinks = [
   { label: 'GitHub', href: 'https://github.com/future-agi' },
   { label: 'Support', href: 'https://futureagi.com/contact-us' },
   { label: 'Status', href: statusUrl },
-  { label: 'Community', href: '/community' },
+  { label: 'Discord', href: discordUrl },
   { label: 'llms.txt', href: '/llms.txt' },
 ].filter((l): l is { label: string; href: string } => !!l.href);
 
