@@ -9,7 +9,7 @@
  *     [--widths 320,390,...] [--quick]
  *
  * Browser checks (both themes; light and dark are set the way the theme switcher sets them):
- *   E1  "Try it" on API endpoint pages, at every width: the explorer starts under the site
+ *   E1  "Try it" on API endpoint pages, at every width (320 to 1440 px, 1023 and 1024 both): the explorer starts under the site
  *       header; its Send and Close buttons are the element at their own centre
  *       (elementFromPoint), inside the viewport; the toolbar does not overlap the form; the
  *       explorer has no sideways scroll; Escape and Close close it, and it is then hidden
@@ -21,6 +21,7 @@
  *   M1  the open lifecycle menu panel fits the viewport (left >= 0, right <= width) at every width.
  *   L1  on Hub and Reference pages, from 1024 px up, the menu button does not claim "Home".
  *   N1  an unknown address answers 404 with one sentence, a search button and a home link.
+ *   T1  at 390 px the Reference drawer has a theme toggle, and it switches and stores the theme.
  * Dist checks (--dist):
  *   D1  no page says "Coming soon" (visible text; code, scripts and styles excluded).
  *   D2  no /docs/api page carries a Bearer sample header or the FI SDK option (the samples are
@@ -40,7 +41,7 @@ const arg = (k, d = null) => { const i = process.argv.indexOf(`--${k}`); return 
 const BASE = (arg('base') || 'http://127.0.0.1:4417').replace(/\/$/, '');
 const DIST = arg('dist') ? path.resolve(arg('dist')) : null;
 const QUICK = process.argv.includes('--quick');
-const WIDTHS = (arg('widths') || '320,360,390,414,480,640,768,810,820,834,1024,1180,1280,1366,1440').split(',').map(Number);
+const WIDTHS = (arg('widths') || '320,360,390,414,480,640,768,810,820,834,1023,1024,1180,1280,1366,1440').split(',').map(Number);
 const THEMES = ['light', 'dark'];
 const API_PAGES = ['/docs/api/eval-tasks/create-eval-task', '/docs/api/eval-tasks/list-eval-tasks-filtered', '/docs/api/eval-tasks/delete-eval-task'];
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -253,6 +254,27 @@ async function menuAt(theme, width) {
   }
 }
 
+/** T1: below 768 px the header has no theme button; the Reference drawer carries one, and it works. */
+async function referenceThemeAt(theme) {
+  const { ctx, page } = await newPage(theme, 390);
+  try {
+    await page.goto(BASE + '/reference/typescript', { waitUntil: 'load', timeout: 120000 });
+    await page.locator('#mobile-menu-button').click();
+    await page.waitForTimeout(400);
+    const toggle = page.locator('#sidebar [data-theme-toggle]');
+    check('T1', await toggle.isVisible(), `${theme} @390: no theme toggle in the Reference drawer`);
+    const before = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    await toggle.click();
+    await page.waitForTimeout(200);
+    const after = await page.evaluate(() => ({ theme: document.documentElement.getAttribute('data-theme'), stored: localStorage.getItem('theme') }));
+    check('T1', before === theme && after.theme !== before && after.stored === after.theme, `${theme} @390: the drawer toggle did not switch the theme (${before} -> ${JSON.stringify(after)})`);
+  } catch (e) {
+    check('T1', false, `${theme} @390: ${e.message.split('\n')[0]}`);
+  } finally {
+    await ctx.close();
+  }
+}
+
 async function notFound(theme) {
   const { ctx, page } = await newPage(theme, 1280);
   try {
@@ -271,6 +293,7 @@ async function notFound(theme) {
 const explorerWidths = QUICK ? [390, 1280] : WIDTHS;
 for (const theme of THEMES) {
   await notFound(theme);
+  await referenceThemeAt(theme);
   for (const width of WIDTHS) await menuAt(theme, width);
   for (const width of explorerWidths) await explorerAt(API_PAGES[0], theme, width, { axe: width === 390 || width === 1280, languages: width === 1280 });
   for (const route of API_PAGES.slice(1)) for (const width of [390, 1280]) await explorerAt(route, theme, width, { axe: false, languages: false });
