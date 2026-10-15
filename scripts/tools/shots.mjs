@@ -10,6 +10,8 @@
  *   - effectiveTheme          html[data-theme] after load (proof the theme took)
  *   - headerClipped           header links and buttons past the screen edge (the
  *                             header clips its row, so scrollWidth cannot see it)
+ *   - menuLabelTruncated      the lifecycle menu button's visible label cut with an
+ *                             ellipsis (its text is wider than its box)
  *   - overflow                scrollWidth > innerWidth, plus the outermost
  *                             elements that stick out past the right edge
  *   - consoleErrors           console.error + failed loads, each tagged
@@ -449,6 +451,12 @@ async function probePage() {
       if (r.right > innerWidth + 0.5 || r.left < -0.5) headerClipped.push({ selector: describe(el), right: Math.round(r.right), text: (el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60) });
     }
   }
+  // The menu button's label truncates (never overflows) when its slot is short of room,
+  // which no edge check sees: "Build" becomes "B…". Report the visible label when cut.
+  const label = header ? [...header.querySelectorAll('.product-menu-label')].find((el) => el.offsetParent !== null) : null;
+  const menuLabelTruncated = label && label.scrollWidth > label.clientWidth + 1
+    ? { text: label.textContent.trim(), shown: label.clientWidth, needs: label.scrollWidth }
+    : null;
 
   const images = [...document.images].map((img) => ({
     el: img,
@@ -487,6 +495,7 @@ async function probePage() {
     scrollHeight: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0),
     overflow: { overflowing, scrollWidth, innerWidth, bodyScrollWidth, offenderCount, offenders },
     headerClipped,
+    menuLabelTruncated,
     images: { total: images.length, hiddenPlaceholders: placeholders, notLoaded },
     brokenImages,
   };
@@ -629,6 +638,7 @@ async function captureTask(browser, task, opts, origin) {
     result.themeApplied = theme === 'system' ? probe.effectiveTheme === colorScheme : probe.effectiveTheme === theme;
     result.overflow = probe.overflow;
     result.headerClipped = probe.headerClipped;
+    result.menuLabelTruncated = probe.menuLabelTruncated;
     result.images = probe.images;
     for (const b of probe.brokenImages) {
       if (!result.brokenImages.some((x) => x.src === b.src)) result.brokenImages.push({ ...b, external: isExternal(b.src) });
@@ -669,6 +679,7 @@ function findingsFor(r) {
     out.push(`${where}: horizontal overflow ${r.overflow.scrollWidth} > ${r.overflow.innerWidth}${top ? ` (e.g. ${top.path}, right=${top.right})` : ''}`);
   }
   for (const h of r.headerClipped || []) out.push(`${where}: header control off screen: ${h.selector} "${h.text}" (right=${h.right})`);
+  if (r.menuLabelTruncated) out.push(`${where}: menu label truncated: "${r.menuLabelTruncated.text}" shows ${r.menuLabelTruncated.shown}px of ${r.menuLabelTruncated.needs}px`);
   for (const c of r.consoleErrors.filter((c) => !c.external)) {
     const src = c.url && c.url !== r.finalUrl ? ` [${c.url}${c.line ? ':' + c.line : ''}]` : '';
     out.push(`${where}: console error: ${clip(c.text, 200)}${src}${c.count > 1 ? ` (x${c.count})` : ''}`);
@@ -785,6 +796,8 @@ async function main() {
           r.consoleErrors.some((c) => !c.external) ? 'console' : null,
           r.brokenImages.some((b) => !b.external) ? 'img' : null,
           r.themeApplied === false ? 'theme' : null,
+          r.headerClipped?.length ? 'header' : null,
+          r.menuLabelTruncated ? 'label' : null,
           r.kind === 'menu' && r.menu && !r.menu.opened ? 'menu-closed' : null,
         ].filter(Boolean);
         log(`[${String(done).padStart(String(tasks.length).length)}/${tasks.length}] ${r.kind === 'menu' ? 'menu ' : ''}${task.url} @${task.width} ${task.theme}  ${flags.length ? flags.join(', ') : 'ok'}  ${((r.ms || 0) / 1000).toFixed(1)}s`);
