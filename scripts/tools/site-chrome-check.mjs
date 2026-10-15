@@ -375,6 +375,16 @@ async function uploadAt({ route, hidden }, theme, width) {
         && Object.entries(hidden).every(([k, v]) => form.get(k) === v);
       check('A2', !!ok, `${where}: Send did not post the file, the keys and the hidden fields as multipart (${ct}; file ${file?.name}, ${JSON.stringify(handed.get('file'))})`);
     }
+    if (width <= 640) {
+      // Close and open again: the column starts at the top of the form, not at the last response.
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(500);
+      await tryBtn.scrollIntoViewIfNeeded();
+      await tryBtn.click();
+      await page.waitForTimeout(700);
+      const top = await page.$eval('#api-explorer .apx-body', (el) => el.scrollTop);
+      check('E4', top === 0, `${where}: the explorer opened again scrolled to ${top}px, not the top of the form`);
+    }
   } catch (e) {
     check('A2', false, `${where}: ${e.message.split('\n')[0]}`);
   } finally {
