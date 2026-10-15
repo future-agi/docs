@@ -57,10 +57,22 @@ export function memberGroups(sym) {
   };
 }
 
+/**
+ * A symbol of an open-source package that the extractor marks `ee` (in @omega/sdk, the typed
+ * client for an Omega server and its callback types) is open source itself: what needs the
+ * enterprise build is the server it talks to. Its badge says so, instead of "Enterprise",
+ * which reads as a type the reader cannot use. A package that is itself `ee` keeps "Enterprise".
+ */
+export const SERVER_API_BADGE = {
+  label: 'Server API',
+  tone: 'ee',
+  title: 'Open source, in this package. It is used with an Omega server, and running that server needs the enterprise build.',
+};
+
 export function badgesOf(sym, pkg) {
   const out = [];
   const edition = sym.edition || pkg.edition;
-  if (edition === 'ee') out.push({ label: 'Enterprise', tone: 'ee' });
+  if (edition === 'ee') out.push(pkg.edition === 'oss' ? SERVER_API_BADGE : { label: 'Enterprise', tone: 'ee' });
   else if (edition === 'cloud') out.push({ label: 'Cloud', tone: 'cloud' });
   if (sym.experimental) out.push({ label: 'Experimental', tone: 'warn' });
   if (sym.deprecated) out.push({ label: 'Deprecated', tone: 'danger' });
@@ -68,7 +80,12 @@ export function badgesOf(sym, pkg) {
   return out;
 }
 
-export const versionOf = (pkg, source) => [pkg.version, source?.commit && shortCommit(source.commit)].filter(Boolean).join(' · ');
+/**
+ * The version a page shows. The commit it was generated from stays in the tooltip and the .md
+ * twin's Source line, not in the label: a bare short SHA on every page means nothing to a
+ * reader, and a link to it would 404 while the source repository is private.
+ */
+export const versionOf = (pkg) => pkg.version || '';
 
 /**
  * Previous and next symbol in the same topic (or module), in listing order. A package's Start here symbols
@@ -216,7 +233,7 @@ export function symbolView(model, id) {
     description: desc.length > 200 ? desc.slice(0, 197) + '…' : desc,
     crumbs: [{ name: 'Reference', href: BASE }, ...trail].map((c, i, a) => (i === a.length - 1 ? { name: c.name } : c)),
     sym: s, mod: m, entry: e, pkg, source: e.source, kindLabel, kindToken: kindToken(s.kind), badges: badgesOf(s, pkg),
-    version: versionOf(pkg, e.source), commit: e.source?.commit || '', repo: e.source?.repo || '',
+    version: versionOf(pkg), commit: e.source?.commit || '', repo: e.source?.repo || '',
     // An endpoint whose title is its summary needs no lede that says it again.
     hasMethods: g.methods.length > 0, ledeHtml: s.kind === 'operation' && textOf(lede).replace(/[.!?]$/, '').toLowerCase() === String(name).toLowerCase() ? '' : inlineHtml(lede, ctx), imports, importOwn, declHtml, sigs, constructors, fieldsMode, methodsFirst, propId, propLabel, collapseMethods,
     introHtml, descriptionHtml, examples, membersHtml, memberToc, implementedBy, learn, also, srcUrl, ctx,

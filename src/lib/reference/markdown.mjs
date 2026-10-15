@@ -20,16 +20,23 @@ const mdUrl = (h) => { const [p, a] = h.split('#'); return `${link(p)}.md${a ? '
 const plainCode = (t) => String(t || '').replace(/\{@link(?:code|plain)?\s+([^}|\s]+)(?:\s*\|\s*([^}]+)|\s+([^}]+))?\}/g, (_, x, a, b) => (a || b || x).trim());
 const fence = (lang) => (lang === 'python' ? 'python' : lang === 'typescript' ? 'ts' : lang === 'cli' ? 'sh' : '');
 
+/** A Markdown table that leaves out every column empty in all rows (the first column always stays), as the HTML pages do. */
+function mdTable(head, rows) {
+  const keep = head.map((_, i) => i === 0 || rows.some((r) => String(r[i] ?? '').trim() !== ''));
+  const pick = (list) => list.filter((_, i) => keep[i]);
+  return [`| ${pick(head).join(' | ')} |`, `|${pick(head).map(() => '---').join('|')}|`, ...rows.map((r) => `| ${pick(r).join(' | ')} |`)].join('\n');
+}
+
 function paramTable(params, ctx) {
   if (!params?.length) return '';
   const rows = [];
   const add = (p, prefix = '') => {
     const required = !p.optional && (p.default === undefined || p.default === null) && !p.rest;
-    rows.push(`| \`${prefix}${p.name}\` | ${p.type?.text ? '`' + cell(plainCode(p.type.text)) + '`' : ''} | ${required ? 'yes' : 'no'} | ${p.default ? '`' + cell(p.default) + '`' : ''} | ${cell(textOf(mdForTwin(p.doc?.markdown || p.doc?.summary || '', ctx)))} |`);
+    rows.push([`\`${prefix}${p.name}\``, p.type?.text ? '`' + cell(plainCode(p.type.text)) + '`' : '', required ? 'yes' : 'no', p.default ? '`' + cell(p.default) + '`' : '', cell(textOf(mdForTwin(p.doc?.markdown || p.doc?.summary || '', ctx)))]);
     for (const q of p.properties || []) add(q, `${prefix}${p.name}.`);
   };
   for (const p of params) add(p);
-  return ['| Name | Type | Required | Default | Description |', '|---|---|---|---|---|', ...rows].join('\n');
+  return mdTable(['Name', 'Type', 'Required', 'Default', 'Description'], rows);
 }
 function sigMd(out, g, lang, ctx) {
   const throws = throwsRows(g, ctx.model, ctx.pkgId);
@@ -79,7 +86,7 @@ function symbolMd(model, v, out) {
   const groups = [['Properties', v.sym.members?.filter((m) => ['property', 'field', 'attribute', 'accessor'].includes(m.kind) && !m.inheritedFrom && !m.name.startsWith('_'))], ['Members', v.sym.members?.filter((m) => m.kind === 'enum-member')]];
   for (const [h, list] of groups) {
     if (!list?.length) continue;
-    out.push(`## ${h}`, '', '| Name | Type | Default | Description |', '|---|---|---|---|', ...list.map((m) => `| \`${m.name}\` | ${m.type?.text ? '`' + cell(plainCode(m.type.text)) + '`' : ''} | ${m.default ? '`' + cell(m.default) + '`' : ''} | ${cell(textOf(m.doc?.summary || m.doc?.markdown || ''))} |`), '');
+    out.push(`## ${h}`, '', mdTable(['Name', 'Type', 'Default', 'Description'], list.map((m) => [`\`${m.name}\``, m.type?.text ? '`' + cell(plainCode(m.type.text)) + '`' : '', m.default ? '`' + cell(m.default) + '`' : '', cell(textOf(m.doc?.summary || m.doc?.markdown || ''))])), '');
   }
   const methods = (s.members || []).filter((m) => ['method', 'classmethod', 'staticmethod', 'constructor'].includes(m.kind) && !m.inheritedFrom && !m.name.startsWith('_'));
   if (methods.length) {

@@ -8,6 +8,8 @@
  * for one extra set of shots, and writes report.json with, per shot:
  *   - status / resolvedFile   HTTP status of the page and the dist file served
  *   - effectiveTheme          html[data-theme] after load (proof the theme took)
+ *   - headerClipped           header links and buttons past the screen edge (the
+ *                             header clips its row, so scrollWidth cannot see it)
  *   - overflow                scrollWidth > innerWidth, plus the outermost
  *                             elements that stick out past the right edge
  *   - consoleErrors           console.error + failed loads, each tagged
@@ -435,6 +437,19 @@ async function probePage() {
     }
   }
 
+  // The site header clips its row, so a header too wide for the screen never shows up
+  // in scrollWidth: it hides its own right end (the menu button) instead. Check its
+  // visible parts directly.
+  const headerClipped = [];
+  const header = document.getElementById('site-header');
+  if (header) {
+    for (const el of header.querySelectorAll('a, button, [data-product-menu]')) {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || el.closest('[hidden], #product-menu-panel')) continue;
+      if (r.right > innerWidth + 0.5 || r.left < -0.5) headerClipped.push({ selector: describe(el), right: Math.round(r.right), text: (el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60) });
+    }
+  }
+
   const images = [...document.images].map((img) => ({
     el: img,
     src: img.currentSrc || img.getAttribute('src') || '',
@@ -471,6 +486,7 @@ async function probePage() {
     storedTheme: (() => { try { return localStorage.getItem('theme'); } catch { return null; } })(),
     scrollHeight: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0),
     overflow: { overflowing, scrollWidth, innerWidth, bodyScrollWidth, offenderCount, offenders },
+    headerClipped,
     images: { total: images.length, hiddenPlaceholders: placeholders, notLoaded },
     brokenImages,
   };
@@ -612,6 +628,7 @@ async function captureTask(browser, task, opts, origin) {
     result.effectiveTheme = probe.effectiveTheme;
     result.themeApplied = theme === 'system' ? probe.effectiveTheme === colorScheme : probe.effectiveTheme === theme;
     result.overflow = probe.overflow;
+    result.headerClipped = probe.headerClipped;
     result.images = probe.images;
     for (const b of probe.brokenImages) {
       if (!result.brokenImages.some((x) => x.src === b.src)) result.brokenImages.push({ ...b, external: isExternal(b.src) });
@@ -651,6 +668,7 @@ function findingsFor(r) {
     const top = r.overflow.offenders[0];
     out.push(`${where}: horizontal overflow ${r.overflow.scrollWidth} > ${r.overflow.innerWidth}${top ? ` (e.g. ${top.path}, right=${top.right})` : ''}`);
   }
+  for (const h of r.headerClipped || []) out.push(`${where}: header control off screen: ${h.selector} "${h.text}" (right=${h.right})`);
   for (const c of r.consoleErrors.filter((c) => !c.external)) {
     const src = c.url && c.url !== r.finalUrl ? ` [${c.url}${c.line ? ':' + c.line : ''}]` : '';
     out.push(`${where}: console error: ${clip(c.text, 200)}${src}${c.count > 1 ? ` (x${c.count})` : ''}`);

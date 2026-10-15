@@ -54,8 +54,6 @@ export const tabNavigation: NavTab[] = [
             title: 'Migrate',
             items: [
               { title: 'Migrate from Langfuse', href: '/docs/get-started/migrate/langfuse' },
-              { title: 'Migrate from LangSmith', badge: 'Coming soon' },
-              { title: 'Migrate from Arize', badge: 'Coming soon' },
             ]
           },
           {
@@ -1732,6 +1730,8 @@ export interface MenuItem {
   /** URL-safe id, e.g. `test` or `platform-setup`. */
   id: string;
   item: string;
+  /** A shorter name for the header button on a phone, when `item` is long ("Terminal agent"). */
+  short?: string;
   icon: string;
   description: string;
   lifecycle: Lifecycle;
@@ -1868,6 +1868,7 @@ const omegaProductItems: (MenuItem | undefined)[] = omegaSections
     return makeItem({
       id: `omega-${s.section.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`,
       item: isChat && !/terminal/i.test(name) ? `${name} (terminal agent)` : name,
+      ...(isChat ? { short: 'Terminal agent' } : {}),
       icon: isChat ? 'terminal' : 'box',
       description: isChat ? 'Code with an agent in your terminal' : `Omega ${s.tab}`,
       lifecycle: 'products',

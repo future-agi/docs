@@ -7,6 +7,7 @@
  * lead as the page's description. Local paths a recorded output carries are neutralised.
  */
 
+import { stripCountTokens } from '../../../src/lib/count-tokens.mjs';
 import { plainText } from './inline.mjs';
 import { readMarkerLine } from './markers.mjs';
 
@@ -44,8 +45,8 @@ const OMEGA_LEAD_CLIP = 200;
 const PARAGRAPH_BREAK = /^(```|~~~|\||>|<!--|\s*[-*+]\s|\s*\d+[.)]\s|#)/;
 
 /** A lead cut at a word boundary, marked with an ellipsis, for when no full paragraph exists. */
-function clipLead(text) {
-  if (text.length < OMEGA_LEAD_CLIP - 5 || /[.!?:)]$/.test(text)) return text;
+function clipLead(text, wasCut = text.length >= OMEGA_LEAD_CLIP - 5) {
+  if (!wasCut || /[.!?:)]$/.test(text)) return text;
   const cut = text.slice(0, text.lastIndexOf(' ') > 80 ? text.lastIndexOf(' ') : text.length);
   return `${cut.replace(/[\s,;:(–-]+$/, '')}…`;
 }
@@ -63,8 +64,13 @@ function clipLead(text) {
  * that length is the lead too; the description is then the whole paragraph, not the cut.
  * Returns { body, description, leadInBody }; `description` is plain text.
  */
-export function dropLeadParagraph(body, lead) {
-  const fallback = { body, description: lead ? clipLead(plainText(lead)) : '', leadInBody: false };
+export function dropLeadParagraph(body, rawLead) {
+  // Omega's lead keeps the page's count tokens (`<!-- n: key -->75<!-- /n -->`), which the
+  // twin's body has already resolved to the number. Whether Omega cut the lead is decided
+  // on the raw lead, since its 200 characters count the tokens.
+  const cut = String(rawLead ?? '').length >= OMEGA_LEAD_CLIP - 5;
+  const lead = stripCountTokens(rawLead);
+  const fallback = { body, description: lead ? clipLead(plainText(lead), cut) : '', leadInBody: false };
   if (!lead) return fallback;
   const lines = body.split('\n');
   let start = 0;
@@ -77,7 +83,7 @@ export function dropLeadParagraph(body, lead) {
   const normalize = (text) => plainText(text).replace(/\s+/g, ' ').trim();
   const text = normalize(paragraph.join(' '));
   const wanted = normalize(lead);
-  const isLead = text === wanted || (wanted.length >= OMEGA_LEAD_CLIP - 5 && text.startsWith(wanted));
+  const isLead = text === wanted || (cut && wanted.length > 0 && text.startsWith(wanted));
   if (!isLead) return fallback;
   const description = text;
   // A lead with links, or one that ends in ':' (it introduces the list or code under it),

@@ -118,37 +118,47 @@ export function declarationHtml(s, model, language) {
 const FACTORY = { list: '[]', dict: '{}', set: 'set()', tuple: '()' };
 const defaultText = (d) => String(d).replace(/^(?:dataclasses\.)?field\(\s*default_factory\s*=\s*(list|dict|set|tuple)\s*\)$/, (_, f) => FACTORY[f]);
 const defaultChip = (d) => (d === undefined || d === null || d === '' ? '' : `<span class="ref-default">Default: <code>${esc(defaultText(d))}</code></span>`);
-const NONE = '<span class="ref-muted">—</span>';
-/** A description cell: the doc, else a muted dash (none when a default chip already fills the cell). */
-const docCell = (doc, ctx, dflt) => { const h = docHtml(doc, ctx, 5); return h ? `<div class="ref-prose">${h}</div>` : dflt !== undefined && dflt !== null && dflt !== '' ? '' : NONE; };
+/** A description cell: the doc, else nothing (an empty cell, never a placeholder dash). */
+const docCell = (doc, ctx) => { const h = docHtml(doc, ctx, 5); return h ? `<div class="ref-prose">${h}</div>` : ''; };
 const NAME_BREAK = 24; // table names this long or longer get break points at their seams
 const req = '<span class="ref-req" title="required">*<span class="sr-only"> required</span></span>';
-const table = (cls, label, head, rows) => `<div class="ref-table-wrap"><table class="ref-table ${cls}" aria-label="${esc(label)}"><thead><tr>${head.map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+/**
+ * A reference table from rows of cells ({ attrs, cells }). An undocumented cell is left empty
+ * rather than filled with a dash, and a column that is empty in every row (no description,
+ * no default, no constraint anywhere) is dropped with its heading, so a type with no prose
+ * reads as a plain list of names and types. Columns in `keep` (the name) always stay.
+ */
+export function cellTable(cls, label, head, rows, { keep = [0] } = {}) {
+  if (!rows.length) return '';
+  const cols = head.map((_, i) => keep.includes(i) || rows.some((r) => String(r.cells[i] ?? '').trim() !== ''));
+  const pick = (list) => list.filter((_, i) => cols[i]);
+  const tr = (r) => `<tr${r.attrs || ''}>${pick(r.cells).map((c) => `<td>${c ?? ''}</td>`).join('')}</tr>`;
+  return `<div class="ref-table-wrap"><table class="ref-table ${cls}" aria-label="${esc(label)}"><thead><tr>${pick(head).map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(tr).join('')}</tbody></table></div>`;
+}
 
 /**
  * Parameters (functions, methods, constructors): Name · Type · Description, with
  * required marks and default chips (2.11). A table where no parameter has a
  * description or a default drops the Description column instead of printing a
- * column of dashes (OmegaClient: 856 parameters, none documented).
+ * column of empty cells (OmegaClient: 856 parameters, none documented).
  */
 export function paramTable(params, model, ctx, label = 'Parameters') {
   const flat = [];
   const add = (p, depth, prefix = '') => { flat.push([p, depth, prefix]); if (depth < 2) for (const q of p.properties || []) add(q, depth + 1, `${prefix}${p.name}.`); };
   for (const p of params || []) add(p, 0);
   if (!flat.length) return '';
-  const third = flat.some(([p]) => (p.default !== undefined && p.default !== null && p.default !== '') || docHtml(p.doc, ctx, 5));
   const rows = flat.map(([p, depth, prefix]) => {
     const star = /^\*/.test(p.name) ? '' : p.rest ? (ctx?.language === 'python' ? '*' : '...') : '';
     const required = !p.optional && (p.default === undefined || p.default === null) && !p.rest && !/^\*/.test(p.name);
     const chips = [p.kind === 'keyword-only' && 'keyword-only', p.kind === 'positional-only' && 'positional-only'].filter(Boolean).map((c) => `<span class="ref-chip">${c}</span>`).join('');
-    return `<tr${depth ? ` data-depth="${depth}"` : ''}><td><code>${breakableIdent(`${star}${prefix}${p.name}`, NAME_BREAK)}</code>${required ? req : ''}${chips}</td><td>${typeHtml(p.type, model) || NONE}</td>${third ? `<td>${defaultChip(p.default)}${docCell(p.doc, ctx, p.default)}</td>` : ''}</tr>`;
+    return { attrs: depth ? ` data-depth="${depth}"` : '', cells: [`<code>${breakableIdent(`${star}${prefix}${p.name}`, NAME_BREAK)}</code>${required ? req : ''}${chips}`, typeHtml(p.type, model) || '', `${defaultChip(p.default)}${docCell(p.doc, ctx)}`] };
   });
-  return table('ref-params', label, third ? ['Name', 'Type', 'Description'] : ['Name', 'Type'], rows);
+  return cellTable('ref-params', label, ['Name', 'Type', 'Description'], rows);
 }
 export function typeParamTable(tps, model) {
   if (!tps?.length) return '';
-  const rows = tps.map((t) => `<tr><td><code>${esc(t.name)}</code></td><td>${t.type ? typeHtml(t.type, model) : NONE}</td><td>${t.default ? `<code>${esc(t.default)}</code>` : NONE}</td><td>${docCell(t.doc, {})}</td></tr>`);
-  return table('ref-tparams', 'Type parameters', ['Name', 'Constraint', 'Default', 'Description'], rows);
+  const rows = tps.map((t) => ({ cells: [`<code>${esc(t.name)}</code>`, t.type ? typeHtml(t.type, model) : '', t.default ? `<code>${esc(t.default)}</code>` : '', docCell(t.doc, {})] }));
+  return cellTable('ref-tparams', 'Type parameters', ['Name', 'Constraint', 'Default', 'Description'], rows);
 }
 export function returnsHtml(sig, model, ctx) {
   const r = sig.returns;
@@ -176,7 +186,7 @@ export function throwsRows(sig, model, pkgId) {
 }
 export function throwsTable(sig, model, ctx) {
   if (!sig.throws?.length) return '';
-  return table('ref-throws', 'Throws', ['Type', 'When'], throwsRows(sig, model, ctx?.pkgId).map((t) => `<tr><td>${typeHtml(t.type, model) || NONE}</td><td>${docCell(t.doc, ctx)}</td></tr>`));
+  return cellTable('ref-throws', 'Throws', ['Type', 'When'], throwsRows(sig, model, ctx?.pkgId).map((t) => ({ cells: [typeHtml(t.type, model) || '', docCell(t.doc, ctx)] })), { keep: [] });
 }
 
 /** The contract of one signature: type parameters, parameters, returns, throws. `h` is the heading tag, `pre` the id prefix (none for nested). */
@@ -205,13 +215,13 @@ export function propertiesTable(members, model, ctx, { keys = false, label = 'Pr
     if (keys) required = anyReq ? /^Required\[/.test(typed(m)) : anyNot ? !/^NotRequired\[/.test(typed(m)) : false;
     else required = m.kind === 'field' && !m.optional && (m.default === undefined || m.default === null);
     const optional = keys ? ((anyReq || anyNot) && !required) : false;
-    return `<tr id="${esc(anchorOf(m))}"><td><code>${breakableIdent(m.name, NAME_BREAK)}</code>${required ? req : ''}${optional ? '<span class="ref-chip ref-chip--muted">optional</span>' : ''}${memberFlags(m)}</td><td>${typeHtml(m.type, model) || NONE}</td><td>${defaultChip(m.default)}${docCell(m.doc, ctx, m.default)}</td></tr>`;
+    return { attrs: ` id="${esc(anchorOf(m))}"`, cells: [`<code>${breakableIdent(m.name, NAME_BREAK)}</code>${required ? req : ''}${optional ? '<span class="ref-chip ref-chip--muted">optional</span>' : ''}${memberFlags(m)}`, typeHtml(m.type, model) || '', `${defaultChip(m.default)}${docCell(m.doc, ctx)}`] };
   });
-  return table('ref-props', label, ['Name', 'Type', 'Description'], rows);
+  return cellTable('ref-props', label, ['Name', 'Type', 'Description'], rows);
 }
 export function enumTable(members, ctx) {
   if (!members.length) return '';
-  return table('ref-enum', 'Members', ['Name', 'Value', 'Description'], members.map((m) => `<tr id="${esc(anchorOf(m))}"><td><code>${breakableIdent(m.name, NAME_BREAK)}</code></td><td>${m.default !== undefined && m.default !== null ? `<code>${esc(m.default)}</code>` : m.type?.text ? `<code>${esc(m.type.text)}</code>` : NONE}</td><td>${docCell(m.doc, ctx)}</td></tr>`));
+  return cellTable('ref-enum', 'Members', ['Name', 'Value', 'Description'], members.map((m) => ({ attrs: ` id="${esc(anchorOf(m))}"`, cells: [`<code>${breakableIdent(m.name, NAME_BREAK)}</code>`, m.default !== undefined && m.default !== null ? `<code>${esc(m.default)}</code>` : m.type?.text ? `<code>${esc(m.type.text)}</code>` : '', docCell(m.doc, ctx)] })));
 }
 
 /** One-line signature of a method for its card: '(a, b?) → R', in Python '(a, b=…, **kwargs) → R'. */

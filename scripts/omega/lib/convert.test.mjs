@@ -10,6 +10,7 @@ import test from 'node:test';
 import { convertBody, newStats, tidy } from './convert.mjs';
 import { recipeCardTitle, recipeTitle, recipesFrom } from './cookbook-names.mjs';
 import { createHeadingReader } from './headings.mjs';
+import { plainText } from './inline.mjs';
 import { markerLine } from './markers.mjs';
 import { sourceFences } from './provenance.mjs';
 import { structureCheck } from './site-notes.mjs';
@@ -207,6 +208,23 @@ test('a lead inside the hero is found, and a lead that ends in a colon stays in 
   assert.doesNotMatch(dropped.body, /The framework\./);
   const colon = dropLeadParagraph('It is built from three kinds of source:\n\n- one', 'It is built from three kinds of source:');
   assert.equal(colon.leadInBody, true);
+});
+
+test('a lead with a count token matches its paragraph and never shows the token (cookbook README)', () => {
+  // Omega's lead keeps `<!-- n: key -->75<!-- /n -->` and is cut at 200 characters, token
+  // characters included; the twin's body already shows the number.
+  const paragraph = 'Each recipe is a small, complete example in its own folder: a page, a runnable `index.mjs` and a test that asserts what it does. All 75 recipes run with no API key, and most can also run live on a supported vendor.';
+  const raw = 'Each recipe is a small, complete example in its own folder: a page, a runnable `index.mjs` and a test that asserts what it does. All <!-- n: cookbook-recipes -->75<!-- /n --> recipes run with no API k'.slice(0, 200);
+  const dropped = dropLeadParagraph(`${paragraph}\n\n## Choose a recipe`, raw);
+  assert.equal(dropped.leadInBody, false);
+  assert.doesNotMatch(dropped.body, /Each recipe/, 'the lead paragraph is not printed a second time');
+  assert.equal(dropped.description, plainText(paragraph));
+  // No paragraph to match (the body opens with something else): the cut lead is the description.
+  const fallback = dropLeadParagraph('## Choose a recipe', raw);
+  assert.doesNotMatch(fallback.description, /<!--|-->/);
+  assert.match(fallback.description, /All 75 recipes run with no API…$/);
+  // A lead cut inside a token keeps only the text before it.
+  assert.doesNotMatch(dropLeadParagraph('## x', `${'a '.repeat(95)}All <!-- n: cookbook-rec`).description, /<!--/);
 });
 
 test('the structure check fails a page that lost its tab groups', () => {

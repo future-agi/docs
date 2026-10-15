@@ -199,11 +199,12 @@ test('symbol view: frame blocks, members grouped, inherited collapsed, Learn alw
   assert.deepEqual(memberGroups({}).methods, []);
 });
 
-test('parameter tables are always shown: required asterisk, default chip, muted dash without a doc', () => {
+test('parameter tables are always shown: required asterisk, default chip, an empty cell (never a dash) without a doc', () => {
   const html = paramTable([{ name: 'a', type: { text: 'string' } }, { name: 'b', type: { text: 'number' }, default: '3' }], model, {});
   assert.match(html, /<td><code>a<\/code><span class="ref-req" title="required">\*<span class="sr-only"> required/);
   assert.match(html, /Default: <code>3<\/code>/);
-  assert.match(html, /<span class="ref-muted">—<\/span>/);
+  assert.doesNotMatch(html, /—/);
+  assert.match(html, /<\/td><td><\/td><\/tr>/, 'the undocumented parameter has an empty Description cell');
   assert.doesNotMatch(paramTable([{ name: 'a', type: { text: 'string' } }], model, {}), /Description/, 'no description or default anywhere: no column of dashes');
   assert.match(paramTable([{ name: '**kwargs', rest: true, type: { text: 'Any' } }], model, {}), /<code>\*\*kwargs<\/code><\/td>/, 'a Python varargs name keeps its own stars');
   const ids = viewFor(model, routeOf(`${SDK}/index/connectLegacy`)).toc.map((t) => t.id);
@@ -220,6 +221,15 @@ test('TypedDict keys mark required and optional; enum members print values; decl
   assert.match(declarationHtml({ kind: 'variable', name: 'PROTOCOL', type: { text: '"omega/v0"' } }, model, 'typescript'), /const<\/span> PROTOCOL = <span class="t-str">&quot;omega\/v0&quot;/);
   assert.equal(kindLabelOf({ kind: 'variable', name: 'DEFAULT_TIMEOUT_MS' }), 'Constant');
   assert.equal(wrapUnion({ text: `type X = ${'"aaaaaaaaaa" | '.repeat(9)}"b"` }).text.split('\n').length > 1, true);
+});
+
+test('a properties table with no prose anywhere drops its Description column and never prints a dash', () => {
+  const bare = propertiesTable([{ name: 'status', kind: 'property', type: { text: 'string' } }, { name: 'spend', kind: 'property', type: { text: 'number' } }], model, {});
+  assert.doesNotMatch(bare, /Description|—/);
+  assert.match(bare, /<th scope="col">Name<\/th><th scope="col">Type<\/th><\/tr>/);
+  const mixed = propertiesTable([{ name: 'status', kind: 'property', type: { text: 'string' }, doc: { summary: 'The run state.', markdown: 'The run state.' } }, { name: 'spend', kind: 'property', type: { text: 'number' } }], model, {});
+  assert.match(mixed, /Description/);
+  assert.doesNotMatch(mixed, /—/);
 });
 
 test('REST endpoints are titled by summary or METHOD /path, never by operation id', () => {
