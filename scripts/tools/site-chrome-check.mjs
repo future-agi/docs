@@ -29,8 +29,9 @@
  *       send and the file field says so. The explorer offers only the languages whose upload sample
  *       src/lib/api/request-sample.test.mjs runs.
  *   S1  the search modal's scope buttons are styled, with the selected one filled, on every kind of
- *       page (home, a guide, an API page, Hub, Reference, the 404), and focus returns to the opener,
- *       also on Reference when the reader presses search before its widgets have loaded.
+ *       page (home, a guide, an API page, Hub, Reference, the 404), and focus returns to a shown
+ *       search control (also at 1024, where WebKit's classic scrollbar flips the layout while the
+ *       modal is open), also on Reference when the reader presses search before its widgets load.
  *   M1  the open lifecycle menu panel fits the viewport (left >= 0, right <= width) at every width.
  *   L1  on Hub and Reference pages, from 1024 px up, the menu button does not claim "Home".
  *   N1  an unknown address answers 404 with one sentence, a search button and a home link.
@@ -42,6 +43,8 @@
  *   D3  pages this site does not publish (scripts/omega/lib/excluded.mjs) are absent, and no page links to them.
  *   D4  every API endpoint page carries the shared request script (window.FagiRequest) its samples need.
  *   D5  Hub pages' drawer has no docs tabs and no "Pick a section above" line (no docs tab is current there).
+ *   D6  every HTTP method badge for an endpoint (left nav, Try it list) is the page's own method
+ *       (api-method-check.mjs).
  *
  * The browser checks live in site-chrome/ (explorer.mjs: E1-E4, A1; upload.mjs: A2; chrome.mjs: S1,
  * M1, L1, T1, N1); this file holds the options, the dist checks, the shared helpers and the run order.
@@ -56,6 +59,7 @@ import { EXCLUDED } from '../omega/lib/excluded.mjs';
 import { explorerChecks } from './site-chrome/explorer.mjs';
 import { uploadChecks } from './site-chrome/upload.mjs';
 import { chromeChecks } from './site-chrome/chrome.mjs';
+import { checkApiMethods, readApiPages } from './api-method-check.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const arg = (k, d = null) => { const i = process.argv.indexOf(`--${k}`); return i < 0 ? d : process.argv[i + 1]; };
@@ -110,6 +114,9 @@ if (DIST) {
     }
   }
   for (const entry of EXCLUDED) check('D3', !fs.existsSync(path.join(DIST, entry.href, 'index.html')), `${entry.href} was built`);
+  const methods = checkApiMethods(readApiPages(DIST));
+  check('D6', methods.endpoints > 0 && methods.navBadges > 0 && methods.explorerItems > 0, `no API method badges found to check (${JSON.stringify(methods)})`);
+  for (const problem of methods.problems) check('D6', false, problem);
   checks += files.length;
   console.log(`dist: ${files.length} HTML files scanned`);
 }
@@ -176,7 +183,7 @@ for (const theme of THEMES) {
   }
   if (runs('A2', 'E4')) for (const up of UPLOAD_PAGES) for (const width of [390, 1280]) await uploadAt(up, theme, width);
   if (runs('S1')) {
-    for (const route of SEARCH_PAGES) for (const width of [390, 1280]) await searchScopeAt(route, theme, width);
+    for (const route of SEARCH_PAGES) for (const width of [390, 1024, 1280]) await searchScopeAt(route, theme, width);
     for (const width of [390, 1280]) await searchScopeAt('/reference', theme, width, { slowWidgets: true });
   }
 }

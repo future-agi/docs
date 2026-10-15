@@ -32,10 +32,14 @@ export function chromeChecks({ BASE, check, newPage }) {
       check('S1', !!r && r.display === 'flex' && r.padLeft >= 8 && r.radius >= 8 && r.padX >= 6 && r.offBorder >= 1 && r.onBg !== r.offBg && !/rgba\(0, 0, 0, 0\)|transparent/.test(r.onBg),
         `${where}: the scope buttons are not styled pills with the selected one filled (${JSON.stringify(r)})`);
       await page.keyboard.press('Escape');
-      await page.waitForTimeout(200);
       if (viaButton) {
-        const focus = await page.evaluate(() => { const a = document.activeElement; return a && a !== document.body ? (a.id || a.getAttribute('data-404-search') !== null && '[data-404-search]' || a.className) : 'body'; });
-        check('S1', focus !== 'body', `${where}: focus went to <body> after closing search`);
+        // Focus must land on a shown control outside the closed modal; give the layout up to 2 s to
+        // settle (WebKit at 1024 changes layout as the modal's hidden scrollbar comes back).
+        const landed = () => { const a = document.activeElement; return !!a && a !== document.body && a.getClientRects().length > 0 && !document.getElementById('search-modal')?.contains(a); };
+        await page.waitForFunction(landed, null, { timeout: 2000 }).catch(() => {});
+        await page.waitForTimeout(1300); // past the modal's last settle pass: focus must stay put
+        const focus = await page.evaluate(() => { const a = document.activeElement; if (!a || a === document.body) return 'body'; const name = a.id || (a.getAttribute('data-404-search') !== null && '[data-404-search]') || a.className; return a.getClientRects().length && !document.getElementById('search-modal')?.contains(a) ? name : `hidden ${name}`; });
+        check('S1', focus !== 'body' && !focus.startsWith('hidden '), `${where}: focus went to ${focus === 'body' ? '<body>' : focus} after closing search`);
       }
     } catch (e) {
       check('S1', false, `${where}: ${e.message.split('\n')[0]}`);
