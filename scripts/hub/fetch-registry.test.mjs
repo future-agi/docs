@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -9,14 +10,16 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_OUT, main } from './fetch-registry.mjs';
 import { cutText, entryDoc, imageType } from './lib/snapshot.mjs';
 import { retryAfterMs, THROTTLE_RETRIES } from './lib/client.mjs';
+import { productionDataProblem } from '../../src/lib/hub/production.mjs';
+import { loadRegistry } from '../../src/lib/hub/registry.mjs';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/registry-export.json', import.meta.url));
 const fixture = () => JSON.parse(readFileSync(FIXTURE, 'utf8'));
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
 const temp = async (name) => path.join(await mkdtemp(path.join(tmpdir(), 'hub-fetch-')), name);
-const run = async (argv, env = {}) => {
+const run = async (argv, env = {}, fetchImpl = fetch) => {
   const lines = [];
-  const code = await main(argv, { env, log: (line) => lines.push(line), error: (line) => lines.push(line) });
+  const code = await main(argv, { env, fetchImpl, log: (line) => lines.push(line), error: (line) => lines.push(line) });
   return { code, out: lines.join('\n') };
 };
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
@@ -28,13 +31,14 @@ const walk = (dir, at = '') => readdirSync(path.join(dir, at), { withFileTypes: 
 /**
  * A loopback registry that serves the fixture through the public read endpoints of SPEC §9.2. Like a
  * real registry it sends no `fixture` marker. `avatarUrl(base)` is what its export says acme-labs's
- * avatar URL is (by default its own avatar endpoint).
+ * avatar URL is (by default its own avatar endpoint). `exportPatch` is merged into the export it serves.
  */
-async function registryServer(snapshot = fixture(), { avatar = PNG, avatarUrl = (base) => `${base}/publishers/acme-labs/avatar`, throttleFirst = 0, retryAfter = '0' } = {}) {
+async function registryServer(snapshot = fixture(), { avatar = PNG, avatarUrl = (base) => `${base}/publishers/acme-labs/avatar`, throttleFirst = 0, retryAfter = '0', exportPatch = {} } = {}) {
   const requests = [];
   const seen = new Map();
   const exported = { ...snapshot };
   delete exported.details; delete exported.$comment; delete exported.fixture;
+  Object.assign(exported, exportPatch);
   const server = createServer((req, res) => {
     requests.push(req.url);
     // `throttleFirst`: the first N reads of every URL get the registry's 429, as DRF sends it.
@@ -300,7 +304,7 @@ test('--from-file refuses to write the test fixture into src/data/omega-hub', as
     for (const argv of [['--from-file', FIXTURE], ['--from-file', FIXTURE, '--out', DEFAULT_OUT], ['--from-file', FIXTURE, '--out', path.join(DEFAULT_OUT, 'inner')]]) {
       const { code, out } = await run(argv);
       assert.equal(code, 2, argv.join(' '));
-      assert.match(out, /is the test fixture \(fixture: true\); it never goes to/);
+      assert.match(out, /is the test fixture \(fixture: true\); it goes to .* only through --fixture/);
     }
     assert.equal(existsSync(DEFAULT_OUT), existed);
     if (existed) assert.deepEqual(walk(DEFAULT_OUT).sort(), before);
@@ -314,4 +318,143 @@ test('--from-file refuses to write the test fixture into src/data/omega-hub', as
   const out = await temp('data');
   assert.equal((await run(['--from-file', file, '--out', out])).code, 0);
   assert.equal(readJson(path.join(out, 'registry.json')).fixture, undefined);
+});
+
+// Production builds (deploy.yml): only a live read of a public registry, never the fixture, a saved or
+// local snapshot, or what an earlier run left in the data directory.
+
+/** A public https base, served by a loopback registry through a fetch that rewrites the origin. */
+const PUBLIC = 'https://hub.futureagi.com/omega-hub/v1';
+const PUBLIC_EXPORT = { registry: PUBLIC, app: 'https://app.futureagi.com/dashboard/hub' };
+const through = (server) => (url, init) => fetch(String(url).replace(PUBLIC, server.base), init);
+const publicServer = (exportPatch = PUBLIC_EXPORT) => registryServer(fixture(), { exportPatch, avatarUrl: () => `${PUBLIC}/publishers/acme-labs/avatar` });
+/** A data directory holding the fixture, as an earlier local run would leave it. */
+const leftOver = async () => {
+  const out = await temp('data');
+  assert.equal((await run(['--fixture', '--out', out])).code, 0);
+  return out;
+};
+
+test('production: a live read of a public https registry is written with its source, and a production build accepts it', async () => {
+  const server = await publicServer();
+  try {
+    for (const [argv, env] of [[['--production'], { OMEGA_HUB_REGISTRY: PUBLIC }], [[], { OMEGA_HUB_PRODUCTION: '1', OMEGA_HUB_REGISTRY: PUBLIC }]]) {
+      const out = await leftOver();
+      const { code, out: said } = await run([...argv, '--out', out], env, through(server));
+      assert.equal(code, 0, said);
+      assert.match(said, /wrote 3 entries, 3 publishers, 1 avatars .*\(production\)/);
+      const registry = readJson(path.join(out, 'registry.json'));
+      assert.deepEqual(registry.source, { kind: 'registry', url: PUBLIC });
+      assert.equal(registry.fixture, undefined, 'the left-over fixture is replaced whole');
+      assert.equal(productionDataProblem(loadRegistry(out, { warn: () => {} })), null);
+    }
+  } finally { await server.close(); }
+});
+
+test('production: no registry configured fails, and removes registry.json so nothing older can be built', async () => {
+  for (const [argv, env] of [[['--production'], {}], [['--production'], { OMEGA_HUB_REGISTRY: '' }], [[], { OMEGA_HUB_PRODUCTION: 'true' }], [['--production'], { OMEGA_HUB_REGISTRY: 'registry.futureagi.com' }]]) {
+    const out = await leftOver();
+    const { code, out: said } = await run([...argv, '--out', out], env);
+    assert.equal(code, 1, `${argv.join(' ')} ${JSON.stringify(env)}: ${said}`);
+    assert.match(said, /production: .*(not set|not an http\(s\) URL)/);
+    assert.ok(!existsSync(path.join(out, 'registry.json')), 'registry.json is still there');
+    assert.equal(loadRegistry(out, { warn: () => {} }).connected, false);
+  }
+});
+
+test('production: a loopback, private or plain-http registry is refused before any request', async () => {
+  const server = await registryServer();
+  try {
+    const port = new URL(server.base).port;
+    for (const registry of [server.base, `https://127.0.0.1:${port}/omega-hub/v1`, `https://localhost:${port}/omega-hub/v1`, 'https://10.0.0.8/omega-hub/v1', 'https://registry.example.com/omega-hub/v1', 'http://hub.futureagi.com/omega-hub/v1']) {
+      const out = await leftOver();
+      const { code, out: said } = await run(['--production', '--out', out, '--registry', registry]);
+      assert.equal(code, 1, `${registry}: ${said}`);
+      assert.match(said, /production: .*(not https|loopback or private|not a public host|reserved name)/, registry);
+      assert.ok(!existsSync(path.join(out, 'registry.json')), registry);
+    }
+    assert.deepEqual(server.requests, [], 'a production fetch read a registry that is not public');
+  } finally { await server.close(); }
+});
+
+test('production: a registry that does not answer, or fails a read, fails the build instead of keeping the old data', async () => {
+  const out = await leftOver();
+  let result = await run(['--production', '--out', out], { OMEGA_HUB_REGISTRY: PUBLIC }, () => Promise.reject(new TypeError('fetch failed')));
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /production: the registry could not be read \(.*fetch failed\)/);
+  assert.ok(!existsSync(path.join(out, 'registry.json')));
+  const snapshot = fixture();
+  delete snapshot.details['sam-dev/notes-tools'];
+  const server = await registryServer(snapshot, { exportPatch: PUBLIC_EXPORT });
+  try {
+    const again = await leftOver();
+    result = await run(['--production', '--out', again], { OMEGA_HUB_REGISTRY: PUBLIC }, through(server));
+    assert.equal(result.code, 1, result.out);
+    assert.match(result.out, /HTTP 404/);
+    assert.ok(!existsSync(path.join(again, 'registry.json')));
+  } finally { await server.close(); }
+});
+
+test('production: an export that links to this machine (the local demo) or is the fixture is never written', async () => {
+  for (const exportPatch of [{ ...PUBLIC_EXPORT, app: 'http://127.0.0.1:8742/dashboard/hub' }, { ...PUBLIC_EXPORT, registry: 'http://127.0.0.1:8740/omega-hub/v1' }, { ...PUBLIC_EXPORT, fixture: true }, { app: PUBLIC_EXPORT.app }]) {
+    const server = await publicServer(exportPatch);
+    try {
+      const out = await leftOver();
+      const { code, out: said } = await run(['--production', '--out', out], { OMEGA_HUB_REGISTRY: PUBLIC }, through(server));
+      assert.equal(code, 1, `${JSON.stringify(exportPatch)}: ${said}`);
+      assert.match(said, /an export a production build cannot ship: (it is the test fixture|its (registry|app) address is not a public https URL)/);
+      assert.ok(!existsSync(path.join(out, 'registry.json')));
+    } finally { await server.close(); }
+  }
+});
+
+test('production: --fixture and --from-file are local-only (usage error), and --check needs an answering registry', async () => {
+  const out = await temp('data');
+  for (const [argv, env] of [[['--production', '--fixture'], {}], [['--fixture'], { OMEGA_HUB_PRODUCTION: '1' }], [['--production'], { OMEGA_HUB_FIXTURE: '1' }], [['--production', '--from-file', FIXTURE], {}]]) {
+    const { code, out: said } = await run([...argv, '--out', out], env);
+    assert.equal(code, 2, `${argv.join(' ')} ${JSON.stringify(env)}: ${said}`);
+    assert.match(said, /production build .* renders only an export fetched from the registry/);
+  }
+  assert.ok(!existsSync(path.join(out, 'registry.json')));
+  const data = await leftOver();
+  assert.equal((await run(['--check', '--production', '--out', data], {})).code, 1);
+  assert.ok(existsSync(path.join(data, 'registry.json')), '--check never removes data');
+  assert.equal((await run(['--check', '--production', '--out', data], { OMEGA_HUB_REGISTRY: PUBLIC }, () => Promise.reject(new TypeError('fetch failed')))).code, 1);
+});
+
+test('--fixture (or OMEGA_HUB_FIXTURE=1) writes the test fixture for a local build, marked as fixture data, with no network', async () => {
+  for (const [argv, env] of [[['--fixture'], {}], [[], { OMEGA_HUB_FIXTURE: '1', OMEGA_HUB_REGISTRY: 'http://127.0.0.1:9/omega-hub/v1' }]]) {
+    const out = await temp('data');
+    const { code, out: said } = await run([...argv, '--out', out], env, () => { throw new Error('a fixture build used the network'); });
+    assert.equal(code, 0, said);
+    assert.match(said, /wrote the test fixture \(3 entries, 3 publishers\).*sample data/);
+    const registry = readJson(path.join(out, 'registry.json'));
+    assert.equal(registry.fixture, true);
+    assert.deepEqual(registry.source, { kind: 'fixture' });
+    const loaded = loadRegistry(out, { warn: () => {} });
+    assert.equal(loaded.fixture, true, 'the Hub pages built from it say they show sample data');
+    assert.match(productionDataProblem(loaded), /test fixture/);
+  }
+  assert.equal((await run(['--fixture', '--check'])).code, 2);
+  assert.equal((await run(['--fixture', '--from-file', FIXTURE])).code, 2);
+});
+
+test('the source is written by the fetcher, never taken from a snapshot: a saved snapshot cannot claim a live read', async () => {
+  const forged = { ...fixture(), source: { kind: 'registry', url: PUBLIC }, ...PUBLIC_EXPORT };
+  delete forged.fixture;
+  const file = await temp('forged.json');
+  await writeFile(file, JSON.stringify(forged));
+  const out = await temp('data');
+  assert.equal((await run(['--from-file', file, '--out', out])).code, 0);
+  assert.deepEqual(readJson(path.join(out, 'registry.json')).source, { kind: 'file' });
+  assert.match(productionDataProblem(loadRegistry(out, { warn: () => {} })), /not read from a registry \(source: file\)/);
+});
+
+test('the Hub data directory is build output: gitignored, and nothing in it is committed', async () => {
+  const ignore = readFileSync(fileURLToPath(new URL('../../.gitignore', import.meta.url)), 'utf8').split('\n').map((line) => line.trim());
+  assert.ok(ignore.includes('src/data/omega-hub/'), '.gitignore lists src/data/omega-hub/');
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  const tracked = spawnSync('git', ['ls-files', '--', 'src/data/omega-hub'], { cwd: root, encoding: 'utf8' });
+  if (tracked.status !== 0) return; // not a git checkout (an exported tree): the .gitignore check above stands
+  assert.equal(tracked.stdout.trim(), '', 'a Hub data snapshot is committed');
 });

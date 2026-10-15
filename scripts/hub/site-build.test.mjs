@@ -4,8 +4,9 @@
  *
  *   HUB_SITE_TESTS=1 node --test scripts/hub/site-build.test.mjs
  *
- * A case reuses a finished build when HUB_SITE_DIST_FIXTURE, HUB_SITE_DIST_EMPTY, HUB_SITE_DIST_HOSTILE or
- * HUB_SITE_DIST_RULES (with HUB_SITE_RULES_SNAPSHOT, the randomized snapshot it was built from) names one.
+ * A case reuses a finished build when HUB_SITE_DIST_FIXTURE, HUB_SITE_DIST_EMPTY, HUB_SITE_DIST_HOSTILE,
+ * HUB_SITE_DIST_PRODUCTION or HUB_SITE_DIST_RULES (with HUB_SITE_RULES_SNAPSHOT, the randomized snapshot it
+ * was built from) names one. Every build is `astro build` alone: the network prebuild never runs.
  * Builds made here go to a temporary folder and are deleted afterwards (each is ~2 GB); HUB_SITE_KEEP=1
  * keeps them and prints where.
  */
@@ -25,20 +26,39 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const FIXTURE = path.join(ROOT, 'scripts', 'hub', 'fixtures', 'registry-export.json');
 const skip = process.env.HUB_SITE_TESTS === '1' ? false : 'set HUB_SITE_TESTS=1 to build the site (about 2.5 minutes per case)';
 
-async function build(name, snapshot) {
-  const given = process.env[`HUB_SITE_DIST_${name.toUpperCase()}`];
-  if (given && existsSync(path.join(given, 'hub'))) return { dist: given, done: async () => {} };
+/**
+ * `astro build` (never the network prebuild) of the Hub data written from `snapshot` (none when null) with
+ * `source` as its recorded origin. A local build unless `production`, whatever the caller's environment.
+ */
+async function astroBuild(name, snapshot, { source, production = false } = {}) {
   const work = await mkdtemp(path.join(tmpdir(), `hub-site-${name}-`));
   const data = path.join(work, 'data');
-  if (snapshot) await writeData(snapshot, data);
+  if (snapshot) await writeData(snapshot, data, source ? { source } : undefined);
   const dist = path.join(work, 'dist');
   const result = spawnSync('npx', ['astro', 'build', '--outDir', dist], {
     cwd: ROOT, encoding: 'utf8', timeout: 15 * 60_000, maxBuffer: 256 * 1024 * 1024,
-    env: { ...process.env, OMEGA_HUB_DATA_DIR: data, OMEGA_HUB_REGISTRY: '' }
+    env: { ...process.env, OMEGA_HUB_DATA_DIR: data, OMEGA_HUB_REGISTRY: '', OMEGA_HUB_FIXTURE: '', OMEGA_HUB_PRODUCTION: production ? '1' : '' }
   });
-  assert.equal(result.status, 0, `astro build failed:\n${String(result.stdout).slice(-4000)}\n${String(result.stderr).slice(-4000)}`);
+  const output = `${String(result.stdout).slice(-4000)}\n${String(result.stderr).slice(-4000)}`;
+  return { result, output, dist, work };
+}
+
+async function build(name, snapshot, options) {
+  const given = process.env[`HUB_SITE_DIST_${name.toUpperCase()}`];
+  if (given && existsSync(path.join(given, 'hub'))) return { dist: given, done: async () => {} };
+  const { result, output, dist, work } = await astroBuild(name, snapshot, options);
+  if (result.status !== 0) await rm(work, { recursive: true, force: true });
+  assert.equal(result.status, 0, `astro build failed:\n${output}`);
   if (process.env.HUB_SITE_KEEP) console.log(`kept the ${name} build: ${dist}`);
   return { dist, done: () => (process.env.HUB_SITE_KEEP ? Promise.resolve() : rm(work, { recursive: true, force: true })) };
+}
+
+/** The fixture as a live production read would write it: public addresses, no fixture marker. */
+const PUBLIC = { registry: 'https://hub.futureagi.com/omega-hub/v1', app: 'https://app.futureagi.com/dashboard/hub' };
+function liveSnapshot(patch = {}) {
+  const snapshot = { ...JSON.parse(readFileSync(FIXTURE, 'utf8')), ...PUBLIC, ...patch };
+  delete snapshot.fixture;
+  return snapshot;
 }
 
 const page = (dist, route) => readFileSync(path.join(dist, route, 'index.html'), 'utf8');
@@ -132,3 +152,35 @@ test('text nobody reviews (a publisher name and bio) cannot leave the JSON-LD el
     assert.ok(page(dist, 'hub/publishers/sam-dev').includes('&lt;/script&gt;&lt;script&gt;window.__hubx=1'));
   } finally { await done(); }
 });
+
+test('a production build fails on any Hub data but a live read of a public registry: fixture, local demo, saved file, none', { skip }, async () => {
+  const demo = { registry: 'http://127.0.0.1:8740/omega-hub/v1', app: 'http://127.0.0.1:8742/dashboard/hub' };
+  const cases = [
+    ['fixture', JSON.parse(readFileSync(FIXTURE, 'utf8')), { kind: 'fixture' }, /the data is the test fixture/],
+    ['demo', liveSnapshot(demo), { kind: 'registry', url: demo.registry }, /registry that is not public/],
+    ['file', liveSnapshot(), { kind: 'file' }, /not read from a registry \(source: file\)/],
+    ['none', null, undefined, /there is no registry data/]
+  ];
+  for (const [name, snapshot, source, why] of cases) {
+    const { result, output, work } = await astroBuild(`prod-${name}`, snapshot, { source, production: true });
+    try {
+      assert.notEqual(result.status, 0, `${name}: a production build succeeded`);
+      assert.match(output, /OMEGA_HUB_PRODUCTION is set and/, `${name}: ${output}`);
+      assert.match(output, why, name);
+      assert.ok(!existsSync(path.join(work, 'dist', 'hub', 'index.html')), `${name}: a Hub page was written`);
+    } finally { await rm(work, { recursive: true, force: true }); }
+  }
+});
+
+test('a production build of a live public registry read renders the Hub with no sample notice', { skip }, async () => {
+  const { dist, done } = await build('production', liveSnapshot(), { source: { kind: 'registry', url: PUBLIC.registry }, production: true });
+  try {
+    for (const route of ['hub', 'hub/future-agi/first-agent', 'hub/publishers/sam-dev']) {
+      const html = page(dist, route);
+      assert.ok(!html.includes('data-hub-sample'), `${route}: the sample-data notice in a production build`);
+      assert.ok(!html.includes('127.0.0.1'), `${route}: a loopback link`);
+    }
+    assert.ok(page(dist, 'hub/future-agi/first-agent').includes('https://app.futureagi.com/dashboard/hub/future-agi/first-agent'));
+  } finally { await done(); }
+});
+

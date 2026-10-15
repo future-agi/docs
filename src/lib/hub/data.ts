@@ -3,7 +3,10 @@
  * from OMEGA_HUB_DATA_DIR (default src/data/omega-hub). See registry.mjs for the layout.
  * With no data, `hub.connected` is false and every Hub page shows the "not connected" state. Data from the
  * test fixture has `hub.fixture` true, and every Hub page says it shows sample data.
+ * A production build (OMEGA_HUB_PRODUCTION=1) fails here unless the data is a live read of a public
+ * registry (production.mjs): it never ships the fixture, a saved or local snapshot, or "not connected".
  */
+import { assertProductionData } from './production.mjs';
 import { dataDirOf, loadRegistry } from './registry.mjs';
 import { rulesView } from './rules-view.mjs';
 
@@ -42,7 +45,7 @@ export interface HubDetail {
   versions: { version: string; status: string; publishedAt: string; notes: string | null; yankedReason: string | null; digest: string; rulesVersion: number | null }[];
 }
 
-const loaded = loadRegistry(dataDirOf());
+const loaded = assertProductionData(loadRegistry(dataDirOf()));
 export const hub = {
   connected: loaded.connected as boolean,
   reason: loaded.reason as string | null,

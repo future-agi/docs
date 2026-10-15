@@ -3,12 +3,16 @@
  * the per-entry reads `scripts/hub/fetch-registry.mjs` wrote beside it. Nothing here touches the network.
  *
  *   <dir>/registry.json                 the export, with `avatar` ("png" | "jpg" | null) added per publisher
+ *                                       and `source` (where it came from: { kind: "registry", url } for a
+ *                                       live read, { kind: "file" } or { kind: "fixture" })
  *   <dir>/entries/<publisher>/<name>.json   README, files with their text, versions, manifest, cast
  *   <dir>/avatars/<handle>.<png|jpg>    uploaded avatars, copied from the registry
  *
- * The directory is OMEGA_HUB_DATA_DIR, default src/data/omega-hub. With no data the Hub pages render a
- * "not connected" state; a build never fails for want of it. Data written from the test fixture carries
- * `fixture: true`, and every Hub page built from it says so (it is never presented as the registry).
+ * The directory is OMEGA_HUB_DATA_DIR, default src/data/omega-hub (gitignored: it is written at build
+ * time, never committed). With no data the Hub pages render a "not connected" state; a local build never
+ * fails for want of it. Data written from the test fixture carries `fixture: true`, and every Hub page
+ * built from it says so (it is never presented as the registry). A production build (OMEGA_HUB_PRODUCTION)
+ * accepts only a live registry read; see production.mjs.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -73,13 +77,13 @@ function normalize(raw, warn, hasAvatar) {
 }
 
 /**
- * Loads a data directory. Returns { connected, reason, fixture, registry, detail(ref), avatarFile(handle, ext) }.
+ * Loads a data directory. Returns { connected, reason, fixture, source, registry, detail(ref), avatarFile(handle, ext) }.
  * `connected` is false (with a reason) when there is no export or it is not `omega-hub-registry/v1`.
- * `fixture` is true when the data came from the test fixture.
+ * `fixture` is true when the data came from the test fixture. `source` is registry.json's `source`, or null.
  */
 export function loadRegistry(dir, { warn = (message) => console.warn(message) } = {}) {
   const file = path.join(dir, 'registry.json');
-  const offline = (reason) => ({ connected: false, reason, fixture: false, registry: null, detail: () => null, avatarFile: () => null });
+  const offline = (reason) => ({ connected: false, reason, fixture: false, source: null, registry: null, detail: () => null, avatarFile: () => null });
   if (!existsSync(file)) return offline(`no registry.json in ${dir}`);
   let raw;
   try { raw = readJson(file); } catch (error) { warn(`hub: ${file} is not JSON: ${error.message}`); return offline(`${file} is not JSON`); }
@@ -110,7 +114,8 @@ export function loadRegistry(dir, { warn = (message) => console.warn(message) } 
     const at = avatarPath(handle, ext);
     return at && existsSync(at) ? readFileSync(at) : null;
   };
-  return { connected: true, reason: null, fixture: raw.fixture === true, registry, detail, avatarFile };
+  const source = raw.source && typeof raw.source === 'object' && !Array.isArray(raw.source) ? raw.source : null;
+  return { connected: true, reason: null, fixture: raw.fixture === true, source, registry, detail, avatarFile };
 }
 
 /**

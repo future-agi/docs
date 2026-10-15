@@ -8,7 +8,8 @@
  *   avatars: { "<handle>": { type: "png" | "jpg", base64 } }   (GET …/publishers/{h}/avatar)
  *
  * `writeData` turns a snapshot into the data directory (layout in src/lib/hub/registry.mjs), replacing the
- * old one in a single rename so a failed write never leaves half a directory.
+ * old one in a single rename so a failed write never leaves half a directory. registry.json also records
+ * where the data came from, as `source` (see SOURCE_KINDS); a production build accepts only "registry".
  */
 import { existsSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
@@ -23,6 +24,12 @@ export const AVATAR_LIMIT = 256 * 1024;
 const SLUG = /^[a-z][a-z0-9-]{1,39}$/;
 const REF = /^([a-z][a-z0-9-]{1,39})\/([a-z][a-z0-9-]{1,39})$/;
 const VERSION = /^\d+\.\d+\.\d+$/;
+/**
+ * `source.kind` in registry.json: "registry" (read live, `source.url` is the registry), "file" (a saved
+ * snapshot, `--from-file`) or "fixture" (the test fixture, `--fixture`). Written by writeData, never
+ * taken from the snapshot, so a snapshot cannot claim a live read.
+ */
+export const SOURCE_KINDS = Object.freeze(['registry', 'file', 'fixture']);
 
 /** "png" or "jpg" from the magic bytes, else null: only those two are ever written. */
 export function imageType(bytes) {
@@ -104,15 +111,24 @@ export function entryDoc(entry, detail) {
   };
 }
 
-/** Writes the data directory for `snapshot` into `outDir`. Returns what it wrote. */
-export async function writeData(snapshot, outDir) {
+/** registry.json's `source`: one of SOURCE_KINDS, with the registry URL for a live read. */
+function sourceDoc(source) {
+  const kind = SOURCE_KINDS.includes(source?.kind) ? source.kind : 'file';
+  return kind === 'registry' ? { kind, url: String(source.url ?? '') } : { kind };
+}
+
+/**
+ * Writes the data directory for `snapshot` into `outDir`. Returns what it wrote. `source` says where the
+ * snapshot came from (default: a saved file).
+ */
+export async function writeData(snapshot, outDir, { source = { kind: 'file' } } = {}) {
   assertSnapshot(snapshot);
   const target = path.resolve(outDir);
   const stage = `${target}.tmp-${process.pid}-${Date.now()}`;
   await mkdir(stage, { recursive: true });
   try {
     const avatars = verifiedAvatars(snapshot);
-    const registry = registryDoc(snapshot, avatars);
+    const registry = { ...registryDoc(snapshot, avatars), source: sourceDoc(source) };
     const { entries } = registry;
     await writeFile(path.join(stage, 'registry.json'), `${JSON.stringify(registry, null, 2)}\n`);
     for (const entry of entries) {
@@ -128,7 +144,7 @@ export async function writeData(snapshot, outDir) {
     if (existsSync(target)) await rename(target, old);
     await rename(stage, target);
     await rm(old, { recursive: true, force: true });
-    return { entries: entries.length, publishers: registry.publishers.length, avatars: avatars.size, generatedAt: registry.generatedAt, fixture: registry.fixture === true };
+    return { entries: entries.length, publishers: registry.publishers.length, avatars: avatars.size, generatedAt: registry.generatedAt, fixture: registry.fixture === true, source: registry.source };
   } catch (error) {
     await rm(stage, { recursive: true, force: true });
     throw error;
@@ -140,7 +156,7 @@ const stable = (value) => (Array.isArray(value) ? value.map(stable) : value && t
 
 /** The export's content without its timestamp or the per-build extras, for --check. */
 export function contentKey(doc) {
-  const { generatedAt, details, avatars, $comment, ...rest } = doc ?? {};
+  const { generatedAt, details, avatars, $comment, source, ...rest } = doc ?? {};
   rest.publishers = (rest.publishers ?? []).map(({ avatarUrl, avatar, ...publisher }) => publisher);
   return JSON.stringify(stable(rest));
 }
