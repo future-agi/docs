@@ -286,6 +286,18 @@ async function uploadAt({ route, hidden }, theme, width) {
       sent.push({ method: req.method(), headers: await req.allHeaders(), body: req.postDataBuffer() });
       await r.fulfill({ status: 200, contentType: 'application/json', body: '{"status":"success"}' });
     });
+    // What the page hands fetch(), file bytes included. WebKit's request interception reports a
+    // multipart file part with no bytes (the browser does send them), so the file's content is read
+    // here and everything else from the intercepted request.
+    await page.addInitScript(() => {
+      const original = window.fetch;
+      window.fetch = function (url, opts) {
+        if (opts && opts.body instanceof FormData) {
+          window.__sentForm = Promise.all([...opts.body].map(async ([k, v]) => [k, typeof v === 'string' ? v : { name: v.name, text: await v.text() }]));
+        }
+        return original.apply(this, arguments);
+      };
+    });
     const res = await page.goto(BASE + route, { waitUntil: 'load', timeout: 120000 });
     check('A2', res && res.status() === 200, `${where}: HTTP ${res?.status()}`);
     await page.waitForTimeout(300);
@@ -332,10 +344,11 @@ async function uploadAt({ route, hidden }, theme, width) {
       const ct = got.headers['content-type'] || '';
       const form = /^multipart\/form-data/.test(ct) ? await new Response(got.body, { headers: { 'content-type': ct } }).formData() : null;
       const file = form?.get('file');
+      const handed = new Map((await page.evaluate(() => window.__sentForm || null)) || []);
       const ok = form && got.headers['x-api-key'] === 'key-1' && got.headers['x-secret-key'] === 'secret-1' && !got.headers.authorization
-        && file && file.name === 'rows.csv' && (await file.text()) === 'question,answer\nhi,1\n'
+        && file && file.name === 'rows.csv' && handed.get('file')?.text === 'question,answer\nhi,1\n'
         && Object.entries(hidden).every(([k, v]) => form.get(k) === v);
-      check('A2', !!ok, `${where}: Send did not post the file, the keys and the hidden fields as multipart (${ct})`);
+      check('A2', !!ok, `${where}: Send did not post the file, the keys and the hidden fields as multipart (${ct}; file ${file?.name}, ${JSON.stringify(handed.get('file'))})`);
     }
   } catch (e) {
     check('A2', false, `${where}: ${e.message.split('\n')[0]}`);
