@@ -14,6 +14,8 @@
  *       (elementFromPoint), inside the viewport; the toolbar does not overlap the form; the
  *       explorer has no sideways scroll; Escape and Close close it, and it is then hidden
  *       (not focusable) and focus is back on "Try it".
+ *   E3  a shared link with ?explorer=true opens the explorer on load (visible, not inert, Send
+ *       clickable), and Escape closes it and drops the parameter.
  *   E2  the open explorer passes axe (WCAG 2 A/AA, serious and critical), scoped to the explorer.
  *   A1  every code sample (the page's own and the explorer's, every language) sends X-Api-Key and
  *       X-Secret-Key, the headers the platform's APIKeyAuthentication reads; none sends a Bearer
@@ -228,6 +230,32 @@ async function explorerAt(route, theme, width, { axe, languages }) {
   }
 }
 
+/** E3: a shared link with ?explorer=true opens the explorer on load, usable, and Escape closes it. */
+async function deepLinkAt(theme, width) {
+  const { ctx, page } = await newPage(theme, width);
+  const where = `?explorer=true ${theme} @${width}`;
+  try {
+    await page.goto(BASE + API_PAGES[0] + '/?explorer=true', { waitUntil: 'load', timeout: 120000 });
+    await page.waitForFunction(() => document.getElementById('api-explorer')?.classList.contains('apx-open'), null, { timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(700);
+    const m = await page.evaluate(() => {
+      const ex = document.getElementById('api-explorer');
+      const send = document.getElementById('apx-send-top').getBoundingClientRect();
+      const hit = document.elementFromPoint(send.left + send.width / 2, send.top + send.height / 2);
+      return { open: ex.classList.contains('apx-open'), inert: ex.inert, visibility: getComputedStyle(ex).visibility, sendHit: !!hit && (hit.id === 'apx-send-top' || !!hit.closest('#apx-send-top')), path: document.getElementById('apx-url-path').textContent };
+    });
+    check('E3', m.open && !m.inert && m.visibility === 'visible' && m.sendHit && m.path.length > 0, `${where}: the explorer did not open usable from the link (${JSON.stringify(m)})`);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+    const after = await page.evaluate(() => ({ open: document.getElementById('api-explorer').classList.contains('apx-open'), search: location.search }));
+    check('E3', !after.open && !/explorer=true/.test(after.search), `${where}: Escape left it open or the address still opens it (${JSON.stringify(after)})`);
+  } catch (e) {
+    check('E3', false, `${where}: ${e.message.split('\n')[0]}`);
+  } finally {
+    await ctx.close();
+  }
+}
+
 /** M1 at one width and theme; L1 on Hub and Reference from 1024 up. */
 async function menuAt(theme, width) {
   const { ctx, page } = await newPage(theme, width);
@@ -294,6 +322,7 @@ const explorerWidths = QUICK ? [390, 1280] : WIDTHS;
 for (const theme of THEMES) {
   await notFound(theme);
   await referenceThemeAt(theme);
+  for (const width of [390, 1280]) await deepLinkAt(theme, width);
   for (const width of WIDTHS) await menuAt(theme, width);
   for (const width of explorerWidths) await explorerAt(API_PAGES[0], theme, width, { axe: width === 390 || width === 1280, languages: width === 1280 });
   for (const route of API_PAGES.slice(1)) for (const width of [390, 1280]) await explorerAt(route, theme, width, { axe: false, languages: false });
