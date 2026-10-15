@@ -53,10 +53,6 @@ export const omegaNavigation: OmegaSection[] = [
             "href": "/docs/omega/get-started/quickstart"
           },
           {
-            "title": "What people build, and how in Omega",
-            "href": "/docs/omega/get-started/use-cases"
-          },
-          {
             "title": "Run your first agent on a real model",
             "href": "/docs/omega/get-started/first-real-model"
           },

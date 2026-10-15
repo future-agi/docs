@@ -103,11 +103,12 @@ async function omegaGroups(omegaDir, pages) {
 
 /**
  * Build the sections. `pages` are pages.json entries; `hrefOf(slug)` gives a page's URL;
- * `emptySlugs` are the pages whose converted body is empty. Returns { sections, listed, hidden, source }.
+ * `emptySlugs` are the pages whose converted body is empty, `excludedSlugs` the pages this site
+ * does not publish (lib/excluded.mjs). Returns { sections, listed, hidden, source }.
  */
-export async function buildNavigation({ omegaDir, pages, hrefOf, emptySlugs = new Set() }) {
+export async function buildNavigation({ omegaDir, pages, hrefOf, emptySlugs = new Set(), excludedSlugs = new Set() }) {
   const bySlug = new Map(pages.map((page) => [page.slug, page]));
-  const isHidden = (page) => HIDDEN_STATUS.has(page.status) || emptySlugs.has(page.slug);
+  const isHidden = (page) => HIDDEN_STATUS.has(page.status) || emptySlugs.has(page.slug) || excludedSlugs.has(page.slug);
   const { source, groups } = await omegaGroups(omegaDir, pages);
   const listed = new Set();
   const hidden = new Set();

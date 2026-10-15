@@ -15,6 +15,8 @@
  *   omega.lock.json                 the Omega commit the pages came from
  *
  * Every generated file is owned by this script: change the Omega source, then re-run it.
+ * Pages listed in lib/excluded.mjs are not published here: no file, no sidebar entry, and the
+ * text on other pages that points at them is edited out.
  *
  * Options:
  *   --omega <dir>    the Omega checkout (default: $OMEGA_REPO)
@@ -33,6 +35,7 @@ import { convertBody, newStats, tidy } from './lib/convert.mjs';
 import { isRecipeSlug, recipeTitle, recipesFrom } from './lib/cookbook-names.mjs';
 import { anchorMapFor, createHeadingReader } from './lib/headings.mjs';
 import { escapeMdxText, plainText } from './lib/inline.mjs';
+import { applyExclusions, excludedLinks, excludedSlugs, isExcluded } from './lib/excluded.mjs';
 import { createLinkRewriter, newLinkReport } from './lib/links.mjs';
 import { buildNavigation, navigationModule } from './lib/nav.mjs';
 import { buildOmegaSite, omegaCommit, readOmegaSite } from './lib/omega-site.mjs';
@@ -115,7 +118,7 @@ function renderBody(page, rewriteLink, stats, code, recipes) {
   const { body } = leadOf(page);
   const converted = convertBody(body.split('\n'), { rewriteLink, stats, codeFrame: code.codeFrame, sourceFences: code.fences, page: page.slug, recipes });
   const lines = tidy(converted).join('\n');
-  return applySiteNotes(page.slug, redactLocalPaths(lines, stats), stats);
+  return applyExclusions(page.slug, applySiteNotes(page.slug, redactLocalPaths(lines, stats), stats), stats);
 }
 
 /** A page with nothing under its title but its lead (a stub, "a heading and one line"). */
@@ -268,6 +271,7 @@ async function main() {
     const stats = newStats();
     const emptySlugs = new Set();
     const structureFailures = [];
+    const leftLinks = [];
     for (const page of pages) {
       const body = renderBody(page, rewriter(page, report), stats, codeOf(page), recipes);
       const missing = structureCheck(sources.get(page.slug), body);
@@ -279,6 +283,8 @@ async function main() {
       if (headings.map((heading) => heading.slug).join('\n') !== before) {
         throw new Error(`page ${page.slug}: heading ids changed between passes`);
       }
+      if (isExcluded(page.slug)) continue;
+      for (const href of excludedLinks(body)) leftLinks.push(`${page.slug} -> ${href}`);
       if (isEmptyBody(body)) emptySlugs.add(page.slug);
       const unlisted = emptySlugs.has(page.slug) || page.status === 'retired';
       const shown = emptySlugs.has(page.slug) ? stubNote(page, (slug) => routes.get(slug)?.href) : body;
@@ -290,6 +296,12 @@ async function main() {
           structureFailures.slice(0, 20).join('\n  ')
       );
     }
+    if (stats.exclusions?.missing.length > 0) {
+      throw new Error(`excluded-page edits found no text (the Omega page changed; update lib/excluded.mjs): ${stats.exclusions.missing.join(', ')}`);
+    }
+    if (leftLinks.length > 0) {
+      throw new Error(`pages still link to a page this site does not publish (add an edit to lib/excluded.mjs): ${leftLinks.join(', ')}`);
+    }
     if (stats.siteNotes.missing.length > 0) {
       throw new Error(`site notes found no anchor text (the Omega page changed; update lib/site-notes.mjs): ${stats.siteNotes.missing.join(', ')}`);
     }
@@ -300,10 +312,11 @@ async function main() {
       await copyFile(path.join(siteDir, ...asset.split('/')), target);
     }
 
-    const navigation = await buildNavigation({ omegaDir, pages, hrefOf: (slug) => routes.get(slug).href, emptySlugs });
+    const navigation = await buildNavigation({ omegaDir, pages, hrefOf: (slug) => routes.get(slug).href, emptySlugs, excludedSlugs: excludedSlugs() });
     await writeStaged(stage, NAV_FILE, navigationModule({ sections: navigation.sections, repo: REPO, commit: info.commit }));
 
-    const lock = { repo: REPO, commit: info.commit, tree: info.tree, pages: pages.length, generatedAt: new Date().toISOString() };
+    const excluded = pages.filter((page) => isExcluded(page.slug)).map((page) => page.slug);
+    const lock = { repo: REPO, commit: info.commit, tree: info.tree, pages: pages.length - excluded.length, ...(excluded.length ? { excluded } : {}), generatedAt: new Date().toISOString() };
     if (info.dirty) lock.dirty = true;
     await writeStaged(stage, LOCK_FILE, `${JSON.stringify(lock, null, 2)}\n`);
 
@@ -345,6 +358,7 @@ async function main() {
       for (const line of stats.brokenTableRows.slice(0, 10)) console.log(`  ${line}`);
     }
     if (stats.siteNotes.applied.length > 0) console.log(`omega: site notes applied on ${stats.siteNotes.applied.join(', ')}`);
+    if (excluded.length > 0) console.log(`omega: not published here (lib/excluded.mjs): ${excluded.join(', ')}; ${stats.exclusions?.applied.length ?? 0} edit(s) on ${[...new Set(stats.exclusions?.applied ?? [])].join(', ')}`);
     if (stats.redactions > 0) console.log(`omega: ${stats.redactions} local path(s) in the Omega source rewritten to neutral ones (fix them there)`);
     console.log(`omega: links: ${report.internal} internal (${report.translatedAnchors} anchors translated to this site's heading ids), ${report.external} external, ${report.assets.size} images`);
     if (report.dropped.length > 0) {
