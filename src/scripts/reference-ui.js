@@ -26,6 +26,7 @@ const ready = (what) => typeof window[OPENER[what]] === 'function';
 let widgets = null; // Promise once loading starts
 let loaded = false;
 let pending = null; // 'search' | 'ai': what the reader asked for before they arrived
+let pendingFrom = null; // the button the reader pressed for it, which gets focus back on close
 
 function adopt(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -81,6 +82,10 @@ function whenDefined(name, tries = 100) {
 function replay() {
   const p = pending;
   pending = null;
+  // Safari does not focus a button on click, and the search modal (which records the control the
+  // pointer pressed, to give focus back to it) was not on the page yet: hand it the button now.
+  if (pendingFrom && document.contains(pendingFrom)) window.__fagiLastPress = { el: pendingFrom, t: Date.now() };
+  pendingFrom = null;
   if (p === 'search' && window.__refSearchOpts) {
     const opts = window.__refSearchOpts;
     window.__refSearchOpts = null;
@@ -89,8 +94,9 @@ function replay() {
   } else if (p) whenDefined(OPENER[p]);
 }
 
-function request(what) {
+function request(what, from = null) {
   pending = what;
+  pendingFrom = from;
   if (loaded) replay();
   else loadWidgets();
 }
@@ -101,7 +107,7 @@ document.addEventListener('click', (e) => {
   const t = e.target.closest ? e.target.closest('#search-button, #mobile-search-btn, #ask-ai-button, #mobile-ask-ai-btn') : null;
   if (!t) return;
   const what = t.id.includes('search') ? 'search' : 'ai';
-  if (!ready(what)) request(what);
+  if (!ready(what)) request(what, t);
 });
 document.addEventListener('keydown', (e) => {
   if (ready('search')) return;

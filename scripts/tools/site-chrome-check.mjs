@@ -29,7 +29,8 @@
  *       send and the file field says so. The explorer offers only the languages whose upload sample
  *       src/lib/api/request-sample.test.mjs runs.
  *   S1  the search modal's scope buttons are styled, with the selected one filled, on every kind of
- *       page (home, a guide, an API page, Hub, Reference, the 404), and focus returns to the opener.
+ *       page (home, a guide, an API page, Hub, Reference, the 404), and focus returns to the opener,
+ *       also on Reference when the reader presses search before its widgets have loaded.
  *   M1  the open lifecycle menu panel fits the viewport (left >= 0, right <= width) at every width.
  *   L1  on Hub and Reference pages, from 1024 px up, the menu button does not claim "Home".
  *   N1  an unknown address answers 404 with one sentence, a search button and a home link.
@@ -393,16 +394,21 @@ async function uploadAt({ route, hidden }, theme, width) {
 }
 
 /** S1: the search scope buttons on one kind of page; focus returns to the header's search button. */
-async function searchScopeAt(route, theme, width) {
+async function searchScopeAt(route, theme, width, { slowWidgets = false } = {}) {
   const { ctx, page } = await newPage(theme, width);
-  const where = `search on ${route} ${theme} @${width}`;
+  const where = `search on ${route} ${theme} @${width}${slowWidgets ? ' (pressed before the widgets loaded)' : ''}`;
   try {
-    await page.goto(BASE + route, { waitUntil: 'load', timeout: 120000 });
-    await page.waitForTimeout(300);
+    // Reference pages load the search modal after the page (reference-ui.js). slowWidgets holds that
+    // fragment back so the reader's press comes first: the modal opens when it arrives, and focus
+    // still goes back to the button on close (Safari does not focus a clicked button).
+    if (slowWidgets) await page.route('**/reference/-/widgets/', async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue(); });
+    await page.goto(BASE + route, { waitUntil: slowWidgets ? 'domcontentloaded' : 'load', timeout: 120000 });
+    await page.waitForTimeout(slowWidgets ? 100 : 300);
     const opener = page.locator('#search-button:visible, #mobile-search-btn:visible, [data-404-search]:visible').first();
     const viaButton = (await opener.count()) > 0;
     if (viaButton) await opener.click(); else await page.evaluate(() => window.openSearchModal());
-    await page.waitForTimeout(400);
+    await page.waitForFunction(() => document.getElementById('search-modal')?.style.display === 'flex', null, { timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(300);
     const r = await page.evaluate(() => {
       const g = document.querySelector('#search-modal .search-scope');
       const on = g?.querySelector('button[aria-pressed="true"]');
@@ -499,7 +505,10 @@ for (const theme of THEMES) {
     for (const route of API_PAGES.slice(1)) for (const width of [390, 1280]) await explorerAt(route, theme, width, { axe: false, languages: false });
   }
   if (runs('A2', 'E4')) for (const up of UPLOAD_PAGES) for (const width of [390, 1280]) await uploadAt(up, theme, width);
-  if (runs('S1')) for (const route of SEARCH_PAGES) for (const width of [390, 1280]) await searchScopeAt(route, theme, width);
+  if (runs('S1')) {
+    for (const route of SEARCH_PAGES) for (const width of [390, 1280]) await searchScopeAt(route, theme, width);
+    for (const width of [390, 1280]) await searchScopeAt('/reference', theme, width, { slowWidgets: true });
+  }
 }
 await browser.close();
 
