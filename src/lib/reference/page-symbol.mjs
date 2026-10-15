@@ -5,7 +5,7 @@
  * prev/next. Pure data (and HTML strings from blocks.mjs) in, a plain object out.
  */
 import { BASE, LANG_LABEL, byListing, hrefOf, kindLabelOf, routeOf, sourceUrl } from './model.mjs';
-import { bodyWithoutLede, codeCard, docHtml, inlineHtml, ledeOf, splitExamples, textOf } from './docs.mjs';
+import { codeCard, docHtml, inlineHtml, ledeAndBody, ledeOf, splitExamples, textOf } from './docs.mjs';
 import { GLYPH, LEAD_PATH, TAIL_PATH, compactRows, contractHtml, declarationHtml, enumTable, inheritedHtml, isPublic, kindToken, methodCards, methodDetail, propertiesTable, restTitle } from './blocks.mjs';
 import { alsoAvailable, interfaceTabs } from './counterparts.mjs';
 import { learnFor } from './learn.mjs';
@@ -114,7 +114,11 @@ export function symbolView(model, id) {
   // description drops the sentence the lede came from.
   const ledeFull = s.kind === 'operation' ? ledeOf(s.doc).replace(LEAD_PATH, '').replace(/^[a-z]/, (c) => c.toUpperCase()) : ledeOf(s.doc);
   const lede = s.kind === 'operation' ? ledeFull.replace(TAIL_PATH, '') : ledeFull;
-  const split = splitExamples(bodyWithoutLede(s.doc?.markdown || '', ledeFull));
+  // A first paragraph that opens with a pronoun ('This is ...') goes right under the lede it refers to, and the
+  // Description starts after it: neither repeats the lede (ledeAndBody).
+  const parts = ledeAndBody(s.doc?.markdown || '', ledeFull);
+  const introHtml = parts.intro ? docHtml(parts.intro, ctx, 4) : '';
+  const split = splitExamples(parts.body);
   const descriptionHtml = split.markdown ? docHtml(split.markdown, ctx, 4) : '';
   // An example under the Example heading needs no "Example" title of its own (plan SP2-1).
   const examples = split.examples.map((x) => codeCard(x.code, x.lang || (pkg.language === 'python' ? 'python' : 'ts'), /^(Examples?|Usage)$/i.test(x.title) ? '' : x.title));
@@ -215,7 +219,7 @@ export function symbolView(model, id) {
     version: versionOf(pkg, e.source), commit: e.source?.commit || '', repo: e.source?.repo || '',
     // An endpoint whose title is its summary needs no lede that says it again.
     hasMethods: g.methods.length > 0, ledeHtml: s.kind === 'operation' && textOf(lede).replace(/[.!?]$/, '').toLowerCase() === String(name).toLowerCase() ? '' : inlineHtml(lede, ctx), imports, importOwn, declHtml, sigs, constructors, fieldsMode, methodsFirst, propId, propLabel, collapseMethods,
-    descriptionHtml, examples, membersHtml, memberToc, implementedBy, learn, also, srcUrl, ctx,
+    introHtml, descriptionHtml, examples, membersHtml, memberToc, implementedBy, learn, also, srcUrl, ctx,
     replacementHref: s.deprecated?.replacement ? hrefOf(model, s.deprecated.replacement) : null,
     replacementName: s.deprecated?.replacement ? s.deprecated.replacement.split('/').pop().replace('#', '.') : null,
     toc, ...neighbours(model, s, e, m), tabs: interfaceTabs(model, { language: pkg.language, product: e.product, pkgId: pkg.id, sym: s }),

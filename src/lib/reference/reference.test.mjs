@@ -4,9 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readShards } from './load.mjs';
 import { BASE, buildModel, hrefOf, routeOf, sectionsOf, sourceUrl, summaryOf, kindLabelOf } from './model.mjs';
-import { legacyRouteOf, legacyRoutes } from './routes.mjs';
+import { legacyRouteOf, legacyRoutes, readmeRouteOf } from './routes.mjs';
 import { formatSignature, typeHtml, highlight } from './render.mjs';
-import { bodyWithoutLede, docHtml, inlineHtml, ledeOf, splitExamples, summaryText, textOf } from './docs.mjs';
+import { bodyWithoutLede, docHtml, inlineHtml, ledeAndBody, ledeOf, oldDocsTarget, splitExamples, summaryText, textOf } from './docs.mjs';
 import { viewFor, importLines, memberGroups, tagTitle, installOf } from './page.mjs';
 import { tocEntries } from './page-symbol.mjs';
 import vm from 'node:vm';
@@ -102,7 +102,8 @@ test('docs pipeline: {@link}, RST roles and literals, lists after text, headings
   const ctx = { model, pkgId: SDK };
   const h = docHtml({ markdown: 'Use {@link createClient} or {@link OmegaClient | the client}.\nSee :meth:`~omega.OmegaClient.close` and ``raw``.\nOptions:\n- one\n- two\n\n#### Example\n\n```ts\nlet a = 1 < 2;\n```\n\n<script>alert(1)</script> [x](javascript:alert(1))' }, ctx);
   assert.match(h, /<a href="\/reference\/typescript\/omega-sdk\/(client\/)?createClient"><code>createClient<\/code><\/a>/);
-  assert.match(h, /<code>the client<\/code>/);
+  // Short inline code with a space stays on one line (recheck r2: 'omega help --all' broke after a '-').
+  assert.match(h, /<code class="ref-nw">the client<\/code>/);
   assert.match(h, /<code>raw<\/code>/);
   assert.match(h, /<ul>\s*<li>one<\/li>/);
   assert.match(h, /<h4>Example<\/h4>/);
@@ -112,29 +113,50 @@ test('docs pipeline: {@link}, RST roles and literals, lists after text, headings
   assert.match(docHtml({ markdown: 'Args:\n    name (str): The name.\n    tools: The tools.' }), /<h4>Args<\/h4>\s*<ul>\s*<li><code>name<\/code> \(str\): The name.<\/li>/);
   assert.match(docHtml({ markdown: 'See [the boundary](../../docs/X.md).' }), /See the boundary\./);
   // An old docs URL keeps its page, not its heading anchor (the redirect target has other headings).
-  assert.match(docHtml({ markdown: 'Start: https://docs.futureagi.com/future-agi/get-started/evaluation/running-your-first-eval#evaluate-using-sdk' }), /href="https:\/\/docs\.futureagi\.com\/future-agi\/get-started\/evaluation\/running-your-first-eval" rel="noopener"/);
+  // It goes to the page the site's redirect reaches, and a link that shows its URL shows the new one (recheck r2).
+  assert.equal(oldDocsTarget('/future-agi/get-started/evaluation/running-your-first-eval'), '/docs/evaluation/guides/running-evaluations');
+  const oldLink = docHtml({ markdown: 'Start: https://docs.futureagi.com/future-agi/get-started/evaluation/running-your-first-eval#evaluate-using-sdk' });
+  assert.match(oldLink, /<a href="https:\/\/docs\.futureagi\.com\/docs\/evaluation\/guides\/running-evaluations" rel="noopener">https:\/\/docs\.futureagi\.com\/docs\/evaluation\/guides\/running-evaluations<\/a>/);
+  assert.doesNotMatch(oldLink, /evaluate-using-sdk|running-your-first-eval/);
+  assert.match(docHtml({ markdown: 'See [the guide](https://docs.futureagi.com/future-agi/unknown-page#x).' }), /<a href="https:\/\/docs\.futureagi\.com\/future-agi\/unknown-page" rel="noopener">the guide<\/a>/);
 });
 
 test('plain text, lede and examples: no markup in summaries, the lede is not repeated, example sections move out', () => {
   assert.equal(textOf('Use `x` with {@link Foo | the foo} and **bold** [docs](/d).'), 'Use x with the foo and bold docs.');
   assert.equal(ledeOf({ summary: 'Manager class for handling datasets This client can be used in two ways: 1.', markdown: 'Manager class for handling datasets\n\nThis client can be used in two ways:' }), 'Manager class for handling datasets');
   assert.equal(bodyWithoutLede('Create an agent. Pass a model.\n\nMore.', 'Create an agent.'), 'Pass a model.\n\nMore.');
-  // "It ..." right after the lede needs the lede: the paragraph stays whole.
-  assert.equal(bodyWithoutLede('Create an agent. It runs.\n\nMore.', 'Create an agent.'), 'Create an agent. It runs.\n\nMore.');
+  // "It ..." right after the lede needs the lede: it goes under the lede (intro), and the description starts after
+  // it, so neither the dangling pronoun nor a second copy of the lede opens the Description (R1-3, recheck r2).
+  assert.deepEqual(ledeAndBody('Create an agent. It runs.\n\nMore.', 'Create an agent.'), { intro: 'It runs.', body: 'More.' });
+  assert.equal(bodyWithoutLede('Create an agent. It runs.\n\nMore.', 'Create an agent.'), 'More.');
   assert.equal(bodyWithoutLede('Create an agent.', 'Create an agent.'), '');
-  // The pronoun opens the next paragraph (defineTool), or the doc itself: the lede goes in front, in one paragraph (R1-3).
-  assert.equal(bodyWithoutLede('Define a tool from a full definition.\n\nIt returns the definition unchanged.\n\nMore.', 'Define a tool from a full definition.'), 'Define a tool from a full definition. It returns the definition unchanged.\n\nMore.');
-  assert.equal(bodyWithoutLede('This never retries.', 'Run once'), 'Run once. This never retries.');
+  // The pronoun opens the next paragraph (defineTool), or the doc itself.
+  assert.deepEqual(ledeAndBody('Define a tool from a full definition.\n\nIt returns the definition unchanged.\n\nMore.', 'Define a tool from a full definition.'), { intro: 'It returns the definition unchanged.', body: 'More.' });
+  assert.deepEqual(ledeAndBody('This never retries.', 'Run once'), { intro: 'This never retries.', body: '' });
+  // An intro that ends with a colon keeps the list it introduces; a plain paragraph after it stays in the body.
+  assert.deepEqual(ledeAndBody('Wrap spans.\n\nThis processor:\n\n- adds FI attributes\n- exports\n\nMore.', 'Wrap spans.'), { intro: 'This processor:\n\n- adds FI attributes\n- exports', body: 'More.' });
+  assert.deepEqual(ledeAndBody('Wrap spans.\n\nThese are:\n\nMore.', 'Wrap spans.'), { intro: 'These are:', body: 'More.' });
   assert.equal(bodyWithoutLede('Create an agent.\n\nThe model is required.', 'Create an agent.'), 'The model is required.');
+  assert.deepEqual(ledeAndBody('Create an agent.\n\nThe model is required.', 'Create an agent.'), { intro: '', body: 'The model is required.' });
+  // An OpenAPI description that only repeats its summary leaves no description.
+  assert.deepEqual(ledeAndBody('List all knowledge bases.\n\nList all knowledge bases.', 'List all knowledge bases.'), { intro: '', body: '' });
   // A summary that runs past its paragraph, or stops at the start of a list, is cut to a sentence.
   assert.equal(summaryText({ summary: 'Client for API key operations This client can be used in two ways: 1.', markdown: 'Client for API key operations\n\nThis client can be used in two ways:' }), 'Client for API key operations');
   assert.equal(summaryText({ summary: 'Score a run in two passes: 1.', markdown: 'Score a run in two passes: 1. Grade. 2. Rank.' }), 'Score a run in two passes.');
   assert.equal(summaryText({ summary: 'Build a brief by: 1.', markdown: 'Build a brief by: 1. Reading. 2. Writing.' }), 'Build a brief.');
+  // A first paragraph that introduces a list is a sentence as a lede; the list is the description (recheck r2).
+  const intro = { summary: 'Whether a connector ships in a package: - `available`: every tool ships.', markdown: 'Whether a connector ships in a package:\n\n- `available`: every tool ships.\n- `partial`: some do.' };
+  assert.equal(ledeOf(intro), 'Whether a connector ships in a package.');
+  assert.equal(summaryText(intro), 'Whether a connector ships in a package.');
+  assert.deepEqual(ledeAndBody(intro.markdown, ledeOf(intro)), { intro: '', body: '- `available`: every tool ships.\n- `partial`: some do.' });
   assert.equal(summaryText({ summary: 'Constraints: minimum: 1.', markdown: 'Constraints: minimum: 1.' }), 'Constraints: minimum: 1.', 'a value, not a list');
   const cut = { summary: 'Build a ModelProvider from a vendor:model string (e.g.', markdown: 'Build a ModelProvider from a vendor:model string (e.g.\n`openai:gpt-4o`). Results are cached.' };
   assert.equal(ledeOf(cut), 'Build a ModelProvider from a vendor:model string (e.g. `openai:gpt-4o`).', 'a summary cut at an abbreviation becomes the whole sentence');
   assert.equal(bodyWithoutLede(cut.markdown, ledeOf(cut)), 'Results are cached.');
   // A quoted '> **example**' section (Python docstrings) is an Example section too.
+  // A bold '**Example**' line (TSDoc rendered by the platform extractor) opens an Example section too.
+  const bold = splitExamples('Body.\n\n**Example**\n\n```typescript\nrun();\n```');
+  assert.deepEqual([bold.markdown, bold.examples.length, bold.examples[0].code, bold.examples[0].lang], ['Body.', 1, 'run();', 'typescript']);
   const quoted = splitExamples('Body.\n\n> **example**\n> ```python\n> run()\n> ```');
   assert.deepEqual([quoted.markdown, quoted.examples.length, quoted.examples[0].code], ['Body.', 1, 'run()']);
   const { markdown, examples } = splitExamples('Body.\n\n#### Example\n\nRun it:\n\n```ts\nrun();\n```\n\n#### Remarks\n\nKeep.');
@@ -374,6 +396,20 @@ test('route table has no duplicates ignoring case; every non-CLI symbol has a ro
   const seen = new Set();
   for (const r of model.routes.keys()) { assert.ok(!seen.has(r.toLowerCase())); seen.add(r.toLowerCase()); }
   for (const id of model.symbols.keys()) if (!id.startsWith('cli:')) assert.ok(model.routes.has(routeOf(id)), id);
+});
+
+test('a CLI without a README of its own links, and redirects, to its TypeScript package README (recheck r2 R2-P1-5)', () => {
+  const pkg = (id, language, name, registry) => ({ route: routeOf(id), pkg: { id, language, name, registry } });
+  const cli = pkg('cli:omega', 'cli', 'omega', { kind: 'npm', name: '@omega/cli' });
+  const ts = pkg('typescript:omega-cli', 'typescript', '@omega/cli');
+  const kit = pkg('cli:kit', 'cli', 'kit', { kind: 'npm', name: '@omega/kit' });
+  const model = { packages: new Map([[cli.pkg.id, cli], [ts.pkg.id, ts], [kit.pkg.id, kit]]), routes: new Map([[`${ts.route}/-/readme`, {}], [ts.route, {}], [cli.route, {}], [kit.route, {}]]), modules: new Map() };
+  assert.equal(readmeRouteOf(model, cli), '/reference/typescript/omega-cli/-/readme');
+  assert.equal(readmeRouteOf(model, ts), '/reference/typescript/omega-cli/-/readme');
+  assert.equal(readmeRouteOf(model, kit), null, 'no TypeScript package of that name: no README');
+  assert.equal(legacyRoutes(model).get('/reference/cli/omega/-/readme'), '/reference/typescript/omega-cli/-/readme');
+  model.routes.set(`${cli.route}/-/readme`, {});
+  assert.equal(readmeRouteOf(model, cli), '/reference/cli/omega/-/readme', 'its own README wins');
 });
 
 test('link audit: fixtures resolve, and a dangling target is reported', () => {

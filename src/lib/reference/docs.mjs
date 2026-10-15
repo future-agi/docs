@@ -26,6 +26,8 @@ import langYaml from 'shiki/langs/yaml.mjs';
 import langToml from 'shiki/langs/toml.mjs';
 import themeDark from 'shiki/themes/github-dark-default.mjs';
 import themeLight from 'shiki/themes/github-light-default.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
 import { hrefOf } from './model.mjs';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -254,16 +256,45 @@ function blockPass(md) {
 
 // ── Render ──────────────────────────────────────────────────────────────────
 const mm = (md) => micromark(md, { extensions: [gfm()], htmlExtensions: [gfmHtml()] });
+const DOCS_ORIGIN = 'https://docs.futureagi.com';
+let oldDocsMap = null;
+/**
+ * Where a path of the previous docs site ('/future-agi/...') lands now: the site's redirect map
+ * (src/lib/redirects.ts, read as text so this module stays plain JavaScript), or null.
+ */
+export function oldDocsTarget(p) {
+  if (!oldDocsMap) {
+    oldDocsMap = new Map();
+    try {
+      const text = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'redirects.ts'), 'utf8');
+      for (const m of text.matchAll(/^\s*'(\/future-agi\/[^']+)':\s*'([^']+)'/gm)) oldDocsMap.set(m[1], m[2]);
+    } catch { /* no redirect map: the old URL stays */ }
+  }
+  return oldDocsMap.get(String(p).replace(/\/+$/, '')) || null;
+}
+/**
+ * A docstring link to the previous docs site's paths (docs.futureagi.com/future-agi/...) goes to the page its
+ * redirect reaches, without the anchor: that page's headings did not move with it. A link that shows its URL
+ * shows the new one (recheck r2: the text kept '#evaluate-using-sdk' after the href dropped it).
+ */
+function oldDocsLink(_, oldPath, anchor, label) {
+  const target = oldDocsTarget(oldPath) || oldPath;
+  const href = `${DOCS_ORIGIN}${target}`;
+  const shown = unesc(label).trim();
+  const text = shown === `${DOCS_ORIGIN}${oldPath}${anchor || ''}` || shown === `${DOCS_ORIGIN}${oldPath}` ? esc(href) : label;
+  return `<a href="${esc(href)}">${text}</a>`;
+}
 function post(html, base) {
   const levels = [...html.matchAll(/<h([1-6])>/g)].map((m) => Number(m[1]));
   const top = levels.length ? Math.min(...levels) : base;
   return html
     .replace(/<(\/?)h([1-6])>/g, (_, close, n) => `<${close}h${Math.min(6, base + Number(n) - top)}>`)
     .replace(/<table>/g, '<div class="ref-table-wrap"><table class="ref-table ref-table--doc">').replace(/<\/table>/g, '</table></div>')
+    // Short inline code with a space or a '-' stays on one line ('omega help --all' broke after its first '-'); a
+    // fenced block always ends in a newline, so this never matches one.
+    .replace(/<code>([^<\n]{1,64})<\/code>/g, (m, t) => (unesc(t).length <= 24 && /[\s-]/.test(t) ? `<code class="ref-nw">${t}</code>` : m))
     .replace(/<pre><code(?: class="language-([^"]+)")?>([\s\S]*?)<\/code><\/pre>/g, (_, lang, code) => codeCard(unesc(code).replace(/\n$/, ''), lang || ''))
-    // A docstring link to the previous docs site's paths (docs.futureagi.com/future-agi/...) reaches its page through
-    // a redirect, but that page's heading anchors did not move with it: the link keeps the page, not the anchor.
-    .replace(/<a href="(https:\/\/docs\.futureagi\.com\/future-agi\/[^"#]+)#[^"]*">/g, '<a href="$1">')
+    .replace(/<a href="https:\/\/docs\.futureagi\.com(\/future-agi\/[^"#]+)(#[^"]*)?">([\s\S]*?)<\/a>/g, oldDocsLink)
     .replace(/<a href="(https?:\/\/[^"]+)">/g, '<a href="$1" rel="noopener">');
 }
 function renderMd(md, ctx, base) {
@@ -336,7 +367,9 @@ export function ledeOf(doc) {
   if (para && doc.summary) {
     const tp = textOf(para);
     const ts = textOf(doc.summary);
-    if (ts.length > tp.length && ts.startsWith(tp)) return para.replace(/\s+/g, ' ');
+    // The summary ran past its paragraph. A paragraph that introduces a list ('Whether a connector ships in a
+    // package:') is a sentence as a lede: it ends with a period, and the list stays in the description (recheck r2).
+    if (ts.length > tp.length && ts.startsWith(tp)) return para.replace(/\s+/g, ' ').replace(/\s*:$/, '.');
   }
   // The extractor cut its summary at an abbreviation ('(e.g.'): take the whole first sentence.
   if (para && ABBR.test(textOf(sum))) return firstSentence(para.replace(/\s+/g, ' '));
@@ -379,20 +412,29 @@ export function summaryText(doc) {
 }
 // A paragraph that opens with a pronoun ('It returns the definition unchanged.') needs the sentence it refers to.
 const PRONOUN = /^(It|Its|This|These|They|Their)\b/;
+const BLOCK_START = /^\s*(```|~~~|[-*+] |\d+\. |#|\||>)/;
 /**
- * The description Markdown with the sentences that repeat the lede removed. When what is left opens
- * with a pronoun ("It ...", "This ..."), in the lede's paragraph or the next one, the lede stays in
- * front of it, in one paragraph (plan SP1-3, recheck R1-3).
+ * The description Markdown, without the sentences that repeat the lede, in two parts. `intro` is a first
+ * paragraph that opens with a pronoun ("It ...", "This ..."), in the lede's paragraph or the next one: it
+ * needs the lede it refers to, so the page prints it right under the lede, and the Description below starts
+ * with `body`, the rest. Neither repeats the lede (plan SP1-3, recheck R1-3; recheck r2 found 421
+ * descriptions that opened with the lede again). An intro that ends with a colon keeps the list, table or
+ * code block it introduces ('This processor:' and its list); an example section never moves up.
  */
-export function bodyWithoutLede(markdown, lede) {
+export function ledeAndBody(markdown, lede) {
   const md = String(markdown || '').trim();
-  if (!md || !lede) return md;
-  const body = withoutLede(md, lede);
-  const paras = body.split(/\n\s*\n/);
-  if (!body || /^\s*(```|~~~|[-*+] |\d+\. |#|\||>)/.test(paras[0]) || !PRONOUN.test(textOf(paras[0]))) return body;
-  const head = String(lede).trim().replace(/\s+/g, ' ');
-  return [`${/[.!?]$/.test(head) ? head : `${head}.`} ${paras[0].trim().replace(/\s*\n\s*/g, ' ')}`, ...paras.slice(1)].join('\n\n');
+  if (!md || !lede) return { intro: '', body: md };
+  const paras = withoutLede(md, lede).split(/\n\s*\n/);
+  // A paragraph that says the lede again (an OpenAPI description that repeats its summary) goes too.
+  const same = textOf(lede).replace(/[.!?:]$/, '');
+  while (paras.length && textOf(paras[0]).replace(/[.!?:]$/, '') === same) paras.shift();
+  const rest = paras.join('\n\n').trim();
+  if (!rest || BLOCK_START.test(paras[0]) || !PRONOUN.test(textOf(paras[0]))) return { intro: '', body: rest };
+  const n = /:\s*$/.test(paras[0]) && /^\s*(```|~~~|[-*+] |\d+\. |\|)/.test(paras[1] || '') ? 2 : 1;
+  return { intro: [paras[0].trim().replace(/\s*\n\s*/g, ' '), ...paras.slice(1, n)].join('\n\n'), body: paras.slice(n).join('\n\n').trim() };
 }
+/** The description Markdown without the lede and without the intro that goes under it (ledeAndBody). */
+export const bodyWithoutLede = (markdown, lede) => ledeAndBody(markdown, lede).body;
 function withoutLede(md, lede) {
   const target = textOf(lede).replace(/[.!?:]$/, '');
   const paras = md.split(/\n\s*\n/);
@@ -409,9 +451,9 @@ function withoutLede(md, lede) {
   return md;
 }
 
-const EXAMPLE_HEAD = /^(#{1,6})\s+(Examples?|Usage)\b.*$|^(Examples?|Usage):\s*$/;
+const EXAMPLE_HEAD = /^(#{1,6})\s+(Examples?|Usage)\b.*$|^(Examples?|Usage):\s*$|^\*\*(Examples?|Usage):?\*\*:?\s*$/;
 /**
- * Moves example sections out of a doc: '## Example', '#### Examples', 'Example:'.
+ * Moves example sections out of a doc: '## Example', '#### Examples', 'Example:', '**Example**'.
  * Returns { markdown, examples: [{ title, lang, code }] }. Fences elsewhere stay.
  */
 export function splitExamples(markdown) {
@@ -423,7 +465,7 @@ export function splitExamples(markdown) {
     const m = lines[i].match(EXAMPLE_HEAD);
     if (!m) { keep.push(lines[i]); i++; continue; }
     const depth = m[1] ? m[1].length : 0;
-    const sectionTitle = (m[2] || m[3]).replace(/s$/, '');
+    const sectionTitle = (m[2] || m[3] || m[4]).replace(/s$/, '');
     let j = i + 1;
     const body = [];
     let inFence = false;

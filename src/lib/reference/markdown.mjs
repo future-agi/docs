@@ -125,11 +125,14 @@ export function markdownFor(model, route) {
     if (v.type === 'readme') out.push(mdForTwin(v.markdown, v.ctx), '');
     if (v.type === 'modules') out.push(...v.rows.map((m) => `- [${m.name}](${link(m.href)}.md) (${m.count}): ${m.summary}`), '');
     if (['topic', 'all', 'module'].includes(v.type)) for (const [h, list] of v.sections || []) out.push(`## ${h}`, '', ...listMd(model, list), '');
+    // As on the page (CliCommand): no separator-only flag value, no subcommand usage that repeats the family's.
+    const flagMd = (f) => `- \`${f.name}${f.value && !/^[\s|,;/]+$/.test(f.value) ? ' ' + f.value : ''}\`${f.default ? ` (default ${f.default})` : ''}: ${textOf(f.doc?.summary || f.doc?.markdown || '')}`;
     for (const c of v.commands || []) {
+      const usage = (c.cli?.usage || []).join('\n');
       out.push(`## ${c.cli?.path || c.name}`, '', textOf(cliLede(c)), '', '```sh', ...(c.cli?.usage || []), '```', '');
-      for (const f of c.cli?.flags || []) out.push(`- \`${f.name}${f.value ? ' ' + f.value : ''}\`${f.default ? ` (default ${f.default})` : ''}: ${textOf(f.doc?.summary || f.doc?.markdown || '')}`);
+      for (const f of c.cli?.flags || []) out.push(flagMd(f));
       // Each subcommand, then its own subcommands (agent-harness bench list), with its summary and flags.
-      for (const sc of (c.cli?.subcommands || []).flatMap((x) => [x, ...(x.subcommands || [])])) out.push(`### ${sc.path}`, '', ...(sc.doc?.summary ? [textOf(sc.doc.summary), ''] : []), ...(sc.usage?.length ? ['```sh', ...sc.usage, '```', ''] : []), ...(sc.flags || []).map((f) => `- \`${f.name}${f.value ? ' ' + f.value : ''}\`${f.default ? ` (default ${f.default})` : ''}: ${textOf(f.doc?.summary || f.doc?.markdown || '')}`), '');
+      for (const sc of (c.cli?.subcommands || []).flatMap((x) => [x, ...(x.subcommands || [])])) out.push(`### ${sc.path}`, '', ...(sc.doc?.summary ? [textOf(sc.doc.summary), ''] : []), ...(sc.usage?.length && sc.usage.join('\n') !== usage ? ['```sh', ...sc.usage, '```', ''] : []), ...(sc.flags || []).map(flagMd), '');
     }
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';

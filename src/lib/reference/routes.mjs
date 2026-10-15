@@ -42,8 +42,24 @@ function v1CategoryOf(sym) {
 const byName = (a, b) => { const x = a.name.toLowerCase(); const y = b.name.toLowerCase(); return x < y ? -1 : x > y ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0; };
 
 /**
+ * The README page of a package: its own, else, for a CLI, the README of the TypeScript package it installs
+ * from (cli:omega -> @omega/cli; recheck r2 R2-P1-5), else null. `model.routes` decides what exists.
+ */
+export function readmeRouteOf(model, e) {
+  const own = `${e.route}/-/readme`;
+  if (model.routes.has(own)) return own;
+  if (e.pkg.language !== 'cli') return null;
+  const npm = e.pkg.registry?.name || e.pkg.name;
+  for (const o of model.packages.values()) {
+    if (o.pkg.language === 'typescript' && o.pkg.name === npm && model.routes.has(`${o.route}/-/readme`)) return `${o.route}/-/readme`;
+  }
+  return null;
+}
+
+/**
  * Every v1 URL that no longer exists, mapped to its v2 page: root-module
- * symbols, root module pages and the v1 category listings of big modules.
+ * symbols, root module pages and the v1 category listings of big modules,
+ * and a CLI's README that is now its TypeScript package's.
  * Returns Map(oldRoute -> newRoute). `model.routes` decides what exists.
  */
 export function legacyRoutes(model) {
@@ -85,6 +101,12 @@ export function legacyRoutes(model) {
         add(from, to);
       }
     }
+  }
+  // A CLI README that moved to its TypeScript package (cli:omega's stub, dropped at Omega fe97ffe83).
+  for (const e of model.packages.values()) {
+    if (e.pkg.language !== 'cli') continue;
+    const to = readmeRouteOf(model, e);
+    if (to) add(`${e.route}/-/readme`, to);
   }
   return out;
 }

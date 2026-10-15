@@ -8,6 +8,7 @@ import { BASE, INTERFACES, LANG_LABEL, PAGE_SIZE, PRODUCTS, byListing, hrefOf, i
 import { cliLede, summaryText, textOf } from './docs.mjs';
 import { interfaceTabs } from './counterparts.mjs';
 import { readmeOf } from './publish.mjs';
+import { readmeRouteOf } from './routes.mjs';
 import { badgesOf, importLines, memberGroups, symbolView, tagTitle, versionOf } from './page-symbol.mjs';
 import { pageTitle, usagesOf } from './learn.mjs';
 import { cardWorthy, restTitle } from './blocks.mjs';
@@ -147,8 +148,18 @@ export function guidesOf(model, e) {
   return list.map((g) => ({ url: g.url, title: g.title || pageTitle(g.url) || 'Guide' }));
 }
 const documented = (s) => (summaryText(s.doc) ? 1 : 0);
-function importOf(e) {
+/** The CLIs a TypeScript package installs (cli:omega ships with @omega/cli), as { name, href }. */
+function commandsOf(model, e) {
+  if (e.pkg.language !== 'typescript') return [];
+  return [...model.packages.values()].filter((x) => x.pkg.language === 'cli' && (x.pkg.registry?.name || '') === e.pkg.name).map((x) => ({ name: x.pkg.name, href: x.route }));
+}
+/**
+ * The package's import line. A package installed for its command (config `publish.commandPackages`: @omega/cli)
+ * has none: its exports are the helpers its commands are built from, and the header names the command instead.
+ */
+function importOf(e, model) {
   const { pkg } = e;
+  if ((model?.config.publish?.commandPackages || []).includes(pkg.id)) return null;
   if (pkg.language === 'typescript') return `import { … } from "${pkg.name}";`;
   if (pkg.language === 'python') { const p = e.rootModule?.mod.importPath || e.modules[0]?.mod.importPath; return p ? `import ${p}` : null; }
   return null;
@@ -196,13 +207,13 @@ function packageView(model, id) {
   return {
     type: 'package', pageType: commandPage ? 'command' : 'package', title: title(pkg.name), heading: pkg.name, description: plain(e.summary) || pkg.name,
     crumbs: crumbs({ name: LANG_LABEL[pkg.language], href: `${BASE}/${pkg.language}` }, { name: pkg.name }),
-    entry: e, pkg, source: e.source, lede: e.summary, version: versionOf(pkg, e.source), install: installOf(e, model), importLine: importOf(e),
+    entry: e, pkg, source: e.source, lede: e.summary, version: versionOf(pkg, e.source), install: installOf(e, model), importLine: importOf(e, model), commands: commandsOf(model, e),
     guide: e.docsUrl, guides: guidesOf(model, e), overridden: !!(model.config.publish?.summaries || {})[pkg.id], repo: e.source?.publicSourceLinks && e.source?.repo ? `https://github.com/${e.source.repo}` : null,
     start, topics: topics.length ? topics : moduleTopics, modules: topics.length || moduleTopics.length ? [] : modules, inline, rootCommands,
     links: {
       all: model.routes.has(`${e.route}/-/all`) ? { href: `${e.route}/-/all`, count: e.symbolCount } : null,
       modules: model.routes.has(`${e.route}/-/modules`) ? { href: `${e.route}/-/modules`, count: e.subModules.length } : null,
-      readme: model.routes.has(`${e.route}/-/readme`) ? `${e.route}/-/readme` : null,
+      readme: readmeRouteOf(model, e),
     },
     restFacts: pkg.language === 'rest' ? { base: model.config.apiBaseUrl || 'https://api.futureagi.com' } : null,
     toc, tabs: interfaceTabs(model, { language: pkg.language, product: e.product, pkgId: id }),
