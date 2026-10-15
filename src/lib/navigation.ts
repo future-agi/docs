@@ -1968,6 +1968,7 @@ const productItems: (MenuItem | undefined)[] = [
   makeItem({
     id: 'agent-playground',
     item: 'Agent Playground',
+    short: 'Playground',
     icon: 'workflow',
     description: 'Build agents visually, without code',
     lifecycle: 'products',
