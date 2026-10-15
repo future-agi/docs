@@ -11,7 +11,8 @@
  * Pages are the dist's index.html files over 5 kB (smaller ones are redirect stubs).
  * `--every n` keeps every n-th page of /reference (it has tens of thousands of generated
  * pages built from a few templates); the other sections are always scanned in full.
- * Off-site requests are blocked. Exit 0 clean, 1 problems, 2 missing tools.
+ * Off-site requests are blocked; a navigation that times out is tried once more.
+ * Exit 0 clean, 1 problems, 2 missing tools.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -57,7 +58,8 @@ for (const width of WIDTHS) {
     while (next < chosen.length) {
       const u = chosen[next++];
       try {
-        await page.goto(BASE + u, { waitUntil: 'domcontentloaded', timeout: 90000 });
+        // One retry: on a loaded machine a single navigation can time out without the page being at fault.
+        await page.goto(BASE + u, { waitUntil: 'domcontentloaded', timeout: 90000 }).catch(() => page.goto(BASE + u, { waitUntil: 'domcontentloaded', timeout: 90000 }));
         await page.waitForTimeout(120);
         const r = await page.evaluate(() => {
           const over = document.documentElement.scrollWidth - document.documentElement.clientWidth;
