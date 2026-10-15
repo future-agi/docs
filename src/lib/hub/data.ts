@@ -1,51 +1,59 @@
-/** Loads the synced Hub data (src/data/omega-hub) and the optional build-time likes. */
-import { hasLikes } from './likes.mjs';
-import { copy } from '../community/copy.mjs';
-import { DEFAULT_CONFIG, normalizeConfig, resolveDiscussionsOn } from '../community/config.mjs';
-
-export interface HubEntry {
-  id: string; title: string; tagline: string; kind: string;
-  cover: { emoji: string; from: string; to: string };
-  author: { github: string; name?: string; kind: 'maintainer' | 'community' };
-  tags: string[]; difficulty: string; license: string; added: string;
-  remix_of: string | null; remixes: string[];
-  models: { keyless: string; live: { model: string; keys: string[]; checked: unknown }[]; maxCalls: number | null };
-  keys: { name: string; why: string; get: string; for: string; secret: boolean }[];
-  requires: Record<string, unknown>; run: { keyless: string[]; live: string[] };
-  test: string; install: unknown; featured: { week: string; why: string } | null;
-  path: string; filesRoot: string; digest: string;
-  files: { path: string; bytes: number; lines: number; lang: string }[];
-  cast: { path: string; lines: number; caption: string } | null;
-}
-export interface HubCatalog { schema: string; repo: string; commit: string; entries: HubEntry[] }
-export interface HubBundle {
-  schema: string; manifest: Record<string, unknown>; readme: string; cast: string | null; codeUrl: string;
-  files: { path: string; lang: string; bytes: number; lines: number; content: string | null; truncated: boolean }[];
-}
-
-const catalogs = import.meta.glob('../../data/omega-hub/catalog.json', { eager: true, import: 'default' }) as Record<string, HubCatalog>;
-const bundles = import.meta.glob('../../data/omega-hub/entries/*.json', { eager: true, import: 'default' }) as Record<string, HubBundle>;
-const likeFiles = import.meta.glob('../../data/hub-likes.json', { eager: true, import: 'default' }) as Record<string, any>;
-
-export const catalog: HubCatalog = Object.values(catalogs)[0] ?? { schema: 'omega-hub-catalog/v1', repo: 'future-agi/omega', commit: '', entries: [] };
-const communityFiles = import.meta.glob('../../data/omega-community.json', { eager: true, import: 'default' }) as Record<string, unknown>;
-/** The community config (omega-community/v1): the synced .github/community.json, else the built-in default. */
-export const communityConfig = normalizeConfig(Object.values(communityFiles)[0] ?? DEFAULT_CONFIG);
 /**
- * While future-agi/omega is private every GitHub link and every 👍 count would be a 404 or an invented number.
- * The config's `public` flag turns on the GitHub links and the likes; PUBLIC_HUB_DISCUSSIONS=on|off overrides it per deploy.
+ * The Hub data a build renders: the registry export (`omega-hub-registry/v1`) and the per-entry reads,
+ * from OMEGA_HUB_DATA_DIR (default src/data/omega-hub). See registry.mjs for the layout.
+ * With no data, `hub.connected` is false and every Hub page shows the "not connected" state. Data from the
+ * test fixture has `hub.fixture` true, and every Hub page says it shows sample data.
+ * A production build (OMEGA_HUB_PRODUCTION=1) fails here unless the data is a live read of a public
+ * registry (production.mjs): it never ships the fixture, a saved or local snapshot, or "not connected".
  */
-export const discussionsOn = resolveDiscussionsOn(communityConfig, import.meta.env.PUBLIC_HUB_DISCUSSIONS);
-export const likes = (() => {
-  const file = Object.values(likeFiles)[0];
-  return discussionsOn && hasLikes(file) ? file : null;
-})();
-export const LIKES_CLOSED = copy(discussionsOn).hubSortHelp;
-export const bundleOf = (id: string): HubBundle => {
-  const found = Object.entries(bundles).find(([key]) => key.endsWith(`/entries/${id}.json`));
-  if (!found) throw new Error(`no bundle for hub entry ${id}`);
-  return found[1];
+import { assertProductionData } from './production.mjs';
+import { dataDirOf, loadRegistry } from './registry.mjs';
+import { rulesView } from './rules-view.mjs';
+
+export type Tier = 'official' | 'verified' | 'community';
+export interface Disclosure { summary: string; network: string; files: string; shell: string; background: string; credentials: string }
+export interface CheckSummary { steps?: Record<string, string>; flags?: Record<string, number>; flagsReviewed?: number; checkerVersion?: string | null; omegaCommit?: string | null; runnerImage?: string | null; runMs?: number | null; network?: string | null }
+export interface HubKey { name: string; why: string; get: string; for: string }
+export interface HubLatest {
+  version: string; digest: string; bundleSha256: string; publishedAt: string; approvedAt: string;
+  capabilities: { cli?: boolean; openInStudio?: boolean; deploy?: boolean; consoleTemplate?: boolean };
+  checkSummary: CheckSummary; disclosure: Disclosure | null; rulesVersion: number | null; sourceCommit: string | null;
+  keys: HubKey[]; models: { keyless?: string; live?: { model: string; keys: string[]; checked?: string | null }[]; maxCalls?: number | null };
+}
+export interface HubEntry {
+  ref: string; publisher: string; name: string; kind: string; title: string; tagline: string;
+  cover: { emoji: string; from: string; to: string } | null; tags: string[]; difficulty: string | null; license: string | null;
+  tier: Tier; vendors: string[]; noKeyNeeded: boolean; requires: Record<string, unknown>;
+  likes: number; installs30d: number; installs7d: number; likes7d: number; opens30d: number; installsDaily30: number[];
+  remixOf: string | null; remixCount: number; pick: { week: string; why: string } | null; ranked: boolean; unrankedReason?: string | null;
+  firstPublishedAt: string | null; latest: HubLatest; versions: { version: string; publishedAt: string; yanked: string | null }[];
+}
+export interface HubPublisher {
+  handle: string; displayName: string; tier: Tier; verifiedAt: string | null; avatar?: 'png' | 'jpg' | null;
+  bio: string; website: string | null; entryCount: number; likes: number; installs30d: number; firstPublishedAt: string | null;
+}
+export interface HubRegistry {
+  schema: 'omega-hub-registry/v1'; generatedAt: string; registry: string; app: string; discord: string;
+  publishers: HubPublisher[]; entries: HubEntry[]; picks: { ref: string; week: string; why: string }[];
+  tombstones: { ref: string; category: string; at: string | null }[]; redirects: { from: string; to: string }[];
+  rules: Record<string, unknown>;
+}
+export interface HubFile { path: string; bytes: number; sha256?: string; lang: string; content: string | null; truncated: boolean }
+export interface HubDetail {
+  schema: 'omega-hub-docs-entry/v1'; ref: string; version: string; manifest: Record<string, any>; readme: string;
+  files: HubFile[]; cast: string | null;
+  versions: { version: string; status: string; publishedAt: string; notes: string | null; yankedReason: string | null; digest: string; rulesVersion: number | null }[];
+}
+
+const loaded = assertProductionData(loadRegistry(dataDirOf()));
+export const hub = {
+  connected: loaded.connected as boolean,
+  reason: loaded.reason as string | null,
+  fixture: loaded.fixture as boolean,
+  registry: loaded.registry as HubRegistry | null,
+  detail: loaded.detail as (ref: string) => HubDetail | null,
+  avatarFile: loaded.avatarFile as (handle: string, ext: string) => Buffer | null
 };
-export const commit7 = catalog.commit.slice(0, 7);
-// The build date drives only "New this week"; it is the build's, never the entry's.
-export const buildTime = Date.now();
+export const rules = rulesView(hub.registry?.rules ?? null);
+/** The Discord invite: the export's own value, else the site's (src/lib/discord.ts holds the same invite). */
+export { discordUrl } from '../discord';

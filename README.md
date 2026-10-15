@@ -69,6 +69,8 @@ node scripts/tools/internal-links.mjs    # every link and #anchor in the built d
 | `npm run preview` | Serve the production build locally |
 | `npm run new-doc <path> [title]` | Scaffold a platform page and add it to the navigation |
 | `npm run audit-links` | Broken navigation links, broken content links, orphan pages (`-- --verbose` lists orphans) |
+| `npm run fetch:hub` | Write the Hub data (`src/data/omega-hub/`, gitignored, never committed) from the Omega Hub registry that `OMEGA_HUB_REGISTRY` names; `npm run build` runs it first. With no registry the Hub pages say the registry is not connected |
+| `npm run fetch:hub -- --fixture` | Local builds only: write the test fixture instead (or `OMEGA_HUB_FIXTURE=1 npm run build`). Every Hub page built from it says it shows sample data and is kept out of search |
 | `npm run sync:omega -- --omega /path/to/omega` | Regenerate the Omega pages from an omega checkout (see below; `OMEGA_REPO=/path/to/omega` works too) |
 | `npm run check:omega -- --omega /path/to/omega` | Fail if any generated Omega file differs from what `sync:omega` would write. Without `--omega` or `OMEGA_REPO` it stops with "no Omega checkout" |
 | `npm run sync:reference:omega -- /path/to/omega` | Regenerate the Omega API reference shards with Omega's own extractors (see [Reference refresh](#reference-refresh)) |
@@ -153,7 +155,7 @@ The API reference under `/reference` is generated as well: the Omega packages fr
 - When Omega `dev` moves: Omega's `reference-dispatch.yml` sends a `repository_dispatch` of type `omega-dev-updated` with the commit. It does so for pushes that touch `packages/`, `docs/api-surface/` or `scripts/reference/`; a docs-only change waits for the daily run.
 - By hand: Actions > Reference refresh > Run workflow, or `gh workflow run reference-refresh.yml -f omega_ref=dev -f auto_merge=false`. `omega_ref` takes a branch, a tag or a full commit SHA.
 
-**What a run does.** It checks out omega at that ref, installs and builds it, and runs these from that one checkout: `sync:omega` (the pages and `omega.lock.json`), `sync:hub`, `sync:reference:omega` (Omega's own extractors write the Omega shards and `src/data/reference/omega-index.json`) and `sync:reference` (the platform shards at the pinned commits; `reference-bump.yml` moves those pins weekly). It then runs `test:reference`, `check:reference`, the navigation audit, `astro build`, the reference page budgets, `audit-links`, `internal-links` and the reference link audit. If any generated file changed, it force-pushes one commit on top of the base branch to `bot/reference-refresh` and opens a pull request, or updates the open one. When nothing changed, it closes an open one. Runs never overlap.
+**What a run does.** It checks out omega at that ref, installs and builds it, and runs these from that one checkout: `sync:omega` (the pages and `omega.lock.json`), `sync:reference:omega` (Omega's own extractors write the Omega shards and `src/data/reference/omega-index.json`) and `sync:reference` (the platform shards at the pinned commits; `reference-bump.yml` moves those pins weekly). It then runs `test:reference`, `check:reference`, the navigation audit, `astro build`, the reference page budgets, `audit-links`, `internal-links` and the reference link audit. If any generated file changed, it force-pushes one commit on top of the base branch to `bot/reference-refresh` and opens a pull request, or updates the open one. When nothing changed, it closes an open one. Runs never overlap.
 
 **Failed checks and auto-merge.** A failed check does not stop the pull request: its body lists every check with its exit code, and the run ends red. Auto-merge is turned on only for a run started by hand with `auto_merge: true` in which every check passed. Every other run turns auto-merge off, because it may have just pushed changes nobody has reviewed. Today `check:reference` fails on the 30 MB budget for the reference data, so no run can auto-merge until that budget is settled.
 
@@ -171,7 +173,7 @@ The API reference under `/reference` is generated as well: the Omega packages fr
 (cd /path/to/omega && pnpm install && pnpm build)   # the CLI extractor reads the built omega binary
 export OMEGA_REPO=/path/to/omega
 export REFERENCE_PYTHON=/path/to/venv/bin/python     # griffe from omega's scripts/reference/python/requirements.txt
-npm run sync:omega && npm run sync:hub -- --omega "$OMEGA_REPO"
+npm run sync:omega
 npm run sync:reference:omega
 npm run sync:reference                               # platform; its griffe venv is .cache/reference-venv
 npm run check:reference
@@ -187,7 +189,7 @@ Without griffe, Omega's driver skips Python: the step keeps the committed Python
 |---|---|---|
 | `unified-checks.yml` | Every pull request | Build job: `npm install`, `node scripts/tools/nav-reachability.mjs`, `npx astro build`, `npm run audit-links`, `node scripts/tools/internal-links.mjs`. Omega job: `npm run check:omega` against omega at the commit in `omega.lock.json` |
 | `pr-checks.yml` | Pull requests to `main` or `dev` | Link audit, and that every deleted page has a redirect |
-| `reference-refresh.yml` | Daily, on Omega's `omega-dev-updated` dispatch, and by hand | Syncs the Omega pages, Hub data and API reference from one Omega commit, runs the checks, and opens or updates one pull request (see [Reference refresh](#reference-refresh)) |
+| `reference-refresh.yml` | Daily, on Omega's `omega-dev-updated` dispatch, and by hand | Syncs the Omega pages and API reference from one Omega commit, runs the checks, and opens or updates one pull request (see [Reference refresh](#reference-refresh)) |
 | `reference-full.yml` | Pull requests that change the reference inputs, nightly, by hand | Regenerates the platform reference shards and compares them byte for byte |
 | `reference-bump.yml` | Weekly, by hand | Moves the platform pins in `reference.lock.json` and opens a pull request |
 | `changelog-sync.yml` | A `platform-release` dispatch sent to this repository | Opens a release-notes pull request; it never publishes |
@@ -198,6 +200,8 @@ Without griffe, Omega's driver skips Python: the step keeps the committed Python
 **Omega job.** `check:omega` needs the omega repository, which is private. CI reads it with the `OMEGA_REPO_TOKEN` repository secret: a fine-grained token with read-only "Contents" access to `future-agi/omega`. Until an admin adds it, the Omega job **fails** on every pull request from a branch of this repository, with "Omega check not run", so a green check always means the pages were compared. Fork and Dependabot pull requests never receive secrets: for them the job skips with a notice, and a maintainer runs `npm run check:omega -- --omega /path/to/omega` locally.
 
 **Deploy.** The guarded `deploy.yml` in this branch cannot publish (the `push` trigger is commented out and the job runs only in `future-agi/docs`). Until it reaches `main`, though, pushes to `main` run main's copy, the unguarded original, which would publish as soon as AWS secrets resolve here. So the workflow should also be disabled in the repository settings (`gh workflow disable "Deploy Product Docs" -R future-agi/unified-docs`). Re-enabling it is the owner's decision.
+
+**Hub pages in a deploy.** `deploy.yml` builds the Hub as a production build: `fetch-registry.mjs --production` and `OMEGA_HUB_PRODUCTION=1` fail the run unless the export is read from the Omega Hub registry (`vars.OMEGA_HUB_REGISTRY`, an https URL on a public host), and `astro build` fails on any other Hub data: the test fixture, a saved or local snapshot (such as one fetched from a registry on `127.0.0.1`), or none. A failed run publishes nothing, so the previous site stays up.
 
 ## Contributing
 
