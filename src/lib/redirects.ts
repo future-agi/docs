@@ -1,4 +1,5 @@
 import { referenceRedirects } from './reference/redirects.mjs';
+import { allMenuPages } from './navigation';
 
 // Auto-generated redirect map: old Mintlify URLs → new docs URLs
 // 275 redirects from futureagi.mintlify.app
@@ -498,3 +499,32 @@ export const redirectMap: Record<string, string> = {
 const referenceMap = referenceRedirects();
 export const apiRedirectMap: Record<string, string> = Object.fromEntries(Object.entries(referenceMap).filter(([k]) => k.startsWith('/docs/')));
 for (const [from, to] of Object.entries(referenceMap)) if (from.startsWith('/reference/')) redirectMap[from] = to;
+
+/**
+ * Omega section folders with no page of their own (/docs/omega/get-started, /help, /deploy,
+ * /components, /production and the how-to and integration subfolders): a reader who trims a
+ * URL back to its folder got a 404. Each redirects to the first page under it in menu order,
+ * else the first page by path. Computed from the generated pages, so a folder that gains an
+ * index page in a later sync stops redirecting by itself.
+ */
+export function omegaFolderRedirects(files: string[], menuHrefs: string[]): Record<string, string> {
+  const route = (f: string) => f.replace(/^.*\/pages/, '').replace(/\.(md|mdx)$/, '').replace(/\/index$/, '');
+  const pages = new Set(files.map(route));
+  const out: Record<string, string> = {};
+  const folders = new Set<string>();
+  for (const page of pages) {
+    const parts = page.split('/');
+    for (let i = 4; i < parts.length; i++) folders.add(parts.slice(0, i).join('/'));
+  }
+  for (const folder of [...folders].sort()) {
+    if (pages.has(folder)) continue;
+    const under = (h: string) => h.startsWith(`${folder}/`) && pages.has(h);
+    const target = menuHrefs.find(under) ?? [...pages].filter(under).sort()[0];
+    if (target) out[folder] = target;
+  }
+  return out;
+}
+const omegaFiles = Object.keys(import.meta.glob('../pages/docs/omega/**/*.{md,mdx}'));
+for (const [from, to] of Object.entries(omegaFolderRedirects(omegaFiles, allMenuPages().map((p) => p.href.replace(/\/$/, ''))))) {
+  if (!(from in redirectMap)) redirectMap[from] = to;
+}

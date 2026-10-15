@@ -53,11 +53,13 @@ function homeView(model) {
     const names = (pinned.length ? pinned : pkgs.slice(0, lang === 'cli' ? 1 : 2).map((e) => e.pkg.name));
     const more = pkgs.length - names.length;
     // REST and MCP cards name a product ("Future AGI Management API"), set in the body font, not as code.
-    return { label, href: `${BASE}/${lang}${['rest', 'mcp'].includes(lang) ? '' : `#${product}`}`, names, prose, note: extra || (more ? `and ${more} more` : '') };
+    // Every card ends in the same kind of footer, a count of what the link leads to.
+    const total = `${pkgs.length} ${lang === 'cli' ? (pkgs.length === 1 ? 'command-line tool' : 'command-line tools') : pkgs.length === 1 ? 'package' : 'packages'}`;
+    return { label, href: `${BASE}/${lang}${['rest', 'mcp'].includes(lang) ? '' : `#${product}`}`, names, prose, note: extra || total, more };
   };
   const count = (lang, kind) => [...model.symbols.values()].filter((s) => s.id.startsWith(`${lang}:`) && s.kind === kind).length;
   const products = [
-    { ...PRODUCTS[0], cards: [card('typescript', 'omega', 'TypeScript'), card('python', 'omega', 'Python'), card('cli', 'omega', 'CLI', ((k) => `and ${k} more ${k === 1 ? 'command' : 'commands'}`)(Math.max(0, packageCount(model, 'cli', 'omega').length - 1)))] },
+    { ...PRODUCTS[0], cards: [card('typescript', 'omega', 'TypeScript'), card('python', 'omega', 'Python'), card('cli', 'omega', 'CLI')] },
     // One interface order everywhere: TypeScript, Python, then the platform's REST API and MCP server.
     { ...PRODUCTS[1], cards: [card('typescript', 'platform', 'TypeScript'), card('python', 'platform', 'Python'), card('rest', 'platform', 'REST API', `${count('rest', 'operation').toLocaleString('en-US')} endpoints`, true), card('mcp', 'platform', 'MCP server', `${count('mcp', 'tool').toLocaleString('en-US')} tools`, true)] },
   ].map((p) => ({ ...p, cards: p.cards.filter(Boolean) })).filter((p) => p.cards.length);
@@ -207,7 +209,7 @@ function packageView(model, id) {
   return {
     type: 'package', pageType: commandPage ? 'command' : 'package', title: title(pkg.name), heading: pkg.name, description: plain(e.summary) || pkg.name,
     crumbs: crumbs({ name: LANG_LABEL[pkg.language], href: `${BASE}/${pkg.language}` }, { name: pkg.name }),
-    entry: e, pkg, source: e.source, lede: e.summary, version: versionOf(pkg, e.source), install: installOf(e, model), importLine: importOf(e, model), commands: commandsOf(model, e),
+    entry: e, pkg, source: e.source, lede: e.summary, version: versionOf(pkg), install: installOf(e, model), importLine: importOf(e, model), commands: commandsOf(model, e),
     guide: e.docsUrl, guides: guidesOf(model, e), overridden: !!(model.config.publish?.summaries || {})[pkg.id], repo: e.source?.publicSourceLinks && e.source?.repo ? `https://github.com/${e.source.repo}` : null,
     start, topics: topics.length ? topics : moduleTopics, modules: topics.length || moduleTopics.length ? [] : modules, inline, rootCommands,
     links: {
@@ -294,7 +296,7 @@ function moduleView(model, r) {
   return {
     type: 'module', pageType: cli ? 'command' : 'listing', title: title(heading, pkg.name), heading, description: desc || `${heading} in ${pkg.name}.`, summary: desc,
     crumbs: crumbs({ name: LANG_LABEL[pkg.language], href: `${BASE}/${pkg.language}` }, { name: pkg.name, href: e.route }, { name: cli || pkg.language === 'rest' || pkg.language === 'mcp' ? heading : m.mod.slug }),
-    m, entry: e, pkg, source: e.source, sections, commands, cli, version: versionOf(pkg, e.source), ...pager(m.route, r.page, pages, (n) => (n === 1 ? m.route : `${m.route}/-/${n}`)), noindexPage: r.page > 1,
+    m, entry: e, pkg, source: e.source, sections, commands, cli, version: versionOf(pkg), ...pager(m.route, r.page, pages, (n) => (n === 1 ? m.route : `${m.route}/-/${n}`)), noindexPage: r.page > 1,
     tabs: interfaceTabs(model, { language: pkg.language, product: e.product, pkgId: pkg.id, sym: family || undefined }),
     sidebar: { language: pkg.language, pkgId: pkg.id, moduleId: m.mod.id }, finder: finder(e, cli ? 'Command' : ''), product: e.product,
     toc: cli ? cliToc(family) : sections.map(([h]) => ({ id: idOf(h), text: h })),
