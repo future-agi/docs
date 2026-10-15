@@ -1,4 +1,6 @@
-import { featuredEntries } from '../hub/sort.mjs';
+/** Featured entries, newest week first. (Was src/lib/hub/sort.mjs, removed with the registry-built Hub.) */
+const featuredEntries = (entries) =>
+  entries.filter((entry) => entry.featured).sort((a, b) => (a.featured.week < b.featured.week ? 1 : a.featured.week > b.featured.week ? -1 : a.id < b.id ? -1 : 1));
 
 /** Picks first, then the newest entries, no repeats, at most `count`. */
 export function pickShowcase(entries, count = 6) {
