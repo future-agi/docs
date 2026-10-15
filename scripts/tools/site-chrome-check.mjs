@@ -14,6 +14,9 @@
  *       (elementFromPoint), inside the viewport; the toolbar does not overlap the form; the
  *       explorer has no sideways scroll; Escape and Close close it, and it is then hidden
  *       (not focusable) and focus is back on "Try it".
+ *   E4  on phones (640 px and under) the open explorer scrolls as one column: the form, the request
+ *       code and the right pane are not scroll regions of their own; after Send (A2) the response
+ *       panel is in view.
  *   E3  a shared link with ?explorer=true opens the explorer on load (visible, not inert, Send
  *       clickable), and Escape closes it and drops the parameter.
  *   E2  the open explorer passes axe (WCAG 2 A/AA, serious and critical), scoped to the explorer.
@@ -53,7 +56,7 @@ const DIST = arg('dist') ? path.resolve(arg('dist')) : null;
 const QUICK = process.argv.includes('--quick');
 const WIDTHS = (arg('widths') || '320,360,390,414,480,640,768,810,820,834,1023,1024,1180,1280,1366,1440').split(',').map(Number);
 const THEMES = ['light', 'dark'];
-// --only: run just these browser check groups (E covers E1-E3 and A1, which share a page load).
+// --only: run just these browser check groups (E1, E2, E4 and A1 share a page load; A2 also checks E4).
 const ONLY = arg('only') ? new Set(arg('only').split(',')) : null;
 const runs = (...ids) => !ONLY || ids.some((id) => ONLY.has(id));
 const API_PAGES = ['/docs/api/eval-tasks/create-eval-task', '/docs/api/eval-tasks/list-eval-tasks-filtered', '/docs/api/eval-tasks/delete-eval-task'];
@@ -191,7 +194,12 @@ async function explorerAt(route, theme, width, { axe, languages }) {
         sideways: Math.max(ex.scrollWidth - ex.clientWidth, ex.querySelector('.apx-topbar-inner').scrollWidth - ex.querySelector('.apx-topbar-inner').clientWidth),
         pageSideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         focus: document.activeElement?.id || document.activeElement?.className || '', code,
-        langs: [...ex.querySelectorAll('.apx-lang-opt')].map((e) => e.getAttribute('data-lang')), vw: innerWidth
+        langs: [...ex.querySelectorAll('.apx-lang-opt')].map((e) => e.getAttribute('data-lang')), vw: innerWidth,
+        // E4: the form, the request and the response panes, and whether each scrolls on its own.
+        panes: ['.apx-body', '.apx-left', '.apx-right', '.apx-panel:not(.apx-panel-resp) .apx-code-wrap'].map((sel) => {
+          const el = ex.querySelector(sel); const cs = getComputedStyle(el);
+          return { sel, overflowY: cs.overflowY, extra: el.scrollHeight - el.clientHeight };
+        })
       };
     });
     check('E1', m.open, `${where}: Try it did not open the explorer`);
@@ -204,6 +212,13 @@ async function explorerAt(route, theme, width, { axe, languages }) {
     if (m.headingTop !== null) check('E1', m.headingTop >= m.topbarBottom, `${where}: a form heading (top ${Math.round(m.headingTop)}) is under the toolbar (bottom ${Math.round(m.topbarBottom)})`);
     check('E1', m.sideways <= 0 && m.pageSideways <= 0, `${where}: sideways scroll (explorer ${m.sideways}px, page ${m.pageSideways}px)`);
     check('E1', m.focus === 'apx-send-top', `${where}: focus is on "${m.focus}", not the Send button, after opening`);
+    if (width <= 640) {
+      // Phones: the explorer is one scrolling column; the form, the request and the right pane do not
+      // scroll on their own (a short form pane cut the "Request body" heading at its edge).
+      const [body, ...inner] = m.panes;
+      check('E4', /auto|scroll/.test(body.overflowY), `${where}: the explorer body does not scroll as one column (${JSON.stringify(body)})`);
+      for (const p of inner) check('E4', p.extra <= 1, `${where}: ${p.sel} is its own scroll region on a phone (${JSON.stringify(p)})`);
+    }
     check('A1', SAMPLE_OK(m.code), `${where}: the explorer's cURL sample does not send X-Api-Key + X-Secret-Key only`);
     check('A1', !m.langs.includes('fi-sdk'), `${where}: the explorer offers FI SDK`);
     if (languages) {
@@ -338,6 +353,16 @@ async function uploadAt({ route, hidden }, theme, width) {
     check('A2', /-F "file=@rows\.csv"/.test(code) && !/application\/json/.test(code) && Object.keys(hidden).every((k) => code.includes(k)), `${where}: the explorer's sample does not upload the chosen file (${code.slice(0, 200)})`);
     await page.click('#apx-send-top');
     await page.waitForFunction(() => !document.getElementById('apx-send-top').disabled, null, { timeout: 5000 }).catch(() => {});
+    if (width <= 640) {
+      await page.waitForTimeout(700); // the smooth scroll to the response
+      const v = await page.evaluate(() => {
+        const ex = document.getElementById('api-explorer');
+        const body = ex.querySelector('.apx-body').getBoundingClientRect();
+        const status = ex.querySelector('#apx-resp-status').getBoundingClientRect();
+        return { bodyTop: body.top, bodyBottom: body.bottom, statusTop: status.top, statusBottom: status.bottom };
+      });
+      check('E4', v.statusTop >= v.bodyTop - 0.5 && v.statusBottom <= v.bodyBottom + 0.5, `${where}: after Send the response status is not in view (${JSON.stringify(v)})`);
+    }
     const got = sent[0];
     if (!got) check('A2', false, `${where}: Send did not reach the server`);
     else {
@@ -459,11 +484,11 @@ for (const theme of THEMES) {
   if (runs('T1')) await referenceThemeAt(theme);
   if (runs('E3')) for (const width of [390, 1280]) await deepLinkAt(theme, width);
   if (runs('M1', 'L1')) for (const width of WIDTHS) await menuAt(theme, width);
-  if (runs('E1', 'E2', 'A1')) {
+  if (runs('E1', 'E2', 'E4', 'A1')) {
     for (const width of explorerWidths) await explorerAt(API_PAGES[0], theme, width, { axe: width === 390 || width === 1280, languages: width === 1280 });
     for (const route of API_PAGES.slice(1)) for (const width of [390, 1280]) await explorerAt(route, theme, width, { axe: false, languages: false });
   }
-  if (runs('A2')) for (const up of UPLOAD_PAGES) for (const width of [390, 1280]) await uploadAt(up, theme, width);
+  if (runs('A2', 'E4')) for (const up of UPLOAD_PAGES) for (const width of [390, 1280]) await uploadAt(up, theme, width);
   if (runs('S1')) for (const route of SEARCH_PAGES) for (const width of [390, 1280]) await searchScopeAt(route, theme, width);
 }
 await browser.close();
