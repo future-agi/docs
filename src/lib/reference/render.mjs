@@ -12,7 +12,11 @@ const KEYWORDS = new Set(('function class interface type enum const let var asyn
   + 'string number boolean any unknown never object symbol bigint').split(' '));
 const TOKEN = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\b\d[\d_.]*\b)|([A-Za-z_$][\w$]*)|(=>|->|\.\.\.|[{}()[\]<>,:;|&?=*+\-./])|(\s+)|(.)/g;
 
-/** Light syntax classes for a printed signature fragment; no grammar, so it never fails. */
+/**
+ * Light syntax classes for a printed signature fragment; no grammar, so it never
+ * fails. Punctuation and plain identifiers are left as text (they take the code
+ * colour): on a class with a hundred methods, a span per bracket was a third of the page.
+ */
 export function highlight(text) {
   let out = '';
   TOKEN.lastIndex = 0;
@@ -21,7 +25,7 @@ export function highlight(text) {
     if (m[1]) out += `<span class="t-str">${esc(m[1])}</span>`;
     else if (m[2]) out += `<span class="t-num">${esc(m[2])}</span>`;
     else if (m[3]) out += KEYWORDS.has(m[3]) ? `<span class="t-kw">${esc(m[3])}</span>` : esc(m[3]);
-    else if (m[4]) out += `<span class="t-pun">${esc(m[4])}</span>`;
+    else if (m[4] && (m[4] === '=>' || m[4] === '->')) out += `<span class="t-pun">${esc(m[4])}</span>`;
     else out += esc(m[0]);
   }
   return out;
@@ -50,7 +54,7 @@ export function typeHtml(tt, model) {
     const href = refHref(r, model);
     if (href && r.target) out += `<a class="t-ref" href="${esc(href)}">${esc(label)}</a>`;
     else if (href) out += `<a class="t-ref t-ext" href="${esc(href)}" rel="noopener">${esc(label)}</a>`;
-    else out += `<span class="t-id">${esc(label)}</span>`;
+    else out += esc(label);
     pos = r.end;
   }
   return out + highlight(text.slice(pos));
@@ -114,46 +118,18 @@ function skipString(text, i) {
 
 export const signatureHtml = (sig, model) => typeHtml(formatSignature(sig.text), model);
 
-/** Minimal, safe Markdown -> HTML used only when the ingest has not filled Doc.html. */
-export function markdownFallback(md) {
-  const blocks = String(md || '').replace(/\r\n/g, '\n').split(/\n{2,}/);
-  const inline = (s) => esc(s)
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\[([^\]]+)\]\(((?:https?:\/\/|\/)[^)\s]*)\)/g, '<a href="$2">$1</a>');
-  const out = [];
-  let fence = null;
-  for (const b of blocks) {
-    if (fence) { fence.push(b); if (b.includes('```')) { out.push(codeBlock(fence.join('\n\n'))); fence = null; } continue; }
-    if (b.trimStart().startsWith('```')) {
-      if ((b.match(/```/g) || []).length >= 2) out.push(codeBlock(b)); else fence = [b];
-    } else if (/^\s*[-*] /.test(b)) {
-      out.push('<ul>' + b.split('\n').map((l) => `<li>${inline(l.replace(/^\s*[-*] /, ''))}</li>`).join('') + '</ul>');
-    } else out.push(`<p>${inline(b.replace(/\n/g, ' '))}</p>`);
-  }
-  if (fence) out.push(codeBlock(fence.join('\n\n')));
-  return out.join('\n');
-}
-function codeBlock(b) {
-  const m = b.match(/^\s*```(\w*)\n?([\s\S]*?)\n?```\s*$/);
-  const [lang, code] = m ? [m[1], m[2]] : ['', b];
-  return `<pre><code${lang ? ` class="language-${esc(lang)}"` : ''}>${esc(code)}</code></pre>`;
-}
-
-export const docHtml = (doc) => (doc ? doc.html ?? (doc.markdown ? markdownFallback(doc.markdown) : '') : '');
-
-/**
- * Whether a signature's parameter table shows anything its code block does not:
- * a description, an inline options object's properties, or a default missing
- * from the signature text. Without one of those the table only repeats names,
- * types and defaults, so it is left out (OmegaClient: 116 such tables, 277 kB
- * of a 540 kB article; 0 of its 856 parameters has a description).
- */
-export const paramTableAdds = (sig, params) => {
-  const text = sig?.text?.text || '';
-  return (params || []).some((p) => docHtml(p.doc).trim() !== '' || p.properties?.length > 0 || (p.default !== undefined && p.default !== null && !text.includes(String(p.default))));
-};
+/** Doc bodies go through the one Markdown pipeline (docs.mjs). */
+export { docHtml } from './docs.mjs';
 
 /** Anchor id for a member: '#name' or '#static-name', taken from the model when present. */
+/**
+ * An identifier as HTML with line-break points at its own seams (spec 2.11: never
+ * mid-name): after '_', '.', '/' and ':', and at camelCase humps. Escaped. Names
+ * shorter than `min` characters get none (tables: a short name never needs one,
+ * and OmegaClient alone has 856 parameters).
+ */
+export const breakableIdent = (name, min = 0) => (String(name ?? '').length < min ? esc(name) : esc(name).replace(/([_./:])(?=[^_./:])/g, '$1<wbr>').replace(/([a-z0-9])(?=[A-Z])/g, '$1<wbr>'));
+
 export const anchorOf = (member) => member.anchor || (member.static ? `static-${member.name}` : member.name);
 
 export const kindClass = (k) => `kind-${String(k).replace(/[^a-z-]/g, '')}`;

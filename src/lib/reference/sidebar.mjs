@@ -1,82 +1,93 @@
 /**
- * Sidebar HTML for the reference. Groups by interface, then by function (the
- * owner's rule: one platform, never "Omega vs platform"), then the packages;
- * the current package expands to its modules. Never lists symbols, so a page
- * carries a few KB of navigation, not a few hundred. Cached per package+module.
- *
- * A package with more than INLINE_MODULES modules (agent-learning-kit has 516,
- * @omega/core 79) does not inline its module list into each of its pages: the
- * page carries the current module and an "All N modules" link to the package
- * page's module list (the no-JS path), and src/scripts/reference-ui.js swaps in
- * the full list from /reference/-/nav/<language>/<package>.json, one cached
- * file per package with the same markup (moduleNavHtml).
+ * Sidebar HTML for the reference (spec section 3.2). One interface at a time
+ * (the header tabs pick it): Overview, then each product's groups as
+ * disclosures, then the packages. The current package opens to its topics (or
+ * modules when 24 or fewer), "All symbols" and the README. Symbols never
+ * appear here: a page carries about a hundred links, never thousands.
+ * Fully server-rendered and cached per (interface, package, current item).
  */
-import { BASE, INTERFACES, groupPackages, interfaceOf } from './model.mjs';
+import { BASE, LANG_LABEL, productGroups } from './model.mjs';
 import { esc } from './render.mjs';
+import { tagTitle } from './page-symbol.mjs';
 
-export const INLINE_MODULES = 12;
+export const INLINE_MODULES = 24;
+/** The package an interface's sidebar lists first, outside the groups (plan SP1-16: the CLI leads with omega). */
+const LEAD = { cli: 'cli:omega' };
 
-/** URL of the lazily loaded module list of a package entry. */
-export const moduleNavUrl = (e) => `${BASE}/-/nav${e.route.slice(BASE.length)}.json`;
+const link = (cur) => (href, label, o = {}) => {
+  const here = href === cur;
+  return `<a class="sidebar-link${here ? ' is-current' : ''}${o.cls ? ' ' + o.cls : ''}" href="${esc(href)}"${here ? ' aria-current="page"' : ''}>${o.html ?? esc(label)}</a>`;
+};
 
-const linkFor = (cur) => (href, label, o = {}) => `<a class="sidebar-link${href === cur ? ' is-current' : ''}${o.cls ? ' ' + o.cls : ''}" href="${esc(href)}"${href === cur ? ' aria-current="page"' : ''}>${o.html ?? esc(label)}</a>`;
-const modulesItems = (e, link) => [...e.modules].sort((a, b) => (a.mod.slug < b.mod.slug ? -1 : 1)).map((m) => `<li>${link(m.route, m.mod.slug)}</li>`).join('');
-
-/** The <li> items of a package's module list, nothing marked current (the client marks it). */
-export function moduleNavHtml(model, pkgId) {
-  const e = model.packages.get(pkgId);
-  return e ? modulesItems(e, linkFor(null)) : '';
+/** Items under the current package: Overview, topics or modules, All symbols, README. */
+function packageItems(model, e, ctx, a) {
+  const code = e.pkg.language === 'typescript' || e.pkg.language === 'python';
+  const items = [`<li>${a(e.route, 'Overview')}</li>`];
+  const cur = ctx.topic ? `${e.route}/-/${ctx.topic}` : ctx.moduleId ? model.modules.get(ctx.moduleId)?.route : null;
+  const hl = (href, label, cls = '', html) => {
+    const here = href === cur && href !== ctx.route;
+    return `<li>${a(href, label, { cls: `${cls}${here ? ' is-section' : ''}`.trim(), html })}</li>`;
+  };
+  // A module name breaks only at its dots ('fi.<wbr>datasets.<wbr>dataset'), never mid-word.
+  const hlMod = (m) => { const n = m.mod.importPath || m.mod.slug; return hl(m.route, n, 'is-mono is-module', esc(n).replace(/([./])/g, '$1<wbr>')); };
+  if (e.topics.length) for (const t of e.topics) items.push(hl(`${e.route}/-/${t.slug}`, t.title));
+  else if (e.pkg.language === 'cli') for (const m of e.subModules) items.push(hl(m.route, m.mod.slug, 'is-mono'));
+  else if (!code && e.subModules.length) for (const m of e.subModules) items.push(hl(m.route, tagTitle(m.mod.slug)));
+  else if (e.subModules.length && e.subModules.length <= INLINE_MODULES) for (const m of e.subModules) items.push(hlMod(m));
+  else if (e.subModules.length) {
+    const here = e.subModules.find((m) => m.mod.id === ctx.moduleId);
+    if (here) items.push(hlMod(here));
+  }
+  if (model.routes.has(`${e.route}/-/modules`) && (e.topics.length || e.subModules.length > INLINE_MODULES)) items.push(`<li>${a(`${e.route}/-/modules`, `All modules (${e.subModules.length})`)}</li>`);
+  if (model.routes.has(`${e.route}/-/all`)) items.push(`<li>${a(`${e.route}/-/all`, 'All symbols')}</li>`);
+  if (model.routes.has(`${e.route}/-/readme`)) items.push(`<li>${a(`${e.route}/-/readme`, 'README')}</li>`);
+  // A lone "Overview" under a small package repeats the package link above it.
+  if (items.length === 1) return '';
+  return `<ul class="ref-nav ref-pkg-items">${items.join('')}</ul>`;
 }
 
 export function sidebarHtml(model, ctx = {}) {
-  // Only package, language and home pages have a link equal to their own route.
-  const key = `${ctx.language || ''}|${ctx.pkgId || ''}|${ctx.moduleId || ''}|${['home', 'language', 'package', 'module'].includes(ctx.kind) ? ctx.kind : 'other'}`;
+  const key = `${ctx.language || ''}|${ctx.pkgId || ''}|${ctx.topic || ''}|${ctx.moduleId || ''}|${ctx.group || ''}|${['home', 'language', 'package', 'group', 'readme', 'modules', 'all', 'topic'].includes(ctx.kind) ? ctx.route : ''}`;
   const cache = model.sidebarCache;
   if (cache.has(key)) return cache.get(key);
-  const cur = ctx.route;
-  const current = interfaceOf(ctx.language);
-  const link = linkFor(cur);
-  let h = `<p class="sidebar-group-heading"><a href="${BASE}" class="ref-home-link"${cur === BASE ? ' aria-current="page"' : ''}>API reference</a></p><ul class="ref-nav ref-ifaces">`;
-  for (const i of INTERFACES) {
-    const present = [...model.packages.values()].some((e) => i.langs.includes(e.pkg.language));
-    if (!present) continue;
-    const here = current?.id === i.id;
-    h += `<li><a class="sidebar-link ref-iface${here ? ' is-section' : ''}" href="${BASE}/${i.langs[0]}"${here && cur === `${BASE}/${i.langs[0]}` ? ' aria-current="page"' : ''}>${esc(i.label)}</a>`;
-    if (here) h += groupsHtml(model, i, ctx, link);
-    h += '</li>';
+  const a = link(ctx.route);
+  let h = '';
+  if (!ctx.language) {
+    h += `<ul class="ref-nav">${`<li>${a(BASE, 'Overview')}</li>`}${['typescript', 'python', 'cli', 'rest', 'mcp'].filter((l) => model.routes.has(`${BASE}/${l}`)).map((l) => `<li>${a(`${BASE}/${l}`, LANG_LABEL[l] + (l === 'rest' ? ' API' : l === 'mcp' ? ' server' : ''))}</li>`).join('')}</ul>`;
+  } else {
+    h += `<ul class="ref-nav"><li>${a(`${BASE}/${ctx.language}`, 'Overview')}</li></ul>`;
+    for (const p0 of productGroups(model, ctx.language)) {
+      // The interface's lead package (the omega command on the CLI) comes first, on its own, not inside a group.
+      const leadId = LEAD[ctx.language];
+      const lead = leadId ? p0.groups.flatMap((g) => g.packages).find((e) => e.pkg.id === leadId) : null;
+      const p = lead ? { ...p0, groups: p0.groups.map((g) => ({ ...g, packages: g.packages.filter((e) => e !== lead) })).filter((g) => g.packages.length) } : p0;
+      h += `<p class="ref-product">${esc(p.label)}</p>`;
+      if (lead) { const open = lead.pkg.id === ctx.pkgId; h += `<ul class="ref-nav ref-pkgs ref-pkgs--flat"><li>${a(lead.route, lead.pkg.name, { cls: `is-mono${open ? ' is-open' : ''}` })}${open ? packageItems(model, lead, ctx, a) : ''}</li></ul>`; }
+      const flat = p.groups.length === 1 && p.groups[0].packages.length <= 3;
+      // A group that holds one package needs no disclosure: those packages are listed flat, first.
+      const singles = flat ? [] : p.groups.filter((g) => g.packages.length === 1);
+      if (singles.length) {
+        h += `<ul class="ref-nav ref-pkgs ref-pkgs--flat">${singles.map((g) => { const e = g.packages[0]; const open = e.pkg.id === ctx.pkgId; return `<li>${a(e.route, e.pkg.name, { cls: `is-mono${open ? ' is-open' : ''}` })}${open ? packageItems(model, e, ctx, a) : ''}</li>`; }).join('')}</ul>`;
+      }
+      for (const g of p.groups) {
+        if (singles.includes(g)) continue;
+        const holds = g.packages.some((e) => e.pkg.id === ctx.pkgId) || ctx.group === g.name;
+        const pkgs = g.packages.slice().sort((x, y) => (x.pkg.name.toLowerCase() < y.pkg.name.toLowerCase() ? -1 : 1)).map((e) => {
+          const open = e.pkg.id === ctx.pkgId;
+          return `<li>${a(e.route, e.pkg.name, { cls: `is-mono${open ? ' is-open' : ''}` })}${open ? packageItems(model, e, ctx, a) : ''}</li>`;
+        }).join('');
+        const groupLink = g.href ? `<li>${a(g.href, `All ${g.name.toLowerCase()} packages`, { cls: 'ref-group-all' })}</li>` : '';
+        if (flat) h += `<ul class="ref-nav ref-pkgs">${pkgs}</ul>`;
+        else h += `<details class="ref-group"${holds ? ' open' : ''}><summary>${esc(g.name)}${g.packages.length > 3 ? ` <span class="ref-count">${g.packages.length}</span>` : ''}</summary><ul class="ref-nav ref-pkgs">${g.packages.length > 8 ? groupLink : ''}${pkgs}</ul></details>`;
+      }
+    }
   }
-  h += '</ul>';
   cache.set(key, h);
   return h;
 }
 
-function groupsHtml(model, iface, ctx, link) {
-  let h = '';
-  for (const g of groupPackages(model, iface.langs)) {
-    const holds = g.subgroups.some((sg) => sg.packages.some((e) => e.pkg.id === ctx.pkgId));
-    h += `<details class="ref-group"${holds ? ' open' : ''}><summary>${esc(g.group)}</summary>`;
-    for (const sg of g.subgroups) {
-      if (sg.name) h += `<p class="ref-subgroup">${esc(sg.name)}</p>`;
-      h += '<ul class="ref-nav">';
-      for (const e of sg.packages) {
-        const label = e.pkg.language === 'rest' || e.pkg.language === 'mcp' ? `${e.pkg.name}` : e.pkg.name;
-        const isPkg = e.pkg.id === ctx.pkgId;
-        h += `<li>${link(e.route, label, { cls: isPkg ? 'is-open' : '' })}`;
-        if (isPkg) h += modulesHtml(e, ctx, link);
-        h += '</li>';
-      }
-      h += '</ul>';
-    }
-    h += '</details>';
-  }
-  return h;
-}
-
-function modulesHtml(e, ctx, link) {
-  if (e.modules.length <= INLINE_MODULES) return `<ul class="ref-nav ref-modules">${modulesItems(e, link)}</ul>`;
-  // A large package: the current module, then a link to the package page's list.
-  const here = e.modules.find((m) => m.mod.id === ctx.moduleId);
-  return `<ul class="ref-nav ref-modules" data-ref-modules="${esc(moduleNavUrl(e))}">`
-    + (here ? `<li>${link(here.route, here.mod.slug)}</li>` : '')
-    + `<li>${link(`${e.route}#modules`, `All ${e.modules.length} modules`, { cls: 'ref-all-modules' })}</li></ul>`;
+/** The interface switch at the top of the mobile drawer (below 1024 px). */
+export function drawerTabsHtml(tabs = []) {
+  if (!tabs.length) return '';
+  return `<nav class="ref-drawer-tabs hide-scrollbar" aria-label="API reference interfaces">${tabs.map((t) => `<a href="${esc(t.href)}"${t.current ? ' aria-current="page" class="is-current"' : ''}>${esc(t.label)}</a>`).join('')}</nav>`;
 }

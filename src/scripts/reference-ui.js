@@ -8,9 +8,9 @@
  *    loads them from /reference/-/widgets (the same components, rendered once)
  *    when the browser is idle, or at once when the reader asks for search or
  *    Ask AI first. A request made before they arrive is replayed after.
- * 3. Large packages' sidebar module lists, from /reference/-/nav/*.json (see
- *    INLINE_MODULES in src/lib/reference/sidebar.mjs). Without JS the sidebar
- *    keeps the current module and the "All N modules" link.
+ * 3. The '?from=' notice of the interface switch, opening a '#member' inside a
+ *    closed disclosure, the TOC scroll-spy and its "Show all N", and the
+ *    page-actions menu.
  *
  * Reference pages do not use the client router (BaseLayout `clientRouter`), so
  * this runs once per page load.
@@ -81,7 +81,12 @@ function whenDefined(name, tries = 100) {
 function replay() {
   const p = pending;
   pending = null;
-  if (p) whenDefined(OPENER[p]);
+  if (p === 'search' && window.__refSearchOpts) {
+    const opts = window.__refSearchOpts;
+    window.__refSearchOpts = null;
+    const call = (tries) => (typeof window.openSearchModal === 'function' ? window.openSearchModal(opts) : tries > 0 && setTimeout(() => call(tries - 1), 50));
+    call(100);
+  } else if (p) whenDefined(OPENER[p]);
 }
 
 function request(what) {
@@ -111,24 +116,122 @@ document.addEventListener('keydown', (e) => {
 // Prefetch while the reader reads, so the menu panel and ⌘K are instant.
 (window.requestIdleCallback || ((cb) => setTimeout(cb, 300)))(() => loadWidgets(), { timeout: 3000 });
 
-// ── 3. Large packages' module lists ─────────────────────────────────────────
+// ── 3. The ?from= notice, opening #member, TOC scroll-spy ──────────────────
 
-const here = location.pathname.replace(/\/+$/, '') || '/';
-for (const ul of document.querySelectorAll('#sidebar ul[data-ref-modules]')) {
-  fetch(ul.getAttribute('data-ref-modules'), { credentials: 'same-origin' })
-    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-    .then(({ html }) => {
-      const focused = ul.contains(document.activeElement);
-      ul.innerHTML = html;
-      for (const a of ul.querySelectorAll('a.sidebar-link')) {
-        if (a.getAttribute('href') !== here) continue;
-        a.classList.add('is-current');
-        a.setAttribute('aria-current', 'page');
-        if (focused) a.focus();
-      }
-    })
-    .catch(() => {}); // keep the current module and the "All N modules" link
+const LANG = { typescript: 'TypeScript', python: 'Python', cli: 'CLI', rest: 'REST', mcp: 'MCP' };
+const pageLang = (location.pathname.split('/')[2] || '');
+
+function openSearch(opts) {
+  const go = () => window.openSearchModal(opts);
+  if (ready('search')) go();
+  else { pending = 'search'; window.__refSearchOpts = opts; loadWidgets(); }
 }
+// The interface switch landed here without an exact counterpart: say so, offer a search.
+(function fromNotice() {
+  const from = new URLSearchParams(location.search).get('from');
+  const box = document.querySelector('[data-ref-from]');
+  if (!from || !box) return;
+  const name = from.split('/').pop().split('#')[0];
+  const here = document.querySelector('h1')?.textContent?.trim() || '';
+  const lang = LANG[pageLang] || 'this interface';
+  box.textContent = '';
+  box.append(`No ${lang} version of `);
+  const code = document.createElement('code'); code.textContent = name; box.append(code);
+  box.append(here ? `. Showing ${here}. ` : '. ');
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'ref-link-btn'; b.textContent = `Search ${lang} for "${name}"`;
+  b.addEventListener('click', () => openSearch({ query: name, scope: 'reference', lang: LANG[pageLang] || '' }));
+  box.append(b);
+  box.hidden = false;
+})();
+
+// A '#member' inside a closed <details> (inherited, protected, folded methods, a long property
+// table): open it. Section ids carry 'sec-' (a member may be named description or signature), so an
+// old '#parameters' link lands on '#sec-parameters'.
+function openTarget() {
+  const id = decodeURIComponent(location.hash.slice(1));
+  if (!id) return;
+  let el = document.getElementById(id);
+  if (!el && !id.startsWith('sec-')) {
+    el = document.getElementById(`sec-${id}`);
+    if (el) history.replaceState(null, '', `#sec-${id}`);
+  }
+  if (!el) return;
+  let d = el.closest('details');
+  while (d) { d.open = true; d = d.parentElement?.closest('details'); }
+  el.scrollIntoView({ block: 'start' });
+}
+window.addEventListener('hashchange', openTarget);
+if (location.hash) requestAnimationFrame(openTarget);
+
+// Scroll-spy: mark the TOC entry of the section in view.
+(function spy() {
+  const toc = document.querySelector('.ref-toc [data-toc]');
+  if (!toc || !('IntersectionObserver' in window)) return;
+  const links = new Map([...toc.querySelectorAll('a[href^="#"]')].map((a) => [decodeURIComponent(a.getAttribute('href').slice(1)), a]));
+  let current = null;
+  // Keep the active entry inside the rail's own scroll box (the window never moves for it).
+  const rail = toc.closest('.ref-rail-inner');
+  const reveal = (a) => {
+    if (!rail || a.offsetParent === null) return;
+    const box = rail.getBoundingClientRect();
+    const r = a.getBoundingClientRect();
+    if (r.top < box.top + 8 || r.bottom > box.bottom - 8) rail.scrollTop += r.top - box.top - box.height / 3;
+  };
+  const io = new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      const a = links.get(en.target.id);
+      if (!a) continue;
+      if (current) current.classList.remove('is-active');
+      a.classList.add('is-active');
+      current = a;
+      reveal(a);
+    }
+  }, { rootMargin: '-15% 0px -75% 0px' });
+  for (const id of links.keys()) { const el = document.getElementById(id); if (el) io.observe(el); }
+})();
+
+// "Show all N" in the On this page rail: the TOC holds every member, and those
+// past the first 60 are hidden, their glyph letter in data-g, until this reveals
+// them (spec 3.4).
+function showAllMembers(button) {
+  const toc = button.closest('.ref-toc');
+  if (!toc) return 0;
+  const more = toc.querySelectorAll('li[hidden]');
+  for (const li of more) {
+    const g = li.getAttribute('data-g');
+    const a = li.querySelector('a');
+    if (g && a) {
+      const span = document.createElement('span');
+      span.className = 'ref-glyph';
+      span.setAttribute('data-g', g);
+      span.setAttribute('aria-hidden', 'true');
+      span.textContent = g;
+      a.prepend(span);
+    }
+    li.hidden = false;
+  }
+  button.setAttribute('aria-expanded', 'true');
+  const row = button.closest('li');
+  if (row) row.hidden = true; // nothing left to show: the button goes
+  const first = more[0] && more[0].querySelector('a');
+  if (first) first.focus();
+  return more.length;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest ? e.target.closest('[data-toc-all]') : null;
+  if (b) showAllMembers(b);
+});
+
+// Close an open actions menu on an outside click or Escape.
+document.addEventListener('click', (e) => {
+  for (const d of document.querySelectorAll('details.ref-menu[open]')) if (!d.contains(e.target)) d.open = false;
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  for (const d of document.querySelectorAll('details.ref-menu[open]')) { d.open = false; d.querySelector('summary')?.focus(); }
+});
 
 // ── 1. Delegated handlers ───────────────────────────────────────────────────
 
@@ -153,6 +256,10 @@ document.addEventListener('click', (e) => {
     copy(t.getAttribute('data-copy-text'), t);
   } else if (t.hasAttribute('data-copy-md')) {
     fetch(t.getAttribute('data-copy-md')).then((r) => r.text()).then((x) => copy(x, t), () => flash(t, 'Failed'));
+  } else if (t.hasAttribute('data-copy-link')) {
+    copy(new URL(t.getAttribute('data-copy-link'), location.href).href, t);
+  } else if (t.hasAttribute('data-ref-search')) {
+    openSearch({ scope: 'reference', lang: LANG[pageLang] || '' });
   } else if (t.hasAttribute('data-ask-ai')) {
     if (ready('ai')) window.openAiChat();
     else request('ai');
@@ -176,3 +283,29 @@ document.addEventListener('keydown', (e) => {
   n.focus();
   n.click();
 });
+
+// A table that scrolls sideways must be reachable from the keyboard (WCAG 2.1.1). Only wraps that
+// actually overflow become a focusable, labelled region, so narrow tables add no extra tab stops.
+function syncScrollableTables() {
+  document.querySelectorAll('.ref-table-wrap').forEach((w) => {
+    const scrolls = w.clientWidth > 0 && w.scrollWidth > w.clientWidth + 1;
+    if (scrolls) {
+      const t = w.querySelector('table');
+      const cap = t && t.querySelector('caption');
+      const name = (t && t.getAttribute('aria-label')) || (cap && cap.textContent.trim()) || 'Table';
+      w.setAttribute('tabindex', '0');
+      w.setAttribute('role', 'region');
+      w.setAttribute('aria-label', name + ' (scrolls sideways)');
+    } else if (w.getAttribute('role') === 'region') {
+      w.removeAttribute('tabindex');
+      w.removeAttribute('role');
+      w.removeAttribute('aria-label');
+    }
+  });
+}
+let tableSyncTimer = 0;
+const scheduleTableSync = () => { clearTimeout(tableSyncTimer); tableSyncTimer = setTimeout(syncScrollableTables, 100); };
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', syncScrollableTables);
+else syncScrollableTables();
+window.addEventListener('resize', scheduleTableSync);
+document.addEventListener('click', (e) => { if (e.target && e.target.getAttribute && e.target.getAttribute('role') === 'tab') scheduleTableSync(); });

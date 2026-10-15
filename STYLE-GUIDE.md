@@ -180,6 +180,21 @@ Links to related features, concept pages, or cookbooks.
 - Say "you" not "users" or "the user".
 - Use active voice: "Run the evaluation" not "The evaluation can be run".
 
+### Spelling and emphasis
+
+- Use American spelling: "optimize", "behavior", "color", "license" (noun and verb), "canceled". The site copy already does; this applies to doc comments that reach the API reference too.
+- Do not use capitals for emphasis ("NEVER", "MUST", "ALL"). Write the rule plainly, or use one word of bold for the term being defined. Acronyms (API, MCP, SDK) are not emphasis.
+
+### API reference text (doc comments, help text and package descriptions)
+
+The API reference at `/reference` is generated from doc comments (TSDoc and docstrings), CLI help text and package metadata. Those sources follow these rules:
+
+- **Summaries are imperative.** "Create an agent from a spec.", not "Creates an agent..." or "This function creates...". One sentence, ending in a period. A class or type summary is a noun phrase: "A provider for OpenAI-compatible Chat Completions endpoints."
+- **A CLI command opens with a title line:** `omega <command> — <Sentence>.` The reference shows only the sentence after the dash (the dash is never published), as the command's lede, so it must stand on its own.
+- **Describe what a reader can do, not how the code was built.** No internal project names, ticket or finding ids (`F-036`, `TH-8057`), repository paths (`packages/...`, `file.ts:123`), test notes ("Tested in examples/..."), or research vocabulary. `check:reference` lints the published text for these (the deny list is `publish.lint` in `scripts/reference/reference.config.json`); its baseline only shrinks.
+- **Name errors in the type, not the text.** `@throws {ValidationError} When the spec has no model.` puts `ValidationError` in the Throws table's Type column.
+- **Keep the first paragraph self-contained.** The reference uses the first sentence as the summary on cards, search rows and `<meta>` descriptions; a second sentence that starts with "It" or "This" stays next to it.
+
 ### Content Quality
 
 - Every claim should be specific. Replace vague statements with concrete ones.
@@ -234,6 +249,7 @@ Before publishing any page, verify:
 
 - [ ] Page starts with `## About`
 - [ ] No em-dashes anywhere
+- [ ] American spelling, and no capitals for emphasis
 - [ ] No excessive bold
 - [ ] No marketing language or filler sentences
 - [ ] All internal links resolve (run audit-links)

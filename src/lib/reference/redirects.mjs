@@ -1,6 +1,8 @@
 /**
- * Redirects the reference owns: '/reference/javascript' (a LangChain habit) to
- * '/reference/typescript', and each old '/docs/api/<tag>/<page>' to its REST
+ * Redirects the reference owns: every v1 URL that moved in Reference v2 (the
+ * root module's 'index' segment, v1 category listings; routes.mjs),
+ * '/reference/javascript' (a LangChain habit) to '/reference/typescript', and
+ * each old '/docs/api/<tag>/<page>' to its REST
  * operation, matched by HTTP method and path (the old pages carry
  * <ApiPlayground method= endpoint=>). Only active with real data: with the
  * built-in sample data the old API pages stay.
@@ -9,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getModel, resolveDataDir } from './load.mjs';
 import { routeOf } from './model.mjs';
+import { legacyRoutes } from './routes.mjs';
 
 /** '/a/{id}/' and '/a/:id' and '/a/<id>' compare equal; trailing slash ignored. */
 export const normPath = (p) => String(p).replace(/\{[^}]*\}|:[A-Za-z_]+|<[^>]*>/g, '{}').replace(/\/+$/, '').toLowerCase();
@@ -58,6 +61,7 @@ export function referenceRedirects(opts = {}) {
   const map = { '/reference/javascript': '/reference/typescript' };
   for (const e of model.packages.values()) if (e.pkg.language === 'typescript') map[`/reference/javascript/${e.pkg.slug}`] = e.route;
   for (const e of model.packages.values()) for (const f of e.pkg.formerSlugs || []) map[`/reference/${e.pkg.language}/${f}`] = e.route;
+  for (const [from, to] of legacyRoutes(model)) map[from] = to;
   Object.assign(map, matchOperations(model, oldApiPages()).map);
   return map;
 }
