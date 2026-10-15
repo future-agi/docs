@@ -210,7 +210,8 @@ async function explorerAt(route, theme, width, { axe, languages }) {
     } else {
       await page.keyboard.press('Escape');
     }
-    await page.waitForTimeout(500);
+    // The drawer hides at the end of its 0.3 s slide; give a busy machine up to 3 s.
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('api-explorer')).visibility === 'hidden', null, { timeout: 3000 }).catch(() => {});
     const closed = await page.evaluate(() => {
       const ex = document.getElementById('api-explorer');
       return { open: ex.classList.contains('apx-open'), visibility: getComputedStyle(ex).visibility, inert: ex.inert, focus: document.activeElement?.className || '' };
