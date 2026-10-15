@@ -23,7 +23,7 @@ This repository is the unified Future AGI documentation site: the **Future AGI p
 | Edit a platform page | `src/pages/docs/<product>/...mdx` (file path = URL) |
 | Edit an Omega page | The omega repo: `docs/public-docs/**` (and the files its site builder includes), then `npm run sync:omega -- --omega /path/to/omega` here |
 | Add a page to the sidebar or move one | `src/lib/navigation.ts` |
-| Add an API reference page | `src/pages/docs/api/`, navigation in `src/lib/api-navigation.ts` |
+| Add an API reference page | `src/pages/docs/api/` (its `<ApiPlayground method>` sets every method badge for it; `npm run check:api-methods -- --dist <dir>` checks a build), sidebar entry in `src/lib/navigation.ts` (API tab) |
 | Redirect an old URL | `src/lib/redirects.ts` |
 | Use a component (Card, Steps, Tabs, Note, ...) | [WRITING_DOCS.md](./WRITING_DOCS.md#components-reference); source in `src/components/docs/` |
 | Add an image | `public/images/docs/<section>/`, referenced as `/images/docs/...` |

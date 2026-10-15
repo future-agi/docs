@@ -30,7 +30,7 @@ The site is organized by the agent lifecycle: **Home, Build, Test, Deploy, Monit
 | A Future AGI platform page (evaluation, simulation, observe, protect, ...) | `src/pages/docs/<product>/...mdx` in this repo |
 | An Omega page (anything under `/docs/omega/`) | The [omega repo](https://github.com/future-agi/omega), then sync it here (see [Omega pages](#omega-pages)) |
 | Where a page appears in the menus or sidebar | `src/lib/navigation.ts` |
-| An API reference page | `src/pages/docs/api/` and `src/lib/api-navigation.ts` |
+| An API reference page | `src/pages/docs/api/` (its `<ApiPlayground method>` sets every method badge for it) and its sidebar entry in `src/lib/navigation.ts` (API tab) |
 | A URL that moved | `src/lib/redirects.ts` |
 
 The file path is the URL: `src/pages/docs/evaluation/overview.mdx` is served at `/docs/evaluation/overview`, and an `index.mdx` is served at its directory's URL.

@@ -44,8 +44,9 @@
  * `/changelog` count). A target that is only a redirect source in
  * src/lib/redirects.ts works for readers but is stale: it is reported as a
  * warning, and fails the run only under --strict. src/lib/api-navigation.ts is
- * not rendered navigation (ApiExplorer only reads HTTP methods from it); its
- * missing targets are listed as warnings and never fail the run.
+ * not rendered navigation (no page reads it; nav badges take each page's own
+ * method, src/lib/api/page-methods.mjs); its missing targets are listed as
+ * warnings and never fail the run.
  *
  * Allowlist: scripts/tools/nav-hidden.json, `{ "hidden": [...] }`. Each entry is
  * a route ("/docs/foo/bar"), a prefix glob ("/docs/foo/**"), or an object

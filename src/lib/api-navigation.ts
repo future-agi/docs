@@ -210,7 +210,7 @@ export const apiNavigation: ApiNavGroup[] = [
       {
         "title": "Update evaluation configuration",
         "href": "/docs/api/run-tests/updateevalconfig",
-        "method": "PATCH"
+        "method": "POST"
       },
       {
         "title": "Delete evaluation configuration",
