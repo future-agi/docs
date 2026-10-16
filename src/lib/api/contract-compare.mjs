@@ -1,0 +1,160 @@
+/**
+ * Compare one API endpoint page's claims (src/lib/api/page-contract.mjs) with the backend's
+ * contract for that operation (src/lib/api/backend-contract.mjs), plus the evidence file's
+ * code-cited exceptions (src/data/api/backend-evidence.json). Pure: no file or network access.
+ *
+ * Launch-review findings this enforces (r4):
+ *   - list-scores, list-items and list-labels documented page_size, which the views refuse with 400;
+ *   - 66 pages showed {"data": ..., "status": "success"} or a bare object where the view returns
+ *     {"status": true, "result": ...}, and their Response sections listed the same wrong fields.
+ */
+
+const PRIMS = new Set(['none', 'any', 'boolean', 'string', 'integer', 'number', 'object']);
+
+/**
+ * An evidence shape in its compact written form as a backend-contract shape:
+ * "none" | "any" | "boolean" | "string" | "integer" | "number" | "object" (free-form) |
+ * { "object": { key: compact }, "required": [keys] } | { "array": compact } |
+ * { "schema": "Name", "extra": { key: compact } } (a named backend schema, from `lookup`, with
+ * fields the view adds to it).
+ */
+export function parseCompactShape(c, lookup = null) {
+  if (typeof c === 'string') {
+    if (!PRIMS.has(c)) throw new Error(`unknown shape ${JSON.stringify(c)}`);
+    return c === 'object' ? { kind: 'object', props: null, required: [] } : { kind: c };
+  }
+  if (c && typeof c === 'object' && 'array' in c) return { kind: 'array', items: parseCompactShape(c.array, lookup) };
+  if (c && typeof c === 'object' && typeof c.schema === 'string') {
+    if (!lookup) throw new Error(`shape ${c.schema}: no backend schemas to look it up in`);
+    const base = lookup(c.schema);
+    if (!c.extra) return base;
+    const extra = Object.fromEntries(Object.entries(c.extra).map(([k, v]) => [k, parseCompactShape(v, lookup)]));
+    return { kind: 'object', props: { ...(base.props || {}), ...extra }, required: base.required || [] };
+  }
+  if (c && typeof c === 'object' && c.object && typeof c.object === 'object') {
+    const props = Object.fromEntries(Object.entries(c.object).map(([k, v]) => [k, parseCompactShape(v, lookup)]));
+    return { kind: 'object', props, required: Array.isArray(c.required) ? c.required : Object.keys(props) };
+  }
+  throw new Error(`unknown shape ${JSON.stringify(c)}`);
+}
+
+const kindOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v === 'number' ? (Number.isInteger(v) ? 'integer' : 'number') : typeof v);
+
+/** Problems with `value` as an instance of `shape`, each prefixed with the JSON path. */
+export function compareShape(value, shape, at = 'the example') {
+  if (!shape || shape.kind === 'any') return [];
+  if (shape.kind === 'none') return value === undefined ? [] : [`${at}: the backend sends no body here`];
+  if (value === null) return [];
+  const k = kindOf(value);
+  if (shape.kind === 'array') {
+    if (k !== 'array') return [`${at}: the backend sends an array, the page shows ${k}`];
+    return value.flatMap((v, i) => compareShape(v, shape.items, `${at}[${i}]`));
+  }
+  if (shape.kind === 'object') {
+    if (k !== 'object') return [`${at}: the backend sends an object, the page shows ${k}`];
+    if (!shape.props) return [];
+    const out = [];
+    for (const key of Object.keys(value)) {
+      if (!(key in shape.props)) out.push(`${at}.${key}: not a field of the backend's response (it has ${Object.keys(shape.props).join(', ')})`);
+      else out.push(...compareShape(value[key], shape.props[key], `${at}.${key}`));
+    }
+    return out;
+  }
+  if (shape.kind === 'number' && (k === 'integer' || k === 'number')) return [];
+  if (k !== shape.kind) return [`${at}: the backend sends ${shape.kind}, the page shows ${k} ${JSON.stringify(value).slice(0, 40)}`];
+  return [];
+}
+
+/**
+ * The envelope GeneralMethods.success_response sends (tfc/utils/general_methods.py): when the backend
+ * declares both keys, an example must show both. Other `required` lists are not used: a model
+ * serializer's write-only fields are "required" in its response schema too.
+ */
+export const ENVELOPE_KEYS = Object.freeze(['status', 'result']);
+function missingRequired(value, shape, at) {
+  if (shape?.kind !== 'object' || !shape.props || kindOf(value) !== 'object') return [];
+  if (!ENVELOPE_KEYS.every((k) => k in shape.props)) return [];
+  return ENVELOPE_KEYS.filter((r) => !(r in value)).map((r) => `${at}: leaves out ${r}, which the backend always sends`);
+}
+
+const TYPE_WORDS = {
+  boolean: /\bboolean\b/i, integer: /\b(integer|number|int)\b/i, number: /\b(number|float|integer)\b/i,
+  string: /\b(string|uuid|date|datetime|url)\b/i, array: /(\barray\b|\[\])/i, object: /\b(object|map|dict)\b/i,
+};
+
+/**
+ * Problems for one page. `page` is readPageContract's result, `op` the backend operation (or
+ * undefined: the route check reports a missing route), `ev` the page's evidence entry ({ query,
+ * response }) or undefined, `lookup` the backend's named schemas. Returns string[].
+ */
+export function comparePage(page, op, ev = {}, lookup = null) {
+  const out = [];
+  if (!op) return out;
+  const prose = page.proseQuery || [];
+  if (prose.length || page.query.length) {
+    const onlyProse = prose.filter((n) => !page.query.includes(n));
+    const onlyTryIt = page.query.filter((n) => !prose.includes(n));
+    if (onlyProse.length) out.push(`query parameter(s) ${onlyProse.join(', ')}: in the page text but not in Try it's parameters`);
+    if (onlyTryIt.length) out.push(`query parameter(s) ${onlyTryIt.join(', ')}: in Try it's parameters but not in the page text`);
+  }
+  for (const name of page.query) {
+    if (ev.query?.[name]) continue;
+    const q = op.query.get(name);
+    if (!q) out.push(`query parameter ${name}: the backend lists no such parameter for ${op.method} ${op.path}; with a strict query serializer the view answers 400 "Unknown field."`);
+    else if (q.paginator) out.push(`query parameter ${name}: only the paginator lists it; a view with a strict query serializer refuses it with 400 unless it passes it to the framework (cite that in the evidence file)`);
+  }
+  let codes;
+  let shapeFor;
+  if (ev.response) {
+    const shape = parseCompactShape(ev.response.shape, lookup);
+    codes = [ev.response.status];
+    shapeFor = () => shape;
+  } else {
+    codes = [...op.responses.keys()];
+    shapeFor = (c) => op.responses.get(c);
+  }
+  const check = (status, value, present, label) => {
+    if (!codes.includes(status)) { out.push(`${label}: status ${status}; the backend answers success with ${codes.join(' or ') || 'nothing declared'}`); return; }
+    const shape = shapeFor(status);
+    if (!present) return;
+    out.push(...compareShape(value, shape, label), ...missingRequired(value, shape, label));
+  };
+  if (page.example.error) out.push(`the responseExample does not evaluate (${page.example.error})`);
+  else check(page.status, page.example.value, page.example.present, 'the responseExample');
+  for (const b of page.bodies) {
+    if (b.error) out.push(`a ${b.status} JSON block does not parse (${b.error})`);
+    else check(b.status, b.value, true, `the ${b.status} JSON block`);
+  }
+  const shape = codes.includes(page.status) ? shapeFor(page.status) : null;
+  for (const s of page.sections) {
+    if (s.status !== null && s.status !== page.status) out.push(`the Response section says ${s.status}, the response card ${page.status}`);
+    out.push(...compareSection(s.fields, page.example, shape));
+  }
+  return out;
+}
+
+/** The Response section's top-level fields against the example's top-level keys and the shape. */
+function compareSection(fields, example, shape) {
+  const out = [];
+  const names = fields.map((f) => f.name);
+  if (shape?.kind === 'none') {
+    if (names.length) out.push(`the Response section lists ${names.join(', ')}; the backend sends no body`);
+    return out;
+  }
+  const v = example.present && !example.error ? example.value : undefined;
+  const top = kindOf(v) === 'object' ? v : kindOf(v) === 'array' && kindOf(v[0]) === 'object' ? v[0] : null;
+  if (top) {
+    const keys = Object.keys(top);
+    const extra = names.filter((n) => !keys.includes(n));
+    const missing = keys.filter((k) => !names.includes(k));
+    if (extra.length) out.push(`the Response section lists ${extra.join(', ')}, which the response example does not have`);
+    if (missing.length && names.length) out.push(`the Response section leaves out ${missing.join(', ')}, which the response example has`);
+  }
+  const props = shape?.kind === 'object' ? shape.props : shape?.kind === 'array' && shape.items?.kind === 'object' ? shape.items.props : null;
+  for (const f of fields) {
+    const p = props?.[f.name];
+    const word = p && TYPE_WORDS[p.kind];
+    if (word && f.type && !word.test(f.type)) out.push(`the Response section types ${f.name} as ${JSON.stringify(f.type)}; the backend sends ${p.kind}`);
+  }
+  return out;
+}

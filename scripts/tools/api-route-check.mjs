@@ -34,17 +34,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { execFileSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { API_PAGES_DIR, HTTP_METHODS, parsePlayground } from '../../src/lib/api/page-methods.mjs';
+import { routeShape } from '../../src/lib/api/backend-contract.mjs';
+import { REPO, REFERENCE_DATA, SWAGGER_PATH, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
 
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const API_BASE = 'https://api.futureagi.com';
-export const SWAGGER_PATH = 'api_contracts/openapi/swagger.json';
-export const REFERENCE_DATA = 'src/data/reference/rest/futureagi.json';
+export { REFERENCE_DATA, SWAGGER_PATH };
 
-/** A path template with every {placeholder} reduced to {}: the shape both sides are compared in. */
-export const routeShape = (p) => String(p).replace(/\{[^}]*\}/g, '{}');
+// A path template with every {placeholder} reduced to {}: the shape both sides are compared in.
+export { routeShape };
 
 /** Route table from a Swagger 2 / OpenAPI 3 document: Map(shape -> { path, methods: Set }). */
 export function routesFromSwagger(doc) {
@@ -130,25 +129,12 @@ export function checkRoutes(pages, routes) {
 
 /** The route table and a label naming where it came from, from the command line options. */
 export function loadRoutes(opts = {}) {
-  if (opts.swagger) return { routes: routesFromSwagger(JSON.parse(fs.readFileSync(opts.swagger, 'utf8'))), source: opts.swagger };
-  if (opts.platform) {
-    const file = path.join(opts.platform, SWAGGER_PATH);
-    return { routes: routesFromSwagger(JSON.parse(fs.readFileSync(file, 'utf8'))), source: file };
-  }
-  if (opts.git) {
-    const ref = opts.ref || 'origin/dev';
-    const sha = execFileSync('git', ['-C', opts.git, 'rev-parse', ref], { encoding: 'utf8' }).trim();
-    const text = execFileSync('git', ['-C', opts.git, 'show', `${sha}:${SWAGGER_PATH}`], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-    return { routes: routesFromSwagger(JSON.parse(text)), source: `${opts.git} ${ref} (${sha.slice(0, 10)}):${SWAGGER_PATH}` };
-  }
-  const data = JSON.parse(fs.readFileSync(path.join(opts.root || REPO, REFERENCE_DATA), 'utf8'));
-  const src = data.source || {};
-  return { routes: routesFromReference(data), source: `${REFERENCE_DATA} (${src.repo}@${String(src.commit).slice(0, 10)}, ${src.ref})` };
+  const b = loadBackendSource(opts);
+  return { routes: b.kind === 'swagger' ? routesFromSwagger(b.doc) : routesFromReference(b.doc), source: b.source };
 }
 
 function main() {
-  const arg = (k) => { const i = process.argv.indexOf(`--${k}`); return i < 0 ? null : process.argv[i + 1]; };
-  const { routes, source } = loadRoutes({ swagger: arg('swagger'), platform: arg('platform'), git: arg('git'), ref: arg('ref') });
+  const { routes, source } = loadRoutes(sourceOptionsFromArgv());
   const pages = readEndpointPages(REPO);
   if (!pages.length || !routes.size) {
     console.error(`api-route-check: nothing to compare (${pages.length} endpoint pages, ${routes.size} backend routes from ${source})`);

@@ -76,10 +76,11 @@ function stringValue(raw) {
 }
 
 /**
- * The endpoint an MDX page documents: { method, endpoint, baseUrl, parametersSource } from its one
- * <ApiPlayground>, or null when the page has none. `endpoint` is the path template as written
- * ("/model-hub/develops/{id}/update_cell_value/"), `parametersSource` the raw text of the
- * parameters prop (or null). Throws on the cases parsePlaygroundMethod documents.
+ * The endpoint an MDX page documents: { method, endpoint, baseUrl, parametersSource,
+ * responseExampleSource, responseStatusSource } from its one <ApiPlayground>, or null when the page
+ * has none. `endpoint` is the path template as written ("/model-hub/develops/{id}/update_cell_value/"),
+ * the *Source fields the raw text inside the prop's braces (or null when the prop is absent).
+ * Throws on the cases parsePlaygroundMethod documents.
  */
 export function parsePlayground(source, where = 'page') {
   const starts = [...source.matchAll(/<ApiPlayground(?=[\s/>])/g)].map((m) => m.index);
@@ -90,12 +91,17 @@ export function parsePlayground(source, where = 'page') {
   const raw = attrs.get('method');
   if (raw === undefined) throw new Error(`${where}: <ApiPlayground> has no method`);
   const method = assertHttpMethod(stringValue(raw) ?? raw, `${where}: <ApiPlayground> method`);
-  const params = attrs.get('parameters');
+  const inner = (name) => {
+    const raw = attrs.get(name);
+    return raw === undefined ? null : raw.replace(/^\{([\s\S]*)\}$/, '$1').trim();
+  };
   return {
     method,
     endpoint: stringValue(attrs.get('endpoint')),
     baseUrl: stringValue(attrs.get('baseUrl')),
-    parametersSource: params === undefined ? null : params.replace(/^\{([\s\S]*)\}$/, '$1').trim(),
+    parametersSource: inner('parameters'),
+    responseExampleSource: inner('responseExample'),
+    responseStatusSource: inner('responseStatus'),
   };
 }
 
