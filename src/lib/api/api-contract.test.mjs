@@ -203,5 +203,6 @@ test('the response card never shows a body the page does not give', async () => 
   const fs = await import('node:fs');
   const src = fs.readFileSync(path.join(ROOT, 'src/components/docs/ApiPlayground.astro'), 'utf8');
   assert.doesNotMatch(src, /"status": "success"\\n/);
-  assert.match(src, /No response body/);
+  assert.match(src, /\/\/ 204 No Content/);
+  assert.match(src, /No response example in this panel/);
 });
