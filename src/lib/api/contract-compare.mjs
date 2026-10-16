@@ -139,30 +139,51 @@ export function comparePage(page, op, ev = {}, lookup = null) {
   return out;
 }
 
+const MISSING = { kind: 'missing' };
+
+/** The shape at a dotted section path ("results.id", "result.labels.{label_id}.name"). */
+export function shapeAt(shape, path) {
+  let cur = shape;
+  for (const seg of path.split('.')) {
+    while (cur?.kind === 'array') cur = cur.items;
+    if (!cur || cur.kind === 'any') return { kind: 'any' };
+    if (cur.kind === 'map') { cur = cur.values; continue; }
+    if (cur.kind !== 'object') return MISSING;
+    if (!cur.props) return { kind: 'any' };
+    if (!(seg in cur.props)) return /^\{.*\}$/.test(seg) ? { kind: 'any' } : MISSING;
+    cur = cur.props[seg];
+  }
+  return cur || { kind: 'any' };
+}
+
 /**
- * The Response section's top-level fields: each must be a field the backend sends (its declared or
- * cited shape), or, where that shape names no fields, a key of the response example. A section may
+ * The Response section's fields, at every depth: each must be a field the backend sends (its
+ * declared or cited shape) with a type that does not contradict it. Where that shape names no
+ * top-level fields, a top-level field must be a key of the response example. A section may
  * document real fields its example leaves out; it may not document fields that do not exist.
  */
 function compareSection(fields, example, shape) {
   const out = [];
-  const names = fields.map((f) => f.name);
+  const top = fields.filter((f) => !f.path.includes('.'));
   if (shape?.kind === 'none') {
-    if (names.length) out.push(`the Response section lists ${names.join(', ')}; the backend sends no body`);
+    if (top.length) out.push(`the Response section lists ${top.map((f) => f.name).join(', ')}; the backend sends no body`);
     return out;
   }
+  const root = shape?.kind === 'array' ? shape.items : shape;
+  const known = root?.kind === 'object' && root.props;
   const v = example.present && !example.error ? example.value : undefined;
-  const top = kindOf(v) === 'object' ? v : kindOf(v) === 'array' && kindOf(v[0]) === 'object' ? v[0] : null;
-  const props = shape?.kind === 'object' ? shape.props : shape?.kind === 'array' && shape.items?.kind === 'object' ? shape.items.props : null;
-  const allowed = props ? Object.keys(props) : top ? Object.keys(top) : null;
-  if (allowed) {
-    const extra = names.filter((n) => !allowed.includes(n));
-    if (extra.length) out.push(`the Response section lists ${extra.join(', ')}, which ${props ? "the backend's response does not have" : 'the response example does not have'}`);
-  }
+  const ex = kindOf(v) === 'object' ? v : kindOf(v) === 'array' && kindOf(v[0]) === 'object' ? v[0] : null;
+  const missing = [];
   for (const f of fields) {
-    const p = props?.[f.name];
-    const word = p && TYPE_WORDS[p.kind];
-    if (word && f.type && !word.test(f.type)) out.push(`the Response section types ${f.name} as ${JSON.stringify(f.type)}; the backend sends ${p.kind}`);
+    if (!known && !f.path.includes('.')) {
+      if (ex && !(f.name in ex)) out.push(`the Response section lists ${f.name}, which the response example does not have`);
+      continue;
+    }
+    const s = shapeAt(root, f.path);
+    if (s.kind === 'missing') { missing.push(f.path); continue; }
+    const word = TYPE_WORDS[s.kind];
+    if (word && f.type && !word.test(f.type)) out.push(`the Response section types ${f.path} as ${JSON.stringify(f.type)}; the backend sends ${s.kind}`);
   }
+  if (missing.length) out.push(`the Response section lists ${missing.join(', ')}, which the backend's response does not have`);
   return out;
 }

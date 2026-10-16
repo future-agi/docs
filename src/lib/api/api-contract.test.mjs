@@ -183,3 +183,25 @@ test('an evidence citation whose code is gone, or a stale entry, fails', () => {
   assert.match(checkEvidence({ pages: { 'b.mdx': {} } }, pages, read).join(), /is not an endpoint page/);
   assert.match(checkEvidence({ pages: { 'a.mdx': { query: { page: { proof: [] } } } } }, pages, read).join(), /no proof/);
 });
+
+test('a Response section is read with its nesting, and a nested field the backend lacks is named', () => {
+  const ep = '/model-hub/scores/';
+  const section = (inner) => play('GET', ep, 'responseExample={{ count: 1, results: [{ id: "a" }] }}') +
+    `\n<ApiSection title="Response" status={200}>\n  <ResponseField name="count" type="integer">x</ResponseField>\n${inner}\n</ApiSection>`;
+  // The collapsible inside the field's body (the older pages' layout) and after it both nest.
+  const inBody = '  <ResponseField name="results" type="array">\n    Items.\n    <ApiCollapsible title="Show 1 property">\n      <ResponseField name="id" type="string">x</ResponseField>\n    </ApiCollapsible>\n  </ResponseField>';
+  const after = '  <ResponseField name="results" type="array">Items.</ResponseField>\n    <ApiCollapsible title="Show 1 property">\n      <ResponseField name="id" type="string">x</ResponseField>\n    </ApiCollapsible>';
+  for (const inner of [inBody, after]) {
+    assert.deepEqual(page(section(inner)).sections[0].fields.map((f) => f.path), ['count', 'results', 'results.id']);
+    assert.equal(problems(section(inner)), '');
+  }
+  assert.match(problems(section(after.replace('name="id"', 'name="duration"'))), /lists results\.duration, which the backend's response does not have/);
+  assert.match(problems(section(after.replace('name="id" type="string"', 'name="id" type="integer"'))), /types results\.id as "integer"; the backend sends string/);
+});
+
+test('the response card never shows a body the page does not give', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(path.join(ROOT, 'src/components/docs/ApiPlayground.astro'), 'utf8');
+  assert.doesNotMatch(src, /"status": "success"\\n/);
+  assert.match(src, /No response body/);
+});

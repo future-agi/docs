@@ -5,15 +5,13 @@
  * section lists. api-contract-check compares these with the backend (src/lib/api/backend-contract.mjs).
  *
  * The response card and the Response section are two views of one response, so the section's
- * top-level <ResponseField> names (those not inside an <ApiCollapsible> or <Expandable>) are read
- * separately and compared with the example's top-level keys.
+ * fields are read with their nesting and checked against the same backend shape as the example.
  */
 import vm from 'node:vm';
 import { parsePlayground } from './page-methods.mjs';
 
 /** ApiPlayground's responseStatus default (src/components/docs/ApiPlayground.astro). */
 export const DEFAULT_RESPONSE_STATUS = 200;
-const NESTING = /<(\/?)(ApiCollapsible|Expandable)\b[^>]*?(\/?)>/g;
 
 /** Evaluate a JSON or JS literal written in a page, with no globals. */
 export function evaluateLiteral(text) {
@@ -25,7 +23,12 @@ function attr(tag, name) {
   return m ? m[1] ?? m[2] : null;
 }
 
-/** Each `<ApiSection title="Response" ...>`: { status, fields: [{ name, type }] } (top level only). */
+/**
+ * Each `<ApiSection title="Response" ...>`: { status, fields: [{ name, type, path }] }, every field
+ * with its dotted path. A field's children are the fields of the <ApiCollapsible> or <Expandable>
+ * that follows it (inside its body or after it); `fields.filter((f) => !f.path.includes('.'))` are
+ * the top-level ones.
+ */
 export function responseSections(source) {
   const out = [];
   const open = /<ApiSection\b[^>]*\btitle="Response"[^>]*>/g;
@@ -35,18 +38,22 @@ export function responseSections(source) {
     const body = source.slice(m.index + m[0].length, end < 0 ? source.length : end);
     const status = attr(m[0], 'status');
     const fields = [];
-    let depth = 0;
-    let last = 0;
-    const scan = (text) => {
-      if (depth !== 0) return;
-      for (const f of text.matchAll(/<ResponseField\b[^>]*>/g)) fields.push({ name: attr(f[0], 'name'), type: attr(f[0], 'type') });
-    };
-    for (const t of body.matchAll(NESTING)) {
-      scan(body.slice(last, t.index));
-      if (!t[3]) depth += t[1] ? -1 : 1;
-      last = t.index + t[0].length;
+    const stack = [];
+    let last = null;
+    for (const t of body.matchAll(/<ResponseField\b[^>]*>|<(\/?)(ApiCollapsible|Expandable)\b[^>]*?(\/?)>/g)) {
+      if (t[0].startsWith('<ResponseField')) {
+        const name = attr(t[0], 'name');
+        const parent = stack.length ? stack[stack.length - 1] : null;
+        last = parent ? `${parent}.${name}` : name;
+        fields.push({ name, type: attr(t[0], 'type'), path: last });
+      } else if (t[3]) {
+        continue;
+      } else if (t[1]) {
+        stack.pop();
+      } else {
+        stack.push(last);
+      }
     }
-    scan(body.slice(last));
     out.push({ status: status === null ? null : Number(status), fields });
   }
   return out;
