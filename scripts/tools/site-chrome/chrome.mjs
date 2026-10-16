@@ -18,9 +18,19 @@ export function chromeChecks({ BASE, check, newPage }) {
       await page.waitForTimeout(slowWidgets ? 100 : 300);
       const opener = page.locator('#search-button:visible, #mobile-search-btn:visible, [data-404-search]:visible').first();
       const viaButton = (await opener.count()) > 0;
+      // Reference pages add the modal after the page; wait for it so the typing check tests focus.
+      if (!slowWidgets) await page.waitForFunction(() => typeof window.openSearchModal === 'function', null, { timeout: 10000 }).catch(() => {});
       if (viaButton) await opener.click(); else await page.evaluate(() => window.openSearchModal());
+      // Keys typed the moment search opens land in the box (r3: it took focus 50 ms late and the
+      // first letters were lost). Not when the modal itself is still loading (slowWidgets).
+      const typeNow = viaButton && !slowWidgets;
+      if (typeNow) await page.keyboard.type('ev');
       await page.waitForFunction(() => document.getElementById('search-modal')?.style.display === 'flex', null, { timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(300);
+      if (typeNow) {
+        const typed = await page.evaluate(() => document.getElementById('search-input')?.value ?? null);
+        check('S1', typed === 'ev', `${where}: keys typed as search opened were lost (the box holds ${JSON.stringify(typed)})`);
+      }
       const r = await page.evaluate(() => {
         const g = document.querySelector('#search-modal .search-scope');
         const on = g?.querySelector('button[aria-pressed="true"]');

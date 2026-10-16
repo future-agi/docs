@@ -28,8 +28,13 @@
  *       with the file, the text fields and the hidden fields; without a required file Send does not
  *       send and the file field says so. The explorer offers only the languages whose upload sample
  *       src/lib/api/request-sample.test.mjs runs.
+ *   A3  the same upload endpoints reached the other way: Try it on a JSON endpoint page, then the
+ *       endpoint chosen from the explorer's own list (1280 and 1440 px; the list is hidden at 1024 and
+ *       under). The explorer's sample and Send must match A2's: the chosen file goes out as multipart
+ *       with the hidden fields (src/lib/api/explorer-load.test.mjs pins the one loader behind both).
  *   S1  the search modal's scope buttons are styled, with the selected one filled, on every kind of
- *       page (home, a guide, an API page, Hub, Reference, the 404), and focus returns to a shown
+ *       page (home, a guide, an API page, Hub, Reference, the 404), keys typed the moment it opens land
+ *       in the search box, and focus returns to a shown
  *       search control (also at 1024, where WebKit's classic scrollbar flips the layout while the
  *       modal is open), also on Reference when the reader presses search before its widgets load.
  *   M1  the open lifecycle menu panel fits the viewport (left >= 0, right <= width) at every width.
@@ -46,7 +51,7 @@
  *   D6  every HTTP method badge for an endpoint (left nav, Try it list) is the page's own method
  *       (api-method-check.mjs).
  *
- * The browser checks live in site-chrome/ (explorer.mjs: E1-E4, A1; upload.mjs: A2; chrome.mjs: S1,
+ * The browser checks live in site-chrome/ (explorer.mjs: E1-E4, A1; upload.mjs: A2, A3; chrome.mjs: S1,
  * M1, L1, T1, N1); this file holds the options, the dist checks, the shared helpers and the run order.
  *
  * Exit 0 clean, 1 problems, 2 missing tools.
@@ -182,6 +187,7 @@ for (const theme of THEMES) {
     for (const route of API_PAGES.slice(1)) for (const width of [390, 1280]) await explorerAt(route, theme, width, { axe: false, languages: false });
   }
   if (runs('A2', 'E4')) for (const up of UPLOAD_PAGES) for (const width of [390, 1280]) await uploadAt(up, theme, width);
+  if (runs('A3')) for (const up of UPLOAD_PAGES) for (const width of [1280, 1440]) await uploadAt(up, theme, width, { from: API_PAGES[0] });
   if (runs('S1')) {
     for (const route of SEARCH_PAGES) for (const width of [390, 1024, 1280]) await searchScopeAt(route, theme, width);
     for (const width of [390, 1280]) await searchScopeAt('/reference', theme, width, { slowWidgets: true });

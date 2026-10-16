@@ -66,6 +66,22 @@ function tagAttributes(source, start) {
  * method, an unknown one, or the page has more than one playground.
  */
 export function parsePlaygroundMethod(source, where = 'page') {
+  return parsePlayground(source, where)?.method ?? null;
+}
+
+/** A string attribute's value (`"x"`, `'x'`, `{"x"}` or `{'x'}`), or null for anything else. */
+function stringValue(raw) {
+  const m = /^(?:"([^"]*)"|'([^']*)'|\{\s*(?:"([^"]*)"|'([^']*)')\s*\})$/.exec(raw ?? '');
+  return m ? m[1] ?? m[2] ?? m[3] ?? m[4] : null;
+}
+
+/**
+ * The endpoint an MDX page documents: { method, endpoint, baseUrl, parametersSource } from its one
+ * <ApiPlayground>, or null when the page has none. `endpoint` is the path template as written
+ * ("/model-hub/develops/{id}/update_cell_value/"), `parametersSource` the raw text of the
+ * parameters prop (or null). Throws on the cases parsePlaygroundMethod documents.
+ */
+export function parsePlayground(source, where = 'page') {
   const starts = [...source.matchAll(/<ApiPlayground(?=[\s/>])/g)].map((m) => m.index);
   if (starts.length === 0) return null;
   if (starts.length > 1) throw new Error(`${where}: ${starts.length} <ApiPlayground> elements; a page documents one endpoint`);
@@ -73,8 +89,14 @@ export function parsePlaygroundMethod(source, where = 'page') {
   try { attrs = tagAttributes(source, starts[0] + '<ApiPlayground'.length); } catch (e) { throw new Error(`${where}: <ApiPlayground> ${e.message}`); }
   const raw = attrs.get('method');
   if (raw === undefined) throw new Error(`${where}: <ApiPlayground> has no method`);
-  const m = /^(?:"([^"]*)"|'([^']*)'|\{\s*(?:"([^"]*)"|'([^']*)')\s*\})$/.exec(raw);
-  return assertHttpMethod(m ? m[1] ?? m[2] ?? m[3] ?? m[4] : raw, `${where}: <ApiPlayground> method`);
+  const method = assertHttpMethod(stringValue(raw) ?? raw, `${where}: <ApiPlayground> method`);
+  const params = attrs.get('parameters');
+  return {
+    method,
+    endpoint: stringValue(attrs.get('endpoint')),
+    baseUrl: stringValue(attrs.get('baseUrl')),
+    parametersSource: params === undefined ? null : params.replace(/^\{([\s\S]*)\}$/, '$1').trim(),
+  };
 }
 
 /** A site href in the one form used as a key here: no hash, query, trailing slash or /index. */

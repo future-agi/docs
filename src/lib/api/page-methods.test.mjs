@@ -56,9 +56,12 @@ test('every API reference page has exactly one playground with a valid method', 
   assert.equal(apiPageMethod('/docs/api', ROOT), null, 'the API introduction has no endpoint and gets no badge');
 });
 
-// The 29 endpoints the r2 review found with a false badge, with the page's method. The review
-// confirmed each against the site's OpenAPI spec and the backend views (e.g. UpdateEvalConfigView.post,
-// GetEvalTemplateNameView.post, EditScenarioView.put).
+// The 29 endpoints the r2 review found with a false badge, with the page's method. This list pins
+// the badges to the pages; it is not the proof that a page's method is the backend's. r3 found two of
+// these pages wrong against the backend itself: update-cell-value said PUT (UpdateCellValueView defines
+// only post) and update-dataset documented a route that does not exist (it now documents
+// EditDatasetBehaviorView.put). That proof is scripts/tools/api-route-check.mjs, which compares every
+// endpoint page's method and path with the backend route table (api-routes.test.mjs).
 const REVIEWED = {
   'annotations/items/bulk-remove-items': 'POST', 'annotations/labels/restore-label': 'POST',
   'annotations/labels/update-label': 'PUT', 'annotations/queues/export-to-dataset': 'POST',
@@ -71,8 +74,8 @@ const REVIEWED = {
   'datasets/columns/add-static-column': 'POST', 'datasets/columns/delete-column': 'DELETE',
   'datasets/columns/update-column-name': 'PUT', 'datasets/columns/update-column-type': 'PUT',
   'datasets/run-prompt/add-run-prompt-column': 'POST', 'datasets/run-prompt/edit-run-prompt-column': 'POST',
-  'datasets/run-prompt/get-column-values': 'POST', 'datasets/update-cell-value': 'PUT',
-  'datasets/update-dataset': 'POST', 'eval-tasks/bulk-delete-eval-tasks': 'POST',
+  'datasets/run-prompt/get-column-values': 'POST', 'datasets/update-cell-value': 'POST',
+  'datasets/update-dataset': 'PUT', 'eval-tasks/bulk-delete-eval-tasks': 'POST',
   'run-tests/deletetestexecutions': 'POST', 'run-tests/updateevalconfig': 'POST', 'scenarios/editscenario': 'PUT',
 };
 
