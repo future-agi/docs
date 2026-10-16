@@ -1,0 +1,185 @@
+// Every API endpoint page documents only query parameters the backend accepts and shows the response
+// it sends (scripts/tools/api-contract-check.mjs). The backend side here is the site's REST
+// Reference data (the platform swagger at the commit reference.lock.json pins) plus the code-cited
+// exceptions in src/data/api/backend-evidence.json; `npm run check:api-contract -- --git <future-agi
+// clone>` compares with a live branch and re-reads every citation.
+//
+// Launch-review findings (r4, P1): list-scores documented page and page_size, list-items and
+// list-labels page_size, all refused by the views with 400 "Unknown field."; and 66 pages showed
+// {"data": ..., "status": "success"} or a bare object where the view returns
+// {"status": true, "result": ...}, with Response sections listing the same wrong fields.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  checkContracts, checkEvidence, loadEvidence, pythonSymbolSource, readContractPages,
+} from '../../../scripts/tools/api-contract-check.mjs';
+import { loadBackendSource } from '../../../scripts/tools/api-backend-source.mjs';
+import { contractsFromReference, contractsFromSwagger, opKey, schemaLookupFromReference, schemaLookupFromSwagger } from './backend-contract.mjs';
+import { compareShape, comparePage, parseCompactShape } from './contract-compare.mjs';
+import { readPageContract } from './page-contract.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+test('every endpoint page matches the backend contract and the cited exceptions', () => {
+  const b = loadBackendSource({ root: ROOT });
+  const contracts = contractsFromReference(b.doc);
+  const pages = readContractPages(ROOT);
+  const r = checkContracts(pages, contracts, loadEvidence(ROOT), null, schemaLookupFromReference(b.doc));
+  assert.deepEqual(r.problems, []);
+  assert.ok(r.checked >= 145, `only ${r.checked} endpoint pages checked`);
+});
+
+test('the r4 pages: no refused pagination parameter, and the success envelope', () => {
+  // Values evaluated in the page's vm context: compared as plain JSON.
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  const pages = new Map(readContractPages(ROOT).map((p) => [p.rel.replace('src/pages/docs/api/', ''), p]));
+  assert.deepEqual(plain(pages.get('annotations/scores/list-scores.mdx').query), ['source_type', 'source_id', 'label_id', 'annotator_id']);
+  for (const rel of ['annotations/items/list-items.mdx', 'annotations/labels/list-labels.mdx']) {
+    assert.ok(!pages.get(rel).query.includes('page_size'), rel);
+    assert.ok(pages.get(rel).query.includes('limit'), rel);
+  }
+  const rows = pages.get('datasets/add-empty-rows.mdx');
+  assert.deepEqual(plain(rows.example.value), { status: true, result: 'Successfully added 5 empty row(s)' });
+  assert.deepEqual(rows.sections[0].fields.map((f) => f.name), ['status', 'result']);
+});
+
+// A small swagger with the shapes the r4 findings were about.
+const SWAGGER = {
+  paths: {
+    '/model-hub/scores/': {
+      get: {
+        parameters: [
+          { name: 'page', in: 'query', description: 'A page number within the paginated result set.' },
+          { name: 'limit', in: 'query', description: 'Number of results to return per page.' },
+          { name: 'source_type', in: 'query' },
+        ],
+        responses: { 200: { schema: { $ref: '#/definitions/Paged' } } },
+      },
+    },
+    '/model-hub/develops/{dataset_id}/add_empty_rows/': {
+      post: { responses: { 200: { schema: { $ref: '#/definitions/Message' } } } },
+    },
+    '/model-hub/x/{id}/': { delete: { responses: { 204: { description: 'gone' } } } },
+  },
+  definitions: {
+    Message: { type: 'object', required: ['status', 'result'], properties: { status: { type: 'boolean' }, result: { type: 'string' } } },
+    Paged: { type: 'object', properties: { count: { type: 'integer' }, results: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' } } } } } },
+    Free: { type: 'object' },
+    Method: { type: 'object', properties: { score: { type: 'string', readOnly: true } } },
+  },
+};
+const contracts = contractsFromSwagger(SWAGGER);
+const lookup = schemaLookupFromSwagger(SWAGGER);
+const page = (src) => readPageContract(src, 't.mdx');
+const play = (method, endpoint, extra = '') => `<ApiPlayground method="${method}" endpoint="${endpoint}" baseUrl="https://api.futureagi.com" ${extra} />`;
+const problems = (src, ev) => {
+  const p = page(src);
+  return comparePage(p, contracts.get(opKey(p.method, p.endpoint)), ev, lookup).join('\n');
+};
+
+test('a query parameter the backend does not list, or that only its paginator lists, is named', () => {
+  const src = (names) => play('GET', '/model-hub/scores/', `parameters={[${names.map((n) => `{ name: "${n}", in: "query" }`).join(',')}]}`) +
+    names.map((n) => `\n<ParamField query="${n}" type="string">x</ParamField>`).join('');
+  assert.equal(problems(src(['source_type'])), '');
+  assert.match(problems(src(['page_size'])), /query parameter page_size: the backend lists no such parameter/);
+  assert.match(problems(src(['page'])), /query parameter page: only the paginator lists it/);
+  const ev = { query: { page: { proof: [{ file: 'f', symbol: 'S', needle: 'n' }] } } };
+  assert.equal(problems(src(['page']), ev), '');
+});
+
+test('the page text and Try it must list the same query parameters', () => {
+  const src = play('GET', '/model-hub/scores/', 'parameters={[{ name: "source_type", in: "query" }]}') + '\n<ParamField query="page" type="integer">x</ParamField>';
+  assert.match(problems(src), /query parameter\(s\) page: in the page text but not in Try it's parameters/);
+  assert.match(problems(src), /query parameter\(s\) source_type: in Try it's parameters but not in the page text/);
+});
+
+test('the r4 envelope defect and its Response section are named; the true page passes', () => {
+  const ep = '/model-hub/develops/{id}/add_empty_rows/';
+  const wrong = play('POST', ep, 'responseExample={{ data: "ok", status: "success" }}') +
+    '\n<ApiSection title="Response" status={200}>\n  <ResponseField name="data" type="string">x</ResponseField>\n  <ResponseField name="status" type="string">x</ResponseField>\n</ApiSection>';
+  const p = problems(wrong);
+  assert.match(p, /the responseExample\.data: not a field of the backend's response/);
+  assert.match(p, /the responseExample\.status: the backend sends boolean, the page shows string "success"/);
+  assert.match(p, /leaves out result, which the backend always sends/);
+  assert.match(p, /the Response section lists data, which the backend's response does not have/);
+  assert.match(p, /the Response section types status as "string"; the backend sends boolean/);
+  const right = play('POST', ep, 'responseExample={{ status: true, result: "ok" }}') +
+    '\n<ApiSection title="Response" status={200}>\n  <ResponseField name="status" type="boolean">x</ResponseField>\n  <ResponseField name="result" type="string">x</ResponseField>\n</ApiSection>';
+  assert.equal(problems(right), '');
+});
+
+test('status codes and no-body responses', () => {
+  assert.match(problems(play('POST', '/model-hub/develops/{id}/add_empty_rows/', 'responseExample={{ status: true, result: "ok" }} responseStatus={201}')),
+    /status 201; the backend answers success with 200/);
+  assert.match(problems(play('DELETE', '/model-hub/x/{id}/', 'responseExample={{ deleted: true }} responseStatus={204}')), /the backend sends no body here/);
+  assert.equal(problems(play('DELETE', '/model-hub/x/{id}/', 'responseStatus={204}')), '');
+  const ev = { response: { status: 200, shape: { object: { status: 'boolean', result: 'string' } }, proof: [] } };
+  assert.equal(problems(play('DELETE', '/model-hub/x/{id}/', 'responseExample={{ status: true, result: "gone" }}'), ev), '');
+});
+
+test('a Markdown 2xx JSON block is checked, and one that does not parse is named', () => {
+  const ep = '/model-hub/develops/{id}/add_empty_rows/';
+  assert.match(problems(play('POST', ep) + '\n### 200 — ok\n\n```json\n{ "data": "x" }\n```\n'), /the 200 JSON block\.data: not a field/);
+  assert.match(problems(play('POST', ep) + '\n### 200 — ok\n\n```json\n{ "result": [...] }\n```\n'), /a 200 JSON block does not parse/);
+});
+
+test('drf-yasg artefacts are unknowns, not facts; evidence shapes', () => {
+  assert.deepEqual(lookup('Free'), { kind: 'any' });
+  assert.deepEqual(lookup('Method').props.score, { kind: 'any' });
+  assert.deepEqual(compareShape([1], lookup('Free')), []);
+  const paged = parseCompactShape({ schema: 'Paged', extra: { total_pages: 'integer' } }, lookup);
+  assert.deepEqual(Object.keys(paged.props), ['count', 'results', 'total_pages']);
+  assert.match(compareShape({ results: [{ id: 'a', x: 1 }] }, paged).join(), /results\[0\]\.x: not a field/);
+  const map = parseCompactShape({ map: { array: { object: { name: 'string' } } } });
+  assert.deepEqual(compareShape({ a: [{ name: 'n' }] }, map), []);
+  assert.match(compareShape({ a: [{ name: 1 }] }, map).join(), /\["a"\]\[0\]\.name: the backend sends string/);
+  assert.throws(() => parseCompactShape('nonsense'), /unknown shape/);
+});
+
+test('pythonSymbolSource finds a method with its decorators, a function and a settings dict', () => {
+  const py = [
+    'X = 1',
+    'REST_FRAMEWORK = {',
+    '    "PAGE_SIZE": 10,',
+    '}',
+    'def helper():',
+    '    return {"result": 1}',
+    'class V(Base):',
+    '    pagination_class = P',
+    '',
+    '    @validated_request(',
+    '        query_serializer=Q,',
+    '        framework_query_params=("page", "limit"),',
+    '    )',
+    '    def list(self, request):',
+    '        return super().list(request)',
+    '',
+    '    @action(detail=True)',
+    '    def other(self, request):',
+    '        return 1',
+    'class W:',
+    '    pass',
+  ].join('\n');
+  assert.match(pythonSymbolSource(py, 'V.list'), /framework_query_params=\("page", "limit"\)[\s\S]*def list/);
+  assert.doesNotMatch(pythonSymbolSource(py, 'V.list'), /def other/);
+  assert.match(pythonSymbolSource(py, 'V'), /pagination_class = P/);
+  assert.match(pythonSymbolSource(py, 'REST_FRAMEWORK'), /"PAGE_SIZE": 10/);
+  assert.match(pythonSymbolSource(py, 'helper'), /"result": 1/);
+  assert.equal(pythonSymbolSource(py, 'V.missing'), null);
+  assert.equal(pythonSymbolSource(py, 'Nope'), null);
+});
+
+test('an evidence citation whose code is gone, or a stale entry, fails', () => {
+  const pages = [{ rel: 'a.mdx', query: ['page'] }];
+  const proof = [{ file: 'futureagi/v.py', symbol: 'V.list', needle: 'framework_query_params=("page", "limit")' }];
+  const files = { 'futureagi/v.py': 'class V:\n    @validated_request(framework_query_params=("page", "limit"))\n    def list(self):\n        pass\n' };
+  const read = (f) => { if (!(f in files)) throw new Error('missing'); return files[f]; };
+  assert.deepEqual(checkEvidence({ pages: { 'a.mdx': { query: { page: { proof } } } } }, pages, read), []);
+  const gone = { 'futureagi/v.py': 'class V:\n    def list(self):\n        pass\n' };
+  assert.match(checkEvidence({ pages: { 'a.mdx': { query: { page: { proof } } } } }, pages, (f) => gone[f]).join(), /no longer contains/);
+  assert.match(checkEvidence({ pages: { 'a.mdx': { query: { limit: { proof } } } } }, pages, read).join(), /the page does not document it/);
+  assert.match(checkEvidence({ pages: { 'b.mdx': {} } }, pages, read).join(), /is not an endpoint page/);
+  assert.match(checkEvidence({ pages: { 'a.mdx': { query: { page: { proof: [] } } } } }, pages, read).join(), /no proof/);
+});

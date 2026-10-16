@@ -15,6 +15,7 @@ const PRIMS = new Set(['none', 'any', 'boolean', 'string', 'integer', 'number', 
  * An evidence shape in its compact written form as a backend-contract shape:
  * "none" | "any" | "boolean" | "string" | "integer" | "number" | "object" (free-form) |
  * { "object": { key: compact }, "required": [keys] } | { "array": compact } |
+ * { "map": compact } (an object keyed by ids, every value of that shape) |
  * { "schema": "Name", "extra": { key: compact } } (a named backend schema, from `lookup`, with
  * fields the view adds to it).
  */
@@ -24,6 +25,7 @@ export function parseCompactShape(c, lookup = null) {
     return c === 'object' ? { kind: 'object', props: null, required: [] } : { kind: c };
   }
   if (c && typeof c === 'object' && 'array' in c) return { kind: 'array', items: parseCompactShape(c.array, lookup) };
+  if (c && typeof c === 'object' && 'map' in c) return { kind: 'map', values: parseCompactShape(c.map, lookup) };
   if (c && typeof c === 'object' && typeof c.schema === 'string') {
     if (!lookup) throw new Error(`shape ${c.schema}: no backend schemas to look it up in`);
     const base = lookup(c.schema);
@@ -49,6 +51,10 @@ export function compareShape(value, shape, at = 'the example') {
   if (shape.kind === 'array') {
     if (k !== 'array') return [`${at}: the backend sends an array, the page shows ${k}`];
     return value.flatMap((v, i) => compareShape(v, shape.items, `${at}[${i}]`));
+  }
+  if (shape.kind === 'map') {
+    if (k !== 'object') return [`${at}: the backend sends an object keyed by id, the page shows ${k}`];
+    return Object.entries(value).flatMap(([key, v]) => compareShape(v, shape.values, `${at}[${JSON.stringify(key)}]`));
   }
   if (shape.kind === 'object') {
     if (k !== 'object') return [`${at}: the backend sends an object, the page shows ${k}`];
@@ -133,7 +139,11 @@ export function comparePage(page, op, ev = {}, lookup = null) {
   return out;
 }
 
-/** The Response section's top-level fields against the example's top-level keys and the shape. */
+/**
+ * The Response section's top-level fields: each must be a field the backend sends (its declared or
+ * cited shape), or, where that shape names no fields, a key of the response example. A section may
+ * document real fields its example leaves out; it may not document fields that do not exist.
+ */
 function compareSection(fields, example, shape) {
   const out = [];
   const names = fields.map((f) => f.name);
@@ -143,14 +153,12 @@ function compareSection(fields, example, shape) {
   }
   const v = example.present && !example.error ? example.value : undefined;
   const top = kindOf(v) === 'object' ? v : kindOf(v) === 'array' && kindOf(v[0]) === 'object' ? v[0] : null;
-  if (top) {
-    const keys = Object.keys(top);
-    const extra = names.filter((n) => !keys.includes(n));
-    const missing = keys.filter((k) => !names.includes(k));
-    if (extra.length) out.push(`the Response section lists ${extra.join(', ')}, which the response example does not have`);
-    if (missing.length && names.length) out.push(`the Response section leaves out ${missing.join(', ')}, which the response example has`);
-  }
   const props = shape?.kind === 'object' ? shape.props : shape?.kind === 'array' && shape.items?.kind === 'object' ? shape.items.props : null;
+  const allowed = props ? Object.keys(props) : top ? Object.keys(top) : null;
+  if (allowed) {
+    const extra = names.filter((n) => !allowed.includes(n));
+    if (extra.length) out.push(`the Response section lists ${extra.join(', ')}, which ${props ? "the backend's response does not have" : 'the response example does not have'}`);
+  }
   for (const f of fields) {
     const p = props?.[f.name];
     const word = p && TYPE_WORDS[p.kind];

@@ -7,13 +7,14 @@
  * A shape is one of:
  *   { kind: 'none' }                                      no body (a 204)
  *   { kind: 'array', items: shape | null }
- *   { kind: 'object', props: { name: shape } | null, required: [name] }   props null = free-form
+ *   { kind: 'object', props: { name: shape } | null, required: [name] }   props null = any keys
  *   { kind: 'boolean' | 'string' | 'integer' | 'number' | 'any' }
  *
- * Two drf-yasg habits are read as "unknown" (kind 'any'), not as facts: a SerializerMethodField is
- * typed as a read-only string whatever it returns, so a read-only string is 'any'; and a model
- * serializer's write-only fields are listed (and required) in its response schema too, so only the
- * envelope's own keys are taken as always sent (contract-compare.mjs).
+ * Three drf-yasg habits are read as "unknown" (kind 'any'), not as facts: a SerializerMethodField
+ * is typed as a read-only string whatever it returns, so a read-only string is 'any'; a JSONField
+ * (or DictField) is a free-form object although it may hold a list, so an object with no declared
+ * properties is 'any'; and a model serializer's write-only fields are listed (and required) in its
+ * response schema too, so only the envelope's own keys are taken as always sent (contract-compare.mjs).
  *
  * drf-yasg adds a paginator's own query parameters (page, limit) to every paginated list with fixed
  * descriptions. They are marked `paginator: true`: a view with a strict query serializer refuses them
@@ -74,7 +75,7 @@ function swaggerShape(s, defs, depth) {
   if (s.type === 'array') return { kind: 'array', items: s.items ? swaggerShape(s.items, defs, depth + 1) : null };
   if (s.type === 'object' || s.properties) {
     const entries = Object.entries(s.properties || {});
-    if (!entries.length) return { kind: 'object', props: null, required: [] };
+    if (!entries.length) return { kind: 'any' };
     const props = Object.fromEntries(entries.map(([k, v]) => [k, swaggerShape(v, defs, depth + 1)]));
     return { kind: 'object', props, required: Array.isArray(s.required) ? s.required : [] };
   }
@@ -132,11 +133,11 @@ function referenceShape(type, schemas, depth) {
   const ref = (type?.refs || []).find((r) => schemas.has(r.target) && schemas.get(r.target).name === text);
   if (ref) {
     const members = schemas.get(ref.target).members || [];
-    if (!members.length) return { kind: 'object', props: null, required: [] };
+    if (!members.length) return { kind: 'any' };
     const props = Object.fromEntries(members.map((m) => [m.name, m.readonly && /^string\b/.test(m.type?.text || '') ? { kind: 'any' } : referenceShape(m.type, schemas, depth + 1)]));
     return { kind: 'object', props, required: members.filter((m) => !m.optional).map((m) => m.name) };
   }
-  if (text === 'object') return { kind: 'object', props: null, required: [] };
+  if (text === 'object') return { kind: 'any' };
   const prim = /^(boolean|string|integer|number)\b/.exec(text);
   if (prim) return { kind: prim[1] };
   if (/^"[^"]*"( \| "[^"]*")*$/.test(text)) return { kind: 'string' };

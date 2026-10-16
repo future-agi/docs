@@ -50,17 +50,18 @@ export function readContractPages(root = REPO) {
 }
 
 /**
- * The source of `symbol` ("Class" or "Class.method", method including its decorators) in Python
- * `text`, or null. A class ends at the next top-level statement; a method at the next decorator or
- * def at its own indentation.
+ * The source of `symbol` in Python `text`, or null: "Class", "Class.method" (with its decorators),
+ * or "name" (a module-level function or assignment, such as a settings dict). A class or assignment ends at the
+ * next top-level statement; a method at the next decorator or def at its own indentation.
  */
 export function pythonSymbolSource(text, symbol) {
   const [cls, meth] = String(symbol).split('.');
   const lines = text.split('\n');
-  const start = lines.findIndex((l) => new RegExp(`^class ${cls}\\b`).test(l));
+  let start = lines.findIndex((l) => new RegExp(`^class ${cls}\\b`).test(l));
+  if (start < 0 && !meth) start = lines.findIndex((l) => new RegExp(`^(?:${cls}\\s*=|(?:async )?def ${cls}\\()`).test(l));
   if (start < 0) return null;
   let end = start + 1;
-  while (end < lines.length && !/^\S/.test(lines[end])) end++;
+  while (end < lines.length && !/^[^\s)\]}]/.test(lines[end])) end++;
   const body = lines.slice(start, end);
   if (!meth) return body.join('\n');
   const blocks = [];
