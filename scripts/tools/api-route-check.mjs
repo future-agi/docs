@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * api-route-check.mjs: every API endpoint page documents a route the backend serves, with a method
- * the backend accepts on it.
+ * the backend accepts on it, and only path/query parameters the backend accepts.
  *
  * Page side: each page under src/pages/docs/api with an <ApiPlayground>, read by
  * src/lib/api/page-methods.mjs (method, endpoint, baseUrl, parameters). That one element drives the
@@ -22,8 +22,9 @@
  * Per page it fails on: a base URL other than https://api.futureagi.com; a path the backend does not
  * route (a trailing slash that differs is named as such: Django does not redirect a POST); a method
  * the backend does not accept on that path; a parameter with no `in` or an `in` other than path or
- * query (Try it drops it); path parameters that are not exactly the endpoint's {placeholders}.
- * Parameter names inside {} are not compared (the page's {id} is the backend's {dataset_id}).
+ * query (Try it drops it); path parameters that are not exactly the endpoint's {placeholders}; and
+ * query parameters that are not accepted by the operation's request contract. Parameter names inside
+ * {} are not compared (the page's {id} is the backend's {dataset_id}).
  *
  *   node scripts/tools/api-route-check.mjs [--swagger f | --platform d | --git repo [--ref r]]
  *
@@ -37,6 +38,9 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { pathToFileURL } from 'node:url';
 import { API_PAGES_DIR, HTTP_METHODS, parsePlayground } from '../../src/lib/api/page-methods.mjs';
+import { proseQueryNames } from '../../src/lib/api/page-contract.mjs';
+import { resolvePageViews } from '../../src/lib/api/backend-views.mjs';
+import { loadViews } from './api-contract-check.mjs';
 import { routeShape } from '../../src/lib/api/backend-contract.mjs';
 import { REPO, REFERENCE_DATA, SWAGGER_PATH, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
 
@@ -46,12 +50,15 @@ export { REFERENCE_DATA, SWAGGER_PATH };
 // A path template with every {placeholder} reduced to {}: the shape both sides are compared in.
 export { routeShape };
 
-/** Route table from a Swagger 2 / OpenAPI 3 document: Map(shape -> { path, methods: Set }). */
+/** Route table from a Swagger 2 / OpenAPI 3 document: Map(shape -> { path, methods: Set, query: Map }). */
 export function routesFromSwagger(doc) {
   const routes = new Map();
   for (const [p, ops] of Object.entries(doc?.paths || {})) {
+    const pathParameters = Array.isArray(ops?.parameters) ? ops.parameters : [];
     for (const m of Object.keys(ops)) {
-      if (HTTP_METHODS.includes(m.toUpperCase())) addRoute(routes, (doc.basePath && doc.basePath !== '/' ? doc.basePath : '') + p, m);
+      if (!HTTP_METHODS.includes(m.toUpperCase())) continue;
+      const operationParameters = Array.isArray(ops[m]?.parameters) ? ops[m].parameters : [];
+      addRoute(routes, (doc.basePath && doc.basePath !== '/' ? doc.basePath : '') + p, m, [...pathParameters, ...operationParameters]);
     }
   }
   return routes;
@@ -60,14 +67,22 @@ export function routesFromSwagger(doc) {
 /** Route table from the site's REST Reference data (operation symbols carry rest.method/path). */
 export function routesFromReference(data) {
   const routes = new Map();
-  for (const s of data?.symbols || []) if (s.kind === 'operation' && s.rest?.path) addRoute(routes, s.rest.path, s.rest.method);
+  for (const s of data?.symbols || []) {
+    if (s.kind === 'operation' && s.rest?.path) addRoute(routes, s.rest.path, s.rest.method, s.rest.parameters);
+  }
   return routes;
 }
 
-function addRoute(routes, p, method) {
+function addRoute(routes, p, method, parameters = []) {
   const key = routeShape(p);
-  if (!routes.has(key)) routes.set(key, { path: p, methods: new Set() });
-  routes.get(key).methods.add(String(method).toUpperCase());
+  if (!routes.has(key)) routes.set(key, { path: p, methods: new Set(), query: new Map() });
+  const route = routes.get(key);
+  const upper = String(method).toUpperCase();
+  route.methods.add(upper);
+  if (!route.query.has(upper)) route.query.set(upper, new Set());
+  for (const parameter of parameters || []) {
+    if (parameter?.in === 'query' && parameter.name) route.query.get(upper).add(parameter.name);
+  }
 }
 
 /** Every endpoint page under `root`: [{ rel, method, endpoint, baseUrl, parameters }]. */
@@ -79,23 +94,36 @@ export function readEndpointPages(root = REPO) {
       if (e.isDirectory()) { walk(full); continue; }
       if (!/\.mdx?$/.test(e.name)) continue;
       const rel = path.relative(root, full).split(path.sep).join('/');
-      const pg = parsePlayground(fs.readFileSync(full, 'utf8'), rel);
+      const source = fs.readFileSync(full, 'utf8');
+      const pg = parsePlayground(source, rel);
       if (!pg) continue;
+      const pathParams = [...source.matchAll(/<ParamField\b[^>]*\bpath=(?:"([^"]*)"|'([^']*)')/g)]
+        .map((m) => m[1] ?? m[2]);
       let parameters = [];
       let paramError = null;
       if (pg.parametersSource) {
         // The prop is a JSON or JS literal array written in the page; evaluate it with no globals.
         try { parameters = vm.runInNewContext(`(${pg.parametersSource})`, Object.create(null), { timeout: 1000 }); } catch (err) { paramError = err.message; }
       }
-      pages.push({ rel, method: pg.method, endpoint: pg.endpoint, baseUrl: pg.baseUrl, parameters, paramError });
+      pages.push({
+        rel,
+        method: pg.method,
+        endpoint: pg.endpoint,
+        baseUrl: pg.baseUrl,
+        parameters,
+        queryParams: parameters.filter((p) => p?.in === 'query').map((p) => p.name),
+        proseQueryParams: proseQueryNames(source),
+        pathParams,
+        paramError,
+      });
     }
   };
   walk(path.join(root, API_PAGES_DIR));
   return pages.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
-/** Compare pages with a route table. Returns { pages, checked, problems: string[] }. */
-export function checkRoutes(pages, routes) {
+/** Compare pages with a route table and (when supplied) source-derived query contracts. Returns { pages, checked, problems: string[] }. */
+export function checkRoutes(pages, routes, views = null) {
   const problems = [];
   let checked = 0;
   for (const pg of pages) {
@@ -111,6 +139,24 @@ export function checkRoutes(pages, routes) {
         : `${at}: no such route in the backend (no path ${shape} in its route table)`);
     } else if (!route.methods.has(pg.method)) {
       problems.push(`${at}: the backend accepts ${[...route.methods].sort().join(', ')} on ${route.path}, not ${pg.method}`);
+    } else {
+      const view = views?.[pg.rel] || null;
+      const contract = view?.queryContract;
+      const accepted = contract && Array.isArray(contract.accepted)
+        ? new Set(contract.accepted)
+        : null;
+      const documented = new Set([
+        ...(Array.isArray(pg.queryParams) ? pg.queryParams : []),
+        ...(Array.isArray(pg.proseQueryParams) ? pg.proseQueryParams : []),
+      ]);
+      if (accepted) {
+        for (const name of documented) {
+          if (accepted.has(name)) continue;
+          problems.push(contract
+            ? `${at}: query parameter ${name}: the backend query serializer ${contract.serializer || 'used by the view'} does not accept it; the view answers 400 "Unknown field."`
+            : `${at}: query parameter ${name} is not listed for ${pg.method} ${route.path}`);
+        }
+      }
     }
     if (pg.paramError) problems.push(`${at}: the parameters prop does not evaluate (${pg.paramError})`);
     else if (!Array.isArray(pg.parameters)) problems.push(`${at}: the parameters prop is not an array`);
@@ -122,6 +168,10 @@ export function checkRoutes(pages, routes) {
       const inPath = pg.parameters.filter((p) => p?.in === 'path').map((p) => p.name);
       for (const name of placeholders) if (!inPath.includes(name)) problems.push(`${at}: {${name}} has no path parameter`);
       for (const name of inPath) if (!placeholders.includes(name)) problems.push(`${at}: path parameter ${name} is not in the endpoint`);
+      if (Array.isArray(pg.pathParams)) {
+        for (const name of placeholders) if (!pg.pathParams.includes(name)) problems.push(`${at}: {${name}} has no path field in the page text`);
+        for (const name of pg.pathParams) if (!placeholders.includes(name)) problems.push(`${at}: path field ${name} is not in the endpoint`);
+      }
     }
     checked++;
   }
@@ -140,16 +190,26 @@ function main() {
     console.error(`api-route-check: ${bad.join('; ')}\nusage: node scripts/tools/api-route-check.mjs [--swagger f | --platform d | --git repo [--ref r]]`);
     process.exit(2);
   }
-  const { routes, source } = loadRoutes(sourceOptionsFromArgv());
+  const options = sourceOptionsFromArgv();
+  const { routes, source } = loadRoutes(options);
   const pages = readEndpointPages(REPO);
   if (!pages.length || !routes.size) {
     console.error(`api-route-check: nothing to compare (${pages.length} endpoint pages, ${routes.size} backend routes from ${source})`);
     process.exit(2);
   }
-  const r = checkRoutes(pages, routes);
+  let views = loadViews(REPO).pages;
+  let viewProblems = [];
+  const backend = loadBackendSource(options);
+  if (backend.readFile) {
+    const fresh = resolvePageViews(pages, backend.readFile);
+    views = fresh.entries;
+    viewProblems = fresh.problems;
+  }
+  const r = checkRoutes(pages, routes, views);
+  r.problems.unshift(...viewProblems);
   for (const p of r.problems) console.error(`route mismatch: ${p}`);
   const summary = `${r.checked} endpoint pages against ${routes.size} backend routes from ${source}`;
-  console.log(r.problems.length ? `${r.problems.length} mismatch(es); ${summary}` : `ok: every page's method and path is a backend route; ${summary}`);
+  console.log(r.problems.length ? `${r.problems.length} mismatch(es); ${summary}` : `ok: every page's method, path and query parameters are accepted by the backend; ${summary}`);
   process.exit(r.problems.length ? 1 : 0);
 }
 

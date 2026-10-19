@@ -148,27 +148,35 @@ export function loadViews(root = REPO) {
 }
 
 /** The API landing page is not an endpoint, but its auth/rate-limit/error claims are public API claims. */
-export function checkLandingPage(root = REPO, views = null) {
-  const file = path.join(root, 'src/pages/docs/api/index.mdx');
-  const source = fs.readFileSync(file, 'utf8');
+export function checkLandingSource(source, where = 'src/pages/docs/api/index.mdx', views = null) {
   const problems = [];
   if (/all\s+api\s+endpoints\s+require\s+authentication/i.test(source)) {
-    problems.push(`${path.relative(root, file)}: claims every endpoint requires API keys`);
+    problems.push(`${where}: claims every endpoint requires API keys`);
   }
   const health = Object.values(views?.pages || {}).find((entry) => entry.endpoint === '/health/' && entry.method === 'GET');
   if (health && !authOf(health).required && !/health.*does not require/i.test(source)) {
-    problems.push(`${path.relative(root, file)}: does not disclose that GET /health/ is public`);
+    problems.push(`${where}: does not disclose that GET /health/ is public`);
   }
   if (/X-RateLimit-(?:Limit|Remaining|Reset)/i.test(source)) {
-    problems.push(`${path.relative(root, file)}: claims X-RateLimit headers that the backend does not guarantee`);
+    problems.push(`${where}: claims X-RateLimit headers that the backend does not guarantee`);
   }
-  if (!/Retry-After/i.test(source)) problems.push(`${path.relative(root, file)}: omits the Retry-After header used by the rate-limit response`);
-  if (/"error"\s*:\s*\{/i.test(source)) problems.push(`${path.relative(root, file)}: documents error as an object, but the backend envelope sends a string`);
-  if (!/"error"\s*:\s*"/i.test(source)) problems.push(`${path.relative(root, file)}: does not document the backend error string field`);
+  if (/result\.code\s*(?:of|is)\s*[`"]?RATE_LIMITED/i.test(source)) {
+    problems.push(`${where}: claims API-key 429 result.code RATE_LIMITED, but dataset quota refusals use top-level code rate_limited and a string result`);
+  }
+  if (/rate[- ]limit(?:er|ed|ing)?[\s\S]{0,160}(?:includes?|returns?|adds?|has)\s+(?:an?\s+)?Retry-After/i.test(source)) {
+    problems.push(`${where}: applies the session rate-limit Retry-After response to API-key requests`);
+  }
+  if (/"error"\s*:\s*\{/i.test(source)) problems.push(`${where}: documents error as an object, but the backend envelope sends a string`);
+  if (!/"error"\s*:\s*"/i.test(source)) problems.push(`${where}: does not document the backend error string field`);
   if (!/"status"\s*:\s*false/i.test(source) || !/"result"\s*:/i.test(source)) {
-    problems.push(`${path.relative(root, file)}: error example does not show the backend status/result envelope`);
+    problems.push(`${where}: error example does not show the backend status/result envelope`);
   }
   return problems;
+}
+
+export function checkLandingPage(root = REPO, views = null) {
+  const file = path.join(root, 'src/pages/docs/api/index.mdx');
+  return checkLandingSource(fs.readFileSync(file, 'utf8'), path.relative(root, file), views);
 }
 
 function main() {

@@ -62,14 +62,19 @@ const pg = (method, endpoint, parameters = [], extra = {}) => ({ rel: 'p.mdx', m
 const routes = routesFromSwagger({
   paths: {
     '/model-hub/develops/{dataset_id}/update_cell_value/': { post: {} },
-    '/model-hub/scores/for-source/': { get: {} },
+    '/model-hub/scores/for-source/': { get: { parameters: [{ name: 'source_id', in: 'query' }] } },
   },
 });
 const cellParams = [{ name: 'id', in: 'path' }];
 
 test('a true page passes, whatever its placeholder is called', () => {
   assert.deepEqual(checkRoutes([pg('POST', '/model-hub/develops/{id}/update_cell_value/', cellParams)], routes).problems, []);
-  assert.deepEqual(checkRoutes([pg('GET', '/model-hub/scores/for-source/', [{ name: 'source_id', in: 'query' }])], routes).problems, []);
+  assert.deepEqual(checkRoutes([pg('GET', '/model-hub/scores/for-source/', [{ name: 'source_id', in: 'query' }], { proseQueryParams: ['source_id'] })], routes).problems, []);
+});
+
+test('strict query parameters outside the backend serializer are named', () => {
+  const strict = pg('GET', '/model-hub/scores/for-source/', [{ name: 'source_id', in: 'query' }, { name: 'page', in: 'query' }], { proseQueryParams: ['source_id', 'page'] });
+  assert.match(checkRoutes([strict], routes, { 'p.mdx': { queryContract: { serializer: 'ScoreListQuerySerializer', accepted: ['source_id'] } } }).problems.join('\n'), /query serializer ScoreListQuerySerializer does not accept it/);
 });
 
 test('each kind of mismatch is named', () => {
@@ -85,6 +90,8 @@ test('each kind of mismatch is named', () => {
   assert.match(one(pg('POST', '/model-hub/develops/{id}/update_cell_value/', [{ name: 'id' }])), /parameter "id" has in=undefined; it must be "path" or "query"/);
   assert.match(one(pg('POST', '/model-hub/develops/{id}/update_cell_value/', [])), /\{id\} has no path parameter/);
   assert.match(one(pg('GET', '/model-hub/scores/for-source/', [{ name: 'x', in: 'path' }])), /path parameter x is not in the endpoint/);
+  assert.match(one(pg('GET', '/model-hub/scores/for-source/', [], { pathParams: ['source_uuid'] })), /path field source_uuid is not in the endpoint/);
+  assert.match(one(pg('POST', '/model-hub/develops/{id}/update_cell_value/', [{ name: 'id', in: 'path' }], { pathParams: [] })), /\{id\} has no path field in the page text/);
   assert.match(one(pg('GET', '/model-hub/scores/for-source/', { name: 'x' })), /the parameters prop is not an array/);
   assert.match(one(pg('GET', '/model-hub/scores/for-source/', [], { paramError: 'Unexpected token' })), /does not evaluate \(Unexpected token\)/);
   assert.match(one(pg('GET', '/model-hub/scores/for-source/', [], { baseUrl: 'https://gateway.futureagi.com' })), /base URL "https:\/\/gateway\.futureagi\.com", not https:\/\/api\.futureagi\.com/);

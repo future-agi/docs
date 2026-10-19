@@ -10,10 +10,11 @@
 // {"status": true, "result": ...}, with Response sections listing the same wrong fields.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  checkContracts, checkEvidence, checkLandingPage, loadEvidence, loadViews, pythonSymbolSource, readContractPages,
+  checkContracts, checkEvidence, checkLandingPage, checkLandingSource, loadEvidence, loadViews, pythonSymbolSource, readContractPages,
 } from '../../../scripts/tools/api-contract-check.mjs';
 import { loadBackendSource } from '../../../scripts/tools/api-backend-source.mjs';
 import { requestsFromReference } from './request-contract.mjs';
@@ -124,6 +125,12 @@ test('the source-derived strict query contract rejects paginator fields and pros
 test('the API landing page claims only backend-supported auth, rate-limit, and error behavior', () => {
   const views = loadViews(ROOT);
   assert.deepEqual(checkLandingPage(ROOT, views), []);
+  const old = fs.readFileSync(path.join(ROOT, 'src/pages/docs/api/index.mdx'), 'utf8')
+    .replace('top-level `code` is `rate_limited`', 'result.code of RATE_LIMITED')
+    .replace('Do not assume that `X-RateLimit-*` or `Retry-After` headers are present on API-key requests.', 'Rate-limit responses include a Retry-After header.');
+  const oldProblems = checkLandingSource(old, 'fixture', views).join('\n');
+  assert.match(oldProblems, /result\.code RATE_LIMITED/);
+  assert.match(oldProblems, /Retry-After/);
 });
 
 test('every decorated query serializer has a persisted source-derived acceptance set', () => {
@@ -137,6 +144,49 @@ test('every decorated query serializer has a persisted source-derived acceptance
   const labels = views['src/pages/docs/api/annotations/labels/list-labels.mdx'];
   assert.equal(labels.queryContract.serializer, 'AnnotationLabelsListQuerySerializer');
   assert.ok(labels.queryContract.accepted.includes('limit'));
+});
+
+test('r4 round-two semantic claims stay aligned with the verified backend behavior', () => {
+  const text = (rel) => fs.readFileSync(path.join(ROOT, 'src/pages/docs/api', rel), 'utf8');
+  const landing = text('index.mdx');
+  assert.match(landing, /top-level `code` is `rate_limited`/);
+  assert.match(landing, /`result` is the human-readable message string/);
+  assert.match(landing, /Dataset quota 429 responses use the string `result`/);
+  assert.doesNotMatch(landing, /result\.code.*RATE_LIMITED/);
+
+  const cancel = text('test-executions/cancelexecution.mdx');
+  assert.doesNotMatch(cancel, /already in a terminal state/i);
+  assert.match(cancel, /name="409"/);
+
+  const rerun = text('test-executions/reruncalls.mdx');
+  assert.doesNotMatch(rerun, /active state \(`pending`, `running`, or `cancelling`\)/);
+  assert.match(rerun, /pending and cancelling/i);
+  assert.match(rerun, /### 202/);
+
+  const create = text('run-tests/createruntest.mdx');
+  assert.match(create, /empty `scenario_ids`/);
+  assert.match(create, /malformed `evaluations_config`/);
+  assert.doesNotMatch(create, /scenarioIds|evaluationsConfig/);
+
+  const execute = readContractPages(ROOT).find((p) => p.rel.endsWith('/run-tests/executeruntest.mdx'));
+  assert.equal(execute.example.value.total_scenarios, 5);
+  assert.equal(execute.example.value.scenario_ids.length, 1);
+
+  const runs = text('simulation-analytics/runs.mdx');
+  assert.match(runs, /"total_pages": 2/);
+
+  for (const rel of [
+    'datasets/columns/delete-column.mdx',
+    'datasets/columns/update-column-name.mdx',
+    'datasets/columns/update-column-type.mdx',
+    'datasets/columns/add-static-column.mdx',
+    'datasets/columns/add-columns.mdx',
+    'datasets/columns/add-multiple-static-columns.mdx',
+    'datasets/delete-rows.mdx',
+    'datasets/add-empty-rows.mdx',
+  ]) assert.match(text(rel), /reported this way, not as a 404/);
+  assert.match(text('datasets/delete-rows.mdx'), /unknown row IDs are reported as 400/);
+  assert.match(text('datasets/delete-dataset.mdx'), /missing or inaccessible.*400 rather than 404/);
 });
 
 test('the r4 envelope defect and its Response section are named; the true page passes', () => {
