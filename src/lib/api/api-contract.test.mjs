@@ -21,6 +21,7 @@ import { requestsFromReference } from './request-contract.mjs';
 import { contractsFromReference, contractsFromSwagger, opKey, schemaLookupFromReference, schemaLookupFromSwagger } from './backend-contract.mjs';
 import { compareShape, comparePage, parseCompactShape } from './contract-compare.mjs';
 import { readPageContract } from './page-contract.mjs';
+import { readPageRequest } from './page-request.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -161,6 +162,7 @@ test('r4 round-two semantic claims stay aligned with the verified backend behavi
   const rerun = text('test-executions/reruncalls.mdx');
   assert.doesNotMatch(rerun, /active state \(`pending`, `running`, or `cancelling`\)/);
   assert.match(rerun, /pending and cancelling/i);
+  assert.match(rerun, /repository-harness.*select_all=true.*empty `call_execution_ids`/i);
   assert.match(rerun, /### 202/);
 
   const create = text('run-tests/createruntest.mdx');
@@ -169,7 +171,7 @@ test('r4 round-two semantic claims stay aligned with the verified backend behavi
   assert.doesNotMatch(create, /scenarioIds|evaluationsConfig/);
 
   const execute = readContractPages(ROOT).find((p) => p.rel.endsWith('/run-tests/executeruntest.mdx'));
-  assert.equal(execute.example.value.total_scenarios, 5);
+  assert.equal(execute.example.value.total_scenarios, 1);
   assert.equal(execute.example.value.scenario_ids.length, 1);
 
   const runs = text('simulation-analytics/runs.mdx');
@@ -187,6 +189,53 @@ test('r4 round-two semantic claims stay aligned with the verified backend behavi
   ]) assert.match(text(rel), /reported this way, not as a 404/);
   assert.match(text('datasets/delete-rows.mdx'), /unknown row IDs are reported as 400/);
   assert.match(text('datasets/delete-dataset.mdx'), /missing or inaccessible.*400 rather than 404/);
+});
+
+test('custom eval config keeps boolean flags and object config values', () => {
+  const rel = 'src/pages/docs/api/dataset-evals/create-custom-eval-template.mdx';
+  const source = fs.readFileSync(path.join(ROOT, rel));
+  const page = readContractPages(ROOT).find((p) => p.rel === rel);
+  const fields = new Map(page.request.body.map((field) => [field.path, field]));
+  assert.equal(page.request.sample.value.config.proxy_agi, true);
+  assert.equal(page.request.sample.value.config.visible_ui, true);
+  assert.equal(fields.get('config.proxy_agi').type, 'boolean');
+  assert.equal(fields.get('config.visible_ui').type, 'boolean');
+  assert.equal(fields.get('config.reverse_output').type, 'boolean');
+  assert.equal(fields.get('config.config').type, 'object');
+
+  const b = loadBackendSource({ root: ROOT });
+  const contracts = contractsFromReference(b.doc);
+  const evidence = loadEvidence(ROOT);
+  const targetEvidence = { pages: { [rel]: evidence.pages[rel] } };
+  const clean = checkContracts(
+    [page],
+    contracts,
+    targetEvidence,
+    null,
+    schemaLookupFromReference(b.doc),
+    { requests: requestsFromReference(b.doc), views: loadViews(ROOT).pages },
+  );
+  assert.deepEqual(clean.problems, []);
+
+  for (const [needle, replacement, expected] of [
+    ['proxy_agi: true', 'proxy_agi: "true"', /Try it's request body\.config\.proxy_agi: the backend takes boolean/],
+    ['body="proxy_agi" type="boolean"', 'body="proxy_agi" type="string"', /body field config\.proxy_agi: typed "string"/],
+    ['      <ParamField body="config" type="object">', '      <ParamField body="config" type="string">', /body field config\.config: typed "string"/],
+  ]) {
+    const mutatedSource = source.toString().replace(needle, replacement);
+    const parsed = readPageContract(mutatedSource, rel);
+    const request = readPageRequest(mutatedSource, rel);
+    const mutated = { rel, ...parsed, request };
+    const result = checkContracts(
+      [mutated],
+      contracts,
+      targetEvidence,
+      null,
+      schemaLookupFromReference(b.doc),
+      { requests: requestsFromReference(b.doc), views: loadViews(ROOT).pages },
+    );
+    assert.match(result.problems.join('\n'), expected, needle);
+  }
 });
 
 test('the r4 envelope defect and its Response section are named; the true page passes', () => {
