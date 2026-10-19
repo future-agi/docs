@@ -14,8 +14,8 @@
  * finding (r4 docs truth sweep): the Health Check page marked both keys required; HealthCheckView
  * names no permission class, so it answers without them.
  */
-import { resolveView, urlRoutes } from './django-urls.mjs';
-import { pythonSymbolSource } from './python-source.mjs';
+import { findClass, resolveView, urlRoutes } from './django-urls.mjs';
+import { classBases, classMethods, pythonSymbolSource } from './python-source.mjs';
 import { scanHandler } from './status-scan.mjs';
 
 export const VIEWS_FILE = 'src/data/api/backend-views.json';
@@ -40,6 +40,64 @@ export function authOf(entry) {
   return { required, why: `${entry.symbol} has permission_classes ${perms.join(', ')}${entry.permissionFrom ? ` (from ${entry.permissionFrom.replace(/^futureagi\//, '')})` : ''}` };
 }
 
+/**
+ * Read the fields a query serializer actually accepts. Swagger adds paginator fields to list
+ * operations even when a StrictInputSerializer rejects them; the decorator's framework_query_params
+ * are the only paginator fields accepted by the runtime in that case. This is deliberately a small
+ * source reader rather than a Python import: it follows serializer inheritance and the field
+ * declarations that Django REST Framework binds at class definition time.
+ */
+function querySerializerShape(readFile, file, name, seen = new Set()) {
+  if (!file || !name || seen.has(`${file}:${name}`)) return { fields: [], strict: false };
+  seen.add(`${file}:${name}`);
+  const found = findClass(readFile, file, name);
+  if (!found) return { fields: [], strict: false, missing: `${name} in ${file}` };
+  const fields = new Set();
+  let strict = false;
+  for (const base of classBases(found.source)) {
+    const inherited = querySerializerShape(readFile, found.file, base, seen);
+    for (const field of inherited.fields) fields.add(field);
+    strict ||= inherited.strict;
+  }
+  strict ||= classBases(found.source).some((base) => base === 'StrictInputSerializer');
+  for (const line of found.source.split('\n')) {
+    const m = /^ {4}([A-Za-z_]\w*)\s*=\s*(.+)$/.exec(line);
+    if (!m || m[1] === 'Meta') continue;
+    // Query serializers use DRF fields or one of the project's query-field helpers. Keep this
+    // conservative so class constants do not become documented query parameters.
+    if (/\b(?:serializers\.)?\w*Field\s*\(|\b(?:filter|repeated|sort|page|query)_[A-Za-z_]*\s*\(/.test(m[2])) fields.add(m[1]);
+  }
+  return { fields: [...fields].sort(), strict };
+}
+
+function queryContract(readFile, view) {
+  if (!readFile || !view?.file) return null;
+  let classSource = '';
+  try { classSource = findClass(readFile, view.file, view.cls)?.source || ''; } catch { /* checked below */ }
+  let serializer = view.validates?.querySerializer || null;
+  if (!serializer) {
+    // A few older list views validate request.query_params manually inside get_queryset instead of
+    // naming the serializer in @validated_request (AnnotationsLabelsViewSet is one example).
+    // Do not scan the whole viewset for every route: a shared get_queryset helper must not make
+    // create/update/delete pages claim the list endpoint's filters.
+    const own = classMethods(classSource).find((m) => m.name === view.handler)?.source || '';
+    const searchSource = ['list', 'get'].includes(view.handler) ? classSource : own;
+    const match = /\b([A-Za-z_]\w*)\s*\(\s*data\s*=\s*(?:self\.)?request\.query_params\b/g.exec(searchSource);
+    serializer = match?.[1] || null;
+  }
+  const shape = serializer ? querySerializerShape(readFile, view.file, serializer) : { fields: [], strict: false };
+  const framework = view.validates?.frameworkQueryParams || [];
+  if (!serializer && !framework.length) return null;
+  return {
+    serializer,
+    fields: shape.fields,
+    framework,
+    accepted: [...new Set([...shape.fields, ...framework])].sort(),
+    strict: shape.strict,
+    ...(shape.missing ? { missing: shape.missing } : {}),
+  };
+}
+
 /** Resolve every page: { entries: { rel: entry }, problems: [string] }. */
 export function resolvePageViews(pages, readFile) {
   const cache = new Map();
@@ -57,12 +115,15 @@ export function resolvePageViews(pages, readFile) {
     if (r.error) { problems.push(`${pg.rel}: ${r.error}`); continue; }
     let scan = null;
     try { scan = scanOf(cached, r); } catch (e) { problems.push(`${pg.rel}: cannot read the handler's code (${e.message})`); continue; }
-    entries[pg.rel] = {
+    const entry = {
       method: pg.method, endpoint: pg.endpoint, file: r.file, symbol: r.symbol, handler: r.handler,
       kind: r.kind, handlerFrom: r.handlerFrom, validates: r.validates, bodyDeclared: r.bodyDeclared,
       permission: r.permission, permissionFrom: r.permissionFrom, noAuth: r.noAuth,
       scan,
     };
+    const query = queryContract(cached, { ...r, cls: r.cls });
+    if (query) entry.queryContract = query;
+    entries[pg.rel] = entry;
   }
   let settings = '';
   try { settings = cached(SETTINGS_FILE); } catch { problems.push(`${SETTINGS_FILE} is not in the backend`); }
@@ -91,7 +152,7 @@ function scanOf(readFile, r) {
 /** Differences between the committed entries and a fresh resolution, as problems. */
 export function diffViews(committed, fresh) {
   const out = [];
-  const keys = ['method', 'endpoint', 'file', 'symbol', 'handler', 'kind', 'handlerFrom', 'validates', 'bodyDeclared', 'permission', 'permissionFrom', 'noAuth', 'scan'];
+  const keys = ['method', 'endpoint', 'file', 'symbol', 'handler', 'kind', 'handlerFrom', 'validates', 'bodyDeclared', 'permission', 'permissionFrom', 'noAuth', 'scan', 'queryContract'];
   for (const [rel, f] of Object.entries(fresh)) {
     const c = committed[rel];
     if (!c) { out.push(`${VIEWS_FILE}: no entry for ${rel} (run with --write-views)`); continue; }

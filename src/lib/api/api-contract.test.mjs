@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  checkContracts, checkEvidence, loadEvidence, loadViews, pythonSymbolSource, readContractPages,
+  checkContracts, checkEvidence, checkLandingPage, loadEvidence, loadViews, pythonSymbolSource, readContractPages,
 } from '../../../scripts/tools/api-contract-check.mjs';
 import { loadBackendSource } from '../../../scripts/tools/api-backend-source.mjs';
 import { requestsFromReference } from './request-contract.mjs';
@@ -91,9 +91,9 @@ const contracts = contractsFromSwagger(SWAGGER);
 const lookup = schemaLookupFromSwagger(SWAGGER);
 const page = (src) => readPageContract(src, 't.mdx');
 const play = (method, endpoint, extra = '') => `<ApiPlayground method="${method}" endpoint="${endpoint}" baseUrl="https://api.futureagi.com" ${extra} />`;
-const problems = (src, ev) => {
+const problems = (src, ev, view) => {
   const p = page(src);
-  return comparePage(p, contracts.get(opKey(p.method, p.endpoint)), ev, lookup).join('\n');
+  return comparePage(p, contracts.get(opKey(p.method, p.endpoint)), ev, lookup, view).join('\n');
 };
 
 test('a query parameter the backend does not list, or that only its paginator lists, is named', () => {
@@ -110,6 +110,33 @@ test('the page text and Try it must list the same query parameters', () => {
   const src = play('GET', '/model-hub/scores/', 'parameters={[{ name: "source_type", in: "query" }]}') + '\n<ParamField query="page" type="integer">x</ParamField>';
   assert.match(problems(src), /query parameter\(s\) page: in the page text but not in Try it's parameters/);
   assert.match(problems(src), /query parameter\(s\) source_type: in Try it's parameters but not in the page text/);
+});
+
+test('the source-derived strict query contract rejects paginator fields and prose aliases', () => {
+  const view = { queryContract: { serializer: 'ScoreListQuerySerializer', accepted: ['source_type'] } };
+  const src = play('GET', '/model-hub/scores/', 'parameters={[{ name: "page", in: "query" }]}') +
+    '\n<ParamField query="page" type="integer">x</ParamField>\nAlso accepts `sourceType`.';
+  const result = problems(src, undefined, view);
+  assert.match(result, /query parameter page: the backend query serializer ScoreListQuerySerializer does not accept it/);
+  assert.match(result, /query parameter sourceType: the backend query serializer ScoreListQuerySerializer does not accept it/);
+});
+
+test('the API landing page claims only backend-supported auth, rate-limit, and error behavior', () => {
+  const views = loadViews(ROOT);
+  assert.deepEqual(checkLandingPage(ROOT, views), []);
+});
+
+test('every decorated query serializer has a persisted source-derived acceptance set', () => {
+  const views = loadViews(ROOT).pages;
+  for (const [rel, view] of Object.entries(views)) {
+    if (!view.validates?.query) continue;
+    assert.ok(view.queryContract, `${rel} has a query serializer but no queryContract`);
+    assert.ok(view.queryContract.serializer, `${rel} queryContract has no serializer name`);
+    assert.ok(Array.isArray(view.queryContract.accepted), `${rel} queryContract has no accepted fields`);
+  }
+  const labels = views['src/pages/docs/api/annotations/labels/list-labels.mdx'];
+  assert.equal(labels.queryContract.serializer, 'AnnotationLabelsListQuerySerializer');
+  assert.ok(labels.queryContract.accepted.includes('limit'));
 });
 
 test('the r4 envelope defect and its Response section are named; the true page passes', () => {

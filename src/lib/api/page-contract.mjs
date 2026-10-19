@@ -87,6 +87,9 @@ export function markdownBodies(source) {
  */
 export function proseQueryNames(source) {
   const names = [...source.matchAll(/<ParamField\b[^>]*\bquery="([^"]+)"/g)].map((m) => m[1]);
+  // Keep prose aliases in the same contract check. In particular, "Also accepts `projectId`"
+  // is an acceptance claim even though it is outside a ParamField and Try it does not emit it.
+  for (const m of source.matchAll(/\bAlso\s+accepts\s+`([A-Za-z_][\w-]*)`/gi)) names.push(m[1]);
   const lines = source.split('\n');
   let inTable = false;
   for (const l of lines) {

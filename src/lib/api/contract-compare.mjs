@@ -94,7 +94,7 @@ export const TYPE_WORDS = {
  * undefined: the route check reports a missing route), `ev` the page's evidence entry ({ query,
  * response }) or undefined, `lookup` the backend's named schemas. Returns string[].
  */
-export function comparePage(page, op, ev = {}, lookup = null) {
+export function comparePage(page, op, ev = {}, lookup = null, view = null) {
   const out = [];
   if (!op) return out;
   const prose = page.proseQuery || [];
@@ -104,8 +104,16 @@ export function comparePage(page, op, ev = {}, lookup = null) {
     if (onlyProse.length) out.push(`query parameter(s) ${onlyProse.join(', ')}: in the page text but not in Try it's parameters`);
     if (onlyTryIt.length) out.push(`query parameter(s) ${onlyTryIt.join(', ')}: in Try it's parameters but not in the page text`);
   }
-  for (const name of page.query) {
+  const documentedQuery = [...new Set([...page.query, ...prose])];
+  const accepted = view?.queryContract?.accepted?.length ? new Set(view.queryContract.accepted) : null;
+  for (const name of documentedQuery) {
     if (ev.query?.[name]) continue;
+    if (accepted) {
+      if (!accepted.has(name)) {
+        out.push(`query parameter ${name}: the backend query serializer ${view.queryContract.serializer || 'used by the view'} does not accept it; the view answers 400 "Unknown field."`);
+      }
+      continue;
+    }
     const q = op.query.get(name);
     if (!q) out.push(`query parameter ${name}: the backend lists no such parameter for ${op.method} ${op.path}; with a strict query serializer the view answers 400 "Unknown field."`);
     else if (q.paginator) out.push(`query parameter ${name}: only the paginator lists it; a view with a strict query serializer refuses it with 400 unless it passes it to the framework (cite that in the evidence file)`);

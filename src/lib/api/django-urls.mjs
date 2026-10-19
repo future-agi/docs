@@ -253,16 +253,35 @@ export function resolveView(routes, method, endpoint) {
  * fails (unless strict_request_validation=False), and with partial=True when
  * partial_request_validation=True. null when the handler has no such decorator.
  */
+function bareName(raw) {
+  return String(raw || '').trim().split('.').pop().replace(/\(\)$/, '');
+}
+
+function stringNames(raw) {
+  return [...String(raw || '').matchAll(/["']([^"']+)["']/g)].map((m) => m[1]);
+}
+
+/**
+ * Read the serializer and framework query arguments from either decorator used by the backend.
+ * The names are carried into backend-views.json so the offline check can enforce the runtime
+ * query contract instead of trusting drf-yasg's paginator parameters.
+ */
 function validation(decorators) {
-  const d = decorators.find((x) => /^@validated_(?:api_)?request\b/.test(x));
+  const d = decorators.find((x) => /^@validated_(?:api_)?request\b/.test(x))
+    || decorators.find((x) => /^@swagger_auto_schema\b/.test(x));
   if (!d) return null;
   const kw = callKeywords(d);
   const args = splitArgs(d.slice(d.indexOf('(') + 1, d.lastIndexOf(')')));
+  const querySerializer = kw.query_serializer ? bareName(kw.query_serializer) : null;
+  const frameworkQueryParams = kw.framework_query_params ? stringNames(kw.framework_query_params) : [];
+  const validated = /^@validated_/.test(d);
   return {
-    request: Boolean(kw.request_serializer) || (args.length > 0 && !/=/.test(args[0])),
-    query: Boolean(kw.query_serializer),
-    strict: kw.strict_request_validation !== 'False',
-    partial: kw.partial_request_validation === 'True',
-    rejectUnknown: kw.reject_unknown_fields === 'True',
+    request: validated && (Boolean(kw.request_serializer) || (args.length > 0 && !/=/.test(args[0]))),
+    query: Boolean(querySerializer),
+    strict: validated ? kw.strict_request_validation !== 'False' : false,
+    partial: validated && kw.partial_request_validation === 'True',
+    rejectUnknown: validated && kw.reject_unknown_fields === 'True',
+    querySerializer,
+    frameworkQueryParams,
   };
 }

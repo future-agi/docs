@@ -127,11 +127,11 @@ export function checkContracts(pages, contracts, evidence, readFile = null, look
     checked++;
     if (pg.paramError) problems.push(`${pg.rel}: the parameters prop does not evaluate (${pg.paramError})`);
     const ev = evidence.pages?.[pg.rel] || {};
-    let found;
-    try { found = comparePage(pg, op, ev, lookup); } catch (e) { found = [`evidence: ${e.message}`]; }
+    let found = [];
+    let view = null;
+    try { view = views?.[pg.rel] ? { ...views[pg.rel], auth: authOf(views[pg.rel]) } : null; } catch (e) { found.push(`authentication: ${e.message}`); }
+    try { found.push(...comparePage(pg, op, ev, lookup, view)); } catch (e) { found.push(`evidence: ${e.message}`); }
     if (requests) {
-      let view = null;
-      try { view = views?.[pg.rel] ? { ...views[pg.rel], auth: authOf(views[pg.rel]) } : null; } catch (e) { found.push(`authentication: ${e.message}`); }
       try { found.push(...compareRequest(pg.request, requests.get(key), ev, view, lookup)); } catch (e) { found.push(`evidence: ${e.message}`); }
     }
     for (const p of found) problems.push(`${pg.rel}: ${p}`);
@@ -145,6 +145,30 @@ export function loadEvidence(root = REPO) {
 
 export function loadViews(root = REPO) {
   return JSON.parse(fs.readFileSync(path.join(root, VIEWS_FILE), 'utf8'));
+}
+
+/** The API landing page is not an endpoint, but its auth/rate-limit/error claims are public API claims. */
+export function checkLandingPage(root = REPO, views = null) {
+  const file = path.join(root, 'src/pages/docs/api/index.mdx');
+  const source = fs.readFileSync(file, 'utf8');
+  const problems = [];
+  if (/all\s+api\s+endpoints\s+require\s+authentication/i.test(source)) {
+    problems.push(`${path.relative(root, file)}: claims every endpoint requires API keys`);
+  }
+  const health = Object.values(views?.pages || {}).find((entry) => entry.endpoint === '/health/' && entry.method === 'GET');
+  if (health && !authOf(health).required && !/health.*does not require/i.test(source)) {
+    problems.push(`${path.relative(root, file)}: does not disclose that GET /health/ is public`);
+  }
+  if (/X-RateLimit-(?:Limit|Remaining|Reset)/i.test(source)) {
+    problems.push(`${path.relative(root, file)}: claims X-RateLimit headers that the backend does not guarantee`);
+  }
+  if (!/Retry-After/i.test(source)) problems.push(`${path.relative(root, file)}: omits the Retry-After header used by the rate-limit response`);
+  if (/"error"\s*:\s*\{/i.test(source)) problems.push(`${path.relative(root, file)}: documents error as an object, but the backend envelope sends a string`);
+  if (!/"error"\s*:\s*"/i.test(source)) problems.push(`${path.relative(root, file)}: does not document the backend error string field`);
+  if (!/"status"\s*:\s*false/i.test(source) || !/"result"\s*:/i.test(source)) {
+    problems.push(`${path.relative(root, file)}: error example does not show the backend status/result envelope`);
+  }
+  return problems;
 }
 
 function main() {
@@ -191,6 +215,7 @@ function main() {
     if (committed.commit !== refCommit) problems.push(`${VIEWS_FILE} was resolved at ${committed.commit}, the REST Reference data is ${refCommit}; run with --git <repo> --ref ${refCommit} --write-views`);
   }
   problems.push(...checkViewsFile({ pages: views }, pages));
+  problems.push(...checkLandingPage(REPO, { pages: views }));
   const evidence = loadEvidence(REPO);
   const r = checkContracts(pages, contracts, evidence, b.readFile, lookup, { requests, views });
   problems.push(...r.problems);
@@ -198,7 +223,7 @@ function main() {
   for (const n of notes) console.log(`note: ${n}`);
   for (const p of problems) console.error(`contract mismatch: ${p}`);
   const cited = Object.keys(evidence.pages || {}).length;
-  const summary = `${r.checked} of ${r.pages} endpoint pages against ${contracts.size} operations from ${b.source}; ` +
+  const summary = `${r.checked} endpoint pages plus the API landing page against ${contracts.size} operations from ${b.source}; ` +
     `views ${b.readFile ? 'resolved from that backend\'s URLconf' : `from ${VIEWS_FILE}`}; ` +
     `${cited} pages with code-cited exceptions in ${EVIDENCE_FILE}, ` +
     (r.verified ? 'every citation re-read from that backend' : 'citations NOT re-read (run with --git or --platform for that)');
