@@ -13,9 +13,10 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  checkContracts, checkEvidence, loadEvidence, pythonSymbolSource, readContractPages,
+  checkContracts, checkEvidence, loadEvidence, loadViews, pythonSymbolSource, readContractPages,
 } from '../../../scripts/tools/api-contract-check.mjs';
 import { loadBackendSource } from '../../../scripts/tools/api-backend-source.mjs';
+import { requestsFromReference } from './request-contract.mjs';
 import { contractsFromReference, contractsFromSwagger, opKey, schemaLookupFromReference, schemaLookupFromSwagger } from './backend-contract.mjs';
 import { compareShape, comparePage, parseCompactShape } from './contract-compare.mjs';
 import { readPageContract } from './page-contract.mjs';
@@ -29,6 +30,22 @@ test('every endpoint page matches the backend contract and the cited exceptions'
   const r = checkContracts(pages, contracts, loadEvidence(ROOT), null, schemaLookupFromReference(b.doc));
   assert.deepEqual(r.problems, []);
   assert.ok(r.checked >= 145, `only ${r.checked} endpoint pages checked`);
+});
+
+test('every endpoint page also matches request bodies, auth headers and statuses', () => {
+  const b = loadBackendSource({ root: ROOT });
+  const contracts = contractsFromReference(b.doc);
+  const pages = readContractPages(ROOT);
+  const r = checkContracts(
+    pages,
+    contracts,
+    loadEvidence(ROOT),
+    null,
+    schemaLookupFromReference(b.doc),
+    { requests: requestsFromReference(b.doc), views: loadViews(ROOT).pages },
+  );
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.checked, pages.length);
 });
 
 test('the r4 pages: no refused pagination parameter, and the success envelope', () => {

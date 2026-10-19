@@ -9,11 +9,11 @@
  *     {"status": true, "result": ...}, and their Response sections listed the same wrong fields.
  */
 
-const PRIMS = new Set(['none', 'any', 'boolean', 'string', 'integer', 'number', 'object']);
+const PRIMS = new Set(['none', 'any', 'boolean', 'string', 'integer', 'number', 'object', 'file']);
 
 /**
  * An evidence shape in its compact written form as a backend-contract shape:
- * "none" | "any" | "boolean" | "string" | "integer" | "number" | "object" (free-form) |
+ * "none" | "any" | "boolean" | "string" | "integer" | "number" | "object" (free-form) | "file" |
  * { "object": { key: compact }, "required": [keys] } | { "array": compact } |
  * { "map": compact } (an object keyed by ids, every value of that shape) |
  * { "schema": "Name", "extra": { key: compact } } (a named backend schema, from `lookup`, with
@@ -83,9 +83,10 @@ function missingRequired(value, shape, at) {
   return ENVELOPE_KEYS.filter((r) => !(r in value)).map((r) => `${at}: leaves out ${r}, which the backend always sends`);
 }
 
-const TYPE_WORDS = {
+export const TYPE_WORDS = {
   boolean: /\bboolean\b/i, integer: /\b(integer|number|int)\b/i, number: /\b(number|float|integer)\b/i,
   string: /\b(string|uuid|date|datetime|url)\b/i, array: /(\barray\b|\[\])/i, object: /\b(object|map|dict)\b/i,
+  map: /\b(object|map|dict)\b/i, file: /\b(file|binary)\b/i,
 };
 
 /**
@@ -139,7 +140,7 @@ export function comparePage(page, op, ev = {}, lookup = null) {
   return out;
 }
 
-const MISSING = { kind: 'missing' };
+export const MISSING = { kind: 'missing' };
 
 /** The shape at a dotted section path ("results.id", "result.labels.{label_id}.name"). */
 export function shapeAt(shape, path) {

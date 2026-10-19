@@ -1,38 +1,54 @@
 #!/usr/bin/env node
 /**
- * api-contract-check.mjs: every API endpoint page documents only query parameters the backend
- * accepts, and shows the response the backend sends (status, body shape, field types), with a
- * Response section that lists the same top-level fields as its example. api-route-check covers the
- * method and path; this covers what goes into the URL's query and what comes back.
+ * api-contract-check.mjs: every API endpoint page says what the backend does. Per page it compares
+ * with the backend: the query parameters (only ones the view accepts), the request body fields
+ * (names, nesting, required flags, types, read-only fields) and the body Try it sends, the content
+ * type, the authentication headers and whether they are required, every status code the page names,
+ * and the response (status, body shape, field types, the Response section's fields).
+ * api-route-check covers the method, the path and the path parameters.
  *
- * The backend is read as in api-route-check (scripts/tools/api-backend-source.mjs): the declared
- * contract per operation from swagger (src/lib/api/backend-contract.mjs). Where swagger does not say
- * what the view does, src/data/api/backend-evidence.json holds a per-page exception citing the view
- * code that proves it: a query parameter a view reads itself or hands to its paginator, a response
- * the view builds differently from its declared serializer. Every citation is a file, a
- * Class.method and a string that must occur in that method's source. With --git or --platform the
- * check reads those files and fails when a cited string is gone, so an exception cannot outlive the
- * code it describes. Without them (the default, offline, as in CI) the citations are not re-read and
- * the summary says so.
+ * Backend sources (scripts/tools/api-backend-source.mjs): the platform swagger, which drf-yasg
+ * generates from the Django views and their request/response serializers (backend-contract.mjs,
+ * request-contract.mjs), and the Django URLconf, which names the view behind each page and its
+ * permission classes (django-urls.mjs, committed as src/data/api/backend-views.json). Where the
+ * swagger does not say what the view does, src/data/api/backend-evidence.json holds a per-page
+ * exception citing the view code that proves it (a query parameter a view reads itself, a response
+ * it builds differently, a body its swagger omits, a status code it sends or does not send). Every
+ * citation is a file, a Class.method and a string that must occur in that method's source.
  *
- *   node scripts/tools/api-contract-check.mjs [--swagger f | --platform d | --git repo [--ref r]]
+ * With --git or --platform the check reads those files: it fails when a cited string is gone, and
+ * resolves every page's view again from that backend and compares with that. backend-views.json is
+ * resolved at the commit the REST Reference data is (reference.lock.json): at that commit a
+ * difference from it is a problem, at any other commit it is printed as a note (--write-views,
+ * with --git at the Reference commit, rewrites it). Without them (the default, offline, as in CI)
+ * it compares with the committed REST Reference data and backend-views.json, fails when their
+ * commits differ, and the summary says the citations were not re-read.
  *
- * Exit 0 clean, 1 on any problem (each is printed), 2 when there is nothing to compare.
+ *   node scripts/tools/api-contract-check.mjs [--swagger f | --platform d | --git repo [--ref r]] [--write-views]
+ *
+ * Exit 0 clean, 1 on any problem (each is printed), 2 when there is nothing to compare or the
+ * command line is wrong.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { API_PAGES_DIR } from '../../src/lib/api/page-methods.mjs';
 import { readPageContract } from '../../src/lib/api/page-contract.mjs';
+import { readPageRequest } from '../../src/lib/api/page-request.mjs';
 import {
   contractsFromReference, contractsFromSwagger, opKey, schemaLookupFromReference, schemaLookupFromSwagger,
 } from '../../src/lib/api/backend-contract.mjs';
+import { requestsFromReference, requestsFromSwagger } from '../../src/lib/api/request-contract.mjs';
 import { comparePage, parseCompactShape } from '../../src/lib/api/contract-compare.mjs';
-import { REPO, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
+import { compareRequest } from '../../src/lib/api/request-compare.mjs';
+import { VIEWS_FILE, authOf, checkViewsFile, diffViews, resolvePageViews } from '../../src/lib/api/backend-views.mjs';
+import { pythonSymbolSource } from '../../src/lib/api/python-source.mjs';
+import { REPO, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
 
 export const EVIDENCE_FILE = 'src/data/api/backend-evidence.json';
+export { pythonSymbolSource };
 
-/** Every endpoint page under `root`: [{ rel, ...readPageContract }]. */
+/** Every endpoint page under `root`: [{ rel, ...readPageContract, request: readPageRequest }]. */
 export function readContractPages(root = REPO) {
   const out = [];
   const walk = (dir) => {
@@ -41,44 +57,13 @@ export function readContractPages(root = REPO) {
       if (e.isDirectory()) { walk(full); continue; }
       if (!/\.mdx?$/.test(e.name)) continue;
       const rel = path.relative(root, full).split(path.sep).join('/');
-      const pg = readPageContract(fs.readFileSync(full, 'utf8'), rel);
-      if (pg) out.push({ rel, ...pg });
+      const text = fs.readFileSync(full, 'utf8');
+      const pg = readPageContract(text, rel);
+      if (pg) out.push({ rel, ...pg, request: readPageRequest(text, rel) });
     }
   };
   walk(path.join(root, API_PAGES_DIR));
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
-}
-
-/**
- * The source of `symbol` in Python `text`, or null: "Class", "Class.method" (with its decorators),
- * or "name" (a module-level function or assignment, such as a settings dict). A class or assignment ends at the
- * next top-level statement; a method at the next decorator or def at its own indentation.
- */
-export function pythonSymbolSource(text, symbol) {
-  const [cls, meth] = String(symbol).split('.');
-  const lines = text.split('\n');
-  let start = lines.findIndex((l) => new RegExp(`^class ${cls}\\b`).test(l));
-  if (start < 0 && !meth) start = lines.findIndex((l) => new RegExp(`^(?:${cls}\\s*=|(?:async )?def ${cls}\\()`).test(l));
-  if (start < 0) return null;
-  let end = start + 1;
-  while (end < lines.length && !/^[^\s)\]}]/.test(lines[end])) end++;
-  const body = lines.slice(start, end);
-  if (!meth) return body.join('\n');
-  const blocks = [];
-  let cur = null;
-  for (const l of body.slice(1)) {
-    const m = /^(\s+)(@|def |async def )/.exec(l);
-    // A decorator or def at method indentation starts a block unless it continues one whose def has
-    // not come yet (the decorators above a def belong to it).
-    const opens = m && m[1].length === 4 && (!cur || cur.hasDef);
-    if (opens) { cur = { lines: [], hasDef: false, name: null }; blocks.push(cur); }
-    if (!cur) continue;
-    cur.lines.push(l);
-    const d = /^ {4}(?:async )?def (\w+)\(/.exec(l);
-    if (d && !cur.hasDef) { cur.hasDef = true; cur.name = d[1]; }
-  }
-  const b = blocks.find((x) => x.name === meth);
-  return b ? b.lines.join('\n') : null;
 }
 
 /** Problems in the evidence file itself: unknown pages, stale entries, malformed shapes, gone code. */
@@ -109,21 +94,46 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
       if (!Number.isInteger(ev.response.status)) out.push(`${EVIDENCE_FILE}: ${rel} response: status must be an integer`);
       proofs(`${EVIDENCE_FILE}: ${rel} response`, ev.response.proof);
     }
+    if (ev.body) {
+      try { parseCompactShape(ev.body.shape, lookup); } catch (e) { out.push(`${EVIDENCE_FILE}: ${rel} body: ${e.message}`); }
+      if (!ev.body.why) out.push(`${EVIDENCE_FILE}: ${rel} body: no why`);
+      if ('multipart' in ev.body && typeof ev.body.multipart !== 'boolean') out.push(`${EVIDENCE_FILE}: ${rel} body: multipart must be true or false`);
+      proofs(`${EVIDENCE_FILE}: ${rel} body`, ev.body.proof);
+    }
+    for (const [code, s] of Object.entries(ev.statuses || {})) {
+      const where = `${EVIDENCE_FILE}: ${rel} status ${code}`;
+      if (!/^\d{3}$/.test(code)) out.push(`${where}: not a status code`);
+      if (typeof s?.sent !== 'boolean') out.push(`${where}: sent must be true or false`);
+      if (!s?.why) out.push(`${where}: no why`);
+      if (s?.sent === true && page.request && !page.request.statuses.includes(Number(code))) out.push(`${where}: the page does not name it`);
+      proofs(where, s?.proof);
+    }
   }
   return out;
 }
 
-/** Compare every page; returns { pages, checked, problems, verified }. */
-export function checkContracts(pages, contracts, evidence, readFile = null, lookup = null) {
+/**
+ * Compare every page; returns { pages, checked, problems, verified }. `requests` (request-contract.mjs)
+ * and `views` (the backend-views.json entries) add the request, authentication and status checks.
+ */
+export function checkContracts(pages, contracts, evidence, readFile = null, lookup = null, extra = {}) {
+  const { requests = null, views = null } = extra;
   const problems = checkEvidence(evidence, pages, readFile, lookup);
   let checked = 0;
   for (const pg of pages) {
-    const op = contracts.get(opKey(pg.method, pg.endpoint));
-    if (!op) continue;
+    const key = opKey(pg.method, pg.endpoint);
+    const op = contracts.get(key);
+    if (!op) { problems.push(`${pg.rel}: no backend operation ${key}, so nothing on the page was compared (api-route-check names the route problem)`); continue; }
     checked++;
     if (pg.paramError) problems.push(`${pg.rel}: the parameters prop does not evaluate (${pg.paramError})`);
+    const ev = evidence.pages?.[pg.rel] || {};
     let found;
-    try { found = comparePage(pg, op, evidence.pages?.[pg.rel], lookup); } catch (e) { found = [`evidence: ${e.message}`]; }
+    try { found = comparePage(pg, op, ev, lookup); } catch (e) { found = [`evidence: ${e.message}`]; }
+    if (requests) {
+      let view = null;
+      try { view = views?.[pg.rel] ? { ...views[pg.rel], auth: authOf(views[pg.rel]) } : null; } catch (e) { found.push(`authentication: ${e.message}`); }
+      try { found.push(...compareRequest(pg.request, requests.get(key), ev, view, lookup)); } catch (e) { found.push(`evidence: ${e.message}`); }
+    }
     for (const p of found) problems.push(`${pg.rel}: ${p}`);
   }
   return { pages: pages.length, checked, problems, verified: Boolean(readFile) };
@@ -133,24 +143,69 @@ export function loadEvidence(root = REPO) {
   return JSON.parse(fs.readFileSync(path.join(root, EVIDENCE_FILE), 'utf8'));
 }
 
+export function loadViews(root = REPO) {
+  return JSON.parse(fs.readFileSync(path.join(root, VIEWS_FILE), 'utf8'));
+}
+
 function main() {
+  const args = process.argv.slice(2);
+  const bad = argvProblems(args, { '--write-views': 0 });
+  if (bad.length) {
+    console.error(`api-contract-check: ${bad.join('; ')}\nusage: node scripts/tools/api-contract-check.mjs [--swagger f | --platform d | --git repo [--ref r]] [--write-views]`);
+    process.exit(2);
+  }
   const b = loadBackendSource(sourceOptionsFromArgv());
-  const contracts = b.kind === 'swagger' ? contractsFromSwagger(b.doc) : contractsFromReference(b.doc);
-  const lookup = b.kind === 'swagger' ? schemaLookupFromSwagger(b.doc) : schemaLookupFromReference(b.doc);
+  const swagger = b.kind === 'swagger';
+  const contracts = swagger ? contractsFromSwagger(b.doc) : contractsFromReference(b.doc);
+  const requests = swagger ? requestsFromSwagger(b.doc) : requestsFromReference(b.doc);
+  const lookup = swagger ? schemaLookupFromSwagger(b.doc) : schemaLookupFromReference(b.doc);
   const pages = readContractPages(REPO);
   if (!pages.length || !contracts.size) {
     console.error(`api-contract-check: nothing to compare (${pages.length} endpoint pages, ${contracts.size} operations from ${b.source})`);
     process.exit(2);
   }
+  const problems = [];
+  const notes = [];
+  const committed = loadViews(REPO);
+  let views = committed.pages || {};
+  const refCommit = loadBackendSource({ root: REPO }).commit;
+  if (b.readFile) {
+    const fresh = resolvePageViews(pages, b.readFile);
+    problems.push(...fresh.problems);
+    const drift = diffViews(views, fresh.entries);
+    if (args.includes('--write-views')) {
+      if (b.commit !== refCommit) {
+        console.error(`api-contract-check: --write-views must read the commit the REST Reference data is (${refCommit}), not ${b.commit}; use --git <repo> --ref ${refCommit}`);
+        process.exit(2);
+      }
+      fs.writeFileSync(path.join(REPO, VIEWS_FILE), JSON.stringify({ $comment: committed.$comment, commit: b.commit, pages: fresh.entries }, null, 2) + '\n');
+      console.log(`wrote ${VIEWS_FILE}: ${Object.keys(fresh.entries).length} pages at ${b.commit}`);
+    } else if (b.commit === committed.commit) problems.push(...drift);
+    else if (drift.length) notes.push(`${drift.length} difference(s) from ${VIEWS_FILE} (resolved at ${String(committed.commit).slice(0, 10)}); this backend is ${String(b.commit).slice(0, 10)}:`, ...drift);
+    views = fresh.entries;
+  } else {
+    if (args.includes('--write-views')) {
+      console.error('api-contract-check: --write-views needs --git (the Django URLconf is read from the backend source)');
+      process.exit(2);
+    }
+    if (committed.commit !== refCommit) problems.push(`${VIEWS_FILE} was resolved at ${committed.commit}, the REST Reference data is ${refCommit}; run with --git <repo> --ref ${refCommit} --write-views`);
+  }
+  problems.push(...checkViewsFile({ pages: views }, pages));
   const evidence = loadEvidence(REPO);
-  const r = checkContracts(pages, contracts, evidence, b.readFile, lookup);
-  for (const p of r.problems) console.error(`contract mismatch: ${p}`);
+  const r = checkContracts(pages, contracts, evidence, b.readFile, lookup, { requests, views });
+  problems.push(...r.problems);
+  if (r.checked < r.pages) problems.push(`only ${r.checked} of ${r.pages} endpoint pages were compared`);
+  for (const n of notes) console.log(`note: ${n}`);
+  for (const p of problems) console.error(`contract mismatch: ${p}`);
   const cited = Object.keys(evidence.pages || {}).length;
-  const summary = `${r.checked} endpoint pages against ${contracts.size} operations from ${b.source}; ` +
+  const summary = `${r.checked} of ${r.pages} endpoint pages against ${contracts.size} operations from ${b.source}; ` +
+    `views ${b.readFile ? 'resolved from that backend\'s URLconf' : `from ${VIEWS_FILE}`}; ` +
     `${cited} pages with code-cited exceptions in ${EVIDENCE_FILE}, ` +
     (r.verified ? 'every citation re-read from that backend' : 'citations NOT re-read (run with --git or --platform for that)');
-  console.log(r.problems.length ? `${r.problems.length} problem(s); ${summary}` : `ok: query parameters and responses match the backend; ${summary}`);
-  process.exit(r.problems.length ? 1 : 0);
+  console.log(problems.length
+    ? `${problems.length} problem(s); ${summary}`
+    : `ok: query parameters, request bodies, authentication, status codes and responses match the backend; ${summary}`);
+  process.exit(problems.length ? 1 : 0);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) main();

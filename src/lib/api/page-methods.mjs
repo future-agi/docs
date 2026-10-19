@@ -76,8 +76,9 @@ function stringValue(raw) {
 }
 
 /**
- * The endpoint an MDX page documents: { method, endpoint, baseUrl, parametersSource,
- * responseExampleSource, responseStatusSource } from its one <ApiPlayground>, or null when the page
+ * The endpoint an MDX page documents: { method, endpoint, baseUrl, contentType, parametersSource,
+ * requestBodySource, hiddenFieldsSource, responseExampleSource, responseStatusSource } from its one
+ * <ApiPlayground>, or null when the page
  * has none. `endpoint` is the path template as written ("/model-hub/develops/{id}/update_cell_value/"),
  * the *Source fields the raw text inside the prop's braces (or null when the prop is absent).
  * Throws on the cases parsePlaygroundMethod documents.
@@ -99,7 +100,10 @@ export function parsePlayground(source, where = 'page') {
     method,
     endpoint: stringValue(attrs.get('endpoint')),
     baseUrl: stringValue(attrs.get('baseUrl')),
+    contentType: stringValue(attrs.get('contentType')),
     parametersSource: inner('parameters'),
+    requestBodySource: inner('requestBody'),
+    hiddenFieldsSource: inner('hiddenFields'),
     responseExampleSource: inner('responseExample'),
     responseStatusSource: inner('responseStatus'),
   };

@@ -27,7 +27,8 @@
  *
  *   node scripts/tools/api-route-check.mjs [--swagger f | --platform d | --git repo [--ref r]]
  *
- * Exit 0 clean, 1 on any mismatch (each is printed), 2 when there is nothing to compare.
+ * Exit 0 clean, 1 on any mismatch (each is printed), 2 when there is nothing to compare or the
+ * command line is wrong (an unknown flag, a flag without its value).
  * Launch-review finding (r3): update-cell-value said PUT where the backend accepts only POST, and
  * update-dataset documented a route that does not exist; both pages were pinned by tests as right.
  */
@@ -37,7 +38,7 @@ import vm from 'node:vm';
 import { pathToFileURL } from 'node:url';
 import { API_PAGES_DIR, HTTP_METHODS, parsePlayground } from '../../src/lib/api/page-methods.mjs';
 import { routeShape } from '../../src/lib/api/backend-contract.mjs';
-import { REPO, REFERENCE_DATA, SWAGGER_PATH, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
+import { REPO, REFERENCE_DATA, SWAGGER_PATH, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
 
 export const API_BASE = 'https://api.futureagi.com';
 export { REFERENCE_DATA, SWAGGER_PATH };
@@ -134,6 +135,11 @@ export function loadRoutes(opts = {}) {
 }
 
 function main() {
+  const bad = argvProblems(process.argv.slice(2));
+  if (bad.length) {
+    console.error(`api-route-check: ${bad.join('; ')}\nusage: node scripts/tools/api-route-check.mjs [--swagger f | --platform d | --git repo [--ref r]]`);
+    process.exit(2);
+  }
   const { routes, source } = loadRoutes(sourceOptionsFromArgv());
   const pages = readEndpointPages(REPO);
   if (!pages.length || !routes.size) {
