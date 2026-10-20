@@ -69,6 +69,105 @@ export function fieldAt(shape, path) {
   return { shape: cur || { kind: 'any' }, parent, key };
 }
 
+function cloneShape(shape) {
+  if (!shape || typeof shape !== 'object') return shape;
+  const out = { ...shape };
+  if (shape.props) out.props = Object.fromEntries(Object.entries(shape.props).map(([k, v]) => [k, cloneShape(v)]));
+  if (shape.items) out.items = cloneShape(shape.items);
+  if (shape.values) out.values = cloneShape(shape.values);
+  return out;
+}
+
+/** Apply code-cited runtime request facts that swagger cannot express (for example validation in validate()). */
+export function applyRequestClaims(shape, claims = {}) {
+  let out = cloneShape(shape);
+  for (const [path, claim] of Object.entries(claims || {})) {
+    const segments = path.split('.');
+    const apply = (node, index) => {
+      if (!node || node.kind === 'any') return node;
+      if (node.kind === 'array') return { ...node, items: apply(node.items, index) };
+      if (node.kind === 'map') return { ...node, values: apply(node.values, index) };
+      if (node.kind !== 'object' || !node.props) return node;
+      const key = segments[index];
+      if (!(key in node.props)) return node;
+      const props = { ...node.props };
+      if (index === segments.length - 1) {
+        const field = { ...props[key] };
+        if (Object.prototype.hasOwnProperty.call(claim, 'default')) field.default = claim.default;
+        if (Array.isArray(claim.enum)) field.enum = claim.enum;
+        props[key] = field;
+        let required = [...(node.required || [])];
+        if (claim.required === true && !required.includes(key)) required.push(key);
+        if (claim.required === false) required = required.filter((value) => value !== key);
+        return { ...node, props, required };
+      }
+      props[key] = apply(props[key], index + 1);
+      return { ...node, props };
+    };
+    out = apply(out, 0);
+  }
+  return out;
+}
+
+const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const claimMap = (page, kind) => new Map((page.claims || [])
+  .filter((field) => field.kind === kind && field.claim)
+  .map((field) => [field.path, field]));
+
+/** Compare documented request defaults and enum prose with serializer metadata. */
+export function compareRequestClaims(page, shape, fallback = null, kind = 'body') {
+  const out = [];
+  for (const field of claimMap(page, kind).values()) {
+    const r = kind === 'body' ? fieldAt(shape, field.path) : { shape: shape?.get(field.path) };
+    const fallbackField = fallback
+      ? kind === 'body' ? fieldAt(fallback, field.path) : { shape: fallback?.get(field.path) }
+      : null;
+    if (r.missing || !r.shape) continue;
+    const claim = field.claim;
+    const backendDefault = Object.prototype.hasOwnProperty.call(r.shape, 'default')
+      ? r.shape.default
+      : fallbackField?.shape?.default;
+    const backendEnum = Array.isArray(r.shape.enum) ? r.shape.enum : fallbackField?.shape?.enum;
+    if (Object.prototype.hasOwnProperty.call(claim, 'default') && backendDefault !== undefined && !sameValue(claim.default, backendDefault)) {
+      out.push(`${kind} field ${field.path}: documents default ${JSON.stringify(claim.default)}, but the backend default is ${JSON.stringify(backendDefault)}`);
+    }
+    if (Array.isArray(claim.enum) && Array.isArray(backendEnum) && !sameValue([...claim.enum].sort(), [...backendEnum].sort())) {
+      out.push(`${kind} field ${field.path}: documents values ${claim.enum.join(', ')}, but the backend accepts ${backendEnum.join(', ')}`);
+    }
+  }
+  return out;
+}
+
+function sampleValue(value, path) {
+  let cur = value;
+  for (const part of path.split('.')) {
+    if (!cur || typeof cur !== 'object' || !(part in cur)) return undefined;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+function validEvalName(value) {
+  if (typeof value !== 'string') return false;
+  const cleaned = value.trim();
+  return /^[a-z0-9_-]+$/.test(cleaned)
+    && !/^[-_]/.test(cleaned)
+    && !/[-_]$/.test(cleaned)
+    && !/(?:_-|-_)/.test(cleaned);
+}
+
+/** Check sample values against code-cited validators declared in the evidence file. */
+export function compareRequestSampleRules(page, evidence) {
+  const sample = { ...(page.sample?.value || {}), ...(page.hidden?.value || {}) };
+  const out = [];
+  for (const [path, claim] of Object.entries(evidence?.claims?.body || {})) {
+    if (claim.rule === 'eval_name' && !validEvalName(sampleValue(sample, path))) {
+      out.push(`Try it's request body.${path}: the page sample does not satisfy the backend eval-name validator`);
+    }
+  }
+  return out;
+}
+
 /** Problems with a value Try it sends, as an instance of a request shape (`partial`: no field is required). */
 export function compareRequestValue(value, shape, at, partial = false) {
   if (!shape || shape.kind === 'any' || value === undefined) return [];
@@ -143,7 +242,8 @@ export function compareRequest(page, req, ev = {}, view = null, lookup = null) {
   // swagger lists CustomEvalConfig's fields; the view reads project_name and eval_tags), so its body
   // is compared only with a cited shape.
   const guessed = !ev.body && view?.kind === 'action' && !view.bodyDeclared && view.handlerFrom !== DRF;
-  const body = ev.body ? parseCompactShape(ev.body.shape, lookup) : guessed ? null : req.body;
+  const baseBody = ev.body ? parseCompactShape(ev.body.shape, lookup) : guessed ? null : req.body;
+  const body = baseBody ? applyRequestClaims(baseBody, ev.claims?.body || {}) : baseBody;
   const multipart = ev.body ? ev.body.multipart === true : req.multipart;
   const sent = page.sample.present || page.hidden.present;
   if (page.sample.error) out.push(`the requestBody does not evaluate (${page.sample.error})`);
@@ -154,6 +254,7 @@ export function compareRequest(page, req, ev = {}, view = null, lookup = null) {
       : `the page documents a request body; the backend declares none for this operation (cite the view in the evidence file if it reads one)`);
   } else if (body) {
     out.push(...compareBodyFields(page.body, body, partial));
+    out.push(...compareRequestClaims(page, body, req.body));
     if (sent && !page.sample.error && !page.hidden.error) {
       const value = { ...(page.sample.value || {}), ...(page.hidden.value || {}) };
       out.push(...compareRequestValue(value, body, 'Try it\'s request body', partial));
@@ -165,6 +266,8 @@ export function compareRequest(page, req, ev = {}, view = null, lookup = null) {
       out.push(`content type: the backend reads ${multipart ? 'multipart/form-data' : 'JSON'}, the page sends ${page.multipart ? 'multipart/form-data' : 'JSON'}`);
     }
   }
+  out.push(...compareRequestClaims(page, req.query, null, 'query'));
+  out.push(...compareRequestSampleRules(page, ev));
 
   // Authentication.
   const names = page.auth.map((h) => h.name);

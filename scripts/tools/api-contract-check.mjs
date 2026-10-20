@@ -100,6 +100,21 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
       if ('multipart' in ev.body && typeof ev.body.multipart !== 'boolean') out.push(`${EVIDENCE_FILE}: ${rel} body: multipart must be true or false`);
       proofs(`${EVIDENCE_FILE}: ${rel} body`, ev.body.proof);
     }
+    for (const [scope, claims] of Object.entries(ev.claims || {})) {
+      const fields = scope === 'body' ? page.request?.body || [] : scope === 'query' ? page.request?.query || [] : null;
+      const known = fields ? new Set(fields.map((field) => field.path)) : null;
+      if (!known) { out.push(`${EVIDENCE_FILE}: ${rel} claims ${scope}: expected body or query`); continue; }
+      for (const [field, claim] of Object.entries(claims || {})) {
+        const where = `${EVIDENCE_FILE}: ${rel} claims ${scope}.${field}`;
+        if (!known.has(field)) out.push(`${where}: the page does not document this field`);
+        if (!claim || typeof claim !== 'object') { out.push(`${where}: claim must be an object`); continue; }
+        if (!claim.why) out.push(`${where}: no why`);
+        if ('required' in claim && typeof claim.required !== 'boolean') out.push(`${where}: required must be true or false`);
+        if ('enum' in claim && (!Array.isArray(claim.enum) || !claim.enum.length)) out.push(`${where}: enum must be a non-empty array`);
+        if (claim.rule && typeof claim.rule !== 'string') out.push(`${where}: rule must be a string`);
+        proofs(where, claim.proof);
+      }
+    }
     for (const [code, s] of Object.entries(ev.statuses || {})) {
       const where = `${EVIDENCE_FILE}: ${rel} status ${code}`;
       if (!/^\d{3}$/.test(code)) out.push(`${where}: not a status code`);

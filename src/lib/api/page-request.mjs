@@ -1,8 +1,9 @@
 /**
  * What an API endpoint page claims about the request side of its endpoint and its error codes,
  * read from the page source: the body fields it documents (with their nesting and required flags),
- * the body Try it sends (the <ApiPlayground> requestBody and hiddenFields), the content type, the
- * authentication headers it asks for, and every HTTP status code it names. page-contract.mjs reads
+ * request-field defaults and enum values in prose, the body Try it sends (the <ApiPlayground>
+ * requestBody and hiddenFields), the content type, the authentication headers it asks for, and
+ * every HTTP status code it names. page-contract.mjs reads
  * the query parameters and the response; request-compare.mjs compares both with the backend.
  *
  * Launch-review findings this reads for (r4 verify2): createpersona and updatepersona documented
@@ -19,37 +20,142 @@ const attr = (tag, name) => {
   return m ? m[1] : null;
 };
 
+const cleanDescription = (text) => text
+  .replace(/<[^>]+>/g, ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
+
+/**
+ * Request ParamFields in source order. The description is the text owned by the field, excluding
+ * nested ParamFields, so a parent object does not inherit a child's default or enum claim.
+ */
+export function requestFields(source) {
+  const fields = [];
+  const stack = [];
+  let lastClosed = null;
+  const tags = /<ParamField\b[^>]*>|<\/ParamField>|<(\/?)\s*(ApiCollapsible|Expandable)\b[^>]*?(\/?)>/g;
+  for (const match of source.matchAll(tags)) {
+    const tag = match[0];
+    if (tag === '</ParamField>') {
+      const field = stack.pop();
+      if (!field) continue;
+      field.end = match.index;
+      if (field.kind) {
+        let cursor = field.start;
+        let description = '';
+        for (const range of field.children.sort((a, b) => a.start - b.start)) {
+          if (range.start > cursor) description += source.slice(cursor, range.start);
+          cursor = Math.max(cursor, range.end);
+        }
+        description += source.slice(cursor, field.end);
+        field.description = cleanDescription(description);
+        fields.push({
+          kind: field.kind,
+          path: field.path,
+          name: field.name,
+          type: field.type,
+          required: field.required,
+          description: field.description,
+          order: field.order,
+        });
+      }
+      const range = { start: field.open, end: match.index + tag.length };
+      for (const parent of stack) if (parent.kind) parent.children.push(range);
+      lastClosed = field.kind === 'body' ? field.path : null;
+      continue;
+    }
+    if (/^<\/?(?:ApiCollapsible|Expandable)/.test(tag)) {
+      if (/^<\//.test(tag)) {
+        stack.pop();
+        lastClosed = null;
+      } else if (!/\/\s*>$/.test(tag)) {
+        const parent = [...stack].reverse().find((field) => field.path)?.path ?? lastClosed;
+        stack.push({ group: true, path: parent, children: [] });
+        lastClosed = null;
+      }
+      continue;
+    }
+
+    const body = attr(tag, 'body');
+    const query = attr(tag, 'query');
+    const kind = body !== null ? 'body' : query !== null ? 'query' : null;
+    const name = body ?? query;
+    const parent = kind === 'body' ? [...stack].reverse().find((f) => f.path)?.path : null;
+    const field = {
+      kind,
+      name,
+      path: body !== null && parent ? `${parent}.${body}` : name,
+      type: attr(tag, 'type'),
+      required: hasFlag(tag, 'required'),
+      start: match.index + tag.length,
+      open: match.index,
+      children: [],
+      order: match.index,
+    };
+    if (/\/\s*>$/.test(tag)) {
+      field.end = field.start;
+      field.description = '';
+      if (field.kind) fields.push(field);
+      lastClosed = field.kind === 'body' ? field.path : null;
+    } else {
+      stack.push(field);
+    }
+  }
+  return fields.sort((a, b) => a.order - b.order).map(({ order, ...field }) => field);
+}
+
 /**
  * Every <ParamField body="..."> in the page, wherever it stands, with its dotted path: a field
  * written inside another body field, or inside the <ApiCollapsible>/<Expandable> written inside it
  * or right after it (as the Response section's fields are read), is that field's child.
- * [{ path, name, type, required }]; `required` is false unless the tag says `required` (ParamField
- * renders "Optional" otherwise).
+ * [{ path, name, type, required, description }]; `required` is false unless the tag says `required`
+ * (ParamField renders "Optional" otherwise).
  */
 export function bodyFields(source) {
-  const out = [];
-  const stack = [];
-  let lastClosed = null;
-  const parentPath = () => [...stack].reverse().find((f) => f.path !== null)?.path ?? null;
-  const tags = /<ParamField\b[^>]*?(\/?)>|<\/ParamField>|<(\/?)(ApiCollapsible|Expandable)\b[^>]*?(\/?)>/g;
-  for (const t of source.matchAll(tags)) {
-    if (t[0] === '</ParamField>') { const f = stack.pop(); lastClosed = f?.body ? f.path : null; continue; }
-    if (t[3]) {
-      if (t[4]) continue;
-      if (t[2]) { stack.pop(); lastClosed = null; continue; }
-      const top = stack[stack.length - 1];
-      stack.push({ path: top?.field ? top.path : lastClosed ?? parentPath(), group: true });
-      lastClosed = null;
-      continue;
+  return requestFields(source).filter((field) => field.kind === 'body');
+}
+
+/** Query ParamFields with their descriptions, for default and enum claim checks. */
+export function queryFields(source) {
+  return requestFields(source).filter((field) => field.kind === 'query');
+}
+
+function scalarClaim(text) {
+  let token = text.trim().replace(/[.,;]$/, '');
+  if (token.startsWith('`') && token.endsWith('`')) token = token.slice(1, -1);
+  if ((token.startsWith('"') && token.endsWith('"')) || (token.startsWith("'") && token.endsWith("'"))) token = token.slice(1, -1);
+  if (/^(true|false)$/i.test(token)) return token.toLowerCase() === 'true';
+  if (/^null$/i.test(token)) return null;
+  if (/^-?\d+(?:\.\d+)?$/.test(token)) return Number(token);
+  return token || null;
+}
+
+/** Defaults and enum values explicitly claimed in request-field prose. */
+export function requestClaims(source) {
+  return [...bodyFields(source), ...queryFields(source)].flatMap((field) => {
+    const text = field.description || '';
+    const defaults = /\bdefaults?\s*(?:to|is)\s+(`[^`]+`|"[^"]+"|'[^']+'|true|false|null|-?\d+(?:\.\d+)?)/i.exec(text)
+      || /\bdefault\s*:\s*(`[^`]+`|"[^"]+"|'[^']+'|true|false|null|-?\d+(?:\.\d+)?)/i.exec(text);
+    const marker = /\b(?:accepted\s+values?|values?|one\s+of|options|supported\s+values?)\s*(?::|\bare\b)/i.exec(text);
+    const claim = {};
+    if (defaults) {
+      const value = scalarClaim(defaults[1]);
+      if (value !== null || /^null$/i.test(defaults[1])) claim.default = value;
     }
-    const name = attr(t[0], 'body');
-    const parent = parentPath();
-    const path = name === null ? null : parent ? `${parent}.${name}` : name;
-    if (name !== null) out.push({ path, name, type: attr(t[0], 'type'), required: hasFlag(t[0], 'required') });
-    if (t[1]) { lastClosed = name !== null ? path : null; continue; }
-    stack.push({ path, field: true, body: name !== null });
-  }
-  return out;
+    if (marker) {
+      const beforeDefault = text.slice(marker.index + marker[0].length).split(/\bdefaults?\b/i)[0];
+      const sentence = beforeDefault.split(/[.!?](?:\s|$)/, 1)[0];
+      const values = [...sentence.matchAll(/`([^`]*)`|"([^"]*)"|'([^']*)'/g)].map((m) => {
+        let value = m[1] ?? m[2] ?? m[3];
+        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+        if (value === 'null') value = null;
+        return value;
+      });
+      if (/\bempty string\b|\bblank\b/i.test(sentence)) values.push('');
+      if (values.length) claim.enum = [...new Set(values)];
+    }
+    return Object.keys(claim).length ? [{ ...field, claim }] : [];
+  });
 }
 
 /**
@@ -128,6 +234,8 @@ export function readPageRequest(source, where = 'page') {
   };
   return {
     body: bodyFields(source),
+    query: queryFields(source),
+    claims: requestClaims(source),
     sample: literal(pg.requestBodySource),
     hidden: literal(pg.hiddenFieldsSource),
     multipart: /^multipart/.test(pg.contentType || ''),

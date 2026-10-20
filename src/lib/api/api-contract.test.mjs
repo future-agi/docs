@@ -173,6 +173,10 @@ test('r4 round-two semantic claims stay aligned with the verified backend behavi
   const execute = readContractPages(ROOT).find((p) => p.rel.endsWith('/run-tests/executeruntest.mdx'));
   assert.equal(execute.example.value.total_scenarios, 1);
   assert.equal(execute.example.value.scenario_ids.length, 1);
+  const executeText = text('run-tests/executeruntest.mdx');
+  assert.match(executeText, /repository-backed run.*complete saved scenario suite/i);
+  assert.match(executeText, /Saved harness environment restart and full simulation rerun queued/);
+  assert.match(executeText, /repository-backed rerun reports `0`/i);
 
   const runs = text('simulation-analytics/runs.mdx');
   assert.match(runs, /"total_pages": 2/);
@@ -236,6 +240,41 @@ test('custom eval config keeps boolean flags and object config values', () => {
     );
     assert.match(result.problems.join('\n'), expected, needle);
   }
+});
+
+test('request prose defaults, enum values, required validators and samples are checked', () => {
+  const b = loadBackendSource({ root: ROOT });
+  const contracts = contractsFromReference(b.doc);
+  const lookup = schemaLookupFromReference(b.doc);
+  const requests = requestsFromReference(b.doc);
+  const views = loadViews(ROOT).pages;
+  const evidence = loadEvidence(ROOT);
+  const pageFor = (rel, source = null) => {
+    const file = path.join(ROOT, rel);
+    const text = source ?? fs.readFileSync(file, 'utf8');
+    const parsed = readPageContract(text, rel);
+    return { rel, ...parsed, request: readPageRequest(text, rel) };
+  };
+  const run = (page) => checkContracts(
+    [page],
+    contracts,
+    { pages: { [page.rel]: evidence.pages[page.rel] } },
+    null,
+    lookup,
+    { requests, views },
+  ).problems.join('\n');
+
+  const rel = 'src/pages/docs/api/dataset-evals/create-custom-eval-template.mdx';
+  const source = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  assert.equal(run(pageFor(rel, source)), '');
+  assert.match(run(pageFor(rel, source.replace('Defaults to `Futureagi`', 'Defaults to `futureagi`'))), /backend default is "Futureagi"/);
+  assert.match(run(pageFor(rel, source.replace('name: "my-custom-eval"', 'name: "My Custom Eval"'))), /eval-name validator/);
+  assert.match(run(pageFor(rel, source.replace('<ParamField body="criteria" type="string" required>', '<ParamField body="criteria" type="string" optional>'))), /body field criteria: the backend requires it/);
+
+  const addRel = 'src/pages/docs/api/dataset-evals/add-dataset-eval.mdx';
+  const addSource = fs.readFileSync(path.join(ROOT, addRel), 'utf8');
+  assert.equal(run(pageFor(addRel, addSource)), '');
+  assert.match(run(pageFor(addRel, addSource.replace('name: "hallucination-check"', 'name: "Hallucination Check"'))), /eval-name validator/);
 });
 
 test('the r4 envelope defect and its Response section are named; the true page passes', () => {

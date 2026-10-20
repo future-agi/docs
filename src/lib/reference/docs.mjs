@@ -28,6 +28,7 @@ import themeDark from 'shiki/themes/github-dark-default.mjs';
 import themeLight from 'shiki/themes/github-light-default.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { hrefOf } from './model.mjs';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -257,6 +258,7 @@ function blockPass(md) {
 // ── Render ──────────────────────────────────────────────────────────────────
 const mm = (md) => micromark(md, { extensions: [gfm()], htmlExtensions: [gfmHtml()] });
 const DOCS_ORIGIN = 'https://docs.futureagi.com';
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 let oldDocsMap = null;
 /**
  * Where a path of the previous docs site ('/future-agi/...') lands now: the site's redirect map
@@ -266,7 +268,7 @@ export function oldDocsTarget(p) {
   if (!oldDocsMap) {
     oldDocsMap = new Map();
     try {
-      const text = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'redirects.ts'), 'utf8');
+      const text = fs.readFileSync(path.join(REPO_ROOT, 'src', 'lib', 'redirects.ts'), 'utf8');
       for (const m of text.matchAll(/^\s*'(\/future-agi\/[^']+)':\s*'([^']+)'/gm)) oldDocsMap.set(m[1], m[2]);
     } catch { /* no redirect map: the old URL stays */ }
   }
