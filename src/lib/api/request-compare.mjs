@@ -153,6 +153,8 @@ export function compareRequestValue(value, shape, at, partial = false) {
   if (shape.kind === 'file') return k === 'string' ? [] : [`${at}: the backend takes a file here`];
   if (shape.kind === 'array') {
     if (k !== 'array') return [`${at}: the backend takes an array, Try it sends ${k}`];
+    // A ListField(allow_empty=False) is minItems 1 in the swagger (the Reference data drops it).
+    if (typeof shape.minItems === 'number' && value.length < shape.minItems) return [`${at}: sends ${value.length} item(s); the backend requires at least ${shape.minItems} (Send gets 400)`];
     return value.flatMap((v, i) => compareRequestValue(v, shape.items, `${at}[${i}]`, partial));
   }
   if (shape.kind === 'map') {

@@ -70,7 +70,7 @@ function schemaMetadata(s) {
   const metadata = {};
   if (Object.prototype.hasOwnProperty.call(s, 'default')) metadata.default = s.default;
   if (Array.isArray(s.enum) && s.enum.length) metadata.enum = s.enum;
-  for (const key of ['minimum', 'maximum', 'minLength', 'maxLength']) {
+  for (const key of ['minimum', 'maximum', 'minLength', 'maxLength', 'minItems']) {
     if (typeof s[key] === 'number') metadata[key] = s[key];
   }
   return metadata;

@@ -107,3 +107,10 @@ test('a choices-cited enum is re-read from the backend class', () => {
   assert.deepEqual(checkChoices('w', { ...claim, enum: ['formal', 'casual', 'loud'] }, () => model), []);
   assert.match(checkChoices('w', { ...claim, choices: { file: 'm.py', symbol: 'Persona.Gone' } }, () => model).join('\n'), /not a choices class/);
 });
+
+test('an empty array where the swagger says minItems 1 is named (ListField allow_empty=False)', async () => {
+  const { compareRequestValue } = await import('./request-compare.mjs');
+  const shape = { kind: 'object', props: { scenario_ids: { kind: 'array', minItems: 1, items: { kind: 'string', format: 'uuid' } } }, required: ['scenario_ids'] };
+  assert.match(compareRequestValue({ scenario_ids: [] }, shape, 'body').join('\n'), /body\.scenario_ids: sends 0 item\(s\); the backend requires at least 1/);
+  assert.deepEqual(compareRequestValue({ scenario_ids: ['550e8400-e29b-41d4-a716-446655440025'] }, shape, 'body'), []);
+});
