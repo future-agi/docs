@@ -19,8 +19,8 @@
  *             is_valid(raise_exception=True) / raise ValidationError -> 400.
  * A raised code is "swallowed" when the line sits in a `try:` whose first matching handler is
  * `except Exception` (or a bare `except`) with no earlier handler for that exception: the view then
- * answers with whatever that handler returns, which the scan reads separately. Methods of the same
- * class called as `self.name(` are read too (one level), so a helper's not_found counts.
+ * answers with whatever that handler returns, which the scan reads separately. The functions the
+ * handler calls are read too (scanHandler), so a helper's not_found counts.
  */
 import { classMethods } from './python-source.mjs';
 
@@ -74,12 +74,33 @@ export function swallowed(lines, i, caught) {
   return false;
 }
 
+/**
+ * The lines of a `def` header (the signature, over one or more lines), which hold parameter defaults
+ * such as build_error_envelope's `status_code: int = status.HTTP_400_BAD_REQUEST`: a default is not
+ * a response the function sends.
+ */
+export function headerLines(lines) {
+  const out = new Set();
+  const start = lines.findIndex((l) => /^\s*(?:async\s+)?def\s/.test(l));
+  if (start < 0) return out;
+  let depth = 0;
+  for (let i = start; i < lines.length; i++) {
+    const l = code(lines[i]);
+    out.add(i);
+    depth += (l.match(/[([{]/g) || []).length - (l.match(/[)\]}]/g) || []).length;
+    if (depth <= 0 && /:\s*$/.test(l)) break;
+  }
+  return out;
+}
+
 function scanText(text, out, inheritSwallow = false) {
   const lines = text.split('\n');
+  const header = headerLines(lines);
   lines.forEach((raw, i) => {
     const l = code(raw);
     if (!l.trim()) return;
     for (const [re, codes] of RETURNED) if (re.test(l)) codes.forEach((c) => out.sends.add(c));
+    if (header.has(i)) return;
     for (const m of l.matchAll(/\bHTTP_(\d{3})_[A-Z_]+/g)) out.sends.add(Number(m[1]));
     for (const m of l.matchAll(/\bstatus(?:_code)?\s*=\s*(\d{3})\b/g)) out.sends.add(Number(m[1]));
     for (const r of RAISED) {
@@ -97,33 +118,50 @@ const DRF_MIXIN_CODES = { create: [400], update: [400, 404], partial_update: [40
 /**
  * { sends: [codes], swallowed: [codes], partial } for a handler, given its own source and its
  * class's source (for self.helper() calls). Only the code from the `def` line on is read: the
- * decorators above it declare responses (`HTTP_404_NOT_FOUND: X`), which is not sending them. A code in both lists is sent on some path. `partial`:
- * the handler validates with partial=True, so no body field is required.
+ * decorators above it declare responses (`HTTP_404_NOT_FOUND: X`), which is not sending them. A code
+ * in both lists is sent on some path. `partial`: the handler validates with partial=True, so no body
+ * field is required.
+ *
+ * The calls the handler makes are read too, to `depth` levels (default 5): methods of its class
+ * called as self.name(...), and, with `resolve` (python-calls.mjs functionResolver) and the
+ * handler's `file`, module-level functions of the backend it calls by name, in the same module or
+ * imported from another. A raised code inside a call made within a try the handler's broad except
+ * covers is swallowed; a returned response is the callee's return value, which the handler passes on.
  */
-export function scanHandler(handlerSource, classSource = '') {
+export function scanHandler(handlerSource, classSource = '', opts = {}) {
+  const { resolve = null, file = '', depth = 5 } = opts;
   handlerSource = bodyOf(handlerSource);
   const out = { sends: new Set(), swallowed: new Set() };
-  scanText(handlerSource, out);
   const methods = new Map(classMethods(classSource || '').map((m) => [m.name, m.source]));
-  const lines = handlerSource.split('\n');
   const seen = new Set();
-  lines.forEach((raw, i) => {
-    for (const m of code(raw).matchAll(/\bself\.(\w+)\(/g)) {
-      const src = methods.get(m[1]);
-      if (!src && DRF_MIXIN_CODES[m[1]] && !seen.has(m[1])) {
-        seen.add(m[1]);
-        const lost = swallowed(lines, i, /$^/);
-        for (const c of DRF_MIXIN_CODES[m[1]]) (lost ? out.swallowed : out.sends).add(c);
-        continue;
+  const walk = (source, at, inherit, level) => {
+    scanText(source, out, inherit);
+    if (level >= depth) return;
+    const lines = source.split('\n');
+    lines.forEach((raw, i) => {
+      const l = code(raw);
+      const lost = () => inherit || swallowed(lines, i, /$^/);
+      for (const m of l.matchAll(/\bself\.(\w+)\(/g)) {
+        const src = methods.get(m[1]);
+        if (!src && level === 0 && DRF_MIXIN_CODES[m[1]] && !seen.has(`self.${m[1]}`)) {
+          seen.add(`self.${m[1]}`);
+          for (const c of DRF_MIXIN_CODES[m[1]]) (lost() ? out.swallowed : out.sends).add(c);
+          continue;
+        }
+        if (!src || seen.has(`self.${m[1]}`)) continue;
+        seen.add(`self.${m[1]}`);
+        walk(bodyOf(src), at, lost(), level + 1);
       }
-      if (!src || seen.has(m[1])) continue;
-      seen.add(m[1]);
-      const inner = { sends: new Set(), swallowed: new Set() };
-      scanText(bodyOf(src), inner, swallowed(lines, i, /$^/));
-      inner.sends.forEach((c) => out.sends.add(c));
-      inner.swallowed.forEach((c) => out.swallowed.add(c));
-    }
-  });
+      if (!resolve) return;
+      for (const m of l.matchAll(/(?<![\w.])([A-Za-z_]\w*)\(/g)) {
+        const fn = resolve(m[1], at, source);
+        if (!fn || seen.has(`${fn.file}:${m[1]}`)) continue;
+        seen.add(`${fn.file}:${m[1]}`);
+        walk(bodyOf(fn.source), fn.file, lost(), level + 1);
+      }
+    });
+  };
+  walk(handlerSource, file, false, 0);
   for (const c of out.sends) out.swallowed.delete(c);
   return {
     sends: [...out.sends].sort((a, b) => a - b),

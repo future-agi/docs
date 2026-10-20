@@ -1,0 +1,91 @@
+/**
+ * Find the module-level function a Python call names, so the status scan (status-scan.mjs) can read
+ * the code a view handler calls: a `def` in the same module, or a name imported with
+ * `from <module> import <name>` (at the top of the module or inside the calling function) from a
+ * module of the backend. Read as text (python-source.mjs); no Python is run.
+ *
+ * Launch-review finding (r2 verify3, P3): CreateRunTestView.post and three other run-test handlers
+ * call _voice_sim_gate_response, a module-level helper in simulate/views/run_test.py, which imports
+ * tfc.ee_gates.voice_sim_gate_response inside its body. That helper answers 403 (plan without voice
+ * simulation, upgrade_required) or 402 (a build without the voice code). The scan followed only
+ * self.method() calls, so the four pages did not have to name either code.
+ */
+import { pythonSymbolSource } from './python-source.mjs';
+
+const BACKEND_ROOT = 'futureagi';
+
+/** `from a.b import c, d as e` / `from .x import (f,\n g)` -> [{ module, name, alias }]. */
+export function importedNames(text) {
+  const out = [];
+  const re = /^[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n]+)/gm;
+  let m;
+  while ((m = re.exec(text))) {
+    const list = m[2].replace(/^\(|\)$/g, '').replace(/#[^\n]*/g, '');
+    for (const part of list.split(',')) {
+      const [name, alias] = part.trim().split(/\s+as\s+/);
+      if (/^\w+$/.test(name || '')) out.push({ module: m[1], name, alias: alias?.trim() || name });
+    }
+  }
+  return out;
+}
+
+/** The backend file of a module named in `fromFile` ("tfc.ee_gates", ".helpers"): candidate paths. */
+export function modulePaths(module, fromFile) {
+  let parts;
+  if (module.startsWith('.')) {
+    const dots = /^\.+/.exec(module)[0].length;
+    const dir = fromFile.split('/').slice(0, -1);
+    parts = [...dir.slice(0, dir.length - (dots - 1)), ...module.slice(dots).split('.').filter(Boolean)];
+  } else {
+    parts = [BACKEND_ROOT, ...module.split('.')];
+  }
+  const base = parts.join('/');
+  return [`${base}.py`, `${base}/__init__.py`];
+}
+
+/**
+ * resolve(name, file, callerSource) -> { file, source } of the function `name` called in `file`,
+ * or null when it is not a module-level def of the backend (a class, a builtin, a third-party name).
+ */
+export function functionResolver(readFile) {
+  const cache = new Map();
+  const read = (p) => {
+    if (!cache.has(p)) { try { cache.set(p, readFile(p)); } catch { cache.set(p, null); } }
+    return cache.get(p);
+  };
+  const defs = new Map();
+  const defIn = (file, name) => {
+    const key = `${file}:${name}`;
+    if (!defs.has(key)) {
+      const text = read(file);
+      const src = text ? pythonSymbolSource(text, name) : null;
+      defs.set(key, src !== null && /^(?:async )?def /.test(src) ? { file, source: src } : null);
+    }
+    return defs.get(key);
+  };
+  // A name imported from django, rest_framework or another library is not backend code: only a
+  // module under a top-level package of the backend (one with an __init__.py) is read.
+  const packages = new Map();
+  const isPackage = (top) => {
+    if (!packages.has(top)) packages.set(top, read(`${BACKEND_ROOT}/${top}/__init__.py`) !== null);
+    return packages.get(top);
+  };
+  const moduleImports = new Map();
+  const importsOf = (file) => {
+    if (!moduleImports.has(file)) moduleImports.set(file, importedNames(read(file) || ''));
+    return moduleImports.get(file);
+  };
+  return (name, file, callerSource = '') => {
+    const local = defIn(file, name);
+    if (local) return local;
+    const imports = [...importedNames(callerSource), ...importsOf(file)];
+    const hit = imports.find((i) => i.alias === name);
+    if (!hit) return null;
+    if (!hit.module.startsWith('.') && !isPackage(hit.module.split('.')[0])) return null;
+    for (const p of modulePaths(hit.module, file)) {
+      const found = defIn(p, hit.name);
+      if (found) return found;
+    }
+    return null;
+  };
+}

@@ -17,6 +17,7 @@
 import { findClass, resolveView, urlRoutes } from './django-urls.mjs';
 import { classBases, classMethods, pythonSymbolSource } from './python-source.mjs';
 import { scanHandler } from './status-scan.mjs';
+import { functionResolver } from './python-calls.mjs';
 
 export const VIEWS_FILE = 'src/data/api/backend-views.json';
 export const SETTINGS_FILE = 'futureagi/tfc/settings/settings.py';
@@ -236,13 +237,14 @@ export function resolvePageViews(pages, readFile) {
     return v;
   };
   const routes = urlRoutes(cached);
+  const resolve = functionResolver(cached);
   const entries = {};
   const problems = [];
   for (const pg of pages) {
     const r = resolveView(routes, pg.method, pg.endpoint);
     if (r.error) { problems.push(`${pg.rel}: ${r.error}`); continue; }
     let scan = null;
-    try { scan = scanOf(cached, r); } catch (e) { problems.push(`${pg.rel}: cannot read the handler's code (${e.message})`); continue; }
+    try { scan = scanOf(cached, r, resolve); } catch (e) { problems.push(`${pg.rel}: cannot read the handler's code (${e.message})`); continue; }
     const entry = {
       method: pg.method, endpoint: pg.endpoint, file: r.file, symbol: r.symbol, handler: r.handler,
       kind: r.kind, handlerFrom: r.handlerFrom, validates: r.validates, bodyDeclared: r.bodyDeclared,
@@ -265,10 +267,10 @@ export function resolvePageViews(pages, readFile) {
 }
 
 /**
- * The status codes the handler's own code sends (status-scan.mjs), or null for a handler DRF
+ * The status codes the handler's code and the functions it calls send (status-scan.mjs), or null for a handler DRF
  * defines (a mixin's retrieve, destroy, ...), whose codes the framework rules cover.
  */
-function scanOf(readFile, r) {
+function scanOf(readFile, r, resolve = null) {
   if (r.handlerFrom === 'rest_framework') return null;
   const [file, cls] = r.handlerFrom.split(':');
   const text = readFile(file);
@@ -276,7 +278,7 @@ function scanOf(readFile, r) {
   if (classSource === null) throw new Error(`${file}: class ${cls} not found`);
   const handlerSource = pythonSymbolSource(text, `${cls}.${r.handler}`);
   if (handlerSource === null) throw new Error(`${file}: ${cls}.${r.handler} not found`);
-  return scanHandler(handlerSource, classSource);
+  return scanHandler(handlerSource, classSource, { resolve, file });
 }
 
 /** Differences between the committed entries and a fresh resolution, as problems. */
