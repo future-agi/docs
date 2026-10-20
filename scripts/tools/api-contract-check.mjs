@@ -111,6 +111,7 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
         if (!claim.why) out.push(`${where}: no why`);
         if ('required' in claim && typeof claim.required !== 'boolean') out.push(`${where}: required must be true or false`);
         if ('enum' in claim && (!Array.isArray(claim.enum) || !claim.enum.length)) out.push(`${where}: enum must be a non-empty array`);
+        for (const bound of ['minimum', 'maximum', 'minLength', 'maxLength']) if (bound in claim && typeof claim[bound] !== 'number') out.push(`${where}: ${bound} must be a number`);
         if (claim.rule && typeof claim.rule !== 'string') out.push(`${where}: rule must be a string`);
         proofs(where, claim.proof);
       }

@@ -50,7 +50,7 @@ export function requestsFromSwagger(doc) {
         };
       }
       const query = new Map(params.filter((param) => param?.in === 'query')
-        .map((param) => [param.name, swaggerRequestShape(param, defs, 0)]));
+        .map((param) => [param.name, { ...swaggerRequestShape(param, defs, 0), required: param.required === true }]));
       out.set(opKey(m, base + p), {
         body,
         query,
@@ -70,6 +70,9 @@ function schemaMetadata(s) {
   const metadata = {};
   if (Object.prototype.hasOwnProperty.call(s, 'default')) metadata.default = s.default;
   if (Array.isArray(s.enum) && s.enum.length) metadata.enum = s.enum;
+  for (const key of ['minimum', 'maximum', 'minLength', 'maxLength']) {
+    if (typeof s[key] === 'number') metadata[key] = s[key];
+  }
   return metadata;
 }
 
@@ -123,7 +126,7 @@ export function requestsFromReference(data) {
     if (rb?.schema) body = referenceRequestShape(rb.schema, schemas, 0);
     const query = new Map((s.rest.parameters || [])
       .filter((param) => param?.in === 'query')
-      .map((param) => [param.name, referenceParameterShape(param, schemas)]));
+      .map((param) => [param.name, { ...referenceParameterShape(param, schemas), required: param.required === true }]));
     out.set(opKey(s.rest.method, s.rest.path), {
       body,
       query,
@@ -135,9 +138,25 @@ export function requestsFromReference(data) {
 }
 
 function referenceParameterShape(param, schemas) {
-  const shape = referenceRequestShape(param.type || { text: 'any' }, schemas, 0);
-  if (Object.prototype.hasOwnProperty.call(param, 'default')) return { ...shape, default: referenceDefault(param.default) };
+  let shape = referenceRequestShape(param.type || { text: 'any' }, schemas, 0);
+  shape = applyReferenceMetadata(shape, param);
+  if (Object.prototype.hasOwnProperty.call(param, 'default')) shape.default = referenceDefault(param.default);
   return shape;
+}
+
+function applyReferenceMetadata(shape, source) {
+  const text = String(source?.doc?.markdown || source?.doc?.summary || '');
+  const metadata = { ...shape };
+  for (const [key, re] of [
+    ['minimum', /\bminimum:\s*(-?\d+(?:\.\d+)?)/i],
+    ['maximum', /\bmaximum:\s*(-?\d+(?:\.\d+)?)/i],
+    ['minLength', /\bminLength:\s*(\d+)/i],
+    ['maxLength', /\bmaxLength:\s*(\d+)/i],
+  ]) {
+    const match = re.exec(text);
+    if (match) metadata[key] = Number(match[1]);
+  }
+  return metadata;
 }
 
 /** A Reference type ({ text, refs }) as a request shape. */
@@ -171,7 +190,7 @@ function membersShape(members, schemas, depth) {
   if (!members.length) return { kind: 'any' };
   const props = {};
   for (const m of members) {
-    const shape = referenceRequestShape(m.type, schemas, depth + 1);
+    const shape = applyReferenceMetadata(referenceRequestShape(m.type, schemas, depth + 1), m);
     const withDefault = Object.prototype.hasOwnProperty.call(m, 'default')
       ? { ...shape, default: referenceDefault(m.default) }
       : shape;

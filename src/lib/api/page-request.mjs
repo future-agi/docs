@@ -69,7 +69,7 @@ export function requestFields(source) {
         stack.pop();
         lastClosed = null;
       } else if (!/\/\s*>$/.test(tag)) {
-        const parent = [...stack].reverse().find((field) => field.path)?.path ?? lastClosed;
+        const parent = lastClosed ?? [...stack].reverse().find((field) => field.path)?.path;
         stack.push({ group: true, path: parent, children: [] });
         lastClosed = null;
       }
@@ -98,6 +98,7 @@ export function requestFields(source) {
       if (field.kind) fields.push(field);
       lastClosed = field.kind === 'body' ? field.path : null;
     } else {
+      lastClosed = null;
       stack.push(field);
     }
   }

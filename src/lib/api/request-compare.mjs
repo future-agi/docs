@@ -157,6 +157,19 @@ function validEvalName(value) {
 }
 
 /** Check sample values against code-cited validators declared in the evidence file. */
+export function compareRequestClaimRanges(page, evidence) {
+  const sample = { ...(page.sample?.value || {}), ...(page.hidden?.value || {}) };
+  const valueAt = (path) => path.split('.').reduce((cur, part) => cur && typeof cur === 'object' ? cur[part] : undefined, sample);
+  const out = [];
+  for (const [path, claim] of Object.entries(evidence?.claims?.body || {})) {
+    const value = valueAt(path);
+    if (typeof value !== 'number') continue;
+    if (typeof claim.minimum === 'number' && value < claim.minimum) out.push(`Try it's request body.${path}: ${value} is below the backend minimum ${claim.minimum}`);
+    if (typeof claim.maximum === 'number' && value > claim.maximum) out.push(`Try it's request body.${path}: ${value} is above the backend maximum ${claim.maximum}`);
+  }
+  return out;
+}
+
 export function compareRequestSampleRules(page, evidence) {
   const sample = { ...(page.sample?.value || {}), ...(page.hidden?.value || {}) };
   const out = [];
@@ -194,8 +207,14 @@ export function compareRequestValue(value, shape, at, partial = false) {
     if (!partial) for (const r of shape.required || []) if (!(r in value) && !shape.props[r]?.readOnly) out.push(`${at}: leaves out ${r}, which the backend requires (Send gets 400)`);
     return out;
   }
-  if (shape.kind === 'number' && (k === 'integer' || k === 'number')) return [];
+  if (shape.kind === 'number' && (k === 'integer' || k === 'number')) {
+    if (typeof shape.minimum === 'number' && value < shape.minimum) return [`${at}: ${JSON.stringify(value)} is below the backend minimum ${shape.minimum}`];
+    if (typeof shape.maximum === 'number' && value > shape.maximum) return [`${at}: ${JSON.stringify(value)} is above the backend maximum ${shape.maximum}`];
+    return [];
+  }
   if (k !== shape.kind) return [`${at}: the backend takes ${shape.kind}, Try it sends ${k} ${JSON.stringify(value).slice(0, 40)}`];
+  if ((shape.kind === 'integer' || shape.kind === 'number') && typeof shape.minimum === 'number' && value < shape.minimum) return [`${at}: ${JSON.stringify(value)} is below the backend minimum ${shape.minimum}`];
+  if ((shape.kind === 'integer' || shape.kind === 'number') && typeof shape.maximum === 'number' && value > shape.maximum) return [`${at}: ${JSON.stringify(value)} is above the backend maximum ${shape.maximum}`];
   if (shape.format === 'uuid' && !UUID.test(value)) return [`${at}: ${JSON.stringify(value)} is not a UUID; the backend's UUIDField answers it with 400`];
   if (shape.enum && !shape.enum.includes(value)) return [`${at}: ${JSON.stringify(value)} is not one of ${shape.enum.join(', ')}`];
   return [];
@@ -220,6 +239,68 @@ export function compareBodyFields(fields, shape, partial = false) {
   const root = shape?.kind === 'object' && !partial ? shape : null;
   for (const req of root?.required || []) {
     if (!documented.has(req) && !root.props[req]?.readOnly) out.push(`body field ${req}: the backend requires it and the page does not document it`);
+  }
+  return out;
+}
+
+/** Compare query field requiredness and type words with the backend serializer. */
+export function compareQueryFields(fields, query) {
+  const out = [];
+  for (const field of fields || []) {
+    const shape = query?.get(field.path);
+    if (!shape) continue;
+    if (!!field.required !== !!shape.required) {
+      out.push(`query field ${field.path}: the page marks it ${field.required ? 'required' : 'optional'}; the backend marks it ${shape.required ? 'required' : 'optional'}`);
+    }
+    const word = TYPE_WORDS[shape.kind];
+    if (word && field.type && !word.test(field.type)) {
+      out.push(`query field ${field.path}: typed ${JSON.stringify(field.type)}; the backend takes ${shape.kind}`);
+    }
+  }
+  return out;
+}
+
+/** Compare the fields a custom handler reads after serializer validation with page documentation. */
+export function compareBodyReads(fields, contract) {
+  if (!contract?.complete) return [];
+  const documented = new Set((fields || []).map((field) => field.path));
+  const structural = new Set((fields || []).filter((field) => [...documented].some((p) => p.startsWith(`${field.path}.`))).map((field) => field.path));
+  const leaves = contract.reads.filter((path) => !contract.reads.some((other) => other !== path && other.startsWith(`${path}.`)));
+  const out = [];
+  for (const field of fields || []) {
+    if (structural.has(field.path) || contract.reads.includes(field.path) || contract.reads.some((read) => read.startsWith(`${field.path}.`))) continue;
+    if (!leaves.includes(field.path)) out.push(`body field ${field.path}: the serializer accepts it, but the handler does not read it`);
+  }
+  return out;
+}
+
+/** Compare the actual Try it payload with the keys a custom handler reads. */
+export function compareBodyReadValue(value, contract, at = "Try it's request body") {
+  if (!contract?.complete || !value || typeof value !== 'object' || Array.isArray(value)) return [];
+  const out = [];
+  const walk = (node, prefix) => {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return;
+    for (const [key, child] of Object.entries(node)) {
+      const path = prefix ? `${prefix}.${key}` : key;
+      const exact = contract.reads.includes(path);
+      const nested = contract.reads.some((read) => read.startsWith(`${path}.`));
+      if (!exact && !nested) out.push(`${at}.${path}: the handler does not read this value`);
+      else if (nested && child && typeof child === 'object' && !Array.isArray(child)) walk(child, path);
+    }
+  };
+  walk(value, '');
+  return out;
+}
+
+/** Semantic claims that are proven by a backend citation but cannot be represented in OpenAPI. */
+export function compareBodyClaimText(fields, claims = {}) {
+  const out = [];
+  for (const field of fields || []) {
+    const claim = claims[field.path];
+    if (!claim?.rule) continue;
+    if (claim.rule === 'select_all_ignored' && /\bexclusion\s+mode\b|except\s+(?:those|the)\s+in\s+scenario_ids/i.test(field.description || '')) {
+      out.push(`body field ${field.path}: the page claims exclusion-mode behavior, but the backend ignores select_all`);
+    }
   }
   return out;
 }
@@ -254,6 +335,8 @@ export function compareRequest(page, req, ev = {}, view = null, lookup = null) {
       : `the page documents a request body; the backend declares none for this operation (cite the view in the evidence file if it reads one)`);
   } else if (body) {
     out.push(...compareBodyFields(page.body, body, partial));
+    out.push(...compareBodyReads(page.body, view?.bodyContract));
+    out.push(...compareBodyReadValue({ ...(page.sample.value || {}), ...(page.hidden.value || {}) }, view?.bodyContract));
     out.push(...compareRequestClaims(page, body, req.body));
     if (sent && !page.sample.error && !page.hidden.error) {
       const value = { ...(page.sample.value || {}), ...(page.hidden.value || {}) };
@@ -266,8 +349,19 @@ export function compareRequest(page, req, ev = {}, view = null, lookup = null) {
       out.push(`content type: the backend reads ${multipart ? 'multipart/form-data' : 'JSON'}, the page sends ${page.multipart ? 'multipart/form-data' : 'JSON'}`);
     }
   }
+  out.push(...compareQueryFields(page.query, req.query));
   out.push(...compareRequestClaims(page, req.query, null, 'query'));
+  out.push(...compareBodyClaimText(page.body, ev.claims?.body || {}));
+  out.push(...compareRequestClaimRanges(page, ev));
   out.push(...compareRequestSampleRules(page, ev));
+
+  // Every status the handler can send is part of the public contract, not only statuses the page names.
+  const scanned = new Set(view?.scan?.sends || []);
+  for (const code of scanned) {
+    if (code >= 400 && !page.statuses.includes(code) && !ev.statuses?.[code]?.sent) {
+      out.push(`status ${code}: the handler can send it, but the page does not document it`);
+    }
+  }
 
   // Authentication.
   const names = page.auth.map((h) => h.name);

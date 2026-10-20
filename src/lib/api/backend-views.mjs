@@ -40,34 +40,159 @@ export function authOf(entry) {
   return { required, why: `${entry.symbol} has permission_classes ${perms.join(', ')}${entry.permissionFrom ? ` (from ${entry.permissionFrom.replace(/^futureagi\//, '')})` : ''}` };
 }
 
-/**
- * Read the fields a query serializer actually accepts. Swagger adds paginator fields to list
- * operations even when a StrictInputSerializer rejects them; the decorator's framework_query_params
- * are the only paginator fields accepted by the runtime in that case. This is deliberately a small
- * source reader rather than a Python import: it follows serializer inheritance and the field
- * declarations that Django REST Framework binds at class definition time.
- */
+/** Read query serializer fields and the validator metadata needed by a docs page. */
+function queryFieldMetadata(raw) {
+  const text = String(raw);
+  const helper = /(?:^|\b)([A-Za-z_]\w*Field)\s*\(/.exec(text)?.[1] || '';
+  const lower = helper.toLowerCase();
+  let kind = 'any';
+  if (lower.includes('boolean')) kind = 'boolean';
+  else if (lower.includes('integer')) kind = 'integer';
+  else if (lower.includes('float') || lower.includes('decimal') || lower.includes('number')) kind = 'number';
+  else if (lower.includes('uuid') || lower.includes('char') || lower.includes('choice') || lower.includes('date') || lower.includes('url')) kind = 'string';
+  else if (lower.includes('list') || lower.includes('repeated') || lower.includes('array')) kind = 'array';
+  else if (lower.includes('dict') || lower.includes('json') || lower.includes('object')) kind = 'object';
+  const out = { kind, required: !/\brequired\s*=\s*False\b/.test(text) };
+  const number = (name) => {
+    const m = new RegExp(`\\b${name}\\s*=\\s*(-?\\d+(?:\\.\\d+)?)`).exec(text);
+    return m ? Number(m[1]) : undefined;
+  };
+  for (const [key, name] of [['minimum', 'min_value'], ['maximum', 'max_value'], ['minLength', 'min_length'], ['maxLength', 'max_length']]) {
+    const value = number(name);
+    if (value !== undefined) out[key] = value;
+  }
+  const choices = /\bchoices\s*=\s*\[([^\]]*)\]/.exec(text);
+  if (choices) {
+    const values = [...choices[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]);
+    if (values.length) out.enum = values;
+  }
+  return out;
+}
+
+function classFieldAssignments(source) {
+  const lines = source.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const first = /^ {4}([A-Za-z_]\w*)\s*=\s*(.+)$/.exec(lines[i]);
+    if (!first || first[1] === 'Meta') continue;
+    let raw = first[2];
+    let depth = (raw.match(/[([{]/g) || []).length - (raw.match(/[)\]}]/g) || []).length;
+    for (let j = i + 1; depth > 0 && j < lines.length; j++) {
+      raw += ` ${lines[j].trim()}`;
+      depth += (lines[j].match(/[([{]/g) || []).length - (lines[j].match(/[)\]}]/g) || []).length;
+      i = j;
+    }
+    out.push([first[1], raw]);
+  }
+  return out;
+}
+
 function querySerializerShape(readFile, file, name, seen = new Set()) {
-  if (!file || !name || seen.has(`${file}:${name}`)) return { fields: [], strict: false };
+  if (!file || !name || seen.has(`${file}:${name}`)) return { fields: [], parameters: {}, strict: false };
   seen.add(`${file}:${name}`);
   const found = findClass(readFile, file, name);
-  if (!found) return { fields: [], strict: false, missing: `${name} in ${file}` };
+  if (!found) return { fields: [], parameters: {}, strict: false, missing: `${name} in ${file}` };
   const fields = new Set();
+  const parameters = {};
   let strict = false;
   for (const base of classBases(found.source)) {
     const inherited = querySerializerShape(readFile, found.file, base, seen);
     for (const field of inherited.fields) fields.add(field);
+    Object.assign(parameters, inherited.parameters);
     strict ||= inherited.strict;
   }
   strict ||= classBases(found.source).some((base) => base === 'StrictInputSerializer');
-  for (const line of found.source.split('\n')) {
-    const m = /^ {4}([A-Za-z_]\w*)\s*=\s*(.+)$/.exec(line);
-    if (!m || m[1] === 'Meta') continue;
+  for (const [field, raw] of classFieldAssignments(found.source)) {
     // Query serializers use DRF fields or one of the project's query-field helpers. Keep this
     // conservative so class constants do not become documented query parameters.
-    if (/\b(?:serializers\.)?\w*Field\s*\(|\b(?:filter|repeated|sort|page|query)_[A-Za-z_]*\s*\(/.test(m[2])) fields.add(m[1]);
+    if (!/\b(?:serializers\.)?\w*Field\s*\(|\b(?:filter|repeated|sort|page|query)_[A-Za-z_]*\s*\(/.test(raw)) continue;
+    fields.add(field);
+    parameters[field] = queryFieldMetadata(raw);
   }
-  return { fields: [...fields].sort(), strict };
+  return { fields: [...fields].sort(), parameters, strict };
+}
+
+/**
+ * Read body keys that a custom validated handler actually consumes. A serializer describes what
+ * DRF will accept; this second contract describes what the handler reads after validation. It is
+ * intentionally conservative: when the whole validated mapping is passed to another helper or a
+ * serializer, the reader cannot prove which keys that helper consumes, so it returns null rather
+ * than making a false claim. Direct dictionary reads are enough to catch accepted-but-dropped
+ * fields such as CreateEmptyDatasetView.row and the run-prompt sampling fields.
+ */
+function bodyReadContract(readFile, view) {
+  if (!view?.validates?.request || view.handlerFrom === 'rest_framework') return null;
+  const [file, cls] = String(view.handlerFrom).split(':');
+  if (!file || !cls) return null;
+  let text;
+  try { text = readFile(file); } catch { return null; }
+  const classSource = pythonSymbolSource(text, cls);
+  const handlerSource = pythonSymbolSource(text, `${cls}.${view.handler}`);
+  if (!classSource || !handlerSource) return null;
+
+  // `validated_data` is the decorator's canonical mapping. Some older handlers alias it to data,
+  // and a few read request.data directly. Only data aliases proven by an assignment are roots.
+  const source = handlerSource.replace(/\s+/g, ' ');
+  const aliases = new Map([['validated_data', '']]);
+  const rootAssignment = /\b([A-Za-z_]\w*)\s*=\s*request\.(?:validated_data|data)\b/g;
+  let m;
+  while ((m = rootAssignment.exec(source))) aliases.set(m[1], '');
+  if (/\brequest\.data\b/.test(source)) aliases.set('request.data', '');
+
+  // Follow indexed and .get() aliases, including get() calls with a default argument.
+  const aliasPatterns = [
+    /\b([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)\s*\[\s*["']([^"']+)["']\s*\]/g,
+    /\b([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)\s*\.\s*get\(\s*["']([^"']+)["']/g,
+    /\bfor\s+([A-Za-z_]\w*)\s+in\s+([A-Za-z_]\w*)\b/g,
+  ];
+  let changed = true;
+  let rounds = 0;
+  while (changed && rounds++ < 20) {
+    changed = false;
+    for (const pattern of aliasPatterns) {
+      pattern.lastIndex = 0;
+      while ((m = pattern.exec(source))) {
+        const parent = aliases.get(m[2]);
+        if (parent === undefined || (m[1] === m[2] && aliases.get(m[1]) === '')) continue;
+        const next = m[3] === undefined ? parent : parent ? `${parent}.${m[3]}` : m[3];
+        if (!aliases.has(m[1]) || aliases.get(m[1]) !== next) {
+          aliases.set(m[1], next);
+          changed = true;
+        }
+      }
+    }
+  }
+
+  const reads = new Set();
+  const accessPatterns = [
+    /\b([A-Za-z_]\w*)\s*\[\s*["']([^"']+)["']\s*\]/g,
+    /\b([A-Za-z_]\w*)\s*\.\s*get\(\s*["']([^"']+)["']/g,
+  ];
+  for (const [name, prefix] of aliases) {
+    if (name === 'request.data') continue;
+    for (const pattern of accessPatterns) {
+      pattern.lastIndex = 0;
+      while ((m = pattern.exec(source))) {
+        if (m[1] !== name) continue;
+        reads.add(prefix ? `${prefix}.${m[2]}` : m[2]);
+      }
+    }
+  }
+
+  // A direct request.validated_data[...] read has no local alias.
+  const direct = /request\.validated_data\s*(?:\[\s*["']([^"']+)["']\s*\]|\.\s*get\(\s*["']([^"']+)["']\s*\))/g;
+  while ((m = direct.exec(source))) reads.add(m[1] ?? m[2]);
+
+  if (!reads.size) return null;
+  const roots = [...aliases.keys()].filter((name) => name === 'validated_data' || name === 'request.data' || aliases.get(name) === '');
+  // Passing a whole mapping to a helper/serializer hides the actual field reads. Leave those
+  // handlers on the serializer contract, which is the only sound contract we can derive.
+  const wholeMapping = roots.some((name) => {
+    const e = name.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&');
+    return new RegExp(`(?:\\*\\*${e}\\b|\\b[A-Za-z_]\\w*\\s*\\([^)]*\\b${e}\\b(?!\\s*=))`).test(source);
+  });
+  if (wholeMapping) return null;
+  return { complete: true, reads: [...reads].sort() };
 }
 
 function queryContract(readFile, view) {
@@ -88,9 +213,12 @@ function queryContract(readFile, view) {
   const shape = serializer ? querySerializerShape(readFile, view.file, serializer) : { fields: [], strict: false };
   const framework = view.validates?.frameworkQueryParams || [];
   if (!serializer && !framework.length) return null;
+  const parameters = { ...shape.parameters };
+  for (const name of framework) parameters[name] = { kind: 'integer', required: false };
   return {
     serializer,
     fields: shape.fields,
+    parameters,
     framework,
     accepted: [...new Set([...shape.fields, ...framework])].sort(),
     strict: shape.strict,
@@ -121,6 +249,8 @@ export function resolvePageViews(pages, readFile) {
       permission: r.permission, permissionFrom: r.permissionFrom, noAuth: r.noAuth,
       scan,
     };
+    const body = bodyReadContract(cached, r);
+    if (body) entry.bodyContract = body;
     const query = queryContract(cached, { ...r, cls: r.cls });
     if (query) entry.queryContract = query;
     entries[pg.rel] = entry;
@@ -152,7 +282,7 @@ function scanOf(readFile, r) {
 /** Differences between the committed entries and a fresh resolution, as problems. */
 export function diffViews(committed, fresh) {
   const out = [];
-  const keys = ['method', 'endpoint', 'file', 'symbol', 'handler', 'kind', 'handlerFrom', 'validates', 'bodyDeclared', 'permission', 'permissionFrom', 'noAuth', 'scan', 'queryContract'];
+  const keys = ['method', 'endpoint', 'file', 'symbol', 'handler', 'kind', 'handlerFrom', 'validates', 'bodyDeclared', 'permission', 'permissionFrom', 'noAuth', 'scan', 'queryContract', 'bodyContract'];
   for (const [rel, f] of Object.entries(fresh)) {
     const c = committed[rel];
     if (!c) { out.push(`${VIEWS_FILE}: no entry for ${rel} (run with --write-views)`); continue; }

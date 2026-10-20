@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readShards } from './load.mjs';
 import { BASE, buildModel, hrefOf, routeOf, sectionsOf, sourceUrl, summaryOf, kindLabelOf } from './model.mjs';
 import { legacyRouteOf, legacyRoutes, readmeRouteOf } from './routes.mjs';
@@ -37,6 +38,14 @@ const CONFIG = {
 };
 const model = buildModel(readShards(dir), { fixtures: true, config: CONFIG });
 const SDK = 'typescript:omega-sdk';
+
+test('redirect lookup works when the caller cwd is not the docs repository', () => {
+  const moduleUrl = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'docs.mjs')).href;
+  const script = `import { oldDocsTarget } from ${JSON.stringify(moduleUrl)}; console.log(oldDocsTarget('/future-agi/get-started/evaluation/running-your-first-eval'));`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: '/tmp', encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), '/docs/evaluation/guides/running-evaluations');
+});
 
 test('fixtures build a model without route problems', () => {
   assert.deepEqual(model.problems, []);

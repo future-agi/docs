@@ -267,10 +267,17 @@ let oldDocsMap = null;
 export function oldDocsTarget(p) {
   if (!oldDocsMap) {
     oldDocsMap = new Map();
-    try {
-      const text = fs.readFileSync(path.join(REPO_ROOT, 'src', 'lib', 'redirects.ts'), 'utf8');
-      for (const m of text.matchAll(/^\s*'(\/future-agi\/[^']+)':\s*'([^']+)'/gm)) oldDocsMap.set(m[1], m[2]);
-    } catch { /* no redirect map: the old URL stays */ }
+    const candidates = [
+      path.join(process.cwd(), 'src', 'lib', 'redirects.ts'),
+      path.join(REPO_ROOT, 'src', 'lib', 'redirects.ts'),
+    ];
+    for (const candidate of candidates) {
+      try {
+        const text = fs.readFileSync(candidate, 'utf8');
+        for (const m of text.matchAll(/^\s*'(\/future-agi\/[^']+)':\s*'([^']+)'/gm)) oldDocsMap.set(m[1], m[2]);
+        if (oldDocsMap.size) break;
+      } catch { /* try the next source-root candidate */ }
+    }
   }
   return oldDocsMap.get(String(p).replace(/\/+$/, '')) || null;
 }
