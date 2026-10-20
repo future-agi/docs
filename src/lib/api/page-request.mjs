@@ -223,7 +223,7 @@ export function uncheckedResponseContent(source) {
 /**
  * The page's request-side claims, or null when it has no <ApiPlayground>:
  * { body: [fields], sample: { present, value, error }, hidden: { present, value, error },
- *   multipart, auth: [headers], statuses: [codes], unchecked: [notes] }.
+ *   multipart, auth: [headers], statuses: [codes], unchecked: [notes], identifiers: [names] }.
  */
 export function readPageRequest(source, where = 'page') {
   const pg = parsePlayground(source, where);
@@ -243,5 +243,8 @@ export function readPageRequest(source, where = 'page') {
     auth: authHeaders(source),
     statuses: documentedStatuses(source),
     unchecked: uncheckedResponseContent(source),
+    // Every field name the page documents (request, path, response), so prose that names one of
+    // them next to a list of values is not read as listing it as a value.
+    identifiers: [...new Set([...source.matchAll(/<(?:ParamField|ResponseField)\b[^>]*?\b(?:name|body|query|path)="([^"]+)"/g)].map((m) => m[1]))],
   };
 }

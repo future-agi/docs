@@ -27,6 +27,7 @@
  * requires no field.
  */
 import { TYPE_WORDS, parseCompactShape } from './contract-compare.mjs';
+import { compareBodyClaimText, compareClaimRanges, compareEnumTokens, compareRanges, compareSampleRules, enumOf } from './prose-claims.mjs';
 
 const DRF = 'rest_framework';
 
@@ -94,7 +95,11 @@ export function applyRequestClaims(shape, claims = {}) {
       if (index === segments.length - 1) {
         const field = { ...props[key] };
         if (Object.prototype.hasOwnProperty.call(claim, 'default')) field.default = claim.default;
-        if (Array.isArray(claim.enum)) field.enum = claim.enum;
+        if (Array.isArray(claim.enum)) {
+          if (field.kind === 'array') field.items = { ...(field.items || { kind: 'string' }), enum: claim.enum };
+          else field.enum = claim.enum;
+        }
+        for (const bound of ['minimum', 'maximum']) if (typeof claim[bound] === 'number') field[bound] = claim[bound];
         props[key] = field;
         let required = [...(node.required || [])];
         if (claim.required === true && !required.includes(key)) required.push(key);
@@ -127,55 +132,12 @@ export function compareRequestClaims(page, shape, fallback = null, kind = 'body'
     const backendDefault = Object.prototype.hasOwnProperty.call(r.shape, 'default')
       ? r.shape.default
       : fallbackField?.shape?.default;
-    const backendEnum = Array.isArray(r.shape.enum) ? r.shape.enum : fallbackField?.shape?.enum;
+    const backendEnum = enumOf(r.shape) || enumOf(fallbackField?.shape);
     if (Object.prototype.hasOwnProperty.call(claim, 'default') && backendDefault !== undefined && !sameValue(claim.default, backendDefault)) {
       out.push(`${kind} field ${field.path}: documents default ${JSON.stringify(claim.default)}, but the backend default is ${JSON.stringify(backendDefault)}`);
     }
     if (Array.isArray(claim.enum) && Array.isArray(backendEnum) && !sameValue([...claim.enum].sort(), [...backendEnum].sort())) {
       out.push(`${kind} field ${field.path}: documents values ${claim.enum.join(', ')}, but the backend accepts ${backendEnum.join(', ')}`);
-    }
-  }
-  return out;
-}
-
-function sampleValue(value, path) {
-  let cur = value;
-  for (const part of path.split('.')) {
-    if (!cur || typeof cur !== 'object' || !(part in cur)) return undefined;
-    cur = cur[part];
-  }
-  return cur;
-}
-
-function validEvalName(value) {
-  if (typeof value !== 'string') return false;
-  const cleaned = value.trim();
-  return /^[a-z0-9_-]+$/.test(cleaned)
-    && !/^[-_]/.test(cleaned)
-    && !/[-_]$/.test(cleaned)
-    && !/(?:_-|-_)/.test(cleaned);
-}
-
-/** Check sample values against code-cited validators declared in the evidence file. */
-export function compareRequestClaimRanges(page, evidence) {
-  const sample = { ...(page.sample?.value || {}), ...(page.hidden?.value || {}) };
-  const valueAt = (path) => path.split('.').reduce((cur, part) => cur && typeof cur === 'object' ? cur[part] : undefined, sample);
-  const out = [];
-  for (const [path, claim] of Object.entries(evidence?.claims?.body || {})) {
-    const value = valueAt(path);
-    if (typeof value !== 'number') continue;
-    if (typeof claim.minimum === 'number' && value < claim.minimum) out.push(`Try it's request body.${path}: ${value} is below the backend minimum ${claim.minimum}`);
-    if (typeof claim.maximum === 'number' && value > claim.maximum) out.push(`Try it's request body.${path}: ${value} is above the backend maximum ${claim.maximum}`);
-  }
-  return out;
-}
-
-export function compareRequestSampleRules(page, evidence) {
-  const sample = { ...(page.sample?.value || {}), ...(page.hidden?.value || {}) };
-  const out = [];
-  for (const [path, claim] of Object.entries(evidence?.claims?.body || {})) {
-    if (claim.rule === 'eval_name' && !validEvalName(sampleValue(sample, path))) {
-      out.push(`Try it's request body.${path}: the page sample does not satisfy the backend eval-name validator`);
     }
   }
   return out;
@@ -243,6 +205,16 @@ export function compareBodyFields(fields, shape, partial = false) {
   return out;
 }
 
+/**
+ * The query parameters the backend reads: the swagger's, with the view's source-derived query
+ * serializer (backend-views.json queryContract) filling the ones the swagger does not list.
+ */
+export function queryShapes(swaggerQuery, contract) {
+  const out = new Map(swaggerQuery || []);
+  for (const [name, p] of Object.entries(contract?.parameters || {})) if (!out.has(name)) out.set(name, p);
+  return out;
+}
+
 /** Compare query field requiredness and type words with the backend serializer. */
 export function compareQueryFields(fields, query) {
   const out = [];
@@ -292,19 +264,6 @@ export function compareBodyReadValue(value, contract, at = "Try it's request bod
   return out;
 }
 
-/** Semantic claims that are proven by a backend citation but cannot be represented in OpenAPI. */
-export function compareBodyClaimText(fields, claims = {}) {
-  const out = [];
-  for (const field of fields || []) {
-    const claim = claims[field.path];
-    if (!claim?.rule) continue;
-    if (claim.rule === 'select_all_ignored' && /\bexclusion\s+mode\b|except\s+(?:those|the)\s+in\s+scenario_ids/i.test(field.description || '')) {
-      out.push(`body field ${field.path}: the page claims exclusion-mode behavior, but the backend ignores select_all`);
-    }
-  }
-  return out;
-}
-
 /**
  * Problems for one page. `page` is readPageRequest's result; `req` the backend's request contract
  * for the operation (undefined: the route check reports the missing route); `ev` the page's evidence
@@ -349,11 +308,17 @@ export function compareRequest(page, req, ev = {}, view = null, lookup = null) {
       out.push(`content type: the backend reads ${multipart ? 'multipart/form-data' : 'JSON'}, the page sends ${page.multipart ? 'multipart/form-data' : 'JSON'}`);
     }
   }
-  out.push(...compareQueryFields(page.query, req.query));
-  out.push(...compareRequestClaims(page, req.query, null, 'query'));
+  const query = queryShapes(req.query, view?.queryContract);
+  out.push(...compareQueryFields(page.query, query));
+  out.push(...compareRequestClaims(page, query, null, 'query'));
+  const fieldNames = new Set([...page.body.map((f) => f.path), ...page.body.map((f) => f.name), ...page.query.map((f) => f.path), ...(page.identifiers || [])]);
+  const bodyShape = (f) => (body ? (fieldAt(body, f.path).shape ?? null) : null);
+  out.push(...compareEnumTokens(page.body, bodyShape, fieldNames));
+  out.push(...compareEnumTokens(page.query, (f) => query.get(f.path) || null, fieldNames));
+  out.push(...compareRanges(page, bodyShape));
+  out.push(...compareClaimRanges(page, ev));
   out.push(...compareBodyClaimText(page.body, ev.claims?.body || {}));
-  out.push(...compareRequestClaimRanges(page, ev));
-  out.push(...compareRequestSampleRules(page, ev));
+  out.push(...compareSampleRules(page, ev));
 
   // Every status the handler can send is part of the public contract, not only statuses the page names.
   const scanned = new Set(view?.scan?.sends || []);
