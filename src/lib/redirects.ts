@@ -488,6 +488,44 @@ export const redirectMap: Record<string, string> = {
   '/docs/tracing/auto/togetherai': '/docs/integrations/traceai/togetherai',
   '/docs/tracing/auto/vercel': '/docs/integrations/traceai/vercel',
   '/docs/tracing/auto/vertexai': '/docs/integrations/traceai/vertexai',
+
+  // Omega pages the release-line sync (release/omega-launch 2afe4a0cc) no longer generates.
+  // The tutorials were written on Omega's development line and never merged into the release
+  // line, so their tested examples are not part of the release; they go to the tutorials index
+  // until they land there. The memory comparison log is excluded by Omega's own builder, which
+  // sends it to the reader's version of the comparison.
+  '/docs/omega/reference/memory/06-comparison': '/docs/omega/help/background/memory-comparison',
+  '/docs/omega/tutorials/company-brain': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/content-builder': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/contract-review': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/corrective-rag': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/daily-briefing': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/drug-label-assistant': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/enrich-a-list': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/filing-analyst': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/general-agent': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/hr-policy-assistant': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/investment-committee': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/issue-to-pull-request': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/job-matcher': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/knowledge-router': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/lead-qualifier': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/local-deep-researcher': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/meeting-notes-to-actions': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/memory-benchmark': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/memory-that-consolidates': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/orders-and-returns': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/podcast-from-article': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/quiz-generator': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/regulation-qa': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/review-a-pull-request': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/shopping-assistant': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/simulate-users': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/trial-matcher': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/trip-planner': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/tutor-that-remembers': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/voice-311-line': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/voice-companion': '/docs/omega/tutorials',
 };
 
 /**
