@@ -11,20 +11,33 @@ import path from 'node:path';
 const [PW_DIR, SITE, OUT, SHOTS] = process.argv.slice(2);
 const { chromium, firefox, webkit } = createRequire(path.join(PW_DIR, 'package.json'))('playwright');
 
+// Fix round 1 of r4 docs r3 verify2: every page this round changed, plus createruntest (minItems) and
+// update-label (the misattributed 402 citation). `body` checks what Send put in the request.
+const U = (n) => `550e8400-e29b-41d4-a716-4466554400${n}`;
 const PAGES = [
-  { path: 'annotations/scores/create-score', method: 'POST', send: '/model-hub/scores/', codes: ['400', '404', '409'], text: 'that score is updated instead' },
-  { path: 'annotations/scores/bulk-create-scores', method: 'POST', send: '/model-hub/scores/bulk/', codes: ['400'], text: 'observation_span' },
-  { path: 'annotations/scores/delete-score', method: 'DELETE', send: '/model-hub/scores/', codes: ['400'], text: 'soft-delete', path_params: { id: '550e8400-e29b-41d4-a716-446655440000' } },
-  { path: 'personas/createpersona', method: 'POST', send: '/simulate/api/personas/create/', codes: ['400'], text: '13-17' },
-  { path: 'personas/updatepersona', method: 'PATCH', send: '/simulate/api/personas/', codes: ['403', '404'], text: 'does not check the values', path_params: { persona_id: '550e8400-e29b-41d4-a716-446655440020' } },
-  { path: 'run-tests/createruntest', method: 'POST', send: '/simulate/run-tests/create/', codes: ['402', '403'], text: 'Your plan does not include voice simulation' },
-  { path: 'run-tests/executeruntest', method: 'POST', send: '/simulate/run-tests/', codes: ['402', '403'], text: 'Your plan does not include voice simulation', path_params: { run_test_id: '550e8400-e29b-41d4-a716-446655440030' } },
-  { path: 'run-tests/reruntestexecutions', method: 'POST', send: '/simulate/run-tests/', codes: ['402', '403'], text: 'Your plan does not include voice simulation', path_params: { run_test_id: '550e8400-e29b-41d4-a716-446655440030' } },
-  { path: 'test-executions/reruncalls', method: 'POST', send: '/simulate/test-execution/', codes: ['402', '403'], text: 'Your plan does not include voice simulation', path_params: { test_execution_id: '550e8400-e29b-41d4-a716-446655440031' } },
-  { path: 'dataset-evals/add-dataset-eval', method: 'POST', send: '/model-hub/', codes: ['402'], text: 'Turing or Protect model', path_params: { dataset_id: '550e8400-e29b-41d4-a716-446655440041' } },
-  { path: 'dataset-evals/edit-and-run-eval', method: 'POST', send: '/model-hub/', codes: ['402'], text: 'Turing or Protect model', path_params: { dataset_id: '550e8400-e29b-41d4-a716-446655440041', eval_id: '550e8400-e29b-41d4-a716-446655440042' } },
-  { path: 'agent-definitions/fetchassistantfromprovider', method: 'POST', send: '/simulate/api/agent-definition-operations/fetch_assistant_from_provider/', codes: ['400'], text: 'bland' },
-  { path: 'annotations/labels/update-label', method: 'PUT', send: '/model-hub/annotations-labels/', codes: [], text: 'cannot be changed after creation', path_params: { id: '550e8400-e29b-41d4-a716-446655440043' } },
+  { path: 'annotations/scores/create-score', method: 'POST', codes: ['400', '404', '409'], text: 'Defaults to human', once: 'Defaults to', body: (b) => (b.value && b.value.rating === 5 ? null : `value ${JSON.stringify(b.value)}`) },
+  { path: 'annotations/scores/bulk-create-scores', method: 'POST', codes: ['400', '404', '409'], text: 'Accepted but ignored', body: (b) => (Array.isArray(b.scores) && b.scores.length === 2 && b.scores[0].value?.rating === 4 && b.scores[1].label_id && !('notes' in b) ? null : `scores ${JSON.stringify(b.scores)} notes ${'notes' in b}`) },
+  { path: 'personas/createpersona', method: 'POST', codes: ['400'], text: 'accent_choices' },
+  { path: 'personas/updatepersona', method: 'PATCH', codes: ['403', '404'], text: 'age_group_choices', path_params: { persona_id: U(20) } },
+  { path: 'personas/listpersonas', method: 'GET', codes: ['400'], text: 'Any other value answers 400' },
+  { path: 'dataset-evals/list-dataset-evals', method: 'GET', codes: [], text: 'previously_configured', path_params: { dataset_id: U(41) } },
+  { path: 'test-executions/gettestexecutiondetails', method: 'GET', codes: [], text: 'not_between', path_params: { test_execution_id: U(31) } },
+  { path: 'scenarios/createscenario', method: 'POST', codes: ['400', '402'], text: 'Synthetic Data' },
+  { path: 'scenarios/addscenariorowswithai', method: 'POST', codes: ['400', '402', '404'], text: 'Agentic Evaluations', path_params: { scenario_id: U(32) } },
+  { path: 'annotations/queues/create-queue', method: 'POST', codes: ['400', '402'], text: 'limit on annotation queues' },
+  { path: 'annotations/queues/get-or-create-default', method: 'POST', codes: ['402', '404'], text: 'creating or restoring one' },
+  { path: 'annotations/queues/add-label', method: 'POST', codes: ['402', '404'], text: 'Required Labels', path_params: { id: U(50) } },
+  { path: 'annotations/queues/update-queue', method: 'PATCH', codes: ['403', '404'], text: 'Whether review is required', absent: 'Payment Required', path_params: { id: U(51) } },
+  { path: 'agent-definitions/fetchassistantfromprovider', method: 'POST', codes: ['400', '402'], text: 'Voice Simulation' },
+  { path: 'agent-definitions/createagentdefinition', method: 'POST', codes: [], text: 'does not check the value against a list' },
+  { path: 'agent-versions/createagentversion', method: 'POST', codes: [], text: 'does not check the value against a list', path_params: { agent_id: U(52) } },
+  { path: 'custom-eval-configs/create-custom-eval-config', method: 'POST', codes: [], text: 'This endpoint does not check the value' },
+  { path: 'custom-eval-configs/update-custom-eval-config', method: 'PATCH', codes: [], text: 'This endpoint does not check the value', path_params: { id: U(53) } },
+  { path: 'datasets/add-rows-from-huggingface', method: 'POST', codes: [], text: 'for example train', path_params: { id: U(54) } },
+  { path: 'datasets/create-dataset-from-huggingface', method: 'POST', codes: [], text: 'for example train' },
+  { path: 'run-tests/executeruntest', method: 'POST', codes: ['402', '403'], text: 'does not change selection', path_params: { run_test_id: U(30) }, body: (b) => ('select_all' in b ? 'Try it sends select_all' : null) },
+  { path: 'run-tests/createruntest', method: 'POST', codes: ['402', '403'], text: 'Your plan does not include voice simulation', body: (b) => (Array.isArray(b.scenario_ids) && b.scenario_ids.length === 1 ? null : `scenario_ids ${JSON.stringify(b.scenario_ids)}`) },
+  { path: 'annotations/labels/update-label', method: 'PUT', codes: ['400', '404'], text: 'cannot be changed after creation', absent: 'Payment Required', path_params: { id: U(43) } },
 ];
 
 // A mock API: records every request and answers 200 {"status": true, "result": {}} with CORS.
@@ -63,11 +76,15 @@ for (const [name, engine] of Object.entries(engines)) {
           const body = await page.locator('body').innerText();
           if (!body.includes(pg.text)) r.problems.push(`text missing: ${pg.text}`);
           for (const code of pg.codes) if (!new RegExp(`\\b${code}\\b`).test(body)) r.problems.push(`error code ${code} not shown`);
+          if (pg.absent && body.includes(pg.absent)) r.problems.push(`shows ${pg.absent}`);
+          if (pg.once && body.split(pg.once).length - 1 !== 1) r.problems.push(`"${pg.once}" shown ${body.split(pg.once).length - 1} times`);
+          const optionalStatus = await page.evaluate(() => [...document.querySelectorAll('.fapi-param')].filter((el) => /^\d{3}$/.test((el.querySelector('.fapi-param-name')?.textContent || '').trim()) && el.querySelector('.fapi-param-optional, .fapi-param-required')).length);
+          if (optionalStatus) r.problems.push(`${optionalStatus} Errors rows show Optional or Required`);
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
           if (overflow > 1) r.problems.push(`horizontal overflow ${overflow}px`);
           const badge = await page.evaluate((m) => [...document.querySelectorAll('main *')].some((el) => el.children.length === 0 && el.textContent.trim() === m), pg.method);
           if (!badge) r.problems.push(`no ${pg.method} badge`);
-          if (scheme === 'light' && name === 'chromium') await page.screenshot({ path: path.join(SHOTS, `${pg.path.replace(/\//g, '_')}-${width}.png`) });
+          if (scheme === 'light' && (name === 'chromium' || name === 'webkit')) await page.screenshot({ path: path.join(SHOTS, `${name}-${pg.path.replace(/\//g, '_')}-${width}.png`) });
           // Try it: open, fill path parameters, point the base at the mock, send.
           const tryIt = page.getByRole('button', { name: /try it/i }).first();
           if (await tryIt.count()) {
@@ -96,6 +113,13 @@ for (const [name, engine] of Object.entries(engines)) {
                 if (sent[0].url.split('?')[0] !== expected) r.problems.push(`Send went to ${sent[0].url}, expected ${expected}`);
                 if (/\{[^}]+\}/.test(decodeURIComponent(sent[0].url))) r.problems.push(`unfilled placeholder in ${sent[0].url}`);
                 if (Array.isArray(r.sent.keys) && r.sent.keys.some((k) => /[a-z][A-Z]/.test(k))) r.problems.push(`camelCase body key ${r.sent.keys}`);
+                if (pg.body) {
+                  let parsed = null;
+                  try { parsed = JSON.parse(sent[0].body || '{}'); } catch { r.problems.push('Send body is not JSON'); }
+                  const bad = parsed && pg.body(parsed);
+                  if (bad) r.problems.push(`Send body: ${bad}`);
+                  if (parsed && name === 'chromium' && width === 1280 && scheme === 'light') r.body = parsed;
+                }
               }
             } else r.tryIt = 'no base URL field';
           } else r.tryIt = 'no Try it button';

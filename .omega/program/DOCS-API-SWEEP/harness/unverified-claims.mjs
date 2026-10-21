@@ -23,7 +23,9 @@ for (const pg of readContractPages(ROOT)) {
     if (f.kind === 'body') { const r = body ? fieldAt(body, f.path) : { missing: true }; shape = r.missing ? null : r.shape; }
     else shape = req?.query?.get(f.path) || views[pg.rel]?.queryContract?.parameters?.[f.path] || null;
     const items = shape?.kind === 'array' ? shape.items : null;
-    const be = shape?.enum || items?.enum || e.claims?.[f.kind]?.[f.path]?.enum;
+    const cited = e.claims?.[f.kind]?.[f.path] || {};
+    // suggested and handled lists are cited too (value-lists.mjs compares the prose with them).
+    const be = shape?.enum || items?.enum || cited.enum || cited.suggested || cited.handled;
     const bd = shape && Object.prototype.hasOwnProperty.call(shape, 'default') ? shape.default : e.claims?.[f.kind]?.[f.path]?.default;
     const miss = [];
     if (f.claim.enum && !be) miss.push(`enum ${JSON.stringify(f.claim.enum)}`);
