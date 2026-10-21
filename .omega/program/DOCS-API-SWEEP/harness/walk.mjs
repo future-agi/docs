@@ -27,7 +27,7 @@ const PAGES = [
   { path: 'annotations/queues/create-queue', method: 'POST', codes: ['400', '402'], text: 'limit on annotation queues' },
   { path: 'annotations/queues/get-or-create-default', method: 'POST', codes: ['402', '404'], text: 'creating or restoring one' },
   { path: 'annotations/queues/add-label', method: 'POST', codes: ['402', '404'], text: 'Required Labels', path_params: { id: U(50) } },
-  { path: 'annotations/queues/update-queue', method: 'PATCH', codes: ['403', '404'], text: 'Whether review is required', absent: 'Payment Required', path_params: { id: U(51) } },
+  { path: 'annotations/queues/update-queue', method: 'PUT', codes: ['403', '404'], text: 'Whether review is required', absent: 'Payment Required', path_params: { id: U(51) } },
   { path: 'agent-definitions/fetchassistantfromprovider', method: 'POST', codes: ['400', '402'], text: 'Voice Simulation' },
   { path: 'agent-definitions/createagentdefinition', method: 'POST', codes: [], text: 'does not check the value against a list' },
   { path: 'agent-versions/createagentversion', method: 'POST', codes: [], text: 'does not check the value against a list', path_params: { agent_id: U(52) } },
@@ -56,7 +56,11 @@ await new Promise((r) => mock.listen(0, '127.0.0.1', r));
 const MOCK = `http://127.0.0.1:${mock.address().port}`;
 
 const results = [];
-const engines = { chromium, firefox, webkit };
+// WALK_ENGINES=chromium,firefox runs a subset; the results file is rewritten after every view, so a
+// stopped walk keeps what it saw.
+const wanted = (process.env.WALK_ENGINES || 'chromium,firefox,webkit').split(',');
+const engines = Object.fromEntries(Object.entries({ chromium, firefox, webkit }).filter(([n]) => wanted.includes(n)));
+const save = () => fs.writeFileSync(OUT, JSON.stringify({ site: SITE, engines: Object.keys(engines), views: results.length, failed: results.filter((r) => r.problems.length).length, results }, null, 1));
 for (const [name, engine] of Object.entries(engines)) {
   const browser = await engine.launch({ headless: true });
   for (const width of [1280, 390]) {
@@ -71,7 +75,9 @@ for (const [name, engine] of Object.entries(engines)) {
         page.on('request', (r) => { if (/api\.futureagi\.com/.test(r.url())) external.push(r.url()); });
         const r = { engine: name, width, scheme, page: pg.path, problems: [] };
         try {
-          const resp = await page.goto(`${SITE}/docs/api/${pg.path}`, { waitUntil: 'load' });
+          // The trailing slash is the built page itself (a static server answers the bare path with a
+          // 301, which WebKit stalled on behind python's http.server on a loaded host).
+          const resp = await page.goto(`${SITE}/docs/api/${pg.path}/`, { waitUntil: 'load' });
           if (resp.status() !== 200) r.problems.push(`status ${resp.status()}`);
           const body = await page.locator('body').innerText();
           if (!body.includes(pg.text)) r.problems.push(`text missing: ${pg.text}`);
@@ -129,6 +135,7 @@ for (const [name, engine] of Object.entries(engines)) {
         if (errors.length) r.problems.push(...errors.slice(0, 3));
         if (external.length) r.problems.push(`request to api.futureagi.com: ${external[0]}`);
         results.push(r);
+        save();
         await page.close();
       }
       await context.close();
@@ -138,7 +145,7 @@ for (const [name, engine] of Object.entries(engines)) {
 }
 mock.close();
 const failed = results.filter((r) => r.problems.length);
-fs.writeFileSync(OUT, JSON.stringify({ site: SITE, views: results.length, failed: failed.length, results }, null, 1));
+save();
 console.log(`${results.length} views, ${failed.length} with problems`);
 for (const r of failed.slice(0, 30)) console.log(`${r.engine} ${r.width} ${r.scheme} ${r.page}: ${r.problems.join(' | ')}`);
 const noTry = results.filter((r) => r.tryIt);
