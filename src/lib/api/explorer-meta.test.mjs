@@ -208,6 +208,23 @@ test('Send adds a missing documented field to the body only when it is a top-lev
   assert.match(build, /for \(var mk in currentBodyMeta\) \{\s*if \(currentBodyMeta\.hasOwnProperty\(mk\) && currentBodyMeta\[mk\]\.top &&/);
 });
 
+test('a body with no required field starts with the fields its sample fills (add-items sent no items)', () => {
+  assert.match(fnSource('buildBodyForm'), /attachOptionalPickers\(bodyFields\);\s*if \(requiredKeys\.length === 0\) addSampleOptionals\(sample, optionalKeys\);\s*\}$/);
+  const bodyFields = new El(['apx-body-fields']);
+  const nested = bodyFields.add(new El(['apx-field'])).add(new El(['apx-optional-picker'], { 'data-prefix': 'items' }));
+  const picker = bodyFields.add(new El(['apx-optional-picker'], { 'data-prefix': '' }));
+  const clicked = [];
+  for (const key of ['items', 'project_id', 'note', 'flag', 'deep']) {
+    const item = picker.add(new El(['apx-optional-item'], { 'data-opt-key': key }));
+    item.click = () => clicked.push(key);
+  }
+  nested.add(new El(['apx-optional-item'], { 'data-opt-key': 'items' })).click = () => clicked.push('nested items');
+  const addSampleOptionals = new Function('bodyFields', `${fnSource('addSampleOptionals')}\nreturn addSampleOptionals;`)(bodyFields);
+  // project_id is a documented field the sample lacks (merged in as ''); note is filled empty.
+  addSampleOptionals({ items: [{ source_type: 'trace' }], note: '', flag: false, deep: {} }, ['items', 'project_id', 'note', 'flag', 'deep']);
+  assert.deepEqual(clicked, ['items', 'flag', 'deep']);
+});
+
 test('the markup this test builds is the markup the components render', () => {
   const pf = read('src/components/docs/ParamField.astro');
   const order = ['<div class="fapi-param param-field" data-kind={paramKind}>', '<div class="fapi-param-header">', 'class="fapi-param-name param-name"',
