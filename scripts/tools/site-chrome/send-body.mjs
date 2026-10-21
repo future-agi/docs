@@ -42,12 +42,22 @@ export function sendBodyChecks({ BASE, check, newPage, REPO }) {
         sent.push({ method: req.method(), type: (await req.allHeaders())['content-type'] || '', body: req.postData() });
         await r.fulfill({ status: 200, contentType: 'application/json', body: '{"status":true,"result":{}}' });
       });
+      // newPage aborts every request to another origin; a fetch that tries to leave (Send to the
+      // default base, api.futureagi.com) is named in the failure, so it cannot pass as a slow Send.
+      const offsite = [];
+      page.on('request', (r) => {
+        if (r.resourceType() === 'fetch' && new URL(r.url()).origin !== new URL(BASE).origin) offsite.push(r.url());
+      });
       const res = await page.goto(BASE + pg.route, { waitUntil: 'load', timeout: 120000 });
       check('A4', res && res.status() === 200, `${where}: HTTP ${res?.status()}`);
       const tryBtn = page.locator('.apg-try-btn:visible').first();
       await tryBtn.scrollIntoViewIfNeeded();
       await tryBtn.click();
       await page.locator('#api-explorer:not([inert])').waitFor({ timeout: 10000 });
+      // Opening moves focus to Send 50 ms later (openApiExplorer). A fill that straddles that move
+      // types into the button, the base keeps its default and Send goes to api.futureagi.com (WebKit
+      // and Firefox, about one page in 90 on a loaded host). Act once the drawer has settled.
+      await page.waitForFunction(() => document.activeElement?.id === 'apx-send-top', null, { timeout: 5000 }).catch(() => {});
       await page.evaluate((value) => {
         for (const input of document.querySelectorAll('#api-explorer .apx-path-input')) {
           input.value = value;
@@ -55,10 +65,19 @@ export function sendBodyChecks({ BASE, check, newPage, REPO }) {
         }
       }, PATH_VALUE);
       await page.fill('#apx-url-base', BASE + '/__mock-api');
+      const typed = await page.inputValue('#apx-url-base');
+      if (typed !== BASE + '/__mock-api') { check('A4', false, `${where}: the base field holds ${typed} after typing the local URL`); return; }
       await page.click('#apx-send-top');
       await page.waitForFunction(() => !document.getElementById('apx-send-top').disabled, null, { timeout: 5000 }).catch(() => {});
-      for (let i = 0; i < 20 && !sent.length; i++) await page.waitForTimeout(100);
-      if (sent.length !== 1) { check('A4', false, `${where}: Send made ${sent.length} requests`); return; }
+      // Up to 10 s for the request: on a loaded host (load average 140, three browsers at once) a
+      // 2 s wait missed 13 pages in Firefox that all sent on the rerun.
+      for (let i = 0; i < 100 && !sent.length; i++) await page.waitForTimeout(100);
+      if (sent.length !== 1) {
+        const base = await page.inputValue('#apx-url-base').catch(() => '?');
+        const left = offsite.length ? `; ${offsite.length} fetch(es) to another host, first ${offsite[0]}` : '';
+        check('A4', false, `${where}: Send made ${sent.length} requests (base field ${base}${left})`);
+        return;
+      }
       const [req] = sent;
       check('A4', req.method === pg.method, `${where}: Send used ${req.method}, the page says ${pg.method}`);
       // No body is right only when the page asks for none: its sample fills nothing and no top-level
