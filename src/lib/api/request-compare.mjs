@@ -27,7 +27,11 @@
  * requires no field.
  */
 import { TYPE_WORDS, parseCompactShape } from './contract-compare.mjs';
-import { compareBodyClaimText, compareClaimRanges, compareEnumTokens, compareRanges, compareSampleRules, enumOf } from './prose-claims.mjs';
+import { IGNORED_SAYS, compareBodyClaimText, compareClaimRanges, compareEnumTokens, compareRanges, compareSampleRules, enumOf } from './prose-claims.mjs';
+import { compareValueLists } from './value-lists.mjs';
+import { compareQueryFields, compareQueryRanges, queryShapes } from './query-compare.mjs';
+
+export { compareQueryFields, compareQueryRanges, queryShapes };
 
 const DRF = 'rest_framework';
 
@@ -100,6 +104,8 @@ export function applyRequestClaims(shape, claims = {}) {
           else field.enum = claim.enum;
         }
         for (const bound of ['minimum', 'maximum']) if (typeof claim[bound] === 'number') field[bound] = claim[bound];
+        // A ListField(allow_empty=False) or a validate_* that refuses [] (the swagger has no minItems).
+        if (Number.isInteger(claim.minItems)) field.minItems = claim.minItems;
         props[key] = field;
         let required = [...(node.required || [])];
         if (claim.required === true && !required.includes(key)) required.push(key);
@@ -133,6 +139,7 @@ export function compareRequestClaims(page, shape, fallback = null, kind = 'body'
       ? r.shape.default
       : fallbackField?.shape?.default;
     const backendEnum = enumOf(r.shape) || enumOf(fallbackField?.shape);
+    if (claim.defaults) out.push(`${kind} field ${field.path}: states two defaults, ${claim.defaults.map((v) => JSON.stringify(v)).join(' and ')}`);
     if (Object.prototype.hasOwnProperty.call(claim, 'default') && backendDefault !== undefined && !sameValue(claim.default, backendDefault)) {
       out.push(`${kind} field ${field.path}: documents default ${JSON.stringify(claim.default)}, but the backend default is ${JSON.stringify(backendDefault)}`);
     }
@@ -207,34 +214,14 @@ export function compareBodyFields(fields, shape, partial = false) {
   return out;
 }
 
+const under = (path, prefixes = []) => prefixes.some((p) => path === p || path.startsWith(`${p}.`));
+
 /**
- * The query parameters the backend reads: the swagger's, with the view's source-derived query
- * serializer (backend-views.json queryContract) filling the ones the swagger does not list.
+ * Compare the fields a custom handler reads after serializer validation with page documentation. A
+ * field under an `opaque` part (handed whole to other code) counts as read. A field the handler does
+ * not read may stand on the page only when its description says so (IGNORED_SAYS: "ignored", "does
+ * not change ...").
  */
-export function queryShapes(swaggerQuery, contract) {
-  const out = new Map(swaggerQuery || []);
-  for (const [name, p] of Object.entries(contract?.parameters || {})) if (!out.has(name)) out.set(name, p);
-  return out;
-}
-
-/** Compare query field requiredness and type words with the backend serializer. */
-export function compareQueryFields(fields, query) {
-  const out = [];
-  for (const field of fields || []) {
-    const shape = query?.get(field.path);
-    if (!shape) continue;
-    if (!!field.required !== !!shape.required) {
-      out.push(`query field ${field.path}: the page marks it ${field.required ? 'required' : 'optional'}; the backend marks it ${shape.required ? 'required' : 'optional'}`);
-    }
-    const word = TYPE_WORDS[shape.kind];
-    if (word && field.type && !word.test(field.type)) {
-      out.push(`query field ${field.path}: typed ${JSON.stringify(field.type)}; the backend takes ${shape.kind}`);
-    }
-  }
-  return out;
-}
-
-/** Compare the fields a custom handler reads after serializer validation with page documentation. */
 export function compareBodyReads(fields, contract) {
   if (!contract?.complete) return [];
   const documented = new Set((fields || []).map((field) => field.path));
@@ -243,7 +230,8 @@ export function compareBodyReads(fields, contract) {
   const out = [];
   for (const field of fields || []) {
     if (structural.has(field.path) || contract.reads.includes(field.path) || contract.reads.some((read) => read.startsWith(`${field.path}.`))) continue;
-    if (!leaves.includes(field.path)) out.push(`body field ${field.path}: the serializer accepts it, but the handler does not read it`);
+    if (under(field.path, contract.opaque) || leaves.includes(field.path) || IGNORED_SAYS.test(field.description || '')) continue;
+    out.push(`body field ${field.path}: the serializer accepts it, but the handler does not read it (say so on the page, or remove it)`);
   }
   return out;
 }
@@ -256,6 +244,7 @@ export function compareBodyReadValue(value, contract, at = "Try it's request bod
     if (!node || typeof node !== 'object' || Array.isArray(node)) return;
     for (const [key, child] of Object.entries(node)) {
       const path = prefix ? `${prefix}.${key}` : key;
+      if (under(path, contract.opaque)) continue;
       const exact = contract.reads.includes(path);
       const nested = contract.reads.some((read) => read.startsWith(`${path}.`));
       if (!exact && !nested) out.push(`${at}.${path}: the handler does not read this value`);
@@ -310,22 +299,27 @@ export function compareRequest(page, req, ev = {}, view = null, lookup = null) {
       out.push(`content type: the backend reads ${multipart ? 'multipart/form-data' : 'JSON'}, the page sends ${page.multipart ? 'multipart/form-data' : 'JSON'}`);
     }
   }
-  const query = queryShapes(req.query, view?.queryContract);
+  const query = queryShapes(req.query, view?.queryContract, ev.claims?.query);
   out.push(...compareQueryFields(page.query, query));
+  out.push(...compareQueryRanges(page, query));
   out.push(...compareRequestClaims(page, query, null, 'query'));
   const fieldNames = new Set([...page.body.map((f) => f.path), ...page.body.map((f) => f.name), ...page.query.map((f) => f.path), ...(page.identifiers || [])]);
   const bodyShape = (f) => (body ? (fieldAt(body, f.path).shape ?? null) : null);
   out.push(...compareEnumTokens(page.body, bodyShape, fieldNames));
   out.push(...compareEnumTokens(page.query, (f) => query.get(f.path) || null, fieldNames));
+  out.push(...compareValueLists(page.body, bodyShape, (f) => ev.claims?.body?.[f.path] || null, fieldNames));
+  out.push(...compareValueLists(page.query, (f) => query.get(f.path) || null, (f) => ev.claims?.query?.[f.path] || null, fieldNames));
   out.push(...compareRanges(page, bodyShape));
   out.push(...compareClaimRanges(page, ev));
   out.push(...compareBodyClaimText(page.body, ev.claims?.body || {}));
   out.push(...compareSampleRules(page, ev));
 
   // Every status the handler can send is part of the public contract, not only statuses the page names.
+  // A code the scan reaches but the view cannot send is waived only by a cited `sent: false` (the
+  // review_workflow gate: check_ee_feature returns early for a feature that needs no license).
   const scanned = new Set(view?.scan?.sends || []);
   for (const code of scanned) {
-    if (code >= 400 && !page.statuses.includes(code) && !ev.statuses?.[code]?.sent) {
+    if (code >= 400 && !page.statuses.includes(code) && !('sent' in (ev.statuses?.[code] || {}))) {
       out.push(`status ${code}: the handler can send it, but the page does not document it`);
     }
   }

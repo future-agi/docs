@@ -55,6 +55,7 @@ export function requestFields(source) {
           name: field.name,
           type: field.type,
           required: field.required,
+          default: field.default,
           description: field.description,
           order: field.order,
         });
@@ -87,6 +88,8 @@ export function requestFields(source) {
       path: body !== null && parent ? `${parent}.${body}` : name,
       type: attr(tag, 'type'),
       required: hasFlag(tag, 'required'),
+      // ParamField renders default="x" as a "Defaults to x" badge: a default claim like the prose's.
+      default: attr(tag, 'default'),
       start: match.index + tag.length,
       open: match.index,
       children: [],
@@ -142,6 +145,11 @@ export function requestClaims(source) {
     if (defaults) {
       const value = scalarClaim(defaults[1]);
       if (value !== null || /^null$/i.test(defaults[1])) claim.default = value;
+    }
+    if (field.default !== null && field.default !== undefined) {
+      const value = scalarClaim(field.default);
+      if ('default' in claim && JSON.stringify(claim.default) !== JSON.stringify(value)) claim.defaults = [value, claim.default];
+      claim.default = value;
     }
     if (marker) {
       const beforeDefault = text.slice(marker.index + marker[0].length).split(/\bdefaults?\b/i)[0];
@@ -233,9 +241,18 @@ export function readPageRequest(source, where = 'page') {
     if (r.present) { try { r.value = evaluateLiteral(text); } catch (e) { r.error = e.message; } }
     return r;
   };
+  let params = [];
+  if (pg.parametersSource) {
+    try {
+      const value = evaluateLiteral(pg.parametersSource);
+      if (Array.isArray(value)) params = value.filter((p) => p && typeof p === 'object').map((p) => ({ name: p.name, in: p.in, description: p.description || '' }));
+    } catch { /* page-contract.mjs reports a parameters prop that does not evaluate */ }
+  }
   return {
     body: bodyFields(source),
     query: queryFields(source),
+    // The Try it `parameters` prop: [{ name, in, description }].
+    params,
     claims: requestClaims(source),
     sample: literal(pg.requestBodySource),
     hidden: literal(pg.hiddenFieldsSource),

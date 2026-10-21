@@ -17,7 +17,8 @@
 import { findClass, resolveView, urlRoutes } from './django-urls.mjs';
 import { classBases, classMethods, pythonSymbolSource } from './python-source.mjs';
 import { scanHandler } from './status-scan.mjs';
-import { functionResolver } from './python-calls.mjs';
+import { classResolver, functionResolver } from './python-calls.mjs';
+import { bodyReadContract } from './body-reads.mjs';
 
 export const VIEWS_FILE = 'src/data/api/backend-views.json';
 export const SETTINGS_FILE = 'futureagi/tfc/settings/settings.py';
@@ -113,89 +114,6 @@ function querySerializerShape(readFile, file, name, seen = new Set()) {
   return { fields: [...fields].sort(), parameters, strict };
 }
 
-/**
- * Read body keys that a custom validated handler actually consumes. A serializer describes what
- * DRF will accept; this second contract describes what the handler reads after validation. It is
- * intentionally conservative: when the whole validated mapping is passed to another helper or a
- * serializer, the reader cannot prove which keys that helper consumes, so it returns null rather
- * than making a false claim. Direct dictionary reads are enough to catch accepted-but-dropped
- * fields such as CreateEmptyDatasetView.row and the run-prompt sampling fields.
- */
-function bodyReadContract(readFile, view) {
-  if (!view?.validates?.request || view.handlerFrom === 'rest_framework') return null;
-  const [file, cls] = String(view.handlerFrom).split(':');
-  if (!file || !cls) return null;
-  let text;
-  try { text = readFile(file); } catch { return null; }
-  const classSource = pythonSymbolSource(text, cls);
-  const handlerSource = pythonSymbolSource(text, `${cls}.${view.handler}`);
-  if (!classSource || !handlerSource) return null;
-
-  // `validated_data` is the decorator's canonical mapping. Some older handlers alias it to data,
-  // and a few read request.data directly. Only data aliases proven by an assignment are roots.
-  const source = handlerSource.replace(/\s+/g, ' ');
-  const aliases = new Map([['validated_data', '']]);
-  const rootAssignment = /\b([A-Za-z_]\w*)\s*=\s*request\.(?:validated_data|data)\b/g;
-  let m;
-  while ((m = rootAssignment.exec(source))) aliases.set(m[1], '');
-  if (/\brequest\.data\b/.test(source)) aliases.set('request.data', '');
-
-  // Follow indexed and .get() aliases, including get() calls with a default argument.
-  const aliasPatterns = [
-    /\b([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)\s*\[\s*["']([^"']+)["']\s*\]/g,
-    /\b([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)\s*\.\s*get\(\s*["']([^"']+)["']/g,
-    /\bfor\s+([A-Za-z_]\w*)\s+in\s+([A-Za-z_]\w*)\b/g,
-  ];
-  let changed = true;
-  let rounds = 0;
-  while (changed && rounds++ < 20) {
-    changed = false;
-    for (const pattern of aliasPatterns) {
-      pattern.lastIndex = 0;
-      while ((m = pattern.exec(source))) {
-        const parent = aliases.get(m[2]);
-        if (parent === undefined || (m[1] === m[2] && aliases.get(m[1]) === '')) continue;
-        const next = m[3] === undefined ? parent : parent ? `${parent}.${m[3]}` : m[3];
-        if (!aliases.has(m[1]) || aliases.get(m[1]) !== next) {
-          aliases.set(m[1], next);
-          changed = true;
-        }
-      }
-    }
-  }
-
-  const reads = new Set();
-  const accessPatterns = [
-    /\b([A-Za-z_]\w*)\s*\[\s*["']([^"']+)["']\s*\]/g,
-    /\b([A-Za-z_]\w*)\s*\.\s*get\(\s*["']([^"']+)["']/g,
-  ];
-  for (const [name, prefix] of aliases) {
-    if (name === 'request.data') continue;
-    for (const pattern of accessPatterns) {
-      pattern.lastIndex = 0;
-      while ((m = pattern.exec(source))) {
-        if (m[1] !== name) continue;
-        reads.add(prefix ? `${prefix}.${m[2]}` : m[2]);
-      }
-    }
-  }
-
-  // A direct request.validated_data[...] read has no local alias.
-  const direct = /request\.validated_data\s*(?:\[\s*["']([^"']+)["']\s*\]|\.\s*get\(\s*["']([^"']+)["']\s*\))/g;
-  while ((m = direct.exec(source))) reads.add(m[1] ?? m[2]);
-
-  if (!reads.size) return null;
-  const roots = [...aliases.keys()].filter((name) => name === 'validated_data' || name === 'request.data' || aliases.get(name) === '');
-  // Passing a whole mapping to a helper/serializer hides the actual field reads. Leave those
-  // handlers on the serializer contract, which is the only sound contract we can derive.
-  const wholeMapping = roots.some((name) => {
-    const e = name.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&');
-    return new RegExp(`(?:\\*\\*${e}\\b|\\b[A-Za-z_]\\w*\\s*\\([^)]*\\b${e}\\b(?!\\s*=))`).test(source);
-  });
-  if (wholeMapping) return null;
-  return { complete: true, reads: [...reads].sort() };
-}
-
 function queryContract(readFile, view) {
   if (!readFile || !view?.file) return null;
   let classSource = '';
@@ -237,7 +155,7 @@ export function resolvePageViews(pages, readFile) {
     return v;
   };
   const routes = urlRoutes(cached);
-  const resolve = functionResolver(cached);
+  const resolve = { resolve: functionResolver(cached), resolveClass: classResolver(cached) };
   const entries = {};
   const problems = [];
   for (const pg of pages) {
@@ -278,7 +196,7 @@ function scanOf(readFile, r, resolve = null) {
   if (classSource === null) throw new Error(`${file}: class ${cls} not found`);
   const handlerSource = pythonSymbolSource(text, `${cls}.${r.handler}`);
   if (handlerSource === null) throw new Error(`${file}: ${cls}.${r.handler} not found`);
-  return scanHandler(handlerSource, classSource, { resolve, file });
+  return scanHandler(handlerSource, classSource, { ...resolve, file });
 }
 
 /** Differences between the committed entries and a fresh resolution, as problems. */

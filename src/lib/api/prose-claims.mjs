@@ -129,7 +129,7 @@ export function compareSampleRules(page, evidence) {
 }
 
 // A field the view ignores must say so, and must not describe an effect.
-const IGNORED_SAYS = /\b(?:ignored|ignores|has no effect|does not (?:change|affect)|not used)\b/i;
+export const IGNORED_SAYS = /\b(?:ignored|ignores|has no effect|does not (?:change|affect)|not used)\b/i;
 const IGNORED_EFFECT = /\b(?:exclu\w*|except\w*|skip\w*|omit\w*|leav\w* out|left out|filter\w* out|not run|minus|apart from|other than)\b/i;
 
 /** Code-cited semantic rules OpenAPI cannot express (`rule: select_all_ignored`). */

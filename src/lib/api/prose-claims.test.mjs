@@ -80,10 +80,13 @@ test('a query parameter is typed as the view\'s query serializer types it', () =
 });
 
 test('every prose form of an alias is read as a query parameter claim', () => {
-  for (const said of ['Also accepts `projectId`.', 'Also accepts projectId.', 'You can also pass `projectId`.', '`projectId` is also accepted.', 'The alias `projectId` works too.']) {
+  // r4 docs r3 verify2 (P3): "`projectId` works too" and "The camelCase form projectId is read as
+  // well" passed the check.
+  for (const said of ['Also accepts `projectId`.', 'Also accepts projectId.', 'You can also pass `projectId`.', '`projectId` is also accepted.', 'The alias `projectId` works too.',
+    '`projectId` works too.', 'The camelCase form projectId is read as well.', 'projectId is accepted too.', 'The camelCase spelling `projectId` is also read.']) {
     assert.deepEqual(proseQueryNames(said), ['projectId'], said);
   }
-  for (const plain of ['It also accepts the value in lower case.', 'You can also use the dashboard.', 'Also accepts a comma-separated list.']) {
+  for (const plain of ['It also accepts the value in lower case.', 'You can also use the dashboard.', 'Also accepts a comma-separated list.', 'The value is read as well.', 'This form works too.', 'Lower case works too.']) {
     assert.deepEqual(proseQueryNames(plain), [], plain);
   }
 });

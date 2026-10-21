@@ -48,6 +48,18 @@ export function modulePaths(module, fromFile) {
  * or null when it is not a module-level def of the backend (a class, a builtin, a third-party name).
  */
 export function functionResolver(readFile) {
+  return symbolResolver(readFile, (src) => /^(?:async )?def /.test(src));
+}
+
+/**
+ * The same for a class (`raise FeatureUnavailable(...)`): { file, source } of a backend class
+ * named in `file`, or null (a library class such as rest_framework's NotFound).
+ */
+export function classResolver(readFile) {
+  return symbolResolver(readFile, (src) => /^class /.test(src));
+}
+
+function symbolResolver(readFile, accept) {
   const cache = new Map();
   const read = (p) => {
     if (!cache.has(p)) { try { cache.set(p, readFile(p)); } catch { cache.set(p, null); } }
@@ -59,7 +71,7 @@ export function functionResolver(readFile) {
     if (!defs.has(key)) {
       const text = read(file);
       const src = text ? pythonSymbolSource(text, name) : null;
-      defs.set(key, src !== null && /^(?:async )?def /.test(src) ? { file, source: src } : null);
+      defs.set(key, src !== null && accept(src) ? { file, source: src } : null);
     }
     return defs.get(key);
   };

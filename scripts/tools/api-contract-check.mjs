@@ -48,6 +48,7 @@ import { comparePage, parseCompactShape } from '../../src/lib/api/contract-compa
 import { compareRequest } from '../../src/lib/api/request-compare.mjs';
 import { VIEWS_FILE, authOf, checkViewsFile, diffViews, resolvePageViews } from '../../src/lib/api/backend-views.mjs';
 import { choiceValues, pythonSymbolSource } from '../../src/lib/api/python-source.mjs';
+import { checkHandled } from '../../src/lib/api/value-lists.mjs';
 import { REPO, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
 
 export const EVIDENCE_FILE = 'src/data/api/backend-evidence.json';
@@ -78,14 +79,15 @@ export function readContractPages(root = REPO) {
 export function checkChoices(where, claim, readFile) {
   const c = claim.choices;
   if (!c?.file || !c?.symbol) return [`${where}: choices needs file and symbol`];
-  if (!Array.isArray(claim.enum)) return [`${where}: choices needs the enum it proves`];
+  const list = Array.isArray(claim.enum) ? claim.enum : Array.isArray(claim.suggested) ? claim.suggested : null;
+  if (!list) return [`${where}: choices needs the enum or the suggested values it proves`];
   if (!readFile) return [];
   let text;
   try { text = readFile(c.file); } catch { return [`${where}: ${c.file} is not in the backend`]; }
   const values = choiceValues(text, c.symbol);
   if (values === null) return [`${where}: ${c.symbol} is not a choices class in ${c.file}`];
-  const same = values.length === claim.enum.length && values.every((v) => claim.enum.includes(v));
-  return same ? [] : [`${where}: ${c.file} ${c.symbol} now has ${values.join(', ')}; the evidence says ${claim.enum.join(', ')}`];
+  const same = values.length === list.length && values.every((v) => list.includes(v));
+  return same ? [] : [`${where}: ${c.file} ${c.symbol} now has ${values.join(', ')}; the evidence says ${list.join(', ')}`];
 }
 
 /** Problems in the evidence file itself: unknown pages, stale entries, malformed shapes, gone code. */
@@ -133,6 +135,10 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
         if (!claim.why) out.push(`${where}: no why`);
         if ('required' in claim && typeof claim.required !== 'boolean') out.push(`${where}: required must be true or false`);
         if ('enum' in claim && (!Array.isArray(claim.enum) || !claim.enum.length)) out.push(`${where}: enum must be a non-empty array`);
+        if ('suggested' in claim && (!Array.isArray(claim.suggested) || !claim.suggested.length)) out.push(`${where}: suggested must be a non-empty array`);
+        if ('suggested' in claim && !claim.choices) out.push(`${where}: suggested needs the choices class it comes from`);
+        if ('minItems' in claim && !Number.isInteger(claim.minItems)) out.push(`${where}: minItems must be an integer`);
+        if ('handled' in claim) out.push(...checkHandled(where, claim));
         for (const bound of ['minimum', 'maximum', 'minLength', 'maxLength']) if (bound in claim && typeof claim[bound] !== 'number') out.push(`${where}: ${bound} must be a number`);
         if (claim.rule && typeof claim.rule !== 'string') out.push(`${where}: rule must be a string`);
         if (claim.choices) out.push(...checkChoices(where, claim, readFile));

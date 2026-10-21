@@ -92,6 +92,9 @@ const ALIAS_PROSE = [
   new RegExp(String.raw`\b(?:[Aa]lso|[Aa]lternatively|[Ii]nstead)\b[^.\n]{0,40}?\b(?:accepts?|accepted|pass(?:es)?|send|sends|use|takes?|reads?|supports?)\s+(?:the\s+)?${IDENT}`, 'g'),
   new RegExp(String.raw`\b[Aa]li(?:as|ases)\b[^.\n]{0,20}?${IDENT}`, 'g'),
   new RegExp(String.raw`\x60([A-Za-z_][\w-]*)\x60()\s+(?:is\s+|works\s+)?also\s+(?:accepted|works|read)`, 'g'),
+  // "`projectId` works too", "The camelCase form projectId is read as well", "projectId is accepted too".
+  new RegExp(String.raw`${IDENT}\s+(?:(?:is|are)\s+)?(?:also\s+)?(?:accepted|works?|read|supported|honou?red|recogni[sz]ed)\s+(?:too|as\s+well)\b`, 'g'),
+  new RegExp(String.raw`\b(?:form|spelling|variant|version|name|key)\s+${IDENT}\s+(?:(?:is|are)\s+)?(?:also\s+)?(?:accepted|works?|read|supported)\b`, 'g'),
 ];
 
 export function proseQueryNames(source) {
@@ -99,7 +102,9 @@ export function proseQueryNames(source) {
   // Keep prose aliases in the same contract check: "Also accepts `projectId`", "also accepts
   // projectId", "You can also pass `projectId`", "`projectId` is also accepted", "alias `projectId`"
   // are acceptance claims even though they stand outside a ParamField and Try it does not send them.
-  for (const re of ALIAS_PROSE) for (const m of source.matchAll(re)) names.push(m[1] ?? m[2]);
+  const aliases = new Set();
+  for (const re of ALIAS_PROSE) for (const m of source.matchAll(re)) aliases.add(m[1] ?? m[2]);
+  names.push(...aliases);
   const lines = source.split('\n');
   let inTable = false;
   for (const l of lines) {
