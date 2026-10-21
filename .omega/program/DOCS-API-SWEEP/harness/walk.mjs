@@ -12,13 +12,16 @@ const [PW_DIR, SITE, OUT, SHOTS] = process.argv.slice(2);
 const { chromium, firefox, webkit } = createRequire(path.join(PW_DIR, 'package.json'))('playwright');
 
 // Fix round 1 of r4 docs r3 verify2: every page this round changed, plus createruntest (minItems) and
-// update-label (the misattributed 402 citation). `body` checks what Send put in the request.
+// update-label (the misattributed 402 citation), and pages whose Try it form now starts with the
+// sample's fields because no field is required (add-items, executeruntest, updatepersona).
+// `body` checks what Send put in the request.
 const U = (n) => `550e8400-e29b-41d4-a716-4466554400${n}`;
 const PAGES = [
   { path: 'annotations/scores/create-score', method: 'POST', codes: ['400', '404', '409'], text: 'Defaults to human', once: 'Defaults to', body: (b) => (b.value && b.value.rating === 5 ? null : `value ${JSON.stringify(b.value)}`) },
   { path: 'annotations/scores/bulk-create-scores', method: 'POST', codes: ['400', '404', '409'], text: 'Accepted but ignored', body: (b) => (Array.isArray(b.scores) && b.scores.length === 2 && b.scores[0].value?.rating === 4 && b.scores[1].label_id && !('notes' in b) ? null : `scores ${JSON.stringify(b.scores)} notes ${'notes' in b}`) },
   { path: 'personas/createpersona', method: 'POST', codes: ['400'], text: 'accent_choices' },
-  { path: 'personas/updatepersona', method: 'PATCH', codes: ['403', '404'], text: 'age_group_choices', path_params: { persona_id: U(20) } },
+  { path: 'personas/updatepersona', method: 'PATCH', codes: ['403', '404'], text: 'age_group_choices', path_params: { persona_id: U(20) }, body: (b) => (b.name === 'Updated Persona Name' && b.description ? null : `name ${JSON.stringify(b.name)} description ${JSON.stringify(b.description)}`) },
+  { path: 'annotations/items/add-items', method: 'POST', codes: ['400'], text: 'Array of items to add', path_params: { queue_id: U(55) }, body: (b) => (Array.isArray(b.items) && b.items.length === 2 && b.items.every((i) => i.source_type === 'trace' && i.source_id) ? null : `items ${JSON.stringify(b.items)}`) },
   { path: 'personas/listpersonas', method: 'GET', codes: ['400'], text: 'Any other value answers 400' },
   { path: 'dataset-evals/list-dataset-evals', method: 'GET', codes: [], text: 'previously_configured', path_params: { dataset_id: U(41) } },
   { path: 'test-executions/gettestexecutiondetails', method: 'GET', codes: [], text: 'not_between', path_params: { test_execution_id: U(31) } },
@@ -35,7 +38,7 @@ const PAGES = [
   { path: 'custom-eval-configs/update-custom-eval-config', method: 'PATCH', codes: [], text: 'This endpoint does not check the value', path_params: { id: U(53) } },
   { path: 'datasets/add-rows-from-huggingface', method: 'POST', codes: [], text: 'for example train', path_params: { id: U(54) } },
   { path: 'datasets/create-dataset-from-huggingface', method: 'POST', codes: [], text: 'for example train' },
-  { path: 'run-tests/executeruntest', method: 'POST', codes: ['402', '403'], text: 'does not change selection', path_params: { run_test_id: U(30) }, body: (b) => ('select_all' in b ? 'Try it sends select_all' : null) },
+  { path: 'run-tests/executeruntest', method: 'POST', codes: ['402', '403'], text: 'does not change selection', path_params: { run_test_id: U(30) }, body: (b) => ('select_all' in b ? 'Try it sends select_all' : Array.isArray(b.scenario_ids) && b.simulator_id ? null : `scenario_ids ${JSON.stringify(b.scenario_ids)} simulator_id ${JSON.stringify(b.simulator_id)}`) },
   { path: 'run-tests/createruntest', method: 'POST', codes: ['402', '403'], text: 'Your plan does not include voice simulation', body: (b) => (Array.isArray(b.scenario_ids) && b.scenario_ids.length === 1 ? null : `scenario_ids ${JSON.stringify(b.scenario_ids)}`) },
   { path: 'annotations/labels/update-label', method: 'PUT', codes: ['400', '404'], text: 'cannot be changed after creation', absent: 'Payment Required', path_params: { id: U(43) } },
 ];
