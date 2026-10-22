@@ -29,6 +29,7 @@
 import { TYPE_WORDS, parseCompactShape } from './contract-compare.mjs';
 import { IGNORED_SAYS, compareBodyClaimText, compareClaimRanges, compareEnumTokens, compareRanges, compareSampleRules, enumOf } from './prose-claims.mjs';
 import { compareValueLists } from './value-lists.mjs';
+import { compareRequirements } from './requirement-claims.mjs';
 import { compareQueryFields, compareQueryRanges, queryShapes } from './query-compare.mjs';
 
 export { compareQueryFields, compareQueryRanges, queryShapes };
@@ -140,6 +141,7 @@ export function compareRequestClaims(page, shape, fallback = null, kind = 'body'
       : fallbackField?.shape?.default;
     const backendEnum = enumOf(r.shape) || enumOf(fallbackField?.shape);
     if (claim.defaults) out.push(`${kind} field ${field.path}: states two defaults, ${claim.defaults.map((v) => JSON.stringify(v)).join(' and ')}`);
+    if (claim.defaultTwice) out.push(`${kind} field ${field.path}: states its default twice (the default= attribute already renders "Defaults to ${claim.default}"); keep one`);
     if (Object.prototype.hasOwnProperty.call(claim, 'default') && backendDefault !== undefined && !sameValue(claim.default, backendDefault)) {
       out.push(`${kind} field ${field.path}: documents default ${JSON.stringify(claim.default)}, but the backend default is ${JSON.stringify(backendDefault)}`);
     }
@@ -206,6 +208,10 @@ export function compareBodyFields(fields, shape, partial = false) {
     }
     const word = TYPE_WORDS[r.shape.kind];
     if (word && f.type && !word.test(f.type)) out.push(`body field ${f.path}: typed ${JSON.stringify(f.type)}; the backend takes ${r.shape.kind}`);
+    // A JSON object field (JSONField, DictField) typed as a scalar: the serializer's schema says object.
+    if (r.shape.kind === 'any' && r.shape.declared === 'object' && f.type && !JSON_WORDS.test(f.type) && SCALAR_WORDS.test(f.type)) {
+      out.push(`body field ${f.path}: typed ${JSON.stringify(f.type)}; the backend's serializer declares a JSON object (JSONField or DictField)`);
+    }
   }
   const root = shape?.kind === 'object' && !partial ? shape : null;
   for (const req of root?.required || []) {
@@ -213,6 +219,9 @@ export function compareBodyFields(fields, shape, partial = false) {
   }
   return out;
 }
+
+const JSON_WORDS = /\b(?:object|json|map|dict|array|any)\b|\[\]/i;
+const SCALAR_WORDS = /\b(?:string|integer|number|float|boolean|uuid|date|datetime|url)\b/i;
 
 const under = (path, prefixes = []) => prefixes.some((p) => path === p || path.startsWith(`${p}.`));
 
@@ -313,6 +322,8 @@ export function compareRequest(page, req, ev = {}, view = null, lookup = null) {
   out.push(...compareClaimRanges(page, ev));
   out.push(...compareBodyClaimText(page.body, ev.claims?.body || {}));
   out.push(...compareSampleRules(page, ev));
+  const tryItQuery = (page.params || []).filter((p) => p.in === 'query').map((p) => ({ kind: 'query', path: p.name, description: p.description }));
+  out.push(...compareRequirements([...page.body, ...page.query, ...tryItQuery], (f) => ev.claims?.[f.kind]?.[f.path] || null));
 
   // Every status the handler can send is part of the public contract, not only statuses the page names.
   // A code the scan reaches but the view cannot send is waived only by a cited `sent: false` (the

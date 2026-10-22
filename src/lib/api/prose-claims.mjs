@@ -116,13 +116,22 @@ function validEvalName(value) {
   return /^[a-z0-9_-]+$/.test(cleaned) && !/^[-_]/.test(cleaned) && !/[-_]$/.test(cleaned) && !/(?:_-|-_)/.test(cleaned);
 }
 
-/** Try it samples against code-cited value rules (`rule: eval_name`). */
+/**
+ * Try it samples against code-cited value rules: `rule: eval_name`, or a `pattern` (a regular
+ * expression a validator enforces, such as createagentdefinition's contact_number digits). Launch
+ * review (r4 docs r3 verify2 fix round 2): createagentdefinition's sample sent contact_number
+ * "+1xxxxxxxxxx", which AgentDefinitionCreateRequestSerializer.validate refuses (digits only).
+ */
 export function compareSampleRules(page, evidence) {
   const sample = { ...(page.sample?.value || {}), ...(page.hidden?.value || {}) };
   const out = [];
   for (const [path, claim] of Object.entries(evidence?.claims?.body || {})) {
-    if (claim.rule === 'eval_name' && !validEvalName(valueAt(sample, path))) {
+    const v = valueAt(sample, path);
+    if (claim.rule === 'eval_name' && !validEvalName(v)) {
       out.push(`Try it's request body.${path}: the page sample does not satisfy the backend eval-name validator`);
+    }
+    if (typeof claim.pattern === 'string' && typeof v === 'string' && !new RegExp(claim.pattern).test(v)) {
+      out.push(`Try it's request body.${path}: ${JSON.stringify(v)} does not match ${claim.pattern}, which the backend validator enforces`);
     }
   }
   return out;

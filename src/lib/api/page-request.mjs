@@ -149,6 +149,9 @@ export function requestClaims(source) {
     if (field.default !== null && field.default !== undefined) {
       const value = scalarClaim(field.default);
       if ('default' in claim && JSON.stringify(claim.default) !== JSON.stringify(value)) claim.defaults = [value, claim.default];
+      // ParamField renders the attribute as a "Defaults to x" badge, so the same sentence in the
+      // description shows it twice (r4 docs r3 verify2 P3: create-score "Defaults to human" twice).
+      else if ('default' in claim) claim.defaultTwice = true;
       claim.default = value;
     }
     if (marker) {

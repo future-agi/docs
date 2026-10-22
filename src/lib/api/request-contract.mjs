@@ -100,7 +100,12 @@ function swaggerRequestShape(s, defs, depth) {
       if (s.additionalProperties && typeof s.additionalProperties === 'object') {
         return { kind: 'map', values: swaggerRequestShape(s.additionalProperties, defs, depth + 1), ...flags };
       }
-      return { kind: 'any', ...flags };
+      // A bare `type: object` (a JSONField or DictField the platform's generator does not mark):
+      // `declared` keeps the word, so a page cannot type it as a scalar. The generator marks the
+      // fields that take more (x-json-value: any JSON value; x-string-or-object; x-one-of), and the
+      // REST Reference data drops those marks, so this is read from a swagger only (--git, --platform).
+      const marked = s['x-json-value'] || s['x-string-or-object'] || s['x-string-or-array'] || s['x-one-of'];
+      return { kind: 'any', ...(marked ? {} : { declared: 'object' }), ...flags };
     }
     const props = Object.fromEntries(entries.map(([k, v]) => [k, swaggerRequestShape(v, defs, depth + 1)]));
     return { kind: 'object', props, required: Array.isArray(s.required) ? s.required : [], ...flags };

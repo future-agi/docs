@@ -101,3 +101,80 @@ function symbolResolver(readFile, accept) {
     return null;
   };
 }
+
+/**
+ * The parameters of a `def` (its source, from the def line): [{ name, kind }] with kind 'pos'
+ * (positional or keyword), 'kw' (keyword-only, after `*`), 'star' (*args) or 'dstar' (**kwargs).
+ */
+export function defParameters(source) {
+  const text = String(source || '');
+  const at = /(?:^|\n)\s*(?:async\s+)?def\s+\w+\s*\(/.exec(text);
+  if (!at) return null;
+  let depth = 1;
+  let i = at.index + at[0].length;
+  const start = i;
+  for (; i < text.length && depth; i++) {
+    if ('([{'.includes(text[i])) depth++;
+    else if (')]}'.includes(text[i])) depth--;
+  }
+  const inner = text.slice(start, i - 1).replace(/#[^\n]*/g, '');
+  const parts = [];
+  let cur = '';
+  depth = 0;
+  for (const ch of inner) {
+    if ('([{'.includes(ch)) depth++;
+    else if (')]}'.includes(ch)) depth--;
+    if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; } else cur += ch;
+  }
+  parts.push(cur);
+  const out = [];
+  let keywordOnly = false;
+  for (const raw of parts.map((p) => p.trim()).filter(Boolean)) {
+    if (raw === '/') continue;
+    if (raw === '*') { keywordOnly = true; continue; }
+    const m = /^(\*{0,2})\s*([A-Za-z_]\w*)/.exec(raw);
+    if (!m) return null;
+    const kind = m[1] === '**' ? 'dstar' : m[1] === '*' ? 'star' : keywordOnly ? 'kw' : 'pos';
+    if (kind === 'star') keywordOnly = true;
+    out.push({ name: m[2], kind });
+  }
+  return out;
+}
+
+/**
+ * The parameter of `params` (defParameters, without self) that the argument `root` binds to in a
+ * call's argument text, or null when it is not bound by name or position (a *args, a **kwargs, or
+ * `root` not passed alone).
+ */
+export function boundParameter(argsText, root, params) {
+  if (!params) return null;
+  const args = [];
+  let cur = '';
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < argsText.length; i++) {
+    const ch = argsText[i];
+    if (quote) { cur += ch; if (ch === '\\') { cur += argsText[++i] ?? ''; } else if (ch === quote) quote = null; continue; }
+    if (ch === '"' || ch === "'") quote = ch;
+    if ('([{'.includes(ch)) depth++;
+    else if (')]}'.includes(ch)) depth--;
+    if (ch === ',' && depth === 0) { args.push(cur.trim()); cur = ''; } else cur += ch;
+  }
+  if (cur.trim()) args.push(cur.trim());
+  let position = 0;
+  for (const a of args) {
+    if (/^\*/.test(a)) { if (a.replace(/^\*+\s*/, '') === root) return null; position = Infinity; continue; }
+    const kw = /^([A-Za-z_]\w*)\s*=(?!=)\s*([\s\S]*)$/.exec(a);
+    if (kw) {
+      if (kw[2].trim() !== root) continue;
+      const p = params.find((x) => x.name === kw[1] && (x.kind === 'pos' || x.kind === 'kw'));
+      return p ? p.name : null;
+    }
+    if (a === root) {
+      const p = params.filter((x) => x.kind === 'pos')[position];
+      return p ? p.name : null;
+    }
+    position++;
+  }
+  return null;
+}

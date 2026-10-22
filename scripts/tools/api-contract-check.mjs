@@ -4,7 +4,8 @@
  * with the backend: the query parameters (only ones the view accepts), the request body fields
  * (names, nesting, required flags, types, read-only fields) and the body Try it sends, the content
  * type, the authentication headers and whether they are required, every status code the page names,
- * and the response (status, body shape, field types, the Response section's fields). Prose about
+ * and the response (status, body shape, field types, the Response section's fields). A sentence about
+ * the user interface on any API page must cite the frontend code it describes (ui-claims.mjs). Prose about
  * request values is compared too (src/lib/api/prose-claims.mjs): every value a field's description
  * lists next to a backend value, every range it states, the Try it sample against both, prose
  * aliases of query parameters, and code-cited rules such as select_all_ignored.
@@ -49,6 +50,8 @@ import { compareRequest } from '../../src/lib/api/request-compare.mjs';
 import { VIEWS_FILE, authOf, checkViewsFile, diffViews, resolvePageViews } from '../../src/lib/api/backend-views.mjs';
 import { choiceValues, pythonSymbolSource } from '../../src/lib/api/python-source.mjs';
 import { checkHandled } from '../../src/lib/api/value-lists.mjs';
+import { checkUiClaims } from '../../src/lib/api/ui-claims.mjs';
+import { checkRequirements } from '../../src/lib/api/requirement-claims.mjs';
 import { REPO, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
 
 export const EVIDENCE_FILE = 'src/data/api/backend-evidence.json';
@@ -139,8 +142,10 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
         if ('suggested' in claim && !claim.choices) out.push(`${where}: suggested needs the choices class it comes from`);
         if ('minItems' in claim && !Number.isInteger(claim.minItems)) out.push(`${where}: minItems must be an integer`);
         if ('handled' in claim) out.push(...checkHandled(where, claim));
+        if ('requirements' in claim) out.push(...checkRequirements(where, claim));
         for (const bound of ['minimum', 'maximum', 'minLength', 'maxLength']) if (bound in claim && typeof claim[bound] !== 'number') out.push(`${where}: ${bound} must be a number`);
         if (claim.rule && typeof claim.rule !== 'string') out.push(`${where}: rule must be a string`);
+        if ('pattern' in claim) { try { new RegExp(claim.pattern); } catch { out.push(`${where}: pattern must be a regular expression`); } }
         if (claim.choices) out.push(...checkChoices(where, claim, readFile));
         proofs(where, claim.proof);
       }
@@ -224,6 +229,20 @@ export function checkLandingPage(root = REPO, views = null) {
   return checkLandingSource(fs.readFileSync(file, 'utf8'), path.relative(root, file), views);
 }
 
+/** Every page under the API docs (endpoint pages and the landing page): [{ rel, source }]. */
+export function readApiSources(root = REPO) {
+  const out = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (/\.mdx?$/.test(e.name)) out.push({ rel: path.relative(root, full).split(path.sep).join('/'), source: fs.readFileSync(full, 'utf8') });
+    }
+  };
+  walk(path.join(root, API_PAGES_DIR));
+  return out.sort((a, b) => a.rel.localeCompare(b.rel));
+}
+
 function main() {
   const args = process.argv.slice(2);
   const bad = argvProblems(args, { '--write-views': 0 });
@@ -270,6 +289,7 @@ function main() {
   problems.push(...checkViewsFile({ pages: views }, pages));
   problems.push(...checkLandingPage(REPO, { pages: views }));
   const evidence = loadEvidence(REPO);
+  problems.push(...checkUiClaims(readApiSources(REPO), evidence.uiClaims, b.readFile, EVIDENCE_FILE));
   const r = checkContracts(pages, contracts, evidence, b.readFile, lookup, { requests, views });
   problems.push(...r.problems);
   if (r.checked < r.pages) problems.push(`only ${r.checked} of ${r.pages} endpoint pages were compared`);

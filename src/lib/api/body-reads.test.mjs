@@ -111,3 +111,81 @@ test('the committed bulk-create-scores contract and page; the r4 verify2 plant i
   assert.match(run(source.replace('score_source: "human", notes: "Clear and polite" }\n    ]', 'score_source: "human" }\n    ],\n    notes: "Batch annotation"')), /request body\.notes: the handler does not read this value/);
   assert.match(run(source.replace(/scores: \[[\s\S]*?\n    \]/, 'scores: []')), /request body\.scores: sends 0 item\(s\); the backend requires at least 1/);
 });
+
+// Fix round 2 (verdict P3: few pages had a body contract): a mapping handed whole to a function
+// the reader can resolve is followed, with the parameter it binds to standing for the same path.
+test('a helper given the whole body is followed; one that lets it escape claims nothing', () => {
+  const files = {
+    'futureagi/app/__init__.py': '',
+    'futureagi/app/h.py': [
+      'def apply(obj, validated, *, org):',
+      '    if "name" in validated:',
+      '        obj.name = validated.get("name")',
+      '    if "mapping" not in validated:',
+      '        return obj',
+      '    obj.mapping = validated["mapping"]',
+      '    return obj',
+      '',
+      '',
+      'def leak(data):',
+      '    return data',
+      '',
+      '',
+      'def pick(validated_data):',
+      '    out = {}',
+      '    allowed = ["filters", "spans_limit"]',
+      '    for field in allowed:',
+      '        value = validated_data.get(field)',
+      '        if value is not None:',
+      '            out[field] = value',
+      '    return out',
+      '',
+    ].join('\n'),
+    'futureagi/app/v.py': [
+      'from app.h import apply, leak, pick',
+      '',
+      '',
+      'class V(APIView):',
+      '    def post(self, request):',
+      '        validated = request.validated_data',
+      '        run = validated.get("run")',
+      '        apply(thing, validated, org=1)',
+      '        return ok()',
+      '',
+      '    def put(self, request):',
+      '        validated = request.validated_data',
+      '        run = validated.get("run")',
+      '        leak(validated)',
+      '        return ok()',
+      '',
+      '    def patch(self, request):',
+      '        data = request.validated_data',
+      '        kind = data["kind"]',
+      '        fields = self._fields(data)',
+      '        return ok()',
+      '',
+      '    def _fields(self, validated_data):',
+      '        return pick(validated_data)',
+      '',
+      '    def delete(self, request):',
+      '        task_id = self.request.data.get("task_id")',
+      '        serializer = EditSerializer(data=self.request.data)',
+      '        data = serializer.validated_data',
+      '        kind = data["kind"]',
+      '        return ok()',
+      '',
+    ].join('\n'),
+  };
+  const readFile = (p) => { if (!(p in files)) throw new Error(p); return files[p]; };
+  const view = (handler) => ({ validates: { request: true }, handlerFrom: 'futureagi/app/v.py:V', handler });
+  assert.deepEqual(bodyReadContract(readFile, view('post'))?.reads, ['mapping', 'name', 'run']);
+  assert.equal(bodyReadContract(readFile, view('put')), null, 'leak returns the body, so its reads are unknown');
+  assert.deepEqual(bodyReadContract(readFile, view('patch'))?.reads, ['filters', 'kind', 'spans_limit'], 'two levels: _fields hands the body to pick, which reads its literal key list');
+  assert.deepEqual(bodyReadContract(readFile, view('delete'))?.reads, ['kind', 'task_id'], 'self.request.data is the body; a second serializer only validates it');
+});
+
+test('a key looped over a list of string literals names those keys', () => {
+  const src = normalise('    def post(self, request):\n        data = request.validated_data\n        for f in ("a", "b"):\n            x = data.get(f)\n        y = data["c"]\n');
+  assert.deepEqual(bodyReadsFromSource(src)?.reads, ['a', 'b', 'c']);
+  assert.deepEqual(dynamicReads(src, bodyAliases(src)).length, 1, 'without the loop keys the read is dynamic');
+});

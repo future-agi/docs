@@ -11,6 +11,13 @@
  *   - a part of it treated the same way (`Column(**column)`, `config.items()`): that part is
  *     `opaque`, so every field under it counts as read.
  *
+ * A mapping handed whole to a function the reader can resolve (a method of the view's class, or a
+ * backend function) is followed (to 3 levels): the callee's parameter it binds to stands for the same
+ * path, and the callee's reads count. A callee that lets the mapping escape (returns it, stores it on
+ * self, uses it in a way the reader does not know) claims nothing, as above. Fix round 2 of r4 docs
+ * r3 verify2 (verdict P3: only 18 of 145 pages had a body contract; createscenario, updateevalconfig,
+ * update-eval-task hand validated_data to helpers).
+ *
  * Launch-review finding (r4 docs r3 verify2, P2): bulk-create-scores documented a top-level `notes`
  * "applied to all scores in the batch". BulkCreateScoresSerializer accepts it, but
  * ScoreViewSet.bulk_create reads only scores[].notes (score_data.get("notes")). Two reader bugs hid
@@ -19,7 +26,7 @@
  * passing the whole mapping, so the handler had no contract at all.
  */
 import { classMethods, pythonSymbolSource } from './python-source.mjs';
-import { functionResolver } from './python-calls.mjs';
+import { boundParameter, defParameters, functionResolver } from './python-calls.mjs';
 
 const ID = String.raw`[A-Za-z_]\w*`;
 const KEY = String.raw`["']([^"']+)["']`;
@@ -47,20 +54,25 @@ export function normalise(source) {
   const at = text.search(/^\s*(?:async\s+)?def\s/m);
   return text.slice(Math.max(at, 0)).replace(/("""|''')[\s\S]*?\1/g, '""').split('\n').map(stripComment).join(' ')
     .replace(/\s+/g, ' ')
-    .replace(/(?<![\w.])(?:self\.)?request\.validated_data\b/g, 'validated_data');
+    .replace(/(?<![\w.])(?:self\.)?request\.validated_data\b/g, 'validated_data')
+    .replace(/(?<![\w.])self\.request\.data\b/g, 'request.data');
 }
 
 /**
  * Aliases of the validated body in normalised source: name -> dotted path of the body it stands for
  * ('' for the body itself). An alias assigned an item of a list stands for that list's path.
  */
-export function bodyAliases(source) {
-  const aliases = new Map([['validated_data', '']]);
+export function bodyAliases(source, seeds = null) {
+  const aliases = new Map(seeds || [['validated_data', '']]);
   let m;
-  const root = new RegExp(String.raw`\b(${ID})\s*=\s*(?:request\.data|validated_data)\b(?!\s*[.[(])`, 'g');
-  while ((m = root.exec(source))) aliases.set(m[1], '');
-  if (/\brequest\.data\b/.test(source)) aliases.set('request.data', '');
+  if (!seeds) {
+    const root = new RegExp(String.raw`\b(${ID})\s*=\s*(?:request\.data|validated_data)\b(?!\s*[.[(])`, 'g');
+    while ((m = root.exec(source))) aliases.set(m[1], '');
+    if (/\brequest\.data\b/.test(source)) aliases.set('request.data', '');
+  }
   const single = [
+    // x = y (a plain copy; not x == y, not x = y.attr / y[...] / y(...))
+    new RegExp(String.raw`(?<![\w.=!<>])(${ID})\s*=(?!=)\s*(${ID})\b(?!\s*[.[(=]|\s+(?:if|or|and)\b)`, 'g'),
     // x = y["k"], x = y.get("k", ...), for x in y["k"], for x in y.get("k", ...)
     new RegExp(String.raw`\b(${ID})\s*=\s*(${ID})\s*\[\s*${KEY}\s*\]`, 'g'),
     new RegExp(String.raw`\b(${ID})\s*=\s*(${ID})\s*\.\s*get\(\s*${KEY}`, 'g'),
@@ -135,6 +147,20 @@ export function topLevelArguments(args) {
   return out.map((a) => a.trim().replace(/^\w+\s*=(?!=)\s*/, '').replace(/^\*{1,2}/, '').trim()).filter(Boolean);
 }
 
+/** The raw text of the argument of a call's argument list that is `root` (with its `name=`), or ''. */
+function argumentFor(args, root) {
+  let depth = 0;
+  let cur = '';
+  const parts = [];
+  for (const ch of String(args || '')) {
+    if ('([{'.includes(ch)) depth++;
+    else if (')]}'.includes(ch)) depth--;
+    if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; } else cur += ch;
+  }
+  parts.push(cur);
+  return parts.find((a) => a.trim().replace(/^\w+\s*=(?!=)\s*/, '').replace(/^\*{1,2}/, '').trim() === root) || '';
+}
+
 /**
  * The calls that hand one of `names` (body aliases, or the bare request) whole to another function:
  * [{ name, self, root }]. Nested calls are calls of their own (`f(g(data))` names g).
@@ -144,7 +170,7 @@ export function wholeMappingCalls(source, names) {
   const out = [];
   for (const c of callArguments(source)) {
     if (INSPECT.has(c.name)) continue;
-    for (const a of topLevelArguments(c.args)) if (wanted.has(a)) out.push({ name: c.name, self: c.self, root: a });
+    for (const a of topLevelArguments(c.args)) if (wanted.has(a)) out.push({ name: c.name, self: c.self, root: a, args: c.args });
   }
   for (const name of wanted) if (new RegExp(String.raw`\*\*${escape(name)}\b(?![.[])`).test(source)) out.push({ name: '**', root: name });
   return out;
@@ -155,13 +181,16 @@ export function wholeMappingCalls(source, names) {
  * iterating the body itself (`for key in data`). Iterating a part (`for col in columns`) is not:
  * bodyAliases follows the items. `"name" in x` tests a named key.
  */
-export function dynamicReads(source, aliases) {
+export function dynamicReads(source, aliases, keyed = new Map()) {
+  // A key that is the variable of a loop over a list of string literals names those keys (keyed).
+  const known = [...keyed.keys()].map(escape).join('|');
+  const notKnown = known ? String.raw`(?!\s*(?:${known})\s*[\],)])` : '';
   return [...aliases.keys()].filter((name) => {
     const e = escape(name);
-    if (new RegExp(String.raw`(?<![\w.])${e}\s*\[(?!\s*["'\d])|(?<![\w.])${e}\s*\.\s*(?:get|pop|setdefault)\((?!\s*["'])|(?<![\w.])${e}\s*\.\s*(?:items|keys|values|copy|update)\(`).test(source)) return true;
+    if (new RegExp(String.raw`(?<![\w.])${e}\s*\[(?!\s*["'\d])${notKnown}|(?<![\w.])${e}\s*\.\s*(?:get|pop|setdefault)\((?!\s*["'])${notKnown}|(?<![\w.])${e}\s*\.\s*(?:items|keys|values|copy|update)\(`).test(source)) return true;
     for (const m of source.matchAll(new RegExp(String.raw`\bin\s+${e}\b(?!\s*[.[(])`, 'g'))) {
       const before = source.slice(Math.max(0, m.index - 120), m.index);
-      if (/["']\s*$/.test(before)) continue;
+      if (/["']\s*(?:not\s+)?$/.test(before)) continue;
       if (new RegExp(String.raw`\bfor\s+${ID}(?:\s*,\s*${ID})*\s+$`).test(before) && aliases.get(name) !== '') continue;
       return true;
     }
@@ -169,35 +198,103 @@ export function dynamicReads(source, aliases) {
   });
 }
 
+const MAX_FOLLOW = 3;
+const STRINGS = String.raw`(?:"[^"]*"|'[^']*')(?:\s*,\s*(?:"[^"]*"|'[^']*'))*\s*,?`;
+
+/** Loop variables over a list or tuple of string literals: name -> the strings (`for f in ["a", "b"]`). */
+export function literalLoopKeys(source) {
+  const lists = new Map();
+  for (const m of source.matchAll(new RegExp(String.raw`\b(${ID})\s*=\s*[[(]\s*(${STRINGS})\s*[\])]`, 'g'))) lists.set(m[1], m[2]);
+  const out = new Map();
+  const strings = (s) => [...s.matchAll(/"([^"]*)"|'([^']*)'/g)].map((x) => x[1] ?? x[2]);
+  for (const m of source.matchAll(new RegExp(String.raw`\bfor\s+(${ID})\s+in\s+(?:(${ID})\b(?!\s*[.[(])|[[(]\s*(${STRINGS})\s*[\])])`, 'g'))) {
+    const list = m[3] ?? lists.get(m[2]);
+    if (list !== undefined) out.set(m[1], strings(list));
+  }
+  return out;
+}
+
 /**
- * The body keys a handler's source reads: { complete: true, reads: [paths], opaque: [paths] }, or
- * null. `keepsBody(call)` says whether a function the handler hands the bare request to can read
- * the body (default: yes, so there is no contract); bodyReadContract resolves the callee.
+ * The aliases a scope uses in a way the reader does not explain (callee scopes only): returned,
+ * yielded, stored on self, or written into another expression (`x = data or {}`, `{"k": data}`).
+ * Each lets its part of the body escape, so what is read under it is unknown. Text inside string
+ * literals is not a use.
  */
-export function bodyReadsFromSource(handlerSource, keepsBody = () => true) {
-  const source = normalise(handlerSource);
-  const aliases = bodyAliases(source);
+export function escapes(rawSource, aliases) {
+  const source = rawSource.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+  const out = [];
+  for (const name of aliases.keys()) {
+    const e = escape(name);
+    const uses = [...source.matchAll(new RegExp(String.raw`(?<![\w.])${e}\b(?!\s*\()`, 'g'))];
+    for (const u of uses) {
+      const after = source.slice(u.index + name.length, u.index + name.length + 40);
+      const before = source.slice(Math.max(0, u.index - 60), u.index);
+      if (/^\s*(?:\[|\.\s*\w+\s*\()/.test(after)) continue; // x[...], x.get(...)
+      if (/^\s*=(?!=)/.test(after)) continue; // rebinding the name
+      if (new RegExp(String.raw`\bfor\s+${ID}(?:\s*,\s*${ID})*\s+in\s+$|\bin\s+$|\bnot\s+$|\bif\s+$|\bis\s+$|\b(?:isinstance|len|bool)\(\s*$`).test(before)) continue;
+      if (/^\s*(?:is\b|:|\)|$)/.test(after) && /\b(?:if|elif|while|not|and|or)\s+$|\(\s*$/.test(before)) continue;
+      if (/[(,]\s*(?:\w+\s*=\s*)?\*{0,2}$/.test(before) && /^\s*[,)]/.test(after)) continue; // a call argument (wholeMappingCalls)
+      if (/\bdef\s+\w+\s*\([^)]*$/.test(before)) continue; // the parameter itself
+      if (new RegExp(String.raw`(?<![\w.=!<>])${ID}\s*=(?!=)\s*$`).test(before) && /^\s*(?:$|[A-Za-z_])/.test(after)) continue; // y = x (a copy, followed)
+      out.push(name);
+      break;
+    }
+  }
+  return out;
+}
+
+/** { reads: Set, opaque: Set } a scope's source (normalised) reads through `aliases`, or null. */
+function scopeReads(source, seeds, opts, depth) {
+  const aliases = bodyAliases(source, seeds);
+  const keyed = literalLoopKeys(source);
   const reads = new Set();
   let m;
   for (const [name, prefix] of aliases) {
-    if (name === 'request.data') continue;
     const e = escape(name);
     for (const re of [new RegExp(String.raw`(?<![\w.])${e}\s*\[\s*${KEY}\s*\]`, 'g'), new RegExp(String.raw`(?<![\w.])${e}\s*\.\s*get\(\s*${KEY}`, 'g')]) {
       while ((m = re.exec(source))) reads.add(join(prefix, m[1]));
     }
+    for (const [v, keys] of keyed) {
+      if (new RegExp(String.raw`(?<![\w.])${e}\s*(?:\[\s*${escape(v)}\s*\]|\.\s*get\(\s*${escape(v)}\s*[,)])`).test(source)) for (const k of keys) reads.add(join(prefix, k));
+    }
   }
-  if (!reads.size) return null;
-  const names = [...aliases.keys()];
   const opaque = new Set();
-  const whole = wholeMappingCalls(source, [...names, 'request']).filter((c) => c.root !== 'request' || keepsBody(c));
-  for (const name of [...whole.map((c) => c.root).filter((r) => r !== 'request'), ...dynamicReads(source, aliases)]) {
+  const names = [...aliases.keys()];
+  // A second serializer given the body (`EditSerializer(data=request.data)`) only validates it; the
+  // handler then reads its validated_data, which counts. Unless something is saved: save() hands
+  // every field to the serializer's create or update.
+  const saves = /\.\s*save\(/.test(source);
+  const whole = wholeMappingCalls(source, [...names, ...(seeds ? [] : ['request'])])
+    .filter((c) => c.root !== 'request' || opts.keepsBody(c))
+    .filter((c) => saves || !/Serializer$/.test(c.name) || !/^\s*data\s*=/.test(argumentFor(c.args, c.root)));
+  if (whole.some((c) => c.root === 'request')) return null;
+  for (const c of whole) {
+    const path = aliases.get(c.root);
+    const sub = c.name !== '**' && depth < MAX_FOLLOW ? opts.follow(c, path, depth) : null;
+    if (sub) { for (const r of sub.reads) reads.add(r); for (const o of sub.opaque) opaque.add(o); continue; }
+    if (path === '') return null;
+    opaque.add(path);
+  }
+  for (const name of [...dynamicReads(source, aliases, keyed), ...(seeds ? escapes(source, aliases) : [])]) {
     const path = aliases.get(name);
     if (path === '') return null;
     opaque.add(path);
   }
-  if (whole.some((c) => c.root === 'request')) return null;
-  for (const p of opaque) reads.add(p);
-  return { complete: true, reads: [...reads].sort(), ...(opaque.size ? { opaque: [...opaque].sort() } : {}) };
+  return { reads, opaque };
+}
+
+/**
+ * The body keys a handler's source reads: { complete: true, reads: [paths], opaque: [paths] }, or
+ * null. `keepsBody(call)` says whether a function the handler hands the bare request to can read
+ * the body (default: yes, so there is no contract); `follow(call, path, depth)` returns the reads
+ * of the function a mapping is handed to whole ({ reads, opaque }), or null when it cannot be read
+ * (default). bodyReadContract resolves both.
+ */
+export function bodyReadsFromSource(handlerSource, keepsBody = () => true, follow = () => null) {
+  const r = scopeReads(normalise(handlerSource), null, { keepsBody, follow }, 0);
+  if (!r || !r.reads.size) return null;
+  for (const p of r.opaque) r.reads.add(p);
+  return { complete: true, reads: [...r.reads].sort(), ...(r.opaque.size ? { opaque: [...r.opaque].sort() } : {}) };
 }
 
 const TOUCHES_BODY = /\brequest\.(?:data|validated_data|FILES|POST)\b|\bvalidated_data\b/;
@@ -227,5 +324,17 @@ export function bodyReadContract(readFile, view, depth = 5) {
     if (TOUCHES_BODY.test(body) || level >= depth) return true;
     return wholeMappingCalls(body, ['request']).some((c) => keepsBody(c, fn.file, fn.source, level + 1));
   };
-  return bodyReadsFromSource(handlerSource, (c) => keepsBody(c, file, text, 1));
+  // A mapping handed whole to a method of the class or a backend function: read the callee with the
+  // parameter it binds to standing for the same path.
+  const follow = (call, path, depth, at = file, caller = text) => {
+    const own = call.self ? methods.get(call.name) : null;
+    const fn = own ? { file, source: own } : call.self ? null : resolve(call.name, at, caller);
+    if (!fn) return null;
+    const params = defParameters(fn.source);
+    if (!params) return null;
+    const bound = boundParameter(call.args || '', call.root, own ? params.slice(1) : params);
+    if (!bound) return null;
+    return scopeReads(normalise(fn.source), [[bound, path]], { keepsBody: () => true, follow: (c, p, d) => follow(c, p, d, fn.file, fn.source) }, depth + 1);
+  };
+  return bodyReadsFromSource(handlerSource, (c) => keepsBody(c, file, text, 1), follow);
 }
