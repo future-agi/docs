@@ -4,8 +4,11 @@
  * with the backend: the query parameters (only ones the view accepts), the request body fields
  * (names, nesting, required flags, types, read-only fields) and the body Try it sends, the content
  * type, the authentication headers and whether they are required, every status code the page names,
- * and the response (status, body shape, field types, the Response section's fields).
- * api-route-check covers the method, the path and the path parameters.
+ * and the response (status, body shape, field types, the Response section's fields). Prose about
+ * request values is compared too (src/lib/api/prose-claims.mjs): every value a field's description
+ * lists next to a backend value, every range it states, the Try it sample against both, prose
+ * aliases of query parameters, and code-cited rules such as select_all_ignored.
+ * api-route-check covers the method, the path and the path parameters with their types.
  *
  * Backend sources (scripts/tools/api-backend-source.mjs): the platform swagger, which drf-yasg
  * generates from the Django views and their request/response serializers (backend-contract.mjs,
@@ -13,8 +16,10 @@
  * permission classes (django-urls.mjs, committed as src/data/api/backend-views.json). Where the
  * swagger does not say what the view does, src/data/api/backend-evidence.json holds a per-page
  * exception citing the view code that proves it (a query parameter a view reads itself, a response
- * it builds differently, a body its swagger omits, a status code it sends or does not send). Every
- * citation is a file, a Class.method and a string that must occur in that method's source.
+ * it builds differently, a body its swagger omits, a status code it sends or does not send, the
+ * values or range a validate_* method enforces). Every citation is a file, a Class.method and a
+ * string that must occur in that method's source; a value list can also cite the Django choices
+ * class it comes from (`choices`), which is re-read and compared value by value.
  *
  * With --git or --platform the check reads those files: it fails when a cited string is gone, and
  * resolves every page's view again from that backend and compares with that. backend-views.json is
@@ -42,7 +47,8 @@ import { requestsFromReference, requestsFromSwagger } from '../../src/lib/api/re
 import { comparePage, parseCompactShape } from '../../src/lib/api/contract-compare.mjs';
 import { compareRequest } from '../../src/lib/api/request-compare.mjs';
 import { VIEWS_FILE, authOf, checkViewsFile, diffViews, resolvePageViews } from '../../src/lib/api/backend-views.mjs';
-import { pythonSymbolSource } from '../../src/lib/api/python-source.mjs';
+import { choiceValues, pythonSymbolSource } from '../../src/lib/api/python-source.mjs';
+import { checkHandled } from '../../src/lib/api/value-lists.mjs';
 import { REPO, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
 
 export const EVIDENCE_FILE = 'src/data/api/backend-evidence.json';
@@ -64,6 +70,24 @@ export function readContractPages(root = REPO) {
   };
   walk(path.join(root, API_PAGES_DIR));
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
+}
+
+/**
+ * A claim's `enum` taken from a Django choices class (`choices: { file, symbol }`, symbol "Class" or
+ * "Outer.Inner"): with the backend's files, the class's values must equal the enum.
+ */
+export function checkChoices(where, claim, readFile) {
+  const c = claim.choices;
+  if (!c?.file || !c?.symbol) return [`${where}: choices needs file and symbol`];
+  const list = Array.isArray(claim.enum) ? claim.enum : Array.isArray(claim.suggested) ? claim.suggested : null;
+  if (!list) return [`${where}: choices needs the enum or the suggested values it proves`];
+  if (!readFile) return [];
+  let text;
+  try { text = readFile(c.file); } catch { return [`${where}: ${c.file} is not in the backend`]; }
+  const values = choiceValues(text, c.symbol);
+  if (values === null) return [`${where}: ${c.symbol} is not a choices class in ${c.file}`];
+  const same = values.length === list.length && values.every((v) => list.includes(v));
+  return same ? [] : [`${where}: ${c.file} ${c.symbol} now has ${values.join(', ')}; the evidence says ${list.join(', ')}`];
 }
 
 /** Problems in the evidence file itself: unknown pages, stale entries, malformed shapes, gone code. */
@@ -99,6 +123,27 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
       if (!ev.body.why) out.push(`${EVIDENCE_FILE}: ${rel} body: no why`);
       if ('multipart' in ev.body && typeof ev.body.multipart !== 'boolean') out.push(`${EVIDENCE_FILE}: ${rel} body: multipart must be true or false`);
       proofs(`${EVIDENCE_FILE}: ${rel} body`, ev.body.proof);
+    }
+    for (const [scope, claims] of Object.entries(ev.claims || {})) {
+      const fields = scope === 'body' ? page.request?.body || [] : scope === 'query' ? page.request?.query || [] : null;
+      const known = fields ? new Set(fields.map((field) => field.path)) : null;
+      if (!known) { out.push(`${EVIDENCE_FILE}: ${rel} claims ${scope}: expected body or query`); continue; }
+      for (const [field, claim] of Object.entries(claims || {})) {
+        const where = `${EVIDENCE_FILE}: ${rel} claims ${scope}.${field}`;
+        if (!known.has(field)) out.push(`${where}: the page does not document this field`);
+        if (!claim || typeof claim !== 'object') { out.push(`${where}: claim must be an object`); continue; }
+        if (!claim.why) out.push(`${where}: no why`);
+        if ('required' in claim && typeof claim.required !== 'boolean') out.push(`${where}: required must be true or false`);
+        if ('enum' in claim && (!Array.isArray(claim.enum) || !claim.enum.length)) out.push(`${where}: enum must be a non-empty array`);
+        if ('suggested' in claim && (!Array.isArray(claim.suggested) || !claim.suggested.length)) out.push(`${where}: suggested must be a non-empty array`);
+        if ('suggested' in claim && !claim.choices) out.push(`${where}: suggested needs the choices class it comes from`);
+        if ('minItems' in claim && !Number.isInteger(claim.minItems)) out.push(`${where}: minItems must be an integer`);
+        if ('handled' in claim) out.push(...checkHandled(where, claim));
+        for (const bound of ['minimum', 'maximum', 'minLength', 'maxLength']) if (bound in claim && typeof claim[bound] !== 'number') out.push(`${where}: ${bound} must be a number`);
+        if (claim.rule && typeof claim.rule !== 'string') out.push(`${where}: rule must be a string`);
+        if (claim.choices) out.push(...checkChoices(where, claim, readFile));
+        proofs(where, claim.proof);
+      }
     }
     for (const [code, s] of Object.entries(ev.statuses || {})) {
       const where = `${EVIDENCE_FILE}: ${rel} status ${code}`;

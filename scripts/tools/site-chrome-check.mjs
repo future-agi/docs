@@ -32,6 +32,13 @@
  *       endpoint chosen from the explorer's own list (1280 and 1440 px; the list is hidden at 1024 and
  *       under). The explorer's sample and Send must match A2's: the chosen file goes out as multipart
  *       with the hidden fields (src/lib/api/explorer-load.test.mjs pins the one loader behind both).
+ *   A4  Send on every API endpoint page with a JSON request (POST, PUT, PATCH, DELETE; 1280 px, light;
+ *       the body does not depend on the theme or width): it uses the page's method, and the body it
+ *       puts on the wire matches the page (src/lib/api/sent-body.mjs): no key the page does not
+ *       document at that level, no required field or sample value without a ParamField left out, every
+ *       sample list keeps its items (create-score sent value {}, bulk-create-scores sent scores [] and
+ *       a top-level value {}); a page whose sample fills a value or that has a required field gets a
+ *       JSON body (add-items and 16 more pages with no required field sent none).
  *   S1  the search modal's scope buttons are styled, with the selected one filled, on every kind of
  *       page (home, a guide, an API page, Hub, Reference, the 404), keys typed the moment it opens land
  *       in the search box, and focus returns to a shown
@@ -51,8 +58,9 @@
  *   D6  every HTTP method badge for an endpoint (left nav, Try it list) is the page's own method
  *       (api-method-check.mjs).
  *
- * The browser checks live in site-chrome/ (explorer.mjs: E1-E4, A1; upload.mjs: A2, A3; chrome.mjs: S1,
- * M1, L1, T1, N1); this file holds the options, the dist checks, the shared helpers and the run order.
+ * The browser checks live in site-chrome/ (explorer.mjs: E1-E4, A1; upload.mjs: A2, A3; send-body.mjs: A4;
+ * chrome.mjs: S1, M1, L1, T1, N1); this file holds the options, the dist checks, the shared helpers and
+ * the run order.
  *
  * Exit 0 clean, 1 problems, 2 missing tools.
  */
@@ -63,6 +71,7 @@ import { fileURLToPath } from 'node:url';
 import { EXCLUDED } from '../omega/lib/excluded.mjs';
 import { explorerChecks } from './site-chrome/explorer.mjs';
 import { uploadChecks } from './site-chrome/upload.mjs';
+import { sendBodyChecks } from './site-chrome/send-body.mjs';
 import { chromeChecks } from './site-chrome/chrome.mjs';
 import { checkApiMethods, readApiPages } from './api-method-check.mjs';
 
@@ -174,6 +183,7 @@ async function axeOn(page, include) {
 const env = { BASE, API_PAGES, check, newPage, axeOn };
 const { explorerAt, deepLinkAt } = explorerChecks(env);
 const { uploadAt } = uploadChecks(env);
+const { sendPages, sendAt } = sendBodyChecks({ ...env, REPO });
 const { searchScopeAt, menuAt, referenceThemeAt, notFound } = chromeChecks(env);
 
 const explorerWidths = QUICK ? [390, 1280] : WIDTHS;
@@ -193,6 +203,10 @@ for (const theme of THEMES) {
     for (const width of [390, 1280]) await searchScopeAt('/reference', theme, width, { slowWidgets: true });
   }
 }
+if (runs('A4')) {
+  check('A4', sendPages.length > 50, `only ${sendPages.length} API pages with a JSON request found`);
+  for (const pg of sendPages) await sendAt(pg, 'light', 1280);
+}
 await browser.close();
 
 if (failures.length) {
@@ -200,4 +214,4 @@ if (failures.length) {
   console.error(`${failures.length} problems in ${checks} checks`);
   process.exit(1);
 }
-console.log(`ok: ${checks} checks in ${BROWSER} (explorer at ${explorerWidths.length} widths, menu at ${WIDTHS.length}, both themes${DIST ? ', dist text' : ''})`);
+console.log(`ok: ${checks} checks in ${BROWSER} (explorer at ${explorerWidths.length} widths, menu at ${WIDTHS.length}, both themes${runs('A4') ? `, Send on ${sendPages.length} pages` : ''}${DIST ? ', dist text' : ''})`);

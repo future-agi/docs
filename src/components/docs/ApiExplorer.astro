@@ -279,39 +279,61 @@ const sidebarDataJson = JSON.stringify(sidebarGroups);
   // ============================================================
   // Extract ParamField metadata from page DOM
   // ============================================================
+  // A ParamField's own direct child with this class (its header, or its list of allowed values).
+  // A field can hold other fields in its description (bulk-create-scores' scores), so a search of
+  // the whole field would read a nested field's name, Required badge, constraint or values.
+  function ownPart(field, cls) {
+    var kids = field.children;
+    for (var i = 0; i < kids.length; i++) if (kids[i].classList.contains(cls)) return kids[i];
+    return null;
+  }
+
   function extractBodyMeta(doc) {
     var meta = {};
     var fields = doc.querySelectorAll('.fapi-param.param-field[data-kind="body"]');
     for (var i = 0; i < fields.length; i++) {
       var f = fields[i];
+      var head = ownPart(f, 'fapi-param-header');
+      if (!head) continue;
       var name = '';
-      var nameEl = f.querySelector('.param-name');
+      var nameEl = head.querySelector('.param-name');
       if (nameEl) name = nameEl.textContent.trim();
       if (!name) continue;
-      var typeEl = f.querySelector('.fapi-param-type');
+      var typeEl = head.querySelector('.fapi-param-type');
       var type = typeEl ? typeEl.textContent.trim() : 'string';
-      var isRequired = !!f.querySelector('.fapi-param-required');
-      var constraintEl = f.querySelector('.fapi-param-constraint');
+      var isRequired = !!head.querySelector('.fapi-param-required');
+      var constraintEl = head.querySelector('.fapi-param-constraint');
       var constraint = constraintEl ? constraintEl.textContent.trim() : '';
-      var enumEls = f.querySelectorAll('.fapi-param-enum-val');
+      var enumBox = ownPart(f, 'fapi-param-enum');
+      var enumEls = enumBox ? enumBox.querySelectorAll('.fapi-param-enum-val') : [];
       var enumVals = [];
       for (var e = 0; e < enumEls.length; e++) enumVals.push(enumEls[e].textContent.trim());
 
       // Build path-aware key by walking up through ApiCollapsible nesting
       var path = buildMetaPath(f, name);
-      var entry = { required: isRequired, type: type, enumVals: enumVals, constraint: constraint };
-      // Store by both simple name (for backward compat) and full path
-      meta[name] = entry;
-      if (path !== name) meta[path] = entry;
+      // `top`: a top-level body field. Only those are added to the form when the sample lacks them;
+      // a nested field (scores.value) added there was sent as an unknown top-level key, which a
+      // strict serializer refuses (bulk-create-scores sent value {}; r4 docs r3 verify2 round 1).
+      var entry = { required: isRequired, type: type, enumVals: enumVals, constraint: constraint, top: path === name };
+      meta[path] = entry;
+      // The simple name stays a fallback for nested lookups, but a top-level field of the same name
+      // always owns it.
+      if (path !== name && !(name in meta)) meta[name] = entry;
     }
     return meta;
   }
 
   function buildMetaPath(fieldEl, name) {
-    // Walk up through ApiCollapsible nesting to find parent ParamField names
+    // Walk up through ApiCollapsible nesting to find parent ParamField names, and through a parent
+    // ParamField whose description holds this one (directly or in an ApiCollapsible written inside it).
     var parts = [name];
     var el = fieldEl.parentElement;
     while (el) {
+      if (el.classList && el.classList.contains('fapi-param') && el.getAttribute('data-kind') === 'body') {
+        var ownHead = ownPart(el, 'fapi-param-header');
+        var own = ownHead && ownHead.querySelector('.param-name');
+        if (own) parts.unshift(own.textContent.trim());
+      }
       // ApiCollapsible content wraps children; its sibling before it is the parent ParamField
       if (el.classList && el.classList.contains('api-collapsible-content')) {
         var collapsible = el.parentElement; // .api-collapsible
@@ -321,8 +343,10 @@ const sidebarDataJson = JSON.stringify(sidebarGroups);
           while (prev && !prev.classList.contains('fapi-param')) {
             prev = prev.previousElementSibling;
           }
-          if (prev) {
-            var pName = prev.querySelector('.param-name');
+          // Only a body field is a body field's parent (page-request.mjs reads the source the same way).
+          if (prev && prev.getAttribute('data-kind') === 'body') {
+            var prevHead = ownPart(prev, 'fapi-param-header');
+            var pName = prevHead && prevHead.querySelector('.param-name');
             if (pName) parts.unshift(pName.textContent.trim());
           }
         }
@@ -617,9 +641,10 @@ const sidebarDataJson = JSON.stringify(sidebarGroups);
 
     // Merge ParamField body metadata keys into body so fields documented
     // via <ParamField body="..."> but missing from requestBody still appear.
-    body = body && typeof body === 'object' && !Array.isArray(body) ? Object.assign({}, body) : {};
+    var sample = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+    body = Object.assign({}, sample);
     for (var mk in currentBodyMeta) {
-      if (currentBodyMeta.hasOwnProperty(mk) && mk.indexOf('.') === -1 && !(mk in body)) {
+      if (currentBodyMeta.hasOwnProperty(mk) && currentBodyMeta[mk].top && mk.indexOf('.') === -1 && !(mk in body)) {
         var mt = currentBodyMeta[mk].type || 'string';
         if (/array|list/i.test(mt)) body[mk] = [];
         else if (/object/i.test(mt)) body[mk] = {};
@@ -679,6 +704,25 @@ const sidebarDataJson = JSON.stringify(sidebarGroups);
     attachFormListeners(bodyFields);
     attachCollapsibleListeners(bodyFields);
     attachOptionalPickers(bodyFields);
+    if (requiredKeys.length === 0) addSampleOptionals(sample, optionalKeys);
+  }
+
+  // A body with no required field would start empty, and Send would send no body at all (add-items
+  // sent no items, so the request failed; executeruntest and update-dataset sent nothing). Such a form
+  // starts with the fields the page's sample fills, added the way the picker adds them (removable),
+  // so Send sends the request the page's own sample shows. A body with a required field keeps its
+  // optional fields in the picker.
+  function addSampleOptionals(sample, optionalKeys) {
+    var picker = bodyFields.querySelector('.apx-optional-picker[data-prefix=""]');
+    if (!picker) return;
+    for (var i = 0; i < optionalKeys.length; i++) {
+      var v = sample[optionalKeys[i]];
+      if (!(optionalKeys[i] in sample) || v === '' || v === null || v === undefined) continue;
+      var items = picker.querySelectorAll('.apx-optional-item');
+      for (var j = 0; j < items.length; j++) {
+        if (items[j].getAttribute('data-opt-key') === optionalKeys[i]) { items[j].click(); break; }
+      }
+    }
   }
 
   // ============================================================
@@ -875,6 +919,17 @@ const sidebarDataJson = JSON.stringify(sidebarGroups);
     return currentBodyMeta[key] || {};
   }
 
+  // Whether a nested key starts in the optional picker. A key with ParamField metadata follows its
+  // required flag; one without (the keys of a free-form object such as value.rating) is shown when
+  // the sample gives it a value, as at the top level. Treating a key with no metadata as optional
+  // left it out of the request: Try it sent value {} on create-score and scores [] on
+  // bulk-create-scores (r4 docs r3 verify2, P3 5c).
+  function isOptionalKey(key, val, prefix) {
+    var m = lookupMeta(key, prefix);
+    if (m && m.type) return !m.required;
+    return val === '' || val === null || val === undefined;
+  }
+
   function buildParamHtml(key, val, prefix, isRequired, isRemovable) {
     var meta = lookupMeta(key, prefix);
     var metaType = meta.type || '';
@@ -990,8 +1045,7 @@ const sidebarDataJson = JSON.stringify(sidebarGroups);
         var objReq = [];
         var objOpt = [];
         for (var si = 0; si < objKeys.length; si++) {
-          var sm = lookupMeta(objKeys[si], fullKey);
-          if (sm && !sm.required) objOpt.push(objKeys[si]);
+          if (isOptionalKey(objKeys[si], val[objKeys[si]], fullKey)) objOpt.push(objKeys[si]);
           else objReq.push(objKeys[si]);
         }
 
@@ -1123,8 +1177,7 @@ const sidebarDataJson = JSON.stringify(sidebarGroups);
         var reqKeys = [];
         var optKeys = [];
         for (var ki = 0; ki < oKeys.length; ki++) {
-          var km = lookupMeta(oKeys[ki], parentKey);
-          if (km && !km.required) optKeys.push(oKeys[ki]);
+          if (isOptionalKey(oKeys[ki], itemVal[oKeys[ki]], parentKey)) optKeys.push(oKeys[ki]);
           else reqKeys.push(oKeys[ki]);
         }
 

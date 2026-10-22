@@ -17,6 +17,8 @@
 import { findClass, resolveView, urlRoutes } from './django-urls.mjs';
 import { classBases, classMethods, pythonSymbolSource } from './python-source.mjs';
 import { scanHandler } from './status-scan.mjs';
+import { classResolver, functionResolver } from './python-calls.mjs';
+import { bodyReadContract } from './body-reads.mjs';
 
 export const VIEWS_FILE = 'src/data/api/backend-views.json';
 export const SETTINGS_FILE = 'futureagi/tfc/settings/settings.py';
@@ -40,34 +42,76 @@ export function authOf(entry) {
   return { required, why: `${entry.symbol} has permission_classes ${perms.join(', ')}${entry.permissionFrom ? ` (from ${entry.permissionFrom.replace(/^futureagi\//, '')})` : ''}` };
 }
 
-/**
- * Read the fields a query serializer actually accepts. Swagger adds paginator fields to list
- * operations even when a StrictInputSerializer rejects them; the decorator's framework_query_params
- * are the only paginator fields accepted by the runtime in that case. This is deliberately a small
- * source reader rather than a Python import: it follows serializer inheritance and the field
- * declarations that Django REST Framework binds at class definition time.
- */
+/** Read query serializer fields and the validator metadata needed by a docs page. */
+function queryFieldMetadata(raw) {
+  const text = String(raw);
+  const helper = /(?:^|\b)([A-Za-z_]\w*Field)\s*\(/.exec(text)?.[1] || '';
+  const lower = helper.toLowerCase();
+  let kind = 'any';
+  if (lower.includes('boolean')) kind = 'boolean';
+  else if (lower.includes('integer')) kind = 'integer';
+  else if (lower.includes('float') || lower.includes('decimal') || lower.includes('number')) kind = 'number';
+  else if (lower.includes('uuid') || lower.includes('char') || lower.includes('choice') || lower.includes('date') || lower.includes('url')) kind = 'string';
+  else if (lower.includes('list') || lower.includes('repeated') || lower.includes('array')) kind = 'array';
+  else if (lower.includes('dict') || lower.includes('json') || lower.includes('object')) kind = 'object';
+  const out = { kind, required: !/\brequired\s*=\s*False\b/.test(text) };
+  const number = (name) => {
+    const m = new RegExp(`\\b${name}\\s*=\\s*(-?\\d+(?:\\.\\d+)?)`).exec(text);
+    return m ? Number(m[1]) : undefined;
+  };
+  for (const [key, name] of [['minimum', 'min_value'], ['maximum', 'max_value'], ['minLength', 'min_length'], ['maxLength', 'max_length']]) {
+    const value = number(name);
+    if (value !== undefined) out[key] = value;
+  }
+  const choices = /\bchoices\s*=\s*\[([^\]]*)\]/.exec(text);
+  if (choices) {
+    const values = [...choices[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]);
+    if (values.length) out.enum = values;
+  }
+  return out;
+}
+
+function classFieldAssignments(source) {
+  const lines = source.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const first = /^ {4}([A-Za-z_]\w*)\s*=\s*(.+)$/.exec(lines[i]);
+    if (!first || first[1] === 'Meta') continue;
+    let raw = first[2];
+    let depth = (raw.match(/[([{]/g) || []).length - (raw.match(/[)\]}]/g) || []).length;
+    for (let j = i + 1; depth > 0 && j < lines.length; j++) {
+      raw += ` ${lines[j].trim()}`;
+      depth += (lines[j].match(/[([{]/g) || []).length - (lines[j].match(/[)\]}]/g) || []).length;
+      i = j;
+    }
+    out.push([first[1], raw]);
+  }
+  return out;
+}
+
 function querySerializerShape(readFile, file, name, seen = new Set()) {
-  if (!file || !name || seen.has(`${file}:${name}`)) return { fields: [], strict: false };
+  if (!file || !name || seen.has(`${file}:${name}`)) return { fields: [], parameters: {}, strict: false };
   seen.add(`${file}:${name}`);
   const found = findClass(readFile, file, name);
-  if (!found) return { fields: [], strict: false, missing: `${name} in ${file}` };
+  if (!found) return { fields: [], parameters: {}, strict: false, missing: `${name} in ${file}` };
   const fields = new Set();
+  const parameters = {};
   let strict = false;
   for (const base of classBases(found.source)) {
     const inherited = querySerializerShape(readFile, found.file, base, seen);
     for (const field of inherited.fields) fields.add(field);
+    Object.assign(parameters, inherited.parameters);
     strict ||= inherited.strict;
   }
   strict ||= classBases(found.source).some((base) => base === 'StrictInputSerializer');
-  for (const line of found.source.split('\n')) {
-    const m = /^ {4}([A-Za-z_]\w*)\s*=\s*(.+)$/.exec(line);
-    if (!m || m[1] === 'Meta') continue;
+  for (const [field, raw] of classFieldAssignments(found.source)) {
     // Query serializers use DRF fields or one of the project's query-field helpers. Keep this
     // conservative so class constants do not become documented query parameters.
-    if (/\b(?:serializers\.)?\w*Field\s*\(|\b(?:filter|repeated|sort|page|query)_[A-Za-z_]*\s*\(/.test(m[2])) fields.add(m[1]);
+    if (!/\b(?:serializers\.)?\w*Field\s*\(|\b(?:filter|repeated|sort|page|query)_[A-Za-z_]*\s*\(/.test(raw)) continue;
+    fields.add(field);
+    parameters[field] = queryFieldMetadata(raw);
   }
-  return { fields: [...fields].sort(), strict };
+  return { fields: [...fields].sort(), parameters, strict };
 }
 
 function queryContract(readFile, view) {
@@ -88,9 +132,12 @@ function queryContract(readFile, view) {
   const shape = serializer ? querySerializerShape(readFile, view.file, serializer) : { fields: [], strict: false };
   const framework = view.validates?.frameworkQueryParams || [];
   if (!serializer && !framework.length) return null;
+  const parameters = { ...shape.parameters };
+  for (const name of framework) parameters[name] = { kind: 'integer', required: false };
   return {
     serializer,
     fields: shape.fields,
+    parameters,
     framework,
     accepted: [...new Set([...shape.fields, ...framework])].sort(),
     strict: shape.strict,
@@ -108,19 +155,22 @@ export function resolvePageViews(pages, readFile) {
     return v;
   };
   const routes = urlRoutes(cached);
+  const resolve = { resolve: functionResolver(cached), resolveClass: classResolver(cached) };
   const entries = {};
   const problems = [];
   for (const pg of pages) {
     const r = resolveView(routes, pg.method, pg.endpoint);
     if (r.error) { problems.push(`${pg.rel}: ${r.error}`); continue; }
     let scan = null;
-    try { scan = scanOf(cached, r); } catch (e) { problems.push(`${pg.rel}: cannot read the handler's code (${e.message})`); continue; }
+    try { scan = scanOf(cached, r, resolve); } catch (e) { problems.push(`${pg.rel}: cannot read the handler's code (${e.message})`); continue; }
     const entry = {
       method: pg.method, endpoint: pg.endpoint, file: r.file, symbol: r.symbol, handler: r.handler,
       kind: r.kind, handlerFrom: r.handlerFrom, validates: r.validates, bodyDeclared: r.bodyDeclared,
       permission: r.permission, permissionFrom: r.permissionFrom, noAuth: r.noAuth,
       scan,
     };
+    const body = bodyReadContract(cached, r);
+    if (body) entry.bodyContract = body;
     const query = queryContract(cached, { ...r, cls: r.cls });
     if (query) entry.queryContract = query;
     entries[pg.rel] = entry;
@@ -135,10 +185,10 @@ export function resolvePageViews(pages, readFile) {
 }
 
 /**
- * The status codes the handler's own code sends (status-scan.mjs), or null for a handler DRF
+ * The status codes the handler's code and the functions it calls send (status-scan.mjs), or null for a handler DRF
  * defines (a mixin's retrieve, destroy, ...), whose codes the framework rules cover.
  */
-function scanOf(readFile, r) {
+function scanOf(readFile, r, resolve = null) {
   if (r.handlerFrom === 'rest_framework') return null;
   const [file, cls] = r.handlerFrom.split(':');
   const text = readFile(file);
@@ -146,13 +196,13 @@ function scanOf(readFile, r) {
   if (classSource === null) throw new Error(`${file}: class ${cls} not found`);
   const handlerSource = pythonSymbolSource(text, `${cls}.${r.handler}`);
   if (handlerSource === null) throw new Error(`${file}: ${cls}.${r.handler} not found`);
-  return scanHandler(handlerSource, classSource);
+  return scanHandler(handlerSource, classSource, { ...resolve, file });
 }
 
 /** Differences between the committed entries and a fresh resolution, as problems. */
 export function diffViews(committed, fresh) {
   const out = [];
-  const keys = ['method', 'endpoint', 'file', 'symbol', 'handler', 'kind', 'handlerFrom', 'validates', 'bodyDeclared', 'permission', 'permissionFrom', 'noAuth', 'scan', 'queryContract'];
+  const keys = ['method', 'endpoint', 'file', 'symbol', 'handler', 'kind', 'handlerFrom', 'validates', 'bodyDeclared', 'permission', 'permissionFrom', 'noAuth', 'scan', 'queryContract', 'bodyContract'];
   for (const [rel, f] of Object.entries(fresh)) {
     const c = committed[rel];
     if (!c) { out.push(`${VIEWS_FILE}: no entry for ${rel} (run with --write-views)`); continue; }

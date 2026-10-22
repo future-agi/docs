@@ -1,0 +1,156 @@
+// Browser walk of the changed API pages: each page in Chromium, Firefox and WebKit at 1280 and 390,
+// light and dark. Per view: no page or console error, no horizontal overflow, the method badge, the
+// page's error codes rendered, Try it opened, path parameters filled, the base pointed at a local
+// mock, Send recorded (method, path, body keys) and no request to api.futureagi.com.
+// usage: node walk.mjs <playwright dir> <site url> <out json> <screens dir>
+import { createRequire } from 'node:module';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const [PW_DIR, SITE, OUT, SHOTS] = process.argv.slice(2);
+const { chromium, firefox, webkit } = createRequire(path.join(PW_DIR, 'package.json'))('playwright');
+
+// Fix round 1 of r4 docs r3 verify2: every page this round changed, plus createruntest (minItems) and
+// update-label (the misattributed 402 citation), and pages whose Try it form now starts with the
+// sample's fields because no field is required (add-items, executeruntest, updatepersona).
+// `body` checks what Send put in the request.
+const U = (n) => `550e8400-e29b-41d4-a716-4466554400${n}`;
+const PAGES = [
+  { path: 'annotations/scores/create-score', method: 'POST', codes: ['400', '404', '409'], text: 'Defaults to human', once: 'Defaults to', body: (b) => (b.value && b.value.rating === 5 ? null : `value ${JSON.stringify(b.value)}`) },
+  { path: 'annotations/scores/bulk-create-scores', method: 'POST', codes: ['400', '404', '409'], text: 'Accepted but ignored', body: (b) => (Array.isArray(b.scores) && b.scores.length === 2 && b.scores[0].value?.rating === 4 && b.scores[1].label_id && !('notes' in b) ? null : `scores ${JSON.stringify(b.scores)} notes ${'notes' in b}`) },
+  { path: 'personas/createpersona', method: 'POST', codes: ['400'], text: 'accent_choices' },
+  { path: 'personas/updatepersona', method: 'PATCH', codes: ['403', '404'], text: 'age_group_choices', path_params: { persona_id: U(20) }, body: (b) => (b.name === 'Updated Persona Name' && b.description ? null : `name ${JSON.stringify(b.name)} description ${JSON.stringify(b.description)}`) },
+  { path: 'annotations/items/add-items', method: 'POST', codes: ['400'], text: 'Array of items to add', path_params: { queue_id: U(55) }, body: (b) => (Array.isArray(b.items) && b.items.length === 2 && b.items.every((i) => i.source_type === 'trace' && i.source_id) ? null : `items ${JSON.stringify(b.items)}`) },
+  { path: 'personas/listpersonas', method: 'GET', codes: ['400'], text: 'Any other value answers 400' },
+  { path: 'dataset-evals/list-dataset-evals', method: 'GET', codes: [], text: 'previously_configured', path_params: { dataset_id: U(41) } },
+  { path: 'test-executions/gettestexecutiondetails', method: 'GET', codes: [], text: 'not_between', path_params: { test_execution_id: U(31) } },
+  { path: 'scenarios/createscenario', method: 'POST', codes: ['400', '402'], text: 'Synthetic Data' },
+  { path: 'scenarios/addscenariorowswithai', method: 'POST', codes: ['400', '402', '404'], text: 'Agentic Evaluations', path_params: { scenario_id: U(32) } },
+  { path: 'annotations/queues/create-queue', method: 'POST', codes: ['400', '402'], text: 'limit on annotation queues' },
+  { path: 'annotations/queues/get-or-create-default', method: 'POST', codes: ['402', '404'], text: 'creating or restoring one' },
+  { path: 'annotations/queues/add-label', method: 'POST', codes: ['402', '404'], text: 'Required Labels', path_params: { id: U(50) } },
+  { path: 'annotations/queues/update-queue', method: 'PUT', codes: ['403', '404'], text: 'Whether review is required', absent: 'Payment Required', path_params: { id: U(51) } },
+  { path: 'agent-definitions/fetchassistantfromprovider', method: 'POST', codes: ['400', '402'], text: 'Voice Simulation' },
+  { path: 'agent-definitions/createagentdefinition', method: 'POST', codes: [], text: 'does not check the value against a list' },
+  { path: 'agent-versions/createagentversion', method: 'POST', codes: [], text: 'does not check the value against a list', path_params: { agent_id: U(52) } },
+  { path: 'custom-eval-configs/create-custom-eval-config', method: 'POST', codes: [], text: 'This endpoint does not check the value' },
+  { path: 'custom-eval-configs/update-custom-eval-config', method: 'PATCH', codes: [], text: 'This endpoint does not check the value', path_params: { id: U(53) } },
+  { path: 'datasets/add-rows-from-huggingface', method: 'POST', codes: [], text: 'for example train', path_params: { id: U(54) } },
+  { path: 'datasets/create-dataset-from-huggingface', method: 'POST', codes: [], text: 'for example train' },
+  { path: 'run-tests/executeruntest', method: 'POST', codes: ['402', '403'], text: 'does not change selection', path_params: { run_test_id: U(30) }, body: (b) => ('select_all' in b ? 'Try it sends select_all' : Array.isArray(b.scenario_ids) && b.simulator_id ? null : `scenario_ids ${JSON.stringify(b.scenario_ids)} simulator_id ${JSON.stringify(b.simulator_id)}`) },
+  { path: 'run-tests/createruntest', method: 'POST', codes: ['402', '403'], text: 'Your plan does not include voice simulation', body: (b) => (Array.isArray(b.scenario_ids) && b.scenario_ids.length === 1 ? null : `scenario_ids ${JSON.stringify(b.scenario_ids)}`) },
+  { path: 'annotations/labels/update-label', method: 'PUT', codes: ['400', '404'], text: 'cannot be changed after creation', absent: 'Payment Required', path_params: { id: U(43) } },
+];
+
+// A mock API: records every request and answers 200 {"status": true, "result": {}} with CORS.
+const seen = [];
+const mock = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => { body += c; });
+  req.on('end', () => {
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' };
+    if (req.method !== 'OPTIONS') seen.push({ method: req.method, url: req.url, body, contentType: req.headers['content-type'] || '' });
+    res.writeHead(200, { 'Content-Type': 'application/json', ...cors });
+    res.end(req.method === 'OPTIONS' ? '' : '{"status": true, "result": {}}');
+  });
+});
+await new Promise((r) => mock.listen(0, '127.0.0.1', r));
+const MOCK = `http://127.0.0.1:${mock.address().port}`;
+
+const results = [];
+// WALK_ENGINES=chromium,firefox runs a subset; the results file is rewritten after every view, so a
+// stopped walk keeps what it saw.
+const wanted = (process.env.WALK_ENGINES || 'chromium,firefox,webkit').split(',');
+const engines = Object.fromEntries(Object.entries({ chromium, firefox, webkit }).filter(([n]) => wanted.includes(n)));
+const save = () => fs.writeFileSync(OUT, JSON.stringify({ site: SITE, engines: Object.keys(engines), views: results.length, failed: results.filter((r) => r.problems.length).length, results }, null, 1));
+for (const [name, engine] of Object.entries(engines)) {
+  const browser = await engine.launch({ headless: true });
+  for (const width of [1280, 390]) {
+    for (const scheme of ['light', 'dark']) {
+      const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
+      for (const pg of PAGES) {
+        const page = await context.newPage();
+        const errors = [];
+        const external = [];
+        page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+        page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+        page.on('request', (r) => { if (/api\.futureagi\.com/.test(r.url())) external.push(r.url()); });
+        const r = { engine: name, width, scheme, page: pg.path, problems: [] };
+        try {
+          // The trailing slash is the built page itself (a static server answers the bare path with a
+          // 301, which WebKit stalled on behind python's http.server on a loaded host).
+          const resp = await page.goto(`${SITE}/docs/api/${pg.path}/`, { waitUntil: 'load' });
+          if (resp.status() !== 200) r.problems.push(`status ${resp.status()}`);
+          const body = await page.locator('body').innerText();
+          if (!body.includes(pg.text)) r.problems.push(`text missing: ${pg.text}`);
+          for (const code of pg.codes) if (!new RegExp(`\\b${code}\\b`).test(body)) r.problems.push(`error code ${code} not shown`);
+          if (pg.absent && body.includes(pg.absent)) r.problems.push(`shows ${pg.absent}`);
+          if (pg.once && body.split(pg.once).length - 1 !== 1) r.problems.push(`"${pg.once}" shown ${body.split(pg.once).length - 1} times`);
+          const optionalStatus = await page.evaluate(() => [...document.querySelectorAll('.fapi-param')].filter((el) => /^\d{3}$/.test((el.querySelector('.fapi-param-name')?.textContent || '').trim()) && el.querySelector('.fapi-param-optional, .fapi-param-required')).length);
+          if (optionalStatus) r.problems.push(`${optionalStatus} Errors rows show Optional or Required`);
+          const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+          if (overflow > 1) r.problems.push(`horizontal overflow ${overflow}px`);
+          const badge = await page.evaluate((m) => [...document.querySelectorAll('main *')].some((el) => el.children.length === 0 && el.textContent.trim() === m), pg.method);
+          if (!badge) r.problems.push(`no ${pg.method} badge`);
+          if (scheme === 'light' && (name === 'chromium' || name === 'webkit')) await page.screenshot({ path: path.join(SHOTS, `${name}-${pg.path.replace(/\//g, '_')}-${width}.png`) });
+          // Try it: open, fill path parameters, point the base at the mock, send.
+          const tryIt = page.getByRole('button', { name: /try it/i }).first();
+          if (await tryIt.count()) {
+            await tryIt.click();
+            await page.locator('#api-explorer:not([inert])').waitFor({ timeout: 5000 });
+            await page.waitForTimeout(300);
+            for (const [key, value] of Object.entries(pg.path_params || {})) {
+              const input = page.locator(`#api-explorer .apx-path-input[data-key="${key}"]`).first();
+              if (await input.count()) await input.fill(value);
+              else r.problems.push(`no input for path parameter ${key}`);
+            }
+            await page.locator('#api-explorer:not([inert])').waitFor({ timeout: 5000 });
+            const base = page.locator('#apx-url-base');
+            if (await base.count()) {
+              await base.fill(MOCK);
+              const before = seen.length;
+              await page.locator('#apx-send-top').click();
+              await page.waitForTimeout(800);
+              const sent = seen.slice(before);
+              if (!sent.length) r.problems.push('Send made no request to the mock');
+              else {
+                r.sent = { method: sent[0].method, url: sent[0].url, keys: (() => { try { return Object.keys(JSON.parse(sent[0].body || '{}')); } catch { return sent[0].contentType; } })() };
+                if (sent[0].method !== pg.method) r.problems.push(`Send used ${sent[0].method}`);
+                const endpoint = await page.locator('.apg[data-endpoint]').first().getAttribute('data-endpoint');
+                const expected = endpoint.replace(/\{([^}]+)\}/g, (_, k) => (pg.path_params || {})[k] ?? `{${k}}`);
+                if (sent[0].url.split('?')[0] !== expected) r.problems.push(`Send went to ${sent[0].url}, expected ${expected}`);
+                if (/\{[^}]+\}/.test(decodeURIComponent(sent[0].url))) r.problems.push(`unfilled placeholder in ${sent[0].url}`);
+                if (Array.isArray(r.sent.keys) && r.sent.keys.some((k) => /[a-z][A-Z]/.test(k))) r.problems.push(`camelCase body key ${r.sent.keys}`);
+                if (pg.body) {
+                  let parsed = null;
+                  try { parsed = JSON.parse(sent[0].body || '{}'); } catch { r.problems.push('Send body is not JSON'); }
+                  const bad = parsed && pg.body(parsed);
+                  if (bad) r.problems.push(`Send body: ${bad}`);
+                  if (parsed && name === 'chromium' && width === 1280 && scheme === 'light') r.body = parsed;
+                }
+              }
+            } else r.tryIt = 'no base URL field';
+          } else r.tryIt = 'no Try it button';
+        } catch (e) {
+          r.problems.push(`exception: ${e.message.split('\n')[0]}`);
+        }
+        if (errors.length) r.problems.push(...errors.slice(0, 3));
+        if (external.length) r.problems.push(`request to api.futureagi.com: ${external[0]}`);
+        results.push(r);
+        save();
+        await page.close();
+      }
+      await context.close();
+    }
+  }
+  await browser.close();
+}
+mock.close();
+const failed = results.filter((r) => r.problems.length);
+save();
+console.log(`${results.length} views, ${failed.length} with problems`);
+for (const r of failed.slice(0, 30)) console.log(`${r.engine} ${r.width} ${r.scheme} ${r.page}: ${r.problems.join(' | ')}`);
+const noTry = results.filter((r) => r.tryIt);
+if (noTry.length) console.log(`Try it not exercised on ${noTry.length} views: ${[...new Set(noTry.map((r) => `${r.page} (${r.tryIt})`))].join(', ')}`);
+process.exit(failed.length ? 1 : 0);

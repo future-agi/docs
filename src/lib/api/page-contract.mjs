@@ -85,11 +85,26 @@ export function markdownBodies(source) {
  * Query parameter names the page's prose documents: each <ParamField query="x">, plus the first
  * column of a Markdown table under a "Query Parameters" heading (| `x` | ... |).
  */
+// A name in backticks, or a bare camelCase or snake_case identifier (so plain words never match).
+const IDENT = String.raw`(?:\x60([A-Za-z_][\w-]*)\x60|\b([a-z][a-z0-9]*(?:[A-Z][A-Za-z0-9]*|_[a-z0-9_]+))\b)`;
+const ALIAS_PROSE = [
+  // Case-sensitive on purpose: with the i flag, IDENT's camelCase test would match any word.
+  new RegExp(String.raw`\b(?:[Aa]lso|[Aa]lternatively|[Ii]nstead)\b[^.\n]{0,40}?\b(?:accepts?|accepted|pass(?:es)?|send|sends|use|takes?|reads?|supports?)\s+(?:the\s+)?${IDENT}`, 'g'),
+  new RegExp(String.raw`\b[Aa]li(?:as|ases)\b[^.\n]{0,20}?${IDENT}`, 'g'),
+  new RegExp(String.raw`\x60([A-Za-z_][\w-]*)\x60()\s+(?:is\s+|works\s+)?also\s+(?:accepted|works|read)`, 'g'),
+  // "`projectId` works too", "The camelCase form projectId is read as well", "projectId is accepted too".
+  new RegExp(String.raw`${IDENT}\s+(?:(?:is|are)\s+)?(?:also\s+)?(?:accepted|works?|read|supported|honou?red|recogni[sz]ed)\s+(?:too|as\s+well)\b`, 'g'),
+  new RegExp(String.raw`\b(?:form|spelling|variant|version|name|key)\s+${IDENT}\s+(?:(?:is|are)\s+)?(?:also\s+)?(?:accepted|works?|read|supported)\b`, 'g'),
+];
+
 export function proseQueryNames(source) {
   const names = [...source.matchAll(/<ParamField\b[^>]*\bquery="([^"]+)"/g)].map((m) => m[1]);
-  // Keep prose aliases in the same contract check. In particular, "Also accepts `projectId`"
-  // is an acceptance claim even though it is outside a ParamField and Try it does not emit it.
-  for (const m of source.matchAll(/\bAlso\s+accepts\s+`([A-Za-z_][\w-]*)`/gi)) names.push(m[1]);
+  // Keep prose aliases in the same contract check: "Also accepts `projectId`", "also accepts
+  // projectId", "You can also pass `projectId`", "`projectId` is also accepted", "alias `projectId`"
+  // are acceptance claims even though they stand outside a ParamField and Try it does not send them.
+  const aliases = new Set();
+  for (const re of ALIAS_PROSE) for (const m of source.matchAll(re)) aliases.add(m[1] ?? m[2]);
+  names.push(...aliases);
   const lines = source.split('\n');
   let inTable = false;
   for (const l of lines) {

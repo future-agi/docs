@@ -75,7 +75,7 @@ export function routesFromReference(data) {
 
 function addRoute(routes, p, method, parameters = []) {
   const key = routeShape(p);
-  if (!routes.has(key)) routes.set(key, { path: p, methods: new Set(), query: new Map() });
+  if (!routes.has(key)) routes.set(key, { path: p, methods: new Set(), query: new Map(), pathKinds: new Map() });
   const route = routes.get(key);
   const upper = String(method).toUpperCase();
   route.methods.add(upper);
@@ -83,7 +83,25 @@ function addRoute(routes, p, method, parameters = []) {
   for (const parameter of parameters || []) {
     if (parameter?.in === 'query' && parameter.name) route.query.get(upper).add(parameter.name);
   }
+  // The kind of each {placeholder}, in path order: what a path parameter's documented type must say.
+  const names = [...p.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
+  route.pathKinds.set(upper, names.map((name) => pathKind(parameters.find((x) => x?.in === 'path' && x.name === name))));
 }
+
+/** 'integer', 'string' or 'uuid' for a swagger or Reference path parameter; null when it says nothing. */
+export function pathKind(parameter) {
+  if (!parameter) return null;
+  const text = String(parameter.type?.text ?? parameter.type ?? '');
+  if (/^integer|^number/.test(text)) return 'integer';
+  if (parameter.format === 'uuid' || /<uuid>/.test(text)) return 'uuid';
+  return /^string/.test(text) ? 'string' : null;
+}
+
+const PATH_TYPE_WORDS = {
+  integer: /\b(?:integer|int|number)\b/i,
+  uuid: /\b(?:uuid|string)\b/i,
+  string: /\b(?:string|uuid|slug)\b/i,
+};
 
 /** Every endpoint page under `root`: [{ rel, method, endpoint, baseUrl, parameters }]. */
 export function readEndpointPages(root = REPO) {
@@ -97,8 +115,9 @@ export function readEndpointPages(root = REPO) {
       const source = fs.readFileSync(full, 'utf8');
       const pg = parsePlayground(source, rel);
       if (!pg) continue;
-      const pathParams = [...source.matchAll(/<ParamField\b[^>]*\bpath=(?:"([^"]*)"|'([^']*)')/g)]
-        .map((m) => m[1] ?? m[2]);
+      const pathFields = [...source.matchAll(/<ParamField\b[^>]*\bpath=(?:"([^"]*)"|'([^']*)')[^>]*>/g)]
+        .map((m) => ({ name: m[1] ?? m[2], type: /\btype="([^"]*)"/.exec(m[0])?.[1] ?? null }));
+      const pathParams = pathFields.map((f) => f.name);
       let parameters = [];
       let paramError = null;
       if (pg.parametersSource) {
@@ -114,6 +133,7 @@ export function readEndpointPages(root = REPO) {
         queryParams: parameters.filter((p) => p?.in === 'query').map((p) => p.name),
         proseQueryParams: proseQueryNames(source),
         pathParams,
+        pathFields,
         paramError,
       });
     }
@@ -140,6 +160,11 @@ export function checkRoutes(pages, routes, views = null) {
     } else if (!route.methods.has(pg.method)) {
       problems.push(`${at}: the backend accepts ${[...route.methods].sort().join(', ')} on ${route.path}, not ${pg.method}`);
     } else {
+      problems.push(...comparePathTypes(pg, route, at));
+      const recorded = views?.[pg.rel];
+      if (recorded?.method && recorded.method !== pg.method) {
+        problems.push(`${at}: ${recorded.symbol}.${recorded.handler} serves ${recorded.method} here (src/data/api/backend-views.json); the page documents ${pg.method}`);
+      }
       const view = views?.[pg.rel] || null;
       const contract = view?.queryContract;
       const accepted = contract && Array.isArray(contract.accepted)
@@ -176,6 +201,29 @@ export function checkRoutes(pages, routes, views = null) {
     checked++;
   }
   return { pages: pages.length, checked, problems };
+}
+
+/**
+ * A path parameter's documented type (its ParamField and Try it's parameter) against the kind the
+ * backend's route gives the placeholder at the same position. Names are not compared: the URL is
+ * positional, and the page's {persona_id} is the backend's {id}.
+ */
+export function comparePathTypes(pg, route, at) {
+  const kinds = route.pathKinds?.get(pg.method) || [];
+  const placeholders = [...pg.endpoint.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
+  const out = [];
+  placeholders.forEach((name, i) => {
+    const kind = kinds[i];
+    if (!kind) return;
+    const documented = [
+      ['path field', (pg.pathFields || []).find((f) => f.name === name)?.type],
+      ["Try it's parameter", (Array.isArray(pg.parameters) ? pg.parameters : []).find((p) => p?.in === 'path' && p.name === name)?.type],
+    ];
+    for (const [where, type] of documented) {
+      if (type && !PATH_TYPE_WORDS[kind].test(type)) out.push(`${at}: ${where} ${name} is typed ${JSON.stringify(type)}; the backend's {${route.path.match(/\{([^}]+)\}/g)?.[i]?.slice(1, -1)}} is ${kind === 'uuid' ? 'a UUID' : `${kind === 'integer' ? 'an' : 'a'} ${kind}`}`);
+    }
+  });
+  return out;
 }
 
 /** The route table and a label naming where it came from, from the command line options. */

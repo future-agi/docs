@@ -10,7 +10,9 @@
  *   - a property's `readOnly: true`: a model serializer lists its read-only fields in the request
  *     schema too, but the view ignores them when they are sent (create-queue's project);
  *   - a string's `format` ('uuid', 'date-time', ...): a UUIDField refuses "row-uuid" with 400;
- *   - a string's `enum`: a ChoiceField refuses any other value with 400.
+ *   - a string's `enum`: a ChoiceField refuses any other value with 400;
+ *   - a field's `default`: the serializer's default, used to verify prose claims when it is
+ *     represented in the generated contract.
  * `required` lists come from the request serializer's required=True fields, so they are facts
  * here (unlike in a response schema, where a model serializer marks write-only fields required).
  *
@@ -47,8 +49,11 @@ export function requestsFromSwagger(doc) {
           required: form.filter((x) => x.required).map((x) => x.name),
         };
       }
+      const query = new Map(params.filter((param) => param?.in === 'query')
+        .map((param) => [param.name, { ...swaggerRequestShape(param, defs, 0), required: param.required === true }]));
       out.set(opKey(m, base + p), {
         body,
+        query,
         multipart: form.length > 0,
         statuses: declaredStatuses(Object.keys(op.responses || {})),
       });
@@ -61,13 +66,23 @@ function declaredStatuses(codes) {
   return new Set(codes.filter((c) => /^\d{3}$/.test(c)).map(Number));
 }
 
+function schemaMetadata(s) {
+  const metadata = {};
+  if (Object.prototype.hasOwnProperty.call(s, 'default')) metadata.default = s.default;
+  if (Array.isArray(s.enum) && s.enum.length) metadata.enum = s.enum;
+  for (const key of ['minimum', 'maximum', 'minLength', 'maxLength', 'minItems']) {
+    if (typeof s[key] === 'number') metadata[key] = s[key];
+  }
+  return metadata;
+}
+
 function swaggerRequestShape(s, defs, depth) {
   if (!s || typeof s !== 'object' || depth > 12) return { kind: 'any' };
   if (s.$ref) {
     const resolved = swaggerRequestShape(defs[s.$ref.split('/').pop()], defs, depth + 1);
     return s.readOnly ? { ...resolved, readOnly: true } : resolved;
   }
-  const flags = s.readOnly ? { readOnly: true } : {};
+  const flags = { ...schemaMetadata(s), ...(s.readOnly ? { readOnly: true } : {}) };
   if (Array.isArray(s.allOf)) {
     const props = {};
     const required = [];
@@ -94,7 +109,6 @@ function swaggerRequestShape(s, defs, depth) {
   if (PRIMITIVE.has(s.type)) {
     const shape = { kind: s.type, ...flags };
     if (s.type === 'string' && s.format) shape.format = s.format;
-    if (Array.isArray(s.enum) && s.enum.length) shape.enum = s.enum;
     return shape;
   }
   return { kind: 'any', ...flags };
@@ -110,13 +124,39 @@ export function requestsFromReference(data) {
     const rb = s.rest.requestBody;
     let body = null;
     if (rb?.schema) body = referenceRequestShape(rb.schema, schemas, 0);
+    const query = new Map((s.rest.parameters || [])
+      .filter((param) => param?.in === 'query')
+      .map((param) => [param.name, { ...referenceParameterShape(param, schemas), required: param.required === true }]));
     out.set(opKey(s.rest.method, s.rest.path), {
       body,
+      query,
       multipart: /multipart/.test(rb?.contentType || ''),
       statuses: declaredStatuses((s.rest.responses || []).map((r) => String(r.status))),
     });
   }
   return out;
+}
+
+function referenceParameterShape(param, schemas) {
+  let shape = referenceRequestShape(param.type || { text: 'any' }, schemas, 0);
+  shape = applyReferenceMetadata(shape, param);
+  if (Object.prototype.hasOwnProperty.call(param, 'default')) shape.default = referenceDefault(param.default);
+  return shape;
+}
+
+function applyReferenceMetadata(shape, source) {
+  const text = String(source?.doc?.markdown || source?.doc?.summary || '');
+  const metadata = { ...shape };
+  for (const [key, re] of [
+    ['minimum', /\bminimum:\s*(-?\d+(?:\.\d+)?)/i],
+    ['maximum', /\bmaximum:\s*(-?\d+(?:\.\d+)?)/i],
+    ['minLength', /\bminLength:\s*(\d+)/i],
+    ['maxLength', /\bmaxLength:\s*(\d+)/i],
+  ]) {
+    const match = re.exec(text);
+    if (match) metadata[key] = Number(match[1]);
+  }
+  return metadata;
 }
 
 /** A Reference type ({ text, refs }) as a request shape. */
@@ -141,12 +181,20 @@ export function referenceRequestShape(type, schemas, depth) {
   return { kind: 'any' };
 }
 
+function referenceDefault(value) {
+  if (typeof value !== 'string') return value;
+  try { return JSON.parse(value); } catch { return value.replace(/^"|"$/g, ''); }
+}
+
 function membersShape(members, schemas, depth) {
   if (!members.length) return { kind: 'any' };
   const props = {};
   for (const m of members) {
-    const shape = referenceRequestShape(m.type, schemas, depth + 1);
-    props[m.name] = m.readonly ? { ...shape, readOnly: true } : shape;
+    const shape = applyReferenceMetadata(referenceRequestShape(m.type, schemas, depth + 1), m);
+    const withDefault = Object.prototype.hasOwnProperty.call(m, 'default')
+      ? { ...shape, default: referenceDefault(m.default) }
+      : shape;
+    props[m.name] = m.readonly ? { ...withDefault, readOnly: true } : withDefault;
   }
   return { kind: 'object', props, required: members.filter((m) => !m.optional && !m.readonly).map((m) => m.name) };
 }

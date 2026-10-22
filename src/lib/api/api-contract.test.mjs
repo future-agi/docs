@@ -20,6 +20,7 @@ import { loadBackendSource } from '../../../scripts/tools/api-backend-source.mjs
 import { requestsFromReference } from './request-contract.mjs';
 import { contractsFromReference, contractsFromSwagger, opKey, schemaLookupFromReference, schemaLookupFromSwagger } from './backend-contract.mjs';
 import { compareShape, comparePage, parseCompactShape } from './contract-compare.mjs';
+import { compareRequest } from './request-compare.mjs';
 import { readPageContract } from './page-contract.mjs';
 import { readPageRequest } from './page-request.mjs';
 
@@ -173,6 +174,10 @@ test('r4 round-two semantic claims stay aligned with the verified backend behavi
   const execute = readContractPages(ROOT).find((p) => p.rel.endsWith('/run-tests/executeruntest.mdx'));
   assert.equal(execute.example.value.total_scenarios, 1);
   assert.equal(execute.example.value.scenario_ids.length, 1);
+  const executeText = text('run-tests/executeruntest.mdx');
+  assert.match(executeText, /repository-backed run.*complete saved scenario suite/i);
+  assert.match(executeText, /Saved harness environment restart and full simulation rerun queued/);
+  assert.match(executeText, /initial response may report `0` when Temporal or a repository-backed restart/i);
 
   const runs = text('simulation-analytics/runs.mdx');
   assert.match(runs, /"total_pages": 2/);
@@ -236,6 +241,41 @@ test('custom eval config keeps boolean flags and object config values', () => {
     );
     assert.match(result.problems.join('\n'), expected, needle);
   }
+});
+
+test('request prose defaults, enum values, required validators and samples are checked', () => {
+  const b = loadBackendSource({ root: ROOT });
+  const contracts = contractsFromReference(b.doc);
+  const lookup = schemaLookupFromReference(b.doc);
+  const requests = requestsFromReference(b.doc);
+  const views = loadViews(ROOT).pages;
+  const evidence = loadEvidence(ROOT);
+  const pageFor = (rel, source = null) => {
+    const file = path.join(ROOT, rel);
+    const text = source ?? fs.readFileSync(file, 'utf8');
+    const parsed = readPageContract(text, rel);
+    return { rel, ...parsed, request: readPageRequest(text, rel) };
+  };
+  const run = (page) => checkContracts(
+    [page],
+    contracts,
+    { pages: { [page.rel]: evidence.pages[page.rel] } },
+    null,
+    lookup,
+    { requests, views },
+  ).problems.join('\n');
+
+  const rel = 'src/pages/docs/api/dataset-evals/create-custom-eval-template.mdx';
+  const source = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  assert.equal(run(pageFor(rel, source)), '');
+  assert.match(run(pageFor(rel, source.replace('Defaults to `Futureagi`', 'Defaults to `futureagi`'))), /backend default is "Futureagi"/);
+  assert.match(run(pageFor(rel, source.replace('name: "my-custom-eval"', 'name: "My Custom Eval"'))), /eval-name validator/);
+  assert.match(run(pageFor(rel, source.replace('<ParamField body="criteria" type="string" required>', '<ParamField body="criteria" type="string" optional>'))), /body field criteria: the backend requires it/);
+
+  const addRel = 'src/pages/docs/api/dataset-evals/add-dataset-eval.mdx';
+  const addSource = fs.readFileSync(path.join(ROOT, addRel), 'utf8');
+  assert.equal(run(pageFor(addRel, addSource)), '');
+  assert.match(run(pageFor(addRel, addSource.replace('name: "hallucination-check"', 'name: "Hallucination Check"'))), /eval-name validator/);
 });
 
 test('the r4 envelope defect and its Response section are named; the true page passes', () => {
@@ -348,4 +388,80 @@ test('the response card never shows a body the page does not give', async () => 
   assert.doesNotMatch(src, /"status": "success"\\n/);
   assert.match(src, /\/\/ 204 No Content/);
   assert.match(src, /No response example in this panel/);
+});
+
+test('runtime body reads reject accepted-but-dropped fields and invalid nested samples', () => {
+  const b = loadBackendSource({ root: ROOT });
+  const contracts = contractsFromReference(b.doc);
+  const requests = requestsFromReference(b.doc);
+  const lookup = schemaLookupFromReference(b.doc);
+  const views = loadViews(ROOT).pages;
+  const evidence = loadEvidence(ROOT);
+  const source = fs.readFileSync(path.join(ROOT, 'src/pages/docs/api/datasets/run-prompt/add-run-prompt-column.mdx'), 'utf8');
+  const rel = 'src/pages/docs/api/datasets/run-prompt/add-run-prompt-column.mdx';
+  const pageFor = (text) => {
+    const parsed = readPageContract(text, rel);
+    return { rel, ...parsed, request: readPageRequest(text, rel) };
+  };
+  const run = (page) => checkContracts(
+    [page], contracts, { pages: { [rel]: evidence.pages[rel] } }, null, lookup, { requests, views },
+  ).problems.join('\\n');
+
+  const badPath = source.replace(/run_prompt_config:\s*\{[\s\S]*?\n\s*\}/, 'temperature: 0.7,\n        max_tokens: 1024');
+  assert.match(run(pageFor(badPath)), /request body\.config\.temperature: the handler does not read this value/);
+  assert.match(run(pageFor(source.replace('temperature: 0.7', 'temperature: 3'))), /config\.run_prompt_config\.temperature: 3 is above the backend maximum 2/);
+
+  const empty = fs.readFileSync(path.join(ROOT, 'src/pages/docs/api/datasets/create-empty-dataset.mdx'), 'utf8');
+  const emptyRel = 'src/pages/docs/api/datasets/create-empty-dataset.mdx';
+  const emptyPage = readPageContract(empty, emptyRel);
+  const emptyRequest = readPageRequest(empty, emptyRel);
+  const emptyBad = { rel: emptyRel, ...emptyPage, request: { ...emptyRequest, body: [...emptyRequest.body, { kind: 'body', path: 'row', name: 'row', type: 'integer', required: false, description: '' }], sample: { ...emptyRequest.sample, value: { ...emptyRequest.sample.value, row: 5 } } } };
+  const emptyProblems = checkContracts(
+    [emptyBad], contracts, { pages: { [emptyRel]: evidence.pages[emptyRel] || {} } }, null, lookup,
+    { requests, views },
+  ).problems.join('\\n');
+  assert.match(emptyProblems, /request body\.row: the handler does not read this value/);
+});
+
+test('query type and backend-sent status omissions are blocking contract mismatches', () => {
+  const pages = readContractPages(ROOT);
+  const views = loadViews(ROOT).pages;
+  const b = loadBackendSource({ root: ROOT });
+  const contracts = contractsFromReference(b.doc);
+  const requests = requestsFromReference(b.doc);
+  const lookup = schemaLookupFromReference(b.doc);
+  const evidence = loadEvidence(ROOT);
+  const find = (suffix) => pages.find((page) => page.rel.endsWith(suffix));
+  const listItems = find('/annotations/items/list-items.mdx');
+  const badQuery = { ...listItems, query: listItems.query.map((name) => name === 'status' ? 'status' : name), request: { ...listItems.request, query: listItems.request.query.map((field) => field.path === 'status' ? { ...field, type: 'string' } : field) } };
+  const queryProblems = checkContracts(
+    [badQuery], contracts, { pages: { [badQuery.rel]: evidence.pages[badQuery.rel] || {} } }, null, lookup,
+    { requests, views },
+  ).problems.join('\\n');
+  assert.match(queryProblems, /query field status: typed "string"; the backend takes array/);
+
+  const assign = find('/annotations/items/assign-items.mdx');
+  const badStatus = { ...assign, request: { ...assign.request, statuses: assign.request.statuses.filter((code) => code !== 403) } };
+  const statusProblems = checkContracts(
+    [badStatus], contracts, { pages: { [badStatus.rel]: evidence.pages[badStatus.rel] || {} } }, null, lookup,
+    { requests, views },
+  ).problems.join('\\n');
+  assert.match(statusProblems, /status 403: the handler can send it, but the page does not document it/);
+});
+
+test('select_all compatibility prose cannot claim exclusion mode', () => {
+  const rel = 'src/pages/docs/api/run-tests/executeruntest.mdx';
+  const source = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const mutated = source.replace('Accepted for compatibility, but it does not change selection. When `scenario_ids` is non-empty, exactly those scenarios run; when it is empty, all scenarios run.', 'When true, all scenarios run except those in `scenario_ids` (exclusion mode).');
+  const parsed = readPageContract(mutated, rel);
+  const page = { rel, ...parsed, request: readPageRequest(mutated, rel) };
+  const b = loadBackendSource({ root: ROOT });
+  const problems = checkContracts(
+    [page], contractsFromReference(b.doc), loadEvidence(ROOT), null, schemaLookupFromReference(b.doc),
+    { requests: requestsFromReference(b.doc), views: loadViews(ROOT).pages },
+  ).problems.join('\\n');
+  assert.match(problems, /select_all: the page claims exclusion-mode behavior/);
+
+  assert.doesNotMatch(source, /reports `0` because the saved harness performs the simulation after the restart/);
+  assert.match(source, /initial response may report `0` when Temporal or a repository-backed restart/);
 });

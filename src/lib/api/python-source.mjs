@@ -156,3 +156,36 @@ export function findCalls(text, names) {
   }
   return out;
 }
+
+/**
+ * The values of a Django TextChoices (or IntegerChoices) class, "Name" at module level or
+ * "Outer.Name" nested one level in a class: ['formal', 'casual', ...] in source order, or null when
+ * the class is not there. A nested alias (`SimulationTypeChoices = AgentTypeChoices`) is null: cite the
+ * class it names. Members are `NAME = "value", "Label"` or `NAME = "value"` lines.
+ */
+export function choiceValues(text, symbol) {
+  const [outer, inner] = String(symbol).split('.');
+  let lines;
+  if (!inner) {
+    const src = pythonSymbolSource(text, outer);
+    if (src === null || !/^class /.test(src)) return null;
+    lines = src.split('\n').slice(1);
+  } else {
+    const src = pythonSymbolSource(text, outer);
+    if (src === null) return null;
+    const all = src.split('\n');
+    const at = all.findIndex((l) => new RegExp(`^ {4}class ${inner}\\b`).test(l));
+    if (at < 0) return null;
+    lines = [];
+    for (const l of all.slice(at + 1)) {
+      if (l.trim() && !/^ {8}/.test(l)) break;
+      lines.push(l);
+    }
+  }
+  const values = [];
+  for (const l of lines) {
+    const m = /^\s+[A-Z][A-Z0-9_]*\s*=\s*(?:"([^"]*)"|'([^']*)'|(-?\d+))/.exec(l);
+    if (m) values.push(m[1] ?? m[2] ?? Number(m[3]));
+  }
+  return values;
+}
