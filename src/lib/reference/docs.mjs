@@ -330,6 +330,22 @@ export function docHtml(doc, ctx = {}, level = 4) {
   if (!byLevel.has(level)) byLevel.set(level, mdHtml(doc.markdown || doc.summary || '', { ...ctx, links: doc.links }, level));
   return byLevel.get(level);
 }
+/**
+ * Gives each heading of a README's HTML the id GitHub gives it ('## Local Studio' -> id="local-studio",
+ * a repeat gets -1, -2), so a README's own '#local-studio' link lands on the site as it does on GitHub.
+ * Only README pages call it: symbol docs share a page, and their headings would collide.
+ */
+export function withHeadingIds(html) {
+  const seen = new Map();
+  return String(html || '').replace(/<h([1-6])>([\s\S]*?)<\/h\1>/g, (_, n, inner) => {
+    const text = unesc(inner.replace(/<[^>]+>/g, '')).trim().toLowerCase();
+    const base = text.replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    const id = count ? `${base}-${count}` : base;
+    return id ? `<h${n} id="${esc(id)}">${inner}</h${n}>` : `<h${n}>${inner}</h${n}>`;
+  });
+}
 /** Inline HTML of a one-line text (a summary): code and links, no blocks. */
 export function inlineHtml(text, ctx = {}) {
   if (!text) return '';
