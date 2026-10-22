@@ -14,25 +14,27 @@ const { chromium, firefox, webkit } = createRequire(path.join(PW_DIR, 'package.j
 // Fix round 1 of r4 docs r3 verify2: every page this round changed, plus createruntest (minItems) and
 // update-label (the misattributed 402 citation), and pages whose Try it form now starts with the
 // sample's fields because no field is required (add-items, executeruntest, updatepersona).
-// `body` checks what Send put in the request.
+// Fix round 2 (crash verdict fd373e9b): the key text on every ParamField page (Keys page, not
+// "under Settings"), the requirement and UI sentences this round rewrote, and createagentdefinition's
+// contact_number sample. `text` may be a list; `body` checks what Send put in the request.
 const U = (n) => `550e8400-e29b-41d4-a716-4466554400${n}`;
 const PAGES = [
   { path: 'annotations/scores/create-score', method: 'POST', codes: ['400', '404', '409'], text: 'Defaults to human', once: 'Defaults to', body: (b) => (b.value && b.value.rating === 5 ? null : `value ${JSON.stringify(b.value)}`) },
   { path: 'annotations/scores/bulk-create-scores', method: 'POST', codes: ['400', '404', '409'], text: 'Accepted but ignored', body: (b) => (Array.isArray(b.scores) && b.scores.length === 2 && b.scores[0].value?.rating === 4 && b.scores[1].label_id && !('notes' in b) ? null : `scores ${JSON.stringify(b.scores)} notes ${'notes' in b}`) },
-  { path: 'personas/createpersona', method: 'POST', codes: ['400'], text: 'accent_choices' },
-  { path: 'personas/updatepersona', method: 'PATCH', codes: ['403', '404'], text: 'age_group_choices', path_params: { persona_id: U(20) }, body: (b) => (b.name === 'Updated Persona Name' && b.description ? null : `name ${JSON.stringify(b.name)} description ${JSON.stringify(b.description)}`) },
+  { path: 'personas/createpersona', method: 'POST', codes: ['400'], text: ['accent_choices', 'each with a display label', 'Requires language when true'] },
+  { path: 'personas/updatepersona', method: 'PATCH', codes: ['403', '404'], text: ['age_group_choices', 'each with a display label', 'does not require language'], path_params: { persona_id: U(20) }, body: (b) => (b.name === 'Updated Persona Name' && b.description ? null : `name ${JSON.stringify(b.name)} description ${JSON.stringify(b.description)}`) },
   { path: 'annotations/items/add-items', method: 'POST', codes: ['400'], text: 'Array of items to add', path_params: { queue_id: U(55) }, body: (b) => (Array.isArray(b.items) && b.items.length === 2 && b.items.every((i) => i.source_type === 'trace' && i.source_id) ? null : `items ${JSON.stringify(b.items)}`) },
   { path: 'personas/listpersonas', method: 'GET', codes: ['400'], text: 'Any other value answers 400' },
   { path: 'dataset-evals/list-dataset-evals', method: 'GET', codes: [], text: 'previously_configured', path_params: { dataset_id: U(41) } },
   { path: 'test-executions/gettestexecutiondetails', method: 'GET', codes: [], text: 'not_between', path_params: { test_execution_id: U(31) } },
-  { path: 'scenarios/createscenario', method: 'POST', codes: ['400', '402'], text: 'Synthetic Data' },
+  { path: 'scenarios/createscenario', method: 'POST', codes: ['400', '402'], text: ['Synthetic Data', 'is "agent_definition", the default'] },
   { path: 'scenarios/addscenariorowswithai', method: 'POST', codes: ['400', '402', '404'], text: 'Agentic Evaluations', path_params: { scenario_id: U(32) } },
   { path: 'annotations/queues/create-queue', method: 'POST', codes: ['400', '402'], text: 'limit on annotation queues' },
   { path: 'annotations/queues/get-or-create-default', method: 'POST', codes: ['402', '404'], text: 'creating or restoring one' },
   { path: 'annotations/queues/add-label', method: 'POST', codes: ['402', '404'], text: 'Required Labels', path_params: { id: U(50) } },
   { path: 'annotations/queues/update-queue', method: 'PUT', codes: ['403', '404'], text: 'Whether review is required', absent: 'Payment Required', path_params: { id: U(51) } },
   { path: 'agent-definitions/fetchassistantfromprovider', method: 'POST', codes: ['400', '402'], text: 'Voice Simulation' },
-  { path: 'agent-definitions/createagentdefinition', method: 'POST', codes: [], text: 'does not check the value against a list' },
+  { path: 'agent-definitions/createagentdefinition', method: 'POST', codes: [], text: ['does not check the value against a list', 'accepts a request without it for every provider', 'or assistant_id is set'], absent: '+1xxxxxxxxxx' },
   { path: 'agent-versions/createagentversion', method: 'POST', codes: [], text: 'does not check the value against a list', path_params: { agent_id: U(52) } },
   { path: 'custom-eval-configs/create-custom-eval-config', method: 'POST', codes: [], text: 'This endpoint does not check the value' },
   { path: 'custom-eval-configs/update-custom-eval-config', method: 'PATCH', codes: [], text: 'This endpoint does not check the value', path_params: { id: U(53) } },
@@ -41,7 +43,18 @@ const PAGES = [
   { path: 'run-tests/executeruntest', method: 'POST', codes: ['402', '403'], text: 'does not change selection', path_params: { run_test_id: U(30) }, body: (b) => ('select_all' in b ? 'Try it sends select_all' : Array.isArray(b.scenario_ids) && b.simulator_id ? null : `scenario_ids ${JSON.stringify(b.scenario_ids)} simulator_id ${JSON.stringify(b.simulator_id)}`) },
   { path: 'run-tests/createruntest', method: 'POST', codes: ['402', '403'], text: 'Your plan does not include voice simulation', body: (b) => (Array.isArray(b.scenario_ids) && b.scenario_ids.length === 1 ? null : `scenario_ids ${JSON.stringify(b.scenario_ids)}`) },
   { path: 'annotations/labels/update-label', method: 'PUT', codes: ['400', '404'], text: 'cannot be changed after creation', absent: 'Payment Required', path_params: { id: U(43) } },
+  { path: 'eval-tasks/update-eval-task', method: 'PATCH', codes: ['400'], text: 'Required in the same request when' },
+  { path: 'simulation-analytics/analytics', method: 'GET', codes: [], text: 'Returns aggregated analytics for a simulation run', absent: ['Analytics tab', 'Critical Issues panel', 'Dashboard integration'], auth: false },
+  { path: 'annotations/items/get-annotate-detail', method: 'GET', codes: ['403', '404', '409'], text: 'the IDs of the next and previous items', path_params: { queue_id: U(56), item_id: U(57) } },
+  { path: 'dataset-evals/create-custom-eval-template', method: 'POST', codes: ['400'], text: 'left out of the eval template lists', absent: 'dashboard UI', expand: true },
+  { path: 'run-tests/updateevalconfig', method: 'POST', codes: ['400', '404'], text: 'Required when run is true', path_params: { run_test_id: U(58), eval_config_id: U(59) } },
 ];
+// Every ParamField page names the Keys page for its keys, and none says "under Settings".
+for (const pg of PAGES) {
+  if (pg.auth === false) continue;
+  pg.text = [...[].concat(pg.text), 'Create keys on the Keys page of the dashboard'];
+  pg.absent = [...[].concat(pg.absent || []), 'under Settings'];
+}
 
 // A mock API: records every request and answers 200 {"status": true, "result": {}} with CORS.
 const seen = [];
@@ -75,6 +88,11 @@ for (const [name, engine] of Object.entries(engines)) {
         const external = [];
         page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
         page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+        // WALK_DEV=1 (astro dev, node_modules linked from another checkout): Vite refuses the dev
+        // toolbar's /@fs/ script outside the project (403). The built site has no dev toolbar, so only
+        // that failure is set aside, and only in this mode.
+        const failed = [];
+        page.on('response', (resp) => { if (resp.status() >= 400) failed.push(resp.url()); });
         page.on('request', (r) => { if (/api\.futureagi\.com/.test(r.url())) external.push(r.url()); });
         const r = { engine: name, width, scheme, page: pg.path, problems: [] };
         try {
@@ -82,10 +100,12 @@ for (const [name, engine] of Object.entries(engines)) {
           // 301, which WebKit stalled on behind python's http.server on a loaded host).
           const resp = await page.goto(`${SITE}/docs/api/${pg.path}/`, { waitUntil: 'load' });
           if (resp.status() !== 200) r.problems.push(`status ${resp.status()}`);
+          // Nested fields sit in "Show N properties" collapsibles; a reader opens them.
+          if (pg.expand) for (const b of await page.locator('.api-collapsible-trigger').all()) await b.click();
           const body = await page.locator('body').innerText();
-          if (!body.includes(pg.text)) r.problems.push(`text missing: ${pg.text}`);
+          for (const text of [].concat(pg.text)) if (!body.includes(text)) r.problems.push(`text missing: ${text}`);
           for (const code of pg.codes) if (!new RegExp(`\\b${code}\\b`).test(body)) r.problems.push(`error code ${code} not shown`);
-          if (pg.absent && body.includes(pg.absent)) r.problems.push(`shows ${pg.absent}`);
+          for (const absent of [].concat(pg.absent || [])) if (body.includes(absent)) r.problems.push(`shows ${absent}`);
           if (pg.once && body.split(pg.once).length - 1 !== 1) r.problems.push(`"${pg.once}" shown ${body.split(pg.once).length - 1} times`);
           const optionalStatus = await page.evaluate(() => [...document.querySelectorAll('.fapi-param')].filter((el) => /^\d{3}$/.test((el.querySelector('.fapi-param-name')?.textContent || '').trim()) && el.querySelector('.fapi-param-optional, .fapi-param-required')).length);
           if (optionalStatus) r.problems.push(`${optionalStatus} Errors rows show Optional or Required`);
@@ -135,7 +155,11 @@ for (const [name, engine] of Object.entries(engines)) {
         } catch (e) {
           r.problems.push(`exception: ${e.message.split('\n')[0]}`);
         }
-        if (errors.length) r.problems.push(...errors.slice(0, 3));
+        const devOnly = process.env.WALK_DEV === '1' && failed.length && failed.every((u) => /\/@fs\/.*\/dev-toolbar\//.test(u));
+        // Chromium and WebKit log the 403; Firefox logs the blocked module with its URL.
+        const real = devOnly ? errors.filter((e) => !/^console: Failed to load resource: the server responded with a status of 403/.test(e) && !/\/@fs\/[^"\s]*\/dev-toolbar\/entrypoint\.js/.test(e)) : errors;
+        if (devOnly) r.devToolbar403 = failed.length;
+        if (real.length) r.problems.push(...real.slice(0, 3));
         if (external.length) r.problems.push(`request to api.futureagi.com: ${external[0]}`);
         results.push(r);
         save();
