@@ -77,3 +77,36 @@ test('every proof is a frontend file, or a backend file with its symbol', () => 
   for (const c of evidence.uiClaims) for (const p of c.proof) assert.ok(/^frontend\/src\//.test(p.file) || (/^futureagi\/.*\.py$/.test(p.file) && p.symbol), p.file);
   assert.ok(fs.existsSync(path.join(ROOT, 'src/lib/api/ui-claims.mjs')));
 });
+
+// Launch-review finding (r4 docs r3 verify3, P2): 9 of 9 edge plants passed: UI sentences without
+// a UI word, and a one-line component prop. Each is applied to the committed page here.
+test('UI sentences without a UI word, and string props on one line, fail', () => {
+  const KEY = 'Create keys on the [Keys page](https://app.futureagi.com/dashboard/keys) of the dashboard, which organization Owners and Admins and workspace Admins can open.';
+  const plants = [
+    ['personas/updatepersona.mdx', KEY, 'Find and manage your API keys under Settings > API Keys.'],
+    ['simulation-analytics/analytics.mdx', "it holds entries like the first one's.", "it holds entries like the first one's. This is the data the Analytics page of the app shows."],
+    ['annotations/scores/bulk-create-scores.mdx', '<ApiCollapsible title="Show 4 properties">', '<ApiCollapsible title="The 4 fields the dashboard annotation drawer shows">'],
+    ['personas/listpersonas.mdx', 'Results per page. Defaults to `10`.', 'Results per page, the same as the Personas view. Defaults to `10`.'],
+    ['personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags, shown as chips on the persona card in the app.'],
+    ['personas/updatepersona.mdx', 'Turns multi-language support on or off.', 'Same as the Multilingual toggle on the persona form.'],
+    ['personas/updatepersona.mdx', 'System personas cannot be modified."', 'System personas cannot be modified. Matches the Edit Persona page."'],
+    ['annotations/labels/list-labels.mdx', 'description: "Results per page, 1 to 500 (default: 10)"', 'description: "Results per page, 1 to 500 (default: 10), as on the Labels page"'],
+    ['personas/updatepersona.mdx', '<ApiSection title="Authentication">', '<Note>Keys live under Settings in the Future AGI app.</Note>\n\n<ApiSection title="Authentication">'],
+    ['personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags. Open the persona page to add them.'],
+    ['personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags, added in the web app.'],
+  ];
+  for (const [rel, old, next] of plants) {
+    const out = checkUiClaims(withEdit(rel, old, next), evidence.uiClaims);
+    assert.equal(out.length, 1, `${rel}: ${next}`);
+    assert.match(out[0], /describes the user interface/);
+  }
+});
+
+test('pagination pages, settings objects and form data are not UI sentences', () => {
+  for (const s of ['Results per page. Defaults to `10`.', 'The page this response holds.', 'One page of personas.', 'Current page number.',
+    'Zero-indexed page number.', 'The label settings object, for example `{"min": 1}`.', 'Send it as multipart/form-data.', 'The view does not lock the row.',
+    'Results on the next page of the list.']) {
+    assert.deepEqual(uiSentences(`---\ntitle: "T"\ndescription: "D"\n---\n\n${s}\n`), [], s);
+  }
+  assert.deepEqual(uiSentences('---\ntitle: "T"\ndescription: "D"\n---\n\n<ParamField body="x" type="string" default="tab">x</ParamField>\n'), [], 'identifier props are not prose');
+});

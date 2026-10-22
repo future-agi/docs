@@ -11,7 +11,8 @@
  * backend commit the source is (null for --swagger, or a --platform directory that is not a git
  * checkout). readFile reads a
  * backend source file (a path from the repository root, e.g. futureagi/model_hub/views/scores.py),
- * or is null when the source has no files (--swagger, the Reference data).
+ * or is null when the source has no files (--swagger, the Reference data). readFile.grep(word) lists
+ * the backend files that contain the word (git grep -l -w), for body-carriers.mjs.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,6 +22,17 @@ import { fileURLToPath } from 'node:url';
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const SWAGGER_PATH = 'api_contracts/openapi/swagger.json';
 export const REFERENCE_DATA = 'src/data/reference/rest/futureagi.json';
+const BACKEND_DIR = 'futureagi';
+
+/** `git grep -l` output as paths; no match (exit 1) is an empty list. */
+function gitGrep(args) {
+  try {
+    return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).split('\n').filter(Boolean);
+  } catch (e) {
+    if (e.status === 1) return [];
+    throw e;
+  }
+}
 
 export function loadBackendSource(opts = {}) {
   if (opts.swagger) return { kind: 'swagger', doc: JSON.parse(fs.readFileSync(opts.swagger, 'utf8')), source: opts.swagger, commit: null, readFile: null };
@@ -28,18 +40,16 @@ export function loadBackendSource(opts = {}) {
     const file = path.join(opts.platform, SWAGGER_PATH);
     let commit = null;
     try { commit = execFileSync('git', ['-C', opts.platform, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* not a checkout */ }
-    return {
-      kind: 'swagger',
-      doc: JSON.parse(fs.readFileSync(file, 'utf8')),
-      source: file,
-      commit,
-      readFile: (p) => fs.readFileSync(path.join(opts.platform, p), 'utf8'),
-    };
+    const readFile = (p) => fs.readFileSync(path.join(opts.platform, p), 'utf8');
+    // The backend files that contain a word (body-carriers.mjs); the working tree's tracked files.
+    readFile.grep = (word) => gitGrep(['-C', opts.platform, 'grep', '-l', '-w', '-F', word, '--', BACKEND_DIR]);
+    return { kind: 'swagger', doc: JSON.parse(fs.readFileSync(file, 'utf8')), source: file, commit, readFile };
   }
   if (opts.git) {
     const ref = opts.ref || 'origin/dev';
     const sha = execFileSync('git', ['-C', opts.git, 'rev-parse', ref], { encoding: 'utf8' }).trim();
     const show = (p) => execFileSync('git', ['-C', opts.git, 'show', `${sha}:${p}`], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    show.grep = (word) => gitGrep(['-C', opts.git, 'grep', '-l', '-w', '-F', word, sha, '--', BACKEND_DIR]).map((l) => l.replace(`${sha}:`, ''));
     return { kind: 'swagger', doc: JSON.parse(show(SWAGGER_PATH)), source: `${opts.git} ${ref} (${sha.slice(0, 10)}):${SWAGGER_PATH}`, commit: sha, readFile: show };
   }
   const data = JSON.parse(fs.readFileSync(path.join(opts.root || REPO, REFERENCE_DATA), 'utf8'));

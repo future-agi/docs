@@ -51,7 +51,9 @@ import { VIEWS_FILE, authOf, checkViewsFile, diffViews, resolvePageViews } from 
 import { choiceValues, pythonSymbolSource } from '../../src/lib/api/python-source.mjs';
 import { checkHandled } from '../../src/lib/api/value-lists.mjs';
 import { checkUiClaims } from '../../src/lib/api/ui-claims.mjs';
-import { checkRequirements } from '../../src/lib/api/requirement-claims.mjs';
+import { checkPageRequirements, checkRequirements } from '../../src/lib/api/requirement-claims.mjs';
+import { checkEndpointRefs, checkRefEntries } from '../../src/lib/api/endpoint-refs.mjs';
+import { checkConditionEntries, checkStatusConditions } from '../../src/lib/api/status-claims.mjs';
 import { REPO, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
 
 export const EVIDENCE_FILE = 'src/data/api/backend-evidence.json';
@@ -109,6 +111,11 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
       else if (!src.includes(pr.needle)) out.push(`${where}: ${pr.file} ${pr.symbol} no longer contains ${JSON.stringify(pr.needle)}`);
     }
   };
+  out.push(...checkRefEntries(evidence.endpointRefs, EVIDENCE_FILE));
+  for (const [ref, e] of Object.entries(evidence.endpointRefs || {})) {
+    proofs(`${EVIDENCE_FILE}: endpointRefs ${ref}`, e?.proof);
+    for (const [key, pr] of Object.entries(e?.keys || {})) proofs(`${EVIDENCE_FILE}: endpointRefs ${ref} key ${key}`, [pr]);
+  }
   for (const [rel, ev] of Object.entries(evidence.pages || {})) {
     const page = byRel.get(rel);
     if (!page) { out.push(`${EVIDENCE_FILE}: ${rel} is not an endpoint page`); continue; }
@@ -141,6 +148,7 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
         if ('suggested' in claim && (!Array.isArray(claim.suggested) || !claim.suggested.length)) out.push(`${where}: suggested must be a non-empty array`);
         if ('suggested' in claim && !claim.choices) out.push(`${where}: suggested needs the choices class it comes from`);
         if ('minItems' in claim && !Number.isInteger(claim.minItems)) out.push(`${where}: minItems must be an integer`);
+        if ('read' in claim && claim.read !== true) out.push(`${where}: read must be true (a field nothing reads is removed or said to be ignored)`);
         if ('handled' in claim) out.push(...checkHandled(where, claim));
         if ('requirements' in claim) out.push(...checkRequirements(where, claim));
         for (const bound of ['minimum', 'maximum', 'minLength', 'maxLength']) if (bound in claim && typeof claim[bound] !== 'number') out.push(`${where}: ${bound} must be a number`);
@@ -149,6 +157,14 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
         if (claim.choices) out.push(...checkChoices(where, claim, readFile));
         proofs(where, claim.proof);
       }
+    }
+    if (ev.statusConditions) {
+      out.push(...checkConditionEntries(`${EVIDENCE_FILE}: ${rel}`, ev.statusConditions));
+      for (const [code, c] of Object.entries(ev.statusConditions)) proofs(`${EVIDENCE_FILE}: ${rel} statusConditions ${code}`, c?.proof);
+    }
+    if (ev.requirements) {
+      out.push(...checkPageRequirements(`${EVIDENCE_FILE}: ${rel}`, ev.requirements));
+      proofs(`${EVIDENCE_FILE}: ${rel} requirements`, ev.requirements.proof);
     }
     for (const [code, s] of Object.entries(ev.statuses || {})) {
       const where = `${EVIDENCE_FILE}: ${rel} status ${code}`;
@@ -186,6 +202,17 @@ export function checkContracts(pages, contracts, evidence, readFile = null, look
     }
     for (const p of found) problems.push(`${pg.rel}: ${p}`);
   }
+  // Sentences that name another endpoint (endpoint-refs.mjs), and endpointRefs no page uses.
+  const usedRefs = new Set();
+  for (const pg of pages) {
+    if (!pg.request?.source) continue;
+    const r = checkEndpointRefs({ rel: pg.rel, source: pg.request.source, request: pg.request }, contracts, evidence.endpointRefs, evidence.pages?.[pg.rel]?.claims);
+    problems.push(...r.problems);
+    for (const u of r.used) usedRefs.add(u);
+    const fields = new Set([...(pg.request.body || []), ...(pg.request.query || [])].map((f) => f.path));
+    problems.push(...checkStatusConditions(pg.rel, pg.request.source, fields, evidence.pages?.[pg.rel]?.statusConditions));
+  }
+  if (pages.length > 1) for (const ref of Object.keys(evidence.endpointRefs || {})) if (!usedRefs.has(ref)) problems.push(`${EVIDENCE_FILE}: endpointRefs ${ref} is on no API page`);
   return { pages: pages.length, checked, problems, verified: Boolean(readFile) };
 }
 

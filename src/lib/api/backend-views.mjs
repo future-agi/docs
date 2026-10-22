@@ -154,6 +154,11 @@ export function resolvePageViews(pages, readFile) {
     if (v instanceof Error) throw v;
     return v;
   };
+  // The word search body-carriers.mjs uses to find the readers of a carrier class.
+  if (typeof readFile.grep === 'function') {
+    const found = new Map();
+    cached.grep = (word) => { if (!found.has(word)) found.set(word, readFile.grep(word)); return found.get(word); };
+  }
   const routes = urlRoutes(cached);
   const resolve = { resolve: functionResolver(cached), resolveClass: classResolver(cached) };
   const entries = {};
@@ -169,8 +174,12 @@ export function resolvePageViews(pages, readFile) {
       permission: r.permission, permissionFrom: r.permissionFrom, noAuth: r.noAuth,
       scan,
     };
-    const body = bodyReadContract(cached, r);
+    // Without a complete contract, the keys some followed code reads by name (bodySeen): a documented
+    // field outside them must cite the code that reads it (request-compare.mjs compareUnseenReads).
+    const seen = new Set();
+    const body = bodyReadContract(cached, r, 5, seen);
     if (body) entry.bodyContract = body;
+    else if (r.validates?.request && r.handlerFrom !== 'rest_framework') entry.bodySeen = [...seen].sort();
     const query = queryContract(cached, { ...r, cls: r.cls });
     if (query) entry.queryContract = query;
     entries[pg.rel] = entry;
@@ -202,7 +211,7 @@ function scanOf(readFile, r, resolve = null) {
 /** Differences between the committed entries and a fresh resolution, as problems. */
 export function diffViews(committed, fresh) {
   const out = [];
-  const keys = ['method', 'endpoint', 'file', 'symbol', 'handler', 'kind', 'handlerFrom', 'validates', 'bodyDeclared', 'permission', 'permissionFrom', 'noAuth', 'scan', 'queryContract', 'bodyContract'];
+  const keys = ['method', 'endpoint', 'file', 'symbol', 'handler', 'kind', 'handlerFrom', 'validates', 'bodyDeclared', 'permission', 'permissionFrom', 'noAuth', 'scan', 'queryContract', 'bodyContract', 'bodySeen'];
   for (const [rel, f] of Object.entries(fresh)) {
     const c = committed[rel];
     if (!c) { out.push(`${VIEWS_FILE}: no entry for ${rel} (run with --write-views)`); continue; }

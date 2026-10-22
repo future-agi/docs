@@ -189,3 +189,100 @@ test('a key looped over a list of string literals names those keys', () => {
   assert.deepEqual(bodyReadsFromSource(src)?.reads, ['a', 'b', 'c']);
   assert.deepEqual(dynamicReads(src, bodyAliases(src)).length, 1, 'without the loop keys the read is dynamic');
 });
+
+// Launch-review finding (r4 docs r3 verify3, P2): createscenario's add_persona_automatically was
+// documented as "Automatically assign diverse personas"; nothing reads it. CreateScenarioView.post
+// hands validated_data to Temporal starters (re-exported by a package __init__), which wrap it in a
+// dataclass; the activity, named by a string, unwraps it and calls a helper through
+// otel_sync_to_async(fn)(args). The page had no body contract, so the check compared nothing.
+const CARRIER_FILES = {
+  'futureagi/app/__init__.py': '',
+  'futureagi/tq/__init__.py': 'from tq.client import (  # starters (v2)\n    start_create_sync,\n)\n',
+  'futureagi/tq/types.py': [
+    'from dataclasses import dataclass', '', '', '@dataclass', 'class CreateInput:', '    """Input."""', '', '    user_id: str',
+    '    validated_data: Dict[str, Any]  # Serializer validated data', '    scenario_id: str', '',
+  ].join('\n'),
+  'futureagi/tq/client.py': [
+    'from tq.types import (  # Scenario types (v2+v3)', '    CreateInput,', ')', '', '',
+    'def start_create_sync(user_id, validated_data, scenario_id, *, task_queue="x"):',
+    '    start_workflow_sync(Wf, CreateInput(user_id=user_id, validated_data=validated_data, scenario_id=scenario_id), workflow_id="w")',
+    '    return "w"', '',
+  ].join('\n'),
+  'futureagi/tq/workflows.py': [
+    'from tq.types import CreateInput', '', '', 'class Wf:', '    async def run(self, input: CreateInput) -> Out:',
+    '        return await workflow.execute_activity("create_activity", input, start_to_close_timeout=1)', '',
+  ].join('\n'),
+  'futureagi/tq/activities.py': [
+    'from tq.types import CreateInput', '', '',
+    'def _create_sync(user_id, scenario_id, validated_data: dict) -> dict:',
+    '    kind = validated_data.get("source_type", "agent_definition")',
+    '    rows = validated_data.get("no_of_rows", 20)',
+    '    return {"status": "COMPLETED"}', '', '',
+    'async def create_activity(input: CreateInput) -> Out:',
+    '    activity.logger.info(f"creating {input.scenario_id}")',
+    '    result = await otel_sync_to_async(_create_sync, thread_sensitive=False)(input.user_id, input.scenario_id, input.validated_data)',
+    '    return result', '',
+  ].join('\n'),
+  'futureagi/app/v.py': [
+    'from tq import start_create_sync', '', '', 'class V(APIView):', '    def post(self, request):',
+    '        validated_data = request.validated_data', '        scenario = self._temp(request, validated_data)',
+    '        start_create_sync(user_id=request.user.id, validated_data=validated_data, scenario_id=str(scenario.id))',
+    '        return ok()', '',
+    '    def _temp(self, request, validated_data):', '        org = request.user.organization',
+    '        return Scenario.objects.create(name=validated_data["name"], organization=org)', '',
+  ].join('\n'),
+};
+const carrierReader = (files) => {
+  const readFile = (p) => { if (!(p in files)) throw new Error(p); return files[p]; };
+  readFile.grep = (word) => Object.keys(files).filter((f) => new RegExp(String.raw`\b${word}\b`).test(files[f]));
+  return readFile;
+};
+const carrierView = { validates: { request: true }, handlerFrom: 'futureagi/app/v.py:V', handler: 'post' };
+
+test('a body carried to a Temporal activity in a dataclass is read there; the unread field fails', () => {
+  const c = bodyReadContract(carrierReader(CARRIER_FILES), carrierView);
+  assert.deepEqual(c?.reads, ['name', 'no_of_rows', 'source_type'], 'the activity helper reached through otel_sync_to_async(fn)(args) counts');
+  const fields = [{ path: 'name' }, { path: 'no_of_rows' }, { path: 'add_persona_automatically', description: 'Automatically assign diverse personas. Default: `false`.' }];
+  assert.deepEqual(compareBodyReads(fields, c), ['body field add_persona_automatically: the serializer accepts it, but the handler does not read it (say so on the page, or remove it)']);
+  assert.deepEqual(compareBodyReads([{ path: 'add_persona_automatically', description: 'Accepted but ignored: nothing reads it.' }], c), []);
+  assert.deepEqual(compareBodyReadValue({ name: 'x', add_persona_automatically: false }, c), ["Try it's request body.add_persona_automatically: the handler does not read this value"]);
+});
+
+test('a carrier the reader cannot follow, or no word search, claims nothing', () => {
+  const leaky = { ...CARRIER_FILES, 'futureagi/tq/activities.py': CARRIER_FILES['futureagi/tq/activities.py'].replace('    return result', '    stash(input)\n    return result') };
+  assert.equal(bodyReadContract(carrierReader(leaky), carrierView), null, 'the carrier handed to an unknown function');
+  const wrapped = { ...CARRIER_FILES, 'futureagi/tq/activities.py': CARRIER_FILES['futureagi/tq/activities.py'].replace('otel_sync_to_async(_create_sync, thread_sensitive=False)', 'getattr(mod, name)') };
+  assert.equal(bodyReadContract(carrierReader(wrapped), carrierView), null, 'a wrapper whose function is not a name');
+  const plain = (p) => { if (!(p in CARRIER_FILES)) throw new Error(p); return CARRIER_FILES[p]; };
+  assert.equal(bodyReadContract(plain, carrierView), null, 'without readFile.grep the readers cannot be found');
+  const seen = new Set();
+  bodyReadContract(plain, carrierView, 5, seen);
+  assert.deepEqual([...seen], ['name'], 'bodySeen still has what the followed code read by name');
+});
+
+test('literal key lists: a keyword argument is not one, and each loop reads its own list', () => {
+  const src = normalise([
+    '    def post(self, request):', '        validated = request.validated_data',
+    '        update_fields = ["agent_name", "model"]', '        for field in update_fields:',
+    '            if field in validated:', '                setattr(agent, field, validated[field])',
+    '        version.save(update_fields=["configuration_snapshot"])', '',
+  ].join('\n'));
+  assert.deepEqual(bodyReadsFromSource(src)?.reads, ['agent_name', 'model'], 'createagentversion: save(update_fields=[...]) does not replace the list');
+  const copy = normalise('    def post(self, request):\n        data = request.validated_data.copy()\n        a = data.pop("tags", [])\n        b = data.setdefault("config", {})\n');
+  assert.deepEqual(bodyReadsFromSource(copy)?.reads, ['config', 'tags'], 'a shallow copy is the body; pop and setdefault read a key');
+});
+
+test('without a complete contract, a documented field no followed code reads by name must cite its reader', async () => {
+  const { compareUnseenReads } = await import('./request-compare.mjs');
+  const view = { symbol: 'V.post', bodySeen: ['filters', 'project'] };
+  const fields = [{ path: 'project' }, { path: 'filters' }, { path: 'name' }, { path: 'evals' }];
+  assert.deepEqual(compareUnseenReads(fields, view, { evals: { read: true } }).map((p) => p.split(':')[0]), ['body field name']);
+  assert.deepEqual(compareUnseenReads(fields, { ...view, bodyContract: { complete: true, reads: [] } }), [], 'a complete contract is compareBodyReads\'s job');
+  assert.deepEqual(compareUnseenReads(fields, { symbol: 'V.post' }), [], 'no bodySeen (a DRF-handled page): nothing to compare');
+  // The committed views: every custom handler without a contract records what it reads by name.
+  const views = loadViews(ROOT).pages;
+  const missing = Object.entries(views).filter(([, v]) => v.validates?.request && v.handlerFrom !== 'rest_framework' && !v.bodyContract && !Array.isArray(v.bodySeen));
+  assert.deepEqual(missing.map(([rel]) => rel), []);
+  assert.ok(views['src/pages/docs/api/scenarios/createscenario.mdx'].bodyContract?.complete, 'createscenario has a contract now');
+  assert.ok(!views['src/pages/docs/api/scenarios/createscenario.mdx'].bodyContract.reads.includes('add_persona_automatically'));
+});

@@ -97,6 +97,13 @@ const ALIAS_PROSE = [
   new RegExp(String.raw`\b(?:form|spelling|variant|version|name|key)\s+${IDENT}\s+(?:(?:is|are)\s+)?(?:also\s+)?(?:accepted|works?|read|supported)\b`, 'g'),
 ];
 
+/** The other spellings of a parameter name: project_id -> projectId, project-id; projectId -> project_id. */
+export function spellings(name) {
+  const words = String(name).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[_-]+/).filter(Boolean);
+  if (words.length < 2) return [];
+  return [words.join('_'), words[0] + words.slice(1).map((w) => w[0].toUpperCase() + w.slice(1)).join(''), words.join('-')];
+}
+
 export function proseQueryNames(source) {
   const names = [...source.matchAll(/<ParamField\b[^>]*\bquery="([^"]+)"/g)].map((m) => m[1]);
   // Keep prose aliases in the same contract check: "Also accepts `projectId`", "also accepts
@@ -104,6 +111,15 @@ export function proseQueryNames(source) {
   // are acceptance claims even though they stand outside a ParamField and Try it does not send them.
   const aliases = new Set();
   for (const re of ALIAS_PROSE) for (const m of source.matchAll(re)) aliases.add(m[1] ?? m[2]);
+  // By shape, whatever the wording ("Sending `projectId` is fine too"): the camelCase or snake_case
+  // spelling of a query parameter, in a code span, that the page does not document as a field of
+  // its own, is an alias claim (r4 docs r3 verify3 P3).
+  const documented = new Set([...source.matchAll(/<(?:ParamField|ResponseField)\b[^>]*?\b(?:name|body|query|path)="([^"]+)"/g)].map((m) => m[1].split('.').pop()));
+  for (const name of [...names]) {
+    for (const variant of spellings(name)) {
+      if (variant !== name && !documented.has(variant) && source.includes(`\`${variant}\``)) aliases.add(variant);
+    }
+  }
   names.push(...aliases);
   const lines = source.split('\n');
   let inTable = false;

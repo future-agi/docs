@@ -68,6 +68,36 @@ export function proseRange(text) {
   return Object.keys(out).length ? out : null;
 }
 
+/**
+ * Every bound the prose states, not only the first: { minimum: [n], maximum: [n] }. Launch review
+ * (r4 docs r3 verify3, P3): list-labels' limit said "1 to 500" and then "Maximum `1000`"; only the
+ * first range was read.
+ */
+export function proseBounds(text) {
+  const t = String(text || '');
+  const out = { minimum: [], maximum: [] };
+  for (const re of RANGE) {
+    for (const m of t.matchAll(new RegExp(re.source, 'gi'))) { out.minimum.push(Number(m[1])); out.maximum.push(Number(m[2])); }
+  }
+  for (const m of t.matchAll(new RegExp(String.raw`\b(?:min(?:imum)?|at\s+least)\s*:?\s*${NUM}`, 'gi'))) out.minimum.push(Number(m[1]));
+  for (const m of t.matchAll(new RegExp(String.raw`\b(?:max(?:imum)?|at\s+most|up\s+to|cannot\s+exceed)\s*:?\s*${NUM}(?!\s*(?:characters|chars|items|per|MB|KB|GB))`, 'gi'))) out.maximum.push(Number(m[1]));
+  return out;
+}
+
+/** Problems: each stated bound against the backend's, and two different values for one bound. */
+export function compareBounds(where, text, shape) {
+  const out = [];
+  const stated = proseBounds(text);
+  for (const bound of ['minimum', 'maximum']) {
+    const values = [...new Set(stated[bound])];
+    if (values.length > 1) out.push(`${where}: states ${bound}s of ${values.join(' and ')}; keep one`);
+    for (const v of values) {
+      if (typeof shape?.[bound] === 'number' && v !== shape[bound]) out.push(`${where}: states a ${bound} of ${v}; the backend's is ${shape[bound]}`);
+    }
+  }
+  return out;
+}
+
 const valueAt = (value, path) => path.split('.').reduce((cur, part) => (cur && typeof cur === 'object' ? cur[part] : undefined), value);
 
 /**
@@ -82,11 +112,7 @@ export function compareRanges(page, shapeOf) {
     const shape = shapeOf(field) || {};
     if (!['integer', 'number'].includes(shape.kind)) continue;
     const stated = proseRange(field.description) || {};
-    for (const bound of ['minimum', 'maximum']) {
-      if (typeof stated[bound] === 'number' && typeof shape[bound] === 'number' && stated[bound] !== shape[bound]) {
-        out.push(`body field ${field.path}: states a ${bound} of ${stated[bound]}; the backend's is ${shape[bound]}`);
-      }
-    }
+    out.push(...compareBounds(`body field ${field.path}`, field.description, shape));
     const v = valueAt(sample, field.path);
     if (typeof v !== 'number') continue;
     const lo = [stated.minimum, shape.minimum].filter((x) => typeof x === 'number');

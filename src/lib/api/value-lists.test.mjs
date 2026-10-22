@@ -33,7 +33,7 @@ function check(rel, edit = (s) => s, evidence = ctx.evidence.pages[API + rel] ||
   const text = edit(source);
   assert.ok(edit === check.same || text !== source, `${rel}: the edit changed nothing`);
   const page = { rel: file, ...readPageContract(text, file), request: readPageRequest(text, file) };
-  return checkContracts([page], ctx.contracts, { pages: { [file]: evidence } }, null, ctx.lookup, { requests: ctx.requests, views: ctx.views }).problems.join('\n');
+  return checkContracts([page], ctx.contracts, { endpointRefs: ctx.evidence.endpointRefs, pages: { [file]: evidence } }, null, ctx.lookup, { requests: ctx.requests, views: ctx.views }).problems.join('\n');
 }
 check.same = (s) => s;
 const swap = (from, to) => (s) => s.replace(from, to);

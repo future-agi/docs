@@ -141,7 +141,8 @@ export function compareRequestClaims(page, shape, fallback = null, kind = 'body'
       : fallbackField?.shape?.default;
     const backendEnum = enumOf(r.shape) || enumOf(fallbackField?.shape);
     if (claim.defaults) out.push(`${kind} field ${field.path}: states two defaults, ${claim.defaults.map((v) => JSON.stringify(v)).join(' and ')}`);
-    if (claim.defaultTwice) out.push(`${kind} field ${field.path}: states its default twice (the default= attribute already renders "Defaults to ${claim.default}"); keep one`);
+    if (claim.defaultTwice === 'prose') out.push(`${kind} field ${field.path}: states its default twice in its description; keep one`);
+    else if (claim.defaultTwice) out.push(`${kind} field ${field.path}: states its default twice (the default= attribute already renders "Defaults to ${claim.default}"); keep one`);
     if (Object.prototype.hasOwnProperty.call(claim, 'default') && backendDefault !== undefined && !sameValue(claim.default, backendDefault)) {
       out.push(`${kind} field ${field.path}: documents default ${JSON.stringify(claim.default)}, but the backend default is ${JSON.stringify(backendDefault)}`);
     }
@@ -245,6 +246,27 @@ export function compareBodyReads(fields, contract) {
   return out;
 }
 
+/**
+ * A custom handler whose body contract is incomplete (the reader lost the body somewhere) still has
+ * the keys some followed code reads by name (backend-views.json `bodySeen`). A documented field
+ * outside them, and outside any seen part, must cite the code that reads it: `claims.body.<path>`
+ * with `read: true` and a proof (re-read under --git). Launch review (r4 docs r3 verify3, P2):
+ * createscenario's add_persona_automatically passed because the page had no contract at all.
+ */
+export function compareUnseenReads(fields, view, claims = {}) {
+  if (view?.bodyContract?.complete || !Array.isArray(view?.bodySeen)) return [];
+  const seen = view.bodySeen;
+  const documented = (fields || []).map((field) => field.path);
+  const out = [];
+  for (const field of fields || []) {
+    if (documented.some((p) => p.startsWith(`${field.path}.`))) continue;
+    const covered = seen.some((r) => r === field.path || r.startsWith(`${field.path}.`) || field.path.startsWith(`${r}.`));
+    if (covered || claims[field.path]?.read === true) continue;
+    out.push(`body field ${field.path}: no code the reader follows reads it by name (${view.symbol}'s body contract is incomplete); cite the code that reads it in claims.body.${field.path} (read: true, with proof), or remove it`);
+  }
+  return out;
+}
+
 /** Compare the actual Try it payload with the keys a custom handler reads. */
 export function compareBodyReadValue(value, contract, at = "Try it's request body") {
   if (!contract?.complete || !value || typeof value !== 'object' || Array.isArray(value)) return [];
@@ -295,6 +317,7 @@ export function compareRequest(page, req, ev = {}, view = null, lookup = null) {
   } else if (body) {
     out.push(...compareBodyFields(page.body, body, partial));
     out.push(...compareBodyReads(page.body, view?.bodyContract));
+    out.push(...compareUnseenReads(page.body, view, ev.claims?.body || {}));
     out.push(...compareBodyReadValue({ ...(page.sample.value || {}), ...(page.hidden.value || {}) }, view?.bodyContract));
     out.push(...compareRequestClaims(page, body, req.body));
     if (sent && !page.sample.error && !page.hidden.error) {
@@ -323,7 +346,7 @@ export function compareRequest(page, req, ev = {}, view = null, lookup = null) {
   out.push(...compareBodyClaimText(page.body, ev.claims?.body || {}));
   out.push(...compareSampleRules(page, ev));
   const tryItQuery = (page.params || []).filter((p) => p.in === 'query').map((p) => ({ kind: 'query', path: p.name, description: p.description }));
-  out.push(...compareRequirements([...page.body, ...page.query, ...tryItQuery], (f) => ev.claims?.[f.kind]?.[f.path] || null));
+  out.push(...compareRequirements([...page.body, ...page.query, ...tryItQuery], (f) => ev.claims?.[f.kind]?.[f.path] || null, { source: page.source, requirements: ev.requirements }));
 
   // Every status the handler can send is part of the public contract, not only statuses the page names.
   // A code the scan reaches but the view cannot send is waived only by a cited `sent: false` (the

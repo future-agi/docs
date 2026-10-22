@@ -33,7 +33,7 @@ function contractProblems(rel, old, next) {
   assert.equal(source.split(old).length, 2, `${rel}: ${old}`);
   const text = source.replace(old, next);
   const page = { rel: file, ...readPageContract(text, file), request: readPageRequest(text, file) };
-  const evidence = { pages: { [file]: backend.evidence.pages[file] || {} } };
+  const evidence = { endpointRefs: backend.evidence.endpointRefs, pages: { [file]: backend.evidence.pages[file] || {} } };
   return checkContracts([page], backend.contracts, evidence, null, backend.lookup, { requests: backend.requests, views: backend.views }).problems.join('\n');
 }
 
@@ -116,4 +116,33 @@ test('an empty array where the swagger says minItems 1 is named (ListField allow
   const shape = { kind: 'object', props: { scenario_ids: { kind: 'array', minItems: 1, items: { kind: 'string', format: 'uuid' } } }, required: ['scenario_ids'] };
   assert.match(compareRequestValue({ scenario_ids: [] }, shape, 'body').join('\n'), /body\.scenario_ids: sends 0 item\(s\); the backend requires at least 1/);
   assert.deepEqual(compareRequestValue({ scenario_ids: ['550e8400-e29b-41d4-a716-446655440025'] }, shape, 'body'), []);
+});
+
+// Launch-review finding (r4 docs r3 verify3, P3): a second "Defaults to" sentence, a second stated
+// maximum, an alias in new words, a wrong endpoint path or response key in a cross-reference, and a
+// flipped 402 condition all passed.
+test('a default stated twice in prose, and every stated bound, are compared', () => {
+  assert.match(contractProblems('annotations/scores/create-score.mdx', 'Defaults to `human`.', 'Defaults to `human`. Defaults to `human`.'), /body field score_source: states its default twice in its description/);
+  assert.match(contractProblems('annotations/labels/list-labels.mdx', 'A larger value is refused with 400.', 'A larger value is refused with 400. Maximum `1000`.'), /query field limit: states maximums of 500 and 1000|query field limit: states a maximum of 1000; the backend's is 500/);
+  assert.equal(contractProblems('run-tests/addevalconfigs.mdx', 'Array of evaluation configuration objects.', 'Array of evaluation configuration objects.'), '', 'defaults in a bulleted sub-field list are the sub-fields\' own');
+});
+
+test('an alias is read by its spelling, whatever the words around it', () => {
+  assert.ok(proseQueryNames('<ParamField query="project_id" type="string" optional>\n  Sending `projectId` is fine too.\n</ParamField>').includes('projectId'));
+  assert.ok(!proseQueryNames('<ParamField query="project_id" type="string">x</ParamField>\n<ResponseField name="projectId" type="string">y</ResponseField>\n`projectId`').includes('projectId'), 'a documented field of its own is not an alias');
+  assert.match(contractProblems('custom-eval-configs/list-configs-filtered.mdx', '<ParamField query="project_id" type="string" optional>\n', '<ParamField query="project_id" type="string" optional>\n    Sending `projectId` is fine too.\n'), /projectId/);
+});
+
+test('a sentence naming another endpoint: the route and each key it names are checked', () => {
+  const ref = 'returns these values in `accent_choices`, each with a display label.';
+  assert.match(contractProblems('personas/updatepersona.mdx', '`GET /simulate/api/personas/field-options/` ' + ref, '`GET /simulate/api/personas/field_options/` ' + ref), /names `GET \/simulate\/api\/personas\/field_options\/`, which the backend does not route/);
+  assert.match(contractProblems('personas/updatepersona.mdx', ref, 'returns these values in `accent_options`, each with a display label.'), /returns `accent_options`; that is not a key endpointRefs cites/);
+  assert.match(contractProblems('personas/updatepersona.mdx', ref, 'returns these values in `language_choices`, each with a display label.'), /names `language_choices` for accent, whose values come from Persona\.AccentChoices/);
+});
+
+test('an Errors row that states a condition on a request field must cite its gate, word for word', () => {
+  assert.match(contractProblems('annotations/queues/add-label.mdx', '`required` is `true` and your organization', '`required` is `false` and your organization'),
+    /the 402 row says "Future AGI Cloud only: `required` is `false`[^"]*"; list it in statusConditions\.402\.sentences/);
+  assert.match(contractProblems('annotations/queues/add-label.mdx', '`required` is `true` and your organization', '`required` is `false` and your organization'),
+    /statusConditions\.402 lists "Future AGI Cloud only: `required` is `true`/);
 });

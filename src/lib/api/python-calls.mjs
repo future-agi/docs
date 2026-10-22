@@ -18,9 +18,12 @@ const BACKEND_ROOT = 'futureagi';
 export function importedNames(text) {
   const out = [];
   const re = /^[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n]+)/gm;
+  // Comments go first: `import (  # Graph Scenario Sub-Activity Types (v2+v3)` would close the list
+  // at the comment's `)` (workflows.py imports its carrier classes that way).
+  const code = String(text || '').replace(/#[^\n]*/g, '');
   let m;
-  while ((m = re.exec(text))) {
-    const list = m[2].replace(/^\(|\)$/g, '').replace(/#[^\n]*/g, '');
+  while ((m = re.exec(code))) {
+    const list = m[2].replace(/^\(|\)$/g, '');
     for (const part of list.split(',')) {
       const [name, alias] = part.trim().split(/\s+as\s+/);
       if (/^\w+$/.test(name || '')) out.push({ module: m[1], name, alias: alias?.trim() || name });
@@ -87,7 +90,9 @@ function symbolResolver(readFile, accept) {
     if (!moduleImports.has(file)) moduleImports.set(file, importedNames(read(file) || ''));
     return moduleImports.get(file);
   };
-  return (name, file, callerSource = '') => {
+  // A package's __init__.py that re-exports a name (`from .client import start_x`) is followed, to
+  // 3 levels: the view imports `from tfc.temporal.simulate import start_x` (createscenario).
+  const lookup = (name, file, callerSource, level) => {
     const local = defIn(file, name);
     if (local) return local;
     const imports = [...importedNames(callerSource), ...importsOf(file)];
@@ -95,11 +100,12 @@ function symbolResolver(readFile, accept) {
     if (!hit) return null;
     if (!hit.module.startsWith('.') && !isPackage(hit.module.split('.')[0])) return null;
     for (const p of modulePaths(hit.module, file)) {
-      const found = defIn(p, hit.name);
+      const found = defIn(p, hit.name) || (level < 3 && p.endsWith('/__init__.py') && read(p) !== null ? lookup(hit.name, p, '', level + 1) : null);
       if (found) return found;
     }
     return null;
   };
+  return (name, file, callerSource = '') => lookup(name, file, callerSource, 0);
 }
 
 /**

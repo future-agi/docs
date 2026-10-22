@@ -138,20 +138,32 @@ function scalarClaim(text) {
 export function requestClaims(source) {
   return [...bodyFields(source), ...queryFields(source)].flatMap((field) => {
     const text = field.description || '';
-    const defaults = /\bdefaults?\s*(?:to|is)\s+(`[^`]+`|"[^"]+"|'[^']+'|true|false|null|-?\d+(?:\.\d+)?)/i.exec(text)
-      || /\bdefault\s*:\s*(`[^`]+`|"[^"]+"|'[^']+'|true|false|null|-?\d+(?:\.\d+)?)/i.exec(text);
+    // Every default the prose states: "Defaults to `x`", "Default: `x`", "default is x". Two of them
+    // (r4 docs r3 verify3 P3: "Defaults to `human`. Defaults to `human`." passed) fail as a pair.
+    const VALUE = String.raw`(\x60[^\x60]+\x60|"[^"]+"|'[^']+'|true|false|null|-?\d+(?:\.\d+)?)`;
+    // A bulleted list in the description describes sub-fields (addevalconfigs' evaluations_config
+    // items each have their own default), so only the text before it is the field's own. The
+    // description arrives with its whitespace collapsed, so a bullet is " - **`name`**".
+    const own = text.split(/(?:^|\s)[-*]\s+(?=\*\*|`)/)[0];
+    const stated = [...own.matchAll(new RegExp(String.raw`\bdefaults?\s*(?:to|is)\s+${VALUE}|\bdefault\s*:\s*${VALUE}`, 'gi'))].map((m) => m[1] ?? m[2]);
+    const defaults = stated.length ? [null, stated[0]] : null;
     const marker = /\b(?:accepted\s+values?|values?|one\s+of|options|supported\s+values?)\s*(?::|\bare\b)/i.exec(text);
     const claim = {};
     if (defaults) {
       const value = scalarClaim(defaults[1]);
       if (value !== null || /^null$/i.test(defaults[1])) claim.default = value;
     }
+    if (stated.length > 1) {
+      const values = stated.map(scalarClaim);
+      if (values.some((v) => JSON.stringify(v) !== JSON.stringify(values[0]))) claim.defaults = [...new Set(values.map((v) => JSON.stringify(v)))].map((v) => JSON.parse(v));
+      else claim.defaultTwice = 'prose';
+    }
     if (field.default !== null && field.default !== undefined) {
       const value = scalarClaim(field.default);
       if ('default' in claim && JSON.stringify(claim.default) !== JSON.stringify(value)) claim.defaults = [value, claim.default];
       // ParamField renders the attribute as a "Defaults to x" badge, so the same sentence in the
       // description shows it twice (r4 docs r3 verify2 P3: create-score "Defaults to human" twice).
-      else if ('default' in claim) claim.defaultTwice = true;
+      else if ('default' in claim) claim.defaultTwice = 'attribute';
       claim.default = value;
     }
     if (marker) {
@@ -266,5 +278,7 @@ export function readPageRequest(source, where = 'page') {
     // Every field name the page documents (request, path, response), so prose that names one of
     // them next to a list of values is not read as listing it as a value.
     identifiers: [...new Set([...source.matchAll(/<(?:ParamField|ResponseField)\b[^>]*?\b(?:name|body|query|path)="([^"]+)"/g)].map((m) => m[1]))],
+    // The page source, for prose outside the fields (a <Note> that says when a field is required).
+    source,
   };
 }

@@ -26,7 +26,8 @@
  * passing the whole mapping, so the handler had no contract at all.
  */
 import { classMethods, pythonSymbolSource } from './python-source.mjs';
-import { boundParameter, defParameters, functionResolver } from './python-calls.mjs';
+import { boundParameter, classResolver, defParameters, functionResolver } from './python-calls.mjs';
+import { carrierFollower } from './body-carriers.mjs';
 
 const ID = String.raw`[A-Za-z_]\w*`;
 const KEY = String.raw`["']([^"']+)["']`;
@@ -81,6 +82,8 @@ export function bodyAliases(source, seeds = null) {
     // for x in y (not y[...] / y.attr / y(...)), and for i, x in enumerate(y)
     new RegExp(String.raw`\bfor\s+(${ID})\s+in\s+(${ID})\b(?!\s*[.[(])`, 'g'),
     new RegExp(String.raw`\bfor\s+${ID}\s*,\s*(${ID})\s+in\s+enumerate\(\s*(${ID})\s*[,)]`, 'g'),
+    // x = y.copy() (a shallow copy has the same keys: prepare_user_eval_config, EvalTaskView.create)
+    new RegExp(String.raw`(?<![\w.])(${ID})\s*=\s*((?:request\.)?${ID})\s*\.\s*copy\(\s*\)`, 'g'),
   ];
   const set = (name, next) => {
     if (aliases.get(name) === next) return false;
@@ -120,15 +123,29 @@ export function callArguments(source) {
   // Not a `def name(` header: its parameters are not arguments.
   const open = new RegExp(String.raw`(?<![\w.])(?<!\bdef )(?:[\w.]*\.)?(${ID})\s*\(`, 'g');
   let m;
-  while ((m = open.exec(source))) {
+  const close = (from) => {
     let depth = 1;
-    let i = m.index + m[0].length;
-    const start = i;
+    let i = from;
     for (; i < source.length && depth; i++) {
       if (source[i] === '(') depth++;
       else if (source[i] === ')') depth--;
     }
-    out.push({ name: m[1], self: /^self\.\w+\s*\($/.test(m[0]), args: source.slice(start, i - 1) });
+    return i;
+  };
+  while ((m = open.exec(source))) {
+    const start = m.index + m[0].length;
+    const end = close(start);
+    const args = source.slice(start, end - 1);
+    out.push({ name: m[1], self: /^self\.\w+\s*\($/.test(m[0]), args });
+    // A wrapper called with the function it wraps, then called itself:
+    // `otel_sync_to_async(_create_sync, thread_sensitive=False)(user_id, data)` calls _create_sync
+    // with the second argument list. A first argument that is not a name is a call nobody can follow.
+    const chained = /^\s*\(/.exec(source.slice(end));
+    if (chained) {
+      const s2 = end + chained[0].length;
+      const fn = /^\s*(self\.)?([A-Za-z_]\w*)\s*$/.exec(args.split(',')[0] || '');
+      out.push({ name: fn ? fn[2] : '?', self: Boolean(fn?.[1]), args: source.slice(s2, close(s2) - 1), chained: true });
+    }
   }
   return out;
 }
@@ -187,10 +204,11 @@ export function dynamicReads(source, aliases, keyed = new Map()) {
   const notKnown = known ? String.raw`(?!\s*(?:${known})\s*[\],)])` : '';
   return [...aliases.keys()].filter((name) => {
     const e = escape(name);
-    if (new RegExp(String.raw`(?<![\w.])${e}\s*\[(?!\s*["'\d])${notKnown}|(?<![\w.])${e}\s*\.\s*(?:get|pop|setdefault)\((?!\s*["'])${notKnown}|(?<![\w.])${e}\s*\.\s*(?:items|keys|values|copy|update)\(`).test(source)) return true;
+    if (new RegExp(String.raw`(?<![\w.])${e}\s*\[(?!\s*["'\d])${notKnown}|(?<![\w.])${e}\s*\.\s*(?:get|pop|setdefault)\((?!\s*["'])${notKnown}|(?<![\w.])${e}\s*\.\s*(?:items|keys|values|update)\(|(?<!(?<![\w.])${ID}\s*=\s*)(?<![\w.])${e}\s*\.\s*copy\(`).test(source)) return true;
     for (const m of source.matchAll(new RegExp(String.raw`\bin\s+${e}\b(?!\s*[.[(])`, 'g'))) {
       const before = source.slice(Math.max(0, m.index - 120), m.index);
       if (/["']\s*(?:not\s+)?$/.test(before)) continue;
+      if (known && new RegExp(String.raw`(?<![\w.])(?:${known})\s+(?:not\s+)?$`).test(before)) continue; // `field in data`, field a literal loop key
       if (new RegExp(String.raw`\bfor\s+${ID}(?:\s*,\s*${ID})*\s+$`).test(before) && aliases.get(name) !== '') continue;
       return true;
     }
@@ -198,20 +216,46 @@ export function dynamicReads(source, aliases, keyed = new Map()) {
   });
 }
 
-const MAX_FOLLOW = 3;
+// A view hands the body to a starter, the starter to a carrier class, the activity to a helper and
+// that helper to another (createscenario's graph kind: five levels).
+const MAX_FOLLOW = 6;
 const STRINGS = String.raw`(?:"[^"]*"|'[^']*')(?:\s*,\s*(?:"[^"]*"|'[^']*'))*\s*,?`;
 
-/** Loop variables over a list or tuple of string literals: name -> the strings (`for f in ["a", "b"]`). */
+/**
+ * Loop variables over a list or tuple of string literals (`for f in ["a", "b"]`): name -> [{ keys,
+ * start, end }], one per loop, each from its `for` to the next loop over the same name. A name
+ * reused for two lists (createagentversion: `field` over update_fields, then over
+ * ["configuration_snapshot"]) reads each list only in its own stretch of code.
+ */
 export function literalLoopKeys(source) {
-  const lists = new Map();
-  for (const m of source.matchAll(new RegExp(String.raw`\b(${ID})\s*=\s*[[(]\s*(${STRINGS})\s*[\])]`, 'g'))) lists.set(m[1], m[2]);
+  // Assignments, not keyword arguments (`save(update_fields=["configuration_snapshot"])`); a loop
+  // over a name takes its latest assignment before the loop.
+  const lists = [...source.matchAll(new RegExp(String.raw`(?<![(,]\s*)\b(${ID})\s*=\s*[[(]\s*(${STRINGS})\s*[\])]`, 'g'))];
+  const listBefore = (name, at) => lists.filter((l) => l[1] === name && l.index < at).pop()?.[2];
   const out = new Map();
   const strings = (s) => [...s.matchAll(/"([^"]*)"|'([^']*)'/g)].map((x) => x[1] ?? x[2]);
-  for (const m of source.matchAll(new RegExp(String.raw`\bfor\s+(${ID})\s+in\s+(?:(${ID})\b(?!\s*[.[(])|[[(]\s*(${STRINGS})\s*[\])])`, 'g'))) {
-    const list = m[3] ?? lists.get(m[2]);
-    if (list !== undefined) out.set(m[1], strings(list));
-  }
+  const loops = [...source.matchAll(new RegExp(String.raw`\bfor\s+(${ID})\s+in\s+(?:(${ID})\b(?!\s*[.[(])|[[(]\s*(${STRINGS})\s*[\])])`, 'g'))];
+  loops.forEach((m, i) => {
+    const list = m[3] ?? listBefore(m[2], m.index);
+    if (list === undefined) return;
+    const next = loops.slice(i + 1).find((n) => n[1] === m[1]);
+    if (!out.has(m[1])) out.set(m[1], []);
+    out.get(m[1]).push({ keys: strings(list), start: m.index, end: next ? next.index : source.length });
+  });
   return out;
+}
+
+/** Source with the parameter list of its leading `def` emptied (a long typed list is not a use). */
+function withoutParameters(source) {
+  const at = /^\s*(?:async\s+)?def\s+\w+\s*\(/.exec(source);
+  if (!at) return source;
+  let depth = 1;
+  let i = at[0].length;
+  for (; i < source.length && depth; i++) {
+    if (source[i] === '(') depth++;
+    else if (source[i] === ')') depth--;
+  }
+  return `${source.slice(0, at[0].length)}${' '.repeat(Math.max(0, i - 1 - at[0].length))}${source.slice(i - 1)}`;
 }
 
 /**
@@ -221,7 +265,7 @@ export function literalLoopKeys(source) {
  * literals is not a use.
  */
 export function escapes(rawSource, aliases) {
-  const source = rawSource.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+  const source = withoutParameters(rawSource.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""'));
   const out = [];
   for (const name of aliases.keys()) {
     const e = escape(name);
@@ -251,13 +295,16 @@ function scopeReads(source, seeds, opts, depth) {
   let m;
   for (const [name, prefix] of aliases) {
     const e = escape(name);
-    for (const re of [new RegExp(String.raw`(?<![\w.])${e}\s*\[\s*${KEY}\s*\]`, 'g'), new RegExp(String.raw`(?<![\w.])${e}\s*\.\s*get\(\s*${KEY}`, 'g')]) {
+    for (const re of [new RegExp(String.raw`(?<![\w.])${e}\s*\[\s*${KEY}\s*\]`, 'g'), new RegExp(String.raw`(?<![\w.])${e}\s*\.\s*(?:get|pop|setdefault)\(\s*${KEY}`, 'g')]) {
       while ((m = re.exec(source))) reads.add(join(prefix, m[1]));
     }
-    for (const [v, keys] of keyed) {
-      if (new RegExp(String.raw`(?<![\w.])${e}\s*(?:\[\s*${escape(v)}\s*\]|\.\s*get\(\s*${escape(v)}\s*[,)])`).test(source)) for (const k of keys) reads.add(join(prefix, k));
+    for (const [v, loops] of keyed) {
+      const re = new RegExp(String.raw`(?<![\w.])${e}\s*(?:\[\s*${escape(v)}\s*\]|\.\s*get\(\s*${escape(v)}\s*[,)])`);
+      for (const loop of loops) if (re.test(source.slice(loop.start, loop.end))) for (const k of loop.keys) reads.add(join(prefix, k));
     }
   }
+  // Every key read by name is a real read, even where the scope then claims nothing (bodySeen).
+  for (const r of reads) opts.seen?.add(r);
   const opaque = new Set();
   const names = [...aliases.keys()];
   // A second serializer given the body (`EditSerializer(data=request.data)`) only validates it; the
@@ -267,20 +314,23 @@ function scopeReads(source, seeds, opts, depth) {
   const whole = wholeMappingCalls(source, [...names, ...(seeds ? [] : ['request'])])
     .filter((c) => c.root !== 'request' || opts.keepsBody(c))
     .filter((c) => saves || !/Serializer$/.test(c.name) || !/^\s*data\s*=/.test(argumentFor(c.args, c.root)));
-  if (whole.some((c) => c.root === 'request')) return null;
-  for (const c of whole) {
+  // The scope claims nothing (null) when the body is lost: the bare request handed to code that can
+  // read it, the whole body handed somewhere the reader cannot follow, or read by a key that is not
+  // a literal. It still follows everything else first, so bodySeen has every named read.
+  let lost = whole.some((c) => c.root === 'request');
+  for (const c of whole.filter((x) => x.root !== 'request')) {
     const path = aliases.get(c.root);
     const sub = c.name !== '**' && depth < MAX_FOLLOW ? opts.follow(c, path, depth) : null;
     if (sub) { for (const r of sub.reads) reads.add(r); for (const o of sub.opaque) opaque.add(o); continue; }
-    if (path === '') return null;
-    opaque.add(path);
+    if (path === '') lost = true;
+    else opaque.add(path);
   }
   for (const name of [...dynamicReads(source, aliases, keyed), ...(seeds ? escapes(source, aliases) : [])]) {
     const path = aliases.get(name);
-    if (path === '') return null;
-    opaque.add(path);
+    if (path === '') lost = true;
+    else opaque.add(path);
   }
-  return { reads, opaque };
+  return lost ? null : { reads, opaque };
 }
 
 /**
@@ -290,14 +340,20 @@ function scopeReads(source, seeds, opts, depth) {
  * of the function a mapping is handed to whole ({ reads, opaque }), or null when it cannot be read
  * (default). bodyReadContract resolves both.
  */
-export function bodyReadsFromSource(handlerSource, keepsBody = () => true, follow = () => null) {
-  const r = scopeReads(normalise(handlerSource), null, { keepsBody, follow }, 0);
+export function bodyReadsFromSource(handlerSource, keepsBody = () => true, follow = () => null, seen = null) {
+  const r = scopeReads(normalise(handlerSource), null, { keepsBody, follow, seen }, 0);
   if (!r || !r.reads.size) return null;
   for (const p of r.opaque) r.reads.add(p);
   return { complete: true, reads: [...r.reads].sort(), ...(r.opaque.size ? { opaque: [...r.opaque].sort() } : {}) };
 }
 
-const TOUCHES_BODY = /\brequest\.(?:data|validated_data|FILES|POST)\b|\bvalidated_data\b/;
+/**
+ * Whether code that was handed the request as `name` can read the body: `name.data`, `name.FILES`,
+ * `getattr(name, "data")`, `self.request.data`. A parameter of its own called validated_data (a
+ * value the handler passes separately, as in _create_temp_scenario(request, validated_data)) is not
+ * the request's. Text in comments and docstrings is not code (normalise).
+ */
+const touchesBody = (source, name) => new RegExp(String.raw`(?<![\w.])(?:self\.request|${escape(name)})\.(?:data|validated_data|FILES|POST)\b|getattr\(\s*${escape(name)}\s*,\s*["'](?:data|validated_data|FILES|POST)["']`).test(source);
 
 /**
  * The contract for a resolved view (backend-views.mjs resolveView result), or null. A function the
@@ -305,7 +361,7 @@ const TOUCHES_BODY = /\brequest\.(?:data|validated_data|FILES|POST)\b|\bvalidate
  * contract only when it is a method of the view's class or a backend function whose code, and the
  * code it hands the request on to (to `depth` levels), never reads the body.
  */
-export function bodyReadContract(readFile, view, depth = 5) {
+export function bodyReadContract(readFile, view, depth = 5, seen = null) {
   if (!view?.validates?.request || view.handlerFrom === 'rest_framework') return null;
   const [file, cls] = String(view.handlerFrom).split(':');
   if (!file || !cls) return null;
@@ -316,25 +372,38 @@ export function bodyReadContract(readFile, view, depth = 5) {
   if (!classSource || !handlerSource) return null;
   const methods = new Map(classMethods(classSource).map((m) => [m.name, m.source]));
   const resolve = functionResolver(readFile);
-  const keepsBody = (call, at, caller, level) => {
+  const keepsBody = (call, at, caller, level, root = 'request') => {
     const own = call.self ? methods.get(call.name) : null;
     const fn = own ? { file, source: own } : call.self ? null : resolve(call.name, at, caller);
-    if (!fn) return true;
-    const body = normalise(fn.source);
-    if (TOUCHES_BODY.test(body) || level >= depth) return true;
-    return wholeMappingCalls(body, ['request']).some((c) => keepsBody(c, fn.file, fn.source, level + 1));
+    if (!fn || level >= depth) return true;
+    const params = defParameters(fn.source);
+    const bound = params ? boundParameter(call.args || '', root, own ? params.slice(1) : params) : null;
+    if (!bound) return true;
+    // The callee's code as written: normalise() would make its request.validated_data and its own
+    // validated_data parameter the same name.
+    const body = fn.source.replace(/("""|''')[\s\S]*?\1/g, '""').split('\n').map(stripComment).join(' ').replace(/\s+/g, ' ');
+    if (touchesBody(body, bound)) return true;
+    return wholeMappingCalls(body, [bound]).some((c) => keepsBody(c, fn.file, fn.source, level + 1, bound));
   };
   // A mapping handed whole to a method of the class or a backend function: read the callee with the
-  // parameter it binds to standing for the same path.
+  // parameter it binds to standing for the same path. A mapping handed to a carrier class
+  // (body-carriers.mjs) is read in every function annotated with that class.
   const follow = (call, path, depth, at = file, caller = text) => {
     const own = call.self ? methods.get(call.name) : null;
     const fn = own ? { file, source: own } : call.self ? null : resolve(call.name, at, caller);
-    if (!fn) return null;
+    if (!fn) return call.self || call.name === '?' ? null : followCarrier(call, path, depth, at, caller);
     const params = defParameters(fn.source);
     if (!params) return null;
     const bound = boundParameter(call.args || '', call.root, own ? params.slice(1) : params);
     if (!bound) return null;
-    return scopeReads(normalise(fn.source), [[bound, path]], { keepsBody: () => true, follow: (c, p, d) => follow(c, p, d, fn.file, fn.source) }, depth + 1);
+    return scopeReads(normalise(fn.source), [[bound, path]], { keepsBody: () => true, follow: (c, p, d) => follow(c, p, d, fn.file, fn.source), seen }, depth + 1);
   };
-  return bodyReadsFromSource(handlerSource, (c) => keepsBody(c, file, text, 1), follow);
+  const followCarrier = carrierFollower({
+    readFile, resolve, resolveClass: classResolver(readFile), maxFollow: MAX_FOLLOW,
+    // The body inside one carrier reader, as any followed scope.
+    read: (source, alias, path, depth, reader) => scopeReads(source, [[alias, path]], { keepsBody: () => true, follow: (c, p, d) => follow(c, p, d, reader.file, reader.source), seen }, depth + 1),
+    calls: (source) => callArguments(source),
+    normalise,
+  });
+  return bodyReadsFromSource(handlerSource, (c) => keepsBody(c, file, text, 1), follow, seen);
 }

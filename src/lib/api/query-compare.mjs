@@ -8,7 +8,7 @@
  * on body fields only, and the Reference data drops a query serializer's max_value.
  */
 import { TYPE_WORDS } from './contract-compare.mjs';
-import { proseRange } from './prose-claims.mjs';
+import { compareBounds } from './prose-claims.mjs';
 
 /**
  * The query parameters the backend reads: the swagger's, with the view's source-derived query
@@ -47,12 +47,7 @@ export function compareQueryRanges(page, query) {
   for (const [where, name, text] of described) {
     const shape = query?.get(name);
     if (!shape || !['integer', 'number'].includes(shape.kind)) continue;
-    const stated = proseRange(text) || {};
-    for (const bound of ['minimum', 'maximum']) {
-      if (typeof stated[bound] === 'number' && typeof shape[bound] === 'number' && stated[bound] !== shape[bound]) {
-        out.push(`${where} ${name}: states a ${bound} of ${stated[bound]}; the backend's is ${shape[bound]}`);
-      }
-    }
+    out.push(...compareBounds(`${where} ${name}`, text, shape));
   }
   return out;
 }

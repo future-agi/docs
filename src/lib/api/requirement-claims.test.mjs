@@ -29,7 +29,7 @@ function problems(rel, old, next) {
   const text = old === undefined ? source : source.replace(old, next);
   const r = `src/pages/docs/api/${rel}`;
   return checkContracts([{ rel: r, ...readPageContract(text, r), request: readPageRequest(text, r) }], backend.contracts,
-    { pages: backend.evidence.pages[r] ? { [r]: backend.evidence.pages[r] } : {} }, null, backend.lookup, { requests: backend.requests, views: backend.views }).problems.join('\n');
+    { endpointRefs: backend.evidence.endpointRefs, pages: backend.evidence.pages[r] ? { [r]: backend.evidence.pages[r] } : {} }, null, backend.lookup, { requests: backend.requests, views: backend.views }).problems.join('\n');
 }
 
 test('requirement sentences: a condition or a named field; a description of the field is not one', () => {
@@ -77,4 +77,19 @@ test('a Try it sample that breaks a cited pattern fails (createagentdefinition c
 test('a default stated twice (attribute badge and sentence) fails', () => {
   assert.match(problems('annotations/scores/create-score.mdx', '<ParamField body="score_source" type="string">', '<ParamField body="score_source" type="string" default="human">'),
     /body field score_source: states its default twice/);
+});
+
+// Launch-review finding (r4 docs r3 verify3, P3): 7 of 7 wordings of an uncited requirement passed on
+// updatepersona.language, one of them in a <Note> outside the field.
+test('every wording of a requirement, and a requirement outside the field, fails', () => {
+  const at = 'in `language_choices`, each with a display label.';
+  for (const extra of ['Needed when `multilingual` is `true`.', 'You must send it when `multilingual` is `true`.', 'Required together with `multilingual`.',
+    'Optional unless `multilingual` is `true`.', 'Cannot be empty when `multilingual` is `true`.', 'Must be non-empty when `multilingual` is `true`.']) {
+    assert.match(problems('personas/updatepersona.mdx', at, `${at} ${extra}`), /body field language: ".*" says when it is required/, extra);
+  }
+  assert.match(problems('personas/updatepersona.mdx', '<ApiSection title="Authentication">', '<Note>`language` is required when `multilingual` is `true`.</Note>\n\n<ApiSection title="Authentication">'),
+    /body field language: "`language` is required when `multilingual` is `true`" says when it is required/);
+  assert.match(problems('personas/updatepersona.mdx', '<ApiSection title="Authentication">', '<Note>A key is required for every write.</Note>\n\n<ApiSection title="Authentication">'),
+    /line \d+: "A key is required for every write" says when something is required; list it in the page's requirements/);
+  assert.deepEqual(requirementSentences('Cannot be blank or whitespace-only.'), [], 'a hyphenated "only" is no condition');
 });
