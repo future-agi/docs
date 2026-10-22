@@ -56,8 +56,12 @@ test('a claim is re-read from the frontend: a needle that is gone fails', () => 
   const claims = evidence.uiClaims.map((c, i) => (i === 0 ? { ...c, proof: [{ file: 'frontend/src/routes/paths.js', needle: 'keys: `${ROOTS.DASHBOARD}/settings/keys`,' }] } : c));
   const readFile = (f) => {
     if (f === 'frontend/src/routes/paths.js') return 'DASHBOARD: "/dashboard",\n    keys: `${ROOTS.DASHBOARD}/keys`,\n';
-    if (f.startsWith('frontend/')) return claims.flatMap((c) => c.proof).filter((p) => p.file === f).map((p) => p.needle).join('\n');
-    throw new Error('missing');
+    const proofs = claims.flatMap((c) => c.proof).filter((p) => p.file === f);
+    if (!proofs.length) throw new Error('missing');
+    if (!f.endsWith('.py')) return proofs.map((p) => p.needle).join('\n');
+    // A backend proof names Class.method: write that method with the needles in its body.
+    const [cls, method] = proofs[0].symbol.split('.');
+    return `class ${cls}:\n    def ${method}(self):\n${proofs.map((p) => `        ${p.needle}`).join('\n')}\n        return 1\n`;
   };
   const out = checkUiClaims(pages, claims, readFile);
   assert.equal(out.length, 1);
@@ -69,7 +73,7 @@ test('a claim no page uses, or without proof, is a problem', () => {
   assert.deepEqual(out, ['src/data/api/backend-evidence.json: uiClaims[3]: no proof', 'src/data/api/backend-evidence.json: uiClaims "The Foo tab lists bars" is on no API page']);
 });
 
-test('every frontend proof file exists in the committed evidence shape', () => {
-  for (const c of evidence.uiClaims) for (const p of c.proof) assert.match(p.file, /^frontend\/src\//);
+test('every proof is a frontend file, or a backend file with its symbol', () => {
+  for (const c of evidence.uiClaims) for (const p of c.proof) assert.ok(/^frontend\/src\//.test(p.file) || (/^futureagi\/.*\.py$/.test(p.file) && p.symbol), p.file);
   assert.ok(fs.existsSync(path.join(ROOT, 'src/lib/api/ui-claims.mjs')));
 });
