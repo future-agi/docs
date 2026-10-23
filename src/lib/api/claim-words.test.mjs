@@ -5,7 +5,7 @@
 // cited lines of RunTestKPIsView, another view of the same file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { UNITS, checkClaimWords, glossClaims, statedUnits, tokenProves } from './claim-words.mjs';
+import { UNITS, checkClaimWords, glossClaims, statedUnits, statesRequirement, tokenEnforces, tokenProves } from './claim-words.mjs';
 import { checkCiteScope, handlerReach, reachableBlocks, topLevelBlocks } from './cite-scope.mjs';
 import { normaliseSentence, sentenceHash } from './page-text.mjs';
 import { backend } from './page-fixture.mjs';
@@ -178,4 +178,35 @@ test('a citation in a sibling action of the same ViewSet is out of scope; helper
   // A sentence that links another API page may cite that page's handler.
   assert.equal(run('Use Bulk (/docs/api/i/bulk) for many items', [{ file: 'v.py', lines: [21, 21], token: 'Queue item not found.' }], ['i/skip-item.mdx#note']), '');
   assert.match(run('Use bulk review for many items', [{ file: 'v.py', lines: [21, 21], token: 'Queue item not found.' }], ['i/skip-item.mdx#note']), /does not reach/);
+});
+
+// Launch review (verify after ruling 105, finding 2, P2): "At least one of `eval_aggregation` or
+// `span_aggregation` must be `true`" was cited to a line that computes a flag; no code requires it.
+test('a requirement cites a token that enforces it', () => {
+  for (const t of ['At least one of `eval_aggregation` or `span_aggregation` must be `true`', 'Required when `multilingual` is `true`', 'Requires `language` when `true`', 'A name another of your datasets already has is refused', 'This endpoint refuses `page`, so the link cannot be followed', 'Must belong to `prompt_template_id`']) assert.ok(statesRequirement(t), t);
+  for (const t of ['An object missing `column_id` or with an empty `filter_config` is skipped, not refused', 'Unlike creating a persona, this endpoint does not require `language` when you set it to `true`', 'Annotations required per item', 'Complete list of all template variable keys (required and optional)', 'Whether completed items require review', 'The `required` flag of the label']) assert.ok(!statesRequirement(t), t);
+  assert.ok(!tokenEnforces('is_aggregation = attrs["eval_aggregation"] or attrs["span_aggregation"]'));
+  assert.ok(!tokenEnforces('Column.objects.filter(dataset=dataset, deleted=False).values_list('));
+  assert.ok(!tokenEnforces('page_size_query_param = "limit"'));
+  for (const t of ['if not is_aggregation and (start_date is None) != (end_date is None):', 'raise serializers.ValidationError(', 'return self._gm.bad_request(', '"language": "At least one language is required when multilingual is enabled."', 'limit = serializers.IntegerField(required=False, min_value=1, max_value=100)', 'class ScoreListQuerySerializer(StrictInputSerializer):', 'status.HTTP_409_CONFLICT,', 'name="unique_name_project_idx",', 'serializer.is_valid(raise_exception=True)']) assert.ok(tokenEnforces(t), t);
+  const flag = ['At least one of `eval_aggregation` or `span_aggregation` must be `true`', 'reviewed', ['eval-tasks/eval-task-aggregations.mdx#query.eval_aggregation'], [cite('is_aggregation = attrs["eval_aggregation"] or attrs["span_aggregation"]')]];
+  assert.match(checkClaimWords(ledgerOf([flag])).join(), /states a requirement, and no citation's token enforces one/);
+  // Per location: a citation scoped to another location does not cover this one.
+  const scoped = ['Must be unique within the workspace (case-insensitive)', 'reviewed', ['a.mdx#body.name', 'b.mdx#body.name'], [cite('"A persona with this name already exists in your workspace."', { at: ['a.mdx#body.name'] }), cite('name__iexact=persona_name,')]];
+  const r = checkClaimWords(ledgerOf([scoped])).join('\n');
+  assert.match(r, /at b\.mdx#body\.name: states a requirement/);
+  assert.doesNotMatch(r, /at a\.mdx#body\.name/);
+  // A gloss cannot carry "required" at all (CLAIMS), so the requirement rule reads reviewed entries.
+  assert.deepEqual(checkClaimWords(ledgerOf([['Must be a positive integer', 'reviewed', ['l.mdx#query.limit'], [cite('limit = serializers.IntegerField(required=False, min_value=1, max_value=100)')]]])), []);
+});
+
+// The verifier's sample (verify after ruling 105): the 19 entries it confirmed pass the rule on the
+// committed ledger, and the three it found unproven or false are gone or re-cited.
+test('the committed ledger: every requirement sentence cites an enforcing token', () => {
+  assert.deepEqual(checkClaimWords(backend().ledger).filter((p) => /states a requirement/.test(p)), []);
+  const texts = new Set(Object.values(backend().ledger.sentences).map((e) => e.text));
+  assert.ok(!texts.has('At least one of `eval_aggregation` or `span_aggregation` must be `true`'));
+  assert.ok(!texts.has('When omitted, no lower bound is applied'));
+  const recited = Object.values(backend().ledger.sentences).find((e) => e.text === 'Must belong to `prompt_template_id`');
+  assert.ok(recited.cite.some((c) => /original_template_id != data\.get/.test(c.token)));
 });

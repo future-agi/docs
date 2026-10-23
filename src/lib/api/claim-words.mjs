@@ -14,6 +14,14 @@
  *     3)`, "Convert response_time_ms to seconds") and proves only the unit it converts to (`to`
  *     below); when it names no target it proves neither, and another citation must carry the unit.
  *
+ *   - A sentence that states a requirement (REQUIREMENT below: "must", "is required", "required when",
+ *     "requires `x`", "is refused", "rejects", "at least one of"; a negated one, "does not require",
+ *     "not refused", states none) cites, at every location, a token that enforces something (ENFORCES:
+ *     a raise, a ValidationError, an error response or a 4xx status, a serializer field or a strict
+ *     serializer, required=True, a min/max or allow_*=False, an error message, a uniqueness constraint,
+ *     a lookup that fails, `if not`, a comparison, `.exists()`). A token that only computes a value
+ *     enforces nothing.
+ *
  * Words inside code spans are names, not claims, and are not read; a literal in a code span (`null`,
  * `None`, `true`, `false`, a number) is read as its word, so "or `null`" is a nullability claim.
  *
@@ -23,6 +31,13 @@
  * ModelSerializer over TextField(blank=True, null=True). All three were glosses whose token named the
  * field, not its unit or its constraint, and the migration's triage split had no unit or emptiness
  * word, so none was reviewed as behaviour.
+ *
+ * Launch review (DOCS-API-SWEEP verify after ruling 105, 2026-10-23, finding 2, P2): eval-task-
+ * aggregations said "At least one of `eval_aggregation` or `span_aggregation` must be `true`", cited
+ * only to `is_aggregation = attrs["eval_aggregation"] or attrs["span_aggregation"]`, which computes a
+ * flag and refuses nothing; no code requires it. The requirement rule found two more such texts:
+ * "Must be a positive integer" for a paginator `limit` (DRF falls back to the page size), and
+ * requirement sentences cited to the query that builds the valid set, not to the check.
  */
 
 // `proof`: the token names the unit or converts to it. `to`: the token converts to the unit (an
@@ -57,6 +72,27 @@ export const CLAIMS = Object.freeze([
   ['whether it may be empty, null or left out', /\b(?:null|nullable|none|empty|non-empty|blank|optional|required|omitted|missing|if (?:set|any|present|given|configured|applicable|available|known))\b/i],
 ]);
 
+// A requirement claim, and its negations (which claim no requirement).
+export const REQUIREMENT = /\bmust\b|\b(?:is|are|be)\s+(?:also\s+)?required\b|\brequired\s+(?:when|if|for|unless|with|in)\b|^required\b|\brequires?\s+(?:`|a\b|an\b|the\b|both\b|at\b|one\b|every\b|each\b)|\b(?:is|are)\s+(?:refused|rejected)\b|\brejects?\b|\brefuses?\b|\bat least one of\b|\bneeds?\s+(?:`|a\b|an\b|the\b)/i;
+const NEGATED = /\b(?:does|do|did)\s+not\s+(?:require|refuse|reject|need)\b|\bnot\s+(?:be\s+)?(?:required|refused|rejected)\b|\bwithout\s+requiring\b/gi;
+export const ENFORCES = Object.freeze([
+  /\braise\b/, /ValidationError/, /is_valid\(\s*raise_exception\s*=\s*True/,
+  /\b(?:bad_request|forbidden_response|not_found|error_response|custom_error_response|validation_error_response|unprocessable\w*|conflict\w*|payment_required\w*|too_large\w*)\b/,
+  /HTTP_4\d\d|status\s*=\s*4\d\d|\b4\d\d\b/,
+  /\brequired\s*=\s*True\b/, /\b(?:min|max)_(?:length|value)\s*=/, /\ballow_(?:null|blank|empty)\s*=\s*False\b/,
+  /=\s*serializers\.\w*Field\(|\bStrict\w*Serializer\b/,
+  /["'][^"']*\b(?:required|requires?|must|invalid|not allowed|cannot|can't|only|at least|exceed\w*|unknown|not found|does not|already|duplicate|exists?)\b[^"']*["']?/i,
+  /get_error_message\(|objects\.get\(/, /\bunique/i,
+  /get_object_or_404|DoesNotExist|PermissionDenied|NotFound|NotAuthenticated|AuthenticationFailed|APIException|FeatureUnavailable|check_ee_\w+/,
+  /\bif\s+not\b|\bif\b[^\n]*(?:\bnot in\b|\bis None\b|[!=]=|[<>]=?)/, /\bassert\b/, /\.exists\(\)/,
+  /\bchoices\s*=/,
+]);
+
+/** Whether a sentence states a requirement (outside code spans, negations aside). */
+export const statesRequirement = (text) => REQUIREMENT.test(String(text).replace(/`[^`]*`/g, '`x`').replace(NEGATED, ' '));
+/** Whether a cited token enforces something (see the header). */
+export const tokenEnforces = (token) => ENFORCES.some((re) => re.test(String(token || '')));
+
 const plain = (text) => String(text).replace(/`([^`]*)`/g, (_, t) => (/^(?:null|None|true|false|-?\d[\d.,]*)$/.test(t.trim()) ? ` ${t.trim()} ` : ' '));
 
 /** The units a sentence states: [UNITS entry]. */
@@ -77,6 +113,12 @@ export function checkClaimWords(ledger, file = 'docs-truth/sentences.json') {
     if (e.basis === 'gloss') {
       const claims = glossClaims(e.text);
       if (claims.length) out.push(`${where}: a gloss only names what a field is; this states ${claims.join(', ')}, so review it against the code that computes or checks the value and cite that code (basis "reviewed"), or say less`);
+    }
+    if (e.basis !== 'gloss' && statesRequirement(e.text)) {
+      for (const loc of e.at || []) {
+        const tokens = (e.cite || []).filter((c) => !c?.at || c.at.includes(loc)).map((c) => String(c?.token || ''));
+        if (!tokens.some(tokenEnforces)) out.push(`${where} at ${loc}: states a requirement, and no citation's token enforces one (cite the check that refuses the request: the raise, the error response, the validator or the serializer field; a line that only computes a value proves no requirement)`);
+      }
     }
     for (const u of statedUnits(e.text)) {
       for (const loc of e.at || []) {
