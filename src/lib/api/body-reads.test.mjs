@@ -11,7 +11,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bodyAliases, bodyReadContract, bodyReadsFromSource, dynamicReads, normalise, wholeMappingCalls } from './body-reads.mjs';
-import { compareBodyReads, compareBodyReadValue } from './request-compare.mjs';
+import { compareBodyReadValue } from './request-compare.mjs';
+import { unreadFields } from './field-facts.mjs';
+import { renderTemplates } from './templates.mjs';
+import { edited } from './page-fixture.mjs';
 import { checkContracts, loadEvidence, loadViews } from '../../../scripts/tools/api-contract-check.mjs';
 import { loadBackendSource } from '../../../scripts/tools/api-backend-source.mjs';
 import { requestsFromReference } from './request-contract.mjs';
@@ -64,9 +67,10 @@ test('a top-level field the handler drops must say it is ignored, and Try it mus
     { path: 'source_type', description: '' }, { path: 'scores', description: '' },
     { path: 'scores.notes', description: '' }, { path: 'notes', description },
   ];
-  assert.match(compareBodyReads(fields('Optional freeform notes applied to all scores in the batch.'), contract).join('\n'),
-    /body field notes: the serializer accepts it, but the handler does not read it/);
-  assert.deepEqual(compareBodyReads(fields('Accepted but ignored.'), contract), []);
+  // Ruling 77: the field is ignored structurally (field-facts.mjs), so the generator renders its one
+  // fixed sentence and the truth gate refuses any other text (truth-gate.test.mjs).
+  assert.deepEqual([...unreadFields(fields(''), contract)], ['notes']);
+  assert.deepEqual(renderTemplates({ ignored: true, use: 'scores.notes' }), ['Accepted but ignored', 'Set `notes` on each item of `scores` instead']);
   assert.match(compareBodyReadValue({ source_type: 'trace', notes: 'x' }, contract).join('\n'), /request body\.notes: the handler does not read this value/);
 });
 
@@ -105,9 +109,9 @@ test('the committed bulk-create-scores contract and page; the r4 verify2 plant i
   ).problems.join('\n');
   const source = fs.readFileSync(path.join(ROOT, rel), 'utf8');
   assert.equal(run(source), '');
-  const restored = source.replace('Accepted but ignored: no score takes its notes from here. Set `notes` on each item of `scores` instead.', 'Optional freeform notes applied to all scores in the batch.');
-  assert.notEqual(restored, source);
-  assert.match(run(restored), /body field notes: the serializer accepts it, but the handler does not read it/);
+  // The restored r4 verify2 sentence fails the truth gate (ruling 77): notes carries only its generated sentences.
+  const restored = edited('annotations/scores/bulk-create-scores.mdx', 'Accepted but ignored. Set `notes` on each item of `scores` instead.', 'Optional freeform notes applied to all scores in the batch.');
+  assert.match(restored, /body\.notes: the generator renders "Accepted but ignored\." from the code facts, and the description does not have it/);
   assert.match(run(source.replace('score_source: "human", notes: "Clear and polite" }\n    ]', 'score_source: "human" }\n    ],\n    notes: "Batch annotation"')), /request body\.notes: the handler does not read this value/);
   assert.match(run(source.replace(/scores: \[[\s\S]*?\n    \]/, 'scores: []')), /request body\.scores: sends 0 item\(s\); the backend requires at least 1/);
 });
@@ -243,8 +247,7 @@ test('a body carried to a Temporal activity in a dataclass is read there; the un
   const c = bodyReadContract(carrierReader(CARRIER_FILES), carrierView);
   assert.deepEqual(c?.reads, ['name', 'no_of_rows', 'source_type'], 'the activity helper reached through otel_sync_to_async(fn)(args) counts');
   const fields = [{ path: 'name' }, { path: 'no_of_rows' }, { path: 'add_persona_automatically', description: 'Automatically assign diverse personas. Default: `false`.' }];
-  assert.deepEqual(compareBodyReads(fields, c), ['body field add_persona_automatically: the serializer accepts it, but the handler does not read it (say so on the page, or remove it)']);
-  assert.deepEqual(compareBodyReads([{ path: 'add_persona_automatically', description: 'Accepted but ignored: nothing reads it.' }], c), []);
+  assert.deepEqual([...unreadFields(fields, c)], ['add_persona_automatically']);
   assert.deepEqual(compareBodyReadValue({ name: 'x', add_persona_automatically: false }, c), ["Try it's request body.add_persona_automatically: the handler does not read this value"]);
 });
 
@@ -277,7 +280,7 @@ test('without a complete contract, a documented field no followed code reads by 
   const view = { symbol: 'V.post', bodySeen: ['filters', 'project'] };
   const fields = [{ path: 'project' }, { path: 'filters' }, { path: 'name' }, { path: 'evals' }];
   assert.deepEqual(compareUnseenReads(fields, view, { evals: { read: true } }).map((p) => p.split(':')[0]), ['body field name']);
-  assert.deepEqual(compareUnseenReads(fields, { ...view, bodyContract: { complete: true, reads: [] } }), [], 'a complete contract is compareBodyReads\'s job');
+  assert.deepEqual(compareUnseenReads(fields, { ...view, bodyContract: { complete: true, reads: [] } }), [], 'a complete contract is field-facts unreadFields\'s job');
   assert.deepEqual(compareUnseenReads(fields, { symbol: 'V.post' }), [], 'no bodySeen (a DRF-handled page): nothing to compare');
   // The committed views: every custom handler without a contract records what it reads by name.
   const views = loadViews(ROOT).pages;

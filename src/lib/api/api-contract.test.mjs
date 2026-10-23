@@ -23,6 +23,7 @@ import { compareShape, comparePage, parseCompactShape } from './contract-compare
 import { compareRequest } from './request-compare.mjs';
 import { readPageContract } from './page-contract.mjs';
 import { readPageRequest } from './page-request.mjs';
+import { edited, problemsFor } from './page-fixture.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -268,7 +269,8 @@ test('request prose defaults, enum values, required validators and samples are c
   const rel = 'src/pages/docs/api/dataset-evals/create-custom-eval-template.mdx';
   const source = fs.readFileSync(path.join(ROOT, rel), 'utf8');
   assert.equal(run(pageFor(rel, source)), '');
-  assert.match(run(pageFor(rel, source.replace('Defaults to `Futureagi`', 'Defaults to `futureagi`'))), /backend default is "Futureagi"/);
+  // Ruling 77: a default is the generator's; a changed one is a template the code facts do not render.
+  assert.match(problemsFor(rel.replace('src/pages/docs/api/', ''), source.replace('Defaults to `Futureagi`', 'Defaults to `futureagi`')), /"Defaults to `futureagi`" is a generator template, but from the code facts the generator renders .*"Defaults to `Futureagi`\."/);
   assert.match(run(pageFor(rel, source.replace('name: "my-custom-eval"', 'name: "My Custom Eval"'))), /eval-name validator/);
   assert.match(run(pageFor(rel, source.replace('<ParamField body="criteria" type="string" required>', '<ParamField body="criteria" type="string" optional>'))), /body field criteria: the backend requires it/);
 
@@ -449,19 +451,12 @@ test('query type and backend-sent status omissions are blocking contract mismatc
   assert.match(statusProblems, /status 403: the handler can send it, but the page does not document it/);
 });
 
-test('select_all compatibility prose cannot claim exclusion mode', () => {
-  const rel = 'src/pages/docs/api/run-tests/executeruntest.mdx';
-  const source = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-  const mutated = source.replace('Accepted for compatibility, but it does not change selection. When `scenario_ids` is non-empty, exactly those scenarios run; when it is empty, all scenarios run.', 'When true, all scenarios run except those in `scenario_ids` (exclusion mode).');
-  const parsed = readPageContract(mutated, rel);
-  const page = { rel, ...parsed, request: readPageRequest(mutated, rel) };
-  const b = loadBackendSource({ root: ROOT });
-  const problems = checkContracts(
-    [page], contractsFromReference(b.doc), loadEvidence(ROOT), null, schemaLookupFromReference(b.doc),
-    { requests: requestsFromReference(b.doc), views: loadViews(ROOT).pages },
-  ).problems.join('\\n');
-  assert.match(problems, /select_all: the page claims exclusion-mode behavior/);
-
+test('select_all is ignored structurally, so an exclusion-mode paraphrase fails the truth gate', () => {
+  const rel = 'run-tests/executeruntest.mdx';
+  const now = '<ParamField body="select_all" type="boolean" optional>\n    Accepted but ignored.';
+  assert.match(edited(rel, now, now.replace('Accepted but ignored.', 'When true, all scenarios run except those in `scenario_ids` (exclusion mode).')), /select_all: the generator renders "Accepted but ignored." from the code facts/);
+  const source = fs.readFileSync(path.join(ROOT, 'src/pages/docs/api/', rel), 'utf8');
   assert.doesNotMatch(source, /reports `0` because the saved harness performs the simulation after the restart/);
   assert.match(source, /initial response may report `0` when Temporal or a repository-backed restart/);
 });
+

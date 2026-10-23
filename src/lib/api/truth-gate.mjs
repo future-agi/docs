@@ -9,13 +9,15 @@
  * ledger. Three structural rules hold on top:
  *   - every generated sentence of a field stands in its description once (deleting or repeating one fails);
  *   - a field the handler never reads carries only its generated sentences (no free text about it);
- *   - a value list comes only from code: a sentence in a request slot (body, query, path, Try it)
- *     may name at most one of its own field's generated values; and a ledger sentence that names two
- *     or more other values must have each of them in its citations' tokens, quoted ("x" or 'x') or,
- *     for a name, as a word (`label_count=Count(...)`); the gate re-reads the tokens at the pin (a condition such as "unless `provider` is `livekit` or
- *     `livekit_bridge`" cited to `provider in ("livekit", "livekit_bridge")`). Not values: field
- *     names, JSON keys the page shows, endpoints, JSON, numbers, true/false/null, punctuation, and the generated
- *     values of another field on the page;
+ *   - a value list comes only from code. In a request slot (body, query, path, Try it) a sentence
+ *     may name at most one of its own field's generated values, and a ledger sentence there that names
+ *     two or more other values must have each of them in its citations' tokens, quoted ("x" or 'x')
+ *     or, for a name, as a word (`label_count=Count(...)`); the gate re-reads the tokens at the pin (a
+ *     condition such as "unless `provider` is `livekit` or `livekit_bridge`" cited to
+ *     `provider in ("livekit", "livekit_bridge")`). Not values: field names, JSON keys the page
+ *     shows, endpoints, JSON, numbers, true/false/null, punctuation, and the generated values of
+ *     another field on the page. Outside request slots (a response field's states, a status row) a
+ *     ledger sentence's values are proven by its review and citations, not re-read token by token;
  *   - a ParamField's default="x" attribute (its "Defaults to x" badge) must be the code fact's default.
  *
  * Launch-review history this replaces (r4 docs r3 verify2 to the lane's verify3): ten "The

@@ -16,7 +16,8 @@ import { contractsFromReference, schemaLookupFromReference } from './backend-con
 import { requestsFromReference } from './request-contract.mjs';
 import { readPageContract, proseQueryNames } from './page-contract.mjs';
 import { readPageRequest } from './page-request.mjs';
-import { compareEnumTokens, proseRange, sentences } from './prose-claims.mjs';
+import { proseRange, sentences } from './prose-claims.mjs';
+import { edited } from './page-fixture.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const API = 'src/pages/docs/api/';
@@ -43,32 +44,31 @@ test('the committed pages pass, so every case below fails only because of its ed
   }
 });
 
-test('a value list on a field only a validate_* method checks is compared with the cited choices', () => {
+// Ruling 77: value lists, defaults and the select_all wording are the truth gate's. The generator
+// renders a cited enum, so a value added or dropped by hand is not generated and not in the ledger.
+test('a value list on a field only a validate_* method checks is the generator\'s, from the cited choices', () => {
   const tone = 'Values: `formal`, `casual`, `neutral`. Defaults to `casual`.';
-  assert.match(contractProblems('personas/createpersona.mdx', tone, tone.replace('`neutral`', '`neutral`, `loud`')), /tone: documents values formal, casual, neutral, loud, but the backend accepts formal, casual, neutral/);
-  assert.match(contractProblems('personas/createpersona.mdx', 'Values: `13-17`, `18-25`', 'Values: `18-25`'), /age_group: documents values 18-25.*accepts 13-17/);
+  assert.match(edited('personas/createpersona.mdx', tone, tone.replace('`neutral`', '`neutral`, `loud`')), /tone: "Values: `formal`, `casual`, `neutral`, `loud`" is a generator template, but from the code facts the generator renders "Values: `formal`, `casual`, `neutral`."/);
+  assert.match(edited('personas/createpersona.mdx', 'Values: `13-17`, `18-25`', 'Values: `18-25`'), /age_group: "Values: `18-25`.*is a generator template/);
 });
 
-test('a value in any sentence that lists backend values must be one, whatever the sentence starts with', () => {
-  assert.match(contractProblems('annotations/items/assign-items.mdx', 'or `remove` (remove listed users)', '`remove` (remove listed users), or `replace` (replace all)'), /action: lists `replace`, which the backend refuses \(it accepts add, set, remove\)/);
-  const fields = [{ kind: 'body', path: 'run_type', description: 'One of `continuous` or `historical`. Required with `spans_limit` when `historical`.' }];
-  const shape = () => ({ kind: 'string', enum: ['continuous', 'historical'] });
-  assert.deepEqual(compareEnumTokens(fields, shape, new Set(['spans_limit'])), []);
-  assert.equal(compareEnumTokens(fields, shape, new Set()).length, 1);
+test('a value named in any other sentence of a restricted field is not generated, whatever the sentence starts with', () => {
+  const action = '`remove` removes the listed users. Values: `add`, `set`, `remove`.';
+  assert.match(edited('annotations/items/assign-items.mdx', action, '`remove` removes the listed users. `replace` replaces all. Values: `add`, `set`, `remove`.'), /"`replace` replaces all" is not generated and not in docs-truth/);
   assert.deepEqual(sentences('Values: `0.5`, `1.0`. Then more.'), ['Values: `0.5`, `1.0`', 'Then more', '']);
 });
 
-test('select_all prose must say the field is ignored and may not describe an exclusion', () => {
-  const now = 'Accepted for compatibility, but it does not change selection. When `scenario_ids` is non-empty, exactly those scenarios run; when it is empty, all scenarios run.';
+test('select_all is ignored structurally: only the generated sentence stands, and any paraphrase fails', () => {
+  const now = '<ParamField body="select_all" type="boolean" optional>\n    Accepted but ignored.';
   for (const said of ['Every scenario runs and the ones listed in `scenario_ids` are skipped.', 'When true, all scenarios run, minus the ones in `scenario_ids`.']) {
-    assert.match(contractProblems('run-tests/executeruntest.mdx', now, said), /select_all: the page claims exclusion-mode behavior/);
+    assert.match(edited('run-tests/executeruntest.mdx', now, `${now} ${said}`), /the handler never reads this field, so it carries only the generated "Accepted but ignored."/);
   }
-  assert.match(contractProblems('run-tests/executeruntest.mdx', now, 'Selects every scenario.'), /select_all: the backend ignores it; the page must say so/);
+  assert.match(edited('run-tests/executeruntest.mdx', now, now.replace('Accepted but ignored.', 'Selects every scenario.')), /the generator renders "Accepted but ignored." from the code facts, and the description does not have it/);
 });
 
 test('a Try it sample and a stated range are compared with the cited range', () => {
   assert.match(contractProblems('datasets/add-empty-rows.mdx', 'num_rows: 5', 'num_rows: 500'), /num_rows: 500 is above the backend maximum 100/);
-  assert.match(contractProblems('datasets/add-empty-rows.mdx', 'must be between `1` and `100`', 'must be between `1` and `1000`'), /num_rows: states a maximum of 1000; the backend's is 100/);
+  assert.match(contractProblems('datasets/add-empty-rows.mdx', 'from `1` to `100`', 'from `1` to `1000`'), /num_rows: states a maximum of 1000; the backend's is 100/);
   assert.deepEqual(proseRange('Sampling temperature (`0` to `2`).'), { minimum: 0, maximum: 2 });
   assert.deepEqual(proseRange('Max concurrent sessions. Min `1`, capped by org limit.'), { minimum: 1 });
   assert.equal(proseRange('Name. Max 255 characters.'), null);
@@ -122,7 +122,7 @@ test('an empty array where the swagger says minItems 1 is named (ListField allow
 // maximum, an alias in new words, a wrong endpoint path or response key in a cross-reference, and a
 // flipped 402 condition all passed.
 test('a default stated twice in prose, and every stated bound, are compared', () => {
-  assert.match(contractProblems('annotations/scores/create-score.mdx', 'Defaults to `human`.', 'Defaults to `human`. Defaults to `human`.'), /body field score_source: states its default twice in its description/);
+  assert.match(edited('annotations/scores/create-score.mdx', 'Values: `human`, `api`, `auto`, `imported`. Defaults to `human`.', 'Values: `human`, `api`, `auto`, `imported`. Defaults to `human`. Defaults to `human`.'), /"Defaults to `human`." stands 2 times; the generator renders it once/);
   assert.match(contractProblems('annotations/labels/list-labels.mdx', 'A larger value is refused with 400.', 'A larger value is refused with 400. Maximum `1000`.'), /query field limit: states maximums of 500 and 1000|query field limit: states a maximum of 1000; the backend's is 500/);
   assert.equal(contractProblems('run-tests/addevalconfigs.mdx', 'Array of evaluation configuration objects.', 'Array of evaluation configuration objects.'), '', 'defaults in a bulleted sub-field list are the sub-fields\' own');
 });
