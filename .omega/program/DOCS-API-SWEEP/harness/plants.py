@@ -13,6 +13,13 @@ Fix round 2 (2026-10-23): the plants of plants-r2.json (next to this file) are a
 (exactly one match), or {"ledger": {"text", "basis", "at", "cite", "replaces"?}}: the entry is added to
 the copy's ledger (its key the sha256 of the normalised text), after "replaces" (the text, or texts, a
 page edit replaced) loses those locations, so the plant fails only on what it plants.
+
+Fix round 2 after ruling 105 (2026-10-23): plants-fr2.json, same format as plants-r106.json, adds two
+things. An edit {"evidence": {"path": [...], "set": value}} or {"evidence": {"path": [...], "del": true}}
+changes src/data/api/backend-evidence.json at a JSON path (the responseKeys decisions). And an expected
+check 'pass' is a POSITIVE control: TRUE text the gate must accept (both checks exit 0); its resign value
+is 'pass' too. The verify of fix round 1 found the harness had none, so nothing noticed a gate that
+refused true text; the summary counts them apart (must_pass, must_pass_passed).
 """
 import hashlib
 import re
@@ -334,6 +341,11 @@ if os.path.exists(R106):
     for pid, edits, expect, resign in json.load(open(R106)):
         PLANTS.append((pid, edits, None, None, expect))
         RESIGN_EXPECT[pid] = resign
+FR2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plants-fr2.json')
+if os.path.exists(FR2):
+    for pid, edits, expect, resign in json.load(open(FR2)):
+        PLANTS.append((pid, edits, None, None, expect))
+        RESIGN_EXPECT[pid] = resign
 # RESIGN=1: after each plant's edits, sign every unreviewed ledger entry (docs-truth.mjs --sign), as a
 # careless reviewer would; the plant is then caught only by the structural checks.
 RESIGN = os.environ.get('RESIGN') == '1'
@@ -346,8 +358,38 @@ def norm(s):
     return re.sub(r'[.;:]$', '', s)
 
 
+EVIDENCE = 'src/data/api/backend-evidence.json'
+
+
+def edit_target(e):
+    if isinstance(e, dict) and 'ledger' in e:
+        return 'docs-truth/sentences.json'
+    if isinstance(e, dict) and 'evidence' in e:
+        return EVIDENCE
+    return e['re'][0] if isinstance(e, dict) else e[0]
+
+
 def apply_edit(root, e):
     """One edit on the copy: returns (file, None) or (file, error)."""
+    if isinstance(e, dict) and 'evidence' in e:
+        f = os.path.join(root, EVIDENCE)
+        d = json.load(open(f))
+        E = e['evidence']
+        node = d
+        has = lambda n, k: (0 <= k < len(n)) if isinstance(n, list) else (k in n)
+        for k in E['path'][:-1]:
+            if not has(node, k):
+                return f, f'evidence: no {k} on the path {E["path"]}'
+            node = node[k]
+        last = E['path'][-1]
+        if E.get('del'):
+            if not has(node, last):
+                return f, f'evidence: no {last} to delete'
+            del node[last]
+        else:
+            node[last] = E['set']
+        open(f, 'w').write(json.dumps(d, indent=2, ensure_ascii=False) + '\n')
+        return f, None
     if isinstance(e, dict) and 'ledger' in e:
         f = os.path.join(root, 'docs-truth/sentences.json')
         d = json.load(open(f))
@@ -418,7 +460,7 @@ for pid, rel, old, new, expect in PLANTS:
     # f1-b-*-swapped plants edit one file twice, so the r77 runs and earlier were not affected.)
     originals, bad = {}, None
     for e in edits:
-        target = os.path.join(copy, 'docs-truth/sentences.json' if isinstance(e, dict) and 'ledger' in e else (e['re'][0] if isinstance(e, dict) else e[0]))
+        target = os.path.join(copy, edit_target(e))
         originals.setdefault(target, open(target).read())
         _, bad = apply_edit(copy, e)
         if bad:
@@ -442,11 +484,15 @@ for pid, rel, old, new, expect in PLANTS:
     route, rmsg = run('api-route-check')
     contract, cmsg = run('api-contract-check')
     restore()
-    rel = ', '.join('docs-truth/sentences.json' if isinstance(e, dict) and 'ledger' in e else e['re'][0] if isinstance(e, dict) else e[0] for e in edits)
+    rel = ', '.join(edit_target(e) for e in edits)
     caught = {'route': route == 1, 'contract': contract == 1}
     check = expect.split('@')[0]
     ok = caught[check] if check in caught else (caught['route'] or caught['contract'])
     row = {'id': pid, 'file': rel, 'expect': expect, 'route_exit': route, 'contract_exit': contract, 'caught': ok, 'messages': rmsg + cmsg}
+    if expect == 'pass':
+        # A positive control: TRUE text both checks must accept.
+        row['caught'] = route != 0 or contract != 0
+        row['passed'] = route == 0 and contract == 0
     if pid in RESIGN_EXPECT:
         row['resign_expect'] = RESIGN_EXPECT[pid]
     if expect == 'gap':
@@ -454,16 +500,17 @@ for pid, rel, old, new, expect in PLANTS:
     elif expect.endswith('@git') and not SWAGGER:
         row['not_applicable'] = 'needs a swagger (--git or --platform); the Reference data drops the mark it reads'
     results.append(row)
-applicable = [r for r in results if not r.get('not_applicable') and not r.get('known_gap')]
+positives = [r for r in results if r.get('expect') == 'pass' and not r.get('error')]
+applicable = [r for r in results if not r.get('not_applicable') and not r.get('known_gap') and r.get('expect') != 'pass']
 # The tree is clean again after the last plant: both checks pass as they did before the first.
 base_after = {t: run(t)[0] for t in ('api-route-check', 'api-contract-check')}
 gaps = [r for r in results if r.get('known_gap')]
 resign_rows = [r for r in results if r.get('resign_expect') and not r.get('not_applicable') and not r.get('error')]
 must = [r for r in resign_rows if r['resign_expect'] == 'caught' or (r['resign_expect'] == 'caught@git' and SWAGGER)]
-summary = {'resign': RESIGN, 'resign_must_catch': len(must), 'resign_must_catch_caught': sum(1 for r in must if r.get('caught')), 'args': CHECK_ARGS, 'baseline': base, 'baseline_after': base_after, 'plants': len(PLANTS), 'applicable': len(applicable), 'caught': sum(1 for r in applicable if r.get('caught')), 'errors': sum(1 for r in results if r.get('error')), 'known_gaps': len(gaps), 'known_gaps_caught': sum(1 for r in gaps if r.get('caught')), 'results': results}
+summary = {'resign': RESIGN, 'must_pass': len(positives), 'must_pass_passed': sum(1 for r in positives if r.get('passed')), 'resign_must_catch': len(must), 'resign_must_catch_caught': sum(1 for r in must if r.get('caught')), 'args': CHECK_ARGS, 'baseline': base, 'baseline_after': base_after, 'plants': len(PLANTS), 'applicable': len(applicable), 'caught': sum(1 for r in applicable if r.get('caught')), 'errors': sum(1 for r in results if r.get('error')), 'known_gaps': len(gaps), 'known_gaps_caught': sum(1 for r in gaps if r.get('caught')), 'results': results}
 json.dump(summary, open(OUT, 'w'), indent=1)
 shutil.rmtree(copy, ignore_errors=True)
-print(json.dumps({k: summary[k] for k in ('resign', 'resign_must_catch', 'resign_must_catch_caught', 'args', 'baseline', 'baseline_after', 'plants', 'applicable', 'caught', 'errors', 'known_gaps', 'known_gaps_caught')}))
+print(json.dumps({k: summary[k] for k in ('resign', 'must_pass', 'must_pass_passed', 'resign_must_catch', 'resign_must_catch_caught', 'args', 'baseline', 'baseline_after', 'plants', 'applicable', 'caught', 'errors', 'known_gaps', 'known_gaps_caught')}))
 for r in results:
-    tag = 'KNOWN GAP ' if r.get('known_gap') else 'N/A    ' if r.get('not_applicable') else 'CAUGHT ' if r.get('caught') else 'MISSED '
+    tag = ('PASSED ' if r.get('passed') else 'REFUSED-TRUE ') if r.get('expect') == 'pass' else 'KNOWN GAP ' if r.get('known_gap') else 'N/A    ' if r.get('not_applicable') else 'CAUGHT ' if r.get('caught') else 'MISSED '
     print(tag + r['id'], r.get('error', ''), (r.get('messages') or [''])[0][:220])

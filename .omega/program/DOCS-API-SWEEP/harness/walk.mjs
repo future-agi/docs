@@ -78,6 +78,14 @@ PAGES.push(
   { path: 'annotations/labels/create-label', method: 'POST', codes: [], text: 'Holds: id, name, type', absent: ['trace_annotations_count'] },
   { path: 'eval-tasks/eval-task-aggregations', method: 'GET', codes: [], text: ['With neither flag true, the response is the task', 'one without the other is answered with 400', 'Without it, an aggregation has no lower bound'], absent: ['At least one of', 'When omitted, no lower bound'] },
 );
+// Fix round 2 after ruling 105: Holds lists the keys the handler always sends (decided in responseKeys),
+// and eval-task-aggregations says what aggregation mode adds.
+PAGES.push(
+  { path: 'annotations/queues/get-analytics', method: 'GET', codes: [], text: 'Each item holds: user_id, name, completed, last_active.', absent: 'Each item holds: completed.', path_params: { id: U(68) } },
+  { path: 'annotations/items/get-annotate-detail', method: 'GET', codes: [], text: 'progress, next_item_id, prev_item_id.', path_params: { queue_id: U(69), item_id: U(70) } },
+  { path: 'annotations/bulk/bulk-annotate-spans', method: 'POST', codes: [], text: 'warnings_count, warnings, errors.' },
+  { path: 'datasets/create-empty-dataset', method: 'POST', codes: [], text: 'Holds: message, dataset_id, dataset_name, dataset_model_type.' },
+);
 const also = (path, text, absent) => { const p = PAGES.find((x) => x.path === path); p.text = [...[].concat(p.text), ...[].concat(text)]; p.absent = [...[].concat(p.absent || []), ...[].concat(absent)]; };
 also('test-executions/gettestexecutiondetails', 'is skipped, not refused', 'Each object must contain');
 also('run-tests/createruntest', ['Dataset row UUIDs. Saved on the run test.', 'Name for the test run. Max 255 characters.'], ['restrict execution', 'Cannot exceed 255 characters']);
@@ -85,6 +93,7 @@ also('dataset-evals/create-custom-eval-template', 'Saved on the template. Defaul
 also('test-executions/getkpis', [], 'vary by agent type');
 also('scenarios/createscenario', 'Voice provider. Defaults to elevenlabs. Max 100 characters.', ['Default: "elevenlabs"', 'Default: "marissa"', '1 to 50 characters']);
 also('annotations/queues/add-label', 'Whether this label is required for annotators. Defaults to false.', '(default: false)');
+also('eval-tasks/eval-task-aggregations', ['When eval_aggregation or span_aggregation is true, it also holds aggregation_metadata', 'Holds: query_complete, sampled, error, provenance, row_limit, rows_scanned, rows_matched.'], []);
 // Every ParamField page names the Keys page for its keys, and none says "under Settings".
 for (const pg of PAGES) {
   if (pg.auth === false) continue;
