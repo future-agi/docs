@@ -11,6 +11,10 @@
  *   node scripts/tools/docs-truth.mjs --stubs [page.mdx ...]
  *       Print, as ledger entries without a citation, every sentence the gate would refuse: the
  *       starting point for a review. A stub is not an entry until its `cite` is filled in from code.
+ *   node scripts/tools/docs-truth.mjs --sign <writer:lane | verifier:run> [--only hashes.txt]
+ *       Record a review in docs-truth/reviews.json (src/lib/api/ledger-review.mjs) for every ledger
+ *       entry no review covers (or only the entry hashes listed in the file), as read by `by`, and drop
+ *       reviews of entries that are gone. Sign only what you read against its cited lines.
  *   node scripts/tools/docs-truth.mjs --reanchor --git repo --ref <new pin>
  *       Move each citation's line range to where its token stands at the new pin, set the ledger's
  *       commit, and list the citations that need a new review (token gone or ambiguous).
@@ -31,6 +35,7 @@ import { responseSections } from '../../src/lib/api/page-contract.mjs';
 import { checkTruth } from '../../src/lib/api/truth-gate.mjs';
 import { LEDGER_FILE, formatLedger, loadLedger, reanchor } from '../../src/lib/api/truth-ledger.mjs';
 import { sentenceHash } from '../../src/lib/api/page-text.mjs';
+import { REVIEWS_FILE, loadReviews, signReviews } from '../../src/lib/api/ledger-review.mjs';
 
 /** The truth inputs for the tree at `root`, from the backend source `b`. */
 export function inputsAt(root, b) {
@@ -98,11 +103,23 @@ export function stubs(inputs, ledger, only = []) {
 
 function main() {
   const args = process.argv.slice(2);
-  const bad = argvProblems(args.filter((a) => !/\.mdx$/.test(a)), { '--write': 0, '--stubs': 0, '--reanchor': 0 });
-  const modes = ['--write', '--stubs', '--reanchor'].filter((m) => args.includes(m));
+  const bad = argvProblems(args.filter((a) => !/\.mdx$/.test(a)), { '--write': 0, '--stubs': 0, '--reanchor': 0, '--sign': 1, '--only': 1 });
+  const modes = ['--write', '--stubs', '--reanchor', '--sign'].filter((m) => args.includes(m));
   if (bad.length || modes.length !== 1) {
-    console.error(`docs-truth: ${bad.join('; ') || 'pick one of --write, --stubs, --reanchor'}\nusage: node scripts/tools/docs-truth.mjs --write | --stubs [page.mdx ...] | --reanchor --git repo --ref r`);
+    console.error(`docs-truth: ${bad.join('; ') || 'pick one of --write, --stubs, --reanchor, --sign'}\nusage: node scripts/tools/docs-truth.mjs --write | --stubs [page.mdx ...] | --reanchor --git repo --ref r | --sign <writer:lane|verifier:run> [--only hashes.txt]`);
     process.exit(2);
+  }
+  if (modes[0] === '--sign') {
+    const by = args[args.indexOf('--sign') + 1];
+    if (!/^(?:writer|verifier):\S+$/.test(by || '')) { console.error('docs-truth: --sign takes writer:<lane> or verifier:<run>'); process.exit(2); }
+    const only = args.includes('--only') ? new Set(fs.readFileSync(args[args.indexOf('--only') + 1], 'utf8').split(/\s+/).filter(Boolean)) : null;
+    const ledger = loadLedger(REPO);
+    const before = loadReviews(REPO);
+    const next = signReviews(ledger, before, by, only);
+    fs.writeFileSync(path.join(REPO, REVIEWS_FILE), `${JSON.stringify(next, null, 1)}\n`);
+    const added = Object.keys(next.reviews).filter((h) => !before.reviews?.[h]).length;
+    console.log(`${REVIEWS_FILE}: ${added} review(s) recorded as ${by}; ${Object.keys(next.reviews).length} of ${Object.keys(ledger.sentences).length} entries reviewed`);
+    process.exit(0);
   }
   const b = loadBackendSource(sourceOptionsFromArgv());
   if (modes[0] === '--reanchor') {
