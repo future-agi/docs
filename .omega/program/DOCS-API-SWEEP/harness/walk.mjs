@@ -60,6 +60,19 @@ const PAGES = [
   { path: 'run-tests/compareevalsummaries', method: 'GET', codes: ['400', '404'], text: 'execution_ids', path_params: { run_test_id: U(63) } },
 ];
 PAGES.find((p) => p.path === 'personas/updatepersona').absent = ['Non-empty'];
+// Fix round 2 of the r77 verify (2026-10-23): the three false glosses and the restricted-to sentence are
+// gone, the doubled defaults and lengths are said once, and a title this round grounded in its endpoint.
+PAGES.push(
+  { path: 'run-tests/getruntestdetails', method: 'GET', codes: [], text: 'Dataset row UUIDs saved on the run test.', absent: 'restricted to', path_params: { run_test_id: U(64) } },
+  { path: 'datasets/run-prompt/get-column-values', method: 'POST', codes: [], text: 'Get Column Values', absent: 'Get Run Prompt Column Values' },
+  { path: 'run-tests/addevalconfigs', method: 'POST', codes: [], text: 'error_localizer (boolean). Off when omitted.', absent: 'Enables granular error localization', path_params: { run_test_id: U(65) } },
+);
+const also = (path, text, absent) => { const p = PAGES.find((x) => x.path === path); p.text = [...[].concat(p.text), ...[].concat(text)]; p.absent = [...[].concat(p.absent || []), ...[].concat(absent)]; };
+also('run-tests/createruntest', ['Dataset row UUIDs. Saved on the run test.', 'Name for the test run. Max 255 characters.'], ['restrict execution', 'Cannot exceed 255 characters']);
+also('dataset-evals/create-custom-eval-template', 'Saved on the template. Defaults to true.', 'route evaluation requests through the AGI proxy');
+also('test-executions/getkpis', [], 'vary by agent type');
+also('scenarios/createscenario', 'Voice provider. Defaults to elevenlabs. Max 100 characters.', ['Default: "elevenlabs"', 'Default: "marissa"', '1 to 50 characters']);
+also('annotations/queues/add-label', 'Whether this label is required for annotators. Defaults to false.', '(default: false)');
 // Every ParamField page names the Keys page for its keys, and none says "under Settings".
 for (const pg of PAGES) {
   if (pg.auth === false) continue;
