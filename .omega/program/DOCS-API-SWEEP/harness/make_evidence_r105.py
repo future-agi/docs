@@ -15,6 +15,10 @@ prev.pop('previous_round', None)
 def plants(name):
     d = json.load(open(os.path.join(E, 'r105/plants', name)))
     out = {k: d[k] for k in ('resign', 'resign_must_catch', 'resign_must_catch_caught', 'args', 'baseline', 'baseline_after', 'plants', 'applicable', 'caught', 'errors', 'known_gaps', 'known_gaps_caught')}
+    git = '--git' in d['args']
+    must = [r for r in d['results'] if r.get('resign_expect') == 'caught' or (r.get('resign_expect') == 'caught@git' and git)]
+    out['resign_must_catch'] = len(must)
+    out['resign_must_catch_caught'] = sum(1 for r in must if r.get('caught'))
     out['missed'] = [{'id': r['id'], 'resign_expect': r.get('resign_expect')} for r in d['results'] if not r.get('caught') and not r.get('not_applicable') and not r.get('known_gap') and not r.get('error')]
     out['error_ids'] = [r['id'] for r in d['results'] if r.get('error')]
     return out
@@ -50,14 +54,14 @@ ev = {
     'counts': {
         'ledger_entries': {'at_271c50d4': 2183, 'now': 1700, 'by_basis_at_271c50d4': {'reviewed': 1409, 'gloss': 744, 'evidence': 30}, 'by_basis_now': {'reviewed': 1323, 'gloss': 350, 'evidence': 27}},
         'generated_sentences': {'at_271c50d4': 217, 'now_offline': 560},
-        'page_sentences_offline': {'at_271c50d4': 4379, 'now': 3485},
+        'page_sentences_offline': {'at_271c50d4': 4379, 'now': 3487},
         'removed_by_the_clean_pass (r105-clean.mjs runs, stdout)': {'tautology': 594, 'ui': 286, 'gloss with an ungrounded word': 126, 'wrapper hand sentence (reviewed, not kept)': 54, 'wrapper gloss': 27, 'reviewed, cited to naming lines only': 5, 'gloss beside a generated path id': 20, 'decision: unproven at this location': 7},
         'removed_by_docs-truth --write (template-shaped path and wrapper text replaced by generated)': 118,
         'kept_wrapper_hand_sentences (r105/decisions.json keepWrapper)': 9,
         'restored_from_97e16d97': 11,
         'titles_rebased_gloss_to_reviewed': 8,
         'path_ids_generated': 107,
-        'note': 'The first clean run took every sentence out of one restore location (createagentdefinition body.api_key); its two requirement sentences were put back in 0741a505 and the pass fixed.',
+        'note': 'The clean-pass counts are the sums of the stdout of its five runs in this round (clean-log.json keeps the last); harness/lost-sweep.mjs re-derives every removal from 271c50d4 by rule (r105/lost-sweep.json). The first clean run took every sentence out of one restore location (createagentdefinition body.api_key); its two requirement sentences were put back in 0741a505 and the pass fixed. Deliberately empty now: six 404 Errors rows (their only citation was a sibling method; the row keeps its code and reason phrase) and the fields whose only text was a tautology (name and type shown).',
     },
     'verdict_findings': {
         'P2 result descriptions false or misleading (class-name-grounded glosses)': 'Every named page now carries the generated child list: delete-queue Holds deleted, archived, queue_id; add-items the nine counts; add-rows-from-existing message, rows_added; duplicate-rows message, source_rows, copies_per_row, total_new_rows, new_row_ids; bulk-create-scores scores, errors; complete-item completed_item_id, next_item; skip-item skipped_item_id, next_item; get-or-create-default queue, labels, created, action; upload-dataset and create-dataset-from-huggingface their message and dataset keys; add-label label, created, reopened_items, queue_status; add-as-new and clone-dataset message, dataset_id, dataset_name. Class names no longer ground glosses. Plants vf6-serializer-class-gloss-merge and r105-class-name-gloss-delete-queue are caught with and without the review record.',
@@ -76,7 +80,25 @@ ev = {
         'git_r105_set_resign': plants('git-resign.json'),
         'notes': 'offline = every plant (verify1-3 variants from plants.py and plants-r2.json, the r77 and fix-round sets, and plants-r105.json), the planted ledger entry left unreviewed as an author would leave it. RESIGN=1 also signs every planted ledger entry in docs-truth/reviews.json before the checks (a careless reviewer): resign_must_catch counts the r105 plants a structural check must catch (resign "caught", or "caught@git" under --git). The git sets run plants-r105.json plus req-api-key-outbound-restored with --git core/future-agi --ref ea12cc3f44. 35 older plants were re-targeted to the ruling-105 page text (same planted sentence, new anchor).',
     },
-    'checks': [],
+    'checks': [
+        {'command': 'node scripts/tools/api-route-check.mjs (node 22.23.3, at db73c079; load 12.3)', 'exit': 0, 'result': 'ok: 145 endpoint pages against 1058 backend routes. 0.19 s, 115 MB RSS (r105/logs/route-offline.*).'},
+        {'command': 'node scripts/tools/api-contract-check.mjs', 'exit': 0, 'result': 'ok: truth gate 3487 sentences, 560 generated (1 Holds sentence on an object the Reference data declares without children, checked only with --git), 2926 from the ledger (1700 entries); reviews 1700 of 1700, 0 independent. 0.58 s, 247 MB RSS.'},
+        {'command': 'node scripts/tools/api-route-check.mjs --git core/future-agi --ref ea12cc3f44', 'exit': 0, 'result': 'ok. 12.0 s, 428 MB RSS.'},
+        {'command': 'node scripts/tools/api-contract-check.mjs --git core/future-agi --ref ea12cc3f44', 'exit': 0, 'result': 'ok: views resolved from the URLconf with no drift from backend-views.json (body contracts included), every evidence proof (pathIds, response needles) re-read, every ledger citation re-read at ea12cc3f44 and method-scoped (cite-scope.mjs); 561 generated (the get-eval-task filters Holds verified against the swagger). 22.7 s, 516 MB RSS.'},
+        {'command': 'node scripts/tools/api-contract-check.mjs --require-independent', 'exit': 1, 'result': '1700 problems, one per ledger entry: no independent review yet (OWED to the verifier).'},
+        {'command': 'node --test --test-concurrency=2 src/lib/api/*.test.mjs', 'exit': 0, 'result': '152 tests, 152 pass (141 at 271c50d4 per verify3; new: r105-gate.test.mjs 7, serializer-reads.test.mjs 2, the sibling-method and claim-word tests). 4.8 s, 501 MB RSS.'},
+        {'command': 'node --test --test-concurrency=2 "src/lib/**/*.test.mjs"', 'exit': 0, 'result': '266 tests, 266 pass. 5.4 s, 505 MB RSS.'},
+        {'command': 'node scripts/reference/sync.mjs --check --quick', 'exit': 0, 'result': 'reference: quick check ok. 2.7 s.'},
+        {'command': 'node scripts/tools/docs-truth.mjs --write (offline, and with --git core/future-agi --ref ea12cc3f44)', 'exit': 0, 'result': '0 pages rewritten either way: the generated text in the pages is what the generator renders from both sources.'},
+        {'command': 'python3 -I harness/plants.py (all 318 plants, offline; r105/plants/offline.json)', 'exit': 0, 'result': 'baseline 0/0 before and after; 308 applicable, 308 caught, 0 errors; 5 known gaps (1 caught); 5 need a swagger (N/A offline).'},
+        {'command': 'RESIGN=1 python3 -I harness/plants.py (all 318, offline, every planted ledger entry signed)', 'exit': 0, 'result': '304 of 308 caught; the 4 misses are the expected ones: vf6-flow-offers-reviewed-accent-keep-suggested and r105-ui-run-detail-view (held only by the review), vf6-sibling-method-cite-skip-item and r105-sibling-cite-create-score (need --git). r105 must-catch 17 of 17.'},
+        {'command': 'PLANT_IDS=<plants-r105 + req-api-key-outbound-restored> python3 -I harness/plants.py --git core/future-agi --ref ea12cc3f44 (r105/plants/git.json)', 'exit': 0, 'result': 'baseline 0/0; 24 of 24 caught.'},
+        {'command': 'RESIGN=1 PLANT_IDS=<same> python3 -I harness/plants.py --git core/future-agi --ref ea12cc3f44 (r105/plants/git-resign.json)', 'exit': 0, 'result': '22 of 24 caught; must-catch 20 of 20 (including the two sibling-method citations and the free-form Holds); the 2 misses are the review-only UI paraphrases.'},
+        {'command': 'node harness/lost-sweep.mjs <wt> 271c50d4 r105/decisions.json r105/lost-sweep.json', 'exit': 0, 'result': '1250 sentences the pages carried at 271c50d4 and do not now, each with its rule: tautology 594, UI 285, ungrounded gloss 121, template text replaced by a generated sentence 115, wrapper hand sentence 81 (54 reviewed, 27 gloss), gloss beside a generated path id 21, restored 11, hand edits 10 (sibling-citation fixes, listed in decisions.json), decisions 7, path lead without a lookup 3, naming-line-only 2; unexplained 0.'},
+        {'command': 'node scratch walkcheck over harness/walk.mjs PAGES and the current page sources', 'exit': 0, 'result': '37 pages, every expected text present and every absent text absent (add-items and update-queue texts updated; delete-queue and skip-item added).'},
+        {'command': 'grep -rnE \'<ParamField name="[0-9]{3}"[^>]*(default=|optional|required)\' src/pages/docs/api', 'exit': 1, 'result': '0 matches: no Errors row carries a Defaults to or Optional tag (closed in 30f96a80 and 48460611). The raised-APIException statuses (402 ENTITLEMENT_DENIED and others) are read by status-scan.mjs since 4cf6ed46/da41ee25; the drop-402-* and vf-40x plants are caught in this round\'s offline run.'},
+        {'command': 'omega-cloud (build, pagefind, dist checks, three-browser walk)', 'exit': 74, 'result': 'Not run: gcloud for omega-staging is expired (exit 74); under HOST-BUDGET 6b no build, pagefind, dist check or browser walk ran on the Mac. OWED with the command below.'},
+    ],
     'limitations': [
         'The independent ledger review (ruling 105 item 6) is the verifier\'s: 1685 of 1700 entries are carried from the earlier rounds\' reviews without a re-read in this round; api-contract-check --require-independent fails until a verifier signs each entry it reads.',
         'A UI or behaviour paraphrase that no vocabulary knows, with a ledger entry a careless reviewer signs, is caught only by that review (plants vf6-flow-offers-reviewed-accent-keep-suggested and r105-ui-run-detail-view in the resign run). Ruling 105 makes the review the proof and the vocabulary a backstop.',

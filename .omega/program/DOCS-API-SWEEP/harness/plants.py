@@ -451,7 +451,8 @@ applicable = [r for r in results if not r.get('not_applicable') and not r.get('k
 base_after = {t: run(t)[0] for t in ('api-route-check', 'api-contract-check')}
 gaps = [r for r in results if r.get('known_gap')]
 resign_rows = [r for r in results if r.get('resign_expect') and not r.get('not_applicable') and not r.get('error')]
-summary = {'resign': RESIGN, 'resign_must_catch': sum(1 for r in resign_rows if r['resign_expect'] == 'caught'), 'resign_must_catch_caught': sum(1 for r in resign_rows if r['resign_expect'] == 'caught' and r.get('caught')), 'args': CHECK_ARGS, 'baseline': base, 'baseline_after': base_after, 'plants': len(PLANTS), 'applicable': len(applicable), 'caught': sum(1 for r in applicable if r.get('caught')), 'errors': sum(1 for r in results if r.get('error')), 'known_gaps': len(gaps), 'known_gaps_caught': sum(1 for r in gaps if r.get('caught')), 'results': results}
+must = [r for r in resign_rows if r['resign_expect'] == 'caught' or (r['resign_expect'] == 'caught@git' and SWAGGER)]
+summary = {'resign': RESIGN, 'resign_must_catch': len(must), 'resign_must_catch_caught': sum(1 for r in must if r.get('caught')), 'args': CHECK_ARGS, 'baseline': base, 'baseline_after': base_after, 'plants': len(PLANTS), 'applicable': len(applicable), 'caught': sum(1 for r in applicable if r.get('caught')), 'errors': sum(1 for r in results if r.get('error')), 'known_gaps': len(gaps), 'known_gaps_caught': sum(1 for r in gaps if r.get('caught')), 'results': results}
 json.dump(summary, open(OUT, 'w'), indent=1)
 shutil.rmtree(copy, ignore_errors=True)
 print(json.dumps({k: summary[k] for k in ('resign', 'resign_must_catch', 'resign_must_catch_caught', 'args', 'baseline', 'baseline_after', 'plants', 'applicable', 'caught', 'errors', 'known_gaps', 'known_gaps_caught')}))
