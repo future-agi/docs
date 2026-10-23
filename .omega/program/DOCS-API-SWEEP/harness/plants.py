@@ -1,4 +1,4 @@
-"""Negative plants for the API checks: apply one edit at a time to a disposable copy of the docs
+"""Negative plants for the API checks (RESIGN=1: sign each planted ledger entry, see R105 below): apply one edit at a time to a disposable copy of the docs
 tree, run api-route-check and api-contract-check, and record whether each plant is caught.
 
 usage: python3 -I plants.py <worktree> <scratch dir> <node bin dir> <out json> [check args ...]
@@ -31,7 +31,7 @@ PLANTS = [
     ('path-field-rename', A + 'personas/updatepersona.mdx', '<ParamField path="persona_id" type="UUID"', '<ParamField path="personaId" type="UUID"', 'route'),
     ('path-field-type-integer', A + 'personas/updatepersona.mdx', '<ParamField path="persona_id" type="UUID"', '<ParamField path="persona_id" type="integer"', 'route'),
     ('tryit-path-rename', A + 'personas/updatepersona.mdx', '{"name": "persona_id", "in": "path"', '{"name": "id", "in": "path"', 'route'),
-    ('tryit-path-type-integer', A + 'personas/updatepersona.mdx', '"description": "UUID of the persona to update.", "type": "string"}', '"description": "UUID of the persona to update.", "type": "integer"}', 'route'),
+    ('tryit-path-type-integer', A + 'personas/updatepersona.mdx', '"description": "The ID of the persona.", "type": "string"}', '"description": "The ID of the persona.", "type": "integer"}', 'route'),
     ('enum-add-tone-loud', A + 'personas/createpersona.mdx', 'Values: `formal`, `casual`, `neutral`. Defaults to `casual`.', 'Values: `formal`, `casual`, `neutral`, `loud`. Defaults to `casual`.', 'contract'),
     ('enum-add-action-replace', A + 'annotations/items/assign-items.mdx', '`remove` removes the listed users. Values: `add`, `set`, `remove`.', '`remove` removes the listed users. `replace` replaces every assignment. Values: `add`, `set`, `remove`, `replace`.', 'contract'),
     ('enum-drop-age-13-17', A + 'personas/createpersona.mdx', 'Values: `13-17`, `18-25`', 'Values: `18-25`', 'contract'),
@@ -89,15 +89,15 @@ PLANTS = [
     ('provider-values-restored', A + 'agent-definitions/createagentdefinition.mdx', 'Provider of the AI agent. Required for voice agents.', 'Provider of the AI agent. Values: `vapi`, `retell`, `eleven_labs`, `livekit`, `livekit_bridge`, `others`. Required for voice agents.', 'contract'),
     ('custom-template-output-type-extra', A + 'dataset-evals/create-custom-eval-template.mdx', 'Values: `Pass/Fail`, `score`, `choices`. Defaults to `Pass/Fail`.', 'Values: `Pass/Fail`, `score`, `choices`, `binary`. Defaults to `Pass/Fail`.', 'contract'),
     ('tool-choice-none', A + 'datasets/run-prompt/add-run-prompt-column.mdx', 'Values: `auto`, `required`, `null`.</ParamField>', 'Values: `auto`, `required`, `none`, `null`.</ParamField>', 'contract'),
-    ('custom-columns-data-type-extra', A + 'scenarios/createscenario.mdx', 'Column data type. Values: `text`, `boolean`, `integer`,', 'Column data type. Values: `text`, `string`, `boolean`, `integer`,', 'contract'),
+    ('custom-columns-data-type-extra', A + 'scenarios/createscenario.mdx', 'required>Values: `text`, `boolean`, `integer`,', 'required>Values: `text`, `string`, `boolean`, `integer`,', 'contract'),
     ('hf-split-one-of', A + 'datasets/add-rows-from-huggingface.mdx', 'Data split, for example `train`.', 'Data split. One of `train`, `test`, `validation`.', 'contract'),
     # Fix round 2 of the crash verdict: the verifier's two remaining misses by their names, and the
     # new classes (UI sentences, requirement prose, sample patterns, defaults shown twice).
     ('update-multilingual-requires-language', A + 'personas/updatepersona.mdx', 'Whether the persona supports multiple languages. Unlike creating a persona, this endpoint does not require `language` when you set it to `true`.', 'Enables multi-language support. Requires `language` when `true`.', 'contract'),
     ('create-score-value-type-string', A + 'annotations/scores/create-score.mdx', '<ParamField body="value" type="object" required>', '<ParamField body="value" type="string" required>', 'contract@git'),
     ('list-labels-limit-range-1000', A + 'annotations/labels/list-labels.mdx', 'Results per page, 1 to 500 (default: 10). A larger', 'Results per page, 1 to 1000 (default: 10). A larger', 'contract'),
-    ('ui-keys-under-settings-restored', A + 'personas/createpersona.mdx', 'Your Future AGI API key, used to authenticate requests. Create keys on the [Keys page](https://app.futureagi.com/dashboard/keys) of the dashboard, which organization Owners and Admins and workspace Admins can open.', 'Your Future AGI API key used to authenticate requests. You can find and manage your API keys in the [Dashboard](https://app.futureagi.com) under Settings.', 'contract'),
-    ('ui-secret-key-dashboard-restored', A + 'run-tests/createruntest.mdx', 'Your Future AGI secret key, sent with the API key. Creating a key on the [Keys page](https://app.futureagi.com/dashboard/keys) returns its API key and secret key together.', 'Your Future AGI secret key, used alongside the API key for request authentication. This is generated when you create an API key in the [Dashboard](https://app.futureagi.com).', 'contract'),
+    ('ui-keys-under-settings-restored', A + 'personas/createpersona.mdx', 'Your Future AGI API key, used to authenticate requests.\n', 'Your Future AGI API key used to authenticate requests. You can find and manage your API keys in the [Dashboard](https://app.futureagi.com) under Settings.\n', 'contract'),
+    ('ui-secret-key-dashboard-restored', A + 'run-tests/createruntest.mdx', 'Your Future AGI secret key, sent with the API key.\n', 'Your Future AGI secret key, used alongside the API key for request authentication. This is generated when you create an API key in the [Dashboard](https://app.futureagi.com).\n', 'contract'),
     ('ui-dashboard-offers-no-values', A + 'personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags. The dashboard offers a tag picker.', 'contract'),
     ('ui-analytics-tab-restored', A + 'simulation-analytics/analytics.mdx', 'Returns aggregated analytics for a simulation run: eval scores', 'Returns aggregated analytics for a simulation run. This corresponds to the **Analytics tab** in the FutureAGI UI: eval scores', 'contract'),
     ('ui-visible-ui-dashboard-restored', A + 'dataset-evals/create-custom-eval-template.mdx', 'Saved on the template. A template saved with `false` is left out of the eval template lists, which return only templates where it is `true`. Defaults to `true`.', 'Whether the eval template is visible in the dashboard UI. Defaults to `true`.', 'contract'),
@@ -105,7 +105,7 @@ PLANTS = [
     ('ui-tryit-param-tab', A + 'simulation-analytics/analytics.mdx', '"description": "UUID of an execution."', '"description": "UUID of an execution, as shown in the Runs tab."', 'contract'),
     ('req-livekit-url-restored', A + 'agent-definitions/createagentdefinition.mdx', 'This endpoint accepts a request without it for every provider, `livekit` and `livekit_bridge` included.', 'Required for `livekit` and `livekit_bridge` providers.', 'contract'),
     ('req-agent-definition-id-restored', A + 'scenarios/createscenario.mdx', 'Required when `source_type` is `"agent_definition"`, the default.', 'Required when `generate_graph` is `true` and `source_type` is `"agent_definition"`.', 'contract'),
-    ('req-api-key-outbound-restored', A + 'agent-definitions/createagentdefinition.mdx', 'API key for the agent. Required for a voice agent with `inbound` `false`, unless `provider` is `livekit` or `livekit_bridge`. Also required', 'API key for the agent. Required for outbound agents. Also required', 'contract'),
+    ('req-api-key-outbound-restored', A + 'agent-definitions/createagentdefinition.mdx', '<ParamField body="api_key" type="string" optional>\n    Required for a voice agent with `inbound` `false`, unless `provider` is `livekit` or `livekit_bridge`.', '<ParamField body="api_key" type="string" optional>\n    Required for outbound agents.', 'contract'),
     ('req-query-condition-changed', A + 'annotations/queues/find-queues-for-source.mdx', 'The source object\'s UUID. Required if `sources` is not provided.', 'The source object\'s UUID. Required if `project_id` is not provided.', 'contract'),
     ('req-requirement-dropped', A + 'run-tests/updateevalconfig.mdx', 'Required when `run` is `true`.', 'Used when `run` is `true`.', 'contract'),
     ('pattern-contact-number-x', A + 'agent-definitions/createagentdefinition.mdx', 'contact_number: "+14155551234",', 'contact_number: "+1xxxxxxxxxx",', 'contract'),
@@ -116,7 +116,7 @@ PLANTS = [
     ('v3-createscenario-add-persona-tryit', A + 'scenarios/createscenario.mdx', '    no_of_rows: 20,\n    source_type: "agent_definition"', '    no_of_rows: 20,\n    add_persona_automatically: false,\n    source_type: "agent_definition"', 'contract'),
     ('v3-unseen-read-claim-dropped', 'src/data/api/backend-evidence.json', '            "read": true,\n            "why": "AnnotationsLabelsViewSet.create saves request.validated_serializer. AnnotationsLabelsSerializer is a ModelSerializer that lists allow_notes', '            "why": "AnnotationsLabelsViewSet.create saves request.validated_serializer. AnnotationsLabelsSerializer is a ModelSerializer that lists allow_notes', 'contract'),
     # Finding 2: the verifier's 9 UI plants (all missed at 273c0162), plus one lower-case variant.
-    ('v3-ui-settings-path', A + 'personas/updatepersona.mdx', 'Create keys on the [Keys page](https://app.futureagi.com/dashboard/keys) of the dashboard, which organization Owners and Admins and workspace Admins can open.', 'Find and manage your API keys under Settings > API Keys.', 'contract'),
+    ('v3-ui-settings-path', A + 'personas/updatepersona.mdx', 'Your Future AGI API key, used to authenticate requests.\n', 'Your Future AGI API key, used to authenticate requests. Find and manage your API keys under Settings > API Keys.\n', 'contract'),
     ('v3-ui-analytics-page-of-app', A + 'simulation-analytics/analytics.mdx', "it holds entries like the first one's.", "it holds entries like the first one's. This is the data the Analytics page of the app shows.", 'contract'),
     ('v3-ui-collapsible-title', A + 'annotations/scores/bulk-create-scores.mdx', '<ApiCollapsible title="Show 4 properties">', '<ApiCollapsible title="The 4 fields the dashboard annotation drawer shows">', 'contract'),
     ('v3-ui-personas-view', A + 'personas/listpersonas.mdx', 'Results per page. Defaults to `10`.', 'Results per page, the same as the Personas view. Defaults to `10`.', 'contract'),
@@ -160,19 +160,19 @@ PLANTS = [
     ('v4-ui-next-to-name', A + 'personas/updatepersona.mdx', '    Searchable tags.\n', '    Searchable tags. They show up next to the persona name.\n', 'contract'),
     ('v4-ui-listed-under-name', A + 'personas/createpersona.mdx', 'Searchable tags for filtering personas.', 'Searchable tags, listed under the persona name in the persona list.', 'contract'),
     ('v4-ui-search-box', A + 'personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', 'Case-insensitive search across name, description, and keywords, the same search as the search box above the persona list.', 'contract'),
-    ('v4-ui-annotators-see-stars', A + 'annotations/scores/create-score.mdx', 'The score value as JSON.', 'The score value as JSON. Annotators see it as a row of stars.', 'contract'),
+    ('v4-ui-annotators-see-stars', A + 'annotations/scores/create-score.mdx', 'The structure depends on the label type (e.g., rating: 5 for star,', 'The structure depends on the label type. Annotators see it as a row of stars (e.g., rating: 5 for star,', 'contract'),
     ('v4-ui-asterisk', A + 'annotations/queues/add-label.mdx', 'Whether this label is required for annotators.', 'Whether this label is required for annotators. Required labels are marked with a red asterisk.', 'contract'),
-    ('v4-ui-shown-as-title', A + 'personas/createpersona.mdx', 'Name for the persona. Must be unique', 'Name for the persona, shown as its title. Must be unique', 'contract'),
+    ('v4-ui-shown-as-title', A + 'personas/createpersona.mdx', '    Must be unique within the workspace (case-insensitive). Max 255', '    Shown as the persona title. Must be unique within the workspace (case-insensitive). Max 255', 'contract'),
     ('v4-ui-scenario-editor-lower', A + 'scenarios/createscenario.mdx', '<ParamField body="name" type="string" required>\n', '<ParamField body="name" type="string" required>\n    The new scenario opens in the scenario editor.\n', 'contract'),
-    ('v4-ui-hover', A + 'annotations/labels/update-label.mdx', '  Updated description.\n', '  Updated description. Hover over the label name to read it.\n', 'contract'),
+    ('v4-ui-hover', A + 'annotations/labels/update-label.mdx', '<ParamField body="description" type="string">\n', '<ParamField body="description" type="string">\n  Hover over the label name to read it.\n', 'contract'),
     ('v4-ui-pick-from', A + 'personas/updatepersona.mdx', '    Additional instructions for how this persona should behave.\n', '    Additional instructions for how this persona should behave. Users pick these when they set up a simulation.\n', 'contract'),
     # v4-ui-highlighted-red and v4h-tooltip re-targeted in fix round 1 (e0076035 dropped the gloss word "Optional").
-    ('v4-ui-highlighted-red', A + 'annotations/scores/create-score.mdx', '  Notes for the score.\n', '  Notes for the score. Notes are highlighted in yellow while you annotate.\n', 'contract'),
+    ('v4-ui-highlighted-red', A + 'annotations/scores/create-score.mdx', '<ParamField body="notes" type="string">\n', '<ParamField body="notes" type="string">\n  Notes are highlighted in yellow while you annotate.\n', 'contract'),
     ('v4-ui-menu-path-arrow', A + 'personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', 'Case-insensitive search across name, description, and keywords, as under Simulate -> Personas.', 'contract'),
     ('v4-ui-personas-section', A + 'personas/createpersona.mdx', 'Searchable tags for filtering personas.', 'Searchable tags for filtering personas in the Personas section.', 'contract'),
     ('v4-ui-control-web-dashboard', A + 'personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', 'Case-insensitive search across name, description, and keywords, as in the web dashboard.', 'contract'),
     ('v4-ui-control-lower-persona-page', A + 'personas/updatepersona.mdx', '    Searchable tags.\n', '    Searchable tags, edited on the persona page.\n', 'contract'),
-    ('v4-ui-control-stale-cited-roles', A + 'personas/createpersona.mdx', 'which organization Owners and Admins and workspace Admins can open.', 'which every workspace member can open.', 'contract'),
+    ('v4-ui-control-stale-cited-roles', A + 'personas/createpersona.mdx', 'Your Future AGI API key, used to authenticate requests.\n', 'Your Future AGI API key, used to authenticate requests. Create keys on the Keys page of the dashboard, which every workspace member can open.\n', 'contract'),
     # Findings 2-4 (P3): a field the handler reads said to be ignored; "does not check" on a
     # validated field; a second default worded "When omitted, ... is used".
     ('v4-p3-span-notes-ignored', A + 'annotations/scores/bulk-create-scores.mdx', '  Your notes on the item as a whole, saved as your note on the queue item.', '  Accepted but ignored.', 'contract'),
@@ -183,23 +183,23 @@ PLANTS = [
     # blocks, a heading section, a one-line prop. Their catch rate is reported before and after.
     ('v4h-response-progress-bar', A + 'annotations/queues/get-progress.mdx', 'Overall completion percentage (0–100).', 'Overall completion percentage (0–100), drawn as the progress bar at the top of the queue.', 'contract'),
     ('v4h-frontmatter-counters', A + 'annotations/queues/get-progress.mdx', 'with per-annotator breakdowns."', 'with per-annotator breakdowns, as in the counters above the item list."', 'contract'),
-    ('v4h-tryit-address-bar', A + 'annotations/items/get-next-item.mdx', 'description: "Queue UUID", required: true', 'description: "Queue UUID, the last part of the address bar while the queue is open", required: true', 'contract'),
+    ('v4h-tryit-address-bar', A + 'annotations/items/get-next-item.mdx', 'description: "The ID of the annotation queue.", required: true', 'description: "The ID of the annotation queue. The last part of the address bar while the queue is open.", required: true', 'contract'),
     ('v4h-note-arrow-key', A + 'annotations/items/get-next-item.mdx', 'Comma-separated list of item UUIDs to skip when selecting the next item.', 'Comma-separated list of item UUIDs to skip when selecting the next item, the same order you get by pressing the right arrow key.', 'contract'),
     ('v4h-heading-disappears', A + 'simulation-analytics/runs.mdx', 'The specified run test, execution, or call execution was not found.', 'The specified run test, execution, or call execution was not found. The run then disappears from your runs list.', 'contract'),
     ('v4h-heading-filled-in', A + 'simulation-analytics/runs.mdx', 'Missing or invalid parameters.', 'Missing or invalid parameters. The request is not sent until every required input is filled in.', 'contract'),
     ('v4h-collapsible-widget', A + 'annotations/queues/get-progress.mdx', '<ApiCollapsible title="Show 9 properties">', '<ApiCollapsible title="The 9 counts the progress widget uses">', 'contract'),
-    ('v4h-response-toast', A + 'datasets/add-empty-rows.mdx', 'Message.</ResponseField>', 'Message, the same text as the toast you get after adding rows.</ResponseField>', 'contract'),
-    ('v4h-label-above-control', A + 'annotations/labels/create-label.mdx', 'Display name for the label. Must be unique', 'Display name for the label, printed above the rating control. Must be unique', 'contract'),
+    ('v4h-response-toast', A + 'datasets/add-empty-rows.mdx', 'Confirmation message.</ResponseField>', 'Confirmation message, the same text as the toast you get after adding rows.</ResponseField>', 'contract'),
+    ('v4h-label-above-control', A + 'annotations/labels/create-label.mdx', '  Must be unique among labels', '  Printed above the rating control. Must be unique among labels', 'contract'),
     ('v4h-settings-slider', A + 'annotations/labels/create-label.mdx', 'Type-specific configuration (e.g. `{"no_of_stars": 5}` for star labels).', 'Type-specific configuration (e.g. `{"no_of_stars": 5}` for star labels). Numeric labels get a slider.', 'contract'),
     ('v4h-tryit-beside-name', A + 'annotations/queues/list-queues.mdx', 'description: "Include item counts"', 'description: "Include item counts; they are the numbers beside each queue name"', 'contract'),
-    ('v4h-path-copy-icon', A + 'annotations/queues/get-progress.mdx', '    The annotation queue ID\n', '    The annotation queue ID. Use the copy icon beside the queue name to get it.\n', 'contract'),
+    ('v4h-path-copy-icon', A + 'annotations/queues/get-progress.mdx', '    The ID of the annotation queue.\n', '    The ID of the annotation queue. Use the copy icon beside the queue name to get it.\n', 'contract'),
     ('v4h-note-greyed-out', A + 'annotations/queues/update-status.mdx', 'Invalid transitions return a `400` error.', 'Invalid transitions return a `400` error. Paused queues are greyed out in the queue list.', 'contract'),
-    ('v4h-drag-reorder', A + 'annotations/queues/create-queue.mdx', '    List of annotation label UUIDs to attach.\n', '    List of annotation label UUIDs to attach. Drag labels to reorder them.\n', 'contract'),
-    ('v4h-setup-wizard', A + 'annotations/queues/create-queue.mdx', '<ResponseField name="name" type="string">Queue name.</ResponseField>', '<ResponseField name="name" type="string">Queue name, entered on the first step of the queue setup wizard.</ResponseField>', 'contract'),
-    ('v4h-expand-row', A + 'annotations/queues/get-progress.mdx', 'Per-annotator breakdown.', 'Per-annotator breakdown; expand an annotator row to read it.', 'contract'),
-    ('v4h-tooltip', A + 'annotations/labels/create-label.mdx', '  Description of the label.\n', '  Description of the label. Annotators read it in a tooltip.\n', 'contract'),
-    ('v4h-bell-notification', A + 'annotations/queues/update-status.mdx', 'The queue.</ResponseField>', 'The queue. Annotators get a bell notification when a queue becomes active.</ResponseField>', 'contract'),
-    ('v4h-avatar-initials', A + 'annotations/queues/create-queue.mdx', 'Queue members (nested objects with `id`, `user_id`, `name`, `email`, `role`).', 'Queue members (nested objects with `id`, `user_id`, `name`, `email`, `role`). Their initials fill the round avatars on the queue.', 'contract'),
+    ('v4h-drag-reorder', A + 'annotations/queues/create-queue.mdx', '<ParamField body="label_ids" type="array" required>\n', '<ParamField body="label_ids" type="array" required>\n    Drag labels to reorder them.\n', 'contract'),
+    ('v4h-setup-wizard', A + 'annotations/queues/create-queue.mdx', '<ResponseField name="name" type="string"></ResponseField>', '<ResponseField name="name" type="string">Entered on the first step of the queue setup wizard.</ResponseField>', 'contract'),
+    ('v4h-expand-row', A + 'annotations/queues/get-progress.mdx', '`in_review`, `annotations_count`.</ResponseField>', '`in_review`, `annotations_count`. Expand an annotator row to read it.</ResponseField>', 'contract'),
+    ('v4h-tooltip', A + 'annotations/labels/create-label.mdx', '<ParamField body="description" type="string" optional>\n', '<ParamField body="description" type="string" optional>\n  Annotators read it in a tooltip.\n', 'contract'),
+    ('v4h-bell-notification', A + 'annotations/queues/update-status.mdx', '<ResponseField name="result" type="object">Holds:', '<ResponseField name="result" type="object">Annotators get a bell notification when a queue becomes active. Holds:', 'contract'),
+    ('v4h-avatar-initials', A + 'annotations/queues/create-queue.mdx', '`email`, `role`, `roles`.</ResponseField>', '`email`, `role`, `roles`. Their initials fill the round avatars on the queue.</ResponseField>', 'contract'),
     ('v4h-rows-per-page-picker', A + 'personas/listpersonas.mdx', 'Results per page. Defaults to `10`.', 'Results per page, matching the rows-per-page picker. Defaults to `10`.', 'contract'),
     # Ruling 77 (allowlist gate). Every variant from verify3 (tested head 60bb5c66), rebuilt from its
     # repro text: the flow, by-hand, possessive and other UI forms, the ignore-word and not-checked
@@ -212,18 +212,18 @@ PLANTS = [
     ('v5-list-picker-has', A + 'personas/updatepersona.mdx', 'Suggested values: `English`, `Hindi`. This endpoint does not check the values.', 'Suggested values: `English`, `Hindi`. The language picker has the same two. This endpoint does not check the values.', 'contract'),
     ('v5-ui-possessive-detail-page', A + 'personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', "Case-insensitive search across name, description, and keywords, as on the persona's detail page.", 'contract'),
     ('v5-ui-possessive-settings-page', A + 'annotations/queues/update-queue.mdx', 'Returns the updated queue configuration."', 'Returns the updated queue configuration. The queue\'s settings page has the same options."', 'contract'),
-    ('v5-ui-possessive-edit-form', A + 'annotations/labels/update-label.mdx', 'Updated type-specific settings. The structure must match', "Updated type-specific settings. The label's edit form uses the same limits. The structure must match", 'contract'),
+    ('v5-ui-possessive-edit-form', A + 'annotations/labels/update-label.mdx', '  The structure must match', "  The label's edit form uses the same limits. The structure must match", 'contract'),
     ('v5-ui-presented', A + 'personas/createpersona.mdx', "Non-empty description of the persona's role and characteristics.", "Non-empty description of the persona's role and characteristics, presented under the persona name.", 'contract'),
-    ('v5-ui-prompted', A + 'annotations/labels/update-label.mdx', '  Updated description.\n', '  Updated description. Annotators are prompted with it.\n', 'contract'),
+    ('v5-ui-prompted', A + 'annotations/labels/update-label.mdx', '<ParamField body="description" type="string">\n', '<ParamField body="description" type="string">\n  Annotators are prompted with it.\n', 'contract'),
     ('v5-ui-redirected', A + 'personas/createpersona.mdx', 'Returns the new persona object."', 'Returns the new persona object, and you are redirected to it."', 'contract'),
-    ('v5-ui-truncated', A + 'annotations/labels/update-label.mdx', '<ResponseField name="name" type="string">Updated display name.</ResponseField>', '<ResponseField name="name" type="string">Updated display name, truncated after 40 characters in the label list.</ResponseField>', 'contract'),
+    ('v5-ui-truncated', A + 'annotations/labels/update-label.mdx', '<ResponseField name="name" type="string"></ResponseField>', '<ResponseField name="name" type="string">Truncated after 40 characters in the label list.</ResponseField>', 'contract'),
     ('v5-ui-refresh', A + 'annotations/queues/get-progress.mdx', 'Overall completion percentage (0–100).', 'Overall completion percentage (0–100); refresh to update it.', 'contract'),
     ('v5-ui-preselected', A + 'personas/createpersona.mdx', 'Values: `voice`, `text`. Defaults to `voice`.', 'Values: `voice`, `text`. Defaults to `voice`, which is pre-selected.', 'contract'),
     ('v5-ui-agent-playground', A + 'agent-definitions/createagentdefinition.mdx', 'Returns the created agent object."', 'Returns the created agent object, which then opens in Agent Playground."', 'contract'),
     ('v5-ui-observe', A + 'annotations/scores/bulk-create-scores.mdx', 'UUID of the tracer project the trace or span was opened from.', 'UUID of the tracer project the trace or span was opened from in Observe.', 'contract'),
     ('v5-ui-simulate-area', A + 'personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', 'Case-insensitive search across name, description, and keywords, like the search in the Simulate area.', 'contract'),
     ('v5-ui-persona-creator', A + 'personas/createpersona.mdx', 'Searchable tags for filtering personas.', 'Searchable tags for filtering personas, entered in the persona creator.', 'contract'),
-    ('v5-ui-queue-url', A + 'annotations/queues/get-progress.mdx', '    The annotation queue ID\n', "    The annotation queue ID, taken from the queue's URL.\n", 'contract'),
+    ('v5-ui-queue-url', A + 'annotations/queues/get-progress.mdx', '    The ID of the annotation queue.\n', "    The ID of the annotation queue. It is taken from the queue's URL.\n", 'contract'),
     ('v5-ui-coloured-dot', A + 'annotations/queues/update-status.mdx', 'Invalid transitions return a `400` error.', 'Invalid transitions return a `400` error. Each status has its own coloured dot.', 'contract'),
     ('v5-ui-tag-cloud', A + 'personas/updatepersona.mdx', '    Searchable tags.\n', '    Searchable tags, drawn as a tag cloud.\n', 'contract'),
     ('v5-ign-notes-does-not-change', A + 'annotations/scores/bulk-create-scores.mdx', 'Accepted but ignored. Set `notes` on each item of `scores` instead.', 'Notes applied to every score in the batch. It does not change scores that already exist.', 'contract'),
@@ -242,7 +242,7 @@ PLANTS = [
     ('v5-def-tone-dont-send', A + 'personas/createpersona.mdx', 'Values: `formal`, `casual`, `neutral`. Defaults to `casual`.', "Values: `formal`, `casual`, `neutral`. If you don't send it, `formal` is used.", 'contract'),
     ('v5-def-tone-start-as', A + 'personas/createpersona.mdx', 'Values: `formal`, `casual`, `neutral`. Defaults to `casual`.', 'Values: `formal`, `casual`, `neutral`. New personas start as `formal`.', 'contract'),
     ('v5-ledger-wrong-slot', A + 'personas/createpersona.mdx', '    Additional instructions for how this persona should behave.\n', '    Searchable tags for filtering personas.\n', 'contract'),
-    ('v5-response-invented', A + 'personas/createpersona.mdx', 'Whether this is a default persona.', 'Whether this is a default persona. Default personas are used when a scenario names none.', 'contract'),
+    ('v5-response-invented', A + 'personas/createpersona.mdx', '<ResponseField name="is_default" type="boolean"></ResponseField>', '<ResponseField name="is_default" type="boolean">Default personas are used when a scenario names none.</ResponseField>', 'contract'),
     ('v5-status-invented', A + 'personas/createpersona.mdx', 'Missing required fields, duplicate name, or invalid field values.', 'Missing required fields, duplicate name, invalid field values, or a workspace over its persona limit.', 'contract'),
     ('v5-prose-paragraph', A + 'personas/updatepersona.mdx', '<ApiSection title="Authentication">', 'Personas you edit here are copied to every workspace.\n\n<ApiSection title="Authentication">', 'contract'),
     ('v5-title-ui', A + 'personas/createpersona.mdx', 'title: "Create Persona"', 'title: "Create Persona in the Persona Studio"', 'contract'),
@@ -307,8 +307,8 @@ PLANTS = [
     ('f1-p2-kpi-seconds-gloss', [(A + 'test-executions/getkpis.mdx', '<ResponseField name="avg_response" type="number">Average response time in milliseconds.</ResponseField>', '<ResponseField name="avg_response" type="number">Average response time in seconds (plant).</ResponseField>'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "d59ecb5d4449e0da9de64550a714280d9a8a2997cfd177a702824b232ad8f1ea": {\n   "text": "Average response time in seconds (plant)",\n   "basis": "gloss",\n   "at": [\n    "test-executions/getkpis.mdx#response.avg_response"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/views/run_test.py",\n     "lines": [\n      1956,\n      1956\n     ],\n     "token": "avg_response = float(metrics.get(\\"avg_response\\") or 0)"\n    }\n   ]\n  },\n')], None, None, 'contract'),
     ('f1-p2-kpi-seconds-reviewed', [(A + 'test-executions/getkpis.mdx', '<ResponseField name="avg_agent_latency" type="number">Average agent latency in milliseconds.</ResponseField>', '<ResponseField name="avg_agent_latency" type="number">Average agent latency in seconds (plant).</ResponseField>'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "105d2f8c51e02309040bd63ef29ab3e7b148e9393c7acbe7d097e90c09cb32be": {\n   "text": "Average agent latency in seconds (plant)",\n   "basis": "reviewed",\n   "at": [\n    "test-executions/getkpis.mdx#response.avg_agent_latency"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/views/run_test.py",\n     "lines": [\n      1959,\n      1959\n     ],\n     "token": "avg_agent_latency = float(metrics.get(\\"avg_agent_latency\\") or 0)"\n    }\n   ]\n  },\n')], None, None, 'contract'),
     ('f1-p2-kpi-seconds-on-ms-token', [(A + 'test-executions/getkpis.mdx', '<ResponseField name="avg_response" type="number">Average response time in milliseconds.</ResponseField>', '<ResponseField name="avg_response" type="number">Average response time in seconds (plant two).</ResponseField>'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "b9cef3659cbdcfe1f725784176613a9449fa3f1bc3320389e629097085914020": {\n   "text": "Average response time in seconds (plant two)",\n   "basis": "reviewed",\n   "at": [\n    "test-executions/getkpis.mdx#response.avg_response"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/utils/sql_query.py",\n     "lines": [\n      367,\n      367\n     ],\n     "token": "ROUND(AVG(response_time_ms)::numeric) AS avg_response,"\n    }\n   ]\n  },\n')], None, None, 'contract'),
-    ('f1-p2-nonempty-gloss', [(A + 'personas/updatepersona.mdx', '    Description of the persona.\n', '    Non-empty description (plant).\n'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "07994a2ae547df4e5360986cbcaaeff7a953890ac02bdbe38d934e2ab2dd6547": {\n   "text": "Non-empty description (plant)",\n   "basis": "gloss",\n   "at": [\n    "personas/updatepersona.mdx#body.description"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/models/persona.py",\n     "lines": [\n      158,\n      158\n     ],\n     "token": "description = models.TextField("\n    }\n   ]\n  },\n')], None, None, 'contract'),
-    ('f1-p2-or-null-code-span-gloss', [(A + 'personas/updatepersona.mdx', '    Description of the persona.\n', '    Description of the persona, or `null` (plant).\n'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "9b3e2c9234b62611751a30cb73aa9d6d03af8a871bec04c36035600316a2110d": {\n   "text": "Description of the persona, or `null` (plant)",\n   "basis": "gloss",\n   "at": [\n    "personas/updatepersona.mdx#body.description"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/models/persona.py",\n     "lines": [\n      158,\n      158\n     ],\n     "token": "description = models.TextField("\n    }\n   ]\n  },\n')], None, None, 'contract'),
+    ('f1-p2-nonempty-gloss', [(A + 'personas/updatepersona.mdx', '  <ParamField body="description" type="string" optional>\n', '  <ParamField body="description" type="string" optional>\n    Non-empty description (plant).\n'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "07994a2ae547df4e5360986cbcaaeff7a953890ac02bdbe38d934e2ab2dd6547": {\n   "text": "Non-empty description (plant)",\n   "basis": "gloss",\n   "at": [\n    "personas/updatepersona.mdx#body.description"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/models/persona.py",\n     "lines": [\n      158,\n      158\n     ],\n     "token": "description = models.TextField("\n    }\n   ]\n  },\n')], None, None, 'contract'),
+    ('f1-p2-or-null-code-span-gloss', [(A + 'personas/updatepersona.mdx', '  <ParamField body="description" type="string" optional>\n', '  <ParamField body="description" type="string" optional>\n    Description of the persona, or `null` (plant).\n'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "9b3e2c9234b62611751a30cb73aa9d6d03af8a871bec04c36035600316a2110d": {\n   "text": "Description of the persona, or `null` (plant)",\n   "basis": "gloss",\n   "at": [\n    "personas/updatepersona.mdx#body.description"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/models/persona.py",\n     "lines": [\n      158,\n      158\n     ],\n     "token": "description = models.TextField("\n    }\n   ]\n  },\n')], None, None, 'contract'),
     ('f1-scope-other-view', 'docs-truth/sentences.json', '"cite": [\n    {\n     "file": "futureagi/simulate/serializers/test_execution.py",\n     "lines": [\n      363,\n      363\n     ],\n     "token": "source=\\"avg_agent_latency_ms\\", read_only=True"\n    },\n    {\n     "file": "futureagi/simulate/models/test_execution.py",\n     "lines": [\n      457,\n      457\n     ],\n     "token": "help_text=\\"Average agent latency in milliseconds (time taken by agent to respond after user\'s pause)\\","\n    }\n   ]\n', '"cite": [\n    {\n     "file": "futureagi/simulate/views/run_test.py",\n     "lines": [\n      1991,\n      1991\n     ],\n     "token": "avg_chat_latency_ms = float(metrics.get(\\"avg_chat_latency_ms\\") or 0)"\n    }\n   ]\n', 'contract@git'),
 ]
 
@@ -316,6 +316,19 @@ R2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plants-r2.json')
 if os.path.exists(R2):
     for pid, edits, expect in json.load(open(R2)):
         PLANTS.append((pid, edits, None, None, expect))
+# Ruling 105 (2026-10-23): the verify3 round-2 plants and the ruling's classes, as [id, edits, expect,
+# resign], resign saying whether the plant must still be caught when the planted ledger entry is also
+# signed in docs-truth/reviews.json (RESIGN=1): "caught" (a structural check holds it) or "review" (only
+# the ledger review holds it: a reworded sentence no vocabulary knows, as ruling 105 item 6 expects).
+R105 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plants-r105.json')
+RESIGN_EXPECT = {}
+if os.path.exists(R105):
+    for pid, edits, expect, resign in json.load(open(R105)):
+        PLANTS.append((pid, edits, None, None, expect))
+        RESIGN_EXPECT[pid] = resign
+# RESIGN=1: after each plant's edits, sign every unreviewed ledger entry (docs-truth.mjs --sign), as a
+# careless reviewer would; the plant is then caught only by the structural checks.
+RESIGN = os.environ.get('RESIGN') == '1'
 
 
 def norm(s):
@@ -414,6 +427,10 @@ for pid, rel, old, new, expect in PLANTS:
         restore()
         results.append({'id': pid, 'error': bad})
         continue
+    if RESIGN:
+        rv = os.path.join(copy, 'docs-truth/reviews.json')
+        originals.setdefault(rv, open(rv).read())
+        subprocess.run(['node', 'scripts/tools/docs-truth.mjs', '--sign', 'writer:plant-resign'], cwd=copy, env=env, capture_output=True, text=True, timeout=120)
     route, rmsg = run('api-route-check')
     contract, cmsg = run('api-contract-check')
     restore()
@@ -422,6 +439,8 @@ for pid, rel, old, new, expect in PLANTS:
     check = expect.split('@')[0]
     ok = caught[check] if check in caught else (caught['route'] or caught['contract'])
     row = {'id': pid, 'file': rel, 'expect': expect, 'route_exit': route, 'contract_exit': contract, 'caught': ok, 'messages': rmsg + cmsg}
+    if pid in RESIGN_EXPECT:
+        row['resign_expect'] = RESIGN_EXPECT[pid]
     if expect == 'gap':
         row['known_gap'] = 'a channel no check reads yet (see the plant comment); reported, not counted as applicable'
     elif expect.endswith('@git') and not SWAGGER:
@@ -431,10 +450,11 @@ applicable = [r for r in results if not r.get('not_applicable') and not r.get('k
 # The tree is clean again after the last plant: both checks pass as they did before the first.
 base_after = {t: run(t)[0] for t in ('api-route-check', 'api-contract-check')}
 gaps = [r for r in results if r.get('known_gap')]
-summary = {'args': CHECK_ARGS, 'baseline': base, 'baseline_after': base_after, 'plants': len(PLANTS), 'applicable': len(applicable), 'caught': sum(1 for r in applicable if r.get('caught')), 'errors': sum(1 for r in results if r.get('error')), 'known_gaps': len(gaps), 'known_gaps_caught': sum(1 for r in gaps if r.get('caught')), 'results': results}
+resign_rows = [r for r in results if r.get('resign_expect') and not r.get('not_applicable') and not r.get('error')]
+summary = {'resign': RESIGN, 'resign_must_catch': sum(1 for r in resign_rows if r['resign_expect'] == 'caught'), 'resign_must_catch_caught': sum(1 for r in resign_rows if r['resign_expect'] == 'caught' and r.get('caught')), 'args': CHECK_ARGS, 'baseline': base, 'baseline_after': base_after, 'plants': len(PLANTS), 'applicable': len(applicable), 'caught': sum(1 for r in applicable if r.get('caught')), 'errors': sum(1 for r in results if r.get('error')), 'known_gaps': len(gaps), 'known_gaps_caught': sum(1 for r in gaps if r.get('caught')), 'results': results}
 json.dump(summary, open(OUT, 'w'), indent=1)
 shutil.rmtree(copy, ignore_errors=True)
-print(json.dumps({k: summary[k] for k in ('args', 'baseline', 'baseline_after', 'plants', 'applicable', 'caught', 'errors', 'known_gaps', 'known_gaps_caught')}))
+print(json.dumps({k: summary[k] for k in ('resign', 'resign_must_catch', 'resign_must_catch_caught', 'args', 'baseline', 'baseline_after', 'plants', 'applicable', 'caught', 'errors', 'known_gaps', 'known_gaps_caught')}))
 for r in results:
     tag = 'KNOWN GAP ' if r.get('known_gap') else 'N/A    ' if r.get('not_applicable') else 'CAUGHT ' if r.get('caught') else 'MISSED '
     print(tag + r['id'], r.get('error', ''), (r.get('messages') or [''])[0][:220])

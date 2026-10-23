@@ -20,10 +20,10 @@ const { chromium, firefox, webkit } = createRequire(path.join(PW_DIR, 'package.j
 const U = (n) => `550e8400-e29b-41d4-a716-4466554400${n}`;
 const PAGES = [
   { path: 'annotations/scores/create-score', method: 'POST', codes: ['400', '404', '409'], text: 'Defaults to human', once: 'Defaults to', body: (b) => (b.value && b.value.rating === 5 ? null : `value ${JSON.stringify(b.value)}`) },
-  { path: 'annotations/scores/bulk-create-scores', method: 'POST', codes: ['400', '404', '409'], text: 'Accepted but ignored', body: (b) => (Array.isArray(b.scores) && b.scores.length === 2 && b.scores[0].value?.rating === 4 && b.scores[1].label_id && !('notes' in b) ? null : `scores ${JSON.stringify(b.scores)} notes ${'notes' in b}`) },
+  { path: 'annotations/scores/bulk-create-scores', method: 'POST', codes: ['400', '404', '409'], text: ['Accepted but ignored', 'Holds: scores, errors.'], body: (b) => (Array.isArray(b.scores) && b.scores.length === 2 && b.scores[0].value?.rating === 4 && b.scores[1].label_id && !('notes' in b) ? null : `scores ${JSON.stringify(b.scores)} notes ${'notes' in b}`) },
   { path: 'personas/createpersona', method: 'POST', codes: ['400'], text: ['accent_choices', 'each with a display label', 'Requires language when true'] },
   { path: 'personas/updatepersona', method: 'PATCH', codes: ['403', '404'], text: ['age_group_choices', 'each with a display label', 'does not require language'], path_params: { persona_id: U(20) }, body: (b) => (b.name === 'Updated Persona Name' && b.description ? null : `name ${JSON.stringify(b.name)} description ${JSON.stringify(b.description)}`) },
-  { path: 'annotations/items/add-items', method: 'POST', codes: ['400'], text: 'Array of items to add', path_params: { queue_id: U(55) }, body: (b) => (Array.isArray(b.items) && b.items.length === 2 && b.items.every((i) => i.source_type === 'trace' && i.source_id) ? null : `items ${JSON.stringify(b.items)}`) },
+  { path: 'annotations/items/add-items', method: 'POST', codes: ['400'], text: 'Holds: added, duplicates, errors, queue_status', path_params: { queue_id: U(55) }, body: (b) => (Array.isArray(b.items) && b.items.length === 2 && b.items.every((i) => i.source_type === 'trace' && i.source_id) ? null : `items ${JSON.stringify(b.items)}`) },
   { path: 'personas/listpersonas', method: 'GET', codes: ['400'], text: 'Any other value answers 400' },
   { path: 'dataset-evals/list-dataset-evals', method: 'GET', codes: [], text: 'previously_configured', path_params: { dataset_id: U(41) } },
   { path: 'test-executions/gettestexecutiondetails', method: 'GET', codes: [], text: 'not_between', path_params: { test_execution_id: U(31) } },
@@ -32,7 +32,7 @@ const PAGES = [
   { path: 'annotations/queues/create-queue', method: 'POST', codes: ['400', '402'], text: 'limit on annotation queues' },
   { path: 'annotations/queues/get-or-create-default', method: 'POST', codes: ['402', '404'], text: 'creating or restoring one' },
   { path: 'annotations/queues/add-label', method: 'POST', codes: ['402', '404'], text: 'Required Labels', path_params: { id: U(50) } },
-  { path: 'annotations/queues/update-queue', method: 'PUT', codes: ['403', '404'], text: 'Whether review is required', absent: 'Payment Required', path_params: { id: U(51) } },
+  { path: 'annotations/queues/update-queue', method: 'PUT', codes: ['403', '404'], text: 'The ID of the annotation queue.', absent: 'Payment Required', path_params: { id: U(51) } },
   { path: 'agent-definitions/fetchassistantfromprovider', method: 'POST', codes: ['400', '402'], text: 'Voice Simulation' },
   { path: 'agent-definitions/createagentdefinition', method: 'POST', codes: [], text: ['does not check the value against a list', 'accepts a request without it for every provider', 'or assistant_id is set'], absent: '+1xxxxxxxxxx' },
   { path: 'agent-versions/createagentversion', method: 'POST', codes: [], text: 'does not check the value against a list', path_params: { agent_id: U(52) } },
@@ -57,6 +57,10 @@ const PAGES = [
   { path: 'test-executions/getkpis', method: 'GET', codes: ['404'], text: ['Average response time in milliseconds.', 'Average agent latency in milliseconds.'], absent: ['Average response time in seconds', 'Average agent latency in seconds'], path_params: { test_execution_id: U(60) } },
   { path: 'test-executions/getcallexecutiondetails', method: 'GET', codes: ['404'], text: ['User interruptions per minute.', 'name the speaker in speaker_role', 'The baseline session or trace ID', 'else the message count of both sides'], path_params: { call_execution_id: U(61) }, expand: true },
   { path: 'datasets/columns/get-column-config', method: 'GET', codes: ['400', '404'], text: 'Names of the tools attached to the run prompt.', path_params: { column_id: U(62) }, expand: true },
+  // Ruling 105 (2026-10-23): generated wrapper and path-id sentences render, and no API page carries the
+  // Keys page sentence.
+  { path: 'annotations/queues/delete-queue', method: 'DELETE', codes: ['404'], text: ['Holds: deleted, archived, queue_id.', 'The ID of the annotation queue.'], absent: ['Keys page', 'The archived queue'], path_params: { id: U(64) } },
+  { path: 'annotations/items/skip-item', method: 'POST', codes: ['400', '403', '404'], text: ['Holds: skipped_item_id, next_item.', 'The ID of the queue item.'], absent: ['completed_item_id', 'Keys page'], path_params: { queue_id: U(65), item_id: U(66) } },
   { path: 'run-tests/compareevalsummaries', method: 'GET', codes: ['400', '404'], text: 'execution_ids', path_params: { run_test_id: U(63) } },
 ];
 PAGES.find((p) => p.path === 'personas/updatepersona').absent = ['Non-empty'];
