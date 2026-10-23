@@ -169,10 +169,16 @@ function removeFrom(line, sentence) {
   const pieces = rawSentences(line.replace(/^\s+/, ''));
   for (const piece of pieces) {
     if (normaliseSentence(visibleText(piece.replace(/<[^>]+>/g, ' '))) === sentence || normaliseSentence(visibleText(piece.replace(/^.*?>/, '').replace(/<.*$/, ''))) === sentence) {
-      const i = line.indexOf(piece);
-      if (i >= 0) return (line.slice(0, i) + line.slice(i + piece.length)).replace(/ {2,}/g, (sp, at) => (at === 0 || /^\s*$/.test(line.slice(0, at)) ? sp : ' ')).replace(/\s+$/, '').replace(/>\s+</, '><');
+      // Remove the sentence's own text only: a tag that opens or closes on the same line stays.
+      const lead = /^(?:<[^>]*>\s*)*/.exec(piece)[0];
+      const trail = /(?:\s*<[^>]*>)*$/.exec(piece.slice(lead.length))[0];
+      const core = piece.slice(lead.length, piece.length - trail.length);
+      const i = line.indexOf(piece) + lead.length;
+      if (i >= lead.length) return (line.slice(0, i) + line.slice(i + core.length)).replace(/ {2,}/g, (sp, at) => (at === 0 || /^\s*$/.test(line.slice(0, at)) ? sp : ' ')).replace(/\s+$/, '').replace(/>\s+</, '><');
     }
   }
+  // A frontmatter description ("description: \"A. B.\""): the sentence and its full stop, as written.
+  for (const form of [` ${sentence}.`, `${sentence}. `, `${sentence}.`]) if (line.includes(form)) return line.replace(form, '');
   return null;
 }
 if (APPLY && !problems.length) {
