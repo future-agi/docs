@@ -370,7 +370,7 @@ function main() {
       const c = checkCitations(ledger, atPin, b.commit === ledger.commit ? null : b.readFile, String(b.commit).slice(0, 10));
       problems.push(...c.problems);
       // A citation into the page's view file stands in code the page's handler reaches (cite-scope.mjs).
-      problems.push(...checkCiteScope(ledger, committed.pages || {}, atPin));
+      problems.push(...checkCiteScope(ledger, committed.pages || {}, atPin, undefined, evidence.endpointRefs || {}));
       notes.push(...c.notes);
       cites = `re-read at ${String(ledger.commit).slice(0, 10)}${b.commit === ledger.commit ? '' : ` and found again at ${String(b.commit).slice(0, 10)}`}`;
     }

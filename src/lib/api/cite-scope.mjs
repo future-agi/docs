@@ -16,8 +16,12 @@
  *     module level.
  * A line inside another action of the same class (a sibling method), or in a top-level block nothing
  * reached names, proves nothing about this page, unless the sentence links that action's own API page
- * (`[Restore Label](/docs/api/annotations/labels/restore-label)`): then it is a claim about that endpoint. A location whose every citation is such a line
- * fails; a citation into another file (a serializer, a model, a helper module) is not judged here.
+ * (`[Restore Label](/docs/api/annotations/labels/restore-label)`): then it is a claim about that endpoint.
+ * A citation into another file (a serializer, a model, a helper module) stands when the handler
+ * reaches its block by name (cite-reach.mjs). A location with ANY citation outside the reach fails:
+ * a citation riding along with an in-reach one proves nothing about this page either. A Response
+ * field is the one exception: what a stored value means may be cited where it is written (a writer's
+ * unit), so it needs one citation in reach, on the read path, and may carry writer citations beside.
  *
  * Launch review (DOCS-API-SWEEP verify3 round 2, 2026-10-23, finding 3): six item_id glosses cited
  * annotation_queues.py:7326 inside bulk_review, create-score body.source_id a line of bulk_create, and
@@ -25,6 +29,8 @@
  * Before it (fix-round verify, finding 3): getcallexecutiondetails cited RunTestKPIsView lines from
  * CallExecutionDetailView's page, which the class-level reach caught.
  */
+
+import { crossFileReach, sharedReader } from './cite-reach.mjs';
 
 /** The top-level `class` and `def` blocks of a Python file: [{ name, start, end }] (1-based lines). */
 export function topLevelBlocks(text) {
@@ -132,16 +138,20 @@ export function handlerReach(text, cls, handler) {
   for (const name of reachedMethods) if (methods.has(name)) reachedSource.push(src(methods.get(name)));
   const reachedBlocks = new Set(chain);
   const pending = [reachedSource.join('\n')];
+  const reachedText = [...pending];
   while (pending.length) {
     const s = pending.shift();
     for (const other of byName.keys()) {
       if (reachedBlocks.has(other) || !new RegExp(`\\b${other}\\b`).test(s)) continue;
       reachedBlocks.add(other);
       const b = byName.get(other);
-      pending.push(lines.slice(b.start - 1, b.end).join('\n'));
+      const block = lines.slice(b.start - 1, b.end).join('\n');
+      pending.push(block);
+      reachedText.push(block);
     }
   }
-  return { blocks, chain, methods, reachedMethods, reachedBlocks };
+  const classSource = byName.has(cls) ? lines.slice(byName.get(cls).start - 1, byName.get(cls).end).join('\n') : '';
+  return { blocks, chain, methods, reachedMethods, reachedBlocks, reachedSource: reachedText.join('\n'), classSource };
 }
 
 /** Whether line `n` of the view file is in the handler's reach (`r` from handlerReach). */
@@ -166,17 +176,35 @@ const where = (r, n) => {
  * view file outside the handler's reach. `views`: backend-views.json pages (keyed by the page file);
  * `read(file)`: the file at the ledger's commit (throws or returns null when absent).
  */
-export function checkCiteScope(ledger, views, read, file = 'docs-truth/sentences.json') {
+export function checkCiteScope(ledger, views, read, file = 'docs-truth/sentences.json', refs = {}) {
+  return citeScopeDetails(ledger, views, read, refs).map(({ key, e, loc, outside, v, r }) => {
+    const lines = outside.map((c) => (c.file === v.file ? `${v.file} line ${c.lines[0]} (${where(r, c.lines[0])})` : `${c.file} line ${c.lines[0]}`)).join(', ');
+    return `${file}: ${key.slice(0, 12)} "${e.text.slice(0, 60)}" at ${loc}: cites ${lines}, which ${String(v.symbol).split('.')[0]}.${String(v.symbol).split('.')[1] || v.handler} (the page's handler) does not reach; cite the code this page runs, or drop the citation`;
+  });
+}
+
+/**
+ * Every (entry, location) with a citation outside the handler's reach: [{ key, e, loc, outside:
+ * [cite], inside: [cite], v, r }]. Every citation must stand in code the page runs: one out-of-reach
+ * citation riding along with an in-reach one is refused too (verify after ruling 105, P3:
+ * bulk-create-scores span_notes also cited scores.py:783, a line of another action).
+ */
+const RESPONSE_SLOT = /#response\./;
+
+export function citeScopeDetails(ledger, views, read, refs = {}) {
   const out = [];
   const reach = new Map();
+  const shared = sharedReader(read);
   const reachOf = (v) => {
     const [cls, meth] = String(v.symbol).split('.');
     const handler = meth || v.handler;
     const k = `${v.file}:${cls}.${handler}`;
     if (!reach.has(k)) {
-      let text = null;
-      try { text = read(v.file); } catch { text = null; }
-      reach.set(k, text && handler ? handlerReach(text, cls, handler) : null);
+      const text = shared.readText(v.file);
+      const r = text && handler ? handlerReach(text, cls, handler) : null;
+      // And what it reaches in other files, by name (cite-reach.mjs).
+      if (r) r.cross = crossFileReach(read, { file: v.file, text, reachedSource: r.reachedSource, classSource: r.classSource, action: handler, paginates: r.reachedMethods.has('paginate_queryset') }, shared);
+      reach.set(k, r);
     }
     return reach.get(k);
   };
@@ -189,12 +217,18 @@ export function checkCiteScope(ledger, views, read, file = 'docs-truth/sentences
       const cites = (e.cite || []).filter((c) => !c?.at || c.at.includes(loc));
       // A sentence that links another API page ("use [Get Scores for Source](/docs/api/...)") may cite
       // that page's handler too: the claim it makes is about that endpoint.
-      const linked = [...String(e.text).matchAll(/\(\/docs\/api\/([\w/-]+)\)/g)].map((m) => views?.[`src/pages/docs/api/${m[1]}.mdx`]).filter((x) => x?.file && x.symbol);
-      const inScope = (c) => c.file !== v.file || lineInReach(r, c.lines[0]) || linked.some((lv) => { const lr = lv.file === c.file ? reachOf(lv) : null; return Boolean(lr) && lineInReach(lr, c.lines[0]); });
-      if (cites.length && !cites.some(inScope)) {
-        const lines = cites.map((c) => `${c.lines[0]} (${where(r, c.lines[0])})`).join(', ');
-        out.push(`${file}: ${key.slice(0, 12)} "${e.text.slice(0, 60)}" at ${loc}: cites ${v.file} line ${lines}, which ${String(v.symbol).split('.')[0]}.${String(v.symbol).split('.')[1] || v.handler} (the page's handler) does not reach; cite the code this page runs`);
-      }
+      // So may one that names an endpoint the evidence cites (endpoint-refs.mjs: "`GET /simulate/api/
+      // personas/field-options/` returns these values in `accent_choices`"): its proof's handler.
+      const named = [...String(e.text).matchAll(/`((?:GET|POST|PUT|PATCH|DELETE) \/[^`]*)`/g)].flatMap((m) => refs?.[m[1]]?.proof || []).filter((p) => /\./.test(String(p.symbol))).map((p) => ({ file: p.file, symbol: p.symbol }));
+      const linked = [...[...String(e.text).matchAll(/\(\/docs\/api\/([\w/-]+)\)/g)].map((m) => views?.[`src/pages/docs/api/${m[1]}.mdx`]), ...named].filter((x) => x?.file && x.symbol);
+      const within = (rr, vv, c) => (c.file === vv.file ? lineInReach(rr, c.lines[0]) || rr.cross.reachedBlock(c.file, c.lines[0]) : !/\.py$/.test(c.file) || rr.cross.inScope(c.file, c.lines[0]));
+      const inScope = (c) => within(r, v, c) || linked.some((lv) => { const lr = reachOf(lv); return Boolean(lr?.chain.length) && within(lr, lv, c); });
+      const outside = cites.filter((c) => !inScope(c));
+      const inside = cites.filter(inScope);
+      // A response field's meaning may also be proven where the stored value is written (the unit a
+      // writer measures in): beside at least one citation on the read path, such a citation stands.
+      // Every other slot says what this endpoint does, and every citation must be on its path.
+      if (RESPONSE_SLOT.test(loc) ? !inside.length && outside.length : outside.length) out.push({ key, e, loc, outside, inside, v, r });
     }
   }
   return out;
