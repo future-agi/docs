@@ -12,7 +12,8 @@
  *     `* 100`, `cost_cents`). A token that only reads the value (`float(metrics.get("avg_response"))`)
  *     proves no unit.
  *
- * Words inside code spans are names, not claims, and are not read.
+ * Words inside code spans are names, not claims, and are not read; a literal in a code span (`null`,
+ * `None`, `true`, `false`, a number) is read as its word, so "or `null`" is a nullability claim.
  *
  * Launch review (DOCS-API-SWEEP fix-round verify, 2026-10-23, finding 1, P2): getkpis said "Average
  * response time in seconds" and "Average agent latency in seconds" for ROUND(AVG(response_time_ms))
@@ -25,11 +26,12 @@
 export const UNITS = Object.freeze([
   { unit: 'milliseconds', word: /\bmilliseconds?\b|\bms\b/i, proof: /_ms\b|\bms\b|millisecond|\*\s*1000\b|\b1000\s*\*/i },
   // "second" and "min" alone are not units ("the second annotator", "Min `1`"): a unit is plural or "per".
-  { unit: 'seconds', word: /\bseconds\b|\bsecs?\b|\bper second\b/i, proof: /second|_secs?\b|\bsecs?\b|\/\s*1000(?:\.0)?\b|total_seconds/i },
+  { unit: 'seconds', word: /\bseconds\b|\bsecs?\b|\bper second\b/i, proof: /second|_secs?\b|\bsecs?\b|\/\s*1000(?:\.0)?\b|total_seconds|\btime\.time\(\)/i },
   { unit: 'minutes', word: /\bminutes\b|\bmins\b|\bper minute\b/i, proof: /minute|_mins?\b|\bmins\b|[*/]\s*60\b|wpm\b/i },
   { unit: 'hours', word: /\bhours\b|\bhrs\b|\bper hour\b/i, proof: /hour|_hrs?\b|3600/i },
   { unit: 'days', word: /\bdays\b|\bper day\b/i, proof: /\bdays?\b|_days?\b/i },
-  { unit: 'percent', word: /\bpercent(?:age)?s?\b|%/i, proof: /percent|_pct\b|\*\s*100\b|\b100\s*\*|\/\s*100\b/i },
+  // A value printed as "{x}%" marks a percent too.
+  { unit: 'percent', word: /\bpercent(?:age)?s?\b|%/i, proof: /percent|_pct\b|\*\s*100\b|\b100\s*\*|\/\s*100\b|\}%/i },
   { unit: 'cents', word: /\bcents?\b/i, proof: /cent/i },
   { unit: 'bytes', word: /\b(?:bytes?|kilobytes?|megabytes?|[KMG]i?B)\b/, proof: /byte|_[kmg]b\b|\b[KMG]i?B\b|1024/i },
 ]);
@@ -42,7 +44,7 @@ export const CLAIMS = Object.freeze([
   ['whether it may be empty, null or left out', /\b(?:null|nullable|none|empty|non-empty|blank|optional|required|omitted|missing|if (?:set|any|present|given|configured|applicable|available|known))\b/i],
 ]);
 
-const plain = (text) => String(text).replace(/`[^`]*`/g, ' ');
+const plain = (text) => String(text).replace(/`([^`]*)`/g, (_, t) => (/^(?:null|None|true|false|-?\d[\d.,]*)$/.test(t.trim()) ? ` ${t.trim()} ` : ' '));
 
 /** The units a sentence states: [UNITS entry]. */
 export const statedUnits = (text) => UNITS.filter((u) => u.word.test(plain(text)));
