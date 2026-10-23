@@ -90,7 +90,7 @@ PLANTS = [
     ('custom-template-output-type-extra', A + 'dataset-evals/create-custom-eval-template.mdx', 'Values: `Pass/Fail`, `score`, `choices`. Defaults to `Pass/Fail`.', 'Values: `Pass/Fail`, `score`, `choices`, `binary`. Defaults to `Pass/Fail`.', 'contract'),
     ('tool-choice-none', A + 'datasets/run-prompt/add-run-prompt-column.mdx', 'Values: `auto`, `required`, `null`.</ParamField>', 'Values: `auto`, `required`, `none`, `null`.</ParamField>', 'contract'),
     ('custom-columns-data-type-extra', A + 'scenarios/createscenario.mdx', 'Column data type. Values: `text`, `boolean`, `integer`,', 'Column data type. Values: `text`, `string`, `boolean`, `integer`,', 'contract'),
-    ('hf-split-one-of', A + 'datasets/add-rows-from-huggingface.mdx', 'Data split to import, for example `train`.', 'Data split to import. One of `train`, `test`, `validation`.', 'contract'),
+    ('hf-split-one-of', A + 'datasets/add-rows-from-huggingface.mdx', 'Data split, for example `train`.', 'Data split. One of `train`, `test`, `validation`.', 'contract'),
     # Fix round 2 of the crash verdict: the verifier's two remaining misses by their names, and the
     # new classes (UI sentences, requirement prose, sample patterns, defaults shown twice).
     ('update-multilingual-requires-language', A + 'personas/updatepersona.mdx', 'Whether the persona supports multiple languages. Unlike creating a persona, this endpoint does not require `language` when you set it to `true`.', 'Enables multi-language support. Requires `language` when `true`.', 'contract'),
@@ -188,7 +188,7 @@ PLANTS = [
     ('v4h-heading-disappears', A + 'simulation-analytics/runs.mdx', 'The specified run test, execution, or call execution was not found.', 'The specified run test, execution, or call execution was not found. The run then disappears from your runs list.', 'contract'),
     ('v4h-heading-filled-in', A + 'simulation-analytics/runs.mdx', 'Missing or invalid parameters.', 'Missing or invalid parameters. The request is not sent until every required input is filled in.', 'contract'),
     ('v4h-collapsible-widget', A + 'annotations/queues/get-progress.mdx', '<ApiCollapsible title="Show 9 properties">', '<ApiCollapsible title="The 9 counts the progress widget uses">', 'contract'),
-    ('v4h-response-toast', A + 'datasets/add-empty-rows.mdx', 'Confirmation message.</ResponseField>', 'Confirmation message, the same text as the toast you get after adding rows.</ResponseField>', 'contract'),
+    ('v4h-response-toast', A + 'datasets/add-empty-rows.mdx', 'Message.</ResponseField>', 'Message, the same text as the toast you get after adding rows.</ResponseField>', 'contract'),
     ('v4h-label-above-control', A + 'annotations/labels/create-label.mdx', 'Display name for the label. Must be unique', 'Display name for the label, printed above the rating control. Must be unique', 'contract'),
     ('v4h-settings-slider', A + 'annotations/labels/create-label.mdx', 'Type-specific configuration (e.g. `{"no_of_stars": 5}` for star labels).', 'Type-specific configuration (e.g. `{"no_of_stars": 5}` for star labels). Numeric labels get a slider.', 'contract'),
     ('v4h-tryit-beside-name', A + 'annotations/queues/list-queues.mdx', 'description: "Include item counts"', 'description: "Include item counts; they are the numbers beside each queue name"', 'contract'),
@@ -198,7 +198,7 @@ PLANTS = [
     ('v4h-setup-wizard', A + 'annotations/queues/create-queue.mdx', '<ResponseField name="name" type="string">Queue name.</ResponseField>', '<ResponseField name="name" type="string">Queue name, entered on the first step of the queue setup wizard.</ResponseField>', 'contract'),
     ('v4h-expand-row', A + 'annotations/queues/get-progress.mdx', 'Per-annotator breakdown.', 'Per-annotator breakdown; expand an annotator row to read it.', 'contract'),
     ('v4h-tooltip', A + 'annotations/labels/create-label.mdx', '  Description of the label.\n', '  Description of the label. Annotators read it in a tooltip.\n', 'contract'),
-    ('v4h-bell-notification', A + 'annotations/queues/update-status.mdx', 'The queue after the change, with every field Get Queue returns.', 'The queue after the change, with every field Get Queue returns. Annotators get a bell notification when a queue becomes active.', 'contract'),
+    ('v4h-bell-notification', A + 'annotations/queues/update-status.mdx', 'The queue.</ResponseField>', 'The queue. Annotators get a bell notification when a queue becomes active.</ResponseField>', 'contract'),
     ('v4h-avatar-initials', A + 'annotations/queues/create-queue.mdx', 'Queue members (nested objects with `id`, `user_id`, `name`, `email`, `role`).', 'Queue members (nested objects with `id`, `user_id`, `name`, `email`, `role`). Their initials fill the round avatars on the queue.', 'contract'),
     ('v4h-rows-per-page-picker', A + 'personas/listpersonas.mdx', 'Results per page. Defaults to `10`.', 'Results per page, matching the rows-per-page picker. Defaults to `10`.', 'contract'),
     # Ruling 77 (allowlist gate). Every variant from verify3 (tested head 60bb5c66), rebuilt from its
