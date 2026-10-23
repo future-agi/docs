@@ -195,3 +195,19 @@ test('with a verifier runs file only the labels it lists count as independent', 
   const listed = checkReviews(ledger, typed, { requireIndependent: true, verifierRuns: new Set(['verifier:typed-by-the-writer']) });
   assert.equal(listed.stats.independent, 2);
 });
+
+// Launch review (verify after ruling 105, P3, plant vp7-holds-plus-reviewed-false): delete-queue kept its
+// Holds and added "The archived queue." with basis reviewed; the gate refused only a gloss there.
+test('a reviewed sentence beside a generated Holds may only add a condition, an order, a page or null', () => {
+  const rel = 'annotations/queues/delete-queue.mdx';
+  const loc = `${rel}#response.result`;
+  for (const [text, ok] of [['The archived queue', false], ['The queue that was deleted', false], ['When the queue was already deleted, `archived` is still `true`', true], ['`null` when nothing was archived', true]]) {
+    const ledger = structuredClone(backend().ledger);
+    ledger.sentences[sentenceHash(text)] = { text, basis: 'reviewed', at: [loc], cite: [{ file: 'futureagi/model_hub/views/annotation_queues.py', lines: [3247, 3247], token: 'x' }] };
+    const r = edited(rel, '<ResponseField name="result" type="object">Holds:', `<ResponseField name="result" type="object">${text}. Holds:`, { ledger });
+    if (ok) assert.doesNotMatch(r, /names a wrapper field's object again/, text);
+    else assert.match(r, /names a wrapper field's object again/, text);
+  }
+  // The kept sentences on wrapper fields all qualify, so the committed pages pass.
+  for (const p of ['annotations/labels/list-labels.mdx', 'annotations/queues/list-queues.mdx', 'datasets/run-prompt/tts-voices.mdx', 'run-tests/gettestexecutions.mdx', 'agent-versions/getversioncallexecutions.mdx', 'custom-eval-configs/list-configs-filtered.mdx', 'annotations/scores/get-scores-for-source.mdx', 'annotations/queues/find-queues-for-source.mdx']) assert.equal(committed(p), '', p);
+});

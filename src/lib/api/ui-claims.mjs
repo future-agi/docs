@@ -19,6 +19,10 @@
  */
 
 export const UI_SURFACE = /\b(?:dashboard|console|UI|user interface|front[- ]?end|editor|screen|buttons?|tabs?|cards?|tiles?|widgets?|modals?|dialogs?|drawers?|sidebar|side panel|panels?|menus?|drop-?downs?|pickers?|toolbar|toggles?|checkbox(?:es)?|click(?:s|ed|ing)?|taps?|web app|app)\b/i;
+// What a screen draws or how a person works it (verify after ruling 105, P3: six UI sentences with no
+// surface word above survived): boxes, tables, charts, toasts, banners, highlighting, colours, keys,
+// and a named view ("the run view"; a bare "view" is Django's and stays).
+export const UI_RENDERING = /\b(?:(?:search |text |input |list |check |combo |select )?box(?:es)?|tables?|plot(?:s|ted|ting)?|charts?|graphed|bars?|toasts?|banners?|highlight(?:s|ed|ing)?|gr[ae]y(?:ed|s)?(?: out)?|icons?|badges?|tooltips?|hover(?:s|ed|ing)?|scroll(?:s|ed|ing)?|pop-?ups?|keyboard|shortcuts?|hotkeys?|press(?:es|ed|ing)?|(?:yellow|red|green|blue|orange|purple|grey|gray)|displayed|displays|(?:run|list|detail|table|grid|card|kanban|tree|split|settings|trace|session|queue|dataset|persona|summary) views?)\b/i;
 // "page" as paging, not a screen: after one of these words, or before one of the AFTER words.
 const PAGING_BEFORE = new Set(['next', 'previous', 'prev', 'first', 'last', 'current', 'one', 'each', 'a', 'an', 'per', 'this', 'that', 'same', 'the', 'every', 'single', 'any', 'another', 'its', 'which', 'what', 'zero', 'indexed', 'based', 'requested', 'whole']);
 const PAGING_AFTER = /^(?:numbers?|sizes?|of|parameters?|query|token|cursor|count|limit|\d)/i;
@@ -28,7 +32,7 @@ const plain = (text) => String(text).replace(/`[^`]*`/g, ' ').replace(/\(https?:
 /** The UI surfaces a sentence names: [string]. */
 export function uiSurfaces(text) {
   const t = plain(text);
-  const out = [...t.matchAll(new RegExp(UI_SURFACE.source, 'gi'))].map((m) => m[0]);
+  const out = [...t.matchAll(new RegExp(UI_SURFACE.source, 'gi')), ...t.matchAll(new RegExp(UI_RENDERING.source, 'gi'))].map((m) => m[0]);
   for (const m of t.matchAll(/(\S+)\s+page\b\s*(\S*)/gi)) {
     const before = m[1].toLowerCase().replace(/[^a-z-]/g, '');
     if (!PAGING_BEFORE.has(before) && !/-(?:indexed|based)$/.test(before) && !PAGING_AFTER.test(m[2])) out.push(`${m[1]} page`);

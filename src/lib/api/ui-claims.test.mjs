@@ -44,3 +44,24 @@ test('an API page makes no UI claim at all: a frontend citation excuses none (ru
   assert.match(out, /"The persona editor lists these values" at a\.mdx#body\.accent, b\.mdx#body\.accent/);
   assert.equal(out.split('\n').length, 4, 'one problem per entry; the plain KPI sentence passes');
 });
+
+// Launch review (verify after ruling 105, P3): six UI sentences with no surface word survived, each with
+// its own self-signed ledger entry; the vocabulary now knows what a screen draws and how a person works it.
+test('rendering and interaction words are UI claims; Django views and data words are not', () => {
+  for (const t of [
+    'The search box above the persona table matches the same way',
+    'The run summary plots it as a bar',
+    'A toast repeats it after the import',
+    'The same text appears in the yellow banner',
+    'Matching personas are highlighted and the rest are greyed out',
+    'Press R in the run view to refresh it',
+  ]) assert.ok(uiSurfaces(t).length, t);
+  for (const t of [
+    'The view answers 400 when the body is not JSON',
+    'Display name for the agent',
+    'Each row of the dataset holds one value per column',
+    'Filter by agent type, search by name or assistant ID',
+    'Auto-generate a conversation graph from the agent definition or prompt template',
+    'Soft-deleted eval runs are skipped in both aggregations',
+  ]) assert.deepEqual(uiSurfaces(t), [], t);
+});

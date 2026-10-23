@@ -44,6 +44,9 @@ const pageName = (rel) => (rel.startsWith(API_DIR) ? rel.slice(API_DIR.length) :
 const REQUEST_SLOT = /^(?:body|query|path|tryit)\./;
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// What a hand sentence beside a generated Holds may add (verify after ruling 105, P3: "The archived
+// queue." beside delete-queue's Holds, basis reviewed, passed; the gate refused only a gloss there).
+export const WRAPPER_QUALIFIER = /\b(?:when|if|unless|only|null|empty|ordered|sorted|newest|oldest|first|last|page|paginated|none|at most|up to|by default)\b/i;
 
 /**
  * What a hand sentence restates of the facts a field already shows: its default (a generated
@@ -133,6 +136,9 @@ export function checkTruth(pages, factsOf, ledger) {
       if (!entry.at.includes(loc)) { problems.push(`${at}: "${s.text.slice(0, 100)}" is in ${LEDGER_FILE} for ${entry.at.slice(0, 3).join(', ')}${entry.at.length > 3 ? ', ...' : ''}, not for ${loc}`); continue; }
       if (f?.pathId && entry.basis === 'gloss') { problems.push(`${at}: "${s.text.slice(0, 100)}" is a gloss on a path parameter the handler looks up; its generated "${generated.find((g) => /^The ID of/.test(g))}." names it, and a gloss may not name it again (remove it)`); continue; }
       if (f?.holds && entry.basis === 'gloss') { problems.push(`${at}: "${s.text.slice(0, 100)}" is a gloss on a wrapper field; its generated "${generated.find((g) => /holds:/i.test(g))}." lists what it holds, and a gloss may not say it again (remove it)`); continue; }
+      // A wrapper field is generated, never glossed (ruling 105): a reviewed sentence beside its Holds
+      // may only say what the list cannot (a condition, an order, a page, null), not name the object again.
+      if (f?.holds && !WRAPPER_QUALIFIER.test(s.text.replace(/`[^`]*`/g, ' '))) { problems.push(`${at}: "${s.text.slice(0, 100)}" names a wrapper field's object again; its generated "${generated.find((g) => /holds:/i.test(g))}." says what it holds, and a sentence beside it may only add a condition, an order, a page or null (remove it, or say that)`); continue; }
       if (FIELD_SLOT.test(s.slot)) {
         const tokens = (entry.cite || []).filter((c) => !c?.at || c.at.includes(loc)).map((c) => c.token);
         if (isTautology(s.text, s.slot, s.type, [...tokenClassNames(tokens), ...(pg.handlerClass ? [pg.handlerClass] : [])])) { problems.push(`${at}: "${s.text.slice(0, 100)}" only restates the field's name, type or class; say what it adds (cited), or remove it`); continue; }
