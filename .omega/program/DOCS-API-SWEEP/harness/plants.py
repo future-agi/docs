@@ -326,6 +326,14 @@ if os.path.exists(R105):
     for pid, edits, expect, resign in json.load(open(R105)):
         PLANTS.append((pid, edits, None, None, expect))
         RESIGN_EXPECT[pid] = resign
+# Fix round 1 after ruling 105 (verify after ruling 105, C-DOCS-API-SWEEP r105 verify): the verifier's
+# eight review-only survivors and two correction demos, recreated from the verdict text, and this round's
+# classes (Holds from the serializer, requirement citations, every citation in reach), same format.
+R106 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plants-r106.json')
+if os.path.exists(R106):
+    for pid, edits, expect, resign in json.load(open(R106)):
+        PLANTS.append((pid, edits, None, None, expect))
+        RESIGN_EXPECT[pid] = resign
 # RESIGN=1: after each plant's edits, sign every unreviewed ledger entry (docs-truth.mjs --sign), as a
 # careless reviewer would; the plant is then caught only by the structural checks.
 RESIGN = os.environ.get('RESIGN') == '1'
