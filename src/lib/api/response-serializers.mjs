@@ -11,9 +11,6 @@
  *   - a field whose attribute (or dict key) is missing is skipped (SkipField) when it is not required
  *     and has no default and no allow_null. Such a key is CONDITIONAL: Holds, which lists the keys
  *     the response always holds, leaves it out (a reviewed sentence may say when it is there):
- *       * in a plain Serializer (one that documents a dict the view builds, or serializes one), a
- *         declared field with `required=False` (its default= or allow_null= would fill the key only
- *         when the serializer itself serializes, which a documenting serializer does not);
  *       * in a ModelSerializer, a declared read-only value field (not a nested serializer, not a
  *         SerializerMethodField) with an explicit `required=False`, no `source=`, no `default=` and
  *         no `allow_null=True`, whose name is no attribute of Meta.model (a field, property or method
@@ -22,13 +19,19 @@
  *         read as sent, because a documenting ModelSerializer (RunTestResponseSerializer, "a pure
  *         output contract" for a RunTestSerializer that nests `scenarios_detail`) declares computed
  *         keys that way.
+ *   - in a plain Serializer, which mostly documents a dict the handler builds and never runs, a
+ *     declared field with `required=False` is MARKED (`marked`): the marker sets only the schema's
+ *     required list, so it decides nothing. Each marked key needs a decision in backend-evidence.json
+ *     `responseKeys`, proven from the handler's code (response-keys.mjs): "always" keeps it in Holds,
+ *     "sometimes" makes it conditional.
  * Fields DRF builds from Meta.fields (model fields) are always sent. A serializer (or a backend base)
  * with its own to_representation builds its keys itself, so no fact is read from it
  * (`ownRepresentation`). Read as text; no Python is run.
  *
  * The facts are resolved under --git (resolveResponseSerializers) for every swagger definition behind
- * a page's response, and committed in backend-views.json `responseSerializers`, so the offline gate
- * applies them too (applyResponseFacts).
+ * a page's response, and committed in backend-views.json `responseSerializers` (with the pages
+ * whose response holds each one), so the offline gate applies them too (applyResponseFacts, after
+ * response-keys.mjs factsWithDecisions).
  *
  * Launch review (DOCS-API-SWEEP verify after ruling 105, 2026-10-23, finding 1, P2): createpersona,
  * updatepersona and duplicatepersona listed `profession`, `language` and `custom_properties`
@@ -36,11 +39,16 @@
  * `annotator_roles` (write_only) and the four annotated counts (AnnotationQueueSerializer); create-label
  * and restore-label listed `trace_annotations_count` and `annotation_count` (annotated only by
  * get_queryset under include_usage_count).
+ * Its verify (2026-10-23, finding 1, P2): reading `required=False` on a plain Serializer as "may be
+ * missing" dropped keys 14 pages' handlers always send (bulk-annotate-spans `errors` and `warnings`,
+ * get-analytics `user_id`, `name` and `last_active`, get-annotate-detail `next_item_id`), and the
+ * gate refused the true complete lists. The marker now asks for a proven decision instead.
  */
 import { classBases, classMethods } from './python-source.mjs';
 import { classResolver } from './python-calls.mjs';
 import { opKey } from './backend-contract.mjs';
 import { pageResponseShape } from './response-holds.mjs';
+import { checkResponseKeys, factsWithDecisions } from './response-keys.mjs';
 
 const strip = (src) => String(src || '').replace(/("""|''')[\s\S]*?\1/g, '""').split('\n').map((l) => l.replace(/(^|\s)#.*$/, '')).join('\n');
 
@@ -117,7 +125,8 @@ export function modelAttributes(found, resolveClass, depth = 0) {
 }
 
 /**
- * { writeOnly: [names], conditional: [names] } for a resolved serializer class ({ file, source }).
+ * { writeOnly: [names], conditional: [names], marked?: [names] } for a resolved serializer class
+ * ({ file, source }).
  * `resolveClass`: python-calls.mjs classResolver over the backend files.
  */
 export function serializerResponseFacts(found, resolveClass) {
@@ -140,22 +149,22 @@ export function serializerResponseFacts(found, resolveClass) {
   }
   const writeOnly = [];
   const conditional = [];
+  const marked = [];
   for (const n of names) {
     const call = decl.get(n);
     if (extraWrite.has(n) || (call && kwTrue(call, 'write_only'))) { writeOnly.push(n); continue; }
     if (!call) continue;
     const type = /^[\w.]+/.exec(call)[0].split('.').pop();
-    // A plain Serializer mostly documents a dict the view builds, so its own default= or allow_null=
-    // says nothing about the dict: an explicit required=False is the backend's word that the key may be
-    // missing.
-    if (!model) { if (kwFalse(call, 'required')) conditional.push(n); continue; }
+    // A plain Serializer mostly documents a dict the view builds: its required=False (and its own
+    // default= or allow_null=) says nothing about the dict, so a marked key waits for a decision.
+    if (!model) { if (kwFalse(call, 'required')) marked.push(n); continue; }
     if (/SerializerMethodField$/.test(type) || kw(call, 'default') || kwTrue(call, 'allow_null')) continue;
     // A ModelSerializer: a read-only value field the model does not hold.
     const readOnly = kwTrue(call, 'read_only') || extraRead.has(n) || /^(?:ReadOnlyField)$/.test(type);
     if (!readOnly || /Serializer$/.test(type) || kw(call, 'source')) continue;
     if (kwFalse(call, 'required') && !attrs?.has(n)) conditional.push(n);
   }
-  return { writeOnly, conditional };
+  return marked.length ? { writeOnly, conditional, marked } : { writeOnly, conditional };
 }
 
 /** The serializer class behind swagger definition `ref`, resolved from `file`'s imports: { file, source, name } or null. */
@@ -197,15 +206,18 @@ export function shapeRefs(shape, parent = null, out = [], seen = new Set()) {
 
 /**
  * Resolve the serializers behind every page's response definitions. `roots`: [{ rel, shape, viewFile }].
- * Returns { entries: { ref: { serializer, file, writeOnly, conditional } }, problems }.
+ * Returns { entries: { ref: { serializer, file, writeOnly, conditional, marked?, pages } }, problems }.
  */
 export function resolveResponseSerializers(roots, readFile) {
   const resolveClass = classResolver(readFile);
   const entries = {};
   const problems = [];
   const fileOf = new Map();
+  const pagesOf = new Map();
   for (const { rel, shape, viewFile } of roots) {
     for (const { ref, parent } of shapeRefs(shape)) {
+      if (!pagesOf.has(ref)) pagesOf.set(ref, new Set());
+      pagesOf.get(ref).add(rel);
       if (entries[ref]) continue;
       const from = (parent && fileOf.get(parent)) || viewFile;
       const found = serializerClassFor(ref, from, readFile, resolveClass) || (from !== viewFile ? serializerClassFor(ref, viewFile, readFile, resolveClass) : null);
@@ -214,6 +226,7 @@ export function resolveResponseSerializers(roots, readFile) {
       entries[ref] = { serializer: found.name, file: found.file, ...serializerResponseFacts(found, resolveClass) };
     }
   }
+  for (const [ref, e] of Object.entries(entries)) e.pages = [...pagesOf.get(ref)].sort();
   return { entries: Object.fromEntries(Object.entries(entries).sort(([a], [b]) => a.localeCompare(b))), problems };
 }
 
@@ -281,11 +294,20 @@ export function responseRoots(pages, contracts, evidence, lookup, views) {
  * The facts the checks apply, and the problems and notes of getting them. With the backend's files
  * (`readFile`) they are resolved fresh and compared with the committed ones (`committed`, from
  * backend-views.json): a difference is a problem at the views commit (`sameCommit`), a note at any
- * other. Offline the committed facts apply. Returns { facts, problems, notes }.
+ * other. Offline the committed facts apply. The decisions of backend-evidence.json `responseKeys` are
+ * checked against them (response-keys.mjs; their chains re-read with `readFile`). Returns { facts (to
+ * commit), applied (with the decisions: what the checks apply), problems, notes }.
  */
 export function responseSerializerFacts({ pages, contracts, evidence, lookup, views, readFile = null, committed = null, sameCommit = true }) {
-  if (!readFile) return { facts: committed || {}, problems: committed ? [] : ['src/data/api/backend-views.json: no responseSerializers (run with --git <repo> --ref <the Reference commit> --write-views)'], notes: [] };
+  const keys = (facts) => checkResponseKeys(evidence?.responseKeys, facts, views, readFile);
+  if (!readFile) {
+    const facts = committed || {};
+    return { facts, applied: factsWithDecisions(facts, evidence?.responseKeys), problems: committed ? keys(facts) : ['src/data/api/backend-views.json: no responseSerializers (run with --git <repo> --ref <the Reference commit> --write-views)'], notes: [] };
+  }
   const fresh = resolveResponseSerializers(responseRoots(pages, contracts, evidence, lookup, views), readFile);
   const drift = diffResponseSerializers(committed, fresh.entries);
-  return { facts: fresh.entries, problems: [...fresh.problems, ...(sameCommit ? drift : [])], notes: sameCommit ? [] : drift };
+  return { facts: fresh.entries, applied: factsWithDecisions(fresh.entries, evidence?.responseKeys), problems: [...fresh.problems, ...(sameCommit ? drift : []), ...keys(fresh.entries)], notes: sameCommit ? [] : drift };
 }
+
+/** The facts every reader of the committed files applies: backend-views.json's with the evidence's decisions. */
+export const committedResponseFacts = (views, evidence) => factsWithDecisions(views?.responseSerializers || {}, evidence?.responseKeys);

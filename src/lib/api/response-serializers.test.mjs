@@ -100,8 +100,10 @@ test('a ModelSerializer: write-only fields never sent; read-only values the mode
   for (const a of ['name', 'project', 'project_id', 'display_name', 'created_at', 'deleted', 'id']) assert.ok(attrs.has(a), a);
 });
 
-test('a plain Serializer: an explicit required=False key may be missing; a default= one stays', () => {
-  assert.deepEqual(serializerResponseFacts(found('QueueUsageResultSerializer'), resolveClass), { writeOnly: [], conditional: ['stats', 'error'] });
+// Fix round 2 after ruling 105 (verify finding 1, P2): on a plain (documenting) Serializer required=False
+// only sets the schema's required list; reading it as "may be missing" dropped keys handlers always send.
+test('a plain Serializer: an explicit required=False key is marked for a decision, not made conditional', () => {
+  assert.deepEqual(serializerResponseFacts(found('QueueUsageResultSerializer'), resolveClass), { writeOnly: [], conditional: [], marked: ['stats', 'error'] });
   assert.deepEqual(serializerResponseFacts(found('QueueCustomSerializer'), resolveClass), { writeOnly: [], conditional: [], ownRepresentation: true }, 'a to_representation of its own: no facts');
 });
 
@@ -112,8 +114,8 @@ test('resolved from the view file, nested definitions from their parent serializ
   const root = { kind: 'object', props: { status: { kind: 'boolean' }, result: queueShape() } };
   const r = resolveResponseSerializers([{ rel: 'src/pages/docs/api/q.mdx', shape: root, viewFile: 'futureagi/core/views.py' }], readFile);
   assert.deepEqual(r.problems, []);
-  assert.deepEqual(r.entries.Queue, { serializer: 'QueueSerializer', file: 'futureagi/core/serializers.py', writeOnly: ['label_ids', 'token'], conditional: ['label_count'] });
-  assert.deepEqual(r.entries.QueueLabelNested, { serializer: 'QueueLabelNestedSerializer', file: 'futureagi/core/serializers.py', writeOnly: ['secret'], conditional: [] });
+  assert.deepEqual(r.entries.Queue, { serializer: 'QueueSerializer', file: 'futureagi/core/serializers.py', writeOnly: ['label_ids', 'token'], conditional: ['label_count'], pages: ['src/pages/docs/api/q.mdx'] });
+  assert.deepEqual(r.entries.QueueLabelNested, { serializer: 'QueueLabelNestedSerializer', file: 'futureagi/core/serializers.py', writeOnly: ['secret'], conditional: [], pages: ['src/pages/docs/api/q.mdx'] });
   const applied = applyResponseFacts(root, r.entries);
   const result = applied.props.result;
   assert.equal(holdsSentence(wrapperOf(result)), 'Holds: `id`, `name`, `project`, `labels`, `item_total`, `display_name`, `deleted`, `owner_name`, `viewer_role`, `created_at`');

@@ -32,7 +32,7 @@ import { readApiSources, readContractPages, loadEvidence, loadViews } from './ap
 import { requestsFromReference, requestsFromSwagger } from '../../src/lib/api/request-contract.mjs';
 import { contractsFromReference, contractsFromSwagger, schemaLookupFromReference, schemaLookupFromSwagger } from '../../src/lib/api/backend-contract.mjs';
 import { truthInputs } from '../../src/lib/api/truth-inputs.mjs';
-import { contractsWithResponseFacts } from '../../src/lib/api/response-serializers.mjs';
+import { committedResponseFacts, contractsWithResponseFacts } from '../../src/lib/api/response-serializers.mjs';
 import { pageSentences } from '../../src/lib/api/page-sentences.mjs';
 import { fixCollapsibleTitles, isTemplateShaped, renderTemplates, rewritePage, rewriteTryitPaths } from '../../src/lib/api/templates.mjs';
 import { responseSections } from '../../src/lib/api/page-contract.mjs';
@@ -46,10 +46,12 @@ export function inputsAt(root, b) {
   const swagger = b.kind === 'swagger';
   const requests = swagger ? requestsFromSwagger(b.doc) : requestsFromReference(b.doc);
   const views = loadViews(root);
-  // The committed serializer facts (backend-views.json, written by api-contract-check --write-views).
+  // The committed serializer facts (backend-views.json, written by api-contract-check --write-views),
+  // with the evidence's responseKeys decisions, as the gate applies them.
   const lookup = swagger ? schemaLookupFromSwagger(b.doc) : schemaLookupFromReference(b.doc);
-  const applied = contractsWithResponseFacts(swagger ? contractsFromSwagger(b.doc) : contractsFromReference(b.doc), lookup, views.responseSerializers || {});
-  return truthInputs(readContractPages(root), readApiSources(root), requests, views.pages || {}, loadEvidence(root), lookup, applied.contracts, { lossyShapes: !swagger, responseLookup: applied.lookup });
+  const evidence = loadEvidence(root);
+  const applied = contractsWithResponseFacts(swagger ? contractsFromSwagger(b.doc) : contractsFromReference(b.doc), lookup, committedResponseFacts(views, evidence));
+  return truthInputs(readContractPages(root), readApiSources(root), requests, views.pages || {}, evidence, lookup, applied.contracts, { lossyShapes: !swagger, responseLookup: applied.lookup });
 }
 
 /** Rewrite the pages under `root`; returns { changed: [rel], dropped: [string], skipped: [string] }. */

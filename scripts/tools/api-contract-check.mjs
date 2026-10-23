@@ -343,13 +343,14 @@ function main() {
       process.exit(2);
     }
     if (committed.commit !== refCommit) problems.push(`${VIEWS_FILE} was resolved at ${committed.commit}, the REST Reference data is ${refCommit}; run with --git <repo> --ref ${refCommit} --write-views`);
-    rs = responseSerializerFacts({ committed: committed.responseSerializers });
+    rs = responseSerializerFacts({ committed: committed.responseSerializers, evidence, views });
   }
   problems.push(...rs.problems);
   notes.push(...rs.notes);
-  // Every response shape below loses its serializer's write-only keys and marks its conditional ones.
-  // (A request body read through the same schema keeps them: `lookup` stays the declared one.)
-  const applied = contractsWithResponseFacts(declared, declaredLookup, rs.facts);
+  // Every response shape below loses its serializer's write-only keys and marks its conditional ones
+  // (with the evidence's responseKeys decisions). A request body read through the same schema keeps
+  // them: `lookup` stays the declared one.
+  const applied = contractsWithResponseFacts(declared, declaredLookup, rs.applied);
   contracts = applied.contracts;
   const lookup = declaredLookup;
   const responseLookup = applied.lookup;

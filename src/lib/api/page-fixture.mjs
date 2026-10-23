@@ -16,7 +16,7 @@ import { contractsFromReference, schemaLookupFromReference } from './backend-con
 import { readPageContract } from './page-contract.mjs';
 import { readPageRequest } from './page-request.mjs';
 import { loadLedger } from './truth-ledger.mjs';
-import { contractsWithResponseFacts } from './response-serializers.mjs';
+import { committedResponseFacts, contractsWithResponseFacts } from './response-serializers.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 export const API = 'src/pages/docs/api/';
@@ -28,11 +28,12 @@ export function backend() {
   const b = loadBackendSource({ root: ROOT });
   const views = loadViews(ROOT);
   const lookup = schemaLookupFromReference(b.doc);
-  // The committed serializer facts, as the gate applies them (response-serializers.mjs).
-  const applied = contractsWithResponseFacts(contractsFromReference(b.doc), lookup, views.responseSerializers || {});
+  // The committed serializer facts with the evidence's decisions, as the gate applies them.
+  const evidence = loadEvidence(ROOT);
+  const applied = contractsWithResponseFacts(contractsFromReference(b.doc), lookup, committedResponseFacts(views, evidence));
   cached = {
     contracts: applied.contracts, requests: requestsFromReference(b.doc), lookup, responseLookup: applied.lookup,
-    views: views.pages, evidence: loadEvidence(ROOT), ledger: loadLedger(ROOT), nav: loadNav(ROOT),
+    views: views.pages, evidence, ledger: loadLedger(ROOT), nav: loadNav(ROOT),
   };
   return cached;
 }
