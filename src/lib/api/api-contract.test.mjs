@@ -476,3 +476,11 @@ test('a PATCH served by partial_update may not mark a field required', async () 
   const { edited: edit } = await import('./page-fixture.mjs');
   assert.match(edit('personas/updatepersona.mdx', '<ParamField body="name" type="string" optional>', '<ParamField body="name" type="string" required>'), /body field name: the page marks it required; PersonaViewSet.partial_update validates a partial update, which requires no field/);
 });
+
+// Verify finding 2d in general: a request schema that lists no required field is a fact (every field
+// optional), not an unknown, so a required mark on any of its fields fails.
+test('a required mark fails when the request schema lists no required field', async () => {
+  const { edited: edit } = await import('./page-fixture.mjs');
+  assert.match(edit('annotations/items/complete-item.mdx', '<ParamField body="exclude" type="array" optional>', '<ParamField body="exclude" type="array" required>'), /body field exclude: the page marks it required; the backend has it optional/);
+  assert.match(edit('annotations/items/add-items.mdx', '<ParamField body="items" type="array of objects">', '<ParamField body="items" type="array of objects" required>'), /body field items: the page marks it required; the backend has it optional/);
+});

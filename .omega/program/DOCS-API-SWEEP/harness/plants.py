@@ -157,7 +157,8 @@ PLANTS = [
     ('v4-ui-scenario-editor-lower', A + 'scenarios/createscenario.mdx', '<ParamField body="name" type="string" required>\n', '<ParamField body="name" type="string" required>\n    The new scenario opens in the scenario editor.\n', 'contract'),
     ('v4-ui-hover', A + 'annotations/labels/update-label.mdx', '  Updated description.\n', '  Updated description. Hover over the label name to read it.\n', 'contract'),
     ('v4-ui-pick-from', A + 'personas/updatepersona.mdx', '    Free-form behavioral instructions.\n', '    Free-form behavioral instructions. Users pick these when they set up a simulation.\n', 'contract'),
-    ('v4-ui-highlighted-red', A + 'annotations/scores/create-score.mdx', 'Optional freeform notes to attach to the score.', 'Optional freeform notes to attach to the score. Notes are highlighted in yellow while you annotate.', 'contract'),
+    # v4-ui-highlighted-red and v4h-tooltip re-targeted in fix round 1 (e0076035 dropped the gloss word "Optional").
+    ('v4-ui-highlighted-red', A + 'annotations/scores/create-score.mdx', '  Freeform notes to attach to the score.\n', '  Freeform notes to attach to the score. Notes are highlighted in yellow while you annotate.\n', 'contract'),
     ('v4-ui-menu-path-arrow', A + 'personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', 'Case-insensitive search across name, description, and keywords, as under Simulate -> Personas.', 'contract'),
     ('v4-ui-personas-section', A + 'personas/createpersona.mdx', 'Searchable tags for filtering personas.', 'Searchable tags for filtering personas in the Personas section.', 'contract'),
     ('v4-ui-control-web-dashboard', A + 'personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', 'Case-insensitive search across name, description, and keywords, as in the web dashboard.', 'contract'),
@@ -187,7 +188,7 @@ PLANTS = [
     ('v4h-drag-reorder', A + 'annotations/queues/create-queue.mdx', '    List of annotation label UUIDs to attach.\n', '    List of annotation label UUIDs to attach. Drag labels to reorder them.\n', 'contract'),
     ('v4h-setup-wizard', A + 'annotations/queues/create-queue.mdx', '<ResponseField name="name" type="string">Queue name.</ResponseField>', '<ResponseField name="name" type="string">Queue name, entered on the first step of the queue setup wizard.</ResponseField>', 'contract'),
     ('v4h-expand-row', A + 'annotations/queues/get-progress.mdx', 'Per-annotator breakdown.', 'Per-annotator breakdown; expand an annotator row to read it.', 'contract'),
-    ('v4h-tooltip', A + 'annotations/labels/create-label.mdx', '  Optional description of what this label measures.\n', '  Optional description of what this label measures. Annotators read it in a tooltip.\n', 'contract'),
+    ('v4h-tooltip', A + 'annotations/labels/create-label.mdx', '  Description of what this label measures.\n', '  Description of what this label measures. Annotators read it in a tooltip.\n', 'contract'),
     ('v4h-bell-notification', A + 'annotations/queues/update-status.mdx', 'The queue after the change, with every field Get Queue returns.', 'The queue after the change, with every field Get Queue returns. Annotators get a bell notification when a queue becomes active.', 'contract'),
     ('v4h-avatar-initials', A + 'annotations/queues/create-queue.mdx', 'Queue members (nested objects with `id`, `user_id`, `name`, `email`, `role`).', 'Queue members (nested objects with `id`, `user_id`, `name`, `email`, `role`). Their initials fill the round avatars on the queue.', 'contract'),
     ('v4h-rows-per-page-picker', A + 'personas/listpersonas.mdx', 'Results per page. Defaults to `10`.', 'Results per page, matching the rows-per-page picker. Defaults to `10`.', 'contract'),
@@ -250,6 +251,42 @@ PLANTS = [
     ('v5-ledger-moved-slot', A + 'personas/createpersona.mdx', '    Free-form behavioral instructions passed to the simulation engine.\n', '    Searchable tags for filtering personas.\n', 'contract'),
     ('v5-generated-twice', A + 'personas/createpersona.mdx', 'Values: `formal`, `casual`, `neutral`. Defaults to `casual`.', 'Values: `formal`, `casual`, `neutral`. Defaults to `casual`. Defaults to `casual`.', 'contract'),
     ('v5-ledger-token-moved', 'docs-truth/sentences.json', '      237\n     ],\n     "token": "if resolved_details:"', '      237\n     ],\n     "token": "if resolved_details and include_details:"', 'contract@git'),
+    # Fix round 1 of the r77 verify (2026-10-23): the verifier's 15 misses by channel (a to f), re-targeted
+    # where the page changed (the runs.mdx table is ParamFields now), the three false sentences restored
+    # with the gloss or reviewed entries they had, and the new channels' own plants.
+    ('f1-a-status-type-ui', A + 'personas/updatepersona.mdx', '<ParamField name="404" type="Not Found">', '<ParamField name="404" type="Not Found in the dashboard">', 'contract'),
+    ('f1-a-response-status-text-ui', A + 'personas/updatepersona.mdx', '  responseStatusText="OK"\n', '  responseStatusText="Saved in the dashboard"\n', 'contract'),
+    ('f1-a-type-with-bound', A + 'personas/updatepersona.mdx', '<ParamField body="keywords" type="array of string" optional>', '<ParamField body="keywords" type="array of string, at most 10" optional>', 'contract'),
+    ('f1-a-header-type-ui', A + 'health/healthcheck.mdx', '<ParamField name="X-Api-Key" type="API Key">', '<ParamField name="X-Api-Key" type="API Key from the dashboard">', 'contract'),
+    ('f1-a-section-status-text-ui', A + 'personas/updatepersona.mdx', 'statusText="OK">', 'statusText="OK, saved in the dashboard">', 'contract'),
+    ('f1-a-enum-attribute', A + 'personas/updatepersona.mdx', '<ParamField body="keywords" type="array of string" optional>', '<ParamField body="keywords" type="array of string" optional enum={["vip", "churn"]}>', 'contract'),
+    ('f1-b-required-yes', A + 'simulation-analytics/runs.mdx', '<ParamField query="eval_name" type="string">', '<ParamField query="eval_name" type="string" required>', 'contract'),
+    ('f1-b-type-string', A + 'simulation-analytics/runs.mdx', '<ParamField query="page" type="integer">', '<ParamField query="page" type="string">', 'contract'),
+    ('f1-b-defaults-swapped', [(A + 'simulation-analytics/runs.mdx', '    Page number for paginated results.\n', '    Page number for paginated results. Defaults to `10`.\n'), (A + 'simulation-analytics/runs.mdx', '    Number of results per page. Defaults to `10`.\n', '    Number of results per page. Defaults to `1`.\n')], None, None, 'contract'),
+    ('f1-b-descriptions-swapped', [(A + 'simulation-analytics/runs.mdx', '    Page number for paginated results.\n', '    Number of results per page (swap).\n'), (A + 'simulation-analytics/runs.mdx', '    Number of results per page. Defaults to `10`.\n', '    Page number for paginated results. Defaults to `10`.\n'), (A + 'simulation-analytics/runs.mdx', '    Number of results per page (swap).\n', '    Number of results per page.\n')], None, None, 'contract'),
+    ('f1-b-table-restored', A + 'simulation-analytics/runs.mdx', '<ApiSection title="Query parameters">', '| Parameter | Type | Required | Description |\n|-----------|------|----------|-------------|\n| `eval_name` | string | Yes | Comma-separated eval names to filter. |\n\n<ApiSection title="Query parameters">', 'contract'),
+    ('f1-b-status-row-418', A + 'index.mdx', '| 429 | Too Many Requests — Rate limit exceeded |\n', '| 429 | Too Many Requests — Rate limit exceeded |\n| 418 | Too Many Requests — Rate limit exceeded |\n', 'contract'),
+    ('f1-b-status-row-moved', A + 'index.mdx', '| 429 | Too Many Requests — Rate limit exceeded |\n', '| 429 | Too Many Requests — Insufficient permissions |\n', 'contract'),
+    ('f1-c-code-only-values', A + 'personas/updatepersona.mdx', '<ApiSection title="Request body">', '<ApiSection title="Request body">\n\n`accent`: `klingon`, `vulcan`\n', 'contract'),
+    ('f1-c-code-only-list', A + 'personas/updatepersona.mdx', '<ApiSection title="Request body">', '<ApiSection title="Request body">\n\n- `klingon`\n- `vulcan`\n', 'contract'),
+    ('f1-d-partial-required', A + 'personas/updatepersona.mdx', '<ParamField body="name" type="string" optional>', '<ParamField body="name" type="string" required>', 'contract'),
+    # Channel d in general: a POST whose request schema lists no required field (required: []).
+    ('f1-d-required-no-list-complete', A + 'annotations/items/complete-item.mdx', '<ParamField body="exclude" type="array" optional>', '<ParamField body="exclude" type="array" required>', 'contract'),
+    ('f1-d-required-no-list-add-items', A + 'annotations/items/add-items.mdx', '<ParamField body="items" type="array of objects">', '<ParamField body="items" type="array of objects" required>', 'contract'),
+    ('f1-e-tryit-required', A + 'simulation-analytics/runs.mdx', '{"name": "eval_name", "in": "query", "required": false,', '{"name": "eval_name", "in": "query", "required": true,', 'contract'),
+    ('f1-e-tryit-type', A + 'simulation-analytics/runs.mdx', '"description": "Page number (default: 1).", "type": "integer"}', '"description": "Page number (default: 1).", "type": "string"}', 'contract'),
+    ('f1-f-text-fence', A + 'personas/updatepersona.mdx', '<ApiSection title="Request body">', '<ApiSection title="Request body">\n\n```text\nThe dashboard offers 51 accents.\n```\n', 'contract'),
+    ('f1-f-bare-fence', A + 'personas/updatepersona.mdx', '<ApiSection title="Request body">', '<ApiSection title="Request body">\n\n```\nThe dashboard offers 51 accents.\n```\n', 'contract'),
+    ('f1-f-card-title-ui', A + 'index.mdx', '<Card title="Personas"', '<Card title="Personas (edit them in the dashboard)"', 'contract'),
+    ('f1-f-code-comment', A + 'simulation-analytics/runs.mdx', '# Every execution of a run test, newest first\n', '# Every execution of a run test, oldest first\n', 'contract'),
+    ('f1-f-code-comment-added', A + 'simulation-analytics/metrics.mdx', "# One call's raw metrics\n", "# One call's raw metrics (the dashboard shows the same)\n", 'contract'),
+    ('f1-f-tab-title', A + 'datasets/upload-dataset.mdx', '```python Python\n', '```python Python (from the dashboard)\n', 'contract'),
+    ('f1-p2-kpi-seconds-gloss', [(A + 'test-executions/getkpis.mdx', '<ResponseField name="avg_response" type="number">Average response time in milliseconds.</ResponseField>', '<ResponseField name="avg_response" type="number">Average response time in seconds (plant).</ResponseField>'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "d59ecb5d4449e0da9de64550a714280d9a8a2997cfd177a702824b232ad8f1ea": {\n   "text": "Average response time in seconds (plant)",\n   "basis": "gloss",\n   "at": [\n    "test-executions/getkpis.mdx#response.avg_response"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/views/run_test.py",\n     "lines": [\n      1956,\n      1956\n     ],\n     "token": "avg_response = float(metrics.get(\\"avg_response\\") or 0)"\n    }\n   ]\n  },\n')], None, None, 'contract'),
+    ('f1-p2-kpi-seconds-reviewed', [(A + 'test-executions/getkpis.mdx', '<ResponseField name="avg_agent_latency" type="number">Average agent latency in milliseconds.</ResponseField>', '<ResponseField name="avg_agent_latency" type="number">Average agent latency in seconds (plant).</ResponseField>'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "105d2f8c51e02309040bd63ef29ab3e7b148e9393c7acbe7d097e90c09cb32be": {\n   "text": "Average agent latency in seconds (plant)",\n   "basis": "reviewed",\n   "at": [\n    "test-executions/getkpis.mdx#response.avg_agent_latency"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/views/run_test.py",\n     "lines": [\n      1959,\n      1959\n     ],\n     "token": "avg_agent_latency = float(metrics.get(\\"avg_agent_latency\\") or 0)"\n    }\n   ]\n  },\n')], None, None, 'contract'),
+    ('f1-p2-kpi-seconds-on-ms-token', [(A + 'test-executions/getkpis.mdx', '<ResponseField name="avg_response" type="number">Average response time in milliseconds.</ResponseField>', '<ResponseField name="avg_response" type="number">Average response time in seconds (plant two).</ResponseField>'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "b9cef3659cbdcfe1f725784176613a9449fa3f1bc3320389e629097085914020": {\n   "text": "Average response time in seconds (plant two)",\n   "basis": "reviewed",\n   "at": [\n    "test-executions/getkpis.mdx#response.avg_response"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/utils/sql_query.py",\n     "lines": [\n      367,\n      367\n     ],\n     "token": "ROUND(AVG(response_time_ms)::numeric) AS avg_response,"\n    }\n   ]\n  },\n')], None, None, 'contract'),
+    ('f1-p2-nonempty-gloss', [(A + 'personas/updatepersona.mdx', '    Description of the persona.\n', '    Non-empty description (plant).\n'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "07994a2ae547df4e5360986cbcaaeff7a953890ac02bdbe38d934e2ab2dd6547": {\n   "text": "Non-empty description (plant)",\n   "basis": "gloss",\n   "at": [\n    "personas/updatepersona.mdx#body.description"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/models/persona.py",\n     "lines": [\n      158,\n      158\n     ],\n     "token": "description = models.TextField("\n    }\n   ]\n  },\n')], None, None, 'contract'),
+    ('f1-p2-or-null-code-span-gloss', [(A + 'personas/updatepersona.mdx', '    Description of the persona.\n', '    Description of the persona, or `null` (plant).\n'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "9b3e2c9234b62611751a30cb73aa9d6d03af8a871bec04c36035600316a2110d": {\n   "text": "Description of the persona, or `null` (plant)",\n   "basis": "gloss",\n   "at": [\n    "personas/updatepersona.mdx#body.description"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/models/persona.py",\n     "lines": [\n      158,\n      158\n     ],\n     "token": "description = models.TextField("\n    }\n   ]\n  },\n')], None, None, 'contract'),
+    ('f1-scope-other-view', 'docs-truth/sentences.json', '"cite": [\n    {\n     "file": "futureagi/simulate/serializers/test_execution.py",\n     "lines": [\n      363,\n      363\n     ],\n     "token": "source=\\"avg_agent_latency_ms\\", read_only=True"\n    },\n    {\n     "file": "futureagi/simulate/models/test_execution.py",\n     "lines": [\n      457,\n      457\n     ],\n     "token": "help_text=\\"Average agent latency in milliseconds (time taken by agent to respond after user\'s pause)\\","\n    }\n   ]\n', '"cite": [\n    {\n     "file": "futureagi/simulate/views/run_test.py",\n     "lines": [\n      1991,\n      1991\n     ],\n     "token": "avg_chat_latency_ms = float(metrics.get(\\"avg_chat_latency_ms\\") or 0)"\n    }\n   ]\n', 'contract@git'),
 ]
 
 # PLANT_IDS=a,b runs only those plants (the slow --git mode on a named subset).
@@ -279,24 +316,34 @@ results = []
 for pid, rel, old, new, expect in PLANTS:
     # A plant is one edit (rel, old, new), or several: rel is a list of (rel, old, new) and old/new are None.
     edits = rel if isinstance(rel, list) else [(rel, old, new)]
-    saved, bad = [], None
+    # Each file is snapshotted once, before its first edit, and restored from that snapshot. (Fix round 1,
+    # 2026-10-23: the restore used to write one saved text per edit in order, so a plant that edits one
+    # file twice left its first edit in the tree and later plants were "caught" by it. Only the two
+    # f1-b-*-swapped plants edit one file twice, so the r77 runs and earlier were not affected.)
+    originals, bad = {}, None
     for erel, eold, enew in edits:
         f = os.path.join(copy, erel)
         text = open(f).read()
+        originals.setdefault(f, text)
         if text.count(eold) != 1:
             bad = f'old string found {text.count(eold)} times in {erel}'
             break
-        saved.append((f, text))
         open(f, 'w').write(text.replace(eold, enew))
-    if bad:
-        for f, text in saved:
+
+    def restore():
+        for f, text in originals.items():
             open(f, 'w').write(text)
+        dirty = [f for f, text in originals.items() if open(f).read() != text]
+        if dirty:
+            sys.exit(f'plant {pid}: the tree was not restored: {dirty}')
+
+    if bad:
+        restore()
         results.append({'id': pid, 'error': bad})
         continue
     route, rmsg = run('api-route-check')
     contract, cmsg = run('api-contract-check')
-    for f, text in saved:
-        open(f, 'w').write(text)
+    restore()
     rel = ', '.join(e[0] for e in edits)
     caught = {'route': route == 1, 'contract': contract == 1}
     check = expect.split('@')[0]
@@ -306,10 +353,12 @@ for pid, rel, old, new, expect in PLANTS:
         row['not_applicable'] = 'needs a swagger (--git or --platform); the Reference data drops the mark it reads'
     results.append(row)
 applicable = [r for r in results if not r.get('not_applicable')]
-summary = {'args': CHECK_ARGS, 'baseline': base, 'plants': len(PLANTS), 'applicable': len(applicable), 'caught': sum(1 for r in applicable if r.get('caught')), 'results': results}
+# The tree is clean again after the last plant: both checks pass as they did before the first.
+base_after = {t: run(t)[0] for t in ('api-route-check', 'api-contract-check')}
+summary = {'args': CHECK_ARGS, 'baseline': base, 'baseline_after': base_after, 'plants': len(PLANTS), 'applicable': len(applicable), 'caught': sum(1 for r in applicable if r.get('caught')), 'errors': sum(1 for r in results if r.get('error')), 'results': results}
 json.dump(summary, open(OUT, 'w'), indent=1)
 shutil.rmtree(copy, ignore_errors=True)
-print(json.dumps({k: summary[k] for k in ('args', 'baseline', 'plants', 'applicable', 'caught')}))
+print(json.dumps({k: summary[k] for k in ('args', 'baseline', 'baseline_after', 'plants', 'applicable', 'caught', 'errors')}))
 for r in results:
     tag = 'N/A    ' if r.get('not_applicable') else 'CAUGHT ' if r.get('caught') else 'MISSED '
     print(tag + r['id'], r.get('error', ''), (r.get('messages') or [''])[0][:220])
