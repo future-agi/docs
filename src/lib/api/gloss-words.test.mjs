@@ -1,0 +1,64 @@
+// A gloss uses naming words only (gloss-words.mjs). Launch review (DOCS-API-SWEEP fix-round-1 verify,
+// 2026-10-23, finding 1, P2): three published glosses stated effects no code has, and plants with a UI
+// attribution and an invented behaviour passed as glosses.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { checkGlossWords, codeRoots, glossWords, roots, ungroundedWords } from './gloss-words.mjs';
+import { normaliseSentence, sentenceHash } from './page-text.mjs';
+
+const ledgerOf = (rows) => ({
+  commit: 'abc',
+  sentences: Object.fromEntries(rows.map(([text, basis, at, cite]) => {
+    const t = normaliseSentence(text);
+    return [sentenceHash(t), { text: t, basis, at, cite }];
+  })),
+});
+const cite = (token, extra = {}) => ({ file: 'futureagi/x.py', lines: [1, 1], token, ...extra });
+
+test('the three false glosses of the verify fail on their effect words', () => {
+  assert.deepEqual(ungroundedWords('Array of dataset row UUIDs to restrict execution to specific data entries', 'run-tests/createruntest.mdx#body.dataset_row_ids', ['dataset_row_ids=validated_data.get("dataset_row_ids", []),']), ['restrict', 'execution', 'specific']);
+  assert.deepEqual(ungroundedWords('Whether to route evaluation requests through the AGI proxy', 'dataset-evals/create-custom-eval-template.mdx#body.config.proxy_agi', ['proxy_agi=validated_data.get("config", {}).get("proxy_agi", True),']), ['route', 'evaluation', 'through']);
+  assert.deepEqual(ungroundedWords('Response fields vary by agent type (voice vs. text)', 'test-executions/getkpis.mdx#path.test_execution_id', ['def get(self, request, test_execution_id, *args, **kwargs):']), ['vary', 'agent', 'voice', 'vs']);
+});
+
+test('the verifier plants: a UI attribution and an invented behaviour in a gloss', () => {
+  const tok = ['additional_instruction = models.TextField('];
+  const at = 'personas/updatepersona.mdx#body.additional_instruction';
+  assert.deepEqual(ungroundedWords('Free-form behavioral instructions, typed into the persona editor of the dashboard', at, tok), ['Free', 'form', 'behavioral', 'persona', 'editor', 'dashboard']);
+  const loose = ungroundedWords('Free-form behavioral instructions, translated to English before each call', at, tok);
+  for (const w of ['translated', 'English', 'before', 'call']) assert.ok(loose.includes(w), w);
+});
+
+test('naming words: the field path, the cited tokens, a help_text, the closed sets', () => {
+  assert.deepEqual(ungroundedWords('UUID of the label', 'a.mdx#response.label_id', ['label_id = serializers.UUIDField(source="label.id", read_only=True)']), []);
+  assert.deepEqual(ungroundedWords('Creation timestamp', 'a.mdx#response.created_at', ['created_at = models.DateTimeField(auto_now_add=True)']), []);
+  assert.deepEqual(ungroundedWords('Whether the agent handles inbound calls', 'a.mdx#body.inbound', ['inbound = models.BooleanField(help_text="Whether the agent handles inbound calls")']), []);
+  assert.deepEqual(ungroundedWords('UUID of the TTS voice', 'a.mdx#response.results.id', ['class TTSVoice(BaseModel):']), []);
+  assert.deepEqual(ungroundedWords('UUID of a knowledge base', 'a.mdx#body.kb_id', []), []);
+  assert.deepEqual(ungroundedWords('Average CSAT score', 'a.mdx#response.avg_csat_score', []), []);
+  // Code spans and URLs are names, not words to ground.
+  assert.deepEqual(ungroundedWords('LiveKit URL (e.g. `wss://your-server.livekit.cloud`)', 'a.mdx#body.livekit_url', []), []);
+  // A word the code carries in another form: one root is enough.
+  assert.ok([...roots('assignment')].some((r) => codeRoots('def assign_items(self, request, queue_id=None):').has(r)));
+  assert.deepEqual(glossWords('Owner of the `name` field (see https://x.y/z)'), ['Owner', 'of', 'the', 'field', 'see']);
+});
+
+test('a title is grounded by the page method, endpoint and handler; other slots are not', () => {
+  const view = { method: 'DELETE', endpoint: '/model-hub/annotations-labels/{id}/', symbol: 'AnnotationsLabelsViewSet.destroy' };
+  assert.deepEqual(ungroundedWords('Delete Annotation Label', 'labels/delete-label.mdx#title', [], view), []);
+  assert.deepEqual(ungroundedWords('UUID of the label to delete', 'labels/delete-label.mdx#path.id', ['id = models.UUIDField(primary_key=True)'], view), ['label', 'delete']);
+});
+
+test('the gate reads glosses only, location by location, with that location\'s citations', () => {
+  const out = checkGlossWords(ledgerOf([
+    ['Dataset row UUIDs', 'gloss', ['r.mdx#body.dataset_row_ids'], [cite('dataset_row_ids=validated_data.get("dataset_row_ids", []),')]],
+    ['Array of dataset row UUIDs to restrict execution', 'gloss', ['r.mdx#body.dataset_row_ids'], [cite('dataset_row_ids=validated_data.get("dataset_row_ids", []),')]],
+    // A reviewed entry cites the code that does what it says; this module does not read it.
+    ['Saved on the run test', 'reviewed', ['r.mdx#body.dataset_row_ids'], [cite('run_test = RunTest.objects.create(')]],
+    // A citation scoped to another location grounds nothing here.
+    ['Name of the persona', 'gloss', ['a.mdx#body.name', 'b.mdx#body.name'], [cite('class Persona(BaseModel):', { at: ['a.mdx#body.name'] }), cite('name = models.CharField(')]],
+  ]));
+  assert.equal(out.length, 2);
+  assert.match(out[0], /"Array of dataset row UUIDs to restrict execution" at r\.mdx#body\.dataset_row_ids: a gloss only names, and "restrict", "execution" stand in none of its cited lines/);
+  assert.match(out[1], /at b\.mdx#body\.name: a gloss only names, and "persona" stands in none/);
+});

@@ -55,6 +55,7 @@ import { truthInputs } from '../../src/lib/api/truth-inputs.mjs';
 import { checkTruth } from '../../src/lib/api/truth-gate.mjs';
 import { LEDGER_FILE, checkCitations, checkLedgerShape, loadLedger } from '../../src/lib/api/truth-ledger.mjs';
 import { checkClaimWords } from '../../src/lib/api/claim-words.mjs';
+import { checkGlossWords } from '../../src/lib/api/gloss-words.mjs';
 import { checkCiteScope } from '../../src/lib/api/cite-scope.mjs';
 import { apiNavGroups, shownTextProblems } from '../../src/lib/api/shown-text.mjs';
 import { checkEndpointRefs, checkRefEntries } from '../../src/lib/api/endpoint-refs.mjs';
@@ -240,7 +241,8 @@ export function checkApiTruth({ pages, sources, requests, views, evidence, looku
   const inputs = truthInputs(pages, sources, requests, views || {}, evidence, lookup);
   const r = checkTruth(inputs.pages, inputs.factsOf, ledger);
   const shown = sources.flatMap(({ rel, source }) => shownTextProblems(rel, source, nav));
-  return { problems: [...inputs.problems, ...checkLedgerShape(ledger, pin), ...checkClaimWords(ledger), ...r.problems, ...shown], stats: r.stats };
+  const glossViews = Object.fromEntries(Object.entries(views || {}).map(([k, v]) => [k, v]));
+  return { problems: [...inputs.problems, ...checkLedgerShape(ledger, pin), ...checkClaimWords(ledger), ...checkGlossWords(ledger, glossViews), ...r.problems, ...shown], stats: r.stats };
 }
 
 export const NAV_FILE = 'src/lib/navigation.ts';
