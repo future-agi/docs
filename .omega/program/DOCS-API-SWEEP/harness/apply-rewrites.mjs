@@ -37,7 +37,10 @@ for (const raw of fs.readFileSync(RW, 'utf8').split('\n')) {
     for (let i = 0; i + 1 < parts.length; i += 2) ls.push(`line@${pg} ${parts[i].startsWith('futureagi/') || parts[i].startsWith('frontend/') ? parts[i] : `futureagi/${parts[i]}`} ${parts[i + 1]}`);
     return ls;
   });
-  if (have.has(key)) { pending.get(key)?.push(`# rewritten from: ${normaliseSentence(oldText)}`, ...lines); continue; }
+  // Words already reviewed (here or in an earlier run): build-ledger merges blocks with the same
+  // sentence, so a second block adds these pages' lines.
+  if (pending.has(key)) { pending.get(key).push(`# rewritten from: ${normaliseSentence(oldText)}`, ...lines); continue; }
+  if (have.has(key)) { pending.set(key, [`= ${key}`, `# rewritten from: ${normaliseSentence(oldText)}`, ...lines]); continue; }
   have.add(key);
   const block = [`= ${key}`, `# rewritten from: ${normaliseSentence(oldText)}`, ...lines];
   pending.set(key, block);

@@ -70,7 +70,9 @@ function parseReview(text) {
   text.split('\n').forEach((raw, n) => {
     const l = raw.trim();
     if (!l || l.startsWith('#')) return;
-    if (l.startsWith('= ')) { cur = { text: l.slice(2), rules: [], line: n + 1 }; out.set(cur.text, cur); return; }
+    // A sentence reviewed in two places (two sheets, or a rewrite onto words already reviewed) keeps
+    // every rule from both blocks.
+    if (l.startsWith('= ')) { const t = l.slice(2); cur = out.get(t) || { text: t, rules: [], line: n + 1 }; out.set(t, cur); return; }
     if (!cur) throw new Error(`review.txt:${n + 1}: a rule before any "= sentence"`);
     const ln = /^line(?:@(\S+))?\s+(\S+)\s+(\d+)$/.exec(l);
     if (ln) { cur.rules.push({ op: 'cite', where: ln[1] || null, file: ln[2], symbol: null, lineNo: Number(ln[3]), line: n + 1 }); return; }
@@ -174,7 +176,7 @@ function removeFrom(line, sentence) {
       const trail = /(?:\s*<[^>]*>)*$/.exec(piece.slice(lead.length))[0];
       const core = piece.slice(lead.length, piece.length - trail.length);
       const i = line.indexOf(piece) + lead.length;
-      if (i >= lead.length) return (line.slice(0, i) + line.slice(i + core.length)).replace(/ {2,}/g, (sp, at) => (at === 0 || /^\s*$/.test(line.slice(0, at)) ? sp : ' ')).replace(/\s+$/, '').replace(/>\s+</, '><');
+      if (i >= lead.length) return (line.slice(0, i) + line.slice(i + core.length)).replace(/ {2,}/g, (sp, at) => (at === 0 || /^\s*$/.test(line.slice(0, at)) ? sp : ' ')).replace(/\s+$/, '').replace(/>\s+</, '><').replace(/ +(<\/[A-Z])/g, '$1');
     }
   }
   // A frontmatter description ("description: \"A. B.\""): the sentence and its full stop, as written.
