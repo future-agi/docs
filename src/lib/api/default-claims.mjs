@@ -4,7 +4,8 @@
  *
  * Wordings read: "Defaults to `x`", "Default: `x`", "default is x", and a value used when the field
  * is left out: "When omitted, `x` is used", "If not provided, it is `x`", "`x` is used when absent",
- * "Uses `x` if omitted", "falls back to `x` when not sent". A value is a code span, a quoted string,
+ * "Uses `x` if omitted", "falls back to `x` when not sent", "`x` by default", "By default, it is
+ * `x`", "(default `x`)". A value is a code span, a quoted string,
  * true, false, null or a number; a code span that names a documented field ("When omitted, `personas`
  * is used") is a field, not a value.
  *
@@ -28,7 +29,12 @@ const WORDINGS = [
   String.raw`\b(?:uses|assumes|falls?\s+back\s+to|becomes)\s+${VALUE}\s+${WHEN}`,
   // "If omitted, it is `x`", "When absent, the backend uses `x`", "If not sent, falls back to `x`"
   String.raw`\b${WHEN}\s*,?\s*${SUBJECT}(?:uses|assumes|falls?\s+back\s+to|is|becomes)\s+${VALUE}`,
+  // "`x` by default", "Uses `x` by default", "By default, it is `x`", "(default `x`)"
+  String.raw`${VALUE}\s+by\s+default\b`,
+  String.raw`\bby\s+default\s*,?\s*${SUBJECT}(?:uses\s+|is\s+|becomes\s+)?${VALUE}`,
+  String.raw`\(default\s+${VALUE}\)`,
 ].map((w) => new RegExp(w, 'gid'));
+const OMITTED = new RegExp(String.raw`${OMIT}|leave\s+it\s+out|\bdefaults?\b`, 'i');
 
 const bare = (v) => v.replace(/^[`"'](.*)[`"']$/, '$1');
 
@@ -39,9 +45,9 @@ export function statedDefaults(text, names = new Set()) {
     for (const m of String(text || '').matchAll(re)) {
       const at = m.indices[1][0];
       if (/^`/.test(m[1]) && names.has(bare(m[1]))) continue;
-      // An "omitted" wording must say it is omitted: WHEN's OMIT part is optional only so that
-      // "if you leave it out" reads; a bare "when `x` is used" is not a default.
-      if (re !== WORDINGS[0] && re !== WORDINGS[1] && !new RegExp(OMIT + '|leave\\s+it\\s+out', 'i').test(m[0])) continue;
+      // An "omitted" wording must say it is omitted (or name the default): WHEN's OMIT part is
+      // optional only so that "if you leave it out" reads; a bare "when `x` is used" is not a default.
+      if (!OMITTED.test(m[0])) continue;
       if (!found.has(at)) found.set(at, m[1]);
     }
   }

@@ -84,6 +84,10 @@ test('the default wordings, in order; a documented field in a code span is not a
   assert.deepEqual(statedDefaults('If you leave it out, `v1` is used.'), ['`v1`']);
   assert.deepEqual(statedDefaults('Falls back to `true` when not sent.'), ['`true`']);
   assert.deepEqual(statedDefaults('Defaults to `turing_large` when omitted.'), ['`turing_large`']);
+  assert.deepEqual(statedDefaults('Uses `casual` by default.'), ['`casual`']);
+  assert.deepEqual(statedDefaults('By default, it is `10`.'), ['`10`']);
+  assert.deepEqual(statedDefaults('The branch to build (default `main`).'), ['`main`']);
+  assert.deepEqual(statedDefaults('Includes `archived` items by default.'), []);
   assert.deepEqual(statedDefaults('When omitted, `personas` is used.', names), []);
   for (const s of ['When omitted, all project spans are eligible.', 'When `x` is used, the run stops.', 'If omitted, existing rows and columns are used as context.']) {
     assert.deepEqual(statedDefaults(s), [], s);
