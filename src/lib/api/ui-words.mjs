@@ -42,6 +42,8 @@ const COMPONENTS = ALT(
   'sections?', 'box(?:es)?', 'stars', 'notifications?', 'app\\.futureagi\\.com',
   // Added after the guide-page probe (sample A): words other authors use for screens.
   'navs?', 'surfaces?', 'charts?', 'radars?', 'sparklines?', 'heat-?maps?', '(?:search|multi)-?selects?',
+  // Added after sample B was measured (37 of 44 at 6a40b680), from its misses.
+  'canvas(?:es)?', 'explorers?', 'builders?',
 );
 
 const PRESENTATION = ALT(

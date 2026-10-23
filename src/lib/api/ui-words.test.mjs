@@ -127,7 +127,9 @@ test('guide-page UI wordings fail: left nav, key combos, this detail view, to th
   for (const [s, w] of [['You reach it from Dataset in the left nav', 'nav'], ['Cmd/Ctrl+Enter submits the item', 'Cmd/Ctrl'],
     ['This detail view is where the work happens', 'This detail view'], ['It sits to the right of the radar', 'to the right of'],
     ['Open Variable Mapping and point any input at a column', 'Open Va'], ['Both are manager-only surfaces', 'surfaces'],
-    ['You get both transcripts side by side', 'side by side'], ['Choose Optimizer is a search-select', 'search-select']]) {
+    ['You get both transcripts side by side', 'side by side'], ['Choose Optimizer is a search-select', 'search-select'],
+    // sample B's misses, added after it was measured
+    ['It carries a name for the canvas', 'canvas'], ['There is no download from the trace explorer', 'explorer'], ['Use the property name in the Basic builder', 'builder']]) {
     assert.equal(uiWordOf(s), w, s);
   }
   for (const s of ['Threads move through open, addressed and resolved', 'Each page of results holds 10 items', 'The view does not lock the row']) assert.equal(uiWordOf(s), null, s);
