@@ -13,11 +13,12 @@
  * blocks, `code spans` (identifiers such as `visible_ui`), import lines, and the request and response
  * example props (requestBody, responseExample), which are sample data.
  *
- * A UI sentence is one with a UI word (dashboard, button, tab, ...) or a UI shape: a capitalised name
- * before a UI noun ("the Labels page", "the Personas view", "the Multilingual toggle"), a menu path
- * ("Settings > API Keys"), "the app" or "the Future AGI app", "Settings" past a sentence's first
- * word, or a toggle, chip or card. Lower-case "page" (pagination), "settings" (a settings object) and
- * "form data" are not.
+ * A UI sentence is one with a UI word or shape (ui-words.mjs: a broad vocabulary of components,
+ * presentation and interaction verbs, spatial phrases, colours and menu paths). A flagged sentence
+ * that does not describe the UI is listed in `notUi` in the same file: { text, pages, why }, the
+ * exact sentence, the API pages it may stand on (relative to src/pages/docs/api/) and why it is not
+ * about the UI. The ledger is reviewed like the uiClaims: an entry the detector would not flag, one
+ * no listed page carries, a page it is not listed for, or a sentence that is in both lists fails.
  *
  * Launch-review finding (r4 docs r3 verify2, P2): updatepersona and createpersona said "The dashboard
  * offers ..." ten times with the backend's reference lists, which the dashboard does not show. The
@@ -34,57 +35,9 @@
  * line was blanked with its tag.
  */
 import { pythonSymbolSource } from './python-source.mjs';
+import { uiWordOf } from './ui-words.mjs';
 
-export const UI_WORD = /\b(?:dashboard|UI|user interface|interface|front[- ]?end|console(?!\.\w)|panel|screen|button|side ?bar|drawer|tab|menu|click(?:s|ed|ing)?|web app|in-app|modal|dialog|drop-?down|check ?box|toggle[sd]?|chips?|cards?)\b|app\.futureagi\.com/i;
-
-// UI shapes without a UI word (case matters, so these are not /i).
-const UI_NOUN = String.raw`(?:page|view|form|toggle|switch|card|tab|screen|panel|table|grid|chip|button|menu|drawer|dialog|modal|picker|selector|wizard|editor|sidebar)s?`;
-// A capitalised name before a UI noun: "the Labels page", "the Edit Persona page", "the Personas view".
-const NAMED_UI = new RegExp(String.raw`\b((?:[A-Z][\w-]*\s+)*[A-Z][\w-]*)\s+${UI_NOUN}\b`, 'g');
-// A sentence's first word is capitalised anyway: "The page this response holds", "One page of
-// personas", "Current page number", "The view does not ..." name no screen.
-const STARTERS = /^(?:The|A|An|One|Each|Every|This|That|These|Those|Current|Next|Previous|First|Last|Any|No|Its|Their|Your|Our|Which|What|Per|Same|Whole|Full|Single|Supports|Returns|Zero-[\w-]+|One-[\w-]+)$/;
-function namedUi(bare) {
-  for (const m of bare.matchAll(NAMED_UI)) {
-    const words = m[1].split(/\s+/);
-    if (m.index === 0 && words.length === 1 && STARTERS.test(words[0])) continue;
-    // A data type or acronym is not a screen: "a JSON list", "the UUID list", "The JSON form".
-    const name = words.filter((w) => !STARTERS.test(w));
-    if (name.length && name.every((w) => /^[A-Z0-9]{2,}s?$/.test(w))) continue;
-    return m[0];
-  }
-  return null;
-}
-
-export const UI_SHAPES = [
-  // a menu path: "Settings > API Keys", "Profile › Keys"
-  /\b[A-Z][\w-]*(?:\s+[A-Z][\w-]*)*\s*(?:>|›|→|»)\s*[A-Z]/,
-  // the product itself: "the app", "the Future AGI app", "our app", "in the product"
-  /\b(?:the|our|Future AGI|web|mobile|desktop)\s+(?:app|product)\b(?!\s+of\b)/i,
-  // "the persona page", "use the settings view", "from the labels screen" (not the next page of results)
-  new RegExp(String.raw`\b[Tt]he\s+(?!(?:next|previous|prev|first|last|same|current|following|given|requested|results?|response|whole|entire|final|initial|default|paginated|single|one|other|materialized|database)\b)[a-z][\w-]*(?:\s+[a-z][\w-]*)?\s+(?:page|view|screen|form|tab)s?\b`),
-  // Future AGI as a place: "Edit it in Future AGI" (not "Future AGI Cloud", the deployment, or its API)
-  /\b(?:in|on|inside|within|from)\s+(?:the\s+)?Future AGI\b(?!\s+(?:Cloud|API|SDK|platform|backend|server|REST)\b)/,
-  // a named list after "the": "The Personas list shows" (not "Comma-separated list of", "the JSON list")
-  /\b[Tt]he\s+(?![A-Z0-9]{2,}s?\b)[A-Z][a-z][\w-]*(?:\s+[A-Z][\w-]*)*\s+lists?\b/,
-  // the settings area of an account: "in your account settings", "workspace settings"
-  /\b(?:account|profile|user|workspace|organization|org|team)\s+settings\b/i,
-];
-
-/** The UI word or shape a sentence (code spans masked) names, or null. */
-export function uiWordOf(bare) {
-  const w = UI_WORD.exec(bare);
-  if (w) return w[0];
-  const named = namedUi(bare);
-  if (named) return named.trim();
-  for (const re of UI_SHAPES) {
-    const m = re.exec(bare);
-    if (m) return m[0].trim();
-  }
-  // "Settings" past the first word (a sentence that starts with it may be a heading or a field name)
-  const settings = /\S\s+(Settings)\b/.exec(bare);
-  return settings ? settings[1] : null;
-}
+export { UI_SHAPES, UI_WORD, uiWordOf } from './ui-words.mjs';
 
 // Props whose values are identifiers, URLs or numbers, not prose.
 const IDENTIFIER_PROPS = new Set(['body', 'query', 'path', 'name', 'type', 'method', 'endpoint', 'header', 'default', 'href', 'src', 'id', 'class', 'className', 'baseUrl', 'status', 'statusText', 'responseStatus', 'responseStatusText', 'lang', 'language', 'icon', 'kind', 'contentType', 'slug', 'cols', 'size', 'color', 'variant']);
@@ -212,12 +165,34 @@ function proofProblems(where, proof, readFile) {
   return src.includes(proof.needle) ? [] : [`${where}: ${proof.file}${proof.symbol ? ` ${proof.symbol}` : ''} no longer contains ${JSON.stringify(proof.needle)}`];
 }
 
+const API_DIR = 'src/pages/docs/api/';
+const pageName = (rel) => (rel.startsWith(API_DIR) ? rel.slice(API_DIR.length) : rel);
+
+/** The notUi ledger by sentence: Map(text -> { entry, where, pages: Set, used: Set }), and its problems. */
+function readLedger(notUi, claimTexts, file) {
+  const out = [];
+  const byText = new Map();
+  (Array.isArray(notUi) ? notUi : []).forEach((e, i) => {
+    const where = `${file}: notUi[${i}]`;
+    if (!e?.text) { out.push(`${where}: no text`); return; }
+    const text = normaliseSentence(e.text);
+    if (!e.why) out.push(`${where}: no why`);
+    if (!Array.isArray(e.pages) || !e.pages.length) out.push(`${where}: no pages (the API pages it may stand on)`);
+    if (claimTexts.has(text)) out.push(`${where}: "${text.slice(0, 60)}" is also a uiClaims entry; a sentence is a cited UI claim or not a UI claim, not both`);
+    if (byText.has(text)) out.push(`${where}: "${text.slice(0, 60)}" is listed twice`);
+    if (!uiWordOf(text.replace(/`[^`]*`/g, ' '))) out.push(`${where}: "${text.slice(0, 60)}" names no UI word or shape, so it needs no entry; remove it`);
+    byText.set(text, { where, pages: new Set(e.pages || []), used: new Set() });
+  });
+  return { byText, problems: out };
+}
+
 /**
  * Problems: every UI sentence on `pages` ([{ rel, source }]) must equal the `text` of a claim in
- * `claims` (evidence.uiClaims); every claim needs a why and a proof, is used by some page, and its
- * proofs are re-read when `readFile` is given.
+ * `claims` (evidence.uiClaims) or of a `notUi` entry listed for that page; every claim needs a why
+ * and a proof, is used by some page, and its proofs are re-read when `readFile` is given; every
+ * notUi entry needs a why and its pages, and each listed page must carry the sentence.
  */
-export function checkUiClaims(pages, claims = [], readFile = null, file = 'src/data/api/backend-evidence.json') {
+export function checkUiClaims(pages, claims = [], readFile = null, file = 'src/data/api/backend-evidence.json', notUi = []) {
   const out = [];
   const byText = new Map();
   (Array.isArray(claims) ? claims : []).forEach((c, i) => {
@@ -228,13 +203,21 @@ export function checkUiClaims(pages, claims = [], readFile = null, file = 'src/d
     else c.proof.forEach((p, j) => out.push(...proofProblems(`${where} proof ${j}`, p, readFile)));
     byText.set(normaliseSentence(c.text), { claim: c, used: 0 });
   });
+  const ledger = readLedger(notUi, byText, file);
+  out.push(...ledger.problems);
   for (const pg of pages) {
     for (const s of uiSentences(pg.source)) {
       const hit = byText.get(s.sentence);
       if (hit) { hit.used++; continue; }
-      out.push(`${pg.rel}:${s.line}: "${s.sentence.slice(0, 120)}" describes the user interface ("${s.word}"); cite the frontend code in uiClaims (${file}) or say what the API does`);
+      const ok = ledger.byText.get(s.sentence);
+      if (ok?.pages.has(pageName(pg.rel))) { ok.used.add(pageName(pg.rel)); continue; }
+      const listed = ok ? `; notUi lists it for ${[...ok.pages].join(', ')} only` : '';
+      out.push(`${pg.rel}:${s.line}: "${s.sentence.slice(0, 120)}" describes the user interface ("${s.word}"); cite the frontend code in uiClaims (${file}), say what the API does, or, if it is not about the UI, list it in notUi with why${listed}`);
     }
   }
   for (const [text, { used }] of byText) if (!used) out.push(`${file}: uiClaims "${text.slice(0, 60)}" is on no API page`);
+  for (const [text, { where, pages: listed, used }] of ledger.byText) {
+    for (const p of listed) if (!used.has(p)) out.push(`${where}: "${text.slice(0, 60)}" is not on ${p}`);
+  }
   return out;
 }

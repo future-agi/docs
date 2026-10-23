@@ -316,7 +316,7 @@ function main() {
   problems.push(...checkViewsFile({ pages: views }, pages));
   problems.push(...checkLandingPage(REPO, { pages: views }));
   const evidence = loadEvidence(REPO);
-  problems.push(...checkUiClaims(readApiSources(REPO), evidence.uiClaims, b.readFile, EVIDENCE_FILE));
+  problems.push(...checkUiClaims(readApiSources(REPO), evidence.uiClaims, b.readFile, EVIDENCE_FILE, evidence.notUi));
   const r = checkContracts(pages, contracts, evidence, b.readFile, lookup, { requests, views });
   problems.push(...r.problems);
   if (r.checked < r.pages) problems.push(`only ${r.checked} of ${r.pages} endpoint pages were compared`);
