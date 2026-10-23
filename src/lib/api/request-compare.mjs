@@ -287,6 +287,13 @@ export function compareRequest(page, req, ev = {}, view = null, lookup = null) {
       : `the page documents a request body; the backend declares none for this operation (cite the view in the evidence file if it reads one)`);
   } else if (body) {
     out.push(...compareBodyFields(page.body, body, partial));
+    // A PATCH served by partial_update validates partial=True, so it requires no field, whatever the
+    // serializer's required list says, unless a cited claim shows the handler checks one itself
+    // (DOCS-API-SWEEP fix-round verify, 2026-10-23, finding 2d: updatepersona's name marked required
+    // passed, because the serializer lists name as required).
+    if (partial && view?.handler === 'partial_update') {
+      for (const f of page.body) if (f.required && ev.claims?.body?.[f.path]?.required !== true) out.push(`body field ${f.path}: the page marks it required; ${view.symbol} validates a partial update, which requires no field`);
+    }
     // A field the handler never reads is the truth gate's: its facts carry `ignored`, and the page
     // must carry the generated "Accepted but ignored." and nothing else (field-facts.mjs, truth-gate.mjs).
     out.push(...compareUnseenReads(page.body, view, ev.claims?.body || {}));
@@ -304,7 +311,7 @@ export function compareRequest(page, req, ev = {}, view = null, lookup = null) {
     }
   }
   const query = queryShapes(req.query, view?.queryContract, ev.claims?.query);
-  out.push(...compareQueryFields(page.query, query));
+  out.push(...compareQueryFields(page.query, query, page.params));
   out.push(...compareQueryRanges(page, query));
   out.push(...compareRequestClaims(page, query, null, 'query'));
   // Value lists, defaults, ignored state and every other sentence are the truth gate's (an

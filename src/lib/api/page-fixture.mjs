@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkApiTruth, checkContracts, loadEvidence, loadViews } from '../../../scripts/tools/api-contract-check.mjs';
+import { checkApiTruth, checkContracts, loadEvidence, loadNav, loadViews } from '../../../scripts/tools/api-contract-check.mjs';
 import { loadBackendSource } from '../../../scripts/tools/api-backend-source.mjs';
 import { requestsFromReference } from './request-contract.mjs';
 import { contractsFromReference, schemaLookupFromReference } from './backend-contract.mjs';
@@ -27,7 +27,7 @@ export function backend() {
   const b = loadBackendSource({ root: ROOT });
   cached = {
     contracts: contractsFromReference(b.doc), requests: requestsFromReference(b.doc), lookup: schemaLookupFromReference(b.doc),
-    views: loadViews(ROOT).pages, evidence: loadEvidence(ROOT), ledger: loadLedger(ROOT),
+    views: loadViews(ROOT).pages, evidence: loadEvidence(ROOT), ledger: loadLedger(ROOT), nav: loadNav(ROOT),
   };
   return cached;
 }
@@ -42,7 +42,7 @@ export function problemsFor(rel, text, { ledger = null, evidence = null } = {}) 
   const ev = evidence || be.evidence;
   const pageEvidence = { endpointRefs: ev.endpointRefs, pages: { [file]: ev.pages?.[file] || {} } };
   const contract = checkContracts([page], be.contracts, pageEvidence, null, be.lookup, { requests: be.requests, views: be.views }).problems;
-  const truth = checkApiTruth({ pages: [page], sources: [{ rel: file, source: text }], requests: be.requests, views: be.views, evidence: ev, lookup: be.lookup, ledger: ledger || be.ledger }).problems;
+  const truth = checkApiTruth({ pages: [page], sources: [{ rel: file, source: text }], requests: be.requests, views: be.views, evidence: ev, lookup: be.lookup, ledger: ledger || be.ledger, nav: be.nav }).problems;
   return [...contract, ...truth].join('\n');
 }
 

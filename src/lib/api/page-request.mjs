@@ -226,13 +226,13 @@ export function readPageRequest(source, where = 'page') {
   if (pg.parametersSource) {
     try {
       const value = evaluateLiteral(pg.parametersSource);
-      if (Array.isArray(value)) params = value.filter((p) => p && typeof p === 'object').map((p) => ({ name: p.name, in: p.in, description: p.description || '' }));
+      if (Array.isArray(value)) params = value.filter((p) => p && typeof p === 'object').map((p) => ({ name: p.name, in: p.in, description: p.description || '', required: p.required === true, type: typeof p.type === 'string' ? p.type : null }));
     } catch { /* page-contract.mjs reports a parameters prop that does not evaluate */ }
   }
   return {
     body: bodyFields(source),
     query: queryFields(source),
-    // The Try it `parameters` prop: [{ name, in, description }].
+    // The Try it `parameters` prop: [{ name, in, description, required, type }].
     params,
     claims: requestClaims(source),
     sample: literal(pg.requestBodySource),

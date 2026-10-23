@@ -29,41 +29,13 @@
 import { pageSentences } from './page-sentences.mjs';
 import { isTemplateShaped, renderTemplates } from './templates.mjs';
 import { LEDGER_FILE } from './truth-ledger.mjs';
-import { EXAMPLE_PROPS, balancedEnd, sentenceHash } from './page-text.mjs';
+import { namedValues, pageIdentifiers, sentenceHash } from './page-text.mjs';
+
+export { namedValues, pageIdentifiers };
 
 const API_DIR = 'src/pages/docs/api/';
 const pageName = (rel) => (rel.startsWith(API_DIR) ? rel.slice(API_DIR.length) : rel);
 const REQUEST_SLOT = /^(?:body|query|path|tryit)\./;
-const LITERAL = new Set(['true', 'false', 'null', 'True', 'False', 'None']);
-
-/**
- * Every name the page gives a field, parameter or response field (each dotted path's parts too), and
- * every key of the JSON it shows (code blocks and the request and response example props).
- */
-export function pageIdentifiers(source) {
-  const src = String(source);
-  const out = new Set();
-  for (const m of src.matchAll(/<(?:ParamField|ResponseField)\b[^>]*?\b(?:body|query|path|name|header)="([^"]+)"/g)) for (const part of m[1].split('.')) out.add(part);
-  for (const m of src.matchAll(/\{\s*"?name"?\s*:\s*"([^"]+)"/g)) out.add(m[1]);
-  const json = [...src.matchAll(/```[\s\S]*?(?:```|$)/g)].map((m) => m[0]);
-  for (const prop of EXAMPLE_PROPS) {
-    for (const m of src.matchAll(new RegExp(String.raw`\b${prop}\s*=\s*\{`, 'g'))) json.push(src.slice(m.index, balancedEnd(src, m.index + m[0].length - 1)));
-  }
-  for (const block of json) for (const m of block.matchAll(/(?:"([A-Za-z_][\w-]*)"|\b([A-Za-z_]\w*))\s*:/g)) out.add(m[1] || m[2]);
-  return out;
-}
-
-/** The values a sentence names in code spans: not identifiers, endpoints, JSON, numbers or literals. */
-export function namedValues(sentence, identifiers = new Set()) {
-  const out = new Set();
-  for (const m of String(sentence).matchAll(/`([^`]+)`/g)) {
-    const t = m[1].trim().replace(/^(["'])(.*)\1$/, '$2');
-    if (!t || !/[A-Za-z0-9]/.test(t) || LITERAL.has(t) || /^-?\d+(?:\.\d+)?$/.test(t) || /^[{[]/.test(t) || /^(?:(?:GET|POST|PUT|PATCH|DELETE)\s+)?\//.test(t)) continue;
-    if (t.split('.').every((part) => identifiers.has(part) || identifiers.has(part.replace(/\[\]$/, '')))) continue;
-    out.add(t);
-  }
-  return [...out];
-}
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const attrValue = (v) => {

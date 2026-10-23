@@ -16,6 +16,8 @@ import path from 'node:path';
 
 export const HTTP_METHODS = Object.freeze(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 export const API_PAGES_DIR = 'src/pages/docs/api';
+/** The one base URL every API page's Try it uses (api-route-check.mjs requires it). */
+export const API_BASE = 'https://api.futureagi.com';
 
 /** Throws unless `method` is one of HTTP_METHODS, exactly (upper case). */
 export function assertHttpMethod(method, where = 'ApiPlayground') {

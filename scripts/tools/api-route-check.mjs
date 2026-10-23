@@ -37,14 +37,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { pathToFileURL } from 'node:url';
-import { API_PAGES_DIR, HTTP_METHODS, parsePlayground } from '../../src/lib/api/page-methods.mjs';
+import { API_BASE, API_PAGES_DIR, HTTP_METHODS, parsePlayground } from '../../src/lib/api/page-methods.mjs';
 import { proseQueryNames } from '../../src/lib/api/page-contract.mjs';
 import { resolvePageViews } from '../../src/lib/api/backend-views.mjs';
 import { loadViews } from './api-contract-check.mjs';
 import { routeShape } from '../../src/lib/api/backend-contract.mjs';
 import { REPO, REFERENCE_DATA, SWAGGER_PATH, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
 
-export const API_BASE = 'https://api.futureagi.com';
+export { API_BASE };
 export { REFERENCE_DATA, SWAGGER_PATH };
 
 // A path template with every {placeholder} reduced to {}: the shape both sides are compared in.

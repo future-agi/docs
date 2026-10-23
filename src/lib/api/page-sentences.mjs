@@ -9,17 +9,33 @@
  *   response.<path>                a Response field (<ResponseField>), dotted path
  *   tryit.<in>.<name>              a Try it parameter description (the <ApiPlayground> parameters prop)
  *   note                           a <Note>, <Tip>, <Warning> or <Info>
- *   prose                          anything else: paragraphs, headings, lists, table cells, cards
+ *   prose                          anything else: paragraphs, headings, lists, table cells, cards,
+ *                                  a code block that is not code (```text, or no language), and
+ *                                  the comment lines of a bash, python, javascript or typescript block
+ * A table row whose first cell is a status code (| 404 | Not Found — ... |) or an authentication
+ * header (| `X-Api-Key` | ... |) gives its other cells that code's or header's slot (status.404,
+ * header.X-Api-Key), so a description moved to another row fails like a moved ParamField one.
  *
- * Structural text is not a sentence, and is checked here instead: the ApiSection titles (a fixed
- * set), a collapsible's "Show N properties" (N must be the number of fields it holds), the fixed
- * headings and table column names below (with the HTTP reason phrases a status table uses), a bare
- * status code, a card title that links to an API page, and prose that is only code spans (a table
- * cell such as `X-Api-Key`).
- * Anything else is a sentence the gate must find generated or in the ledger.
+ * Structural text is not a sentence, and is checked here or in shown-text.mjs instead: the
+ * ApiSection titles (a fixed set), a collapsible's "Show N properties" (N must be the number of
+ * fields it holds), the fixed headings and table column names below (with the HTTP reason phrase a
+ * status row or a status table cell starts with, which shown-text.mjs matches to the code), a bare
+ * status code, a card title that links to an API page (shown-text.mjs: the navigation group's
+ * title), a table cell that is only code spans (`X-Api-Key`), the API base URL on a line of its own,
+ * and the code of a json, bash, python, javascript or typescript block (its JSON keys are compared
+ * with the backend; its comments are prose).
+ * Anything else is a sentence the gate must find generated or in the ledger. A paragraph or list
+ * item of code spans only (`accent`: `klingon`, `vulcan`) is a sentence too.
+ *
+ * A parameter table (a Type or Required column) is refused: nothing compares its cells with the
+ * backend, so parameters are ParamFields. Launch review (DOCS-API-SWEEP fix-round verify,
+ * 2026-10-23, finding 2 b, c and f): a Required cell turned to Yes, an integer typed string, two
+ * swapped Default cells, a bulleted list of invented values and a ```text block all passed.
  */
 import { evaluateLiteral } from './page-contract.mjs';
-import { balancedEnd, blank, proseProps, splitSentences, visibleText, withoutExampleProps } from './page-text.mjs';
+import { API_BASE } from './page-methods.mjs';
+import { CODE_LANGS } from './shown-text.mjs';
+import { balancedEnd, blank, namedValues, pageIdentifiers, proseProps, splitSentences, visibleText, withoutExampleProps } from './page-text.mjs';
 
 export const SECTION_TITLES = new Set(['Authentication', 'Request body', 'Response', 'Errors', 'Path parameters', 'Query parameters']);
 export const STRUCTURAL_HEADINGS = new Set(['About', 'API Categories', 'Authentication', 'Base URL', 'Code Examples', 'cURL', 'Error Handling', 'Errors', 'JavaScript', 'Path Parameters', 'Python', 'Query Parameters', 'Rate Limits', 'Request Body', 'Response', 'Response Fields', 'Responses', 'Common Error Codes']);
@@ -36,15 +52,37 @@ const attr = (attrs, name) => {
 
 /**
  * Whether a sentence is structure, not a claim. `title` is the page title (an H1 may repeat it). Text
- * that is only code spans is structure in prose (a table cell such as `X-Api-Key`); in a field,
- * parameter, status or response slot it is a sentence like any other (`American`, `Neutral`).
+ * that is only code spans is structure in a table cell (`X-Api-Key`, `cell`), and in prose when every
+ * span is a name the page itself gives (a field, a JSON key: `identifiers`, as a "### `eval_results`"
+ * heading); otherwise, and in any field, parameter, status or response slot, it is a sentence like
+ * any other (`American`, `Neutral`; `accent`: `klingon`, `vulcan`).
  */
-export function isStructural(sentence, title = null, slot = 'prose') {
+export function isStructural(sentence, title = null, slot = 'prose', cell = false, identifiers = null) {
   const s = sentence.trim();
-  if (!s.replace(/`[^`]*`/g, '').replace(/[\s,.;:|/()-]+/g, '')) return slot === 'prose' || !/`/.test(s);
-  if (/^\d{3}$/.test(s)) return true;
-  if (slot === 'prose' && TABLE_WORDS.has(s)) return true;
+  if (!s.replace(/`[^`]*`/g, '').replace(/[\s,.;:|/()-]+/g, '')) return cell || !/`/.test(s) || (slot === 'prose' && Boolean(identifiers) && !namedValues(s, identifiers).length);
+  if (/^\d{3}$/.test(s) || s === API_BASE) return true;
+  if ((slot === 'prose' || cell) && TABLE_WORDS.has(s)) return true;
   return s === title;
+}
+
+/**
+ * `text` with its code blocks blanked: a json, bash, python, javascript or typescript block is code
+ * (its whole-line comments are returned as prose: [{ line, text }]); any other block (```text, or no
+ * language) keeps its lines, so they are read as prose, and only its fences are blanked.
+ */
+export function codeBlocks(text, firstLine = 1) {
+  const lines = String(text).split('\n');
+  const comments = [];
+  let open = null;
+  lines.forEach((l, i) => {
+    const fence = /^\s*```\s*([\w+-]*)/.exec(l);
+    if (fence) { open = open ? null : { code: fence[1] in CODE_LANGS, lang: fence[1] }; lines[i] = blank(l); return; }
+    if (!open?.code) return;
+    const c = open.lang === 'json' ? null : (/^\s*(?:#(?!!)|\/\/)\s*(.*)$/.exec(l));
+    if (c && c[1].trim()) comments.push({ line: firstLine + i, text: c[1].trim() });
+    lines[i] = blank(l);
+  });
+  return { text: lines.join('\n'), comments };
 }
 
 /** The frontmatter: { title, description, end } (end: the offset after the closing ---). */
@@ -59,20 +97,32 @@ function frontmatter(source) {
   return { title: value('title'), description: value('description'), end: fm[0].length, lines: { title: lineOf('title'), description: lineOf('description') } };
 }
 
-/** Blocks of a text segment: paragraphs, list items, table cells and headings, each with its line. */
+const SEPARATOR = /^\|[\s:|-]*$/;
+/** The slot a table row gives its other cells: its status code's, or its authentication header's. */
+const rowSlot = (first) => (/^\d{3}$/.test(first) ? `status.${first}` : /^`(X-[A-Za-z-]+)`$/.exec(first)?.[1] ? `header.${first.slice(1, -1)}` : null);
+
+/**
+ * Blocks of a text segment: paragraphs, list items, table cells and headings, each with its line; a
+ * table cell may carry its row's slot, and a parameter table's header row is a { paramTable } block.
+ */
 function blocks(text, firstLine) {
   const out = [];
   let para = null;
   const flush = () => { if (para) out.push(para); para = null; };
-  text.split('\n').forEach((raw, i) => {
+  const rows = text.split('\n');
+  rows.forEach((raw, i) => {
     const line = firstLine + i;
     const l = raw.replace(/`[^`]*`|<[a-z][^>]*>/g, (m) => (m.startsWith('`') ? m : ' ')).trim();
     if (!l) { flush(); return; }
     if (/^#{1,6}\s/.test(l)) { flush(); out.push({ line, text: l.replace(/^#+\s*/, ''), heading: true }); return; }
     if (/^\|/.test(l)) {
       flush();
-      if (/^\|[\s:|-]*$/.test(l)) return;
-      for (const cell of l.replace(/^\||\|$/g, '').split('|')) if (cell.trim()) out.push({ line, text: cell.trim(), cell: true });
+      if (SEPARATOR.test(l)) return;
+      const cells = l.replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+      const header = SEPARATOR.test(String(rows[i + 1] || '').trim());
+      if (header && cells.some((c) => c === 'Type' || c === 'Required')) out.push({ line, paramTable: true });
+      const slot = header ? null : rowSlot(cells[0]);
+      cells.forEach((cell, k) => { if (cell) out.push({ line, text: cell, cell: true, ...(slot && k > 0 ? { slot } : {}) }); });
       return;
     }
     if (/^(?:[-*+]|\d+\.)\s+/.test(l)) { flush(); para = { line, text: l.replace(/^(?:[-*+]|\d+\.)\s+/, '') }; return; }
@@ -108,14 +158,17 @@ export function pageSentences(source) {
   const sentences = [];
   const problems = [];
   const collapsibles = [];
-  const add = (slot, line, text) => {
-    for (const s of splitSentences(visibleText(text))) if (!isStructural(s, fm.title, slot)) sentences.push({ slot, line, text: s });
+  const identifiers = pageIdentifiers(src);
+  const add = (slot, line, text, cell = false) => {
+    for (const s of splitSentences(visibleText(text))) if (!isStructural(s, fm.title, slot, cell, identifiers)) sentences.push({ slot, line, text: s });
   };
   if (fm.title) sentences.push({ slot: 'title', line: fm.lines.title, text: visibleText(fm.title) });
   if (fm.description) add('description', fm.lines.description, fm.description);
 
   let text = blank(src.slice(0, fm.end)) + src.slice(fm.end);
-  text = text.replace(/```[\s\S]*?(?:```|$)/g, blank).replace(/^\s*(?:import|export)\s.*$/gm, blank);
+  const code = codeBlocks(text);
+  for (const c of code.comments) add('prose', c.line, c.text);
+  text = code.text.replace(/^\s*(?:import|export)\s.*$/gm, blank);
   // Try it parameter descriptions, then the whole <ApiPlayground> tag, which is props only.
   text = text.replace(/<ApiPlayground\b[\s\S]*?\/>/g, (tag, offset) => {
     for (const p of playgroundParams(tag, offset, lineAt)) add(`tryit.${p.in}.${p.name}`, p.line, p.description);
@@ -142,8 +195,9 @@ export function pageSentences(source) {
     const slot = slotOf();
     for (const b of blocks(text.slice(from, to), lineAt(from))) {
       if (slot === 'prose' && b.heading && (STRUCTURAL_HEADINGS.has(b.text) || b.text === fm.title)) continue;
+      if (b.paramTable) { problems.push(`line ${b.line}: a parameter table (a Type or Required column) is not compared with the backend; document each parameter with a <ParamField> in an <ApiSection>`); continue; }
       if (b.cell && TABLE_WORDS.has(visibleText(b.text))) continue;
-      add(slot, b.line, b.text);
+      add(b.slot || slot, b.line, b.text, Boolean(b.cell));
     }
   };
   let cursor = 0;

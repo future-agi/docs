@@ -54,6 +54,9 @@ import { checkHandled } from '../../src/lib/api/value-lists.mjs';
 import { truthInputs } from '../../src/lib/api/truth-inputs.mjs';
 import { checkTruth } from '../../src/lib/api/truth-gate.mjs';
 import { LEDGER_FILE, checkCitations, checkLedgerShape, loadLedger } from '../../src/lib/api/truth-ledger.mjs';
+import { checkClaimWords } from '../../src/lib/api/claim-words.mjs';
+import { checkCiteScope } from '../../src/lib/api/cite-scope.mjs';
+import { apiNavGroups, shownTextProblems } from '../../src/lib/api/shown-text.mjs';
 import { checkEndpointRefs, checkRefEntries } from '../../src/lib/api/endpoint-refs.mjs';
 import { checkConditionEntries, checkStatusConditions } from '../../src/lib/api/status-claims.mjs';
 import { REPO, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
@@ -227,14 +230,22 @@ export function checkContracts(pages, contracts, evidence, readFile = null, look
 /**
  * The truth gate (truth-gate.mjs, an allowlist) over every API page, and the ledger's own shape:
  * every sentence a reader sees is generated from code facts or a cited ledger sentence for its page
- * and slot. `pages`: readContractPages; `sources`: readApiSources; `pin`: the future-agi commit
- * reference.lock.json pins (the ledger's citations are read there). Returns { problems, stats }.
+ * and slot; the text it shows outside sentences (attribute values, code block titles, card titles)
+ * comes from a fixed set or the navigation (shown-text.mjs); and a ledger sentence's units, bounds and
+ * emptiness claims are cited where they are computed (claim-words.mjs). `pages`: readContractPages;
+ * `sources`: readApiSources; `pin`: the future-agi commit reference.lock.json pins (the ledger's
+ * citations are read there); `nav`: apiNavGroups of src/lib/navigation.ts. Returns { problems, stats }.
  */
-export function checkApiTruth({ pages, sources, requests, views, evidence, lookup = null, ledger, pin = null }) {
+export function checkApiTruth({ pages, sources, requests, views, evidence, lookup = null, ledger, pin = null, nav = null }) {
   const inputs = truthInputs(pages, sources, requests, views || {}, evidence, lookup);
   const r = checkTruth(inputs.pages, inputs.factsOf, ledger);
-  return { problems: [...inputs.problems, ...checkLedgerShape(ledger, pin), ...r.problems], stats: r.stats };
+  const shown = sources.flatMap(({ rel, source }) => shownTextProblems(rel, source, nav));
+  return { problems: [...inputs.problems, ...checkLedgerShape(ledger, pin), ...checkClaimWords(ledger), ...r.problems, ...shown], stats: r.stats };
 }
+
+export const NAV_FILE = 'src/lib/navigation.ts';
+/** The rendered API navigation groups (href -> group title). */
+export const loadNav = (root = REPO) => apiNavGroups(fs.readFileSync(path.join(root, NAV_FILE), 'utf8'));
 
 export function loadEvidence(root = REPO) {
   return JSON.parse(fs.readFileSync(path.join(root, EVIDENCE_FILE), 'utf8'));
@@ -339,7 +350,7 @@ function main() {
   const r = checkContracts(pages, contracts, evidence, b.readFile, lookup, { requests, views });
   problems.push(...r.problems);
   const ledger = loadLedger(REPO);
-  const truth = checkApiTruth({ pages, sources: readApiSources(REPO), requests, views, evidence, lookup, ledger, pin: refCommit });
+  const truth = checkApiTruth({ pages, sources: readApiSources(REPO), requests, views, evidence, lookup, ledger, pin: refCommit, nav: loadNav(REPO) });
   problems.push(...truth.problems);
   let cites = 'NOT re-read (run with --git or --platform for that)';
   if (b.readFile) {
@@ -350,6 +361,8 @@ function main() {
     else {
       const c = checkCitations(ledger, atPin, b.commit === ledger.commit ? null : b.readFile, String(b.commit).slice(0, 10));
       problems.push(...c.problems);
+      // A citation into the page's view file stands in code the page's handler reaches (cite-scope.mjs).
+      problems.push(...checkCiteScope(ledger, committed.pages || {}, atPin));
       notes.push(...c.notes);
       cites = `re-read at ${String(ledger.commit).slice(0, 10)}${b.commit === ledger.commit ? '' : ` and found again at ${String(b.commit).slice(0, 10)}`}`;
     }

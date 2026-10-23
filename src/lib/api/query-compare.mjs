@@ -56,9 +56,23 @@ export function compareQueryRanges(page, query) {
   return out;
 }
 
-/** Compare query field requiredness and type words with the backend serializer. */
-export function compareQueryFields(fields, query) {
+/**
+ * Compare query field requiredness and type words with the backend serializer: each <ParamField
+ * query>, and each Try it `parameters` entry with `in: "query"` (its `required` and its `type`).
+ * Launch review (DOCS-API-SWEEP fix-round verify, 2026-10-23, finding 2e): a Try it eval_name turned
+ * required and a page typed string both passed; only ParamFields were compared.
+ */
+export function compareQueryFields(fields, query, params = []) {
   const out = [];
+  for (const p of params || []) {
+    if (p?.in !== 'query' || !p.name) continue;
+    const shape = query?.get(p.name);
+    if (!shape) continue;
+    if (Boolean(p.required) !== Boolean(shape.required)) out.push(`Try it parameter ${p.name}: marked ${p.required ? 'required' : 'optional'}; the backend marks it ${shape.required ? 'required' : 'optional'}`);
+    // The panel builds its input from the type (a number box, a true/false menu, else text).
+    const word = TYPE_WORDS[shape.kind];
+    if (word && p.type && !word.test(p.type)) out.push(`Try it parameter ${p.name}: typed ${JSON.stringify(p.type)}; the backend takes ${shape.kind}`);
+  }
   for (const field of fields || []) {
     const shape = query?.get(field.path);
     if (!shape) continue;
