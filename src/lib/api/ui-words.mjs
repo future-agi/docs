@@ -40,6 +40,8 @@ const COMPONENTS = ALT(
   'snackbars?', 'spinners?', 'steppers?', 'switch(?:es)?', 'text ?(?:box(?:es)?|areas?|fields?)', 'toasts?',
   'tool-?tips?', 'tree ?views?', 'widgets?', 'wizards?', 'asterisks?', 'editors?', 'panes?', 'tiles?',
   'sections?', 'box(?:es)?', 'stars', 'notifications?', 'app\\.futureagi\\.com',
+  // Added after the guide-page probe (sample A): words other authors use for screens.
+  'navs?', 'surfaces?', 'charts?', 'radars?', 'sparklines?', 'heat-?maps?', '(?:search|multi)-?selects?',
 );
 
 const PRESENTATION = ALT(
@@ -55,11 +57,13 @@ const INTERACTION = ALT(
   'collaps(?:e|es|ed|ing|ible)', 'open(?:s|ed)? (?:in|on|up|inside)', 'fill(?:s|ed)? (?:it |them )?(?:in|out)',
   'type (?:it|them) in', 'type (?:it |them )?into', 'keyboard', 'shortcuts?', 'hotkeys?', 'arrow keys?',
   '(?:Enter|Esc|Escape|Shift|Ctrl|Cmd|Space(?:bar)?) key', 'log(?:ged)? in to', 'sign(?:ed)? in to',
+  '(?:cmd|ctrl|alt|shift|meta)\\s*[+/]\\s*\\w+',
 );
 
 const SPATIAL = ALT(
   'next to(?! each other)', 'beside', 'alongside', '(?:above|below|underneath) (?:the|each|every|its|their|a|an|your)',
   'at the (?:top|bottom)', 'on the (?:left|right)', '(?:top|bottom|upper|lower)[- ](?:left|right)', 'in the corner',
+  'to the (?:left|right) of', 'side by side',
 );
 
 const COLOURS = ALT('red', 'yellow', 'green', 'blue', 'orange', 'purple', 'grey', 'gray', 'pink');
@@ -94,7 +98,9 @@ export const UI_SHAPES = [
   // the product itself: "the app", "the Future AGI app", "our app", "in the product"
   /\b(?:the|our|Future AGI|web|mobile|desktop)\s+(?:app|product)\b(?!\s+of\b)/i,
   // "the persona page", "use the settings view", "from the labels screen" (not the next page of results)
-  new RegExp(String.raw`\b[Tt]he\s+(?!(?:next|previous|prev|first|last|same|current|following|given|requested|results?|response|whole|entire|final|initial|default|paginated|single|one|other|materialized|database)\b)[a-z][\w-]*(?:\s+[a-z][\w-]*)?\s+(?:page|view|screen|form|tab)s?\b`),
+  new RegExp(String.raw`\b(?:[Tt]he|[Tt]his|[Tt]hat|[Ee]ach|[Ee]very|[Ii]ts|[Tt]heir|[Yy]our)\s+(?!(?:next|previous|prev|first|last|same|current|following|given|requested|results?|response|whole|entire|final|initial|default|paginated|single|one|other|materialized|database)\b)[a-z][\w-]*(?:\s+[a-z][\w-]*)?\s+(?:page|view|screen|form|tab)s?\b`),
+  // "open" before a name: "open Variable Mapping", "Open the Runs" (lower-case "open" threads are a status)
+  /\b[Oo]pen(?:s|ing)?\s+(?:the\s+|an?\s+)?[A-Z][a-z]/,
   // Future AGI as a place: "Edit it in Future AGI" (not "Future AGI Cloud", the deployment, or its API)
   /\b(?:in|on|inside|within|from)\s+(?:the\s+)?Future AGI\b(?!\s+(?:Cloud|API|SDK|platform|backend|server|REST)\b)/,
   // a named list after "the": "The Personas list shows" (not "Comma-separated list of", "the JSON list")

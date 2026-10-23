@@ -120,3 +120,15 @@ test('uiSentences reads the vocabulary in every location: frontmatter, Try it, N
     '<Note>Rows are greyed out.</Note>', '<ApiCollapsible title="The fields the widget uses">', '</ApiCollapsible>'].join('\n');
   assert.deepEqual(uiSentences(src).map((s) => [s.line, s.word]), [[3, 'appear'], [7, 'Hover'], [9, 'greyed out'], [10, 'widget']]);
 });
+
+// Fix round 2, after the guide-page probe (sample A, product guides written by other authors): words
+// those pages use for screens that the vocabulary lacked.
+test('guide-page UI wordings fail: left nav, key combos, this detail view, to the right of, open <Name>', () => {
+  for (const [s, w] of [['You reach it from Dataset in the left nav', 'nav'], ['Cmd/Ctrl+Enter submits the item', 'Cmd/Ctrl'],
+    ['This detail view is where the work happens', 'This detail view'], ['It sits to the right of the radar', 'to the right of'],
+    ['Open Variable Mapping and point any input at a column', 'Open Va'], ['Both are manager-only surfaces', 'surfaces'],
+    ['You get both transcripts side by side', 'side by side'], ['Choose Optimizer is a search-select', 'search-select']]) {
+    assert.equal(uiWordOf(s), w, s);
+  }
+  for (const s of ['Threads move through open, addressed and resolved', 'Each page of results holds 10 items', 'The view does not lock the row']) assert.equal(uiWordOf(s), null, s);
+});
