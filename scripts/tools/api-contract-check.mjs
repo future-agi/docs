@@ -55,6 +55,7 @@ import { compareRequest } from '../../src/lib/api/request-compare.mjs';
 import { VIEWS_FILE, authOf, checkViewsFile, diffViews, resolvePageViews } from '../../src/lib/api/backend-views.mjs';
 import { checkLandingSource } from '../../src/lib/api/landing-page.mjs';
 import { checkReviews, loadReviews, readVerifierRuns } from '../../src/lib/api/ledger-review.mjs';
+import { contractsWithResponseFacts, responseSerializerFacts } from '../../src/lib/api/response-serializers.mjs';
 import { pathParams } from '../../src/lib/api/path-ids.mjs';
 import { choiceValues, pythonSymbolSource } from '../../src/lib/api/python-source.mjs';
 import { checkHandled } from '../../src/lib/api/value-lists.mjs';
@@ -208,7 +209,7 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
  * and `views` (the backend-views.json entries) add the request, authentication and status checks.
  */
 export function checkContracts(pages, contracts, evidence, readFile = null, lookup = null, extra = {}) {
-  const { requests = null, views = null } = extra;
+  const { requests = null, views = null, responseLookup = lookup } = extra;
   const problems = checkEvidence(evidence, pages, readFile, lookup);
   let checked = 0;
   for (const pg of pages) {
@@ -221,7 +222,7 @@ export function checkContracts(pages, contracts, evidence, readFile = null, look
     let found = [];
     let view = null;
     try { view = views?.[pg.rel] ? { ...views[pg.rel], auth: authOf(views[pg.rel]) } : null; } catch (e) { found.push(`authentication: ${e.message}`); }
-    try { found.push(...comparePage(pg, op, ev, lookup, view)); } catch (e) { found.push(`evidence: ${e.message}`); }
+    try { found.push(...comparePage(pg, op, ev, responseLookup, view)); } catch (e) { found.push(`evidence: ${e.message}`); }
     if (requests) {
       try { found.push(...compareRequest(pg.request, requests.get(key), ev, view, lookup)); } catch (e) { found.push(`evidence: ${e.message}`); }
     }
@@ -250,8 +251,8 @@ export function checkContracts(pages, contracts, evidence, readFile = null, look
  * `sources`: readApiSources; `pin`: the future-agi commit reference.lock.json pins (the ledger's
  * citations are read there); `nav`: apiNavGroups of src/lib/navigation.ts. Returns { problems, stats }.
  */
-export function checkApiTruth({ pages, sources, requests, views, evidence, lookup = null, ledger, pin = null, nav = null, contracts = null, reviews = null, requireIndependent = false, verifierRuns = null, lossyShapes = false }) {
-  const inputs = truthInputs(pages, sources, requests, views || {}, evidence, lookup, contracts, { lossyShapes });
+export function checkApiTruth({ pages, sources, requests, views, evidence, lookup = null, responseLookup = lookup, ledger, pin = null, nav = null, contracts = null, reviews = null, requireIndependent = false, verifierRuns = null, lossyShapes = false }) {
+  const inputs = truthInputs(pages, sources, requests, views || {}, evidence, lookup, contracts, { lossyShapes, responseLookup });
   const rv = reviews ? checkReviews(ledger, reviews, { requireIndependent, verifierRuns }) : { problems: [], stats: null };
   const r = checkTruth(inputs.pages, inputs.factsOf, ledger);
   const shown = sources.flatMap(({ rel, source }) => [...shownTextProblems(rel, source, nav), ...pageMarkupProblems(rel, source)]);
@@ -303,9 +304,10 @@ function main() {
   }
   const b = loadBackendSource(sourceOptionsFromArgv());
   const swagger = b.kind === 'swagger';
-  const contracts = swagger ? contractsFromSwagger(b.doc) : contractsFromReference(b.doc);
+  const declared = swagger ? contractsFromSwagger(b.doc) : contractsFromReference(b.doc);
   const requests = swagger ? requestsFromSwagger(b.doc) : requestsFromReference(b.doc);
-  const lookup = swagger ? schemaLookupFromSwagger(b.doc) : schemaLookupFromReference(b.doc);
+  const declaredLookup = swagger ? schemaLookupFromSwagger(b.doc) : schemaLookupFromReference(b.doc);
+  let contracts = declared;
   const pages = readContractPages(REPO);
   if (!pages.length || !contracts.size) {
     console.error(`api-contract-check: nothing to compare (${pages.length} endpoint pages, ${contracts.size} operations from ${b.source})`);
@@ -316,17 +318,22 @@ function main() {
   const committed = loadViews(REPO);
   let views = committed.pages || {};
   const refCommit = loadBackendSource({ root: REPO }).commit;
+  const evidence = loadEvidence(REPO);
+  let rs;
   if (b.readFile) {
     const fresh = resolvePageViews(pages, b.readFile);
     problems.push(...fresh.problems);
     const drift = diffViews(views, fresh.entries);
+    // What each response serializer never sends, or sends only sometimes (response-serializers.mjs).
+    rs = responseSerializerFacts({ pages, contracts: declared, evidence, lookup: declaredLookup, views: fresh.entries, readFile: b.readFile, committed: committed.responseSerializers, sameCommit: b.commit === committed.commit });
     if (args.includes('--write-views')) {
       if (b.commit !== refCommit) {
         console.error(`api-contract-check: --write-views must read the commit the REST Reference data is (${refCommit}), not ${b.commit}; use --git <repo> --ref ${refCommit}`);
         process.exit(2);
       }
-      fs.writeFileSync(path.join(REPO, VIEWS_FILE), JSON.stringify({ $comment: committed.$comment, commit: b.commit, pages: fresh.entries }, null, 2) + '\n');
-      console.log(`wrote ${VIEWS_FILE}: ${Object.keys(fresh.entries).length} pages at ${b.commit}`);
+      fs.writeFileSync(path.join(REPO, VIEWS_FILE), JSON.stringify({ $comment: committed.$comment, commit: b.commit, pages: fresh.entries, responseSerializers: rs.facts }, null, 2) + '\n');
+      console.log(`wrote ${VIEWS_FILE}: ${Object.keys(fresh.entries).length} pages and ${Object.keys(rs.facts).length} response serializers at ${b.commit}`);
+      rs = { ...rs, problems: rs.problems.filter((p) => !/run with --write-views/.test(p)) };
     } else if (b.commit === committed.commit) problems.push(...drift);
     else if (drift.length) notes.push(`${drift.length} difference(s) from ${VIEWS_FILE} (resolved at ${String(committed.commit).slice(0, 10)}); this backend is ${String(b.commit).slice(0, 10)}:`, ...drift);
     views = fresh.entries;
@@ -336,14 +343,22 @@ function main() {
       process.exit(2);
     }
     if (committed.commit !== refCommit) problems.push(`${VIEWS_FILE} was resolved at ${committed.commit}, the REST Reference data is ${refCommit}; run with --git <repo> --ref ${refCommit} --write-views`);
+    rs = responseSerializerFacts({ committed: committed.responseSerializers });
   }
+  problems.push(...rs.problems);
+  notes.push(...rs.notes);
+  // Every response shape below loses its serializer's write-only keys and marks its conditional ones.
+  // (A request body read through the same schema keeps them: `lookup` stays the declared one.)
+  const applied = contractsWithResponseFacts(declared, declaredLookup, rs.facts);
+  contracts = applied.contracts;
+  const lookup = declaredLookup;
+  const responseLookup = applied.lookup;
   problems.push(...checkViewsFile({ pages: views }, pages));
   problems.push(...checkLandingPage(REPO, { pages: views }));
-  const evidence = loadEvidence(REPO);
-  const r = checkContracts(pages, contracts, evidence, b.readFile, lookup, { requests, views });
+  const r = checkContracts(pages, contracts, evidence, b.readFile, lookup, { requests, views, responseLookup });
   problems.push(...r.problems);
   const ledger = loadLedger(REPO);
-  const truth = checkApiTruth({ pages, sources: readApiSources(REPO), requests, views, evidence, lookup, ledger, pin: refCommit, nav: loadNav(REPO), contracts, reviews: loadReviews(REPO), requireIndependent: args.includes('--require-independent'), verifierRuns, lossyShapes: !swagger });
+  const truth = checkApiTruth({ pages, sources: readApiSources(REPO), requests, views, evidence, lookup, responseLookup, ledger, pin: refCommit, nav: loadNav(REPO), contracts, reviews: loadReviews(REPO), requireIndependent: args.includes('--require-independent'), verifierRuns, lossyShapes: !swagger });
   problems.push(...truth.problems);
   let cites = 'NOT re-read (run with --git or --platform for that)';
   if (b.readFile) {

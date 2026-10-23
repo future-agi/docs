@@ -7,7 +7,8 @@
  * A shape is one of:
  *   { kind: 'none' }                                      no body (a 204)
  *   { kind: 'array', items: shape | null }
- *   { kind: 'object', props: { name: shape } | null, required: [name] }   props null = any keys
+ *   { kind: 'object', props: { name: shape } | null, required: [name], ref? }   props null = any keys;
+ *                                                         ref: the swagger definition it comes from
  *   { kind: 'boolean' | 'string' | 'integer' | 'number' | 'any' }
  *
  * Three drf-yasg habits are read as "unknown" (kind 'any'), not as facts: a SerializerMethodField
@@ -61,7 +62,9 @@ export function contractsFromSwagger(doc) {
 
 function swaggerShape(s, defs, depth) {
   if (!s || typeof s !== 'object' || depth > 12) return { kind: 'any' };
-  if (s.$ref) return swaggerShape(defs[s.$ref.split('/').pop()], defs, depth + 1);
+  // An object from a named definition keeps the name (`ref`): response-serializers.mjs reads the
+  // serializer behind it, whose write-only and conditional fields the response does not always hold.
+  if (s.$ref) { const name = s.$ref.split('/').pop(); const sh = swaggerShape(defs[name], defs, depth + 1); return sh.kind === 'object' ? { ...sh, ref: name } : sh; }
   if (Array.isArray(s.allOf)) {
     const props = {};
     const required = [];
@@ -88,7 +91,7 @@ export function schemaLookupFromSwagger(doc) {
   const defs = doc?.definitions || {};
   return (name) => {
     if (!defs[name]) throw new Error(`no schema ${name} in the backend`);
-    return swaggerShape(defs[name], defs, 0);
+    return swaggerShape({ $ref: `#/definitions/${name}` }, defs, 0);
   };
 }
 
@@ -135,7 +138,7 @@ function referenceShape(type, schemas, depth) {
     const members = schemas.get(ref.target).members || [];
     if (!members.length) return { kind: 'any' };
     const props = Object.fromEntries(members.map((m) => [m.name, m.readonly && /^string\b/.test(m.type?.text || '') ? { kind: 'any' } : referenceShape(m.type, schemas, depth + 1)]));
-    return { kind: 'object', props, required: members.filter((m) => !m.optional).map((m) => m.name) };
+    return { kind: 'object', props, required: members.filter((m) => !m.optional).map((m) => m.name), ref: text };
   }
   if (text === 'object') return { kind: 'any' };
   const prim = /^(boolean|string|integer|number)\b/.exec(text);

@@ -16,6 +16,7 @@ import { contractsFromReference, schemaLookupFromReference } from './backend-con
 import { readPageContract } from './page-contract.mjs';
 import { readPageRequest } from './page-request.mjs';
 import { loadLedger } from './truth-ledger.mjs';
+import { contractsWithResponseFacts } from './response-serializers.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 export const API = 'src/pages/docs/api/';
@@ -25,9 +26,13 @@ let cached = null;
 export function backend() {
   if (cached) return cached;
   const b = loadBackendSource({ root: ROOT });
+  const views = loadViews(ROOT);
+  const lookup = schemaLookupFromReference(b.doc);
+  // The committed serializer facts, as the gate applies them (response-serializers.mjs).
+  const applied = contractsWithResponseFacts(contractsFromReference(b.doc), lookup, views.responseSerializers || {});
   cached = {
-    contracts: contractsFromReference(b.doc), requests: requestsFromReference(b.doc), lookup: schemaLookupFromReference(b.doc),
-    views: loadViews(ROOT).pages, evidence: loadEvidence(ROOT), ledger: loadLedger(ROOT), nav: loadNav(ROOT),
+    contracts: applied.contracts, requests: requestsFromReference(b.doc), lookup, responseLookup: applied.lookup,
+    views: views.pages, evidence: loadEvidence(ROOT), ledger: loadLedger(ROOT), nav: loadNav(ROOT),
   };
   return cached;
 }
@@ -41,8 +46,8 @@ export function problemsFor(rel, text, { ledger = null, evidence = null } = {}) 
   const page = { rel: file, ...readPageContract(text, file), request: readPageRequest(text, file) };
   const ev = evidence || be.evidence;
   const pageEvidence = { endpointRefs: ev.endpointRefs, pages: { [file]: ev.pages?.[file] || {} } };
-  const contract = checkContracts([page], be.contracts, pageEvidence, null, be.lookup, { requests: be.requests, views: be.views }).problems;
-  const truth = checkApiTruth({ pages: [page], sources: [{ rel: file, source: text }], requests: be.requests, views: be.views, evidence: ev, lookup: be.lookup, ledger: ledger || be.ledger, nav: be.nav, contracts: be.contracts, lossyShapes: true }).problems;
+  const contract = checkContracts([page], be.contracts, pageEvidence, null, be.lookup, { requests: be.requests, views: be.views, responseLookup: be.responseLookup }).problems;
+  const truth = checkApiTruth({ pages: [page], sources: [{ rel: file, source: text }], requests: be.requests, views: be.views, evidence: ev, lookup: be.lookup, responseLookup: be.responseLookup, ledger: ledger || be.ledger, nav: be.nav, contracts: be.contracts, lossyShapes: true }).problems;
   return [...contract, ...truth].join('\n');
 }
 

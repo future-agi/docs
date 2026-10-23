@@ -31,7 +31,8 @@ export function parseCompactShape(c, lookup = null) {
     const base = lookup(c.schema);
     if (!c.extra) return base;
     const extra = Object.fromEntries(Object.entries(c.extra).map(([k, v]) => [k, parseCompactShape(v, lookup)]));
-    return { kind: 'object', props: { ...(base.props || {}), ...extra }, required: base.required || [] };
+    // The named schema's definition name and the keys it sends only sometimes (response-serializers.mjs) stay.
+    return { ...base, kind: 'object', props: { ...(base.props || {}), ...extra }, required: base.required || [] };
   }
   if (c && typeof c === 'object' && c.object && typeof c.object === 'object') {
     const props = Object.fromEntries(Object.entries(c.object).map(([k, v]) => [k, parseCompactShape(v, lookup)]));

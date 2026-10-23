@@ -8,7 +8,9 @@
  *
  * The children come from the same backend shape the contract check compares the page with
  * (contract-compare.mjs comparePage): the response serializer the swagger declares (its declared
- * fields), or, where the handler declares none, the code-cited shape in backend-evidence.json. There
+ * fields less the write-only ones, and less the conditional ones, which the response holds only
+ * sometimes: response-serializers.mjs reads both from the serializer source), or, where the handler
+ * declares none, the code-cited shape in backend-evidence.json. There
  * every key of an inline object (`{ "object": { ... } }` below the envelope) must be quoted in one of
  * the response's proof needles, which --git re-reads in the handler: the dict literal of the return
  * statement (`{"deleted": True, "archived": True, "queue_id": str(instance.pk)}`), so a child list
@@ -40,7 +42,9 @@ export function wrapperOf(shape) {
   if (cur?.kind === 'map') { mode = 'value'; cur = cur.values; }
   while (cur?.kind === 'array') { if (mode === 'object') mode = 'item'; else if (mode === 'value') return null; cur = cur.items; }
   if (cur?.kind !== 'object' || !cur.props) return null;
-  const keys = Object.keys(cur.props);
+  // Keys the serializer sends only sometimes (response-serializers.mjs `optional`) are not "held".
+  const optional = new Set(cur.optional || []);
+  const keys = Object.keys(cur.props).filter((k) => !optional.has(k));
   return keys.length ? { mode, keys } : null;
 }
 
