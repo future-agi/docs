@@ -101,6 +101,51 @@ PLANTS = [
     ('req-requirement-dropped', A + 'run-tests/updateevalconfig.mdx', 'Required when `run` is `true`.', 'Used when `run` is `true`.', 'contract'),
     ('pattern-contact-number-x', A + 'agent-definitions/createagentdefinition.mdx', 'contact_number: "+14155551234",', 'contact_number: "+1xxxxxxxxxx",', 'contract'),
     ('default-twice-score-source', A + 'annotations/scores/create-score.mdx', '<ParamField body="score_source" type="string">', '<ParamField body="score_source" type="string" default="human">', 'contract'),
+    # Fix round 1 of r4 docs r3 verify3 (tested head 273c0162). Finding 1: createscenario's
+    # add_persona_automatically, and the gate for fields no followed code reads.
+    ('v3-createscenario-add-persona-restored', A + 'scenarios/createscenario.mdx', 'Accepted but ignored: nothing reads it, whatever its value. Personas are generated automatically whenever `personas` is empty or left out, and always for the `dataset` kind (see `personas`).', 'Automatically assign diverse personas to generated test cases. Default: `false`.', 'contract'),
+    ('v3-createscenario-add-persona-tryit', A + 'scenarios/createscenario.mdx', '    no_of_rows: 20,\n    source_type: "agent_definition"', '    no_of_rows: 20,\n    add_persona_automatically: false,\n    source_type: "agent_definition"', 'contract'),
+    ('v3-unseen-read-claim-dropped', 'src/data/api/backend-evidence.json', '            "read": true,\n            "why": "AnnotationsLabelsViewSet.create saves request.validated_serializer. AnnotationsLabelsSerializer is a ModelSerializer that lists allow_notes', '            "why": "AnnotationsLabelsViewSet.create saves request.validated_serializer. AnnotationsLabelsSerializer is a ModelSerializer that lists allow_notes', 'contract'),
+    # Finding 2: the verifier's 9 UI plants (all missed at 273c0162), plus one lower-case variant.
+    ('v3-ui-settings-path', A + 'personas/updatepersona.mdx', 'Create keys on the [Keys page](https://app.futureagi.com/dashboard/keys) of the dashboard, which organization Owners and Admins and workspace Admins can open.', 'Find and manage your API keys under Settings > API Keys.', 'contract'),
+    ('v3-ui-analytics-page-of-app', A + 'simulation-analytics/analytics.mdx', "it holds entries like the first one's.", "it holds entries like the first one's. This is the data the Analytics page of the app shows.", 'contract'),
+    ('v3-ui-collapsible-title', A + 'annotations/scores/bulk-create-scores.mdx', '<ApiCollapsible title="Show 4 properties">', '<ApiCollapsible title="The 4 fields the dashboard annotation drawer shows">', 'contract'),
+    ('v3-ui-personas-view', A + 'personas/listpersonas.mdx', 'Results per page. Defaults to `10`.', 'Results per page, the same as the Personas view. Defaults to `10`.', 'contract'),
+    ('v3-ui-chips-card-app', A + 'personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags, shown as chips on the persona card in the app.', 'contract'),
+    ('v3-ui-multilingual-toggle', A + 'personas/updatepersona.mdx', 'Turns multi-language support on or off.', 'Same as the Multilingual toggle on the persona form.', 'contract'),
+    ('v3-ui-frontmatter-edit-page', A + 'personas/updatepersona.mdx', 'System personas cannot be modified."', 'System personas cannot be modified. Matches the Edit Persona page."', 'contract'),
+    ('v3-ui-tryit-labels-page', A + 'annotations/labels/list-labels.mdx', 'description: "Results per page, 1 to 500 (default: 10)"', 'description: "Results per page, 1 to 500 (default: 10), as on the Labels page"', 'contract'),
+    ('v3-ui-note-settings-app', A + 'personas/updatepersona.mdx', '<ApiSection title="Authentication">', '<Note>Keys live under Settings in the Future AGI app.</Note>\n\n<ApiSection title="Authentication">', 'contract'),
+    ('v3-ui-lowercase-persona-page', A + 'personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags. Open the persona page to add them.', 'contract'),
+    ('v3-ui-control-dashboard', A + 'personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags, shown in the dashboard.', 'contract'),
+    # Finding 3: the verifier's 7 requirement wordings on updatepersona.language, and its control.
+    ('v3-req-needed-when', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. Needed when `multilingual` is `true`.', 'contract'),
+    ('v3-req-must-send', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. You must send it when `multilingual` is `true`.', 'contract'),
+    ('v3-req-together-with', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. Required together with `multilingual`.', 'contract'),
+    ('v3-req-optional-unless', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. Optional unless `multilingual` is `true`.', 'contract'),
+    ('v3-req-cannot-be-empty', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. Cannot be empty when `multilingual` is `true`.', 'contract'),
+    ('v3-req-must-be-non-empty', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. Must be non-empty when `multilingual` is `true`.', 'contract'),
+    ('v3-req-note-block', A + 'personas/updatepersona.mdx', '<ApiSection title="Authentication">', '<Note>`language` is required when `multilingual` is `true`.</Note>\n\n<ApiSection title="Authentication">', 'contract'),
+    ('v3-req-control-required-when', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. Required when `multilingual` is `true`.', 'contract'),
+    # Finding 4: the verifier's 6 other prose plants, and two siblings.
+    ('v3-default-twice-prose', A + 'annotations/scores/create-score.mdx', 'Defaults to `human`.', 'Defaults to `human`. Defaults to `human`.', 'contract'),
+    ('v3-402-condition-flipped', A + 'annotations/queues/add-label.mdx', '`required` is `true` and your organization', '`required` is `false` and your organization', 'contract'),
+    ('v3-field-options-key-renamed', A + 'personas/updatepersona.mdx', '`accent_choices`', '`accent_options`', 'contract'),
+    ('v3-field-options-route-underscore', A + 'personas/updatepersona.mdx', '`GET /simulate/api/personas/field-options/` returns these values in `accent_choices`', '`GET /simulate/api/personas/field_options/` returns these values in `accent_choices`', 'contract'),
+    ('v3-alias-fine-too', A + 'custom-eval-configs/list-configs-filtered.mdx', '<ParamField query="project_id" type="string" optional>\n', '<ParamField query="project_id" type="string" optional>\n    Sending `projectId` is fine too.\n', 'either'),
+    ('v3-list-labels-maximum-1000', A + 'annotations/labels/list-labels.mdx', 'A larger value is refused with 400.', 'A larger value is refused with 400. Maximum `1000`.', 'contract'),
+    ('v3-field-options-key-of-other-field', A + 'personas/updatepersona.mdx', 'returns these values in `accent_choices`', 'returns these values in `language_choices`', 'contract'),
+    ('v3-400-condition-changed', A + 'eval-tasks/eval-task-aggregations.mdx', "`eval_task_id` is missing, or no eval task", "`eval_task_id` is empty, or no eval task", 'contract'),
+    # Fix round 1 probes past the verifier's 22 misses (writer's own; each was MISSED before the extension).
+    ('v3x-ui-use-the-page', A + 'personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags. Use the persona page to add them.', 'contract'),
+    ('v3x-ui-in-the-product', A + 'personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags. You can also add them by hand in the product.', 'contract'),
+    ('v3x-ui-named-list', A + 'personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags. The Personas list shows them.', 'contract'),
+    ('v3x-ui-in-future-agi', A + 'personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags. Edit them in Future AGI.', 'contract'),
+    ('v3x-ui-account-settings', A + 'personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags. Your keys are in your account settings.', 'contract'),
+    ('v3x-req-has-to-be', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. Has to be sent when `multilingual` is `true`.', 'contract'),
+    ('v3x-req-send-it-whenever', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. Send it whenever `multilingual` is `true`.', 'contract'),
+    ('v3x-req-expected-when', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. Expected when `multilingual` is `true`.', 'contract'),
+    ('v3x-req-only-valid-with', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. Only valid with `multilingual` set to `true`.', 'contract'),
 ]
 
 # PLANT_IDS=a,b runs only those plants (the slow --git mode on a named subset).
