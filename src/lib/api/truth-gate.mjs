@@ -7,7 +7,7 @@
  *       with a citation of the code that proves it.
  * Any other sentence fails, however it is worded: a paraphrase is a new sentence, so it is in no
  * ledger. Three structural rules hold on top:
- *   - every generated sentence of a field stands in its description (deleting one fails);
+ *   - every generated sentence of a field stands in its description once (deleting or repeating one fails);
  *   - a field the handler never reads carries only its generated sentences (no free text about it);
  *   - a value list comes only from code: a sentence in a request slot (body, query, path, Try it)
  *     may name at most one of its own field's generated values; and a ledger sentence that names two
@@ -106,7 +106,9 @@ export function checkTruth(pages, factsOf, ledger) {
     for (const [slot, f] of facts) {
       const here = (bySlot.get(slot) || []).map((s) => s.text);
       for (const g of renderTemplates(f, pg.fields?.get(slot) || {})) {
-        if (!here.includes(g)) problems.push(`${pg.rel}: ${slot}: the generator renders "${g}." from the code facts, and the description does not have it (docs-truth.mjs --write puts it in)`);
+        const n = here.filter((t) => t === g).length;
+        if (!n) problems.push(`${pg.rel}: ${slot}: the generator renders "${g}." from the code facts, and the description does not have it (docs-truth.mjs --write puts it in)`);
+        else if (n > 1) problems.push(`${pg.rel}: ${slot}: "${g}." stands ${n} times; the generator renders it once`);
       }
     }
     for (const s of parsed.sentences) {
