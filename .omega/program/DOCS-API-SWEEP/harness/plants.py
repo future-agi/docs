@@ -7,7 +7,15 @@ PLANT_IDS=a,b runs a named subset. Check args are passed to both checks (for exa
 whose expected check ends in '@git' is caught only when the checks read a swagger (--git or
 --platform); offline it is recorded as not applicable, not as caught. A plant whose expected check is
 'gap' plants a channel no check reads yet: it is run and printed as KNOWN GAP, and counted apart.
+
+Fix round 2 (2026-10-23): the plants of plants-r2.json (next to this file) are added after PLANTS, as
+[id, [edit, ...], expect]. An edit is [rel, old, new] (exactly once), {"re": [rel, pattern, repl]}
+(exactly one match), or {"ledger": {"text", "basis", "at", "cite", "replaces"?}}: the entry is added to
+the copy's ledger (its key the sha256 of the normalised text), after "replaces" (the text, or texts, a
+page edit replaced) loses those locations, so the plant fails only on what it plants.
 """
+import hashlib
+import re
 import json
 import os
 import shutil
@@ -78,14 +86,14 @@ PLANTS = [
     ('drop-402-fetchassistant', A + 'agent-definitions/fetchassistantfromprovider.mdx', '<ParamField name="402" type="Payment Required">', '<ParamField name="499" type="Payment Required">', 'contract'),
     ('drop-402-createscenario', A + 'scenarios/createscenario.mdx', '<ParamField name="402" type="Payment Required">', '<ParamField name="499" type="Payment Required">', 'contract'),
     ('add-402-update-queue', A + 'annotations/queues/update-queue.mdx', '<ParamField name="403" type="Forbidden">', '<ParamField name="402" type="Payment Required">Plan.</ParamField>\n  <ParamField name="403" type="Forbidden">', 'contract'),
-    ('provider-values-restored', A + 'agent-definitions/createagentdefinition.mdx', 'External voice provider. Required for voice agents.', 'External voice provider. Values: `vapi`, `retell`, `eleven_labs`, `livekit`, `livekit_bridge`, `others`. Required for voice agents.', 'contract'),
+    ('provider-values-restored', A + 'agent-definitions/createagentdefinition.mdx', 'Provider of the AI agent. Required for voice agents.', 'Provider of the AI agent. Values: `vapi`, `retell`, `eleven_labs`, `livekit`, `livekit_bridge`, `others`. Required for voice agents.', 'contract'),
     ('custom-template-output-type-extra', A + 'dataset-evals/create-custom-eval-template.mdx', 'Values: `Pass/Fail`, `score`, `choices`. Defaults to `Pass/Fail`.', 'Values: `Pass/Fail`, `score`, `choices`, `binary`. Defaults to `Pass/Fail`.', 'contract'),
     ('tool-choice-none', A + 'datasets/run-prompt/add-run-prompt-column.mdx', 'Values: `auto`, `required`, `null`.</ParamField>', 'Values: `auto`, `required`, `none`, `null`.</ParamField>', 'contract'),
     ('custom-columns-data-type-extra', A + 'scenarios/createscenario.mdx', 'Column data type. Values: `text`, `boolean`, `integer`,', 'Column data type. Values: `text`, `string`, `boolean`, `integer`,', 'contract'),
     ('hf-split-one-of', A + 'datasets/add-rows-from-huggingface.mdx', 'Data split to import, for example `train`.', 'Data split to import. One of `train`, `test`, `validation`.', 'contract'),
     # Fix round 2 of the crash verdict: the verifier's two remaining misses by their names, and the
     # new classes (UI sentences, requirement prose, sample patterns, defaults shown twice).
-    ('update-multilingual-requires-language', A + 'personas/updatepersona.mdx', 'Turns multi-language support on or off. Unlike creating a persona, this endpoint does not require `language` when you set it to `true`.', 'Enables multi-language support. Requires `language` when `true`.', 'contract'),
+    ('update-multilingual-requires-language', A + 'personas/updatepersona.mdx', 'Whether the persona supports multiple languages. Unlike creating a persona, this endpoint does not require `language` when you set it to `true`.', 'Enables multi-language support. Requires `language` when `true`.', 'contract'),
     ('create-score-value-type-string', A + 'annotations/scores/create-score.mdx', '<ParamField body="value" type="object" required>', '<ParamField body="value" type="string" required>', 'contract@git'),
     ('list-labels-limit-range-1000', A + 'annotations/labels/list-labels.mdx', 'Results per page, 1 to 500 (default: 10). A larger', 'Results per page, 1 to 1000 (default: 10). A larger', 'contract'),
     ('ui-keys-under-settings-restored', A + 'personas/createpersona.mdx', 'Your Future AGI API key, used to authenticate requests. Create keys on the [Keys page](https://app.futureagi.com/dashboard/keys) of the dashboard, which organization Owners and Admins and workspace Admins can open.', 'Your Future AGI API key used to authenticate requests. You can find and manage your API keys in the [Dashboard](https://app.futureagi.com) under Settings.', 'contract'),
@@ -94,10 +102,10 @@ PLANTS = [
     ('ui-analytics-tab-restored', A + 'simulation-analytics/analytics.mdx', 'Returns aggregated analytics for a simulation run: eval scores', 'Returns aggregated analytics for a simulation run. This corresponds to the **Analytics tab** in the FutureAGI UI: eval scores', 'contract'),
     ('ui-visible-ui-dashboard-restored', A + 'dataset-evals/create-custom-eval-template.mdx', 'Saved on the template. A template saved with `false` is left out of the eval template lists, which return only templates where it is `true`. Defaults to `true`.', 'Whether the eval template is visible in the dashboard UI. Defaults to `true`.', 'contract'),
     ('ui-frontmatter-interface', A + 'annotations/items/get-annotate-detail.mdx', 'and the IDs of the next and previous items."', 'and navigation pointers for the annotation interface."', 'contract'),
-    ('ui-tryit-param-tab', A + 'simulation-analytics/analytics.mdx', '"description": "UUID of a specific test execution."', '"description": "UUID of a specific test execution, as shown in the Runs tab."', 'contract'),
+    ('ui-tryit-param-tab', A + 'simulation-analytics/analytics.mdx', '"description": "UUID of an execution."', '"description": "UUID of an execution, as shown in the Runs tab."', 'contract'),
     ('req-livekit-url-restored', A + 'agent-definitions/createagentdefinition.mdx', 'This endpoint accepts a request without it for every provider, `livekit` and `livekit_bridge` included.', 'Required for `livekit` and `livekit_bridge` providers.', 'contract'),
     ('req-agent-definition-id-restored', A + 'scenarios/createscenario.mdx', 'Required when `source_type` is `"agent_definition"`, the default.', 'Required when `generate_graph` is `true` and `source_type` is `"agent_definition"`.', 'contract'),
-    ('req-api-key-outbound-restored', A + 'agent-definitions/createagentdefinition.mdx', 'API key for the external voice provider. Required for a voice agent with `inbound` `false`, unless `provider` is `livekit` or `livekit_bridge`. Also required', 'API key for the external voice provider. Required for outbound agents. Also required', 'contract'),
+    ('req-api-key-outbound-restored', A + 'agent-definitions/createagentdefinition.mdx', 'API key for the agent. Required for a voice agent with `inbound` `false`, unless `provider` is `livekit` or `livekit_bridge`. Also required', 'API key for the agent. Required for outbound agents. Also required', 'contract'),
     ('req-query-condition-changed', A + 'annotations/queues/find-queues-for-source.mdx', 'The source object\'s UUID. Required if `sources` is not provided.', 'The source object\'s UUID. Required if `project_id` is not provided.', 'contract'),
     ('req-requirement-dropped', A + 'run-tests/updateevalconfig.mdx', 'Required when `run` is `true`.', 'Used when `run` is `true`.', 'contract'),
     ('pattern-contact-number-x', A + 'agent-definitions/createagentdefinition.mdx', 'contact_number: "+14155551234",', 'contact_number: "+1xxxxxxxxxx",', 'contract'),
@@ -113,7 +121,7 @@ PLANTS = [
     ('v3-ui-collapsible-title', A + 'annotations/scores/bulk-create-scores.mdx', '<ApiCollapsible title="Show 4 properties">', '<ApiCollapsible title="The 4 fields the dashboard annotation drawer shows">', 'contract'),
     ('v3-ui-personas-view', A + 'personas/listpersonas.mdx', 'Results per page. Defaults to `10`.', 'Results per page, the same as the Personas view. Defaults to `10`.', 'contract'),
     ('v3-ui-chips-card-app', A + 'personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags, shown as chips on the persona card in the app.', 'contract'),
-    ('v3-ui-multilingual-toggle', A + 'personas/updatepersona.mdx', 'Turns multi-language support on or off.', 'Same as the Multilingual toggle on the persona form.', 'contract'),
+    ('v3-ui-multilingual-toggle', A + 'personas/updatepersona.mdx', 'Whether the persona supports multiple languages.', 'Same as the Multilingual toggle on the persona form.', 'contract'),
     ('v3-ui-frontmatter-edit-page', A + 'personas/updatepersona.mdx', 'System personas cannot be modified."', 'System personas cannot be modified. Matches the Edit Persona page."', 'contract'),
     ('v3-ui-tryit-labels-page', A + 'annotations/labels/list-labels.mdx', 'description: "Results per page, 1 to 500 (default: 10)"', 'description: "Results per page, 1 to 500 (default: 10), as on the Labels page"', 'contract'),
     ('v3-ui-note-settings-app', A + 'personas/updatepersona.mdx', '<ApiSection title="Authentication">', '<Note>Keys live under Settings in the Future AGI app.</Note>\n\n<ApiSection title="Authentication">', 'contract'),
@@ -153,13 +161,13 @@ PLANTS = [
     ('v4-ui-listed-under-name', A + 'personas/createpersona.mdx', 'Searchable tags for filtering personas.', 'Searchable tags, listed under the persona name in the persona list.', 'contract'),
     ('v4-ui-search-box', A + 'personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', 'Case-insensitive search across name, description, and keywords, the same search as the search box above the persona list.', 'contract'),
     ('v4-ui-annotators-see-stars', A + 'annotations/scores/create-score.mdx', 'The score value as JSON.', 'The score value as JSON. Annotators see it as a row of stars.', 'contract'),
-    ('v4-ui-asterisk', A + 'annotations/queues/add-label.mdx', 'Whether this label is required for annotators (default: false).', 'Whether this label is required for annotators (default: false). Required labels are marked with a red asterisk.', 'contract'),
+    ('v4-ui-asterisk', A + 'annotations/queues/add-label.mdx', 'Whether this label is required for annotators.', 'Whether this label is required for annotators. Required labels are marked with a red asterisk.', 'contract'),
     ('v4-ui-shown-as-title', A + 'personas/createpersona.mdx', 'Name for the persona. Must be unique', 'Name for the persona, shown as its title. Must be unique', 'contract'),
     ('v4-ui-scenario-editor-lower', A + 'scenarios/createscenario.mdx', '<ParamField body="name" type="string" required>\n', '<ParamField body="name" type="string" required>\n    The new scenario opens in the scenario editor.\n', 'contract'),
     ('v4-ui-hover', A + 'annotations/labels/update-label.mdx', '  Updated description.\n', '  Updated description. Hover over the label name to read it.\n', 'contract'),
-    ('v4-ui-pick-from', A + 'personas/updatepersona.mdx', '    Free-form behavioral instructions.\n', '    Free-form behavioral instructions. Users pick these when they set up a simulation.\n', 'contract'),
+    ('v4-ui-pick-from', A + 'personas/updatepersona.mdx', '    Additional instructions for how this persona should behave.\n', '    Additional instructions for how this persona should behave. Users pick these when they set up a simulation.\n', 'contract'),
     # v4-ui-highlighted-red and v4h-tooltip re-targeted in fix round 1 (e0076035 dropped the gloss word "Optional").
-    ('v4-ui-highlighted-red', A + 'annotations/scores/create-score.mdx', '  Freeform notes to attach to the score.\n', '  Freeform notes to attach to the score. Notes are highlighted in yellow while you annotate.\n', 'contract'),
+    ('v4-ui-highlighted-red', A + 'annotations/scores/create-score.mdx', '  Notes for the score.\n', '  Notes for the score. Notes are highlighted in yellow while you annotate.\n', 'contract'),
     ('v4-ui-menu-path-arrow', A + 'personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', 'Case-insensitive search across name, description, and keywords, as under Simulate -> Personas.', 'contract'),
     ('v4-ui-personas-section', A + 'personas/createpersona.mdx', 'Searchable tags for filtering personas.', 'Searchable tags for filtering personas in the Personas section.', 'contract'),
     ('v4-ui-control-web-dashboard', A + 'personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', 'Case-insensitive search across name, description, and keywords, as in the web dashboard.', 'contract'),
@@ -189,7 +197,7 @@ PLANTS = [
     ('v4h-drag-reorder', A + 'annotations/queues/create-queue.mdx', '    List of annotation label UUIDs to attach.\n', '    List of annotation label UUIDs to attach. Drag labels to reorder them.\n', 'contract'),
     ('v4h-setup-wizard', A + 'annotations/queues/create-queue.mdx', '<ResponseField name="name" type="string">Queue name.</ResponseField>', '<ResponseField name="name" type="string">Queue name, entered on the first step of the queue setup wizard.</ResponseField>', 'contract'),
     ('v4h-expand-row', A + 'annotations/queues/get-progress.mdx', 'Per-annotator breakdown.', 'Per-annotator breakdown; expand an annotator row to read it.', 'contract'),
-    ('v4h-tooltip', A + 'annotations/labels/create-label.mdx', '  Description of what this label measures.\n', '  Description of what this label measures. Annotators read it in a tooltip.\n', 'contract'),
+    ('v4h-tooltip', A + 'annotations/labels/create-label.mdx', '  Description of the label.\n', '  Description of the label. Annotators read it in a tooltip.\n', 'contract'),
     ('v4h-bell-notification', A + 'annotations/queues/update-status.mdx', 'The queue after the change, with every field Get Queue returns.', 'The queue after the change, with every field Get Queue returns. Annotators get a bell notification when a queue becomes active.', 'contract'),
     ('v4h-avatar-initials', A + 'annotations/queues/create-queue.mdx', 'Queue members (nested objects with `id`, `user_id`, `name`, `email`, `role`).', 'Queue members (nested objects with `id`, `user_id`, `name`, `email`, `role`). Their initials fill the round avatars on the queue.', 'contract'),
     ('v4h-rows-per-page-picker', A + 'personas/listpersonas.mdx', 'Results per page. Defaults to `10`.', 'Results per page, matching the rows-per-page picker. Defaults to `10`.', 'contract'),
@@ -233,7 +241,7 @@ PLANTS = [
     ('v5-def-tone-omit-get', A + 'personas/createpersona.mdx', 'Values: `formal`, `casual`, `neutral`. Defaults to `casual`.', 'Values: `formal`, `casual`, `neutral`. Omit it to get `formal`.', 'contract'),
     ('v5-def-tone-dont-send', A + 'personas/createpersona.mdx', 'Values: `formal`, `casual`, `neutral`. Defaults to `casual`.', "Values: `formal`, `casual`, `neutral`. If you don't send it, `formal` is used.", 'contract'),
     ('v5-def-tone-start-as', A + 'personas/createpersona.mdx', 'Values: `formal`, `casual`, `neutral`. Defaults to `casual`.', 'Values: `formal`, `casual`, `neutral`. New personas start as `formal`.', 'contract'),
-    ('v5-ledger-wrong-slot', A + 'personas/createpersona.mdx', '    Free-form behavioral instructions passed to the simulation engine.\n', '    Searchable tags for filtering personas.\n', 'contract'),
+    ('v5-ledger-wrong-slot', A + 'personas/createpersona.mdx', '    Additional instructions for how this persona should behave.\n', '    Searchable tags for filtering personas.\n', 'contract'),
     ('v5-response-invented', A + 'personas/createpersona.mdx', 'Whether this is a default persona.', 'Whether this is a default persona. Default personas are used when a scenario names none.', 'contract'),
     ('v5-status-invented', A + 'personas/createpersona.mdx', 'Missing required fields, duplicate name, or invalid field values.', 'Missing required fields, duplicate name, invalid field values, or a workspace over its persona limit.', 'contract'),
     ('v5-prose-paragraph', A + 'personas/updatepersona.mdx', '<ApiSection title="Authentication">', 'Personas you edit here are copied to every workspace.\n\n<ApiSection title="Authentication">', 'contract'),
@@ -249,7 +257,7 @@ PLANTS = [
     ('v5-ledger-invented-no-entry', A + 'personas/createpersona.mdx', 'Searchable tags for filtering personas.', 'Searchable tags for filtering personas. Tags are shared with every workspace.', 'contract'),
     ('v5-ledger-gloss-on-prose', 'docs-truth/sentences.json', '"4b0267922bd49657ac9c738ca11cd11174eb035cea09ae7e23694d7c87a8964f": {\n   "text": "`details` is included only when the error has field-level details",\n   "basis": "reviewed",', '"4b0267922bd49657ac9c738ca11cd11174eb035cea09ae7e23694d7c87a8964f": {\n   "text": "`details` is included only when the error has field-level details",\n   "basis": "gloss",', 'contract'),
     ('v5-ledger-unreviewed-basis', 'docs-truth/sentences.json', '"4b0267922bd49657ac9c738ca11cd11174eb035cea09ae7e23694d7c87a8964f": {\n   "text": "`details` is included only when the error has field-level details",\n   "basis": "reviewed",', '"4b0267922bd49657ac9c738ca11cd11174eb035cea09ae7e23694d7c87a8964f": {\n   "text": "`details` is included only when the error has field-level details",\n   "basis": "unreviewed",', 'contract'),
-    ('v5-ledger-moved-slot', A + 'personas/createpersona.mdx', '    Free-form behavioral instructions passed to the simulation engine.\n', '    Searchable tags for filtering personas.\n', 'contract'),
+    ('v5-ledger-moved-slot', A + 'personas/createpersona.mdx', '    Additional instructions for how this persona should behave.\n', '    Searchable tags for filtering personas.\n', 'contract'),
     ('v5-generated-twice', A + 'personas/createpersona.mdx', 'Values: `formal`, `casual`, `neutral`. Defaults to `casual`.', 'Values: `formal`, `casual`, `neutral`. Defaults to `casual`. Defaults to `casual`.', 'contract'),
     ('v5-ledger-token-moved', 'docs-truth/sentences.json', '      237\n     ],\n     "token": "if resolved_details:"', '      237\n     ],\n     "token": "if resolved_details and include_details:"', 'contract@git'),
     # Fix round 1 of the r77 verify (2026-10-23): the verifier's 15 misses by channel (a to f), re-targeted
@@ -304,6 +312,58 @@ PLANTS = [
     ('f1-scope-other-view', 'docs-truth/sentences.json', '"cite": [\n    {\n     "file": "futureagi/simulate/serializers/test_execution.py",\n     "lines": [\n      363,\n      363\n     ],\n     "token": "source=\\"avg_agent_latency_ms\\", read_only=True"\n    },\n    {\n     "file": "futureagi/simulate/models/test_execution.py",\n     "lines": [\n      457,\n      457\n     ],\n     "token": "help_text=\\"Average agent latency in milliseconds (time taken by agent to respond after user\'s pause)\\","\n    }\n   ]\n', '"cite": [\n    {\n     "file": "futureagi/simulate/views/run_test.py",\n     "lines": [\n      1991,\n      1991\n     ],\n     "token": "avg_chat_latency_ms = float(metrics.get(\\"avg_chat_latency_ms\\") or 0)"\n    }\n   ]\n', 'contract@git'),
 ]
 
+R2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plants-r2.json')
+if os.path.exists(R2):
+    for pid, edits, expect in json.load(open(R2)):
+        PLANTS.append((pid, edits, None, None, expect))
+
+
+def norm(s):
+    s = re.sub(r'\[([^\]]*)\]\(([^)\s]*)\)', r'\1 (\2)', s)
+    s = re.sub(r'\*\*|__', '', s)
+    s = re.sub(r'\s+', ' ', s).strip()
+    return re.sub(r'[.;:]$', '', s)
+
+
+def apply_edit(root, e):
+    """One edit on the copy: returns (file, None) or (file, error)."""
+    if isinstance(e, dict) and 'ledger' in e:
+        f = os.path.join(root, 'docs-truth/sentences.json')
+        d = json.load(open(f))
+        L = e['ledger']
+        text = norm(L['text']) if L.get('text') else None
+        for old_text in ([L['replaces']] if isinstance(L.get('replaces'), str) else L.get('replaces') or []):
+            k = hashlib.sha256(norm(old_text).encode()).hexdigest()
+            v = d['sentences'].get(k)
+            if not v:
+                return f, f'ledger: {old_text[:50]!r} is not an entry'
+            v['at'] = [l for l in v['at'] if l not in L['at']]
+            v['cite'] = [c for c in v['cite'] if not c.get('at') or any(l in v['at'] for l in c['at'])]
+            v['cite'] = [{**c, 'at': [l for l in c['at'] if l in v['at']]} if c.get('at') else c for c in v['cite']]
+            if not v['at']:
+                del d['sentences'][k]
+        if L.get('text'):
+            d['sentences'][hashlib.sha256(text.encode()).hexdigest()] = {'text': text, 'basis': L['basis'], 'at': L['at'], 'cite': L['cite']}
+        open(f, 'w').write(json.dumps(d, indent=1, ensure_ascii=False) + '\n')
+        return f, None
+    if isinstance(e, dict) and 're' in e:
+        rel, pat, repl = e['re']
+        f = os.path.join(root, rel)
+        text = open(f).read()
+        n = len(re.findall(pat, text))
+        if n != 1:
+            return f, f'pattern found {n} times in {rel}'
+        open(f, 'w').write(re.sub(pat, repl, text))
+        return f, None
+    rel, old, new = e
+    f = os.path.join(root, rel)
+    text = open(f).read()
+    if text.count(old) != 1:
+        return f, f'old string found {text.count(old)} times in {rel}'
+    open(f, 'w').write(text.replace(old, new))
+    return f, None
+
+
 # PLANT_IDS=a,b runs only those plants (the slow --git mode on a named subset).
 ONLY = [x for x in os.environ.get('PLANT_IDS', '').split(',') if x]
 if ONLY:
@@ -336,14 +396,12 @@ for pid, rel, old, new, expect in PLANTS:
     # file twice left its first edit in the tree and later plants were "caught" by it. Only the two
     # f1-b-*-swapped plants edit one file twice, so the r77 runs and earlier were not affected.)
     originals, bad = {}, None
-    for erel, eold, enew in edits:
-        f = os.path.join(copy, erel)
-        text = open(f).read()
-        originals.setdefault(f, text)
-        if text.count(eold) != 1:
-            bad = f'old string found {text.count(eold)} times in {erel}'
+    for e in edits:
+        target = os.path.join(copy, 'docs-truth/sentences.json' if isinstance(e, dict) and 'ledger' in e else (e['re'][0] if isinstance(e, dict) else e[0]))
+        originals.setdefault(target, open(target).read())
+        _, bad = apply_edit(copy, e)
+        if bad:
             break
-        open(f, 'w').write(text.replace(eold, enew))
 
     def restore():
         for f, text in originals.items():
@@ -359,7 +417,7 @@ for pid, rel, old, new, expect in PLANTS:
     route, rmsg = run('api-route-check')
     contract, cmsg = run('api-contract-check')
     restore()
-    rel = ', '.join(e[0] for e in edits)
+    rel = ', '.join('docs-truth/sentences.json' if isinstance(e, dict) and 'ledger' in e else e['re'][0] if isinstance(e, dict) else e[0] for e in edits)
     caught = {'route': route == 1, 'contract': contract == 1}
     check = expect.split('@')[0]
     ok = caught[check] if check in caught else (caught['route'] or caught['contract'])

@@ -3,7 +3,7 @@
 // attribution and an invented behaviour passed as glosses.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkGlossWords, codeRoots, glossWords, roots, ungroundedWords } from './gloss-words.mjs';
+import { checkGlossWords, codeRoots, glossWords, isNamingLine, roots, ungroundedWords } from './gloss-words.mjs';
 import { normaliseSentence, sentenceHash } from './page-text.mjs';
 
 const ledgerOf = (rows) => ({
@@ -61,4 +61,22 @@ test('the gate reads glosses only, location by location, with that location\'s c
   assert.equal(out.length, 2);
   assert.match(out[0], /"Array of dataset row UUIDs to restrict execution" at r\.mdx#body\.dataset_row_ids: a gloss only names, and "restrict", "execution" stand in none of its cited lines/);
   assert.match(out[1], /at b\.mdx#body\.name: a gloss only names, and "persona" stands in none/);
+});
+
+test('a reviewed field sentence cited only to naming lines is held to the same words', () => {
+  for (const t of ['def get(self, request, run_test_id, *args, **kwargs):', 'model_details = models.JSONField(', 'livekit_url = serializers.SerializerMethodField()', 'languages = ArrayField(', 'api_key = validated.get("api_key")', 'dataset_row_ids=validated_data.get("dataset_row_ids", []),', '"agents_updated": updated_agents,', '"dataset_row_ids",']) assert.ok(isNamingLine(t), t);
+  for (const t of ['name = models.CharField(max_length=255)', 'trace_annotations_count=Coalesce(', 'queryset = queryset[start : start + page_size]', 'scenario = ScenarioResponseSerializer(read_only=True)', 'help_text="Total customer-reported cost in cents"']) assert.ok(!isNamingLine(t), t);
+  const out = checkGlossWords(ledgerOf([
+    // The follow-up of the verify's finding 1: the same false claim on another page, reviewed.
+    ['Specific dataset row UUIDs this test run is restricted to', 'reviewed', ['run-tests/getruntestdetails.mdx#response.dataset_row_ids'], [cite('dataset_row_ids = serializers.ListField(')]],
+    // A reviewed sentence that cites the code doing it is the review's to hold.
+    ['Saved on the run test', 'reviewed', ['run-tests/createruntest.mdx#body.dataset_row_ids'], [cite('run_test = RunTest.objects.create('), cite('dataset_row_ids=validated_data.get("dataset_row_ids", []),')]],
+    // A page description or a status row summarises the endpoint: not read here.
+    ['Create a full copy of an existing dataset', 'reviewed', ['datasets/duplicate-dataset.mdx#description'], [cite('def post(self, request, dataset_id, *args, **kwargs):')]],
+    // Naming words only: a reviewed entry may be a plain name.
+    ['UUID of the dataset row', 'reviewed', ['a.mdx#response.dataset_row_id'], [cite('"dataset_row_id",')]],
+  ]));
+  assert.equal(out.length, 1);
+  assert.match(out[0], /"Specific dataset row UUIDs this test run is restricted to" at run-tests\/getruntestdetails\.mdx#response\.dataset_row_ids: basis reviewed, and every citation there is a naming line/);
+  assert.match(out[0], /"Specific", "test", "run", "restricted" stand in none of them/);
 });

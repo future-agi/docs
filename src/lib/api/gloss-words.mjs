@@ -5,8 +5,8 @@
  *   - a word of one of its own cited tokens at that location (an identifier's parts, a help_text's
  *     words: `assistant_id = validated.get("assistant_id")` grounds "Assistant identifier"),
  *   - a word of the field path its location names (body.dataset_row_ids: dataset, row, ids),
- *   - for a title, a word of the method, the endpoint path or the handler's class (backend-views.json),
- *     which the route check proves are the page's,
+ *   - for a title or a page description, a word of the method, the endpoint path or the handler's class
+ *     (backend-views.json), which the route check proves are the page's,
  *   - or one of the closed sets below: function words, and nouns that name a value's shape.
  * Words compare by stem (stem below: "rows" and "row", "creation" and "created"), and a short form
  * stands for its long one (ABBREVIATIONS). Any other word is a claim about what the code does, so the
@@ -26,7 +26,7 @@
 // (not, no, if, when, before, after, unless, until): those are behaviour.
 export const FUNCTION_WORDS = new Set(['a', 'an', 'the', 'of', 'for', 'in', 'on', 'at', 'by', 'with', 'from', 'to', 'and', 'or', 'its', 'their', 'this', 'that', 'these', 'those', 'each', 'per', 'as', 'into', 'which', 'whose', 'whether', 'is', 'are', 'was', 'were', 'be', 'it']);
 // Nouns that name a value's shape or role, not what the code does with it.
-export const SHAPE_WORDS = new Set(['id', 'uuid', 'identifier', 'name', 'display', 'list', 'array', 'object', 'number', 'count', 'total', 'type', 'kind', 'status', 'value', 'key', 'map', 'mapping', 'string', 'text', 'flag', 'url', 'timestamp', 'date', 'time', 'field', 'data', 'item', 'entry', 'record', 'set', 'detail', 'info', 'metadata', 'setting', 'config', 'option', 'summary', 'result', 'response', 'request', 'new', 'updated', 'current', 'json', 'boolean', 'integer', 'example', 'structure']);
+export const SHAPE_WORDS = new Set(['id', 'uuid', 'identifier', 'name', 'display', 'list', 'array', 'object', 'number', 'count', 'total', 'type', 'kind', 'status', 'value', 'key', 'map', 'mapping', 'string', 'text', 'flag', 'url', 'timestamp', 'date', 'time', 'field', 'data', 'item', 'entry', 'record', 'set', 'detail', 'info', 'metadata', 'setting', 'config', 'option', 'summary', 'result', 'response', 'request', 'new', 'updated', 'current', 'json', 'boolean', 'integer', 'example', 'structure', 'message']);
 // Words that name how a value relates to another record or to its source, not what the code does.
 export const RELATION_WORDS = new Set(['associated', 'containing', 'linked', 'owning', 'owner', 'attached', 'parent', 'child', 'target', 'source', 'origin', 'original', 'related', 'underlying', 'last', 'latest', 'modified', 'human', 'readable', 'custom', 'additional', 'primary', 'external', 'other', 'own']);
 // A short form and the long form (or words) it stands for.
@@ -74,23 +74,48 @@ export function ungroundedWords(text, loc, tokens, view = null) {
   const allowed = new Set(CLOSED);
   for (const r of codeRoots(slot.includes('.') ? slot.slice(slot.indexOf('.') + 1) : '')) allowed.add(r);
   for (const t of tokens) for (const r of codeRoots(t)) allowed.add(r);
-  if (slot === 'title' && view) for (const r of codeRoots(`${view.method || ''} ${view.endpoint || ''} ${view.symbol || ''}`)) allowed.add(r);
+  if ((slot === 'title' || slot === 'description') && view) for (const r of codeRoots(`${view.method || ''} ${view.endpoint || ''} ${view.symbol || ''}`)) allowed.add(r);
   return glossWords(text).filter((w) => !grounded(w, allowed));
 }
 
 /**
- * Problems: each gloss location with a word no citation, path or closed set grounds. `views`:
+ * A naming line shows what a field is, not what code does with it: a `def` line, a declaration with no
+ * arguments (`x = models.JSONField(`, `x = serializers.SerializerMethodField()`), a store of a request
+ * value (`x = validated.get("x")`, `x=validated_data.get("x", []),`), a response key set from a name
+ * (`"x": x,`) or a serializer's field list entry (`"x",`).
+ */
+const NAMING_LINES = [
+  /^\s*(?:async\s+)?def\s+\w+\(/,
+  /^\s*\w+\s*(?::\s*[\w.[\]]+)?\s*=\s*(?:(?:models|serializers|fields)\.\w+|ArrayField|\w+Serializer|\w+Field)\(\s*\)?\s*$/,
+  /^\s*\w+\s*=\s*(?:self\.)?(?:request\.)?(?:validated_data|validated_query_data|validated|data|request_data|query_data|query_params|attrs|GET)(?:\.get\([^()]*\)|\[[^\]]*\])\s*,?\s*$/,
+  /^\s*"\w+"\s*:\s*[\w.]+\s*,?\s*$/,
+  /^\s*"\w+",?\s*$/,
+];
+export const isNamingLine = (token) => NAMING_LINES.some((re) => re.test(String(token || '')));
+const FIELD_SLOT = /#(?:body|query|path|header|response|param|tryit)\./;
+
+/**
+ * Problems: each gloss location with a word no citation, path or closed set grounds, and each reviewed
+ * or evidence field location (a body, query, path, header, response, param or Try it slot) whose every
+ * citation is a naming line (isNamingLine) and whose words claim more than those lines name: a naming
+ * line can prove only a name, whatever the basis says. (Fix-round-1 verify follow-up: "Specific dataset
+ * row UUIDs this test run is restricted to", reviewed and cited to a ListField declaration, was the
+ * same false claim as the dataset_row_ids gloss.) `views`:
  * backend-views.json pages keyed by page file (for titles).
  */
 export function checkGlossWords(ledger, views = {}, file = 'docs-truth/sentences.json') {
   const out = [];
   for (const [key, e] of Object.entries(ledger?.sentences || {})) {
-    if (e?.basis !== 'gloss' || typeof e.text !== 'string') continue;
+    if (typeof e?.text !== 'string' || !['gloss', 'reviewed', 'evidence'].includes(e.basis)) continue;
     for (const loc of e.at || []) {
       const tokens = (e.cite || []).filter((c) => !c?.at || c.at.includes(loc)).map((c) => String(c?.token || ''));
+      // A reviewed or evidence field description cited only to naming lines; a page description, a
+      // status row or prose summarises an endpoint and is held by its review (a stated limit).
+      if (e.basis !== 'gloss' && !(FIELD_SLOT.test(loc) && tokens.length && tokens.every(isNamingLine))) continue;
       const view = views?.[`src/pages/docs/api/${loc.split('#')[0]}`] || null;
       const loose = ungroundedWords(e.text, loc, tokens, view);
-      if (loose.length) out.push(`${file}: ${key.slice(0, 12)} "${e.text.slice(0, 70)}" at ${loc}: a gloss only names, and ${[...new Set(loose)].map((w) => `"${w}"`).join(', ')} stand${loose.length === 1 ? 's' : ''} in none of its cited lines; cite the code that carries ${loose.length === 1 ? 'it' : 'them'} (a help_text, a docstring, the code that does it, as basis "reviewed"), or say less`);
+      if (loose.length && e.basis !== 'gloss') out.push(`${file}: ${key.slice(0, 12)} "${e.text.slice(0, 70)}" at ${loc}: basis ${e.basis}, and every citation there is a naming line (a def, a declaration, a store or a response key), which shows what a field is, not what code does; ${[...new Set(loose)].map((w) => `"${w}"`).join(', ')} stand${loose.length === 1 ? 's' : ''} in none of them. Cite the code that does it, or say less`);
+      else if (loose.length) out.push(`${file}: ${key.slice(0, 12)} "${e.text.slice(0, 70)}" at ${loc}: a gloss only names, and ${[...new Set(loose)].map((w) => `"${w}"`).join(', ')} stand${loose.length === 1 ? 's' : ''} in none of its cited lines; cite the code that carries ${loose.length === 1 ? 'it' : 'them'} (a help_text, a docstring, the code that does it, as basis "reviewed"), or say less`);
     }
   }
   return out;

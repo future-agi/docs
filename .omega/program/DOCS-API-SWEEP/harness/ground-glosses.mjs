@@ -9,12 +9,18 @@
 //     models.X(` or `serializers.X(`) in the models and serializers of the page view's app.
 // A location is grounded only when the added lines carry every missing word; the rest is printed for
 // a review against the code (rewrite, re-basis with the code that does it, or remove).
-//   node ground-glosses.mjs <worktree> <future-agi repo> <out.json> [--write]
+// With --reviewed it reads the reviewed and evidence locations whose every citation is a naming line
+// (gloss-words.mjs isNamingLine) instead, and two more sources qualify: the lines of a cited
+// declaration (its arguments: null=True, max_value=...). The handler's other lines do not: their
+// words prove nothing about the sentence (see below), so that residue is read by hand.
+//   node ground-glosses.mjs <worktree> <future-agi repo> <out.json> [--write] [--reviewed]
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-const [WT, BACKEND, OUT, WRITE] = process.argv.slice(2);
-const { ungroundedWords, codeRoots, roots } = await import(path.join(WT, 'src/lib/api/gloss-words.mjs'));
+const [WT, BACKEND, OUT] = process.argv.slice(2);
+const WRITE = process.argv.includes('--write');
+const REVIEWED = process.argv.includes('--reviewed');
+const { ungroundedWords, codeRoots, roots, isNamingLine } = await import(path.join(WT, 'src/lib/api/gloss-words.mjs'));
 const { LEDGER_FILE, formatLedger } = await import(path.join(WT, 'src/lib/api/truth-ledger.mjs'));
 const ledger = JSON.parse(fs.readFileSync(path.join(WT, LEDGER_FILE), 'utf8'));
 const views = JSON.parse(fs.readFileSync(path.join(WT, 'src/data/api/backend-views.json'), 'utf8')).pages;
@@ -62,12 +68,13 @@ function declarationHelp(viewFile, field) {
   }
   return out;
 }
-function candidates(e, loc) {
+function candidates(e, loc, missingNow = []) {
   const out = [];
   const leaf = loc.split('#')[1].split('.').pop();
   const view = views[`src/pages/docs/api/${loc.split('#')[0]}`];
   out.push(...handlerLines(view));
-  out.push(...declarationHelp(view?.file, leaf));
+  // A field's own declaration: only for a field slot (a description slot's "leaf" is not a field).
+  if (/#(?:body|query|path|header|response|param|tryit)\./.test(loc)) out.push(...declarationHelp(view?.file, leaf));
   for (const c of e.cite.filter((x) => !x.at || x.at.includes(loc))) {
     const ls = lines(c.file);
     if (!ls) continue;
@@ -80,21 +87,35 @@ function candidates(e, loc) {
       }
     }
   }
+  if (REVIEWED) {
+    for (const c of e.cite.filter((x) => !x.at || x.at.includes(loc))) {
+      const ls = lines(c.file);
+      if (!ls || !/=\s*(?:models\.|serializers\.)?\w+\(\s*$/.test(ls[c.lines[0] - 1])) continue;
+      for (let j = c.lines[0], depth = 1; j < Math.min(ls.length, c.lines[0] + 14) && depth > 0; j++) {
+        out.push({ file: c.file, n: j + 1 });
+        depth += (ls[j].match(/\(/g) || []).length - (ls[j].match(/\)/g) || []).length;
+      }
+    }
+    // Not the handler's other lines: a word in code, or even in a message string, is a coincidence
+    // as often as a proof (a first run grounded "single request" with an unrelated line, and "Test
+    // execution not found" with the message "Organization not found for the user.").
+  }
   const seen = new Set();
   return out.filter((x) => { const k = `${x.file}:${x.n}`; if (seen.has(k)) return false; seen.add(k); return true; })
     .map((x) => ({ ...x, token: lines(x.file)[x.n - 1].trim() })).filter((x) => x.token);
 }
 const report = { grounded: [], residue: [] };
 for (const e of Object.values(ledger.sentences)) {
-  if (e.basis !== 'gloss') continue;
+  if (REVIEWED ? !['reviewed', 'evidence'].includes(e.basis) : e.basis !== 'gloss') continue;
   for (const loc of e.at) {
     const tokens = e.cite.filter((c) => !c.at || c.at.includes(loc)).map((c) => c.token);
+    if (REVIEWED && !(tokens.length && tokens.every(isNamingLine))) continue;
     const view = views[`src/pages/docs/api/${loc.split('#')[0]}`];
     let missing = ungroundedWords(e.text, loc, tokens, view);
     if (!missing.length) continue;
     // Greedy cover: the line that carries the most missing words first.
     const picked = [];
-    const pool = candidates(e, loc).map((c) => ({ ...c, r: codeRoots(c.token) }));
+    const pool = candidates(e, loc, missing).map((c) => ({ ...c, r: codeRoots(c.token) }));
     for (;;) {
       const best = pool.map((c) => ({ c, covers: missing.filter((w) => [...roots(w)].some((x) => c.r.has(x))) })).sort((a, b) => b.covers.length - a.covers.length)[0];
       if (!best || !best.covers.length) break;
