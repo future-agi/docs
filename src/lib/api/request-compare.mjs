@@ -30,6 +30,7 @@ import { TYPE_WORDS, parseCompactShape } from './contract-compare.mjs';
 import { IGNORED_SAYS, compareBodyClaimText, compareClaimRanges, compareEnumTokens, compareRanges, compareSampleRules, enumOf } from './prose-claims.mjs';
 import { compareValueLists } from './value-lists.mjs';
 import { compareRequirements } from './requirement-claims.mjs';
+import { compareIgnoredReads } from './ignored-claims.mjs';
 import { compareQueryFields, compareQueryRanges, queryShapes } from './query-compare.mjs';
 
 export { compareQueryFields, compareQueryRanges, queryShapes };
@@ -318,6 +319,7 @@ export function compareRequest(page, req, ev = {}, view = null, lookup = null) {
     out.push(...compareBodyFields(page.body, body, partial));
     out.push(...compareBodyReads(page.body, view?.bodyContract));
     out.push(...compareUnseenReads(page.body, view, ev.claims?.body || {}));
+    out.push(...compareIgnoredReads(page.body, view, ev.claims?.body || {}));
     out.push(...compareBodyReadValue({ ...(page.sample.value || {}), ...(page.hidden.value || {}) }, view?.bodyContract));
     out.push(...compareRequestClaims(page, body, req.body));
     if (sent && !page.sample.error && !page.hidden.error) {

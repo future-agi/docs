@@ -13,6 +13,7 @@
  */
 import { evaluateLiteral } from './page-contract.mjs';
 import { parsePlayground } from './page-methods.mjs';
+import { statedDefaults } from './default-claims.mjs';
 
 const hasFlag = (tag, flag) => new RegExp(`\\s${flag}(?=[\\s/>])`).test(tag);
 const attr = (tag, name) => {
@@ -136,16 +137,18 @@ function scalarClaim(text) {
 
 /** Defaults and enum values explicitly claimed in request-field prose. */
 export function requestClaims(source) {
-  return [...bodyFields(source), ...queryFields(source)].flatMap((field) => {
+  const all = [...bodyFields(source), ...queryFields(source)];
+  const names = new Set(all.flatMap((f) => [f.name, f.path]).filter(Boolean));
+  return all.flatMap((field) => {
     const text = field.description || '';
-    // Every default the prose states: "Defaults to `x`", "Default: `x`", "default is x". Two of them
-    // (r4 docs r3 verify3 P3: "Defaults to `human`. Defaults to `human`." passed) fail as a pair.
-    const VALUE = String.raw`(\x60[^\x60]+\x60|"[^"]+"|'[^']+'|true|false|null|-?\d+(?:\.\d+)?)`;
+    // Every default the prose states (default-claims.mjs: "Defaults to `x`", "When omitted, `x` is
+    // used", ...). Two of them (r4 docs r3 verify3 P3: "Defaults to `human`. Defaults to `human`."
+    // passed) fail as a pair.
     // A bulleted list in the description describes sub-fields (addevalconfigs' evaluations_config
     // items each have their own default), so only the text before it is the field's own. The
     // description arrives with its whitespace collapsed, so a bullet is " - **`name`**".
     const own = text.split(/(?:^|\s)[-*]\s+(?=\*\*|`)/)[0];
-    const stated = [...own.matchAll(new RegExp(String.raw`\bdefaults?\s*(?:to|is)\s+${VALUE}|\bdefault\s*:\s*${VALUE}`, 'gi'))].map((m) => m[1] ?? m[2]);
+    const stated = statedDefaults(own, names);
     const defaults = stated.length ? [null, stated[0]] : null;
     const marker = /\b(?:accepted\s+values?|values?|one\s+of|options|supported\s+values?)\s*(?::|\bare\b)/i.exec(text);
     const claim = {};

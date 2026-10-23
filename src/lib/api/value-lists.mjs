@@ -16,6 +16,9 @@
  *     sentence to its values.
  *   - A sentence that names values and the dashboard fails: the checks read no frontend code, so a
  *     claim about what the dashboard shows cannot be verified.
+ *   - "Does not check", "not validated", "free-form", "any string" (NOT_CHECKED) on a field the
+ *     backend restricts (a swagger enum, or a cited `enum` or `pattern`) fails. A validator no claim
+ *     cites is not seen offline; the swagger shows a ChoiceField's enum.
  * Fenced code blocks in a description are examples, not lists, and are not read.
  *
  * Launch-review finding (r4 docs r3 verify2, P2): updatepersona and createpersona said "The dashboard
@@ -62,6 +65,12 @@ export function compareValueLists(fields, shapeOf, claimOf, names = new Set()) {
     const claim = claimOf(field) || {};
     const restricted = enumOf(shapeOf(field)) || (Array.isArray(claim.enum) ? claim.enum : null);
     const at = `${field.kind} field ${field.path}`;
+    // The mirror (r4 docs r3 verify4, P3): "does not check the values" on a field the backend does
+    // check (a swagger enum, or a cited enum or pattern: createpersona gender, validate_gender).
+    const unchecked = withoutFences(field.description).match(NOT_CHECKED);
+    if (unchecked && (restricted || claim.pattern)) {
+      out.push(`${at}: says "${unchecked[0]}", but the backend checks it (${restricted ? `only ${restricted.map((v) => JSON.stringify(v)).join(', ')} are accepted` : `the cited pattern ${claim.pattern}`}); say which values it accepts`);
+    }
     for (const s of sentences(withoutFences(field.description))) {
       const tokens = valueTokens(s, names);
       if (!tokens.length) continue;
