@@ -146,6 +146,51 @@ PLANTS = [
     ('v3x-req-send-it-whenever', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. Send it whenever `multilingual` is `true`.', 'contract'),
     ('v3x-req-expected-when', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. Expected when `multilingual` is `true`.', 'contract'),
     ('v3x-req-only-valid-with', A + 'personas/updatepersona.mdx', 'in `language_choices`, each with a display label.', 'in `language_choices`, each with a display label. Only valid with `multilingual` set to `true`.', 'contract'),
+    # Fix round 2 of r4 docs r3 verify4 (tested head b759fefc). Finding 1 (P2): the verifier's 12
+    # missed UI sentences and its 3 controls, verbatim.
+    ('v4-ui-next-to-name', A + 'personas/updatepersona.mdx', '    Searchable tags.\n', '    Searchable tags. They show up next to the persona name.\n', 'contract'),
+    ('v4-ui-listed-under-name', A + 'personas/createpersona.mdx', 'Searchable tags for filtering personas.', 'Searchable tags, listed under the persona name in the persona list.', 'contract'),
+    ('v4-ui-search-box', A + 'personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', 'Case-insensitive search across name, description, and keywords, the same search as the search box above the persona list.', 'contract'),
+    ('v4-ui-annotators-see-stars', A + 'annotations/scores/create-score.mdx', 'The score value as JSON.', 'The score value as JSON. Annotators see it as a row of stars.', 'contract'),
+    ('v4-ui-asterisk', A + 'annotations/queues/add-label.mdx', 'Whether this label is required for annotators (default: false).', 'Whether this label is required for annotators (default: false). Required labels are marked with a red asterisk.', 'contract'),
+    ('v4-ui-shown-as-title', A + 'personas/createpersona.mdx', 'Name for the persona. Must be unique', 'Name for the persona, shown as its title. Must be unique', 'contract'),
+    ('v4-ui-scenario-editor-lower', A + 'scenarios/createscenario.mdx', '<ParamField body="name" type="string" required>\n', '<ParamField body="name" type="string" required>\n    The new scenario opens in the scenario editor.\n', 'contract'),
+    ('v4-ui-hover', A + 'annotations/labels/update-label.mdx', '  Updated description.\n', '  Updated description. Hover over the label name to read it.\n', 'contract'),
+    ('v4-ui-pick-from', A + 'personas/updatepersona.mdx', '    Free-form behavioral instructions.\n', '    Free-form behavioral instructions. Users pick these when they set up a simulation.\n', 'contract'),
+    ('v4-ui-highlighted-red', A + 'annotations/scores/create-score.mdx', 'Optional freeform notes to attach to the score.', 'Optional freeform notes to attach to the score. Notes are highlighted in yellow while you annotate.', 'contract'),
+    ('v4-ui-menu-path-arrow', A + 'personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', 'Case-insensitive search across name, description, and keywords, as under Simulate -> Personas.', 'contract'),
+    ('v4-ui-personas-section', A + 'personas/createpersona.mdx', 'Searchable tags for filtering personas.', 'Searchable tags for filtering personas in the Personas section.', 'contract'),
+    ('v4-ui-control-web-dashboard', A + 'personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', 'Case-insensitive search across name, description, and keywords, as in the web dashboard.', 'contract'),
+    ('v4-ui-control-lower-persona-page', A + 'personas/updatepersona.mdx', '    Searchable tags.\n', '    Searchable tags, edited on the persona page.\n', 'contract'),
+    ('v4-ui-control-stale-cited-roles', A + 'personas/createpersona.mdx', 'which organization Owners and Admins and workspace Admins can open.', 'which every workspace member can open.', 'contract'),
+    # Findings 2-4 (P3): a field the handler reads said to be ignored; "does not check" on a
+    # validated field; a second default worded "When omitted, ... is used".
+    ('v4-p3-span-notes-ignored', A + 'annotations/scores/bulk-create-scores.mdx', '  Your notes on the item as a whole, saved as your note on the queue item.', '  Accepted but ignored.', 'contract'),
+    ('v4-p3-gender-unchecked', A + 'personas/createpersona.mdx', '    Values: `male`, `female`.\n', '    Suggested values: `male`, `female`. This endpoint does not check the values.\n', 'contract'),
+    ('v4-p3-tone-when-omitted', A + 'personas/createpersona.mdx', 'Values: `formal`, `casual`, `neutral`. Defaults to `casual`.', 'Values: `formal`, `casual`, `neutral`. When omitted, `formal` is used.', 'contract'),
+    # Held-out UI plants, written and committed BEFORE the round-2 detector change (commit message
+    # says so) and spread over locations: Response fields, frontmatter, Try it descriptions, Note
+    # blocks, a heading section, a one-line prop. Their catch rate is reported before and after.
+    ('v4h-response-progress-bar', A + 'annotations/queues/get-progress.mdx', 'Overall completion percentage (0–100).', 'Overall completion percentage (0–100), drawn as the progress bar at the top of the queue.', 'contract'),
+    ('v4h-frontmatter-counters', A + 'annotations/queues/get-progress.mdx', 'with per-annotator breakdowns."', 'with per-annotator breakdowns, as in the counters above the item list."', 'contract'),
+    ('v4h-tryit-address-bar', A + 'annotations/items/get-next-item.mdx', 'description: "Queue UUID", required: true', 'description: "Queue UUID, the last part of the address bar while the queue is open", required: true', 'contract'),
+    ('v4h-note-arrow-key', A + 'annotations/items/get-next-item.mdx', 'Items already in progress by the current user are returned first.', 'Items already in progress by the current user are returned first, the same order you get by pressing the right arrow key.', 'contract'),
+    ('v4h-heading-disappears', A + 'simulation-analytics/runs.mdx', 'The specified run test, execution, or call execution was not found.', 'The specified run test, execution, or call execution was not found. The run then disappears from your runs list.', 'contract'),
+    ('v4h-heading-filled-in', A + 'simulation-analytics/runs.mdx', 'Missing or invalid parameters.', 'Missing or invalid parameters. The request is not sent until every required input is filled in.', 'contract'),
+    ('v4h-collapsible-widget', A + 'annotations/queues/get-progress.mdx', '<ApiCollapsible title="Show 9 properties">', '<ApiCollapsible title="The 9 counts the progress widget uses">', 'contract'),
+    ('v4h-response-toast', A + 'datasets/add-empty-rows.mdx', 'Confirmation message.</ResponseField>', 'Confirmation message, the same text as the toast you get after adding rows.</ResponseField>', 'contract'),
+    ('v4h-label-above-control', A + 'annotations/labels/create-label.mdx', 'Display name for the label. Must be unique', 'Display name for the label, printed above the rating control. Must be unique', 'contract'),
+    ('v4h-settings-slider', A + 'annotations/labels/create-label.mdx', 'Type-specific configuration (e.g. `{"no_of_stars": 5}` for star labels).', 'Type-specific configuration (e.g. `{"no_of_stars": 5}` for star labels). Numeric labels get a slider.', 'contract'),
+    ('v4h-tryit-beside-name', A + 'annotations/queues/list-queues.mdx', 'description: "Include item counts (default: true)"', 'description: "Include item counts (default: true); they are the numbers beside each queue name"', 'contract'),
+    ('v4h-path-copy-icon', A + 'annotations/queues/get-progress.mdx', '    The annotation queue ID\n', '    The annotation queue ID. Use the copy icon beside the queue name to get it.\n', 'contract'),
+    ('v4h-note-greyed-out', A + 'annotations/queues/update-status.mdx', 'Invalid transitions return a `400` error.', 'Invalid transitions return a `400` error. Paused queues are greyed out in the queue list.', 'contract'),
+    ('v4h-drag-reorder', A + 'annotations/queues/create-queue.mdx', '    List of annotation label UUIDs to attach\n', '    List of annotation label UUIDs to attach. Drag labels to reorder them.\n', 'contract'),
+    ('v4h-setup-wizard', A + 'annotations/queues/create-queue.mdx', '<ResponseField name="name" type="string">Queue name.</ResponseField>', '<ResponseField name="name" type="string">Queue name, entered on the first step of the queue setup wizard.</ResponseField>', 'contract'),
+    ('v4h-expand-row', A + 'annotations/queues/get-progress.mdx', 'Per-annotator breakdown.', 'Per-annotator breakdown; expand an annotator row to read it.', 'contract'),
+    ('v4h-tooltip', A + 'annotations/labels/create-label.mdx', '  Optional description of what this label measures.\n', '  Optional description of what this label measures. Annotators read it in a tooltip.\n', 'contract'),
+    ('v4h-bell-notification', A + 'annotations/queues/update-status.mdx', 'The queue after the change, with every field Get Queue returns.', 'The queue after the change, with every field Get Queue returns. Annotators get a bell notification when a queue becomes active.', 'contract'),
+    ('v4h-avatar-initials', A + 'annotations/queues/create-queue.mdx', 'Queue members (nested objects with `id`, `user_id`, `name`, `email`, `role`).', 'Queue members (nested objects with `id`, `user_id`, `name`, `email`, `role`). Their initials fill the round avatars on the queue.', 'contract'),
+    ('v4h-rows-per-page-picker', A + 'personas/listpersonas.mdx', 'Results per page. Defaults to `10`.', 'Results per page, matching the rows-per-page picker. Defaults to `10`.', 'contract'),
 ]
 
 # PLANT_IDS=a,b runs only those plants (the slow --git mode on a named subset).
