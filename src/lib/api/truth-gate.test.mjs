@@ -10,7 +10,7 @@ import { pageSentences } from './page-sentences.mjs';
 import { NOT_CHECKED, isTemplateShaped, renderTemplates, rewriteDescription } from './templates.mjs';
 import { checkTruth, namedValues } from './truth-gate.mjs';
 import { checkCitations, checkLedgerShape, reanchor } from './truth-ledger.mjs';
-import { normaliseSentence, sentenceHash } from './page-text.mjs';
+import { normaliseSentence, sentenceHash, splitSentences } from './page-text.mjs';
 import { committed, edited } from './page-fixture.mjs';
 
 const REL = 'src/pages/docs/api/x/page.mdx';
@@ -193,4 +193,13 @@ test('the verifier\'s sentence plants fail on the committed pages (channels b, c
   assert.match(edited('index.mdx', '| 429 | Too Many Requests — Rate limit exceeded |\n', '| 429 | Too Many Requests — Insufficient permissions |\n'), /"Insufficient permissions" is in docs-truth\/sentences.json for index.mdx#status.403, not for index.mdx#status.429/);
   assert.match(edited('simulation-analytics/runs.mdx', '<ApiSection title="Query parameters">', '| Parameter | Type | Required | Description |\n|---|---|---|---|\n| `eval_name` | string | Yes | Names. |\n\n<ApiSection title="Query parameters">'), /a parameter table/);
   assert.match(edited('simulation-analytics/runs.mdx', '# Every execution of a run test, newest first\n', '# Every execution of a run test, oldest first\n'), /"Every execution of a run test, oldest first" is not generated and not in/);
+});
+
+// Launch review (verify after ruling 105, P3): "One page of voices (10 by default; `limit` and `page`
+// change it)" was split at the semicolon inside the parentheses into two ledger entries.
+test('a sentence break inside parentheses does not split the sentence', () => {
+  assert.deepEqual(splitSentences('One page of voices (10 by default; `limit` and `page` change it).'), ['One page of voices (10 by default; `limit` and `page` change it)']);
+  assert.deepEqual(splitSentences('Each run (see Runs (/docs/api/runs). It retries) ends. Then stops.'), ['Each run (see Runs (/docs/api/runs). It retries) ends', 'Then stops']);
+  assert.deepEqual(splitSentences('First one; Second one. (Third one.) Fourth.'), ['First one', 'Second one', '(Third one.) Fourth']);
+  assert.deepEqual(splitSentences('A `f(x)` call; Next.'), ['A `f(x)` call', 'Next']);
 });

@@ -82,11 +82,29 @@ export const sentenceHash = (s) => createHash('sha256').update(normaliseSentence
  */
 export const SENTENCE_BREAK = /(?<!\b(?:e\.g|i\.e|etc|vs|approx|incl)\.)(?<=[.;!?])\s+(?=[A-Z`(\u0000"])|\s+[—]\s+/;
 
-/** The sentences of a line of visible text, split outside code spans and outside URLs; normalised. */
+/**
+ * The sentences of a line of visible text, split outside code spans, outside URLs and outside
+ * parentheses ("One page of voices (10 by default; `limit` and `page` change it)" is one sentence:
+ * DOCS-API-SWEEP verify after ruling 105, P3, where it became two ledger entries); normalised.
+ */
 export function splitSentences(line) {
   const spans = [];
   const masked = String(line || '').replace(/`[^`]*`|\(https?:[^)]*\)/g, (m) => `\u0000${spans.push(m) - 1}\u0000`);
-  return masked.split(SENTENCE_BREAK)
+  const parts = [];
+  let from = 0;
+  let depth = 0;
+  let scanned = 0;
+  for (const m of masked.matchAll(new RegExp(SENTENCE_BREAK.source, 'g'))) {
+    for (; scanned < m.index; scanned++) {
+      if (masked[scanned] === '(') depth++;
+      else if (masked[scanned] === ')' && depth > 0) depth--;
+    }
+    if (depth > 0) continue;
+    parts.push(masked.slice(from, m.index));
+    from = m.index + m[0].length;
+  }
+  parts.push(masked.slice(from));
+  return parts
     .map((s) => s.replace(/\u0000(\d+)\u0000/g, (_, i) => spans[Number(i)]))
     .map(normaliseSentence).filter(Boolean);
 }
