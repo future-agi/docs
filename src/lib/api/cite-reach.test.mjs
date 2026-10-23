@@ -84,3 +84,66 @@ test('every citation of a request or status slot is in reach; a response field n
   assert.deepEqual(checkCiteScope(ledgerOf([['The stored unit', ['items/create.mdx#response.x'], ride]]), views, read), []);
   assert.match(checkCiteScope(ledgerOf([['The stored unit', ['items/create.mdx#response.x'], [ride[1]]]]), views, read).join(), /does not reach/);
 });
+
+// Fix round 2 after ruling 105 (verify finding 2, P3; the cross-file form of r2-verify3's sibling-method
+// finding): a helper class or a model was reached whole, so a citation to a method the handler never runs
+// passed (GeneralMethods.too_many_requests for a 429 the persona update never sends; Persona.clean, which
+// DRF does not run on update). Helper classes and models are now reached by method.
+const BY_METHOD = {
+  ...FILES,
+  'futureagi/tfc/general.py': 'class General:\n    def server_error(self):\n        return 500\n\n    def too_many(self):\n        return 429\n',
+  'futureagi/app/models.py': [
+    'from django.db import models',
+    '',
+    'class Base(models.Model):',
+    '    created = models.DateTimeField()',
+    '',
+    'class Item(Base):',
+    '    name = models.CharField(max_length=10)',
+    '',
+    '    def clean(self):',
+    '        if not self.name:',
+    '            raise ValueError("name")',
+    '',
+    '    def save(self, *args, **kwargs):',
+    '        super().save(*args, **kwargs)',
+    '',
+    '    @property',
+    '    def label(self):',
+    '        return self.name.upper()',
+    '',
+    'class Note(Base):',
+    '    body = models.TextField()',
+    '',
+    '    def clean(self):',
+    '        if not self.body:',
+    '            raise ValueError("body")',
+    '',
+    '    def save(self, *args, **kwargs):',
+    '        self.full_clean()',
+    '        super().save(*args, **kwargs)',
+    '',
+  ].join('\n'),
+  'futureagi/app/views.py': FILES['futureagi/app/views.py'].replace('from tfc.general import General', 'from tfc.general import General\nfrom app.models import Item, Note').replace(
+    '        s = ItemSerializer(data=request.data)\n',
+    '        s = ItemSerializer(data=request.data)\n        item = Item.objects.get(pk=1)\n        item.save()\n        Note(body=item.label).save()\n',
+  ),
+};
+const readBy = (p) => { if (!(p in BY_METHOD)) throw new Error(`no ${p}`); return BY_METHOD[p]; };
+const scopeOf = (text, slot, c) => checkCiteScope(ledgerOf([[text, [`items/update.mdx#${slot}`], [c]]]), views, readBy).join();
+
+test('a helper class and a model are reached by method; the framework-driven classes stay whole', () => {
+  // The helper's named method is in reach, its other method is not (the vp8-gm-429-whole-class plant).
+  assert.equal(scopeOf('Unexpected server error', 'status.500', cite('futureagi/tfc/general.py', 3, 'return 500')), '');
+  assert.match(scopeOf('More than 60 a minute are refused with 429', 'status.429', cite('futureagi/tfc/general.py', 6, 'return 429')), /general\.py line 6, which ItemViewSet\.update .* does not reach/);
+  // A model: save runs on a write and a property is named by its attribute; clean does not run unless
+  // full_clean does (the vp8-model-clean-not-run plant), and Note.save names full_clean.
+  assert.equal(scopeOf('Saved', 'body.name', cite('futureagi/app/models.py', 14, 'super().save(*args, **kwargs)')), '');
+  assert.equal(scopeOf('Upper-cased', 'response.label', cite('futureagi/app/models.py', 18, 'return self.name.upper()')), '');
+  assert.match(scopeOf('An empty name is refused', 'body.name', cite('futureagi/app/models.py', 10, 'if not self.name:')), /models\.py line 10, which ItemViewSet\.update .* does not reach/);
+  assert.equal(scopeOf('An empty body is refused', 'body.body', cite('futureagi/app/models.py', 24, 'if not self.body:')), '');
+  // A class-level line of a class reached by method is in reach (a field declaration).
+  assert.equal(scopeOf('Ten characters', 'body.name', cite('futureagi/app/models.py', 7, 'name = models.CharField(max_length=10)')), '');
+  // The create serializer's validate still proves the create page: a *Serializer class stays whole.
+  assert.deepEqual(checkCiteScope(ledgerOf([['Requires `langs` when `multi` is `true`', ['items/create.mdx#body.multi'], [VALIDATE]]]), views, readBy), []);
+});
