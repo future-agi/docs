@@ -18,7 +18,7 @@ const front = (token, extra = {}) => ({ file: 'frontend/src/routes/paths.js', li
 
 test('UI surfaces, and paging that is not one', () => {
   assert.deepEqual(uiSurfaces('Average response time in milliseconds, as the KPI card on the run page shows it'), ['card', 'run page']);
-  assert.deepEqual(uiSurfaces('The dashboard offers American, Australian and Neutral'), ['dashboard']);
+  assert.deepEqual(uiSurfaces('The dashboard offers American, Australian and Neutral'), ['dashboard', 'offers']);
   assert.deepEqual(uiSurfaces('Free-form instructions, typed into the persona editor of the dashboard'), ['editor', 'dashboard']);
   assert.deepEqual(uiSurfaces('Create keys on the Keys page (https://app.futureagi.com/dashboard/keys)'), ['Keys page']);
   assert.deepEqual(uiSurfaces('Pick it from the drop-down, or click Save in the form'), ['drop-down', 'click', 'form']);
@@ -55,6 +55,7 @@ test('rendering and interaction words are UI claims; Django views and data words
     'The same text appears in the yellow banner',
     'Matching personas are highlighted and the rest are greyed out',
     'Press R in the run view to refresh it',
+    'The persona creation flow offers the same five',
   ]) assert.ok(uiSurfaces(t).length, t);
   for (const t of [
     'The view answers 400 when the body is not JSON',
