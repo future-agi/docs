@@ -42,7 +42,7 @@ export function problemsFor(rel, text, { ledger = null, evidence = null } = {}) 
   const ev = evidence || be.evidence;
   const pageEvidence = { endpointRefs: ev.endpointRefs, pages: { [file]: ev.pages?.[file] || {} } };
   const contract = checkContracts([page], be.contracts, pageEvidence, null, be.lookup, { requests: be.requests, views: be.views }).problems;
-  const truth = checkApiTruth({ pages: [page], sources: [{ rel: file, source: text }], requests: be.requests, views: be.views, evidence: ev, lookup: be.lookup, ledger: ledger || be.ledger, nav: be.nav, contracts: be.contracts }).problems;
+  const truth = checkApiTruth({ pages: [page], sources: [{ rel: file, source: text }], requests: be.requests, views: be.views, evidence: ev, lookup: be.lookup, ledger: ledger || be.ledger, nav: be.nav, contracts: be.contracts, lossyShapes: true }).problems;
   return [...contract, ...truth].join('\n');
 }
 

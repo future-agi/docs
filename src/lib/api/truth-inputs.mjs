@@ -14,9 +14,9 @@ import { checkPathIdEntries, pathIdFacts } from './path-ids.mjs';
  * `contractPages`: api-contract-check's readContractPages; `sources`: readApiSources (every API page,
  * the landing page too); `requests`: request-contract.mjs's Map; `views`: backend-views.json pages;
  * `evidence`: backend-evidence.json; `contracts`: backend-contract.mjs's Map (for the response
- * shapes). Returns { pages: [{ rel, source, fields, handlerClass }], factsOf, problems }.
+ * shapes); `lossyShapes`: those come from the REST Reference data (see response-holds.mjs). Returns { pages: [{ rel, source, fields, handlerClass }], factsOf, problems }.
  */
-export function truthInputs(contractPages, sources, requests, views, evidence, lookup = null, contracts = null) {
+export function truthInputs(contractPages, sources, requests, views, evidence, lookup = null, contracts = null, { lossyShapes = false } = {}) {
   const byRel = new Map(contractPages.map((p) => [p.rel, p]));
   const facts = new Map();
   const problems = [];
@@ -34,7 +34,7 @@ export function truthInputs(contractPages, sources, requests, views, evidence, l
     }
     if (pg) {
       const root = pageResponseShape(pg, contracts?.get(opKey(pg.method, pg.endpoint)), ev, lookup);
-      for (const [k, v] of responseHoldsFacts(pg.sections, root)) f.set(k, { ...(f.get(k) || {}), ...v });
+      for (const [k, v] of responseHoldsFacts(pg.sections, root, lossyShapes)) f.set(k, { ...(f.get(k) || {}), ...v });
       problems.push(...evidenceChildProblems(rel, ev.response));
       problems.push(...checkPathIdEntries(rel, ev.pathIds, pg.endpoint, undefined, views?.[rel] || null));
       for (const [k, v] of pathIdFacts(ev.pathIds)) f.set(k, { ...(f.get(k) || {}), ...v });

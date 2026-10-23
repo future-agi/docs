@@ -46,9 +46,10 @@ export function wrapperOf(shape) {
 
 /**
  * Map(`response.<path>` -> { holds }) for every Response field the page documents whose backend shape
- * is a wrapper. `sections`: readPageContract's sections; `root`: pageResponseShape.
+ * is a wrapper. `sections`: readPageContract's sections; `root`: pageResponseShape; `lossy`: the shapes
+ * come from the REST Reference data, not the swagger.
  */
-export function responseHoldsFacts(sections, root) {
+export function responseHoldsFacts(sections, root, lossy = false) {
   const out = new Map();
   if (!root || root.kind === 'none' || root.kind === 'any') return out;
   const top = root.kind === 'array' ? root.items : root;
@@ -59,10 +60,11 @@ export function responseHoldsFacts(sections, root) {
       const sh = shapeAt(top, f.path);
       const w = wrapperOf(sh);
       if (w) out.set(slot, { holds: w });
-      // An object this backend source declares without children, or a value it does not type (the
-      // Reference data drops some nested serializers the swagger has): a Holds sentence there cannot be
-      // checked here, only under --git.
-      else if (freeForm(sh)) out.set(slot, { freeform: true });
+      // From the Reference data (`lossy`), which drops some nested serializers the swagger has: an
+      // object it declares without children, or a value it does not type, cannot be checked here, so a
+      // Holds sentence there is reported unverified, and --git (the swagger) checks it. From the
+      // swagger such a field holds no declared children, and a Holds sentence there fails.
+      else if (lossy && freeForm(sh)) out.set(slot, { freeform: true });
     }
   }
   return out;

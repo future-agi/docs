@@ -43,7 +43,7 @@ export function inputsAt(root, b) {
   const requests = swagger ? requestsFromSwagger(b.doc) : requestsFromReference(b.doc);
   const lookup = swagger ? schemaLookupFromSwagger(b.doc) : schemaLookupFromReference(b.doc);
   const contracts = swagger ? contractsFromSwagger(b.doc) : contractsFromReference(b.doc);
-  return truthInputs(readContractPages(root), readApiSources(root), requests, loadViews(root).pages || {}, loadEvidence(root), lookup, contracts);
+  return truthInputs(readContractPages(root), readApiSources(root), requests, loadViews(root).pages || {}, loadEvidence(root), lookup, contracts, { lossyShapes: !swagger });
 }
 
 /** Rewrite the pages under `root`; returns { changed: [rel], dropped: [string], skipped: [string] }. */

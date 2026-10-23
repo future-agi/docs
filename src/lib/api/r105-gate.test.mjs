@@ -38,6 +38,14 @@ test('a wrapper Response field: the generated sentence lists every declared chil
   // delete-queue: "The archived queue." as a gloss beside the generated sentence.
   const gloss = truth(respPage('<ResponseField name="result" type="object">The archived queue. Holds: `scores`, `errors`.</ResponseField>'), f, [['The archived queue', ['x/page.mdx#response.result'], 'gloss']]);
   assert.match(gloss, /"The archived queue" is a gloss on a wrapper field/);
+  // From the Reference data a free-form object is unverifiable (reported); from the swagger a Holds there fails.
+  const sections = [{ fields: [{ path: 'model_details' }] }];
+  const root = { kind: 'object', props: { model_details: { kind: 'object', props: null } } };
+  assert.deepEqual([...responseHoldsFacts(sections, root, true)], [['response.model_details', { freeform: true }]]);
+  assert.deepEqual([...responseHoldsFacts(sections, root, false)], []);
+  const freeform = respPage('<ResponseField name="model_details" type="object">Holds: `provider`.</ResponseField>');
+  assert.equal(truth(freeform, new Map([['response.model_details', { freeform: true }]])), '');
+  assert.match(truth(freeform, new Map()), /"Holds: `provider`" is a generator template, and no code fact stands behind it/);
   // A hand-written Holds where the code declares no children is a template the generator does not render.
   assert.match(truth(respPage('<ResponseField name="note" type="string">Holds: `a`.</ResponseField>'), new Map()), /"Holds: `a`" is a generator template, and no code fact stands behind it/);
 });

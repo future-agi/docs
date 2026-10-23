@@ -246,8 +246,8 @@ export function checkContracts(pages, contracts, evidence, readFile = null, look
  * `sources`: readApiSources; `pin`: the future-agi commit reference.lock.json pins (the ledger's
  * citations are read there); `nav`: apiNavGroups of src/lib/navigation.ts. Returns { problems, stats }.
  */
-export function checkApiTruth({ pages, sources, requests, views, evidence, lookup = null, ledger, pin = null, nav = null, contracts = null, reviews = null, requireIndependent = false }) {
-  const inputs = truthInputs(pages, sources, requests, views || {}, evidence, lookup, contracts);
+export function checkApiTruth({ pages, sources, requests, views, evidence, lookup = null, ledger, pin = null, nav = null, contracts = null, reviews = null, requireIndependent = false, lossyShapes = false }) {
+  const inputs = truthInputs(pages, sources, requests, views || {}, evidence, lookup, contracts, { lossyShapes });
   const rv = reviews ? checkReviews(ledger, reviews, { requireIndependent }) : { problems: [], stats: null };
   const r = checkTruth(inputs.pages, inputs.factsOf, ledger);
   const shown = sources.flatMap(({ rel, source }) => [...shownTextProblems(rel, source, nav), ...pageMarkupProblems(rel, source)]);
@@ -334,7 +334,7 @@ function main() {
   const r = checkContracts(pages, contracts, evidence, b.readFile, lookup, { requests, views });
   problems.push(...r.problems);
   const ledger = loadLedger(REPO);
-  const truth = checkApiTruth({ pages, sources: readApiSources(REPO), requests, views, evidence, lookup, ledger, pin: refCommit, nav: loadNav(REPO), contracts, reviews: loadReviews(REPO), requireIndependent: args.includes('--require-independent') });
+  const truth = checkApiTruth({ pages, sources: readApiSources(REPO), requests, views, evidence, lookup, ledger, pin: refCommit, nav: loadNav(REPO), contracts, reviews: loadReviews(REPO), requireIndependent: args.includes('--require-independent'), lossyShapes: !swagger });
   problems.push(...truth.problems);
   let cites = 'NOT re-read (run with --git or --platform for that)';
   if (b.readFile) {
