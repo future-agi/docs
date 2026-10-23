@@ -60,6 +60,20 @@ for pid, rel, now, old in TRUE:
     plant(f'fr2-pass-{pid}', [same(rel, now)], 'pass', 'pass')
     plant(f'fr2-old-{pid}', [[A + rel, now, old]], 'contract', 'caught')
 
+# Positive controls on the decisions themselves (not identity edits): the same truth proven another way
+# must still pass, offline and where --git re-reads the chains.
+CTC = A + 'datasets/columns/update-column-type.mdx'
+NEW_PATHS = ['responseKeys', 'ColumnTypeConversionResult', 'new_data_type', 'proof', CTC]
+DD = 'futureagi/model_hub/views/develop_dataset.py'
+plant('fr2-pass-paths-reordered', [ev(NEW_PATHS, [
+    [{'file': DD, 'symbol': 'UpdateColumnTypeView.put', 'needle': 'return self._validate_conversion(column, new_data_type, force_update)'},
+     {'file': DD, 'symbol': 'UpdateColumnTypeView._validate_conversion', 'needle': 'validation_result = self._get_validation_result(cells, new_data_type)'},
+     {'file': DD, 'symbol': 'UpdateColumnTypeView._get_validation_result', 'needle': '"new_data_type": new_data_type,'}],
+    [{'file': DD, 'symbol': 'UpdateColumnTypeView.put', 'needle': '"new_data_type": new_data_type,'}],
+])], 'pass', 'pass')
+plant('fr2-pass-builds-default-queue', [ev(['responseKeys', 'QueueDefaultQueue', 'description', 'proof', A + 'annotations/queues/get-or-create-default.mdx'], [
+    {'file': 'futureagi/model_hub/views/annotation_queues.py', 'symbol': 'AnnotationQueueViewSet.get_or_create_default', 'needle': '"description": queue.description or "",', 'builds': 'return self._gm.success_response('}])], 'pass', 'pass')
+
 # A key decided "sometimes" stays out of Holds: listing it is refused (no swing back to a union).
 plant('fr2-union-add-items-next-cursor', [[A + 'annotations/items/add-items.mdx', 'Holds: `added`, `duplicates`, `errors`, `queue_status`.', 'Holds: `added`, `duplicates`, `errors`, `queue_status`, `next_cursor`.']], 'contract', 'caught')
 plant('fr2-union-column-config-template', [{'re': [A + 'datasets/columns/get-column-config.mdx', r'(<ResponseField name="result" type="object">Holds: [^<]*?)\.</ResponseField>', r'\1, `template`.</ResponseField>']}], 'contract', 'caught')
