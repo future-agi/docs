@@ -1,19 +1,14 @@
 /**
- * What an API page's prose says about request values, compared with the backend: the values listed
- * for a field the backend restricts, the ranges the prose states, the Try it sample against those
- * ranges, and code-cited rules (src/data/api/backend-evidence.json `claims`) that OpenAPI cannot
- * express. Pure: request-compare.mjs calls these with the page (page-request.mjs) and the backend
- * request shape after the evidence claims are applied.
+ * What an API page's prose says about request numbers, compared with the backend: the ranges the
+ * prose states, the Try it sample against those ranges, and code-cited sample rules
+ * (src/data/api/backend-evidence.json `claims`) that OpenAPI cannot express. Value lists, defaults
+ * and every other sentence are the truth gate's (truth-gate.mjs, an allowlist). Pure:
+ * request-compare.mjs calls these with the page (page-request.mjs) and the backend request shape
+ * after the evidence claims are applied.
  *
- * Launch-review findings (r2 verify3, P3): adding `replace` to assign-items' action list, or `loud`
- * to createpersona's tone values, passed, because only a sentence that starts "Values:" was read and
- * tone's values are enforced by a validate_tone method the swagger does not show; a paraphrase of the
- * select_all exclusion claim passed; and an add-empty-rows sample of num_rows 500 passed although
- * the page and validate_num_rows cap it at 100. fetchassistantfromprovider listed `livekit`, which
- * the provider ChoiceField refuses, in a "supported values include" sentence.
+ * Launch-review finding (r2 verify3, P3): an add-empty-rows sample of num_rows 500 passed although
+ * the page and validate_num_rows cap it at 100.
  */
-const UNQUOTE = (t) => t.replace(/^(["'])(.*)\1$/, '$2');
-const LITERALS = new Set(['true', 'false', 'null']);
 
 /** The sentences of a description, split outside `code spans` (so `1.0` stays whole). */
 export function sentences(text) {
@@ -24,28 +19,6 @@ export function sentences(text) {
 
 /** The backend enum of a request shape: the field's own, or its array items'. */
 export const enumOf = (shape) => (Array.isArray(shape?.enum) ? shape.enum : Array.isArray(shape?.items?.enum) ? shape.items.enum : null);
-
-/**
- * Values the page lists for a field the backend restricts that the backend refuses. In each sentence
- * of the field's description that names at least one backend value, every other `token` must be a
- * backend value too, unless it names a field the page documents (`scenario_ids`) or is a literal.
- * `shapeOf(field)` returns the backend shape of the field, or null.
- */
-export function compareEnumTokens(fields, shapeOf, names) {
-  const out = [];
-  for (const field of fields || []) {
-    const values = enumOf(shapeOf(field));
-    if (!values) continue;
-    const allowed = new Set(values.map(String));
-    for (const s of sentences(field.description)) {
-      const tokens = [...s.matchAll(/`([^`]+)`/g)].map((m) => UNQUOTE(m[1].trim()));
-      if (!tokens.some((t) => allowed.has(t))) continue;
-      const bad = tokens.filter((t) => !allowed.has(t) && !LITERALS.has(t) && !names.has(t) && !names.has(t.split('.')[0]));
-      if (bad.length) out.push(`${field.kind} field ${field.path}: lists ${bad.map((t) => `\`${t}\``).join(', ')}, which the backend refuses (it accepts ${values.join(', ')})`);
-    }
-  }
-  return out;
-}
 
 const NUM = String.raw`\x60?(-?\d+(?:\.\d+)?)(?!\d)\x60?`;
 const RANGE = [
@@ -159,22 +132,6 @@ export function compareSampleRules(page, evidence) {
     if (typeof claim.pattern === 'string' && typeof v === 'string' && !new RegExp(claim.pattern).test(v)) {
       out.push(`Try it's request body.${path}: ${JSON.stringify(v)} does not match ${claim.pattern}, which the backend validator enforces`);
     }
-  }
-  return out;
-}
-
-// A field the view ignores must say so, and must not describe an effect.
-export const IGNORED_SAYS = /\b(?:ignored|ignores|has no effect|does not (?:change|affect)|not used)\b/i;
-const IGNORED_EFFECT = /\b(?:exclu\w*|except\w*|skip\w*|omit\w*|leav\w* out|left out|filter\w* out|not run|minus|apart from|other than)\b/i;
-
-/** Code-cited semantic rules OpenAPI cannot express (`rule: select_all_ignored`). */
-export function compareBodyClaimText(fields, claims = {}) {
-  const out = [];
-  for (const field of fields || []) {
-    if (claims[field.path]?.rule !== 'select_all_ignored') continue;
-    const text = field.description || '';
-    if (IGNORED_EFFECT.test(text)) out.push(`body field ${field.path}: the page claims exclusion-mode behavior, but the backend ignores select_all`);
-    else if (!IGNORED_SAYS.test(text)) out.push(`body field ${field.path}: the backend ignores it; the page must say so (for example "does not change selection")`);
   }
   return out;
 }

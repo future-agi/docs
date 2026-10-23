@@ -15,7 +15,7 @@
  * Launch-review finding (r4 docs r3 verify3, P3): add-label's 402 row with `required` is `false`
  * passed.
  */
-import { normaliseSentence } from './ui-claims.mjs';
+import { normaliseSentence } from './page-text.mjs';
 
 /** The Errors rows of a page source: [{ code, line, text }]. */
 export function statusRows(source) {

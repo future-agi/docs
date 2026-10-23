@@ -1,7 +1,7 @@
 /**
  * What an API endpoint page claims about the request side of its endpoint and its error codes,
  * read from the page source: the body fields it documents (with their nesting and required flags),
- * request-field defaults and enum values in prose, the body Try it sends (the <ApiPlayground>
+ * the defaults their ParamField attributes state, the body Try it sends (the <ApiPlayground>
  * requestBody and hiddenFields), the content type, the authentication headers it asks for, and
  * every HTTP status code it names. page-contract.mjs reads
  * the query parameters and the response; request-compare.mjs compares both with the backend.
@@ -13,7 +13,6 @@
  */
 import { evaluateLiteral } from './page-contract.mjs';
 import { parsePlayground } from './page-methods.mjs';
-import { statedDefaults } from './default-claims.mjs';
 
 const hasFlag = (tag, flag) => new RegExp(`\\s${flag}(?=[\\s/>])`).test(tag);
 const attr = (tag, name) => {
@@ -89,7 +88,7 @@ export function requestFields(source) {
       path: body !== null && parent ? `${parent}.${body}` : name,
       type: attr(tag, 'type'),
       required: hasFlag(tag, 'required'),
-      // ParamField renders default="x" as a "Defaults to x" badge: a default claim like the prose's.
+      // ParamField renders default="x" as a "Defaults to x" badge: a default claim.
       default: attr(tag, 'default'),
       start: match.index + tag.length,
       open: match.index,
@@ -135,53 +134,17 @@ function scalarClaim(text) {
   return token || null;
 }
 
-/** Defaults and enum values explicitly claimed in request-field prose. */
+/**
+ * The default a request field's ParamField states with its `default="x"` attribute (rendered as a
+ * "Defaults to x" badge), compared with the backend default by request-compare.mjs. A default, a
+ * value list or any other claim in a description is the truth gate's (truth-gate.mjs): the generator
+ * renders it from code facts, or it is a cited ledger sentence.
+ */
 export function requestClaims(source) {
   const all = [...bodyFields(source), ...queryFields(source)];
-  const names = new Set(all.flatMap((f) => [f.name, f.path]).filter(Boolean));
   return all.flatMap((field) => {
-    const text = field.description || '';
-    // Every default the prose states (default-claims.mjs: "Defaults to `x`", "When omitted, `x` is
-    // used", ...). Two of them (r4 docs r3 verify3 P3: "Defaults to `human`. Defaults to `human`."
-    // passed) fail as a pair.
-    // A bulleted list in the description describes sub-fields (addevalconfigs' evaluations_config
-    // items each have their own default), so only the text before it is the field's own. The
-    // description arrives with its whitespace collapsed, so a bullet is " - **`name`**".
-    const own = text.split(/(?:^|\s)[-*]\s+(?=\*\*|`)/)[0];
-    const stated = statedDefaults(own, names);
-    const defaults = stated.length ? [null, stated[0]] : null;
-    const marker = /\b(?:accepted\s+values?|values?|one\s+of|options|supported\s+values?)\s*(?::|\bare\b)/i.exec(text);
-    const claim = {};
-    if (defaults) {
-      const value = scalarClaim(defaults[1]);
-      if (value !== null || /^null$/i.test(defaults[1])) claim.default = value;
-    }
-    if (stated.length > 1) {
-      const values = stated.map(scalarClaim);
-      if (values.some((v) => JSON.stringify(v) !== JSON.stringify(values[0]))) claim.defaults = [...new Set(values.map((v) => JSON.stringify(v)))].map((v) => JSON.parse(v));
-      else claim.defaultTwice = 'prose';
-    }
-    if (field.default !== null && field.default !== undefined) {
-      const value = scalarClaim(field.default);
-      if ('default' in claim && JSON.stringify(claim.default) !== JSON.stringify(value)) claim.defaults = [value, claim.default];
-      // ParamField renders the attribute as a "Defaults to x" badge, so the same sentence in the
-      // description shows it twice (r4 docs r3 verify2 P3: create-score "Defaults to human" twice).
-      else if ('default' in claim) claim.defaultTwice = 'attribute';
-      claim.default = value;
-    }
-    if (marker) {
-      const beforeDefault = text.slice(marker.index + marker[0].length).split(/\bdefaults?\b/i)[0];
-      const sentence = beforeDefault.split(/[.!?](?:\s|$)/, 1)[0];
-      const values = [...sentence.matchAll(/`([^`]*)`|"([^"]*)"|'([^']*)'/g)].map((m) => {
-        let value = m[1] ?? m[2] ?? m[3];
-        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
-        if (value === 'null') value = null;
-        return value;
-      });
-      if (/\bempty string\b|\bblank\b/i.test(sentence)) values.push('');
-      if (values.length) claim.enum = [...new Set(values)];
-    }
-    return Object.keys(claim).length ? [{ ...field, claim }] : [];
+    if (field.default === null || field.default === undefined) return [];
+    return [{ ...field, claim: { default: scalarClaim(field.default) } }];
   });
 }
 

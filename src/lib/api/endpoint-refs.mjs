@@ -11,7 +11,7 @@
  * route is url_path="field-options") and `accent_options` (the key is accent_choices) both passed.
  */
 import { opKey } from './backend-contract.mjs';
-import { normaliseSentence, visibleLines } from './ui-claims.mjs';
+import { normaliseSentence, visibleLines } from './page-text.mjs';
 
 const METHOD_PATH = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S*)$/;
 const LITERAL = /^(?:true|false|null|-?\d+(?:\.\d+)?|"[^"]*"|'[^']*')$/;

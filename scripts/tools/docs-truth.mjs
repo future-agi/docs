@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+/**
+ * docs-truth.mjs: the reference generator and ledger tools for the API pages' truth gate
+ * (src/lib/api/truth-gate.mjs, run by api-contract-check.mjs).
+ *
+ *   node scripts/tools/docs-truth.mjs --write [--git repo --ref r]
+ *       Render every request field's generated sentences (src/lib/api/templates.mjs) from the code
+ *       facts into the pages, dropping any other sentence with a template's lead, and set each
+ *       collapsible title to "Show N properties". Prints each dropped sentence that the generator
+ *       does not render word for word, for the author to restate (in the ledger) or let go.
+ *   node scripts/tools/docs-truth.mjs --stubs [page.mdx ...]
+ *       Print, as ledger entries without a citation, every sentence the gate would refuse: the
+ *       starting point for a review. A stub is not an entry until its `cite` is filled in from code.
+ *   node scripts/tools/docs-truth.mjs --reanchor --git repo --ref <new pin>
+ *       Move each citation's line range to where its token stands at the new pin, set the ledger's
+ *       commit, and list the citations that need a new review (token gone or ambiguous).
+ *
+ * Exit 0 on success, 1 when --reanchor leaves citations unresolved, 2 on a wrong command line.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { REPO, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
+import { readApiSources, readContractPages, loadEvidence, loadViews } from './api-contract-check.mjs';
+import { requestsFromReference, requestsFromSwagger } from '../../src/lib/api/request-contract.mjs';
+import { schemaLookupFromReference, schemaLookupFromSwagger } from '../../src/lib/api/backend-contract.mjs';
+import { truthInputs } from '../../src/lib/api/truth-inputs.mjs';
+import { pageSentences } from '../../src/lib/api/page-sentences.mjs';
+import { fixCollapsibleTitles, isTemplateShaped, renderTemplates, rewritePage } from '../../src/lib/api/templates.mjs';
+import { checkTruth } from '../../src/lib/api/truth-gate.mjs';
+import { LEDGER_FILE, formatLedger, loadLedger, reanchor } from '../../src/lib/api/truth-ledger.mjs';
+import { sentenceHash } from '../../src/lib/api/page-text.mjs';
+
+/** The truth inputs for the tree at `root`, from the backend source `b`. */
+export function inputsAt(root, b) {
+  const swagger = b.kind === 'swagger';
+  const requests = swagger ? requestsFromSwagger(b.doc) : requestsFromReference(b.doc);
+  const lookup = swagger ? schemaLookupFromSwagger(b.doc) : schemaLookupFromReference(b.doc);
+  return truthInputs(readContractPages(root), readApiSources(root), requests, loadViews(root).pages || {}, loadEvidence(root), lookup);
+}
+
+/** Rewrite the pages under `root`; returns { changed: [rel], dropped: [string], skipped: [string] }. */
+export function writePages(root, inputs) {
+  const changed = [];
+  const dropped = [];
+  const skipped = [];
+  for (const pg of inputs.pages) {
+    const facts = inputs.factsOf(pg.rel);
+    const order = { body: [...pg.fields.keys()].filter((k) => k.startsWith('body.')), query: [...pg.fields.keys()].filter((k) => k.startsWith('query.')) };
+    const before = pageSentences(pg.source);
+    const r = rewritePage(pg.source, (kind, _name, i) => {
+      const slot = order[kind][i];
+      const f = slot && facts.get(slot);
+      if (!f) return null;
+      const sentences = renderTemplates(f, pg.fields.get(slot));
+      for (const s of before.sentences.filter((x) => x.slot === slot)) {
+        if ((isTemplateShaped(s.text) || f.ignored) && !sentences.includes(s.text)) dropped.push(`${pg.rel}:${s.line} ${slot}: "${s.text}"`);
+      }
+      return { sentences, ignored: Boolean(f.ignored) };
+    });
+    for (const line of r.skipped) skipped.push(`${pg.rel}:${line}: a multi-paragraph description; put the generated sentences in by hand`);
+    const next = fixCollapsibleTitles(r.source, pageSentences(r.source).collapsibles);
+    if (next !== pg.source) {
+      fs.writeFileSync(path.join(root, pg.rel), next);
+      changed.push(pg.rel);
+    }
+  }
+  return { changed, dropped, skipped };
+}
+
+/** Ledger stubs for every sentence the gate refuses as unlisted: [{ key, text, at }]. */
+export function stubs(inputs, ledger, only = []) {
+  const pages = only.length ? inputs.pages.filter((p) => only.some((o) => p.rel.endsWith(o))) : inputs.pages;
+  const out = new Map();
+  for (const pg of pages) {
+    const name = pg.rel.replace(/^src\/pages\/docs\/api\//, '');
+    const facts = inputs.factsOf(pg.rel);
+    for (const s of pageSentences(pg.source).sentences) {
+      const f = facts.get(s.slot);
+      if (f && renderTemplates(f, pg.fields.get(s.slot)).includes(s.text)) continue;
+      const key = sentenceHash(s.text);
+      const loc = `${name}#${s.slot}`;
+      if (ledger.sentences?.[key]?.at?.includes(loc)) continue;
+      if (!out.has(key)) out.set(key, { key, text: s.text, at: [] });
+      if (!out.get(key).at.includes(loc)) out.get(key).at.push(loc);
+    }
+  }
+  return [...out.values()];
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  const bad = argvProblems(args.filter((a) => !/\.mdx$/.test(a)), { '--write': 0, '--stubs': 0, '--reanchor': 0 });
+  const modes = ['--write', '--stubs', '--reanchor'].filter((m) => args.includes(m));
+  if (bad.length || modes.length !== 1) {
+    console.error(`docs-truth: ${bad.join('; ') || 'pick one of --write, --stubs, --reanchor'}\nusage: node scripts/tools/docs-truth.mjs --write | --stubs [page.mdx ...] | --reanchor --git repo --ref r`);
+    process.exit(2);
+  }
+  const b = loadBackendSource(sourceOptionsFromArgv());
+  if (modes[0] === '--reanchor') {
+    if (!b.readFile) { console.error('docs-truth: --reanchor needs --git (the backend files at the new pin)'); process.exit(2); }
+    const r = reanchor(loadLedger(REPO), b.readFile, b.commit);
+    fs.writeFileSync(path.join(REPO, LEDGER_FILE), formatLedger(r.ledger));
+    console.log(`${LEDGER_FILE}: ${r.moved} citation(s) moved to ${b.commit}; ${r.unresolved.length} need a new review`);
+    for (const u of r.unresolved) console.error(`unresolved: ${u}`);
+    process.exit(r.unresolved.length ? 1 : 0);
+  }
+  const inputs = inputsAt(REPO, b);
+  if (modes[0] === '--write') {
+    const r = writePages(REPO, inputs);
+    for (const d of r.dropped) console.log(`dropped: ${d}`);
+    for (const s of r.skipped) console.log(`skipped: ${s}`);
+    const after = inputsAt(REPO, b);
+    const left = checkTruth(after.pages, after.factsOf, loadLedger(REPO)).problems.filter((p) => /generator/.test(p));
+    console.log(`${r.changed.length} page(s) rewritten; ${r.dropped.length} sentence(s) dropped; ${left.length} generator problem(s) left`);
+    process.exit(0);
+  }
+  const only = args.filter((a) => /\.mdx$/.test(a));
+  console.log(JSON.stringify(stubs(inputs, loadLedger(REPO), only), null, 1));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) main();

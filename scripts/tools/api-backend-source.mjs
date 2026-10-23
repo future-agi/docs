@@ -7,7 +7,8 @@
  *   (none)                    the site's REST Reference data, src/data/reference/rest/futureagi.json:
  *                             the swagger at the commit reference.lock.json pins (offline, CI)
  *
- * Returns { kind: 'swagger' | 'reference', doc, source, commit, readFile(path) | null }. `commit` is the
+ * Returns { kind: 'swagger' | 'reference', doc, source, commit, readFile(path) | null, readAt }; readAt(commit),
+ * for a git source, returns a reader of the files at another commit (the truth ledger's citations). `commit` is the
  * backend commit the source is (null for --swagger, or a --platform directory that is not a git
  * checkout). readFile reads a
  * backend source file (a path from the repository root, e.g. futureagi/model_hub/views/scores.py),
@@ -34,6 +35,9 @@ function gitGrep(args) {
   }
 }
 
+/** readAt(commit) for a git checkout: a reader of the backend files at another commit (the ledger's). */
+const gitReader = (repo) => (commit) => (p) => execFileSync('git', ['-C', repo, 'show', `${commit}:${p}`], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+
 export function loadBackendSource(opts = {}) {
   if (opts.swagger) return { kind: 'swagger', doc: JSON.parse(fs.readFileSync(opts.swagger, 'utf8')), source: opts.swagger, commit: null, readFile: null };
   if (opts.platform) {
@@ -43,14 +47,15 @@ export function loadBackendSource(opts = {}) {
     const readFile = (p) => fs.readFileSync(path.join(opts.platform, p), 'utf8');
     // The backend files that contain a word (body-carriers.mjs); the working tree's tracked files.
     readFile.grep = (word) => gitGrep(['-C', opts.platform, 'grep', '-l', '-w', '-F', word, '--', BACKEND_DIR]);
-    return { kind: 'swagger', doc: JSON.parse(fs.readFileSync(file, 'utf8')), source: file, commit, readFile };
+    const readAt = commit ? gitReader(opts.platform) : null;
+    return { kind: 'swagger', doc: JSON.parse(fs.readFileSync(file, 'utf8')), source: file, commit, readFile, readAt };
   }
   if (opts.git) {
     const ref = opts.ref || 'origin/dev';
     const sha = execFileSync('git', ['-C', opts.git, 'rev-parse', ref], { encoding: 'utf8' }).trim();
     const show = (p) => execFileSync('git', ['-C', opts.git, 'show', `${sha}:${p}`], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
     show.grep = (word) => gitGrep(['-C', opts.git, 'grep', '-l', '-w', '-F', word, sha, '--', BACKEND_DIR]).map((l) => l.replace(`${sha}:`, ''));
-    return { kind: 'swagger', doc: JSON.parse(show(SWAGGER_PATH)), source: `${opts.git} ${ref} (${sha.slice(0, 10)}):${SWAGGER_PATH}`, commit: sha, readFile: show };
+    return { kind: 'swagger', doc: JSON.parse(show(SWAGGER_PATH)), source: `${opts.git} ${ref} (${sha.slice(0, 10)}):${SWAGGER_PATH}`, commit: sha, readFile: show, readAt: gitReader(opts.git) };
   }
   const data = JSON.parse(fs.readFileSync(path.join(opts.root || REPO, REFERENCE_DATA), 'utf8'));
   const src = data.source || {};

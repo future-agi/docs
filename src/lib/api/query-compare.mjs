@@ -26,7 +26,11 @@ export function queryShapes(swaggerQuery, contract, claims = {}) {
     out.set(name, merged);
   }
   for (const [name, claim] of Object.entries(claims || {})) {
-    const shape = { ...(out.get(name) || { kind: 'string', required: false }) };
+    // A parameter the view reads itself and only a claim names takes its kind from the claimed default
+    // (a paginator's page_size 10 is an integer), else a string.
+    const d = claim?.default;
+    const kind = typeof d === 'number' ? (Number.isInteger(d) ? 'integer' : 'number') : typeof d === 'boolean' ? 'boolean' : 'string';
+    const shape = { ...(out.get(name) || { kind, required: false }) };
     if (Array.isArray(claim.enum)) shape.enum = claim.enum;
     for (const bound of ['minimum', 'maximum']) if (typeof claim[bound] === 'number') shape[bound] = claim[bound];
     out.set(name, shape);

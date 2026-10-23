@@ -4,11 +4,12 @@
  * with the backend: the query parameters (only ones the view accepts), the request body fields
  * (names, nesting, required flags, types, read-only fields) and the body Try it sends, the content
  * type, the authentication headers and whether they are required, every status code the page names,
- * and the response (status, body shape, field types, the Response section's fields). A sentence about
- * the user interface on any API page must cite the frontend code it describes (ui-claims.mjs). Prose about
- * request values is compared too (src/lib/api/prose-claims.mjs): every value a field's description
- * lists next to a backend value, every range it states, the Try it sample against both, prose
- * aliases of query parameters, and code-cited rules such as select_all_ignored.
+ * and the response (status, body shape, field types, the Response section's fields). Every sentence
+ * a reader sees on an API page passes the truth gate (src/lib/api/truth-gate.mjs, an allowlist): it is
+ * generated from code facts by the reference generator (templates.mjs: value lists, defaults, max
+ * lengths, ignored fields), or it is in the ledger docs-truth/sentences.json for that page and slot
+ * with a code citation (truth-ledger.mjs) re-read under --git. The ranges prose states and the Try it
+ * sample are compared with the validators too (src/lib/api/prose-claims.mjs).
  * api-route-check covers the method, the path and the path parameters with their types.
  *
  * Backend sources (scripts/tools/api-backend-source.mjs): the platform swagger, which drf-yasg
@@ -50,8 +51,9 @@ import { compareRequest } from '../../src/lib/api/request-compare.mjs';
 import { VIEWS_FILE, authOf, checkViewsFile, diffViews, resolvePageViews } from '../../src/lib/api/backend-views.mjs';
 import { choiceValues, pythonSymbolSource } from '../../src/lib/api/python-source.mjs';
 import { checkHandled } from '../../src/lib/api/value-lists.mjs';
-import { checkUiClaims } from '../../src/lib/api/ui-claims.mjs';
-import { checkPageRequirements, checkRequirements } from '../../src/lib/api/requirement-claims.mjs';
+import { truthInputs } from '../../src/lib/api/truth-inputs.mjs';
+import { checkTruth } from '../../src/lib/api/truth-gate.mjs';
+import { LEDGER_FILE, checkCitations, checkLedgerShape, loadLedger } from '../../src/lib/api/truth-ledger.mjs';
 import { checkEndpointRefs, checkRefEntries } from '../../src/lib/api/endpoint-refs.mjs';
 import { checkConditionEntries, checkStatusConditions } from '../../src/lib/api/status-claims.mjs';
 import { REPO, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
@@ -145,12 +147,22 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
         if (!claim.why) out.push(`${where}: no why`);
         if ('required' in claim && typeof claim.required !== 'boolean') out.push(`${where}: required must be true or false`);
         if ('enum' in claim && (!Array.isArray(claim.enum) || !claim.enum.length)) out.push(`${where}: enum must be a non-empty array`);
+        // An enum with no choices class is an inline list (choices=[...]): every value must be quoted in a
+        // proof needle, so --git re-reads each one (None for null).
+        if (Array.isArray(claim.enum) && !claim.choices) {
+          const needles = (claim.proof || []).map((p) => String(p?.needle || ''));
+          for (const v of claim.enum) {
+            const said = v === null ? needles.some((n) => /\bNone\b/.test(n)) : needles.some((n) => n.includes(`"${v}"`) || n.includes(`'${v}'`) || (typeof v !== 'string' && new RegExp(`\\b${v}\\b`).test(n)));
+            if (!said) out.push(`${where}: enum value ${JSON.stringify(v)} is not quoted in any proof needle (cite the choices class, or the line that lists it)`);
+          }
+        }
         if ('suggested' in claim && (!Array.isArray(claim.suggested) || !claim.suggested.length)) out.push(`${where}: suggested must be a non-empty array`);
         if ('suggested' in claim && !claim.choices) out.push(`${where}: suggested needs the choices class it comes from`);
         if ('minItems' in claim && !Number.isInteger(claim.minItems)) out.push(`${where}: minItems must be an integer`);
         if ('read' in claim && claim.read !== true) out.push(`${where}: read must be true (a field nothing reads is removed or said to be ignored)`);
         if ('handled' in claim) out.push(...checkHandled(where, claim));
-        if ('requirements' in claim) out.push(...checkRequirements(where, claim));
+        if ('ignored' in claim && claim.ignored !== true) out.push(`${where}: ignored must be true (a field the handler reads has no ignored claim)`);
+        if ('use' in claim && typeof claim.use !== 'string') out.push(`${where}: use must name the documented field that carries the value`);
         for (const bound of ['minimum', 'maximum', 'minLength', 'maxLength']) if (bound in claim && typeof claim[bound] !== 'number') out.push(`${where}: ${bound} must be a number`);
         if (claim.rule && typeof claim.rule !== 'string') out.push(`${where}: rule must be a string`);
         if ('pattern' in claim) { try { new RegExp(claim.pattern); } catch { out.push(`${where}: pattern must be a regular expression`); } }
@@ -161,10 +173,6 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
     if (ev.statusConditions) {
       out.push(...checkConditionEntries(`${EVIDENCE_FILE}: ${rel}`, ev.statusConditions));
       for (const [code, c] of Object.entries(ev.statusConditions)) proofs(`${EVIDENCE_FILE}: ${rel} statusConditions ${code}`, c?.proof);
-    }
-    if (ev.requirements) {
-      out.push(...checkPageRequirements(`${EVIDENCE_FILE}: ${rel}`, ev.requirements));
-      proofs(`${EVIDENCE_FILE}: ${rel} requirements`, ev.requirements.proof);
     }
     for (const [code, s] of Object.entries(ev.statuses || {})) {
       const where = `${EVIDENCE_FILE}: ${rel} status ${code}`;
@@ -214,6 +222,18 @@ export function checkContracts(pages, contracts, evidence, readFile = null, look
   }
   if (pages.length > 1) for (const ref of Object.keys(evidence.endpointRefs || {})) if (!usedRefs.has(ref)) problems.push(`${EVIDENCE_FILE}: endpointRefs ${ref} is on no API page`);
   return { pages: pages.length, checked, problems, verified: Boolean(readFile) };
+}
+
+/**
+ * The truth gate (truth-gate.mjs, an allowlist) over every API page, and the ledger's own shape:
+ * every sentence a reader sees is generated from code facts or a cited ledger sentence for its page
+ * and slot. `pages`: readContractPages; `sources`: readApiSources; `pin`: the future-agi commit
+ * reference.lock.json pins (the ledger's citations are read there). Returns { problems, stats }.
+ */
+export function checkApiTruth({ pages, sources, requests, views, evidence, lookup = null, ledger, pin = null }) {
+  const inputs = truthInputs(pages, sources, requests, views || {}, evidence, lookup);
+  const r = checkTruth(inputs.pages, inputs.factsOf, ledger);
+  return { problems: [...inputs.problems, ...checkLedgerShape(ledger, pin), ...r.problems], stats: r.stats };
 }
 
 export function loadEvidence(root = REPO) {
@@ -316,9 +336,24 @@ function main() {
   problems.push(...checkViewsFile({ pages: views }, pages));
   problems.push(...checkLandingPage(REPO, { pages: views }));
   const evidence = loadEvidence(REPO);
-  problems.push(...checkUiClaims(readApiSources(REPO), evidence.uiClaims, b.readFile, EVIDENCE_FILE, evidence.notUi));
   const r = checkContracts(pages, contracts, evidence, b.readFile, lookup, { requests, views });
   problems.push(...r.problems);
+  const ledger = loadLedger(REPO);
+  const truth = checkApiTruth({ pages, sources: readApiSources(REPO), requests, views, evidence, lookup, ledger, pin: refCommit });
+  problems.push(...truth.problems);
+  let cites = 'NOT re-read (run with --git or --platform for that)';
+  if (b.readFile) {
+    // Each citation's token must stand in its lines at the ledger's commit (the pin), and, when this
+    // backend is another commit, still be in the file there.
+    const atPin = b.commit === ledger.commit ? b.readFile : b.readAt?.(ledger.commit) || null;
+    if (!atPin) problems.push(`${LEDGER_FILE}: this backend source cannot read files at the ledger's commit ${ledger.commit}; use --git <repo>`);
+    else {
+      const c = checkCitations(ledger, atPin, b.commit === ledger.commit ? null : b.readFile, String(b.commit).slice(0, 10));
+      problems.push(...c.problems);
+      notes.push(...c.notes);
+      cites = `re-read at ${String(ledger.commit).slice(0, 10)}${b.commit === ledger.commit ? '' : ` and found again at ${String(b.commit).slice(0, 10)}`}`;
+    }
+  }
   if (r.checked < r.pages) problems.push(`only ${r.checked} of ${r.pages} endpoint pages were compared`);
   for (const n of notes) console.log(`note: ${n}`);
   for (const p of problems) console.error(`contract mismatch: ${p}`);
@@ -326,10 +361,11 @@ function main() {
   const summary = `${r.checked} endpoint pages plus the API landing page against ${contracts.size} operations from ${b.source}; ` +
     `views ${b.readFile ? 'resolved from that backend\'s URLconf' : `from ${VIEWS_FILE}`}; ` +
     `${cited} pages with code-cited exceptions in ${EVIDENCE_FILE}, ` +
-    (r.verified ? 'every citation re-read from that backend' : 'citations NOT re-read (run with --git or --platform for that)');
+    (r.verified ? 'every citation re-read from that backend' : 'citations NOT re-read (run with --git or --platform for that)') +
+    `; truth gate: ${truth.stats.sentences} sentences, ${truth.stats.generated} generated, ${truth.stats.ledger} from ${LEDGER_FILE} (${Object.keys(ledger.sentences || {}).length} entries, citations ${cites})`;
   console.log(problems.length
     ? `${problems.length} problem(s); ${summary}`
-    : `ok: query parameters, request bodies, authentication, status codes and responses match the backend; ${summary}`);
+    : `ok: query parameters, request bodies, authentication, status codes and responses match the backend, and every sentence is generated or cited; ${summary}`);
   process.exit(problems.length ? 1 : 0);
 }
 
