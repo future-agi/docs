@@ -27,6 +27,7 @@ The runtime is the loop that runs an agent: it calls the model, runs the tools t
 - **Runs belong to one user or thread.** Give them a session ([Sessions](#sessions)).
 - **A user presses stop.** Cancel the run, and its tools ([Cancel a run](#cancel-a-run)).
 - **Runs must stay small.** Set turn, time and call limits ([Limits on a run](#limits-on-a-run)).
+- **A job must act on how a run ended.** Each limit and failure has its own error and code ([Tell how a run ended](#tell-how-a-run-ended)).
 
 <details>
 <summary>Source</summary>
@@ -82,7 +83,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 3–30 on GitHub](https://github.com/future-agi/omega/blob/8c6bf9827443647d34ed9923e1616c89430d9ffd/examples/docs/components/runtime-and-context/smallest-example.ts#L3-L30) · Tested by: [`examples/docs/components/runtime-and-context/smallest-example.test.ts`](https://github.com/future-agi/omega/blob/8c6bf9827443647d34ed9923e1616c89430d9ffd/examples/docs/components/runtime-and-context/smallest-example.test.ts)
+Source: [lines 3–30 on GitHub](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/smallest-example.ts#L3-L30) · Tested by: [`examples/docs/components/runtime-and-context/smallest-example.test.ts`](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/smallest-example.test.ts)
 
 </div>
 
@@ -167,7 +168,7 @@ const notePreference = tool({
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 5–33 on GitHub](https://github.com/future-agi/omega/blob/8c6bf9827443647d34ed9923e1616c89430d9ffd/examples/docs/components/runtime-and-context/tool-context.ts#L5-L33) · Tested by: [`examples/docs/components/runtime-and-context/tool-context.test.ts`](https://github.com/future-agi/omega/blob/8c6bf9827443647d34ed9923e1616c89430d9ffd/examples/docs/components/runtime-and-context/tool-context.test.ts)
+Source: [lines 5–33 on GitHub](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/tool-context.ts#L5-L33) · Tested by: [`examples/docs/components/runtime-and-context/tool-context.test.ts`](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/tool-context.test.ts)
 
 </div>
 
@@ -223,6 +224,80 @@ The two context types (`packages/core/src/types.ts:1092-1166`); `remember` and `
 
 </details>
 
+## Arguments that do not parse
+
+A model can send a tool call whose argument text is not valid JSON, as a stream cut off mid-call leaves it. The runtime does not run the tool with no arguments. It answers that call with a failed result that gives the parser's reason, and the model sends the call again:
+
+<CodeBlock title={"examples/docs/components/runtime-and-context/bad-arguments/bad-arguments.ts"} language="ts">
+
+```ts title="examples/docs/components/runtime-and-context/bad-arguments/bad-arguments.ts#L3-L29"
+import { runAgent, tool } from "@omega/core";
+
+export async function main() {
+  let runs = 0;
+  const lookUpOrder = tool({
+    name: "look_up_order",
+    description: "The order's status.",
+    inputSchema: { orderId: "string" },
+    execute: ({ orderId }: { orderId: string }) => {
+      runs += 1;
+      return { orderId, status: "shipped" };
+    }
+  });
+  const result = await runAgent(
+    {
+      name: "Order support",
+      instructions: "Call look_up_order, then answer in one sentence.",
+      model: "groq:openai/gpt-oss-120b",
+      tools: [lookUpOrder]
+    },
+    "Where is order A-1042?"
+  );
+  const lines = result.toolResults.map((call) =>
+    call.ok ? `${call.name} ran: ${JSON.stringify(call.content)}` : `${call.name} refused: ${call.error}`
+  );
+  return [...lines, `tool body ran ${runs} time(s)`, `answer: ${result.content}`];
+}
+```
+
+</CodeBlock>
+
+<div class="omega-code-caption text-xs -mt-3 mb-4">
+
+Source: [lines 3–29 on GitHub](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/bad-arguments/bad-arguments.ts#L3-L29) · Tested by: [`examples/docs/components/runtime-and-context/bad-arguments/bad-arguments.test.ts`](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/bad-arguments/bad-arguments.test.ts)
+
+</div>
+
+1. A refused call is in `toolResults` with `ok: false` and the reason as `error`; its tool body never ran.
+
+Against Groq replies whose first tool call is cut off, it prints:
+
+Output (checked in CI):
+
+```text
+look_up_order refused: Invalid input for look_up_order: arguments are not valid JSON (Unterminated string in JSON at position 17 (line 1 column 18); 17 characters). Re-send the call with its arguments as one JSON object.
+look_up_order ran: {"orderId":"A-1042","status":"shipped"}
+tool body ran 1 time(s)
+answer: Order A-1042 has shipped.
+```
+
+<div class="omega-code-caption text-xs -mt-3 mb-4">
+
+Output checked in CI
+
+</div>
+
+- **What it covers:** text that does not parse, and text that parses to something other than an object, such as an array. Empty argument text means no arguments, and goes on to the tool's schema check.
+- **Defaults:** always on, for every built-in provider. Nothing to set, and no way to turn it off.
+- **Failure:** the run goes on. A model that keeps sending bad arguments uses up its turns like any other failed call, and ends with `OMEGA_FINAL_RESPONSE_REQUIRED` ([Tell how a run ended](#tell-how-a-run-ended)).
+
+<details>
+<summary>Source</summary>
+
+How a provider reads argument text: `packages/core/src/tool-call-arguments.ts:6-29`. The refusal, before the schema check, approvals and the journal: `packages/core/src/runtime.ts:3601-3617`. The field on the call: `packages/core/src/types.ts:153-157`.
+
+</details>
+
 ## Sessions
 
 `app.session(options)` returns a session that applies one session id, user, organization, workspace and metadata to every run it makes. Options you pass to one call override the session's, and metadata is merged:
@@ -249,7 +324,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 5–17 on GitHub](https://github.com/future-agi/omega/blob/8c6bf9827443647d34ed9923e1616c89430d9ffd/examples/docs/components/runtime-and-context/sessions.ts#L5-L17) · Tested by: [`examples/docs/components/runtime-and-context/sessions.test.ts`](https://github.com/future-agi/omega/blob/8c6bf9827443647d34ed9923e1616c89430d9ffd/examples/docs/components/runtime-and-context/sessions.test.ts)
+Source: [lines 5–17 on GitHub](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/sessions.ts#L5-L17) · Tested by: [`examples/docs/components/runtime-and-context/sessions.test.ts`](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/sessions.test.ts)
 
 </div>
 
@@ -329,7 +404,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 5–42 on GitHub](https://github.com/future-agi/omega/blob/8c6bf9827443647d34ed9923e1616c89430d9ffd/examples/docs/components/runtime-and-context/cancel.ts#L5-L42) · Tested by: [`examples/docs/components/runtime-and-context/cancel.test.ts`](https://github.com/future-agi/omega/blob/8c6bf9827443647d34ed9923e1616c89430d9ffd/examples/docs/components/runtime-and-context/cancel.test.ts)
+Source: [lines 5–42 on GitHub](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/cancel.ts#L5-L42) · Tested by: [`examples/docs/components/runtime-and-context/cancel.test.ts`](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/cancel.test.ts)
 
 </div>
 
@@ -392,7 +467,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 12–30 on GitHub](https://github.com/future-agi/omega/blob/8c6bf9827443647d34ed9923e1616c89430d9ffd/examples/docs/components/runtime-and-context/limits.ts#L12-L30) · Tested by: [`examples/docs/components/runtime-and-context/limits.test.ts`](https://github.com/future-agi/omega/blob/8c6bf9827443647d34ed9923e1616c89430d9ffd/examples/docs/components/runtime-and-context/limits.test.ts)
+Source: [lines 12–30 on GitHub](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/limits.ts#L12-L30) · Tested by: [`examples/docs/components/runtime-and-context/limits.test.ts`](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/limits.test.ts)
 
 </div>
 
@@ -427,6 +502,192 @@ The other limits:
 <summary>Source</summary>
 
 The default and the final-response turn (`packages/core/src/runtime.ts:1460`, `packages/core/src/runtime.ts:2536`); the error and its message (`packages/core/src/runtime.ts:525-556`); the `maxToolCalls` value check (`packages/core/src/runtime.ts:1570-1573`), and the calls past the cap, refused without running before the final request (`packages/core/src/runtime.ts:3231-3270`, `packages/core/src/runtime.ts:3319-3327`).
+
+</details>
+
+## Tell how a run ended
+
+A run that ends without an answer throws, and each way it can end has its own error class. Most carry a stable `code`. A nightly job files each failed run under a reason it can act on:
+
+<CodeBlock title={"examples/docs/components/runtime-and-context/run-endings/endings.ts"} language="ts">
+
+```ts title="examples/docs/components/runtime-and-context/run-endings/endings.ts#L3-L30"
+import {
+  ModelProviderHttpError,
+  ModelProviderOperationDeadlineError,
+  OmegaFinalResponseRequiredError,
+  OmegaRunLimitExceededError,
+  OmegaSpendBudgetExceededError,
+  runAgent,
+  tool,
+  type RunAgentOptions
+} from "@omega/core";
+
+export function describeEnding(error: unknown): string {
+  if (error instanceof OmegaFinalResponseRequiredError) {
+    return `${error.code}: no answer after turn ${error.turn} (${error.reason})`;
+  }
+  if (error instanceof OmegaRunLimitExceededError) {
+    return `${error.code}: limit ${error.limit} reached on turn ${error.turn}`;
+  }
+  if (error instanceof OmegaSpendBudgetExceededError) {
+    return `spend budget: ${error.dimension} limit ${error.limit}, call not sent`;
+  }
+  if (error instanceof ModelProviderOperationDeadlineError) return `${error.code}: ${error.timeoutMs} ms`;
+  if (error instanceof ModelProviderHttpError) {
+    return `vendor HTTP ${error.status}${error.refused ? ", refused before any work" : ""}`;
+  }
+  if (error instanceof Error && error.name === "AbortError") return "cancelled";
+  return `unexpected: ${String(error)}`;
+}
+```
+
+</CodeBlock>
+
+<div class="omega-code-caption text-xs -mt-3 mb-4">
+
+Source: [lines 3–30 on GitHub](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/run-endings/endings.ts#L3-L30) · Tested by: [`examples/docs/components/runtime-and-context/run-endings/endings.test.ts`](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/run-endings/endings.test.ts)
+
+</div>
+
+1. The model was still calling tools on the last turn `maxTurns` allows, or returned nothing a user can read. `reason` says which.
+2. `maxModelCalls` or one entry of `toolCallLimits` was reached. The call past it was not sent.
+3. A spend budget refused the call before it was sent. `dimension` is `tokens`, `usd`, or `capability` for a paid provider with no price.
+4. `refused` is `true` for a request the vendor turned down before doing any work, such as a rate limit.
+
+The job's `main` runs a monitor agent with the options it is given and passes any error to `describeEnding`. Against a model that asks for `ping` on every request, five runs print:
+
+Output (checked in CI):
+
+```text
+maxTurns: 1                  OMEGA_FINAL_RESPONSE_REQUIRED: no answer after turn 2 (tool_call_during_finalization) (3 sent)
+maxModelCalls: 2             OMEGA_MODEL_CALL_LIMIT: limit 2 reached on turn 2 (2 sent)
+toolCallLimits: { ping: 1 }  OMEGA_TOOL_CALL_LIMIT: limit 1 reached on turn 1 (2 sent)
+spendBudget, $0.00001        spend budget: usd limit 0.00001, call not sent (0 sent)
+spendBudget, no price        spend budget: capability limit 0, call not sent (0 sent)
+```
+
+<div class="omega-code-caption text-xs -mt-3 mb-4">
+
+Output checked in CI
+
+</div>
+
+| Error | `code` | When | Sent? |
+| --- | --- | --- | --- |
+| `OmegaFinalResponseRequiredError` | `OMEGA_FINAL_RESPONSE_REQUIRED` | No answer after the final-response turn and its one retry, or an empty reply | Yes |
+| `OmegaRunLimitExceededError` | `OMEGA_MODEL_CALL_LIMIT`, `OMEGA_TOOL_CALL_LIMIT` | A model call past `maxModelCalls`, or a tool plan past `toolCallLimits` | No |
+| `OmegaSpendBudgetExceededError` | none; read `dimension` | A call that would pass the budget, or a paid provider with no price | No |
+| `ModelProviderOperationDeadlineError` | `MODEL_PROVIDER_OPERATION_DEADLINE_EXCEEDED` | A call past `withModelProviderOperationDeadline` ([deadlines](/docs/omega/components/models-and-providers-options#withmodelprovideroperationdeadline)) | Yes |
+| `ModelProviderHttpError` | none; read `status` and `refused` | The vendor answered with an error status | Yes |
+| `AbortError`, or your `abort()` reason | none | The run's `signal` was aborted ([Cancel a run](#cancel-a-run)) | Cut short |
+
+- **Use it when** something other than a person reads the outcome: a scheduled job, a queue worker, or a service that retries some failures and reports others.
+- **Not when** the failure is a tool's. A tool that throws or a call that breaks its schema does not end the run: the model reads a failed result and goes on. Check `result.toolResults` for those.
+- **Defaults:** `maxTurns` is 8, and `maxModelCalls`, `toolCallLimits` and `spendBudget` are off until you set them.
+
+<details>
+<summary>Source</summary>
+
+The final-response error: `packages/core/src/runtime.ts:524-556`. The run-limit error and its fields: `packages/core/src/runtime-middleware.ts:128-173`. The spend error: `packages/core/src/spend-budget.ts:1401-1419`. The deadline error: `packages/core/src/models.ts:62-89`. The vendor error and `refused`: `packages/core/src/model-provider-http-error.ts:17-45`.
+
+</details>
+
+### What a run records
+
+Every run also records what it did as trace events, in order, in the trace sink you pass. A test or a dashboard reads them there:
+
+<CodeBlock title={"examples/docs/components/runtime-and-context/trace-kinds/trace-kinds.ts"} language="ts">
+
+```ts title="examples/docs/components/runtime-and-context/trace-kinds/trace-kinds.ts#L3-L27"
+import { InMemoryTraceSink, runAgent, tool } from "@omega/core";
+
+const PRICE = { inputPerMillionUsd: 5, outputPerMillionUsd: 20 }; // placeholder rates
+
+export async function main() {
+  const trace = new InMemoryTraceSink();
+  const ping = tool({
+    name: "ping",
+    description: "Check the service.",
+    inputSchema: {},
+    execute: () => ({ up: true })
+  });
+  await runAgent(
+    {
+      name: "Monitor",
+      instructions: "Call ping, then report in one sentence.",
+      model: "openai:gpt-4o-mini",
+      tools: [ping]
+    },
+    "Is the service up?",
+    { trace, spendBudget: { maxRunUsd: 0.05, priceTable: { "openai:gpt-4o-mini": PRICE } } }
+  );
+  const kinds = trace.events.map((event) => event.kind).filter((kind) => kind !== "model.stream.raw");
+  return kinds.filter((kind, i) => kind !== kinds[i - 1]);
+}
+```
+
+</CodeBlock>
+
+<div class="omega-code-caption text-xs -mt-3 mb-4">
+
+Source: [lines 3–27 on GitHub](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/trace-kinds/trace-kinds.ts#L3-L27) · Tested by: [`examples/docs/components/runtime-and-context/trace-kinds/trace-kinds.test.ts`](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/trace-kinds/trace-kinds.test.ts)
+
+</div>
+
+1. Keeps every event in memory, in the order it was recorded. A file or OTLP sink takes the same events.
+2. A spend budget adds its own events around each model call.
+3. The raw vendor chunks (`model.stream.raw`) and repeated text deltas are left out here.
+
+Against recorded OpenAI replies, one turn that calls `ping` and then the answer, it prints:
+
+Output (checked in CI):
+
+```text
+run.started
+agent.contract.evaluated
+run.checkpointed
+model.requested
+model.stream.started
+model.spend_budget.reserved
+model.stream.tool_call_delta
+model.stream.tool_call
+model.spend_budget.settled
+model.stream.completed
+model.responded
+tool.started
+tool.finished
+model.requested
+model.stream.started
+model.spend_budget.reserved
+model.stream.delta
+model.spend_budget.settled
+model.stream.completed
+model.responded
+run.finished
+```
+
+<div class="omega-code-caption text-xs -mt-3 mb-4">
+
+Output checked in CI
+
+</div>
+
+| Family | Events | Recorded when |
+| --- | --- | --- |
+| `run.*` | `run.started`, `run.checkpointed`, `run.finished`, `run.failed`, `run.resumed` | The run starts, records the context it assembled, ends, throws, or resumes a pending tool turn |
+| `model.*` | `model.requested`, `model.responded` | Each model call is sent and answered |
+| `model.stream.*` | `started`, `delta`, `tool_call_delta`, `tool_call`, `completed`, `failed`, `retracted`, `raw` | A streamed call's pieces; `retracted` when a router drops a failed route's partial answer |
+| `model.spend_budget.*` | `reserved`, `settled`, `warned`, `blocked` | A budget reserves a call's cost, settles it, warns near the cap, or refuses the call |
+| `tool.*` | `tool.started`, `tool.finished`, `tool.approval.requested`, `tool.approval.resolved`, `tool.result.redacted` | A tool runs or is refused, waits for approval, or has a secret taken out of its result (`redactToolResultSecrets`) |
+| `guardrail.*` | `guardrail.blocked`, `guardrail.redacted`, `guardrail.flagged` | A guardrail check acts on the request or the answer |
+
+A refused call records `model.spend_budget.blocked` and then `run.failed`, and nothing is sent. [Events and hooks](/docs/omega/components/events-and-hooks) covers reading events while the run goes on, and every kind is in the `TraceEventKind` type.
+
+<details>
+<summary>Source</summary>
+
+The in-memory sink: `packages/core/src/tracing.ts:29-50`. Every event kind: `packages/core/src/types.ts:1737-1848`. Where the run records its start, its failure, its end, its context checkpoint and a resumed tool turn: `packages/core/src/runtime.ts:1615`, `packages/core/src/runtime.ts:1654`, `packages/core/src/runtime.ts:5228`, `packages/core/src/runtime.ts:5531`, `packages/core/src/runtime.ts:2646`. A redacted tool result: `packages/core/src/runtime.ts:5425-5433`. The budget's events: `packages/core/src/runtime.ts:1837-1857`.
 
 </details>
 
@@ -480,7 +741,7 @@ export async function main(client: OrdersClient) {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: [lines 9–33 on GitHub](https://github.com/future-agi/omega/blob/8c6bf9827443647d34ed9923e1616c89430d9ffd/examples/docs/components/runtime-and-context/inject-client.ts#L9-L33) · Tested by: [`examples/docs/components/runtime-and-context/inject-client.test.ts`](https://github.com/future-agi/omega/blob/8c6bf9827443647d34ed9923e1616c89430d9ffd/examples/docs/components/runtime-and-context/inject-client.test.ts)
+Source: [lines 9–33 on GitHub](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/inject-client.ts#L9-L33) · Tested by: [`examples/docs/components/runtime-and-context/inject-client.test.ts`](https://github.com/future-agi/omega/blob/ae9f52cbf31054c8b55d917b313b377e0174b9ba/examples/docs/components/runtime-and-context/inject-client.test.ts)
 
 </div>
 
@@ -517,6 +778,8 @@ The context types, and every field a tool receives (`packages/core/src/types.ts:
 | The model, a tool or a skill the agent names is not registered | The run rejects with `Agent contract blocked: …` before the first model call |
 | A tool throws | A failed tool result (`ok: false`) the model reads; the run goes on |
 | A tool call breaks the tool's input schema | A failed tool result that says what was wrong; `execute` does not run |
+| A tool call's argument text is not valid JSON, or not an object | A failed tool result with the parser's reason; `execute` does not run ([Arguments that do not parse](#arguments-that-do-not-parse)) |
+| `maxModelCalls` or `toolCallLimits` is reached | `OmegaRunLimitExceededError`, code `OMEGA_MODEL_CALL_LIMIT` or `OMEGA_TOOL_CALL_LIMIT`; the call past it is not sent |
 | The signal is aborted | The run rejects with the signal's reason: an `AbortError`, or the `Error` you passed to `abort()`; any other reason gives a plain `Error` that says what was cut short, such as `Runtime run aborted.` or `Model stream aborted.` |
 | The model keeps calling tools past `maxTurns` | `OmegaFinalResponseRequiredError`, code `OMEGA_FINAL_RESPONSE_REQUIRED` |
 | The model returns nothing a user can read | The same error, with a message that says so |
@@ -586,4 +849,4 @@ what `context.sandbox` confines.
 
 ---
 
-*Generated from `docs/public-docs/components/runtime-and-context.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/public-docs/components/runtime-and-context.md` in the Omega repository (future-agi/omega) at commit `ae9f52cbf310`.*
