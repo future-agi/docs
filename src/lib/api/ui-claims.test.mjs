@@ -110,3 +110,24 @@ test('pagination pages, settings objects and form data are not UI sentences', ()
   }
   assert.deepEqual(uiSentences('---\ntitle: "T"\ndescription: "D"\n---\n\n<ParamField body="x" type="string" default="tab">x</ParamField>\n'), [], 'identifier props are not prose');
 });
+
+// Fix round 1 probes past the verifier's plants: a lower-case screen after any verb, "the product",
+// Future AGI as a place, account settings and a named list. "next to the persona name" names no
+// screen by any word or shape and stays a limitation (evidence.json).
+test('more UI shapes fail; data types, pagination and Future AGI Cloud do not', () => {
+  const plants = [
+    ['personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags. Use the persona page to add them.'],
+    ['personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags. You can also add them by hand in the product.'],
+    ['personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags. The Personas list shows them.'],
+    ['personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags. Edit them in Future AGI.'],
+    ['personas/updatepersona.mdx', 'Searchable tags.', 'Searchable tags. Your keys are in your account settings.'],
+  ];
+  for (const [rel, old, next] of plants) {
+    const out = checkUiClaims(withEdit(rel, old, next), evidence.uiClaims);
+    assert.equal(out.length, 1, `${rel}: ${next}`);
+  }
+  for (const s of ['The JSON list of IDs.', 'A UUID list.', 'Comma-separated list of item UUIDs.', 'Complete list of keys.', 'Paginated list of rows.',
+    'Returns the response page.', 'The product of two values.', 'Future AGI Cloud only: the plan does not include it.', 'The label settings object.', 'Use the materialized view.']) {
+    assert.deepEqual(uiSentences(`---\ntitle: "T"\ndescription: "D"\n---\n\n${s}\n`), [], s);
+  }
+});

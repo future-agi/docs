@@ -93,3 +93,12 @@ test('every wording of a requirement, and a requirement outside the field, fails
     /line \d+: "A key is required for every write" says when something is required; list it in the page's requirements/);
   assert.deepEqual(requirementSentences('Cannot be blank or whitespace-only.'), [], 'a hyphenated "only" is no condition');
 });
+
+// Fix round 1 probes past the verifier's plants.
+test('"has to be", "send it whenever", "expected when" and "only valid with" are requirement wordings', () => {
+  const at = 'in `language_choices`, each with a display label.';
+  for (const extra of ['Has to be sent when `multilingual` is `true`.', 'Send it whenever `multilingual` is `true`.', 'Expected when `multilingual` is `true`.', 'Only valid with `multilingual` set to `true`.']) {
+    assert.match(problems('personas/updatepersona.mdx', at, `${at} ${extra}`), /body field language: ".*" says when it is required/, extra);
+  }
+  for (const s of ['The expected output for this row.', 'Values to send.', 'Whether the label has a default.']) assert.deepEqual(requirementSentences(s), [], s);
+});

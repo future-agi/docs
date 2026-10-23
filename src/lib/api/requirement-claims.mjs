@@ -23,7 +23,7 @@ import { normaliseSentence, visibleLines } from './ui-claims.mjs';
 
 // A condition (when, if, for, unless, ...) or a named field ("Requires `x`") makes a sentence a
 // requirement claim; "Number of annotations required per item" describes the field and is not one.
-export const CONDITION = /\b(?:when|if|unless|(?<!-)only|without|for|except|not|together\s+with|along\s+with|alongside|in\s+combination\s+with)\b/i;
+export const CONDITION = /\b(?:when|whenever|if|unless|(?<!-)only|without|for|except|not|together\s+with|along\s+with|alongside|in\s+combination\s+with)\b/i;
 export const REQUIREMENT = new RegExp([
   String.raw`\b(?:required|requires?|mandatory|needed|needs?\s+to\s+be)\b`,
   String.raw`\bmust\s+(?:also\s+)?(?:be\s+)?(?:set|provided|given|sent|included|passed|present|specified|supplied)\b`,
@@ -31,6 +31,11 @@ export const REQUIREMENT = new RegExp([
   String.raw`\bmust\s+(?:not\s+)?be\s+(?:non-?empty|empty|blank|null|omitted|left\s+out)\b`,
   String.raw`\b(?:cannot|can\s*not|can't|may\s+not)\s+be\s+(?:empty|blank|null|omitted|left\s+out|missing)\b`,
   String.raw`\boptional\s+(?:unless|except|only|when|if)\b`,
+  // Fix round 1 probes: "Has to be sent when", "Send it whenever", "Expected when", "Only valid with".
+  String.raw`\b(?:has|have)\s+to\s+be\b`,
+  String.raw`\b(?:send|set|provide|include|pass|give|supply)\s+(?:it|this(?:\s+field)?|them|one)\s+(?:only\s+)?(?:when|whenever|if|unless)\b`,
+  String.raw`\bexpected\s+(?:when|whenever|if|unless)\b`,
+  String.raw`\b(?:only\s+(?:valid|allowed|accepted)|(?:valid|allowed|accepted)\s+only)\s+(?:when|whenever|if|with|for)\b`,
 ].join('|'), 'i');
 
 /** A sentence for comparison: whitespace collapsed, no trailing full stop. */

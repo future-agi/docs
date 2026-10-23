@@ -48,6 +48,9 @@ function namedUi(bare) {
   for (const m of bare.matchAll(NAMED_UI)) {
     const words = m[1].split(/\s+/);
     if (m.index === 0 && words.length === 1 && STARTERS.test(words[0])) continue;
+    // A data type or acronym is not a screen: "a JSON list", "the UUID list", "The JSON form".
+    const name = words.filter((w) => !STARTERS.test(w));
+    if (name.length && name.every((w) => /^[A-Z0-9]{2,}s?$/.test(w))) continue;
     return m[0];
   }
   return null;
@@ -56,10 +59,16 @@ function namedUi(bare) {
 export const UI_SHAPES = [
   // a menu path: "Settings > API Keys", "Profile › Keys"
   /\b[A-Z][\w-]*(?:\s+[A-Z][\w-]*)*\s*(?:>|›|→|»)\s*[A-Z]/,
-  // the product itself: "the app", "the Future AGI app", "our app"
-  /\b(?:the|our|Future AGI|web|mobile|desktop)\s+app\b/i,
-  // "on the persona page", "in the settings view", "from the labels screen" (not the next page of results)
-  new RegExp(String.raw`\b(?:[Oo]n|[Ii]n|[Ff]rom|[Uu]nder|[Oo]pens?|[Vv]ia|[Tt]hrough)\s+the\s+(?!(?:next|previous|prev|first|last|same|current|following|given|requested)\b)[a-z][\w-]*(?:\s+[a-z][\w-]*)?\s+(?:page|view|screen|form|tab)\b`),
+  // the product itself: "the app", "the Future AGI app", "our app", "in the product"
+  /\b(?:the|our|Future AGI|web|mobile|desktop)\s+(?:app|product)\b(?!\s+of\b)/i,
+  // "the persona page", "use the settings view", "from the labels screen" (not the next page of results)
+  new RegExp(String.raw`\b[Tt]he\s+(?!(?:next|previous|prev|first|last|same|current|following|given|requested|results?|response|whole|entire|final|initial|default|paginated|single|one|other|materialized|database)\b)[a-z][\w-]*(?:\s+[a-z][\w-]*)?\s+(?:page|view|screen|form|tab)s?\b`),
+  // Future AGI as a place: "Edit it in Future AGI" (not "Future AGI Cloud", the deployment, or its API)
+  /\b(?:in|on|inside|within|from)\s+(?:the\s+)?Future AGI\b(?!\s+(?:Cloud|API|SDK|platform|backend|server|REST)\b)/,
+  // a named list after "the": "The Personas list shows" (not "Comma-separated list of", "the JSON list")
+  /\b[Tt]he\s+(?![A-Z0-9]{2,}s?\b)[A-Z][a-z][\w-]*(?:\s+[A-Z][\w-]*)*\s+lists?\b/,
+  // the settings area of an account: "in your account settings", "workspace settings"
+  /\b(?:account|profile|user|workspace|organization|org|team)\s+settings\b/i,
 ];
 
 /** The UI word or shape a sentence (code spans masked) names, or null. */
