@@ -71,7 +71,15 @@ PAGES.push(
   { path: 'datasets/run-prompt/get-column-values', method: 'POST', codes: [], text: 'Get Column Values', absent: 'Get Run Prompt Column Values' },
   { path: 'run-tests/addevalconfigs', method: 'POST', codes: [], text: 'error_localizer (boolean). Off when omitted.', absent: 'Enables granular error localization', path_params: { run_test_id: U(65) } },
 );
+// Fix round 1 after ruling 105 (verify after ruling 105): Holds from the serializer (no write-only or
+// annotated keys), the aggregation flags and dates as the code has them, the filters that are skipped.
+PAGES.push(
+  { path: 'annotations/queues/update-status', method: 'POST', codes: [], text: 'The ID of the annotation queue.', absent: ['label_ids', 'annotator_roles', 'completed_count'], path_params: { id: U(67) } },
+  { path: 'annotations/labels/create-label', method: 'POST', codes: [], text: 'Holds: id, name, type', absent: ['trace_annotations_count'] },
+  { path: 'eval-tasks/eval-task-aggregations', method: 'GET', codes: [], text: ['With neither flag true, the response is the task', 'one without the other is answered with 400', 'Without it, an aggregation has no lower bound'], absent: ['At least one of', 'When omitted, no lower bound'] },
+);
 const also = (path, text, absent) => { const p = PAGES.find((x) => x.path === path); p.text = [...[].concat(p.text), ...[].concat(text)]; p.absent = [...[].concat(p.absent || []), ...[].concat(absent)]; };
+also('test-executions/gettestexecutiondetails', 'is skipped, not refused', 'Each object must contain');
 also('run-tests/createruntest', ['Dataset row UUIDs. Saved on the run test.', 'Name for the test run. Max 255 characters.'], ['restrict execution', 'Cannot exceed 255 characters']);
 also('dataset-evals/create-custom-eval-template', 'Saved on the template. Defaults to true.', 'route evaluation requests through the AGI proxy');
 also('test-executions/getkpis', [], 'vary by agent type');
