@@ -48,7 +48,11 @@ for (const pg of inputs.pages) {
     const loc = `${name}#${s.slot}`;
     const e = ledger.sentences[sentenceHash(s.text)];
     const tokens = (e?.cite || []).filter((c) => !c.at || c.at.includes(loc)).map((c) => c.token);
-    if (restoreAt.has(loc)) { add(s.slot, s.text, 'replaced by the restored text'); continue; }
+    // At a restore location only the restored text itself is taken out (and put back by gen below); the
+    // degraded sentence it replaces goes by the tautology rule, and any other sentence stays. (The first
+    // run of this pass took every sentence out of createagentdefinition body.api_key; its two requirement
+    // sentences were put back with r105/ops-api-key.json.)
+    if (restoreAt.has(loc) && normaliseSentence(restoreAt.get(loc)) === s.text) { add(s.slot, s.text, 'replaced by the restored text'); continue; }
     if (uiSurfaces(s.text).length) { add(s.slot, s.text, 'ui'); continue; }
     if (FIELD_SLOT.test(s.slot) && isTautology(s.text, s.slot, s.type, [...tokenClassNames(tokens), ...(pg.handlerClass ? [pg.handlerClass] : [])])) { add(s.slot, s.text, 'tautology'); continue; }
     if (f?.holds && !keep.has(`${loc}#${s.text}`)) { add(s.slot, s.text, `wrapper (${e?.basis || 'unlisted'})`); continue; }
