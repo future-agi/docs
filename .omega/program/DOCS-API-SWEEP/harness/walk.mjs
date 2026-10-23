@@ -40,7 +40,7 @@ const PAGES = [
   { path: 'custom-eval-configs/update-custom-eval-config', method: 'PATCH', codes: [], text: 'This endpoint does not check the value', path_params: { id: U(53) } },
   { path: 'datasets/add-rows-from-huggingface', method: 'POST', codes: [], text: 'for example train', path_params: { id: U(54) } },
   { path: 'datasets/create-dataset-from-huggingface', method: 'POST', codes: [], text: 'for example train' },
-  { path: 'run-tests/executeruntest', method: 'POST', codes: ['402', '403'], text: 'does not change selection', path_params: { run_test_id: U(30) }, body: (b) => ('select_all' in b ? 'Try it sends select_all' : Array.isArray(b.scenario_ids) && b.simulator_id ? null : `scenario_ids ${JSON.stringify(b.scenario_ids)} simulator_id ${JSON.stringify(b.simulator_id)}`) },
+  { path: 'run-tests/executeruntest', method: 'POST', codes: ['402', '403'], text: 'Accepted but ignored.', path_params: { run_test_id: U(30) }, body: (b) => ('select_all' in b ? 'Try it sends select_all' : Array.isArray(b.scenario_ids) && b.simulator_id ? null : `scenario_ids ${JSON.stringify(b.scenario_ids)} simulator_id ${JSON.stringify(b.simulator_id)}`) },
   { path: 'run-tests/createruntest', method: 'POST', codes: ['402', '403'], text: 'Your plan does not include voice simulation', body: (b) => (Array.isArray(b.scenario_ids) && b.scenario_ids.length === 1 ? null : `scenario_ids ${JSON.stringify(b.scenario_ids)}`) },
   { path: 'annotations/labels/update-label', method: 'PUT', codes: ['400', '404'], text: 'cannot be changed after creation', absent: 'Payment Required', path_params: { id: U(43) } },
   { path: 'eval-tasks/update-eval-task', method: 'PATCH', codes: ['400'], text: 'Required in the same request when' },
@@ -48,7 +48,8 @@ const PAGES = [
   { path: 'annotations/items/get-annotate-detail', method: 'GET', codes: ['403', '404', '409'], text: 'the IDs of the next and previous items', path_params: { queue_id: U(56), item_id: U(57) } },
   { path: 'dataset-evals/create-custom-eval-template', method: 'POST', codes: ['400'], text: 'left out of the eval template lists', absent: 'dashboard UI', expand: true },
   { path: 'run-tests/updateevalconfig', method: 'POST', codes: ['400', '404'], text: 'Required when run is true', path_params: { run_test_id: U(58), eval_config_id: U(59) } },
-  // Fix round 1 of the r77 verify (2026-10-23): the analytics tables are ParamFields now, the KPI and
+  // executeruntest's select_all says the generated "Accepted but ignored." since dc72baad (ruling 77).
+// Fix round 1 of the r77 verify (2026-10-23): the analytics tables are ParamFields now, the KPI and
   // call-detail fields were re-read against the code, and updatepersona's description has no
   // emptiness claim.
   { path: 'simulation-analytics/runs', method: 'GET', codes: [], text: ['Number of results per page. Defaults to 10.', 'One of run_test_name, execution_id or call_execution_id is required.'], auth: false },
@@ -109,7 +110,10 @@ for (const [name, engine] of Object.entries(engines)) {
           // The trailing slash is the built page itself (a static server answers the bare path with a
           // 301, which WebKit stalled on behind python's http.server on a loaded host).
           const resp = await page.goto(`${SITE}/docs/api/${pg.path}/`, { waitUntil: 'load' });
-          if (resp.status() !== 200) r.problems.push(`status ${resp.status()}`);
+          // 304: Firefox revalidated its cached copy of the built page with the static server (fix round
+          // 1 of the r77 verify, 2026-10-23, 7 of 140 Firefox views); the body checks below still run on it.
+          if (resp.status() === 304) r.notModified = true;
+          else if (resp.status() !== 200) r.problems.push(`status ${resp.status()}`);
           // Nested fields sit in "Show N properties" collapsibles; a reader opens them.
           if (pg.expand) for (const b of await page.locator('.api-collapsible-trigger').all()) await b.click();
           const body = await page.locator('body').innerText();

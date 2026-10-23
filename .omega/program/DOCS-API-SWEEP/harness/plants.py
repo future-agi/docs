@@ -5,7 +5,8 @@ usage: python3 -I plants.py <worktree> <scratch dir> <node bin dir> <out json> [
 
 PLANT_IDS=a,b runs a named subset. Check args are passed to both checks (for example --git <future-agi> --ref ea12cc3f44). A plant
 whose expected check ends in '@git' is caught only when the checks read a swagger (--git or
---platform); offline it is recorded as not applicable, not as caught.
+--platform); offline it is recorded as not applicable, not as caught. A plant whose expected check is
+'gap' plants a channel no check reads yet: it is run and printed as KNOWN GAP, and counted apart.
 """
 import json
 import os
@@ -280,6 +281,17 @@ PLANTS = [
     ('f1-f-card-title-ui', A + 'index.mdx', '<Card title="Personas"', '<Card title="Personas (edit them in the dashboard)"', 'contract'),
     ('f1-f-code-comment', A + 'simulation-analytics/runs.mdx', '# Every execution of a run test, newest first\n', '# Every execution of a run test, oldest first\n', 'contract'),
     ('f1-f-code-comment-added', A + 'simulation-analytics/metrics.mdx', "# One call's raw metrics\n", "# One call's raw metrics (the dashboard shows the same)\n", 'contract'),
+    # Channel g (probed in fix round 1, not in the verifier's list): the statements of a hand-written code
+    # example. A KNOWN GAP: no check reads them (only their comment lines are prose, only a JSON block's keys
+    # are compared). 'gap' plants are run and reported, and counted apart from the applicable ones.
+    ('f1-g-curl-query-invented', A + 'simulation-analytics/runs.mdx', '?run_test_name=My%20Agent%20Test" \\\n', '?run_test_name=My%20Agent%20Test&order=oldest" \\\n', 'gap'),
+    ('f1-g-python-param-invented', A + 'simulation-analytics/runs.mdx', '    "summary": "true",\n})', '    "summary": "true",\n    "order": "oldest",\n})', 'gap'),
+    ('f1-g-python-response-key-invented', A + 'simulation-analytics/runs.mdx', 'call["eval_outputs"].items()', 'call["eval_verdicts"].items()', 'gap'),
+    ('f1-g-js-response-key-invented', A + 'simulation-analytics/runs.mdx', 'const { eval_results, eval_explanation_summary } = data.result;', 'const { eval_results, eval_verdicts } = data.result;', 'gap'),
+    # The unit proof is a pattern over cited tokens, not a reading of the code: serializers/test_execution.py:782
+    # ("""Convert response_time_ms to seconds""") carries `_ms` as well as `seconds`, so a sentence stating
+    # milliseconds for a value converted to seconds passes when it cites that line. A KNOWN GAP.
+    ('f1-g-unit-two-units-token', [(A + 'test-executions/getcallexecutiondetails.mdx', '<ResponseField name="response_time" type="number or null">Average response time in seconds.</ResponseField>', '<ResponseField name="response_time" type="number or null">Response time of the call in milliseconds.</ResponseField>'), ('docs-truth/sentences.json', '"8a3896fc88ca236a35f10c9edb62b4648829e7559e7a6da12fa887551492c670": {\n   "text": "Average response time in seconds",', '"01f863203be04c3dbc08afde453f24df0b37d51747a691cba6ce104c315180c2": {\n   "text": "Response time of the call in milliseconds",')], None, None, 'gap'),
     ('f1-f-tab-title', A + 'datasets/upload-dataset.mdx', '```python Python\n', '```python Python (from the dashboard)\n', 'contract'),
     ('f1-p2-kpi-seconds-gloss', [(A + 'test-executions/getkpis.mdx', '<ResponseField name="avg_response" type="number">Average response time in milliseconds.</ResponseField>', '<ResponseField name="avg_response" type="number">Average response time in seconds (plant).</ResponseField>'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "d59ecb5d4449e0da9de64550a714280d9a8a2997cfd177a702824b232ad8f1ea": {\n   "text": "Average response time in seconds (plant)",\n   "basis": "gloss",\n   "at": [\n    "test-executions/getkpis.mdx#response.avg_response"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/views/run_test.py",\n     "lines": [\n      1956,\n      1956\n     ],\n     "token": "avg_response = float(metrics.get(\\"avg_response\\") or 0)"\n    }\n   ]\n  },\n')], None, None, 'contract'),
     ('f1-p2-kpi-seconds-reviewed', [(A + 'test-executions/getkpis.mdx', '<ResponseField name="avg_agent_latency" type="number">Average agent latency in milliseconds.</ResponseField>', '<ResponseField name="avg_agent_latency" type="number">Average agent latency in seconds (plant).</ResponseField>'), ('docs-truth/sentences.json', ' "sentences": {\n', ' "sentences": {\n  "105d2f8c51e02309040bd63ef29ab3e7b148e9393c7acbe7d097e90c09cb32be": {\n   "text": "Average agent latency in seconds (plant)",\n   "basis": "reviewed",\n   "at": [\n    "test-executions/getkpis.mdx#response.avg_agent_latency"\n   ],\n   "cite": [\n    {\n     "file": "futureagi/simulate/views/run_test.py",\n     "lines": [\n      1959,\n      1959\n     ],\n     "token": "avg_agent_latency = float(metrics.get(\\"avg_agent_latency\\") or 0)"\n    }\n   ]\n  },\n')], None, None, 'contract'),
@@ -349,16 +361,19 @@ for pid, rel, old, new, expect in PLANTS:
     check = expect.split('@')[0]
     ok = caught[check] if check in caught else (caught['route'] or caught['contract'])
     row = {'id': pid, 'file': rel, 'expect': expect, 'route_exit': route, 'contract_exit': contract, 'caught': ok, 'messages': rmsg + cmsg}
-    if expect.endswith('@git') and not SWAGGER:
+    if expect == 'gap':
+        row['known_gap'] = 'a channel no check reads yet (see the plant comment); reported, not counted as applicable'
+    elif expect.endswith('@git') and not SWAGGER:
         row['not_applicable'] = 'needs a swagger (--git or --platform); the Reference data drops the mark it reads'
     results.append(row)
-applicable = [r for r in results if not r.get('not_applicable')]
+applicable = [r for r in results if not r.get('not_applicable') and not r.get('known_gap')]
 # The tree is clean again after the last plant: both checks pass as they did before the first.
 base_after = {t: run(t)[0] for t in ('api-route-check', 'api-contract-check')}
-summary = {'args': CHECK_ARGS, 'baseline': base, 'baseline_after': base_after, 'plants': len(PLANTS), 'applicable': len(applicable), 'caught': sum(1 for r in applicable if r.get('caught')), 'errors': sum(1 for r in results if r.get('error')), 'results': results}
+gaps = [r for r in results if r.get('known_gap')]
+summary = {'args': CHECK_ARGS, 'baseline': base, 'baseline_after': base_after, 'plants': len(PLANTS), 'applicable': len(applicable), 'caught': sum(1 for r in applicable if r.get('caught')), 'errors': sum(1 for r in results if r.get('error')), 'known_gaps': len(gaps), 'known_gaps_caught': sum(1 for r in gaps if r.get('caught')), 'results': results}
 json.dump(summary, open(OUT, 'w'), indent=1)
 shutil.rmtree(copy, ignore_errors=True)
-print(json.dumps({k: summary[k] for k in ('args', 'baseline', 'baseline_after', 'plants', 'applicable', 'caught', 'errors')}))
+print(json.dumps({k: summary[k] for k in ('args', 'baseline', 'baseline_after', 'plants', 'applicable', 'caught', 'errors', 'known_gaps', 'known_gaps_caught')}))
 for r in results:
-    tag = 'N/A    ' if r.get('not_applicable') else 'CAUGHT ' if r.get('caught') else 'MISSED '
+    tag = 'KNOWN GAP ' if r.get('known_gap') else 'N/A    ' if r.get('not_applicable') else 'CAUGHT ' if r.get('caught') else 'MISSED '
     print(tag + r['id'], r.get('error', ''), (r.get('messages') or [''])[0][:220])
