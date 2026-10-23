@@ -66,3 +66,23 @@ test('rendering and interaction words are UI claims; Django views and data words
     'Soft-deleted eval runs are skipped in both aggregations',
   ]) assert.deepEqual(uiSurfaces(t), [], t);
 });
+
+// Fix round 2 after ruling 105 (verify finding 3): the probe's surfaces that passed the backstop. Each is
+// caught now; the ledger review stays the proof for a sentence no vocabulary knows.
+test('the verify probe\'s product surfaces and the ways a person meets them are UI claims', () => {
+  const caught = [
+    'The tags are shown in the persona list',
+    'Open it in the Agent Playground',
+    'Studio uses the same value',
+    'The wizard asks for it first',
+    'It fills the dataset grid',
+    'A notification is sent when it finishes',
+    'Matches the voice selector',
+    'Reviewers see it in their inbox',
+    'Annotators see it above each simulated call',
+    'The label appears next to the score',
+  ];
+  for (const text of caught) assert.ok(uiSurfaces(text).length, text);
+  // Paging, the example and plain API words stay out.
+  for (const text of ['`preview` defaults to `true`, and then the result is a conversion preview, shown in the example', 'Each `metrics` is left empty here; it holds what the block above shows', 'Returns a list of personas', 'Returns the run test UUID, name, and associated scenario list', 'The next page of results']) assert.deepEqual(uiSurfaces(text), [], text);
+});

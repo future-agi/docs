@@ -22,8 +22,12 @@ export const UI_SURFACE = /\b(?:dashboard|console|UI|user interface|front[- ]?en
 // What a screen draws or how a person works it (verify after ruling 105, P3: six UI sentences with no
 // surface word above survived): boxes, tables, charts, toasts, banners, highlighting, colours, keys,
 // a flow that offers something (vf6: "The persona creation flow offers the same five"), and a named
-// view ("the run view"; a bare "view" is Django's and stays).
-export const UI_RENDERING = /\b(?:(?:search |text |input |list |check |combo |select )?box(?:es)?|tables?|plot(?:s|ted|ting)?|charts?|graphed|bars?|toasts?|banners?|highlight(?:s|ed|ing)?|gr[ae]y(?:ed|s)?(?: out)?|icons?|badges?|tooltips?|hover(?:s|ed|ing)?|scroll(?:s|ed|ing)?|pop-?ups?|keyboard|shortcuts?|hotkeys?|press(?:es|ed|ing)?|(?:yellow|red|green|blue|orange|purple|grey|gray)|displayed|displays|flows?|offer(?:s|ed)?|(?:run|list|detail|table|grid|card|kanban|tree|split|settings|trace|session|queue|dataset|persona|summary) views?)\b/i;
+// view ("the run view"; a bare "view" is Django's and stays). Fix round 2 after ruling 105 (verify
+// finding 3: 21 of 30 independently worded UI sentences passed this backstop): the product surfaces
+// and the ways a person meets them that probe used (Agent Playground, Studio, a wizard, the dataset
+// grid, a notification, a voice selector, an inbox, "shown in the persona list", "reviewers see it",
+// "appears next to", "above each simulated call"). Still a vocabulary: the review is the proof.
+export const UI_RENDERING = /\b(?:playground|studio|wizards?|grids?|notifications?|selectors?|inbox(?:es)?|(?:users?|reviewers?|annotators?|people|you|they|members?|admins?) (?:see|sees|view|views|open|opens|pick|picks|choose|chooses)|(?:in|on|from) the (?:persona|dataset|queue|label|run|trace|session|eval|prompt|agent|scenario) list\b|shown (?:in|on|under) the (?!example\b)|appears? (?:in|on|under|next to|beside|above|below)|(?:above|below|beside) each|(?:search |text |input |list |check |combo |select )?box(?:es)?|tables?|plot(?:s|ted|ting)?|charts?|graphed|bars?|toasts?|banners?|highlight(?:s|ed|ing)?|gr[ae]y(?:ed|s)?(?: out)?|icons?|badges?|tooltips?|hover(?:s|ed|ing)?|scroll(?:s|ed|ing)?|pop-?ups?|keyboard|shortcuts?|hotkeys?|press(?:es|ed|ing)?|(?:yellow|red|green|blue|orange|purple|grey|gray)|displayed|displays|flows?|offer(?:s|ed)?|(?:run|list|detail|table|grid|card|kanban|tree|split|settings|trace|session|queue|dataset|persona|summary) views?)\b/i;
 // "page" as paging, not a screen: after one of these words, or before one of the AFTER words.
 const PAGING_BEFORE = new Set(['next', 'previous', 'prev', 'first', 'last', 'current', 'one', 'each', 'a', 'an', 'per', 'this', 'that', 'same', 'the', 'every', 'single', 'any', 'another', 'its', 'which', 'what', 'zero', 'indexed', 'based', 'requested', 'whole']);
 const PAGING_AFTER = /^(?:numbers?|sizes?|of|parameters?|query|token|cursor|count|limit|\d)/i;
