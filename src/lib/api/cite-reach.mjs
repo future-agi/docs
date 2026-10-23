@@ -145,7 +145,8 @@ export function crossFileReach(read, { file, text, reachedSource, classSource = 
     while (queue.length) {
       const { file: f, source: src, depth, owner } = queue.shift();
       const own = owner && partial.get(owner)?.kind === 'model' ? partial.get(owner).names : outsideModels;
-      for (const n of src.match(NAME) || []) { allNames.add(n); own.add(n); }
+      // A string names no method ("clean" in `CLEAN = "clean", "Clean"`); it may still name a class.
+      for (const n of src.replace(/(["'])(?:\\.|(?!\1).)*\1/g, '""').match(NAME) || []) { allNames.add(n); own.add(n); }
       if (depth >= DEPTH) continue;
       const fileText = readText(f) || '';
       const local = new Map(shared.blocks(f).map((b) => [b.name, b]));

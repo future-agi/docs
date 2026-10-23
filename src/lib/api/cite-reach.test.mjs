@@ -97,6 +97,7 @@ const BY_METHOD = {
     '',
     'class Base(models.Model):',
     '    created = models.DateTimeField()',
+    '    KIND = "clean", "Clean"',
     '',
     'class Item(Base):',
     '    name = models.CharField(max_length=10)',
@@ -137,13 +138,15 @@ test('a helper class and a model are reached by method; the framework-driven cla
   assert.equal(scopeOf('Unexpected server error', 'status.500', cite('futureagi/tfc/general.py', 3, 'return 500')), '');
   assert.match(scopeOf('More than 60 a minute are refused with 429', 'status.429', cite('futureagi/tfc/general.py', 6, 'return 429')), /general\.py line 6, which ItemViewSet\.update .* does not reach/);
   // A model: save runs on a write and a property is named by its attribute; clean does not run unless
-  // full_clean does (the vp8-model-clean-not-run plant), and Note.save names full_clean.
-  assert.equal(scopeOf('Saved', 'body.name', cite('futureagi/app/models.py', 14, 'super().save(*args, **kwargs)')), '');
-  assert.equal(scopeOf('Upper-cased', 'response.label', cite('futureagi/app/models.py', 18, 'return self.name.upper()')), '');
-  assert.match(scopeOf('An empty name is refused', 'body.name', cite('futureagi/app/models.py', 10, 'if not self.name:')), /models\.py line 10, which ItemViewSet\.update .* does not reach/);
-  assert.equal(scopeOf('An empty body is refused', 'body.body', cite('futureagi/app/models.py', 24, 'if not self.body:')), '');
+  // full_clean does (the vp8-model-clean-not-run plant), and Note.save names full_clean. A string names no
+  // method: "clean" in Base's KIND choice (Persona's `CLEAN = "clean", "Clean"` at ea12cc3f44 reached
+  // Persona.clean that way).
+  assert.equal(scopeOf('Saved', 'body.name', cite('futureagi/app/models.py', 15, 'super().save(*args, **kwargs)')), '');
+  assert.equal(scopeOf('Upper-cased', 'response.label', cite('futureagi/app/models.py', 19, 'return self.name.upper()')), '');
+  assert.match(scopeOf('An empty name is refused', 'body.name', cite('futureagi/app/models.py', 11, 'if not self.name:')), /models\.py line 11, which ItemViewSet\.update .* does not reach/);
+  assert.equal(scopeOf('An empty body is refused', 'body.body', cite('futureagi/app/models.py', 25, 'if not self.body:')), '');
   // A class-level line of a class reached by method is in reach (a field declaration).
-  assert.equal(scopeOf('Ten characters', 'body.name', cite('futureagi/app/models.py', 7, 'name = models.CharField(max_length=10)')), '');
+  assert.equal(scopeOf('Ten characters', 'body.name', cite('futureagi/app/models.py', 8, 'name = models.CharField(max_length=10)')), '');
   // The create serializer's validate still proves the create page: a *Serializer class stays whole.
   assert.deepEqual(checkCiteScope(ledgerOf([['Requires `langs` when `multi` is `true`', ['items/create.mdx#body.multi'], [VALIDATE]]]), views, readBy), []);
 });
