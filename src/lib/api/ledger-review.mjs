@@ -12,8 +12,16 @@
  *       "<entry hash>": { "by": "writer:<lane>" | "verifier:<run>", "text": "<the sentence, for the diff>" } } }
  *
  * `by` says who read it. The writer of a change signs its own reading ("writer:"); an independent
- * verifier signs "verifier:" after reading the entry against its cited lines at the pinned commit.
- * `--require-independent` (api-contract-check) fails every entry without a verifier's review.
+ * verifier signs "verifier:" after reading the entry against its cited lines at the pinned commit,
+ * naming the entries it read (`docs-truth.mjs --sign verifier:<run> --only <hashes>`); its review
+ * replaces the writer's for those entries. `--require-independent` (api-contract-check) fails every
+ * entry without a verifier's review. The label is a free string anyone can type, so with
+ * `--verifier-runs <file>` (one label per line, a file the orchestrator keeps outside the writer's
+ * tree) only the labels listed there count as independent.
+ *
+ * Launch review (DOCS-API-SWEEP verify after ruling 105, 2026-10-23, finding 3, P2): the documented
+ * `--sign verifier:<run> --only <hashes>` recorded 0 reviews, because every entry already carried a
+ * writer: review and an existing review was always kept, so --require-independent could never pass.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,7 +49,7 @@ export function loadReviews(root) {
  * Problems and counts: an entry no review covers, a stale review, a wrong ledger hash, and with
  * `requireIndependent` an entry only its writer read. Returns { problems, stats: { entries, reviewed, independent } }.
  */
-export function checkReviews(ledger, reviews, { requireIndependent = false, ledgerFile = 'docs-truth/sentences.json' } = {}) {
+export function checkReviews(ledger, reviews, { requireIndependent = false, verifierRuns = null, ledgerFile = 'docs-truth/sentences.json' } = {}) {
   const problems = [];
   const recs = reviews?.reviews || {};
   const live = new Map(Object.entries(ledger?.sentences || {}).map(([, e]) => [entryHash(e), e]));
@@ -51,8 +59,10 @@ export function checkReviews(ledger, reviews, { requireIndependent = false, ledg
     const r = recs[h];
     if (!r) { problems.push(`${ledgerFile}: "${String(e.text).slice(0, 80)}" (${e.at?.[0]}${e.at?.length > 1 ? ', ...' : ''}) is not reviewed: no review in ${REVIEWS_FILE} covers this text, basis, locations and citations; read it against the cited code, then record the review`); continue; }
     reviewed++;
-    if (/^verifier:/.test(String(r.by || ''))) independent++;
-    else if (requireIndependent) problems.push(`${ledgerFile}: "${String(e.text).slice(0, 80)}" is reviewed by ${r.by || 'nobody named'} only; an independent verifier has not read it`);
+    const by = String(r.by || '');
+    const listed = !verifierRuns || verifierRuns.has(by);
+    if (/^verifier:/.test(by) && listed) independent++;
+    else if (requireIndependent) problems.push(`${ledgerFile}: "${String(e.text).slice(0, 80)}" is reviewed by ${r.by || 'nobody named'} only; ${/^verifier:/.test(by) ? 'that label is not in the verifier runs file, so no independent verifier has read it' : 'an independent verifier has not read it'}`);
     if (!/^(?:writer|verifier):\S+$/.test(String(r.by || ''))) problems.push(`${REVIEWS_FILE}: ${h.slice(0, 12)}: by must be writer:<lane> or verifier:<run>`);
   }
   for (const h of Object.keys(recs)) if (!live.has(h)) problems.push(`${REVIEWS_FILE}: ${h.slice(0, 12)} ("${String(recs[h]?.text || '').slice(0, 60)}") reviews no current entry (stale: remove it, or review the entry that replaced it)`);
@@ -62,16 +72,32 @@ export function checkReviews(ledger, reviews, { requireIndependent = false, ledg
 
 /**
  * The reviews with `by` recorded for the entries `keys` (entry hashes; all unreviewed ones when null),
- * stale reviews dropped and the ledger hash set. An existing review is kept as it is.
+ * stale reviews dropped and the ledger hash set. A writer's signature never overwrites a review. A
+ * verifier's signature needs `keys` (it names what it read) and replaces a writer's review of those
+ * entries; an earlier verifier's review stands. Returns the review file, with `signed` (the hashes
+ * recorded as `by`) and `unknown` (hashes in `keys` that are no current entry) beside it, not in it.
  */
 export function signReviews(ledger, reviews, by, keys = null) {
+  const verifier = /^verifier:/.test(String(by));
+  if (verifier && !keys) throw new Error('a verifier signs only the entries it read: pass their hashes (--only <file>)');
   const recs = {};
+  const signed = [];
   const old = reviews?.reviews || {};
+  const live = new Set();
   for (const e of Object.values(ledger?.sentences || {})) {
     const h = entryHash(e);
-    if (old[h]) recs[h] = old[h];
-    else if (!keys || keys.has(h)) recs[h] = { by, text: e.text };
+    live.add(h);
+    const mine = !keys || keys.has(h);
+    const prior = old[h];
+    if (prior && !(verifier && mine && !/^verifier:/.test(String(prior.by || '')))) recs[h] = prior;
+    else if (mine) { recs[h] = { by, text: e.text }; signed.push(h); }
   }
   const sorted = Object.fromEntries(Object.entries(recs).sort(([a], [b]) => a.localeCompare(b)));
-  return { $comment: reviews?.$comment || 'Ledger reviews (src/lib/api/ledger-review.mjs): every docs-truth/sentences.json entry, by content hash, with who read it against its cited code.', ledger: ledgerHash(ledger), reviews: sorted };
+  const file = { $comment: reviews?.$comment || 'Ledger reviews (src/lib/api/ledger-review.mjs): every docs-truth/sentences.json entry, by content hash, with who read it against its cited code.', ledger: ledgerHash(ledger), reviews: sorted };
+  Object.defineProperty(file, 'signed', { value: signed, enumerable: false });
+  Object.defineProperty(file, 'unknown', { value: keys ? [...keys].filter((h) => !live.has(h)) : [], enumerable: false });
+  return file;
 }
+
+/** The verifier labels a runs file lists (one per line; blank lines and # comments ignored). */
+export const readVerifierRuns = (text) => new Set(String(text).split('\n').map((l) => l.replace(/#.*$/, '').trim()).filter(Boolean));

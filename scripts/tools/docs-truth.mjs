@@ -14,7 +14,9 @@
  *   node scripts/tools/docs-truth.mjs --sign <writer:lane | verifier:run> [--only hashes.txt]
  *       Record a review in docs-truth/reviews.json (src/lib/api/ledger-review.mjs) for every ledger
  *       entry no review covers (or only the entry hashes listed in the file), as read by `by`, and drop
- *       reviews of entries that are gone. Sign only what you read against its cited lines.
+ *       reviews of entries that are gone. Sign only what you read against its cited lines. A verifier
+ *       must pass --only (the entries it read); its review replaces the writer's for those entries.
+ *       Exit 1 when the file lists a hash that is no current entry.
  *   node scripts/tools/docs-truth.mjs --reanchor --git repo --ref <new pin>
  *       Move each citation's line range to where its token stands at the new pin, set the ledger's
  *       commit, and list the citations that need a new review (token gone or ambiguous).
@@ -115,11 +117,13 @@ function main() {
     const only = args.includes('--only') ? new Set(fs.readFileSync(args[args.indexOf('--only') + 1], 'utf8').split(/\s+/).filter(Boolean)) : null;
     const ledger = loadLedger(REPO);
     const before = loadReviews(REPO);
-    const next = signReviews(ledger, before, by, only);
+    let next;
+    try { next = signReviews(ledger, before, by, only); } catch (e) { console.error(`docs-truth: ${e.message}`); process.exit(2); }
     fs.writeFileSync(path.join(REPO, REVIEWS_FILE), `${JSON.stringify(next, null, 1)}\n`);
-    const added = Object.keys(next.reviews).filter((h) => !before.reviews?.[h]).length;
-    console.log(`${REVIEWS_FILE}: ${added} review(s) recorded as ${by}; ${Object.keys(next.reviews).length} of ${Object.keys(ledger.sentences).length} entries reviewed`);
-    process.exit(0);
+    const replaced = next.signed.filter((h) => before.reviews?.[h]).length;
+    console.log(`${REVIEWS_FILE}: ${next.signed.length} review(s) recorded as ${by}${replaced ? ` (${replaced} replacing a writer's review)` : ''}; ${Object.keys(next.reviews).length} of ${Object.keys(ledger.sentences).length} entries reviewed`);
+    for (const h of next.unknown) console.error(`docs-truth: ${h} is no current ledger entry (not signed)`);
+    process.exit(next.unknown.length ? 1 : 0);
   }
   const b = loadBackendSource(sourceOptionsFromArgv());
   if (modes[0] === '--reanchor') {

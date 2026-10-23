@@ -8,7 +8,7 @@ import { evidenceChildProblems, holdsSentence, responseHoldsFacts, wrapperOf } f
 import { isTautology } from './tautology.mjs';
 import { checkPathIdEntries, pathIdFacts } from './path-ids.mjs';
 import { isTemplateShaped, modelWords, pathIdSentence, renderTemplates } from './templates.mjs';
-import { checkReviews, entryHash, signReviews } from './ledger-review.mjs';
+import { checkReviews, entryHash, readVerifierRuns, signReviews } from './ledger-review.mjs';
 import { pageMarkupProblems } from './page-markup.mjs';
 import { normaliseSentence, sentenceHash } from './page-text.mjs';
 import { backend, committed, edited } from './page-fixture.mjs';
@@ -156,4 +156,42 @@ test('verify3 round 2 plants fail on the committed pages without the review reco
   }
   // The committed pages the plants edit pass.
   for (const rel of ['datasets/merge-dataset.mdx', 'agent-definitions/getagentdefinition.mdx', 'personas/createpersona.mdx', 'annotations/queues/delete-queue.mdx', 'annotations/items/skip-item.mdx', 'annotations/scores/bulk-create-scores.mdx']) assert.equal(committed(rel), '', rel);
+});
+
+// Launch review (verify after ruling 105, finding 3, P2): `--sign verifier:<run> --only <hashes>` recorded
+// 0 reviews over a ledger the writer had signed, so --require-independent could never pass.
+test('a verifier signature replaces the writer review of the entries it names, and only those', () => {
+  const ledger = ledgerOf([['Confirmation message', ['a.mdx#response.result']], ['Holds nothing', ['b.mdx#note']], ['Third entry', ['c.mdx#note']]]);
+  const hashes = Object.values(ledger.sentences).map(entryHash);
+  const writer = signReviews(ledger, {}, 'writer:docs-api-sweep');
+  assert.equal(checkReviews(ledger, writer).stats.independent, 0);
+  const one = signReviews(ledger, writer, 'verifier:vp8', new Set([hashes[0], 'f'.repeat(64)]));
+  assert.deepEqual(one.signed, [hashes[0]]);
+  assert.deepEqual(one.unknown, ['f'.repeat(64)]);
+  assert.equal(one.reviews[hashes[0]].by, 'verifier:vp8');
+  assert.equal(one.reviews[hashes[1]].by, 'writer:docs-api-sweep', 'an entry the verifier did not name keeps the writer review');
+  const r = checkReviews(ledger, one, { requireIndependent: true });
+  assert.equal(r.stats.independent, 1);
+  assert.equal(r.problems.length, 2);
+  // A writer signing again never overwrites the verifier; a second verifier leaves the first one's review.
+  assert.equal(signReviews(ledger, one, 'writer:docs-api-sweep').reviews[hashes[0]].by, 'verifier:vp8');
+  assert.equal(signReviews(ledger, one, 'verifier:other', new Set(hashes)).reviews[hashes[0]].by, 'verifier:vp8');
+  // A verifier names what it read: no --only, no signature.
+  assert.throws(() => signReviews(ledger, writer, 'verifier:vp8'), /signs only the entries it read/);
+  // The JSON written has no bookkeeping keys.
+  assert.deepEqual(Object.keys(JSON.parse(JSON.stringify(one))).sort(), ['$comment', 'ledger', 'reviews']);
+});
+
+test('with a verifier runs file only the labels it lists count as independent', () => {
+  const ledger = ledgerOf([['Confirmation message', ['a.mdx#response.result']], ['Holds nothing', ['b.mdx#note']]]);
+  const all = new Set(Object.values(ledger.sentences).map(entryHash));
+  const typed = signReviews(ledger, signReviews(ledger, {}, 'writer:docs-api-sweep'), 'verifier:typed-by-the-writer', all);
+  assert.equal(checkReviews(ledger, typed, { requireIndependent: true }).problems.length, 0);
+  const runs = readVerifierRuns('# orchestrator-owned\nverifier:vp8\n\n');
+  assert.deepEqual([...runs], ['verifier:vp8']);
+  const r = checkReviews(ledger, typed, { requireIndependent: true, verifierRuns: runs });
+  assert.equal(r.stats.independent, 0);
+  assert.match(r.problems.join('\n'), /reviewed by verifier:typed-by-the-writer only; that label is not in the verifier runs file/);
+  const listed = checkReviews(ledger, typed, { requireIndependent: true, verifierRuns: new Set(['verifier:typed-by-the-writer']) });
+  assert.equal(listed.stats.independent, 2);
 });

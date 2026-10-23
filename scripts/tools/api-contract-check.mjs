@@ -32,6 +32,10 @@
  * commits differ, and the summary says the citations were not re-read.
  *
  *   node scripts/tools/api-contract-check.mjs [--swagger f | --platform d | --git repo [--ref r]] [--write-views]
+ *     [--require-independent [--verifier-runs file]]
+ *
+ * --require-independent fails every ledger entry no verifier: review covers (ledger-review.mjs); with
+ * --verifier-runs only the labels that file lists count.
  *
  * Exit 0 clean, 1 on any problem (each is printed), 2 when there is nothing to compare or the
  * command line is wrong.
@@ -50,7 +54,7 @@ import { comparePage, parseCompactShape } from '../../src/lib/api/contract-compa
 import { compareRequest } from '../../src/lib/api/request-compare.mjs';
 import { VIEWS_FILE, authOf, checkViewsFile, diffViews, resolvePageViews } from '../../src/lib/api/backend-views.mjs';
 import { checkLandingSource } from '../../src/lib/api/landing-page.mjs';
-import { checkReviews, loadReviews } from '../../src/lib/api/ledger-review.mjs';
+import { checkReviews, loadReviews, readVerifierRuns } from '../../src/lib/api/ledger-review.mjs';
 import { pathParams } from '../../src/lib/api/path-ids.mjs';
 import { choiceValues, pythonSymbolSource } from '../../src/lib/api/python-source.mjs';
 import { checkHandled } from '../../src/lib/api/value-lists.mjs';
@@ -246,9 +250,9 @@ export function checkContracts(pages, contracts, evidence, readFile = null, look
  * `sources`: readApiSources; `pin`: the future-agi commit reference.lock.json pins (the ledger's
  * citations are read there); `nav`: apiNavGroups of src/lib/navigation.ts. Returns { problems, stats }.
  */
-export function checkApiTruth({ pages, sources, requests, views, evidence, lookup = null, ledger, pin = null, nav = null, contracts = null, reviews = null, requireIndependent = false, lossyShapes = false }) {
+export function checkApiTruth({ pages, sources, requests, views, evidence, lookup = null, ledger, pin = null, nav = null, contracts = null, reviews = null, requireIndependent = false, verifierRuns = null, lossyShapes = false }) {
   const inputs = truthInputs(pages, sources, requests, views || {}, evidence, lookup, contracts, { lossyShapes });
-  const rv = reviews ? checkReviews(ledger, reviews, { requireIndependent }) : { problems: [], stats: null };
+  const rv = reviews ? checkReviews(ledger, reviews, { requireIndependent, verifierRuns }) : { problems: [], stats: null };
   const r = checkTruth(inputs.pages, inputs.factsOf, ledger);
   const shown = sources.flatMap(({ rel, source }) => [...shownTextProblems(rel, source, nav), ...pageMarkupProblems(rel, source)]);
   return { problems: [...inputs.problems, ...checkLedgerShape(ledger, pin), ...checkClaimWords(ledger), ...checkGlossWords(ledger, views || {}), ...checkUiClaims(ledger), ...rv.problems, ...r.problems, ...shown], stats: { ...r.stats, reviews: rv.stats } };
@@ -287,10 +291,15 @@ export function readApiSources(root = REPO) {
 
 function main() {
   const args = process.argv.slice(2);
-  const bad = argvProblems(args, { '--write-views': 0, '--require-independent': 0 });
+  const bad = argvProblems(args, { '--write-views': 0, '--require-independent': 0, '--verifier-runs': 1 });
   if (bad.length) {
-    console.error(`api-contract-check: ${bad.join('; ')}\nusage: node scripts/tools/api-contract-check.mjs [--swagger f | --platform d | --git repo [--ref r]] [--write-views] [--require-independent]`);
+    console.error(`api-contract-check: ${bad.join('; ')}\nusage: node scripts/tools/api-contract-check.mjs [--swagger f | --platform d | --git repo [--ref r]] [--write-views] [--require-independent [--verifier-runs file]]`);
     process.exit(2);
+  }
+  // The verifier labels that count as independent (ledger-review.mjs): a file the orchestrator keeps.
+  let verifierRuns = null;
+  if (args.includes('--verifier-runs')) {
+    try { verifierRuns = readVerifierRuns(fs.readFileSync(args[args.indexOf('--verifier-runs') + 1], 'utf8')); } catch (e) { console.error(`api-contract-check: --verifier-runs: ${e.message}`); process.exit(2); }
   }
   const b = loadBackendSource(sourceOptionsFromArgv());
   const swagger = b.kind === 'swagger';
@@ -334,7 +343,7 @@ function main() {
   const r = checkContracts(pages, contracts, evidence, b.readFile, lookup, { requests, views });
   problems.push(...r.problems);
   const ledger = loadLedger(REPO);
-  const truth = checkApiTruth({ pages, sources: readApiSources(REPO), requests, views, evidence, lookup, ledger, pin: refCommit, nav: loadNav(REPO), contracts, reviews: loadReviews(REPO), requireIndependent: args.includes('--require-independent'), lossyShapes: !swagger });
+  const truth = checkApiTruth({ pages, sources: readApiSources(REPO), requests, views, evidence, lookup, ledger, pin: refCommit, nav: loadNav(REPO), contracts, reviews: loadReviews(REPO), requireIndependent: args.includes('--require-independent'), verifierRuns, lossyShapes: !swagger });
   problems.push(...truth.problems);
   let cites = 'NOT re-read (run with --git or --platform for that)';
   if (b.readFile) {
@@ -360,7 +369,7 @@ function main() {
     `${cited} pages with code-cited exceptions in ${EVIDENCE_FILE}, ` +
     (r.verified ? 'every citation re-read from that backend' : 'citations NOT re-read (run with --git or --platform for that)') +
     `; truth gate: ${truth.stats.sentences} sentences, ${truth.stats.generated} generated${truth.stats.unverifiedHolds ? ` (${truth.stats.unverifiedHolds} "Holds" sentence(s) on objects this source declares without children: checked only with --git)` : ''}, ${truth.stats.ledger} from ${LEDGER_FILE} (${Object.keys(ledger.sentences || {}).length} entries, citations ${cites}; ` +
-    `reviews: ${truth.stats.reviews?.reviewed ?? 0} of ${truth.stats.reviews?.entries ?? 0} entries reviewed, ${truth.stats.reviews?.independent ?? 0} by an independent verifier${args.includes('--require-independent') ? ', required' : ''})`;
+    `reviews: ${truth.stats.reviews?.reviewed ?? 0} of ${truth.stats.reviews?.entries ?? 0} entries reviewed, ${truth.stats.reviews?.independent ?? 0} by an independent verifier${verifierRuns ? ` listed in the runs file (${verifierRuns.size} label(s))` : ''}${args.includes('--require-independent') ? ', required' : ''})`;
   console.log(problems.length
     ? `${problems.length} problem(s); ${summary}`
     : `ok: query parameters, request bodies, authentication, status codes and responses match the backend, and every sentence is generated or cited; ${summary}`);
