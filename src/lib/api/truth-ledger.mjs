@@ -6,9 +6,16 @@
  *   { "$comment", "repo": "future-agi/future-agi", "commit": "<sha>", "sentences": {
  *       "<sha256 of the normalised sentence>": {
  *         "text": "<the normalised sentence>",
+ *         "basis": "reviewed" | "evidence" | "gloss",
  *         "at": ["personas/createpersona.mdx#body.name", ...],       page (under src/pages/docs/api/) # slot
  *         "cite": [{ "file": "futureagi/...", "lines": [a, b], "token": "<text in those lines>", "at"?: [...] }]
  *       } } }
+ *
+ * `basis` says how the sentence was checked: "reviewed" (a reviewer read the cited lines and they do
+ * what the sentence says), "evidence" (the proof src/data/api/backend-evidence.json held for this
+ * sentence before ruling 77), or "gloss" (the sentence only names what a field, parameter or
+ * response field is, or a title names its endpoint, and the citation is the line that declares or
+ * reads it; a gloss stands only in such a slot). Nothing else is an entry.
  *
  * `commit` is the backend commit every citation was read at; it must be the future-agi commit that
  * reference.lock.json pins (the REST Reference data and backend-views.json are read there too).
@@ -23,6 +30,8 @@ import { normaliseSentence, sentenceHash } from './page-text.mjs';
 export const LEDGER_FILE = 'docs-truth/sentences.json';
 export const LOCATION = /^[a-z0-9][\w./-]*\.mdx#(?:title|description|note|prose|(?:body|query|path|header|status|response|param|tryit)\.\S+)$/;
 const MAX_SPAN = 80;
+export const BASES = new Set(['reviewed', 'evidence', 'gloss']);
+const GLOSS_SLOT = /#(?:title|(?:body|query|path|header|response|param|tryit)\.\S+)$/;
 
 export function loadLedger(root) {
   const file = path.join(root, LEDGER_FILE);
@@ -40,6 +49,8 @@ export function checkLedgerShape(ledger, pinnedCommit) {
     if (typeof e?.text !== 'string' || !e.text) { out.push(`${where}: no text`); continue; }
     if (normaliseSentence(e.text) !== e.text) out.push(`${where}: text is not normalised ("${e.text.slice(0, 60)}")`);
     if (sentenceHash(e.text) !== key) out.push(`${where}: key is not the sha256 of "${e.text.slice(0, 60)}"`);
+    if (!BASES.has(e.basis)) out.push(`${where}: basis ${JSON.stringify(e.basis)} is not one of ${[...BASES].join(', ')} ("${e.text.slice(0, 60)}" needs a review against the code it cites)`);
+    if (e.basis === 'gloss') for (const loc of e.at || []) if (!GLOSS_SLOT.test(loc)) out.push(`${where}: a gloss names a field or an endpoint; ${loc} is not a field or title slot`);
     if (!Array.isArray(e.at) || !e.at.length) out.push(`${where}: no locations (at)`);
     for (const loc of e.at || []) if (!LOCATION.test(loc)) out.push(`${where}: location ${JSON.stringify(loc)} is not page.mdx#slot`);
     if (new Set(e.at || []).size !== (e.at || []).length) out.push(`${where}: a location is listed twice`);

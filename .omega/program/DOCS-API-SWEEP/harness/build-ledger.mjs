@@ -17,6 +17,9 @@ import { execFileSync } from 'node:child_process';
 
 const [WT, BE, CANDS, REVIEW, ...flags] = process.argv.slice(2);
 const APPLY = flags.includes('--apply');
+// --allow-unreviewed writes a sentence nobody reviewed with basis "unreviewed" (the gate refuses it):
+// for a checkpoint while the review is under way.
+const ALLOW_UNREVIEWED = flags.includes('--allow-unreviewed');
 const m = (p) => import(path.join(WT, p));
 const { pythonSymbolSource } = await m('src/lib/api/python-source.mjs');
 const { formatLedger, LEDGER_FILE } = await m('src/lib/api/truth-ledger.mjs');
@@ -51,6 +54,16 @@ function resolve(file, symbol, re) {
   return { file, lines: [start + i, start + i], token };
 }
 
+/** Line n of a file at the pin, as a citation (the reviewer picked it from the review sheet). */
+function lineAt(file, n) {
+  const text = show(file);
+  if (text === null) return { error: `${file} is not in the backend at the pin` };
+  const l = text.split('\n')[n - 1];
+  if (l === undefined || !l.trim()) return { error: `${file}:${n} is empty or past the end` };
+  const t = l.trim();
+  return { file, lines: [n, n], token: t.length <= 160 ? t : t.slice(0, 160) };
+}
+
 function parseReview(text) {
   const out = new Map();
   let cur = null;
@@ -59,7 +72,9 @@ function parseReview(text) {
     if (!l || l.startsWith('#')) return;
     if (l.startsWith('= ')) { cur = { text: l.slice(2), rules: [], line: n + 1 }; out.set(cur.text, cur); return; }
     if (!cur) throw new Error(`review.txt:${n + 1}: a rule before any "= sentence"`);
-    const mm = /^(ok|drop|cite)(?:@(\S+))?(?:\s+(\S+)\s+(\S+)\s+\/(.*)\/)?$/.exec(l);
+    const ln = /^line(?:@(\S+))?\s+(\S+)\s+(\d+)$/.exec(l);
+    if (ln) { cur.rules.push({ op: 'cite', where: ln[1] || null, file: ln[2], symbol: null, lineNo: Number(ln[3]), line: n + 1 }); return; }
+    const mm = /^(ok|drop|cite|gloss)(?:@(\S+))?(?:\s+(\S+)\s+(\S+)\s+\/(.*)\/)?$/.exec(l);
     if (!mm) throw new Error(`review.txt:${n + 1}: cannot read "${l}"`);
     cur.rules.push({ op: mm[1], where: mm[2] || null, file: mm[3], symbol: mm[4], re: mm[5] ? new RegExp(mm[5]) : null, line: n + 1 });
   });
@@ -68,10 +83,24 @@ function parseReview(text) {
 
 const cands = JSON.parse(fs.readFileSync(CANDS, 'utf8'));
 const review = parseReview(fs.readFileSync(REVIEW, 'utf8'));
+// A gloss: a short phrase that names what a field, parameter or response field is (or a page title,
+// which names the endpoint), cited to the line that declares or reads it. The split is triage.mjs's;
+// every gloss is still listed in the review sheet, and a rule in review.txt overrides it.
+const BEHAVIOUR = /\b(?:when|whenever|if|unless|only|must|required|requires?|defaults?|ignored?|errors?|fail\w*|refus\w*|reject\w*|cannot|can't|not|no|never|always|every|each|all|both|either|before|after|until|limit\w*|max\w*|min\w*|most|least|between|instead|also|otherwise|returns?|returned|delet\w*|creat\w*|updat\w*|remov\w*|mark\w*|sets?|send\w*|sent|sav\w*|stor\w*|overwrit\w*|replac\w*|appl\w*|trigger\w*|runs?|start\w*|stop\w*|async\w*|background|pages?|dashboard|screen|button|click\w*|shown|display\w*|visible|unique|exists?|existing|already|first|last|order\w*|sort\w*|newest|oldest|per|up to|over|under|within|cascade\w*|soft|restor\w*|archiv\w*|auto\w*|immediately|later|future|older|newer|case|exact\w*|match\w*|contain\w*|search\w*|filter\w*)\b/i;
+const GLOSS_HOW = new Set(['decl', 'key', 'read', 'quoted', 'pagination', 'decl-far', 'key-far', 'read-far', 'quoted-far', 'handler', 'handler-arg', 'kwarg', 'kwarg-far']);
+const kindOf = (loc) => loc.split('#')[1].split('.')[0];
+function isGloss(row) {
+  const kinds = new Set(row.cands.map((c) => kindOf(c.loc)));
+  if ([...kinds].every((k) => k === 'title') && row.cands.every((c) => c.how === 'handler')) return true;
+  if ([...kinds].some((k) => ['prose', 'note', 'header', 'description', 'status', 'title'].includes(k))) return false;
+  const plain = row.text.replace(/`[^`]*`/g, '');
+  return !row.harvest && !/\d/.test(plain) && !/`/.test(row.text) && row.text.split(/\s+/).length <= 12 && !BEHAVIOUR.test(plain) && row.cands.every((c) => GLOSS_HOW.has(c.how));
+}
 const sentences = {};
 const drops = [];
 const problems = [];
-const counts = { kept: 0, keptPlacements: 0, dropped: 0, droppedPlacements: 0, byHow: {} };
+const counts = { kept: 0, keptPlacements: 0, dropped: 0, droppedPlacements: 0, byBasis: {} };
+const unreviewed = [];
 for (const row of cands) {
   const rv = review.get(row.text);
   if (rv) rv.used = true;
@@ -81,6 +110,10 @@ for (const row of cands) {
   // A proof the evidence file already held for this sentence (autocite.mjs `harvest`) stands for
   // every location, ahead of the located candidate.
   const harvested = (row.harvest || []).map((h) => ({ ...h, how: 'harvest' }));
+  // The located candidate (the line that declares or reads the field) is a citation only where the
+  // reviewer accepted it ("ok": it proves the sentence; "gloss": the sentence names what it is) or
+  // the sentence is a gloss by the triage split.
+  const accept = rules.some((r) => r.op === 'ok') ? 'reviewed' : rules.some((r) => r.op === 'gloss') ? 'gloss' : isGloss(row) ? 'gloss' : null;
   for (const c of row.cands) {
     const match = (r) => !r.where || c.loc.includes(r.where);
     if (rules.some((r) => r.op === 'drop' && match(r))) { drops.push({ ...c, text: row.text }); counts.droppedPlacements++; continue; }
@@ -90,11 +123,12 @@ for (const row of cands) {
     const generic = rules.filter((r) => r.op === 'cite' && !r.where);
     if (own.length || generic.length) continue;
     if (harvested.length) { for (const h of harvested) cites.push({ file: h.file, lines: [h.line, h.line], token: h.token }); continue; }
-    if (STRONG.has(c.how)) cites.push({ file: c.file, lines: [c.line, c.line], token: c.token, at: [c.loc] });
-    else problems.push(`unresolved: ${c.loc} "${row.text}" (${c.how}${c.file ? ` ${c.file}:${c.line}` : ''})`);
+    if (!STRONG.has(c.how)) problems.push(`unresolved: ${c.loc} "${row.text}" (${c.how}${c.file ? ` ${c.file}:${c.line}` : ''})`);
+    else if (accept || ALLOW_UNREVIEWED) cites.push({ file: c.file, lines: [c.line, c.line], token: c.token, at: [c.loc] });
+    else unreviewed.push({ loc: c.loc, text: row.text });
   }
   for (const r of rules.filter((x) => x.op === 'cite')) {
-    const got = resolve(r.file, r.symbol, r.re);
+    const got = r.lineNo ? lineAt(r.file, r.lineNo) : resolve(r.file, r.symbol, r.re);
     if (got.error) { problems.push(`review.txt:${r.line}: ${got.error}`); continue; }
     const where = r.where ? at.filter((l) => l.includes(r.where)) : null;
     if (where && !where.length) { problems.push(`review.txt:${r.line}: cite@${r.where} matches no location of "${row.text.slice(0, 60)}"`); continue; }
@@ -111,10 +145,10 @@ for (const row of cands) {
   }
   const cite = [...merged.values()].map((c) => (c.at && at.every((l) => c.at.includes(l)) ? { file: c.file, lines: c.lines, token: c.token } : c.at ? c : { file: c.file, lines: c.lines, token: c.token }));
   const uncovered = at.filter((l) => !cite.some((c) => !c.at || c.at.includes(l)));
-  for (const l of uncovered) if (!problems.some((p) => p.includes(l) && p.includes(row.text.slice(0, 60)))) problems.push(`uncited: ${l} "${row.text.slice(0, 90)}"`);
-  sentences[row.key] = { text: row.text, at, cite };
-  const how = rules.some((r) => r.op === 'cite') ? 'reviewed' : harvested.length ? 'harvest' : 'located';
-  counts.byHow[how] = (counts.byHow[how] || 0) + 1;
+  for (const l of uncovered) if (!unreviewed.some((u) => u.loc === l && u.text === row.text) && !problems.some((p) => p.includes(l) && p.includes(row.text.slice(0, 60)))) problems.push(`uncited: ${l} "${row.text.slice(0, 90)}"`);
+  const basis = rules.some((r) => r.op === 'cite' || r.op === 'ok') ? 'reviewed' : harvested.length ? 'evidence' : accept || 'unreviewed';
+  sentences[row.key] = { text: row.text, basis, at, cite };
+  counts.byBasis[basis] = (counts.byBasis[basis] || 0) + 1;
   counts.kept++;
   counts.keptPlacements += at.length;
 }
@@ -125,7 +159,9 @@ for (const [text, rv] of review) {
   if (rv.rules.length && rv.rules.every((r) => r.op === 'drop')) notes.push(`review.txt:${rv.line}: "${text.slice(0, 70)}" is dropped and no longer on any page`);
   else problems.push(`review.txt:${rv.line}: "${text.slice(0, 70)}" is not a refused sentence on any page (the text differs)`);
 }
-console.log(JSON.stringify({ ...counts, alreadyDropped: notes.length }));
+console.log(JSON.stringify({ ...counts, alreadyDropped: notes.length, unreviewedPlacements: unreviewed.length, unreviewedSentences: new Set(unreviewed.map((u) => u.text)).size }));
+if (unreviewed.length) fs.writeFileSync(path.join(path.dirname(CANDS), 'unreviewed.json'), JSON.stringify(unreviewed, null, 1));
+if (unreviewed.length && !ALLOW_UNREVIEWED) problems.push(`${new Set(unreviewed.map((u) => u.text)).size} sentence(s) at ${unreviewed.length} location(s) have only a located citation and no review (unreviewed.json)`);
 for (const p of problems) console.log(p);
 
 /** Remove one sentence from a source line: the raw piece that reads as it. */
@@ -148,9 +184,9 @@ if (APPLY && !problems.length) {
   for (const [f, list] of byFile) {
     const lines = fs.readFileSync(path.join(WT, f), 'utf8').split('\n');
     for (const d of list) {
-      const next = removeFrom(lines[d.line - 1], d.text);
-      if (next === null) console.log(`drop by hand: ${f}:${d.line} "${d.text.slice(0, 80)}"`);
-      else lines[d.line - 1] = next;
+      const next = lines[d.pageLine - 1] === undefined ? null : removeFrom(lines[d.pageLine - 1], d.text);
+      if (next === null) console.log(`drop by hand: ${f}:${d.pageLine} "${d.text.slice(0, 80)}"`);
+      else lines[d.pageLine - 1] = next;
     }
     fs.writeFileSync(path.join(WT, f), lines.join('\n'));
   }

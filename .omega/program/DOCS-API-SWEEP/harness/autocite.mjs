@@ -134,6 +134,38 @@ function findStatus(regions, code) {
   return null;
 }
 
+// Review aid: the lines of the page's code that share the most distinctive words with a sentence
+// (code spans, numbers, quoted words and longer words), near code first. Shown to the reviewer next
+// to the located candidate; a line is only a citation once the reviewer picks it.
+const STOP = new Set(['the', 'this', 'that', 'with', 'from', 'when', 'into', 'than', 'then', 'only', 'each', 'every', 'which', 'their', 'there', 'have', 'been', 'will', 'does', 'must', 'also', 'more', 'most', 'other', 'value', 'values', 'field', 'fields', 'returns', 'returned', 'request', 'response', 'object', 'objects', 'string', 'number', 'array', 'list', 'true', 'false', 'null', 'uuid', 'whether', 'used', 'used', 'your', 'about', 'after', 'before', 'where', 'what', 'they', 'them', 'some', 'same', 'such']);
+function keywords(text) {
+  const out = new Set();
+  for (const mm of text.matchAll(/`([^`]+)`/g)) for (const w of mm[1].split(/[^A-Za-z0-9_]+/)) if (w.length >= 3 && !STOP.has(w.toLowerCase())) out.add(w.toLowerCase());
+  for (const w of text.replace(/`[^`]*`/g, ' ').split(/[^A-Za-z0-9_]+/)) if ((w.length >= 4 || /^\d+$/.test(w)) && !STOP.has(w.toLowerCase())) out.add(w.toLowerCase().replace(/(?:ies)$/, 'y').replace(/(?:es|s)$/, ''));
+  return [...out];
+}
+function alternatives(regions, text, skip) {
+  const kws = keywords(text);
+  if (!kws.length) return [];
+  const FAR = new Set(['module', 'serializer2', 'model2']);
+  const seen = new Set(skip ? [`${skip.file}:${skip.line}`] : []);
+  const scored = [];
+  for (const r of regions) {
+    r.lines.forEach((l, i) => {
+      const t = l.trim();
+      if (!t || t.startsWith('#') || t.length < 6) return;
+      const low = t.toLowerCase();
+      const hits = kws.filter((k) => low.includes(k)).length;
+      if (!hits) return;
+      const key = `${r.file}:${r.start + i}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      scored.push({ score: hits + (FAR.has(r.kind) ? 0 : 0.5) + (/["']/.test(t) ? 0.25 : 0), file: r.file, line: r.start + i, token: t.slice(0, 160) });
+    });
+  }
+  return scored.sort((a, b) => b.score - a.score).slice(0, 3).map(({ file, line, token }) => ({ file, line, token }));
+}
+
 const pagination = region('futureagi/tfc/utils/pagination.py', 'ExtendedPageNumberPagination');
 const pline = (re) => { const i = pagination.lines.findIndex((l) => re.test(l)); return { how: 'pagination', kind: 'pagination', file: pagination.file, line: pagination.start + i, token: pagination.lines[i].trim() }; };
 const PAGINATION = {
@@ -194,14 +226,17 @@ for (const pg of inputs.pages) {
     else if (kind === 'status') cand = findStatus(regions, Number(leaf));
     else if (['title', 'description'].includes(kind) && view) {
       const r = regions.find((x) => x.kind === 'handler');
-      if (r) cand = { how: 'handler', kind: 'handler', file: r.file, line: r.start, token: r.lines[0].trim() };
+      const d = r ? Math.max(0, r.lines.findIndex((l) => /^\s*(?:async\s+)?def\s/.test(l))) : 0;
+      if (r) cand = { how: 'handler', kind: 'handler', file: r.file, line: r.start + d, token: r.lines[d].trim() };
     }
     if (!rows.has(key)) rows.set(key, { key, text: s.text, at: [], cands: [] });
     const row = rows.get(key);
     if (!row.at.includes(loc)) row.at.push(loc);
     const h = harvest.get(s.text);
     if (h) row.harvest = h;
-    row.cands.push({ loc, line: s.line, ...(cand || { how: 'none' }) });
+    // pageLine: where the sentence stands on the page (a drop edits that line); line: the cited code line.
+    row.cands.push({ loc, pageLine: s.line, ...(cand || { how: 'none', line: null }) });
+    if (!row.alts) row.alts = alternatives(regions, s.text, cand);
   }
 }
 fs.writeFileSync(OUT, JSON.stringify([...rows.values()], null, 1));
