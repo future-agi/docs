@@ -5,7 +5,7 @@
 // cited lines of RunTestKPIsView, another view of the same file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkClaimWords, glossClaims, statedUnits } from './claim-words.mjs';
+import { UNITS, checkClaimWords, glossClaims, statedUnits, tokenProves } from './claim-words.mjs';
 import { checkCiteScope, reachableBlocks, topLevelBlocks } from './cite-scope.mjs';
 import { normaliseSentence, sentenceHash } from './page-text.mjs';
 import { backend } from './page-fixture.mjs';
@@ -59,6 +59,29 @@ test('a unit is proven by a cited token that carries it, at every location', () 
   const scoped = checkClaimWords(ledgerOf([['Duration in seconds', 'reviewed', ['a.mdx#response.d', 'b.mdx#response.d'], [cite('duration_seconds', { at: ['a.mdx#response.d'] }), cite('x = y')]]])).join('\n');
   assert.match(scoped, /at b\.mdx#response\.d: states seconds/);
   assert.doesNotMatch(scoped, /at a\.mdx/);
+});
+
+test('a token that converts between two units proves only the unit it converts to', () => {
+  const unit = (name) => UNITS.find((u) => u.unit === name);
+  const run = (text, tokens) => checkClaimWords(ledgerOf([[text, 'reviewed', ['p.mdx#response.response_time'], tokens.map((t) => cite(t))]])).join('\n');
+  // Fix round 1 known gap: getcallexecutiondetails' response_time cites a docstring and a division that
+  // name both milliseconds and seconds; "in milliseconds" passed on them although the value is seconds.
+  const docstring = '"""Convert response_time_ms to seconds"""';
+  const division = 'return round(response_time_ms / 1000, 3)';
+  assert.match(run('Response time of the call in milliseconds', [docstring, division]), /states milliseconds, and no citation's token carries it/);
+  assert.equal(run('Average response time in seconds', [docstring]), '');
+  assert.equal(run('Average response time in seconds', [division]), '');
+  assert.equal(tokenProves(unit('milliseconds'), 'duration_seconds * 1000'), true);
+  assert.equal(tokenProves(unit('seconds'), 'duration_seconds * 1000'), false);
+  // A conversion that names no target proves neither unit.
+  assert.equal(tokenProves(unit('seconds'), 'response_time_ms, duration_seconds'), false);
+  assert.equal(tokenProves(unit('milliseconds'), 'response_time_ms, duration_seconds'), false);
+  // A unit word inside another's is not that unit: "milliseconds" is not seconds, "percentage" not cents.
+  assert.equal(tokenProves(unit('seconds'), 'help_text="Average agent latency in milliseconds"'), false);
+  assert.equal(tokenProves(unit('milliseconds'), 'help_text="Average agent latency in milliseconds"'), true);
+  assert.equal(tokenProves(unit('cents'), 'help_text="Test pass rate percentage"'), false);
+  assert.match(run('Average agent latency in seconds', ['help_text="Average agent latency in milliseconds"']), /states seconds/);
+  assert.match(run('Pass rate in cents', ['help_text="Test pass rate percentage"']), /states cents/);
 });
 
 test('the committed ledger has no gloss that states behaviour and no unproven unit', () => {

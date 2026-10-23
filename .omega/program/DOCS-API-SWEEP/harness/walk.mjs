@@ -55,7 +55,7 @@ const PAGES = [
   { path: 'simulation-analytics/runs', method: 'GET', codes: [], text: ['Number of results per page. Defaults to 10.', 'One of run_test_name, execution_id or call_execution_id is required.'], auth: false },
   { path: 'simulation-analytics/metrics', method: 'GET', codes: [], text: 'Returns aggregated metrics for that execution.', auth: false },
   { path: 'test-executions/getkpis', method: 'GET', codes: ['404'], text: ['Average response time in milliseconds.', 'Average agent latency in milliseconds.'], absent: ['Average response time in seconds', 'Average agent latency in seconds'], path_params: { test_execution_id: U(60) } },
-  { path: 'test-executions/getcallexecutiondetails', method: 'GET', codes: ['404'], text: ['User interruptions per minute.', 'name the speaker in speaker_role'], path_params: { call_execution_id: U(61) }, expand: true },
+  { path: 'test-executions/getcallexecutiondetails', method: 'GET', codes: ['404'], text: ['User interruptions per minute.', 'name the speaker in speaker_role', 'The baseline session or trace ID', 'else the message count of both sides'], path_params: { call_execution_id: U(61) }, expand: true },
   { path: 'datasets/columns/get-column-config', method: 'GET', codes: ['400', '404'], text: 'Names of the tools attached to the run prompt.', path_params: { column_id: U(62) }, expand: true },
   { path: 'run-tests/compareevalsummaries', method: 'GET', codes: ['400', '404'], text: 'execution_ids', path_params: { run_test_id: U(63) } },
 ];
