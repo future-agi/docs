@@ -35,7 +35,7 @@
 import { evaluateLiteral } from './page-contract.mjs';
 import { API_BASE } from './page-methods.mjs';
 import { CODE_LANGS } from './shown-text.mjs';
-import { balancedEnd, blank, namedValues, pageIdentifiers, proseProps, splitSentences, visibleText, withoutExampleProps } from './page-text.mjs';
+import { balancedEnd, blank, namedValues, pageIdentifiers, propProse, proseProps, splitSentences, visibleText, withoutExampleProps } from './page-text.mjs';
 
 export const SECTION_TITLES = new Set(['Authentication', 'Request body', 'Response', 'Errors', 'Path parameters', 'Query parameters']);
 export const STRUCTURAL_HEADINGS = new Set(['About', 'API Categories', 'Authentication', 'Base URL', 'Code Examples', 'cURL', 'Error Handling', 'Errors', 'JavaScript', 'Path Parameters', 'Python', 'Query Parameters', 'Rate Limits', 'Request Body', 'Response', 'Response Fields', 'Responses', 'Common Error Codes']);
@@ -52,14 +52,20 @@ const attr = (attrs, name) => {
 
 /**
  * Whether a sentence is structure, not a claim. `title` is the page title (an H1 may repeat it). Text
- * that is only code spans is structure in a table cell (`X-Api-Key`, `cell`), and in prose when every
- * span is a name the page itself gives (a field, a JSON key: `identifiers`, as a "### `eval_results`"
- * heading); otherwise, and in any field, parameter, status or response slot, it is a sentence like
- * any other (`American`, `Neutral`; `accent`: `klingon`, `vulcan`).
+ * that is only code spans is structure in a table cell or in prose when every span is a name the page
+ * itself gives (a field, a JSON key: `identifiers`, as a "### `eval_results`" heading) or an X- header
+ * (`X-Api-Key`); otherwise, and in any field, parameter, status or response slot, it is a sentence
+ * like any other (`American`, `Neutral`; `accent`: `klingon`, `vulcan`; a | `klingon` | table cell).
  */
 export function isStructural(sentence, title = null, slot = 'prose', cell = false, identifiers = null) {
   const s = sentence.trim();
-  if (!s.replace(/`[^`]*`/g, '').replace(/[\s,.;:|/()-]+/g, '')) return cell || !/`/.test(s) || (slot === 'prose' && Boolean(identifiers) && !namedValues(s, identifiers).length);
+  // Code spans only: structure when each span is a name the page gives (a field, a JSON key, an
+  // X- header), in a table cell or in prose; a value list (`klingon`, `vulcan`) is a sentence.
+  if (!s.replace(/`[^`]*`/g, '').replace(/[\s,.;:|/()-]+/g, '')) {
+    if (!/`/.test(s)) return true;
+    const names = namedValues(s, identifiers || new Set()).filter((v) => !/^X-[A-Za-z-]+$/.test(v));
+    return (cell || slot === 'prose') && Boolean(identifiers || cell) && !names.length;
+  }
   if (/^\d{3}$/.test(s) || s === API_BASE) return true;
   if ((slot === 'prose' || cell) && TABLE_WORDS.has(s)) return true;
   return s === title;
@@ -78,11 +84,22 @@ export function codeBlocks(text, firstLine = 1) {
     const fence = /^\s*```\s*([\w+-]*)/.exec(l);
     if (fence) { open = open ? null : { code: fence[1] in CODE_LANGS, lang: fence[1] }; lines[i] = blank(l); return; }
     if (!open?.code) return;
-    const c = open.lang === 'json' ? null : (/^\s*(?:#(?!!)|\/\/)\s*(.*)$/.exec(l));
-    if (c && c[1].trim()) comments.push({ line: firstLine + i, text: c[1].trim() });
+    const c = open.lang === 'json' ? null : (/^\s*(?:#(?!!)|\/\/)\s*(.*)$/.exec(l)?.[1] ?? trailingComment(open.lang, l));
+    if (c && c.trim()) comments.push({ line: firstLine + i, text: c.trim() });
     lines[i] = blank(l);
   });
   return { text: lines.join('\n'), comments };
+}
+
+const STRINGS = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`/g;
+/**
+ * The comment after code on a line (`requests.get(url)  # ...`, `fetch(url); // ...`): outside strings,
+ * a # that starts a word in bash and python, a // not after a colon in javascript and typescript.
+ */
+export function trailingComment(lang, line) {
+  const code = String(line).replace(STRINGS, (m) => ' '.repeat(m.length));
+  const m = lang === 'bash' || lang === 'python' ? /(?:^|\s)#(?!!)(.*)$/.exec(code) : /(?<![:\w/])\/\/(.*)$/.exec(code);
+  return m ? String(line).slice(m.index + m[0].length - m[1].length) : null;
 }
 
 /** The frontmatter: { title, description, end } (end: the offset after the closing ---). */
@@ -112,7 +129,8 @@ function blocks(text, firstLine) {
   const rows = text.split('\n');
   rows.forEach((raw, i) => {
     const line = firstLine + i;
-    const l = raw.replace(/`[^`]*`|<[a-z][^>]*>/g, (m) => (m.startsWith('`') ? m : ' ')).trim();
+    // An HTML tag is not text, but its prose attributes are (title, alt, aria-label: propProse).
+    const l = raw.replace(/`[^`]*`|<\/?[a-z][^>]*>/g, (m) => (m.startsWith('`') ? m : ` ${propProse(m.replace(/^<\/?[a-z][\w-]*|\/?>$/g, ''))} `)).trim();
     if (!l) { flush(); return; }
     if (/^#{1,6}\s/.test(l)) { flush(); out.push({ line, text: l.replace(/^#+\s*/, ''), heading: true }); return; }
     if (/^\|/.test(l)) {

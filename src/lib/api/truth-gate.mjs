@@ -38,6 +38,21 @@ const pageName = (rel) => (rel.startsWith(API_DIR) ? rel.slice(API_DIR.length) :
 const REQUEST_SLOT = /^(?:body|query|path|tryit)\./;
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * What a hand sentence restates of the facts a field already shows: its default (a generated
+ * "Defaults to `x`." or a default="x" badge) when the sentence names a default at all, or its
+ * generated "Max N characters" when the sentence states N. Null when it restates neither.
+ */
+export function restatedFacts(text, generated, field = {}) {
+  const hasDefault = generated.some((g) => /^Defaults to /.test(g)) || (field?.default !== null && field?.default !== undefined);
+  if (hasDefault && /\bdefault/i.test(text)) return 'a default';
+  for (const g of generated) {
+    const n = /^Max (\d+) characters$/.exec(g)?.[1];
+    if (n && new RegExp(`(?<![\\d.,])${Number(n).toLocaleString('en-US').replace(/,/g, ',?')}(?!\\d)(?![.,]\\d)`).test(text)) return `the maximum length ${n}`;
+  }
+  return null;
+}
 const attrValue = (v) => {
   if (/^(?:true|false)$/i.test(v)) return v.toLowerCase() === 'true';
   if (/^null$/i.test(v)) return null;
@@ -98,6 +113,8 @@ export function checkTruth(pages, factsOf, ledger) {
         continue;
       }
       if (f?.ignored) { problems.push(`${at}: "${s.text.slice(0, 100)}": the handler never reads this field, so it carries only the generated "Accepted but ignored." (remove the field, or this sentence)`); continue; }
+      const restated = restatedFacts(s.text, generated, pg.fields?.get(s.slot));
+      if (restated) { problems.push(`${at}: "${s.text.slice(0, 100)}" states ${restated}, which the field already shows (the generated sentence or its badge); say it once`); continue; }
       const named = REQUEST_SLOT.test(s.slot) ? namedValues(s.text, identifiers) : [];
       const own = new Set(factValues(f));
       const ownNamed = named.filter((v) => own.has(v));

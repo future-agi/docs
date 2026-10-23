@@ -59,6 +59,7 @@ import { checkGlossWords } from '../../src/lib/api/gloss-words.mjs';
 import { checkUiClaims } from '../../src/lib/api/ui-claims.mjs';
 import { checkCiteScope } from '../../src/lib/api/cite-scope.mjs';
 import { apiNavGroups, shownTextProblems } from '../../src/lib/api/shown-text.mjs';
+import { pageMarkupProblems } from '../../src/lib/api/page-markup.mjs';
 import { checkEndpointRefs, checkRefEntries } from '../../src/lib/api/endpoint-refs.mjs';
 import { checkConditionEntries, checkStatusConditions } from '../../src/lib/api/status-claims.mjs';
 import { REPO, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
@@ -241,7 +242,7 @@ export function checkContracts(pages, contracts, evidence, readFile = null, look
 export function checkApiTruth({ pages, sources, requests, views, evidence, lookup = null, ledger, pin = null, nav = null }) {
   const inputs = truthInputs(pages, sources, requests, views || {}, evidence, lookup);
   const r = checkTruth(inputs.pages, inputs.factsOf, ledger);
-  const shown = sources.flatMap(({ rel, source }) => shownTextProblems(rel, source, nav));
+  const shown = sources.flatMap(({ rel, source }) => [...shownTextProblems(rel, source, nav), ...pageMarkupProblems(rel, source)]);
   return { problems: [...inputs.problems, ...checkLedgerShape(ledger, pin), ...checkClaimWords(ledger), ...checkGlossWords(ledger, views || {}), ...checkUiClaims(ledger), ...r.problems, ...shown], stats: r.stats };
 }
 
