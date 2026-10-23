@@ -162,3 +162,35 @@ test('the committed pages pass, and every verify1 to verify3 variant fails', () 
   for (const rel of new Set(VARIANTS.map((v) => v[0]))) assert.equal(committed(rel), '', rel);
   for (const [rel, old, next] of VARIANTS) assert.notEqual(edited(rel, old, next), '', `${rel}: ${next.slice(0, 90)}`);
 });
+
+// Fix round 1 of the r77 verify (2026-10-23), finding 2 channels b, c and f: text the reader sees that
+// page-sentences.mjs did not read as a sentence, or read in the wrong slot.
+test('a code-only paragraph or list item is a sentence unless it only names the page\'s own fields', () => {
+  const src = `${page(field('body="accent" type="string"', 'Accent.'))}\n\`accent\`: \`klingon\`, \`vulcan\`\n\n- \`klingon\`\n- \`vulcan\`\n\n### \`accent\`\n\n| Header | Description |\n|---|---|\n| \`X-Api-Key\` | Your key |\n`;
+  const prose = pageSentences(src).sentences.filter((s) => s.slot === 'prose').map((s) => s.text);
+  assert.deepEqual(prose, ['`accent`: `klingon`, `vulcan`', '`klingon`', '`vulcan`']);
+});
+
+test('a block that is not code is prose; the comments of a code block are prose', () => {
+  const src = '---\ntitle: "T"\n---\n\n```text\nThe dashboard offers 51 accents.\n```\n\n```\nNo language either.\n```\n\n```bash\n# Every run, newest first\ncurl https://api.futureagi.com/x/\n```\n\n```json\n{"a": "# not a comment"}\n```\n\n```\nhttps://api.futureagi.com\n```\n';
+  const prose = pageSentences(src).sentences.filter((s) => s.slot === 'prose').map((s) => s.text);
+  assert.deepEqual(prose.sort(), ['Every run, newest first', 'No language either', 'The dashboard offers 51 accents']);
+});
+
+test('a status or header table row gives its cells that slot; a parameter table is refused', () => {
+  const src = '---\ntitle: "T"\n---\n\n| Code | Description |\n|------|-------------|\n| 429 | Too Many Requests — Rate limit exceeded |\n\n| Header | Description |\n|---|---|\n| `X-Api-Key` | Your API key |\n\n| Parameter | Type | Required | Description |\n|---|---|---|---|\n| `page` | integer | No | Page number. |\n';
+  const r = pageSentences(src);
+  const bySlot = r.sentences.filter((s) => s.slot !== 'title').map((s) => [s.slot, s.text]);
+  assert.deepEqual(bySlot.slice(0, 2), [['status.429', 'Rate limit exceeded'], ['header.X-Api-Key', 'Your API key']]);
+  assert.match(r.problems.join(), /a parameter table \(a Type or Required column\) is not compared with the backend/);
+});
+
+test('the verifier\'s sentence plants fail on the committed pages (channels b, c and f)', () => {
+  const body = '<ApiSection title="Request body">';
+  assert.match(edited('personas/updatepersona.mdx', body, `${body}\n\n\`accent\`: \`klingon\`, \`vulcan\`\n`), /"`accent`: `klingon`, `vulcan`" is not generated and not in/);
+  assert.match(edited('personas/updatepersona.mdx', body, `${body}\n\n- \`klingon\`\n- \`vulcan\`\n`), /"`klingon`" is not generated and not in/);
+  assert.match(edited('personas/updatepersona.mdx', body, `${body}\n\n\`\`\`text\nThe dashboard offers 51 accents.\n\`\`\`\n`), /"The dashboard offers 51 accents" is not generated and not in/);
+  assert.match(edited('index.mdx', '| 429 | Too Many Requests — Rate limit exceeded |\n', '| 429 | Too Many Requests — Insufficient permissions |\n'), /"Insufficient permissions" is in docs-truth\/sentences.json for index.mdx#status.403, not for index.mdx#status.429/);
+  assert.match(edited('simulation-analytics/runs.mdx', '<ApiSection title="Query parameters">', '| Parameter | Type | Required | Description |\n|---|---|---|---|\n| `eval_name` | string | Yes | Names. |\n\n<ApiSection title="Query parameters">'), /a parameter table/);
+  assert.match(edited('simulation-analytics/runs.mdx', '# Every execution of a run test, newest first\n', '# Every execution of a run test, oldest first\n'), /"Every execution of a run test, oldest first" is not generated and not in/);
+});
