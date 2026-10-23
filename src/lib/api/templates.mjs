@@ -15,11 +15,17 @@
  *              not for an empty default: "", [], {}, "[]" in a query string, or an object of nulls,
  *              which a field left out has anyway)
  *   maxLength  "Max N characters."
+ *   holds      "Holds: `a`, `b`." (or "Each item holds: ...", "Each value holds: ...") for a Response
+ *              field whose value is an object with declared children (response-holds.mjs)
+ *   pathId     "The ID of the annotation queue." for a path parameter the handler looks up by
+ *              (path-ids.mjs), the model's name in words; a path slot's sentence with this lead is
+ *              reserved for the generator
  *
  * A sentence with a template's lead (TEMPLATE_LEAD) that the generator does not render for that
  * field fails, so a list, a default or an ignore claim cannot be written by hand.
  */
 import { normaliseSentence } from './page-text.mjs';
+import { holdsSentence } from './response-holds.mjs';
 
 // Defaults a field left out has anyway: an empty string, list or object, the same as JSON text in a
 // query string ("[]"), and an object whose every key is null (a nested serializer with no setting).
@@ -27,7 +33,8 @@ const EMPTY = new Set(['""', '[]', '{}', '"[]"', '"{}"']);
 const isEmptyDefault = (v) => EMPTY.has(JSON.stringify(v)) || (v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => x === null));
 export const IGNORED = 'Accepted but ignored';
 export const NOT_CHECKED = 'This endpoint does not check the values';
-export const TEMPLATE_LEAD = /^(?:(?:Values|Suggested values|Recognised values|Accepted values|Allowed values|Possible values)\s*:|(?:Recognised\s+)?`[^`]+`\s+values\s*:|Defaults?\s+to\b|Max(?:imum)?\s+\d+\s+characters\b|Accepted but ignored\b|This endpoint does not check the values\b)/i;
+export const PATH_LEAD = /^(?:The\s+)?(?:ID|UUID|identifier)\s+of\s+(?:the|an?)\b/i;
+export const TEMPLATE_LEAD = /^(?:(?:Each\s+(?:item|value)\s+)?[Hh]olds\s*:|(?:Values|Suggested values|Recognised values|Accepted values|Allowed values|Possible values)\s*:|(?:Recognised\s+)?`[^`]+`\s+values\s*:|Defaults?\s+to\b|Max(?:imum)?\s+\d+\s+characters\b|Accepted but ignored\b|This endpoint does not check the values\b)/i;
 
 /** A value as the templates write it: a code span (`x`, `null`, `""`, `[]`). */
 export function codeValue(v) {
@@ -57,11 +64,29 @@ export function renderTemplates(facts = {}, field = {}) {
   }
   if ('default' in facts && !isEmptyDefault(facts.default) && (field.default === null || field.default === undefined)) out.push(`Defaults to ${codeValue(facts.default)}`);
   if (typeof facts.maxLength === 'number') out.push(`Max ${facts.maxLength} characters`);
+  if (facts.holds) out.push(holdsSentence(facts.holds));
+  if (facts.pathId) out.push(pathIdSentence(facts.pathId));
   return out;
 }
 
-/** Whether a (normalised) sentence has a template's lead. */
-export const isTemplateShaped = (sentence) => TEMPLATE_LEAD.test(String(sentence).trim());
+/**
+ * A model class name in words: `AnnotationQueue` "annotation queue", `TTSVoice` "TTS voice" (a run of
+ * capitals stays as written).
+ */
+export function modelWords(name) {
+  return String(name).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').split(/\s+/)
+    .map((w) => (/^[A-Z0-9]{2,}$/.test(w) ? w : w.toLowerCase())).join(' ');
+}
+
+/** The generated sentence of a path parameter the handler looks up as `model` (no trailing full stop). */
+export const pathIdSentence = (model) => `The ID of the ${modelWords(model)}`;
+
+/**
+ * Whether a (normalised) sentence has a template's lead. In a path slot (`path.x`, `tryit.path.x`) the
+ * path parameter's lead ("The ID of the ...", "UUID of a ...") is reserved too.
+ */
+export const isTemplateShaped = (sentence, slot = '') => TEMPLATE_LEAD.test(String(sentence).trim())
+  || (/^(?:tryit\.)?path\./.test(slot) && PATH_LEAD.test(String(sentence).trim()));
 
 /** The raw sentence pieces of a text, split where splitSentences splits (code spans and URLs kept whole). */
 export function rawSentences(text) {
@@ -76,13 +101,14 @@ export function rawSentences(text) {
  * full stop) stand where its first template-shaped sentence stood, or at the end; every other
  * template-shaped sentence is dropped. An ignored field keeps only its generated sentences.
  */
-export function rewriteDescription(text, generated, ignored = false) {
+export function rewriteDescription(text, generated, ignored = false, slot = '', drop = null) {
   const gen = generated.map((g) => `${g}.`);
   if (ignored) return gen.join(' ');
   const out = [];
   let placed = false;
   for (const s of rawSentences(text)) {
-    if (!isTemplateShaped(normaliseSentence(s))) { out.push(/[.;:!?]$/.test(s) ? s : `${s}.`); continue; }
+    if (drop?.has(normaliseSentence(s))) continue;
+    if (!isTemplateShaped(normaliseSentence(s), slot)) { out.push(/[.;:!?]$/.test(s) ? s : `${s}.`); continue; }
     if (!placed) out.push(...gen);
     placed = true;
   }
@@ -90,7 +116,7 @@ export function rewriteDescription(text, generated, ignored = false) {
   return out.join(' ');
 }
 
-const FIELD_OPEN = /<ParamField\b([^>]*?)(\/?)>/g;
+const FIELD_OPEN = /<(ParamField|ResponseField)\b([^>]*?)(\/?)>/g;
 const attrOf = (attrs, name) => {
   const m = new RegExp(`(?<![\\w-])${name}="([^"]*)"`).exec(attrs);
   return m ? m[1] : null;
@@ -98,24 +124,32 @@ const attrOf = (attrs, name) => {
 const indentAt = (source, index) => /(?:^|\n)([ \t]*)[^\n]*$/.exec(source.slice(0, index))?.[1] ?? '';
 
 /**
- * Rewrite every request field of a page source with the generated sentences of its slot.
- * `generatedFor(kind, name, index)` returns { sentences, ignored } for the index-th body or query
- * ParamField in source order, or null to leave it. Only the field's leading text (up to its first
- * nested tag) is rewritten. Returns { source, skipped: [line] }: a leading text with a blank line,
- * a list or a code block is left to the author and reported.
+ * Rewrite every field of a page source with the generated sentences of its slot.
+ * `generatedFor(kind, name, index)` returns { sentences, ignored, slot } for the index-th body, query,
+ * path ParamField or ResponseField (kind "response") in source order, or null to leave it. Only the
+ * field's leading text (up to its first nested tag) is rewritten; a self-closing field is opened.
+ * Returns { source, skipped: [line] }: a leading text with a blank line, a list or a code block is left
+ * to the author and reported.
  */
 export function rewritePage(source, generatedFor) {
   let out = '';
   let cursor = 0;
   const skipped = [];
-  const counters = { body: 0, query: 0 };
+  const counters = {};
   for (const m of source.matchAll(FIELD_OPEN)) {
-    const kind = attrOf(m[1], 'body') !== null ? 'body' : attrOf(m[1], 'query') !== null ? 'query' : null;
+    const attrs = m[2];
+    const kind = m[1] === 'ResponseField' ? 'response' : ['body', 'query', 'path'].find((k) => attrOf(attrs, k) !== null)
+      || (/^X-/.test(attrOf(attrs, 'name') || '') ? 'header' : null);
     if (!kind) continue;
-    const index = counters[kind]++;
-    if (m[2]) continue;
-    const g = generatedFor(kind, attrOf(m[1], kind), index);
+    const index = (counters[kind] = (counters[kind] || 0) + 1) - 1;
+    const g = generatedFor(kind, attrOf(attrs, kind === 'response' || kind === 'header' ? 'name' : kind), index);
     if (!g) continue;
+    if (m[3]) {
+      if (!g.sentences.length) continue;
+      out += source.slice(cursor, m.index) + `<${m[1]}${attrs.replace(/\s+$/, '')}>${g.sentences.map((x) => `${x}.`).join(' ')}</${m[1]}>`;
+      cursor = m.index + m[0].length;
+      continue;
+    }
     const start = m.index + m[0].length;
     const next = source.slice(start).search(/<\/?[A-Z]/);
     const end = next < 0 ? source.length : start + next;
@@ -123,10 +157,10 @@ export function rewritePage(source, generatedFor) {
     const text = segment.trim();
     if (/\n\s*\n|```|\n\s*[-*|]\s/.test(text)) {
       const kept = rawSentences(text.replace(/\s+/g, ' ')).map(normaliseSentence);
-      if (kept.some(isTemplateShaped) || g.sentences.some((t) => !kept.includes(t))) skipped.push(source.slice(0, m.index).split('\n').length);
+      if (kept.some((k) => isTemplateShaped(k, g.slot)) || g.sentences.some((t) => !kept.includes(t))) skipped.push(source.slice(0, m.index).split('\n').length);
       continue;
     }
-    const rewritten = rewriteDescription(text.replace(/\s*\n\s*/g, ' '), g.sentences, g.ignored);
+    const rewritten = rewriteDescription(text.replace(/\s*\n\s*/g, ' '), g.sentences, g.ignored, g.slot, g.drop);
     if (rewritten === text) continue;
     const indent = indentAt(source, m.index);
     let replacement;
@@ -137,6 +171,31 @@ export function rewritePage(source, generatedFor) {
     cursor = end;
   }
   return { source: out + source.slice(cursor), skipped };
+}
+
+/**
+ * The Try it path parameters' descriptions rewritten (the <ApiPlayground> parameters literal, JSON or
+ * JS object form): `generatedFor(name)` returns the generated sentences for path parameter `name`, or
+ * null to leave it. Each description keeps its other sentences (rewriteDescription, slot tryit.path.x).
+ */
+export function rewriteTryitPaths(source, generatedFor) {
+  return rewriteTryit(source, (where, name) => (where === 'path' ? (generatedFor(name) ? { sentences: generatedFor(name) } : null) : null));
+}
+
+/**
+ * Every Try it parameter's description rewritten: `generatedFor(in, name)` returns { sentences, drop }
+ * (the generated sentences, and normalised sentences to take out) or null to leave it.
+ */
+export function rewriteTryit(source, generatedFor) {
+  return source.replace(/\{[^{}\n]*?(?:"in"|\bin)\s*:\s*"(\w+)"[^{}\n]*\}/g, (obj, where) => {
+    const name = /(?:"name"|\bname)\s*:\s*"([^"]+)"/.exec(obj)?.[1];
+    const g = name ? generatedFor(where, name) : null;
+    if (!g) return obj;
+    const d = /((?:"description"|\bdescription)\s*:\s*")((?:[^"\\]|\\.)*)(")/.exec(obj);
+    const text = rewriteDescription(d ? d[2] : '', g.sentences || [], false, `tryit.${where}.${name}`, g.drop).replace(/"/g, '\\"');
+    if (d) return obj.replace(d[0], `${d[1]}${text}${d[3]}`);
+    return text ? obj.replace(/\s*\}$/, `, "description": "${text}" }`) : obj;
+  });
 }
 
 /** The collapsible titles fixed to "Show N properties" (`fixes`: page-sentences' [{ line, want }]). */

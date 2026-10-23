@@ -124,7 +124,7 @@ test('an empty array where the swagger says minItems 1 is named (ListField allow
 test('a default stated twice in prose, and every stated bound, are compared', () => {
   assert.match(edited('annotations/scores/create-score.mdx', 'Values: `human`, `api`, `auto`, `imported`. Defaults to `human`.', 'Values: `human`, `api`, `auto`, `imported`. Defaults to `human`. Defaults to `human`.'), /"Defaults to `human`." stands 2 times; the generator renders it once/);
   assert.match(contractProblems('annotations/labels/list-labels.mdx', 'A larger value is refused with 400.', 'A larger value is refused with 400. Maximum `1000`.'), /query field limit: states maximums of 500 and 1000|query field limit: states a maximum of 1000; the backend's is 500/);
-  assert.equal(contractProblems('run-tests/addevalconfigs.mdx', 'Array of evaluation configuration objects.', 'Array of evaluation configuration objects.'), '', 'defaults in a bulleted sub-field list are the sub-fields\' own');
+  assert.equal(contractProblems('run-tests/addevalconfigs.mdx', 'Fields of each object:', 'Fields of each object:'), '', 'defaults in a bulleted sub-field list are the sub-fields\' own');
 });
 
 test('an alias is read by its spelling, whatever the words around it', () => {

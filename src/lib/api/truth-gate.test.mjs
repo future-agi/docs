@@ -141,7 +141,7 @@ const VARIANTS = [
   ['personas/createpersona.mdx', PERSONA_ACCENT, 'Values: `American`, `Australian`, `Indian`, `Canadian`, `Neutral`.'],
   ['personas/listpersonas.mdx', 'Case-insensitive search across name, description, and keywords.', "Case-insensitive search across name, description, and keywords, as on the persona's detail page."],
   ['annotations/queues/update-queue.mdx', 'Returns the updated queue configuration."', 'Returns the updated queue configuration. The queue\'s settings page has the same options."'],
-  ['annotations/labels/update-label.mdx', 'Updated type-specific settings. The structure must match', "Updated type-specific settings. The label's edit form uses the same limits. The structure must match"],
+  ['annotations/labels/update-label.mdx', '  The structure must match', "  The label's edit form uses the same limits. The structure must match"],
   ['annotations/scores/bulk-create-scores.mdx', NOTES, 'Notes applied to every score in the batch. It does not change scores that already exist.'],
   ['annotations/scores/bulk-create-scores.mdx', NOTES, 'Notes saved on every score in the batch (not used for span notes).'],
   ['annotations/scores/bulk-create-scores.mdx', NOTES, 'Optional freeform notes applied to all scores in the batch.'],

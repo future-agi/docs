@@ -161,7 +161,7 @@ function playgroundParams(tag, offset, lineAt) {
   if (!Array.isArray(list)) return [];
   return list.filter((p) => p && typeof p === 'object' && p.name && p.description).map((p) => {
     const at = tag.indexOf(JSON.stringify(p.description).slice(1, -1), start);
-    return { name: p.name, in: p.in || 'query', description: p.description, line: lineAt(offset + (at < 0 ? start : at)) };
+    return { name: p.name, in: p.in || 'query', description: p.description, type: typeof p.type === 'string' ? p.type : null, line: lineAt(offset + (at < 0 ? start : at)) };
   });
 }
 
@@ -177,8 +177,8 @@ export function pageSentences(source) {
   const problems = [];
   const collapsibles = [];
   const identifiers = pageIdentifiers(src);
-  const add = (slot, line, text, cell = false) => {
-    for (const s of splitSentences(visibleText(text))) if (!isStructural(s, fm.title, slot, cell, identifiers)) sentences.push({ slot, line, text: s });
+  const add = (slot, line, text, cell = false, type = null) => {
+    for (const s of splitSentences(visibleText(text))) if (!isStructural(s, fm.title, slot, cell, identifiers)) sentences.push({ slot, line, text: s, ...(type ? { type } : {}) });
   };
   if (fm.title) sentences.push({ slot: 'title', line: fm.lines.title, text: visibleText(fm.title) });
   if (fm.description) add('description', fm.lines.description, fm.description);
@@ -189,7 +189,7 @@ export function pageSentences(source) {
   text = code.text.replace(/^\s*(?:import|export)\s.*$/gm, blank);
   // Try it parameter descriptions, then the whole <ApiPlayground> tag, which is props only.
   text = text.replace(/<ApiPlayground\b[\s\S]*?\/>/g, (tag, offset) => {
-    for (const p of playgroundParams(tag, offset, lineAt)) add(`tryit.${p.in}.${p.name}`, p.line, p.description);
+    for (const p of playgroundParams(tag, offset, lineAt)) add(`tryit.${p.in}.${p.name}`, p.line, p.description, false, p.type);
     const rest = withoutExampleProps(tag).replace(/\bparameters\s*=\s*\{[\s\S]*$/, '');
     for (const { value } of proseProps(rest)) add('prose', lineAt(offset), value);
     return blank(tag);
@@ -201,6 +201,7 @@ export function pageSentences(source) {
   let lastBody = null;
   let lastResponse = null;
   const slotOf = () => [...stack].reverse().find((f) => f.slot)?.slot || 'prose';
+  const typeOf = () => [...stack].reverse().find((f) => f.slot)?.type || null;
   const parentPath = (kind) => {
     for (const f of [...stack].reverse()) {
       if (f.kind === kind && f.path) return f.path;
@@ -215,7 +216,7 @@ export function pageSentences(source) {
       if (slot === 'prose' && b.heading && (STRUCTURAL_HEADINGS.has(b.text) || b.text === fm.title)) continue;
       if (b.paramTable) { problems.push(`line ${b.line}: a parameter table (a Type or Required column) is not compared with the backend; document each parameter with a <ParamField> in an <ApiSection>`); continue; }
       if (b.cell && TABLE_WORDS.has(visibleText(b.text))) continue;
-      add(b.slot || slot, b.line, b.text, Boolean(b.cell));
+      add(b.slot || slot, b.line, b.text, Boolean(b.cell), b.slot ? null : typeOf());
     }
   };
   let cursor = 0;
@@ -241,7 +242,7 @@ export function pageSentences(source) {
       if (tag === 'ApiSection') { section = null; lastBody = null; lastResponse = null; }
       continue;
     }
-    const frame = { tag, line };
+    const frame = { tag, line, type: attr(attrs, 'type') };
     if (tag === 'ApiSection') {
       section = attr(attrs, 'title');
       if (!SECTION_TITLES.has(section)) problems.push(`line ${line}: section title "${section}" is not one of the fixed titles (${[...SECTION_TITLES].join(', ')})`);
@@ -280,7 +281,7 @@ export function pageSentences(source) {
       for (const { prop, value } of proseProps(attrs)) {
         // A card's title is the label of the API page it links to (internal-links.mjs checks the link).
         if (tag === 'Card' && prop === 'title' && /^\/docs\/api\//.test(attr(attrs, 'href') || '')) continue;
-        add(frame.slot || slotOf(), line, value);
+        add(frame.slot || slotOf(), line, value, false, frame.slot ? frame.type : typeOf());
       }
     }
     if (!selfClosing) stack.push(frame);

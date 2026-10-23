@@ -3,7 +3,7 @@
 // attribution and an invented behaviour passed as glosses.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkGlossWords, codeRoots, glossWords, isNamingLine, roots, ungroundedWords } from './gloss-words.mjs';
+import { CLAIM_WORDS, checkGlossWords, codeRoots, glossWords, isNamingLine, roots, ungroundedWords } from './gloss-words.mjs';
 import { normaliseSentence, sentenceHash } from './page-text.mjs';
 
 const ledgerOf = (rows) => ({
@@ -33,7 +33,11 @@ test('naming words: the field path, the cited tokens, a help_text, the closed se
   assert.deepEqual(ungroundedWords('UUID of the label', 'a.mdx#response.label_id', ['label_id = serializers.UUIDField(source="label.id", read_only=True)']), []);
   assert.deepEqual(ungroundedWords('Creation timestamp', 'a.mdx#response.created_at', ['created_at = models.DateTimeField(auto_now_add=True)']), []);
   assert.deepEqual(ungroundedWords('Whether the agent handles inbound calls', 'a.mdx#body.inbound', ['inbound = models.BooleanField(help_text="Whether the agent handles inbound calls")']), []);
-  assert.deepEqual(ungroundedWords('UUID of the TTS voice', 'a.mdx#response.results.id', ['class TTSVoice(BaseModel):']), []);
+  // A class name grounds nothing (ruling 105): `class TTSVoice` names the model, not what `id` is.
+  assert.deepEqual(ungroundedWords('UUID of the TTS voice', 'a.mdx#response.results.id', ['class TTSVoice(BaseModel):']), ['TTS', 'voice']);
+  assert.deepEqual(ungroundedWords('The rows imported', 'a.mdx#response.result', ['result = DatasetRowsImportedResultSerializer()']), ['rows', 'imported']);
+  // A help_text's words do; a lower-case identifier's parts do.
+  assert.deepEqual(ungroundedWords('Rows added', 'a.mdx#response.result', ['result = X(help_text="Rows added")']), []);
   assert.deepEqual(ungroundedWords('UUID of a knowledge base', 'a.mdx#body.kb_id', []), []);
   assert.deepEqual(ungroundedWords('Average CSAT score', 'a.mdx#response.avg_csat_score', []), []);
   // Code spans and URLs are names, not words to ground.
@@ -58,9 +62,11 @@ test('the gate reads glosses only, location by location, with that location\'s c
     // A citation scoped to another location grounds nothing here.
     ['Name of the persona', 'gloss', ['a.mdx#body.name', 'b.mdx#body.name'], [cite('class Persona(BaseModel):', { at: ['a.mdx#body.name'] }), cite('name = models.CharField(')]],
   ]));
-  assert.equal(out.length, 2);
+  // The class line scoped to a.mdx grounds nothing there either: a class name never grounds (ruling 105).
+  assert.equal(out.length, 3);
   assert.match(out[0], /"Array of dataset row UUIDs to restrict execution" at r\.mdx#body\.dataset_row_ids: a gloss only names, and "restrict", "execution" stand in none of its cited lines/);
-  assert.match(out[1], /at b\.mdx#body\.name: a gloss only names, and "persona" stands in none/);
+  assert.match(out[1], /at a\.mdx#body\.name: a gloss only names, and "persona" stands in none/);
+  assert.match(out[2], /at b\.mdx#body\.name: a gloss only names, and "persona" stands in none/);
 });
 
 test('a reviewed field sentence cited only to naming lines is held to the same words', () => {
@@ -79,4 +85,12 @@ test('a reviewed field sentence cited only to naming lines is held to the same w
   assert.equal(out.length, 1);
   assert.match(out[0], /"Specific dataset row UUIDs this test run is restricted to" at run-tests\/getruntestdetails\.mdx#response\.dataset_row_ids: basis reviewed, and every citation there is a naming line/);
   assert.match(out[0], /"Specific", "test", "run", "restricted" stand in none of them/);
+});
+
+test('ruling 105: the claim words are out of the closed sets', () => {
+  // verify3 round 2 plant vf6-created-at-last-modified-gloss: "Last-modified timestamp." on created_at.
+  assert.deepEqual(ungroundedWords('Last-modified timestamp', 'agent-definitions/getagentdefinition.mdx#response.created_at', ['"created_at",']), ['Last', 'modified']);
+  for (const w of CLAIM_WORDS) assert.deepEqual(ungroundedWords(`The ${w} value`, 'a.mdx#response.x', ['"x",']), [w], w);
+  // Its field path may still name one: `total_rows` grounds "Total".
+  assert.deepEqual(ungroundedWords('Total rows', 'a.mdx#response.total_rows', ['"total_rows",']), []);
 });

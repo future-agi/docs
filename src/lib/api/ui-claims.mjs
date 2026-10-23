@@ -1,8 +1,8 @@
 /**
- * A sentence about the product's UI is proven only by frontend code. Any ledger sentence, whatever
- * its basis, that names a UI surface (UI_SURFACE: the dashboard, an editor, a card, a tab, a button,
- * "the Keys page", ...) cites a file under frontend/ at every location it stands in; the token re-read
- * (--git) then holds it to that code. Backend code cannot show what a screen offers.
+ * API reference pages make no UI claims (ruling 105, item 5, 2026-10-23): any ledger sentence, whatever
+ * its basis or citation, that names a UI surface (UI_SURFACE: the dashboard, an editor, a card, a tab,
+ * a button, "the Keys page", ...) fails. Before the ruling a frontend citation let one stand (the Keys
+ * page sentences on every Authentication section); now none does.
  *
  * This is the second line behind gloss-words.mjs (a gloss's words stand in its citations, so a gloss
  * cannot carry "dashboard" from a backend line) and the review (a reviewed entry cites the code that
@@ -37,18 +37,18 @@ export function uiSurfaces(text) {
   return out;
 }
 
-/** Problems: a ledger sentence that names a UI surface at a location none of whose citations is frontend code. */
+/**
+ * Problems: a ledger sentence that names a UI surface. API reference pages make no UI claims at all
+ * (ruling 105, item 5), whatever the citation: what a screen shows belongs on the product pages. This
+ * vocabulary is the backstop; the ledger review (ledger-review.mjs) is the proof.
+ */
 export function checkUiClaims(ledger, file = 'docs-truth/sentences.json') {
   const out = [];
   for (const [key, e] of Object.entries(ledger?.sentences || {})) {
     if (typeof e?.text !== 'string') continue;
     const surfaces = uiSurfaces(e.text);
     if (!surfaces.length) continue;
-    for (const loc of e.at || []) {
-      const cites = (e.cite || []).filter((c) => !c?.at || c.at.includes(loc));
-      if (cites.some((c) => String(c?.file || '').startsWith('frontend/'))) continue;
-      out.push(`${file}: ${key.slice(0, 12)} "${e.text.slice(0, 70)}" at ${loc}: names the UI (${[...new Set(surfaces)].map((s) => `"${s}"`).join(', ')}), and no citation there is frontend code; cite the frontend file that shows it, or say what the API does`);
-    }
+    out.push(`${file}: ${key.slice(0, 12)} "${e.text.slice(0, 70)}" at ${(e.at || []).slice(0, 2).join(', ')}${(e.at || []).length > 2 ? ', ...' : ''}: names the UI (${[...new Set(surfaces)].map((x) => `"${x}"`).join(', ')}); an API reference page says what the API does, and the UI belongs on the product pages`);
   }
   return out;
 }

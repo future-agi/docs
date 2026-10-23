@@ -13,6 +13,7 @@
  *                                  name, a type, a Required mark and a description; "enum" would print
  *                                  a value dropdown, and a value list comes only from the generator;
  *                                  its type is type words (shown-text.mjs TYPE)
+ *   a field's one-line text        no space before the closing tag, and a full stop at the end
  *   a ```json block                parses as JSON (no comments), and stands either inside the field it
  *                                  shows (a ParamField or ResponseField) or under a 2xx heading at the
  *                                  left margin, where page-contract.mjs compares its keys with the
@@ -90,6 +91,17 @@ export function pageMarkupProblems(rel, source) {
       if (q.type !== undefined && !TYPE.test(String(q.type))) out.push(`${at(t.index)}: Try it parameter ${q.name} is typed "${q.type}"; a type is type words only`);
     }
   }
+  // A field's one-line description: no space before its closing tag, and a full stop at its end.
+  // (DOCS-API-SWEEP verify3 round 2, finding 7: "LiveKit URL. ", "Array of Score objects. ", and the six
+  // item_id descriptions "The queue item ID" with no full stop.)
+  const lineList = src.split('\n');
+  lineList.forEach((l, i) => {
+    const f = /<(ParamField|ResponseField)\b[^>]*>(.*)<\/\1>\s*$/.exec(l);
+    if (!f) return;
+    const text = f[2];
+    if (/\s$/.test(text)) out.push(`${rel}:${i + 1}: a ${f[1]} description ends in a space before </${f[1]}>`);
+    else if (text.trim() && !/[.!?]["')\]`*_]*$/.test(text.trim())) out.push(`${rel}:${i + 1}: a ${f[1]} description ends without a full stop ("${text.trim().slice(-40)}")`);
+  });
   // json blocks: parse, and placement.
   const lines = src.split('\n');
   let status = null;

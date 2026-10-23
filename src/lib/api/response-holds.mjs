@@ -1,0 +1,113 @@
+/**
+ * Wrapper and result fields (ruling 105, item 1): a Response field whose value is an object with
+ * declared children is described by a generated sentence that lists every child, never by a gloss.
+ *
+ *   object with declared children           "Holds: `added`, `duplicates`, `errors`, `queue_status`."
+ *   array (of arrays) of such objects        "Each item holds: `id`, `name`."
+ *   object keyed by ids, each such an object "Each value holds: `id`, `name`."
+ *
+ * The children come from the same backend shape the contract check compares the page with
+ * (contract-compare.mjs comparePage): the response serializer the swagger declares (its declared
+ * fields), or, where the handler declares none, the code-cited shape in backend-evidence.json. There
+ * every key of an inline object (`{ "object": { ... } }` below the envelope) must be quoted in one of
+ * the response's proof needles, which --git re-reads in the handler: the dict literal of the return
+ * statement (`{"deleted": True, "archived": True, "queue_id": str(instance.pk)}`), so a child list
+ * cannot be written from memory either.
+ *
+ * Launch review (DOCS-API-SWEEP verify3 round 2, 2026-10-23, finding 1, P2): delete-queue's result was
+ * "The archived queue." over {deleted, archived, queue_id}; add-items' "The items added to the queue."
+ * over counts; add-rows-from-existing "The rows imported." over {message, rows_added}; duplicate-rows
+ * "The rows."; bulk-create-scores "The scores." over {scores, errors}, with `errors` documented
+ * nowhere. Each gloss took its words from a serializer class name (QueueAddItemsResultSerializer).
+ */
+import { parseCompactShape, shapeAt } from './contract-compare.mjs';
+
+/** The response shape the page is compared with (comparePage's rule): evidence first, then the swagger. */
+export function pageResponseShape(page, op, ev = {}, lookup = null) {
+  if (ev?.response) {
+    try { return parseCompactShape(ev.response.shape, lookup); } catch { return null; }
+  }
+  return op?.responses?.get(page.status) || null;
+}
+
+/**
+ * What a shape holds, when it is a wrapper: { mode: 'object' | 'item' | 'value', keys: [...] }, or
+ * null (a scalar, a free-form object, an array of scalars, anything the backend does not declare).
+ */
+export function wrapperOf(shape) {
+  let cur = shape;
+  let mode = 'object';
+  if (cur?.kind === 'map') { mode = 'value'; cur = cur.values; }
+  while (cur?.kind === 'array') { if (mode === 'object') mode = 'item'; else if (mode === 'value') return null; cur = cur.items; }
+  if (cur?.kind !== 'object' || !cur.props) return null;
+  const keys = Object.keys(cur.props);
+  return keys.length ? { mode, keys } : null;
+}
+
+/**
+ * Map(`response.<path>` -> { holds }) for every Response field the page documents whose backend shape
+ * is a wrapper. `sections`: readPageContract's sections; `root`: pageResponseShape.
+ */
+export function responseHoldsFacts(sections, root) {
+  const out = new Map();
+  if (!root || root.kind === 'none' || root.kind === 'any') return out;
+  const top = root.kind === 'array' ? root.items : root;
+  for (const s of sections || []) {
+    for (const f of s.fields || []) {
+      const slot = `response.${f.path}`;
+      if (out.has(slot)) continue;
+      const sh = shapeAt(top, f.path);
+      const w = wrapperOf(sh);
+      if (w) out.set(slot, { holds: w });
+      // An object this backend source declares without children, or a value it does not type (the
+      // Reference data drops some nested serializers the swagger has): a Holds sentence there cannot be
+      // checked here, only under --git.
+      else if (freeForm(sh)) out.set(slot, { freeform: true });
+    }
+  }
+  return out;
+}
+
+const freeForm = (shape) => {
+  let cur = shape;
+  if (cur?.kind === 'map') cur = cur.values;
+  while (cur?.kind === 'array') cur = cur.items;
+  return (cur?.kind === 'object' && !cur.props) || cur?.kind === 'any';
+};
+
+/** The generated sentence for a wrapper (normalised: no trailing full stop). */
+export function holdsSentence({ mode, keys }) {
+  const lead = mode === 'item' ? 'Each item holds' : mode === 'value' ? 'Each value holds' : 'Holds';
+  return `${lead}: ${keys.map((k) => `\`${k}\``).join(', ')}`;
+}
+
+// The keys success_response adds, which its own proof carries, and the keys DRF's PageNumberPagination
+// sends (framework code, not the backend's), when a proof cites the paginator.
+const ENVELOPE = new Set(['status', 'result']);
+const DRF_PAGE = new Set(['count', 'next', 'previous', 'results']);
+
+/**
+ * Problems: an inline object of an evidence response shape (below the top level, which is the
+ * envelope or the paginator's) with a key no proof needle of that response quotes.
+ */
+export function evidenceChildProblems(rel, response, where = 'src/data/api/backend-evidence.json') {
+  const out = [];
+  if (!response?.shape) return out;
+  const needles = (response.proof || []).map((p) => String(p?.needle || ''));
+  const paginated = (response.proof || []).some((p) => /paginat/i.test(`${p?.needle || ''} ${p?.symbol || ''}`));
+  const quoted = (k) => needles.some((n) => n.includes(`"${k}"`) || n.includes(`'${k}'`)) || (paginated && DRF_PAGE.has(k));
+  const walk = (c, at, depth) => {
+    if (!c || typeof c !== 'object') return;
+    if ('array' in c) return walk(c.array, `${at}[]`, depth);
+    if ('map' in c) return walk(c.map, `${at}{}`, depth);
+    if (c.extra) for (const [k, v] of Object.entries(c.extra)) { if (!quoted(k)) out.push(`${where}: ${rel} response: ${at ? `${at}.` : ''}${k} is added to ${c.schema} by the view, and no proof needle of the response quotes "${k}" (cite the line of the handler that sets it)`); walk(v, `${at ? `${at}.` : ''}${k}`, depth + 1); }
+    if (!c.object || typeof c.object !== 'object') return;
+    for (const [k, v] of Object.entries(c.object)) {
+      if (depth > 0 && !quoted(k)) out.push(`${where}: ${rel} response: ${at}.${k} is a child of an inline object, and no proof needle of the response quotes "${k}" (cite the dict literal the handler returns)`);
+      else if (depth === 0 && !ENVELOPE.has(k) && !quoted(k)) out.push(`${where}: ${rel} response: ${k} is a top-level key no proof needle quotes (cite the line that sends it)`);
+      walk(v, at ? `${at}.${k}` : k, depth + 1);
+    }
+  };
+  walk(response.shape, '', 0);
+  return out;
+}

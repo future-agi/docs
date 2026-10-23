@@ -27,22 +27,20 @@ test('UI surfaces, and paging that is not one', () => {
   }
 });
 
-test('the gate refuses a UI sentence with no frontend citation, whatever its basis', () => {
+test('an API page makes no UI claim at all: a frontend citation excuses none (ruling 105, item 5)', () => {
   const out = checkUiClaims(ledgerOf([
     // The verifier's plant vf-reviewed-ui-kpi.
     ['Average response time in milliseconds, as the KPI card on the run page shows it', 'reviewed', ['test-executions/getkpis.mdx#response.avg_response'], [back('ROUND(AVG(response_time_ms)::numeric) AS avg_response,')]],
     // vf-gloss-ui-attribution, as a gloss.
     ['Free-form behavioral instructions, typed into the persona editor of the dashboard', 'gloss', ['personas/updatepersona.mdx#body.additional_instruction'], [back('additional_instruction = models.TextField(')]],
-    // The Keys page sentences cite the frontend route that shows it.
+    // The Keys page sentences cited the frontend route that shows it; before ruling 105 that let them stand.
     ['Create keys on the Keys page (https://app.futureagi.com/dashboard/keys) of the dashboard', 'evidence', ['a.mdx#header.X-Api-Key'], [front("keys: `${ROOTS.DASHBOARD}/keys`,")]],
-    // A frontend citation scoped to another location proves nothing here.
     ['The persona editor lists these values', 'reviewed', ['a.mdx#body.accent', 'b.mdx#body.accent'], [front('accentList', { at: ['a.mdx#body.accent'] }), back('accent = models.CharField(')]],
     ['Average response time in milliseconds', 'reviewed', ['test-executions/getkpis.mdx#response.avg_response'], [back('ROUND(AVG(response_time_ms)::numeric) AS avg_response,')]],
   ])).join('\n');
-  assert.match(out, /"Average response time in milliseconds, as the KPI card on the run page" at test-executions\/getkpis\.mdx#response\.avg_response: names the UI \("card", "run page"\), and no citation there is frontend code/);
+  assert.match(out, /"Average response time in milliseconds, as the KPI card on the run page" at test-executions\/getkpis\.mdx#response\.avg_response: names the UI \("card", "run page"\)/);
   assert.match(out, /typed into the persona editor of th" at personas\/updatepersona\.mdx#body\.additional_instruction: names the UI \("editor", "dashboard"\)/);
-  assert.match(out, /"The persona editor lists these values" at b\.mdx#body\.accent/);
-  assert.doesNotMatch(out, /at a\.mdx#body\.accent/);
-  assert.doesNotMatch(out, /Keys page/);
-  assert.equal(out.split('\n').length, 3);
+  assert.match(out, /"Create keys on the Keys page/);
+  assert.match(out, /"The persona editor lists these values" at a\.mdx#body\.accent, b\.mdx#body\.accent/);
+  assert.equal(out.split('\n').length, 4, 'one problem per entry; the plain KPI sentence passes');
 });

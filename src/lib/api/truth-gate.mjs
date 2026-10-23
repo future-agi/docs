@@ -20,6 +20,11 @@
  *     ledger sentence's values are proven by its review and citations, not re-read token by token;
  *   - a ParamField's default="x" attribute (its "Defaults to x" badge) must be the code fact's default.
  *
+ * Ruling 105 adds: a wrapper Response field carries its generated "Holds: ..." sentence and no gloss
+ * (response-holds.mjs); a path parameter the handler looks up carries its generated "The ID of the
+ * ..." (path-ids.mjs); and a field sentence that only restates the field's name, type or class is
+ * refused (tautology.mjs).
+ *
  * Launch-review history this replaces (r4 docs r3 verify2 to the lane's verify3): ten "The
  * dashboard offers ..." sentences on the persona pages, then "The persona creation flow offers",
  * "When you edit a persona by hand you choose from", possessive page names, ignore-word and
@@ -30,6 +35,7 @@ import { pageSentences } from './page-sentences.mjs';
 import { isTemplateShaped, renderTemplates } from './templates.mjs';
 import { LEDGER_FILE } from './truth-ledger.mjs';
 import { namedValues, pageIdentifiers, sentenceHash } from './page-text.mjs';
+import { FIELD_SLOT, isTautology, tokenClassNames } from './tautology.mjs';
 
 export { namedValues, pageIdentifiers };
 
@@ -67,7 +73,7 @@ const attrValue = (v) => {
  */
 export function checkTruth(pages, factsOf, ledger) {
   const problems = [];
-  const stats = { sentences: 0, generated: 0, ledger: 0 };
+  const stats = { sentences: 0, generated: 0, ledger: 0, unverifiedHolds: 0 };
   const entries = ledger?.sentences || {};
   const used = new Map();
   for (const pg of pages) {
@@ -106,7 +112,8 @@ export function checkTruth(pages, factsOf, ledger) {
       const f = facts.get(s.slot);
       const generated = f ? renderTemplates(f, pg.fields?.get(s.slot) || {}) : [];
       if (generated.includes(s.text)) { stats.generated++; continue; }
-      if (isTemplateShaped(s.text)) {
+      if (f?.freeform && /^(?:Each (?:item|value) )?Holds:/.test(s.text)) { stats.unverifiedHolds++; continue; }
+      if (isTemplateShaped(s.text, s.slot)) {
         problems.push(f
           ? `${at}: "${s.text.slice(0, 100)}" is a generator template, but from the code facts the generator renders ${generated.length ? generated.map((g) => `"${g}."`).join(' ') : 'nothing'} here`
           : `${at}: "${s.text.slice(0, 100)}" is a generator template, and no code fact stands behind it here (cite one in src/data/api/backend-evidence.json claims)`);
@@ -124,6 +131,12 @@ export function checkTruth(pages, factsOf, ledger) {
       const loc = `${name}#${s.slot}`;
       if (!entry) { problems.push(`${at}: "${s.text.slice(0, 120)}" is not generated and not in ${LEDGER_FILE} (check it against the code, then add it with a citation, or remove it)`); continue; }
       if (!entry.at.includes(loc)) { problems.push(`${at}: "${s.text.slice(0, 100)}" is in ${LEDGER_FILE} for ${entry.at.slice(0, 3).join(', ')}${entry.at.length > 3 ? ', ...' : ''}, not for ${loc}`); continue; }
+      if (f?.pathId && entry.basis === 'gloss') { problems.push(`${at}: "${s.text.slice(0, 100)}" is a gloss on a path parameter the handler looks up; its generated "${generated.find((g) => /^The ID of/.test(g))}." names it, and a gloss may not name it again (remove it)`); continue; }
+      if (f?.holds && entry.basis === 'gloss') { problems.push(`${at}: "${s.text.slice(0, 100)}" is a gloss on a wrapper field; its generated "${generated.find((g) => /holds:/i.test(g))}." lists what it holds, and a gloss may not say it again (remove it)`); continue; }
+      if (FIELD_SLOT.test(s.slot)) {
+        const tokens = (entry.cite || []).filter((c) => !c?.at || c.at.includes(loc)).map((c) => c.token);
+        if (isTautology(s.text, s.slot, s.type, [...tokenClassNames(tokens), ...(pg.handlerClass ? [pg.handlerClass] : [])])) { problems.push(`${at}: "${s.text.slice(0, 100)}" only restates the field's name, type or class; say what it adds (cited), or remove it`); continue; }
+      }
       const others = othersValues(s.slot);
       const loose = named.filter((v) => !own.has(v) && !others.has(v));
       if (loose.length >= 2) {

@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { UNITS, checkClaimWords, glossClaims, statedUnits, tokenProves } from './claim-words.mjs';
-import { checkCiteScope, reachableBlocks, topLevelBlocks } from './cite-scope.mjs';
+import { checkCiteScope, handlerReach, reachableBlocks, topLevelBlocks } from './cite-scope.mjs';
 import { normaliseSentence, sentenceHash } from './page-text.mjs';
 import { backend } from './page-fixture.mjs';
 
@@ -118,7 +118,7 @@ test('a citation stands in code the page\'s handler reaches', () => {
   const read = (f) => (f === 'v.py' ? VIEWS : null);
   const at = ['t/detail.mdx#response.avg'];
   const run = (cites) => checkCiteScope(ledgerOf([['Average latency', 'reviewed', at, cites]]), views, read).join('\n');
-  assert.match(run([{ file: 'v.py', lines: [5, 5], token: 'avg = float' }]), /cites v\.py line 5 \(KPIView\), which DetailView \(the page's handler\) does not reach/);
+  assert.match(run([{ file: 'v.py', lines: [5, 5], token: 'avg = float' }]), /cites v\.py line 5 \(KPIView\), which DetailView\.get \(the page's handler\) does not reach/);
   assert.equal(run([{ file: 'v.py', lines: [11, 11], token: 'data = _helper' }]), '');
   assert.equal(run([{ file: 'v.py', lines: [16, 16], token: 'latency' }]), '');
   assert.match(run([{ file: 'v.py', lines: [20, 20], token: 'return 2' }]), /_unused/);
@@ -127,4 +127,55 @@ test('a citation stands in code the page\'s handler reaches', () => {
   assert.equal(run([{ file: 'v.py', lines: [1, 1], token: 'import x' }]), '');
   // One citation in reach is enough.
   assert.equal(run([{ file: 'v.py', lines: [5, 5], token: 'avg' }, { file: 'v.py', lines: [12, 12], token: 'Detail' }]), '');
+});
+
+// Ruling 105, item 4: the scope is the routed handler METHOD. Launch review (DOCS-API-SWEEP verify3 round
+// 2, finding 3): six item_id glosses cited QueueItemViewSet.bulk_review from the skip-item, complete-item
+// and four more pages, and create-score cited a line of bulk_create; a class-level reach passed them.
+const VIEWSET = `from x import y
+
+
+class QueueItemViewSet(ViewSet):
+    serializer_class = ItemSerializer
+
+    @action(detail=True, methods=["post"])
+    def skip_item(self, request, queue_id=None, pk=None):
+        item = self._get_item(queue_id, pk)
+        return Response({"skipped_item_id": str(pk)})
+
+    def _get_item(self, queue_id, pk):
+        return QueueItem.objects.get(pk=pk, queue_id=queue_id)
+
+    @validated_request(
+        request_serializer=BulkSerializer,
+    )
+    def bulk_review(self, request, queue_id=None):
+        for item_id in request.data["item_ids"]:
+            errors.append({"item_id": item_id, "error": "Queue item not found."})
+
+    def get_queryset(self):
+        return QueueItem.objects.all()
+
+
+class OtherView(APIView):
+    def get(self, request):
+        return Response({})
+`;
+
+test('a citation in a sibling action of the same ViewSet is out of scope; helpers and class lines are in', () => {
+  const r = handlerReach(VIEWSET, 'QueueItemViewSet', 'skip_item');
+  assert.ok(r.reachedMethods.has('skip_item') && r.reachedMethods.has('_get_item'));
+  assert.ok(!r.reachedMethods.has('bulk_review'), 'a sibling action is not reached');
+  const views = { 'src/pages/docs/api/i/skip-item.mdx': { file: 'v.py', symbol: 'QueueItemViewSet.skip_item', handler: 'skip_item' }, 'src/pages/docs/api/i/bulk.mdx': { file: 'v.py', symbol: 'QueueItemViewSet.bulk_review', handler: 'bulk_review' } };
+  const read = (f) => (f === 'v.py' ? VIEWSET : null);
+  const run = (text, cites, at = ['i/skip-item.mdx#path.item_id']) => checkCiteScope(ledgerOf([[text, 'reviewed', at, cites]]), views, read).join('\n');
+  // The verifier's plant vf6-sibling-method-cite-skip-item.
+  assert.match(run('The queue item ID. One unknown ID in the list rejects the whole request', [{ file: 'v.py', lines: [21, 21], token: 'Queue item not found.' }]), /cites v\.py line 21 \(QueueItemViewSet\.bulk_review\), which QueueItemViewSet\.skip_item \(the page's handler\) does not reach/);
+  assert.match(run('x', [{ file: 'v.py', lines: [16, 16], token: '@validated_request(' }]), /line 16 \(QueueItemViewSet\.bulk_review\)/, 'a sibling\'s decorator is the sibling\'s');
+  assert.equal(run('x', [{ file: 'v.py', lines: [13, 13], token: 'QueueItem.objects.get' }]), '', 'a helper the handler calls as self._get_item');
+  assert.equal(run('x', [{ file: 'v.py', lines: [5, 5], token: 'serializer_class' }]), '', 'a class statement');
+  assert.match(run('x', [{ file: 'v.py', lines: [24, 24], token: 'QueueItem.objects.all()' }]), /line 24 \(QueueItemViewSet\.get_queryset\)/, 'skip_item never calls get_object, so get_queryset is not on its path');
+  // A sentence that links another API page may cite that page's handler.
+  assert.equal(run('Use Bulk (/docs/api/i/bulk) for many items', [{ file: 'v.py', lines: [21, 21], token: 'Queue item not found.' }], ['i/skip-item.mdx#note']), '');
+  assert.match(run('Use bulk review for many items', [{ file: 'v.py', lines: [21, 21], token: 'Queue item not found.' }], ['i/skip-item.mdx#note']), /does not reach/);
 });

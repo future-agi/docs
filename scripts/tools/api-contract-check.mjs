@@ -49,6 +49,9 @@ import { requestsFromReference, requestsFromSwagger } from '../../src/lib/api/re
 import { comparePage, parseCompactShape } from '../../src/lib/api/contract-compare.mjs';
 import { compareRequest } from '../../src/lib/api/request-compare.mjs';
 import { VIEWS_FILE, authOf, checkViewsFile, diffViews, resolvePageViews } from '../../src/lib/api/backend-views.mjs';
+import { checkLandingSource } from '../../src/lib/api/landing-page.mjs';
+import { checkReviews, loadReviews } from '../../src/lib/api/ledger-review.mjs';
+import { pathParams } from '../../src/lib/api/path-ids.mjs';
 import { choiceValues, pythonSymbolSource } from '../../src/lib/api/python-source.mjs';
 import { checkHandled } from '../../src/lib/api/value-lists.mjs';
 import { truthInputs } from '../../src/lib/api/truth-inputs.mjs';
@@ -65,7 +68,7 @@ import { checkConditionEntries, checkStatusConditions } from '../../src/lib/api/
 import { REPO, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
 
 export const EVIDENCE_FILE = 'src/data/api/backend-evidence.json';
-export { pythonSymbolSource };
+export { pythonSymbolSource, checkLandingSource };
 
 /** Every endpoint page under `root`: [{ rel, ...readPageContract, request: readPageRequest }]. */
 export function readContractPages(root = REPO) {
@@ -176,6 +179,10 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
         proofs(where, claim.proof);
       }
     }
+    for (const [param, e] of Object.entries(ev.pathIds || {})) {
+      if (!pathParams(page.endpoint).includes(param)) continue;
+      proofs(`${EVIDENCE_FILE}: ${rel} pathIds ${param}`, e?.proof);
+    }
     if (ev.statusConditions) {
       out.push(...checkConditionEntries(`${EVIDENCE_FILE}: ${rel}`, ev.statusConditions));
       for (const [code, c] of Object.entries(ev.statusConditions)) proofs(`${EVIDENCE_FILE}: ${rel} statusConditions ${code}`, c?.proof);
@@ -239,11 +246,12 @@ export function checkContracts(pages, contracts, evidence, readFile = null, look
  * `sources`: readApiSources; `pin`: the future-agi commit reference.lock.json pins (the ledger's
  * citations are read there); `nav`: apiNavGroups of src/lib/navigation.ts. Returns { problems, stats }.
  */
-export function checkApiTruth({ pages, sources, requests, views, evidence, lookup = null, ledger, pin = null, nav = null }) {
-  const inputs = truthInputs(pages, sources, requests, views || {}, evidence, lookup);
+export function checkApiTruth({ pages, sources, requests, views, evidence, lookup = null, ledger, pin = null, nav = null, contracts = null, reviews = null, requireIndependent = false }) {
+  const inputs = truthInputs(pages, sources, requests, views || {}, evidence, lookup, contracts);
+  const rv = reviews ? checkReviews(ledger, reviews, { requireIndependent }) : { problems: [], stats: null };
   const r = checkTruth(inputs.pages, inputs.factsOf, ledger);
   const shown = sources.flatMap(({ rel, source }) => [...shownTextProblems(rel, source, nav), ...pageMarkupProblems(rel, source)]);
-  return { problems: [...inputs.problems, ...checkLedgerShape(ledger, pin), ...checkClaimWords(ledger), ...checkGlossWords(ledger, views || {}), ...checkUiClaims(ledger), ...r.problems, ...shown], stats: r.stats };
+  return { problems: [...inputs.problems, ...checkLedgerShape(ledger, pin), ...checkClaimWords(ledger), ...checkGlossWords(ledger, views || {}), ...checkUiClaims(ledger), ...rv.problems, ...r.problems, ...shown], stats: { ...r.stats, reviews: rv.stats } };
 }
 
 export const NAV_FILE = 'src/lib/navigation.ts';
@@ -256,33 +264,6 @@ export function loadEvidence(root = REPO) {
 
 export function loadViews(root = REPO) {
   return JSON.parse(fs.readFileSync(path.join(root, VIEWS_FILE), 'utf8'));
-}
-
-/** The API landing page is not an endpoint, but its auth/rate-limit/error claims are public API claims. */
-export function checkLandingSource(source, where = 'src/pages/docs/api/index.mdx', views = null) {
-  const problems = [];
-  if (/all\s+api\s+endpoints\s+require\s+authentication/i.test(source)) {
-    problems.push(`${where}: claims every endpoint requires API keys`);
-  }
-  const health = Object.values(views?.pages || {}).find((entry) => entry.endpoint === '/health/' && entry.method === 'GET');
-  if (health && !authOf(health).required && !/health.*does not require/i.test(source)) {
-    problems.push(`${where}: does not disclose that GET /health/ is public`);
-  }
-  if (/X-RateLimit-(?:Limit|Remaining|Reset)/i.test(source)) {
-    problems.push(`${where}: claims X-RateLimit headers that the backend does not guarantee`);
-  }
-  if (/result\.code\s*(?:of|is)\s*[`"]?RATE_LIMITED/i.test(source)) {
-    problems.push(`${where}: claims API-key 429 result.code RATE_LIMITED, but dataset quota refusals use top-level code rate_limited and a string result`);
-  }
-  if (/rate[- ]limit(?:er|ed|ing)?[\s\S]{0,160}(?:includes?|returns?|adds?|has)\s+(?:an?\s+)?Retry-After/i.test(source)) {
-    problems.push(`${where}: applies the session rate-limit Retry-After response to API-key requests`);
-  }
-  if (/"error"\s*:\s*\{/i.test(source)) problems.push(`${where}: documents error as an object, but the backend envelope sends a string`);
-  if (!/"error"\s*:\s*"/i.test(source)) problems.push(`${where}: does not document the backend error string field`);
-  if (!/"status"\s*:\s*false/i.test(source) || !/"result"\s*:/i.test(source)) {
-    problems.push(`${where}: error example does not show the backend status/result envelope`);
-  }
-  return problems;
 }
 
 export function checkLandingPage(root = REPO, views = null) {
@@ -306,9 +287,9 @@ export function readApiSources(root = REPO) {
 
 function main() {
   const args = process.argv.slice(2);
-  const bad = argvProblems(args, { '--write-views': 0 });
+  const bad = argvProblems(args, { '--write-views': 0, '--require-independent': 0 });
   if (bad.length) {
-    console.error(`api-contract-check: ${bad.join('; ')}\nusage: node scripts/tools/api-contract-check.mjs [--swagger f | --platform d | --git repo [--ref r]] [--write-views]`);
+    console.error(`api-contract-check: ${bad.join('; ')}\nusage: node scripts/tools/api-contract-check.mjs [--swagger f | --platform d | --git repo [--ref r]] [--write-views] [--require-independent]`);
     process.exit(2);
   }
   const b = loadBackendSource(sourceOptionsFromArgv());
@@ -353,7 +334,7 @@ function main() {
   const r = checkContracts(pages, contracts, evidence, b.readFile, lookup, { requests, views });
   problems.push(...r.problems);
   const ledger = loadLedger(REPO);
-  const truth = checkApiTruth({ pages, sources: readApiSources(REPO), requests, views, evidence, lookup, ledger, pin: refCommit, nav: loadNav(REPO) });
+  const truth = checkApiTruth({ pages, sources: readApiSources(REPO), requests, views, evidence, lookup, ledger, pin: refCommit, nav: loadNav(REPO), contracts, reviews: loadReviews(REPO), requireIndependent: args.includes('--require-independent') });
   problems.push(...truth.problems);
   let cites = 'NOT re-read (run with --git or --platform for that)';
   if (b.readFile) {
@@ -378,7 +359,8 @@ function main() {
     `views ${b.readFile ? 'resolved from that backend\'s URLconf' : `from ${VIEWS_FILE}`}; ` +
     `${cited} pages with code-cited exceptions in ${EVIDENCE_FILE}, ` +
     (r.verified ? 'every citation re-read from that backend' : 'citations NOT re-read (run with --git or --platform for that)') +
-    `; truth gate: ${truth.stats.sentences} sentences, ${truth.stats.generated} generated, ${truth.stats.ledger} from ${LEDGER_FILE} (${Object.keys(ledger.sentences || {}).length} entries, citations ${cites})`;
+    `; truth gate: ${truth.stats.sentences} sentences, ${truth.stats.generated} generated${truth.stats.unverifiedHolds ? ` (${truth.stats.unverifiedHolds} "Holds" sentence(s) on objects this source declares without children: checked only with --git)` : ''}, ${truth.stats.ledger} from ${LEDGER_FILE} (${Object.keys(ledger.sentences || {}).length} entries, citations ${cites}; ` +
+    `reviews: ${truth.stats.reviews?.reviewed ?? 0} of ${truth.stats.reviews?.entries ?? 0} entries reviewed, ${truth.stats.reviews?.independent ?? 0} by an independent verifier${args.includes('--require-independent') ? ', required' : ''})`;
   console.log(problems.length
     ? `${problems.length} problem(s); ${summary}`
     : `ok: query parameters, request bodies, authentication, status codes and responses match the backend, and every sentence is generated or cited; ${summary}`);

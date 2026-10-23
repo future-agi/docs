@@ -19,6 +19,7 @@ import { classBases, classMethods, pythonSymbolSource } from './python-source.mj
 import { scanHandler } from './status-scan.mjs';
 import { classResolver, functionResolver } from './python-calls.mjs';
 import { bodyReadContract } from './body-reads.mjs';
+import { unvalidatedBodyContract } from './serializer-reads.mjs';
 
 export const VIEWS_FILE = 'src/data/api/backend-views.json';
 export const SETTINGS_FILE = 'futureagi/tfc/settings/settings.py';
@@ -177,7 +178,9 @@ export function resolvePageViews(pages, readFile) {
     // Without a complete contract, the keys some followed code reads by name (bodySeen): a documented
     // field outside them must cite the code that reads it (request-compare.mjs compareUnseenReads).
     const seen = new Set();
-    const body = bodyReadContract(cached, r, 5, seen);
+    // A handler without validated_request reads request.data itself, or hands it to a serializer it
+    // saves (serializer-reads.mjs); one with it, through its validated body (body-reads.mjs).
+    const body = r.validates?.request ? bodyReadContract(cached, r, 5, seen) : unvalidatedBodyContract(cached, r);
     if (body) entry.bodyContract = body;
     else if (r.validates?.request && r.handlerFrom !== 'rest_framework') entry.bodySeen = [...seen].sort();
     const query = queryContract(cached, { ...r, cls: r.cls });

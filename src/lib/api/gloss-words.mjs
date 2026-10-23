@@ -2,16 +2,24 @@
  * A gloss (ledger basis "gloss") only names what a field, parameter or endpoint is, and its proof is
  * the code line that declares or reads it. So a gloss may use only naming words: every word of it
  * (outside code spans and URLs) is
- *   - a word of one of its own cited tokens at that location (an identifier's parts, a help_text's
- *     words: `assistant_id = validated.get("assistant_id")` grounds "Assistant identifier"),
+ *   - a word of one of its own cited tokens at that location: a lower-case identifier's parts or a
+ *     string literal's words (`assistant_id = validated.get("assistant_id")` grounds "Assistant
+ *     identifier", a help_text its words), never a class name (namingText below),
  *   - a word of the field path its location names (body.dataset_row_ids: dataset, row, ids),
- *   - for a title or a page description, a word of the method, the endpoint path or the handler's class
- *     (backend-views.json), which the route check proves are the page's,
- *   - or one of the closed sets below: function words, and nouns that name a value's shape.
+ *   - for a title or a page description, a word of the method, the endpoint path or the handler
+ *     method's name (backend-views.json), which the route check proves are the page's,
+ *   - or one of the closed sets below: function words, and nouns that name a value's shape. A word that
+ *     makes a claim (CLAIM_WORDS) is in none of them.
  * Words compare by stem (stem below: "rows" and "row", "creation" and "created"), and a short form
  * stands for its long one (ABBREVIATIONS). Any other word is a claim about what the code does, so the
  * entry is reviewed against the code that does it (basis "reviewed", citing that code), or the word
  * goes. To ground a word in code, cite the line that carries it (a help_text, a docstring, a class).
+ *
+ * Launch review (DOCS-API-SWEEP verify3 round 2, 2026-10-23, findings 1 and 2): grounding a gloss in
+ * its cited `result = DatasetRowsImportedResultSerializer()` line let the class name say the result
+ * IS rows (it holds a message and a count), and "Last-modified timestamp." passed on `created_at`
+ * because last and modified were closed-set words. Wrapper fields are generated now
+ * (response-holds.mjs), and a sentence restating its field's name is refused (tautology.mjs).
  *
  * Launch review (DOCS-API-SWEEP fix-round-1 verify, 2026-10-23, finding 1, P2): three published
  * glosses stated an effect no code has, "Array of dataset row UUIDs to restrict execution to specific
@@ -26,9 +34,13 @@
 // (not, no, if, when, before, after, unless, until): those are behaviour.
 export const FUNCTION_WORDS = new Set(['a', 'an', 'the', 'of', 'for', 'in', 'on', 'at', 'by', 'with', 'from', 'to', 'and', 'or', 'its', 'their', 'this', 'that', 'these', 'those', 'each', 'per', 'as', 'into', 'which', 'whose', 'whether', 'is', 'are', 'was', 'were', 'be', 'it']);
 // Nouns that name a value's shape or role, not what the code does with it.
-export const SHAPE_WORDS = new Set(['id', 'uuid', 'identifier', 'name', 'display', 'list', 'array', 'object', 'number', 'count', 'total', 'type', 'kind', 'status', 'value', 'key', 'map', 'mapping', 'string', 'text', 'flag', 'url', 'timestamp', 'date', 'time', 'field', 'data', 'item', 'entry', 'record', 'set', 'detail', 'info', 'metadata', 'setting', 'config', 'option', 'summary', 'result', 'response', 'request', 'new', 'updated', 'current', 'json', 'boolean', 'integer', 'example', 'structure', 'message']);
+export const SHAPE_WORDS = new Set(['id', 'uuid', 'identifier', 'name', 'display', 'list', 'array', 'object', 'number', 'count', 'type', 'kind', 'status', 'value', 'key', 'map', 'mapping', 'string', 'text', 'flag', 'url', 'timestamp', 'date', 'time', 'field', 'data', 'item', 'entry', 'record', 'set', 'detail', 'info', 'metadata', 'setting', 'config', 'option', 'summary', 'result', 'response', 'request', 'json', 'boolean', 'integer', 'example', 'structure', 'message']);
 // Words that name how a value relates to another record or to its source, not what the code does.
-export const RELATION_WORDS = new Set(['associated', 'containing', 'linked', 'owning', 'owner', 'attached', 'parent', 'child', 'target', 'source', 'origin', 'original', 'related', 'underlying', 'last', 'latest', 'modified', 'human', 'readable', 'custom', 'additional', 'primary', 'external', 'other', 'own']);
+export const RELATION_WORDS = new Set(['associated', 'containing', 'linked', 'owning', 'owner', 'attached', 'origin', 'related', 'underlying', 'custom', 'additional', 'primary', 'external', 'other', 'own']);
+// Words that make a claim (ruling 105, item 3), out of the closed sets: a sentence that uses one is a
+// ledger sentence whose citation is the code that does it (a gloss may still carry one its field path
+// or a help_text names: `total_rows`, help_text="Last time the row changed").
+export const CLAIM_WORDS = Object.freeze(['last', 'latest', 'modified', 'original', 'parent', 'child', 'source', 'target', 'human', 'readable', 'new', 'updated', 'current', 'total']);
 // A short form and the long form (or words) it stands for.
 export const ABBREVIATIONS = Object.freeze({ eval: 'evaluation', auth: 'authentication', config: 'configuration', info: 'information', id: 'identifier', ids: 'identifiers', desc: 'description', msg: 'message', org: 'organization', env: 'environment', param: 'parameter', params: 'parameters', kb: ['knowledge', 'base'], avg: 'average' });
 
@@ -73,9 +85,22 @@ export function ungroundedWords(text, loc, tokens, view = null) {
   const [, slot = ''] = String(loc).split('#');
   const allowed = new Set(CLOSED);
   for (const r of codeRoots(slot.includes('.') ? slot.slice(slot.indexOf('.') + 1) : '')) allowed.add(r);
-  for (const t of tokens) for (const r of codeRoots(t)) allowed.add(r);
-  if ((slot === 'title' || slot === 'description') && view) for (const r of codeRoots(`${view.method || ''} ${view.endpoint || ''} ${view.symbol || ''}`)) allowed.add(r);
+  for (const t of tokens) for (const r of codeRoots(namingText(t))) allowed.add(r);
+  if ((slot === 'title' || slot === 'description') && view) for (const r of codeRoots(`${view.method || ''} ${view.endpoint || ''} ${view.handler || ''}`)) allowed.add(r);
   return glossWords(text).filter((w) => !grounded(w, allowed));
+}
+
+/**
+ * The words of a cited token that may ground a gloss: its string literals (a help_text, a verbose_name,
+ * a docstring) and its lower-case identifiers (`dataset_row_ids`). A class name never does (ruling 105,
+ * item 1): `result = QueueAddItemsResultSerializer()` names the wrapper, not what the field holds, and
+ * a constant (`RESULT_KEY_NAME`) names a setting.
+ */
+export function namingText(token) {
+  const t = String(token || '');
+  const strings = t.match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g) || [];
+  const code = t.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, ' ').replace(/\b[A-Z]\w*/g, ' ');
+  return `${strings.join(' ')} ${code}`;
 }
 
 /**

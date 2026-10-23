@@ -4,8 +4,8 @@
  * (src/lib/api/truth-gate.mjs, run by api-contract-check.mjs).
  *
  *   node scripts/tools/docs-truth.mjs --write [--git repo --ref r]
- *       Render every request field's generated sentences (src/lib/api/templates.mjs) from the code
- *       facts into the pages, dropping any other sentence with a template's lead, and set each
+ *       Render every generated sentence (src/lib/api/templates.mjs) from the code facts into the
+ *       pages (request fields, wrapper Response fields, looked-up path parameters and their Try it twins), dropping any other sentence with a template's lead, and set each
  *       collapsible title to "Show N properties". Prints each dropped sentence that the generator
  *       does not render word for word, for the author to restate (in the ledger) or let go.
  *   node scripts/tools/docs-truth.mjs --stubs [page.mdx ...]
@@ -23,10 +23,11 @@ import { pathToFileURL } from 'node:url';
 import { REPO, argvProblems, loadBackendSource, sourceOptionsFromArgv } from './api-backend-source.mjs';
 import { readApiSources, readContractPages, loadEvidence, loadViews } from './api-contract-check.mjs';
 import { requestsFromReference, requestsFromSwagger } from '../../src/lib/api/request-contract.mjs';
-import { schemaLookupFromReference, schemaLookupFromSwagger } from '../../src/lib/api/backend-contract.mjs';
+import { contractsFromReference, contractsFromSwagger, schemaLookupFromReference, schemaLookupFromSwagger } from '../../src/lib/api/backend-contract.mjs';
 import { truthInputs } from '../../src/lib/api/truth-inputs.mjs';
 import { pageSentences } from '../../src/lib/api/page-sentences.mjs';
-import { fixCollapsibleTitles, isTemplateShaped, renderTemplates, rewritePage } from '../../src/lib/api/templates.mjs';
+import { fixCollapsibleTitles, isTemplateShaped, renderTemplates, rewritePage, rewriteTryitPaths } from '../../src/lib/api/templates.mjs';
+import { responseSections } from '../../src/lib/api/page-contract.mjs';
 import { checkTruth } from '../../src/lib/api/truth-gate.mjs';
 import { LEDGER_FILE, formatLedger, loadLedger, reanchor } from '../../src/lib/api/truth-ledger.mjs';
 import { sentenceHash } from '../../src/lib/api/page-text.mjs';
@@ -36,7 +37,8 @@ export function inputsAt(root, b) {
   const swagger = b.kind === 'swagger';
   const requests = swagger ? requestsFromSwagger(b.doc) : requestsFromReference(b.doc);
   const lookup = swagger ? schemaLookupFromSwagger(b.doc) : schemaLookupFromReference(b.doc);
-  return truthInputs(readContractPages(root), readApiSources(root), requests, loadViews(root).pages || {}, loadEvidence(root), lookup);
+  const contracts = swagger ? contractsFromSwagger(b.doc) : contractsFromReference(b.doc);
+  return truthInputs(readContractPages(root), readApiSources(root), requests, loadViews(root).pages || {}, loadEvidence(root), lookup, contracts);
 }
 
 /** Rewrite the pages under `root`; returns { changed: [rel], dropped: [string], skipped: [string] }. */
@@ -46,18 +48,24 @@ export function writePages(root, inputs) {
   const skipped = [];
   for (const pg of inputs.pages) {
     const facts = inputs.factsOf(pg.rel);
-    const order = { body: [...pg.fields.keys()].filter((k) => k.startsWith('body.')), query: [...pg.fields.keys()].filter((k) => k.startsWith('query.')) };
+    const order = {
+      body: [...pg.fields.keys()].filter((k) => k.startsWith('body.')),
+      query: [...pg.fields.keys()].filter((k) => k.startsWith('query.')),
+      response: responseSections(pg.source).flatMap((sec) => sec.fields.map((f) => `response.${f.path}`)),
+    };
     const before = pageSentences(pg.source);
-    const r = rewritePage(pg.source, (kind, _name, i) => {
-      const slot = order[kind][i];
+    const generated = (slot) => {
       const f = slot && facts.get(slot);
-      if (!f) return null;
+      // No facts, or an object this source declares without children: leave its text as it is.
+      if (!f || f.freeform) return null;
       const sentences = renderTemplates(f, pg.fields.get(slot));
       for (const s of before.sentences.filter((x) => x.slot === slot)) {
-        if ((isTemplateShaped(s.text) || f.ignored) && !sentences.includes(s.text)) dropped.push(`${pg.rel}:${s.line} ${slot}: "${s.text}"`);
+        if ((isTemplateShaped(s.text, slot) || f.ignored) && !sentences.includes(s.text)) dropped.push(`${pg.rel}:${s.line} ${slot}: "${s.text}"`);
       }
-      return { sentences, ignored: Boolean(f.ignored) };
-    });
+      return { sentences, ignored: Boolean(f.ignored), slot };
+    };
+    const r = rewritePage(pg.source, (kind, name, i) => generated(kind === "path" ? `path.${name}` : order[kind]?.[i]));
+    r.source = rewriteTryitPaths(r.source, (name) => generated(`tryit.path.${name}`)?.sentences || null);
     for (const line of r.skipped) skipped.push(`${pg.rel}:${line}: a multi-paragraph description; put the generated sentences in by hand`);
     const next = fixCollapsibleTitles(r.source, pageSentences(r.source).collapsibles);
     if (next !== pg.source) {
