@@ -48,7 +48,17 @@ const PAGES = [
   { path: 'annotations/items/get-annotate-detail', method: 'GET', codes: ['403', '404', '409'], text: 'the IDs of the next and previous items', path_params: { queue_id: U(56), item_id: U(57) } },
   { path: 'dataset-evals/create-custom-eval-template', method: 'POST', codes: ['400'], text: 'left out of the eval template lists', absent: 'dashboard UI', expand: true },
   { path: 'run-tests/updateevalconfig', method: 'POST', codes: ['400', '404'], text: 'Required when run is true', path_params: { run_test_id: U(58), eval_config_id: U(59) } },
+  // Fix round 1 of the r77 verify (2026-10-23): the analytics tables are ParamFields now, the KPI and
+  // call-detail fields were re-read against the code, and updatepersona's description has no
+  // emptiness claim.
+  { path: 'simulation-analytics/runs', method: 'GET', codes: [], text: ['Number of results per page. Defaults to 10.', 'One of run_test_name, execution_id or call_execution_id is required.'], auth: false },
+  { path: 'simulation-analytics/metrics', method: 'GET', codes: [], text: 'Returns aggregated metrics for that execution.', auth: false },
+  { path: 'test-executions/getkpis', method: 'GET', codes: ['404'], text: ['Average response time in milliseconds.', 'Average agent latency in milliseconds.'], absent: ['Average response time in seconds', 'Average agent latency in seconds'], path_params: { test_execution_id: U(60) } },
+  { path: 'test-executions/getcallexecutiondetails', method: 'GET', codes: ['404'], text: ['User interruptions per minute.', 'name the speaker in speaker_role'], path_params: { call_execution_id: U(61) }, expand: true },
+  { path: 'datasets/columns/get-column-config', method: 'GET', codes: ['400', '404'], text: 'Names of the tools attached to the run prompt.', path_params: { column_id: U(62) }, expand: true },
+  { path: 'run-tests/compareevalsummaries', method: 'GET', codes: ['400', '404'], text: 'execution_ids', path_params: { run_test_id: U(63) } },
 ];
+PAGES.find((p) => p.path === 'personas/updatepersona').absent = ['Non-empty'];
 // Every ParamField page names the Keys page for its keys, and none says "under Settings".
 for (const pg of PAGES) {
   if (pg.auth === false) continue;
