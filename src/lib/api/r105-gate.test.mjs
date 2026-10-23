@@ -178,6 +178,10 @@ test('a verifier signature replaces the writer review of the entries it names, a
   assert.equal(signReviews(ledger, one, 'verifier:other', new Set(hashes)).reviews[hashes[0]].by, 'verifier:vp8');
   // A verifier names what it read: no --only, no signature.
   assert.throws(() => signReviews(ledger, writer, 'verifier:vp8'), /signs only the entries it read/);
+  // A verdict quotes 16-digit prefixes: a unique prefix signs its entry; a short or unknown one does not.
+  const pre = signReviews(ledger, writer, 'verifier:vp8', new Set([hashes[2].slice(0, 16), 'abc', '0'.repeat(16)]));
+  assert.deepEqual(pre.signed, [hashes[2]]);
+  assert.deepEqual(pre.unknown, ['abc', '0'.repeat(16)]);
   // The JSON written has no bookkeeping keys.
   assert.deepEqual(Object.keys(JSON.parse(JSON.stringify(one))).sort(), ['$comment', 'ledger', 'reviews']);
 });

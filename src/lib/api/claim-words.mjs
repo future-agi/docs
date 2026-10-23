@@ -17,8 +17,8 @@
  *   - A sentence that states a requirement (REQUIREMENT below: "must", "is required", "required when",
  *     "requires `x`", "is refused", "rejects", "at least one of"; a negated one, "does not require",
  *     "not refused", states none) cites, at every location, a token that enforces something (ENFORCES:
- *     a raise, a ValidationError, an error response or a 4xx status, a serializer field or a strict
- *     serializer, required=True, a min/max or allow_*=False, an error message, a uniqueness constraint,
+ *     a raise, a ValidationError, an error response or a 4xx status, a strict serializer,
+ *     required=True, a min/max or allow_*=False, an error message, a uniqueness constraint,
  *     a lookup that fails, `if not`, a comparison, `.exists()`). A token that only computes a value
  *     enforces nothing.
  *
@@ -78,9 +78,11 @@ const NEGATED = /\b(?:does|do|did)\s+not\s+(?:require|refuse|reject|need)\b|\bno
 export const ENFORCES = Object.freeze([
   /\braise\b/, /ValidationError/, /is_valid\(\s*raise_exception\s*=\s*True/,
   /\b(?:bad_request|forbidden_response|not_found|error_response|custom_error_response|validation_error_response|unprocessable\w*|conflict\w*|payment_required\w*|too_large\w*)\b/,
-  /HTTP_4\d\d|status\s*=\s*4\d\d|\b4\d\d\b/,
+  /HTTP_4\d\d|status(?:_code)?\s*=\s*4\d\d|\b(?:status|code|answers?|returns?)\D{0,12}4\d\d\b/i,
   /\brequired\s*=\s*True\b/, /\b(?:min|max)_(?:length|value)\s*=/, /\ballow_(?:null|blank|empty)\s*=\s*False\b/,
-  /=\s*serializers\.\w*Field\(|\bStrict\w*Serializer\b/,
+  // A strict serializer refuses unknown keys. A bare field declaration (`x = serializers.BooleanField(`)
+  // enforces nothing the token shows: cite the line with required=True, min_length or the validator.
+  /\bStrict\w*Serializer\b/,
   /["'][^"']*\b(?:required|requires?|must|invalid|not allowed|cannot|can't|only|at least|exceed\w*|unknown|not found|does not|already|duplicate|exists?)\b[^"']*["']?/i,
   /get_error_message\(|objects\.get\(/, /\bunique/i,
   /get_object_or_404|DoesNotExist|PermissionDenied|NotFound|NotAuthenticated|AuthenticationFailed|APIException|FeatureUnavailable|check_ee_\w+/,

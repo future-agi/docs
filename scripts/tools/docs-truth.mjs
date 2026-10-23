@@ -15,7 +15,8 @@
  *       Record a review in docs-truth/reviews.json (src/lib/api/ledger-review.mjs) for every ledger
  *       entry no review covers (or only the entry hashes listed in the file), as read by `by`, and drop
  *       reviews of entries that are gone. Sign only what you read against its cited lines. A verifier
- *       must pass --only (the entries it read); its review replaces the writer's for those entries.
+ *       must pass --only (the entries it read: one entry hash per line, or a unique prefix of at least
+ *       12 hex digits); its review replaces the writer's for those entries.
  *       Exit 1 when the file lists a hash that is no current entry.
  *   node scripts/tools/docs-truth.mjs --reanchor --git repo --ref <new pin>
  *       Move each citation's line range to where its token stands at the new pin, set the ledger's
@@ -125,7 +126,7 @@ function main() {
     fs.writeFileSync(path.join(REPO, REVIEWS_FILE), `${JSON.stringify(next, null, 1)}\n`);
     const replaced = next.signed.filter((h) => before.reviews?.[h]).length;
     console.log(`${REVIEWS_FILE}: ${next.signed.length} review(s) recorded as ${by}${replaced ? ` (${replaced} replacing a writer's review)` : ''}; ${Object.keys(next.reviews).length} of ${Object.keys(ledger.sentences).length} entries reviewed`);
-    for (const h of next.unknown) console.error(`docs-truth: ${h} is no current ledger entry (not signed)`);
+    for (const h of next.unknown) console.error(`docs-truth: ${h} names no single current ledger entry (not signed)`);
     process.exit(next.unknown.length ? 1 : 0);
   }
   const b = loadBackendSource(sourceOptionsFromArgv());

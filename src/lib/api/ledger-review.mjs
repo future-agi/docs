@@ -74,8 +74,9 @@ export function checkReviews(ledger, reviews, { requireIndependent = false, veri
  * The reviews with `by` recorded for the entries `keys` (entry hashes; all unreviewed ones when null),
  * stale reviews dropped and the ledger hash set. A writer's signature never overwrites a review. A
  * verifier's signature needs `keys` (it names what it read) and replaces a writer's review of those
- * entries; an earlier verifier's review stands. Returns the review file, with `signed` (the hashes
- * recorded as `by`) and `unknown` (hashes in `keys` that are no current entry) beside it, not in it.
+ * entries; an earlier verifier's review stands. `keys` holds full entry hashes or unique prefixes of
+ * at least 12 hex digits. Returns the review file, with `signed` (the hashes recorded as `by`) and
+ * `unknown` (keys that name no current entry, or several) beside it, not in it.
  */
 export function signReviews(ledger, reviews, by, keys = null) {
   const verifier = /^verifier:/.test(String(by));
@@ -83,11 +84,24 @@ export function signReviews(ledger, reviews, by, keys = null) {
   const recs = {};
   const signed = [];
   const old = reviews?.reviews || {};
+  const all = Object.values(ledger?.sentences || {}).map(entryHash);
+  // A key is a full entry hash, or a prefix of at least 12 hex digits that names one entry (verdicts
+  // quote 16-digit prefixes); one that names none or several is reported, not signed.
+  const unknown = [];
+  let wanted = null;
+  if (keys) {
+    wanted = new Set();
+    for (const k of keys) {
+      const hits = /^[0-9a-f]{12,64}$/.test(k) ? all.filter((h) => h.startsWith(k)) : [];
+      if (hits.length === 1) wanted.add(hits[0]);
+      else unknown.push(hits.length ? `${k} (names ${hits.length} entries)` : k);
+    }
+  }
   const live = new Set();
   for (const e of Object.values(ledger?.sentences || {})) {
     const h = entryHash(e);
     live.add(h);
-    const mine = !keys || keys.has(h);
+    const mine = !wanted || wanted.has(h);
     const prior = old[h];
     if (prior && !(verifier && mine && !/^verifier:/.test(String(prior.by || '')))) recs[h] = prior;
     else if (mine) { recs[h] = { by, text: e.text }; signed.push(h); }
@@ -95,7 +109,7 @@ export function signReviews(ledger, reviews, by, keys = null) {
   const sorted = Object.fromEntries(Object.entries(recs).sort(([a], [b]) => a.localeCompare(b)));
   const file = { $comment: reviews?.$comment || 'Ledger reviews (src/lib/api/ledger-review.mjs): every docs-truth/sentences.json entry, by content hash, with who read it against its cited code.', ledger: ledgerHash(ledger), reviews: sorted };
   Object.defineProperty(file, 'signed', { value: signed, enumerable: false });
-  Object.defineProperty(file, 'unknown', { value: keys ? [...keys].filter((h) => !live.has(h)) : [], enumerable: false });
+  Object.defineProperty(file, 'unknown', { value: unknown, enumerable: false });
   return file;
 }
 

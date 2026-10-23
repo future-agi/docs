@@ -188,7 +188,11 @@ test('a requirement cites a token that enforces it', () => {
   assert.ok(!tokenEnforces('is_aggregation = attrs["eval_aggregation"] or attrs["span_aggregation"]'));
   assert.ok(!tokenEnforces('Column.objects.filter(dataset=dataset, deleted=False).values_list('));
   assert.ok(!tokenEnforces('page_size_query_param = "limit"'));
-  for (const t of ['if not is_aggregation and (start_date is None) != (end_date is None):', 'raise serializers.ValidationError(', 'return self._gm.bad_request(', '"language": "At least one language is required when multilingual is enabled."', 'limit = serializers.IntegerField(required=False, min_value=1, max_value=100)', 'class ScoreListQuerySerializer(StrictInputSerializer):', 'status.HTTP_409_CONFLICT,', 'name="unique_name_project_idx",', 'serializer.is_valid(raise_exception=True)']) assert.ok(tokenEnforces(t), t);
+  // The same false sentence cited to the flag's declaration: a bare field enforces nothing it shows.
+  assert.ok(!tokenEnforces('eval_aggregation = serializers.BooleanField(required=False, default=False)'));
+  assert.ok(!tokenEnforces('template_id = serializers.UUIDField('));
+  assert.ok(!tokenEnforces('name = serializers.CharField(max_length=450)'.replace('max_length=450', 'help_text="450 rows"')));
+  for (const t of ['if not is_aggregation and (start_date is None) != (end_date is None):', 'raise serializers.ValidationError(', 'return self._gm.bad_request(', '"language": "At least one language is required when multilingual is enabled."', 'limit = serializers.IntegerField(required=False, min_value=1, max_value=100)', 'class ScoreListQuerySerializer(StrictInputSerializer):', 'status.HTTP_409_CONFLICT,', 'required=True,', 'return Response(err, status=400)', 'name="unique_name_project_idx",', 'serializer.is_valid(raise_exception=True)']) assert.ok(tokenEnforces(t), t);
   const flag = ['At least one of `eval_aggregation` or `span_aggregation` must be `true`', 'reviewed', ['eval-tasks/eval-task-aggregations.mdx#query.eval_aggregation'], [cite('is_aggregation = attrs["eval_aggregation"] or attrs["span_aggregation"]')]];
   assert.match(checkClaimWords(ledgerOf([flag])).join(), /states a requirement, and no citation's token enforces one/);
   // Per location: a citation scoped to another location does not cover this one.
