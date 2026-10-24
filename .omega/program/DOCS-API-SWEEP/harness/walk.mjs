@@ -166,6 +166,12 @@ PAGES.push(
   { path: 'eval-tasks/get-eval-task', method: 'GET', codes: ['401', '404'], text: ['Stored JSON, [] by default.', 'Your Future AGI API key, used to authenticate requests.'], absent: ['Expanded details for each', 'under Settings', 'Keys page'], path_params: { id: U(82) } },
   { path: 'datasets/analytics/explanation-summary', method: 'GET', codes: ['400', '401', '404', '500'], text: ['The clusters, keyed by evaluation name.', 'Your Future AGI API key, used to authenticate requests.'], absent: ['each cluster carries', 'under Settings', 'Keys page'], path_params: { dataset_id: U(83) }, expand: true },
 );
+// The value-shape sweep (same round): list-scenarios dataset_column_config, get-scenario agent_type, eval_metrics.
+also('test-executions/getcallexecutiondetails', "a pending evaluation's entry is {}.", []);
+PAGES.push(
+  { path: 'scenarios/listscenarios', method: 'GET', codes: [], text: ['Keyed by column ID; [] when the scenario has no dataset. Each value holds: name, type. Each of them may be absent or null.', 'Your Future AGI API key, used to authenticate requests.'], absent: ['{name, type}', 'under Settings', 'Keys page'], expand: true },
+  { path: 'scenarios/getscenario', method: 'GET', codes: [], text: ["The agent definition's type, \"voice\" or \"text\" (\"voice\" when it sets none)", 'Your Future AGI API key, used to authenticate requests.'], absent: ['null if undetermined', 'Raw agent type value', 'under Settings', 'Keys page'], path_params: { scenario_id: U(84) } },
+);
 
 // A mock API: records every request and answers 200 {"status": true, "result": {}} with CORS.
 const seen = [];

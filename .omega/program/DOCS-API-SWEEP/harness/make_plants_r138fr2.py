@@ -114,6 +114,14 @@ P.append(['r138fr2-keys-form-prose', [[AN, NEW_AN_TEXT, f'{NEW_AN_TEXT} Field na
           {'ledger': {'text': 'Field names use the form `avg_<name>`', 'basis': 'reviewed', 'at': [AN_LOC], 'cite': cites(NEW_AN[0])}}], 'contract', 'caught'])
 P.append(['r138fr2-keys-each-entry-prose', [[AN, NEW_AN_TEXT, f'{NEW_AN_TEXT} Each entry has `avg_score` and `name`.'],
           {'ledger': {'text': 'Each entry has `avg_score` and `name`', 'basis': 'reviewed', 'at': [AN_LOC], 'cite': cites(NEW_AN[0])}}], 'contract', 'caught'])
+# The value-shape sweep's live instance (listscenarios dataset_column_config): an object's keys in braces.
+LS = A + 'scenarios/listscenarios.mdx'
+LS_LOC = 'scenarios/listscenarios.mdx#response.results.dataset_column_config'
+P.append(['r138fr2-keys-brace', [[LS, 'Keyed by column ID; `[]` when the scenario has no dataset.', 'Map of column ID → `{name, type}`.'],
+          {'ledger': {'text': 'Map of column ID → `{name, type}`', 'basis': 'reviewed', 'at': [LS_LOC], 'cite': cites('Keyed by column ID'), 'replaces': ['Keyed by column ID', '`[]` when the scenario has no dataset']}}], 'contract', 'caught'])
+# The code-example names come from fields, prose code spans, JSON blocks and the response example only: a
+# frontmatter key (`title:`) documents nothing.
+P.append(['r138fr2-example-frontmatter-key', [[AN, 'eval_averages = data["eval_averages"]', 'eval_averages = data["title"]']], 'contract', 'caught'])
 # A count that names another unit than the len() its citation counts.
 P.append(['r138fr2-count-items-skipped', [[AI, f'{NOW["duplicates"]}.', 'Number of items skipped because they were already in the queue.'],
           {'ledger': {'text': 'Number of items skipped because they were already in the queue', 'basis': 'reviewed', 'at': ['annotations/items/add-items.mdx#response.result.duplicates'], 'cite': cites(NOW['duplicates']), 'replaces': NOW['duplicates']}}], 'contract', 'caught'])

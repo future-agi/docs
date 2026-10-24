@@ -135,6 +135,19 @@ SHAPES = {
             p(TE, 'CallExecutionDetailSerializer.get_scenario_columns', '"data_type": dataset_column.data_type,'),
         ],
     },
+    A + 'scenarios/listscenarios.mdx': {
+        'status': 200,
+        'shape': {'schema': 'ScenarioListResponse', 'extra': {'results': {'array': {'schema': 'ScenarioResponse', 'extra': {
+            'dataset_column_config': {'map': every({'name': 'string', 'type': 'string'})},
+        }}}}},
+        'why': 'The swagger declares dataset_column_config as any. ScenarioResponseSerializer.get_dataset_column_config keys column_config by column ID, each value a dict literal set in a loop over the dataset\'s column order, and returns [] when the scenario has no dataset, so the keys are flagged (found by the value-shape sweep of fix round 2 after ruling 138).',
+        'proof': [
+            p('futureagi/simulate/serializers/response/scenarios.py', 'ScenarioResponseSerializer.get_dataset_column_config', 'column_config[f"{column.id}"] = {'),
+            p('futureagi/simulate/serializers/response/scenarios.py', 'ScenarioResponseSerializer.get_dataset_column_config', '"name": column.name,'),
+            p('futureagi/simulate/serializers/response/scenarios.py', 'ScenarioResponseSerializer.get_dataset_column_config', '"type": column.data_type,'),
+            p('futureagi/simulate/serializers/response/scenarios.py', 'ScenarioResponseSerializer.get_dataset_column_config', 'return []'),
+        ],
+    },
 }
 
 
