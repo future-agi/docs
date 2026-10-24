@@ -2564,8 +2564,52 @@ export const omegaNavigation: OmegaSection[] = [
             "href": "/docs/omega/reference/cli"
           },
           {
+            "title": "omega chat",
+            "href": "/docs/omega/reference/cli/chat"
+          },
+          {
+            "title": "omega code-worker",
+            "href": "/docs/omega/reference/cli/code-worker"
+          },
+          {
+            "title": "omega completions",
+            "href": "/docs/omega/reference/cli/completions"
+          },
+          {
+            "title": "omega context",
+            "href": "/docs/omega/reference/cli/context"
+          },
+          {
+            "title": "omega deployment",
+            "href": "/docs/omega/reference/cli/deployment"
+          },
+          {
+            "title": "omega init",
+            "href": "/docs/omega/reference/cli/init"
+          },
+          {
+            "title": "omega mcp",
+            "href": "/docs/omega/reference/cli/mcp"
+          },
+          {
+            "title": "omega provider",
+            "href": "/docs/omega/reference/cli/provider"
+          },
+          {
+            "title": "omega run",
+            "href": "/docs/omega/reference/cli/run"
+          },
+          {
+            "title": "omega serve",
+            "href": "/docs/omega/reference/cli/serve"
+          },
+          {
             "title": "omega speech-provider",
             "href": "/docs/omega/reference/cli/speech-provider"
+          },
+          {
+            "title": "omega worker",
+            "href": "/docs/omega/reference/cli/worker"
           },
           {
             "title": "Exit codes",
