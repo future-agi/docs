@@ -14,6 +14,8 @@
  *                                  a value dropdown, and a value list comes only from the generator;
  *                                  its type is type words (shown-text.mjs TYPE)
  *   a field's one-line text        no space before the closing tag, and a full stop at the end
+ *   the frontmatter                parses as the build parses it (js-yaml), to the same title and
+ *                                  description the truth gate reads (page-frontmatter.mjs)
  *   a ```json block                parses as JSON (no comments), and stands either inside the field it
  *                                  shows (a ParamField or ResponseField) or under a 2xx heading at the
  *                                  left margin, where page-contract.mjs compares its keys with the
@@ -30,6 +32,7 @@
 import { evaluateLiteral } from './page-contract.mjs';
 import { balancedEnd } from './page-text.mjs';
 import { TYPE } from './shown-text.mjs';
+import { frontmatterProblems } from './page-frontmatter.mjs';
 
 export const DATA_PROPS = new Set(['parameters', 'params', 'requestBody', 'responseExample', 'responseExamples', 'requestExample', 'example', 'hiddenFields', 'responseStatus', 'status', 'cols']);
 export const TRYIT_KEYS = new Set(['name', 'in', 'required', 'description', 'type']);
@@ -64,6 +67,8 @@ export function pageMarkupProblems(rel, source) {
   const src = String(source || '');
   const out = [];
   const at = (i) => `${rel}:${lineAt(src, i)}`;
+  // The frontmatter parses as the build parses it, to the title and description the gate read (page-frontmatter.mjs).
+  out.push(...frontmatterProblems(rel, src));
   const body = src.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, (m) => m.replace(/[^\n]/g, ' '));
   const code = withoutCode(body);
   const tagList = tags(code);

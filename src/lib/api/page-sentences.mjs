@@ -103,7 +103,7 @@ export function trailingComment(lang, line) {
 }
 
 /** The frontmatter: { title, description, end } (end: the offset after the closing ---). */
-function frontmatter(source) {
+export function frontmatter(source) {
   const fm = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(source);
   if (!fm) return { title: null, description: null, end: 0, lines: {} };
   const value = (key) => {
