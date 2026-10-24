@@ -391,8 +391,9 @@ function main() {
       // A citation into the page's view file stands in code the page's handler reaches (cite-scope.mjs).
       problems.push(...checkCiteScope(ledger, committed.pages || {}, atPin, undefined, evidence.endpointRefs || {}));
       // A conditional-presence sentence stands only on a test that drives both branches (ruling 138):
-      // each named test must be defined at the pin (offline, checkApiTruth checks the shape).
-      problems.push(...checkPresenceClaims(ledger, atPin).filter((p) => /test file|defines no/.test(p)));
+      // each named test must be defined at the pin and quote the keys the sentence names (offline,
+      // checkApiTruth checks the shape).
+      problems.push(...checkPresenceClaims(ledger, atPin).filter((p) => /test file|defines no|quotes none of|no cited test quotes/.test(p)));
       notes.push(...c.notes);
       cites = `re-read at ${String(ledger.commit).slice(0, 10)}${b.commit === ledger.commit ? '' : ` and found again at ${String(b.commit).slice(0, 10)}`}`;
     }
