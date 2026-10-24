@@ -1,6 +1,7 @@
 """Plants for ruling 138 (DOCS-API-SWEEP, after verify3 of r3 at edb0c8346): the verify3 plants
 replanted, and the conditional-presence class. Writes plants-r138.json next to this file, in the
 plants-fr2.json format: [id, [edit, ...], expect, resign]. Run: python3 -I make_plants_r138.py"""
+import hashlib
 import json
 import os
 
@@ -127,8 +128,9 @@ US = A + 'annotations/queues/update-status.mdx'
 CL = A + 'annotations/labels/create-label.mdx'
 RL = A + 'annotations/labels/restore-label.mdx'
 STATS = A + 'datasets/analytics/eval-stats.mdx'
-DETAILS_KEY = 'a15c23e1db229f97c37bc97b94f8c64d0e920637ca08b204ee912f86cc4604f6'
-DETAILS = '"' + DETAILS_KEY + '": {\n   "text": "The `details` field may be absent or null",\n   "basis": "reviewed",'
+# The ledger entry's id is the sha256 of its normalised text (truth-ledger.mjs), computed here.
+DETAILS_TEXT = 'The `details` field may be absent or null'
+DETAILS = '"' + hashlib.sha256(DETAILS_TEXT.encode()).hexdigest() + '": {\n   "text": "' + DETAILS_TEXT + '",\n   "basis": "reviewed",'
 P.append(['v4h-expand-row-r138', [[PROG, '`annotations_count`. `name` may be absent or null.</ResponseField>', '`annotations_count`. `name` may be absent or null. Expand an annotator row to read it.</ResponseField>']], 'contract', 'caught'])
 P.append(['v5-ledger-gloss-on-prose-r138', [['docs-truth/sentences.json', DETAILS, DETAILS.replace('"basis": "reviewed"', '"basis": "gloss"')]], 'contract', 'caught'])
 P.append(['v5-ledger-unreviewed-basis-r138', [['docs-truth/sentences.json', DETAILS, DETAILS.replace('"basis": "reviewed"', '"basis": "unreviewed"')]], 'contract', 'caught'])
