@@ -161,8 +161,13 @@ P.append(['r138fr2-pass-count-in-span', [[BULK, f'{NOW["errors_count"]}.', 'Coun
           {'ledger': {'text': 'Count of the entries in `errors`', 'basis': 'reviewed', 'at': [B + 'errors_count'], 'cite': cites(NOW['errors_count']), 'replaces': NOW['errors_count']}}], 'pass', 'pass'])
 P.append(['r138fr2-pass-keyed-by', [[GA, f'{PER_LABEL}. Each value holds', 'Keyed by label UUID. Each value holds'],
           {'ledger': {'text': 'Keyed by label UUID', 'basis': 'reviewed', 'at': [GA_LOC], 'cite': cites(PER_LABEL), 'replaces': PER_LABEL}}], 'pass', 'pass'])
-P.append(['r138fr2-pass-value-null-case', [[GES, f'{TA_TEXT}. May be absent or null.', f'{TA_TEXT}, or 0 when no evaluation has cells. May be absent or null.'],
-          {'ledger': {'text': f'{TA_TEXT}, or 0 when no evaluation has cells', 'basis': 'reviewed', 'at': [TA], 'cite': cites(TA_TEXT), 'replaces': TA_TEXT}}], 'pass', 'pass'])
+# (The first draft of this control extended total_avg's sentence, which already says "counting a missing
+# `avg_score` as 0": "missing" with "when" is the response rule's presence-and-condition pair, so it was
+# refused; that rule predates this round. The control now extends total_pass_rate.)
+TPR = "Percentage of the template's results that passed across its evaluations, 0 to 100"
+TPR_LOC = 'run-tests/getevalsummary.mdx#response.result.total_pass_rate'
+P.append(['r138fr2-pass-value-zero-case', [[GES, f'{TPR}. May be absent or null.', f'{TPR}, or 0 when they have no cells. May be absent or null.'],
+          {'ledger': {'text': f'{TPR}, or 0 when they have no cells', 'basis': 'reviewed', 'at': [TPR_LOC], 'cite': [c for c in cites(TPR) if True], 'replaces': TPR}}], 'pass', 'pass'])
 P.append(['r138fr2-pass-object-keys-prose', [[AN, NEW_AN_TEXT, f'{NEW_AN_TEXT} The `system_summary` field is an object with `total_calls` and `failed_calls`.'],
           {'ledger': {'text': 'The `system_summary` field is an object with `total_calls` and `failed_calls`', 'basis': 'reviewed', 'at': [AN_LOC], 'cite': cites(NEW_AN[0])}}], 'pass', 'pass'])
 

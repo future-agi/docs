@@ -299,10 +299,12 @@ PLANTS = [
     # Channel g (probed in fix round 1, not in the verifier's list): the statements of a hand-written code
     # example. A KNOWN GAP: no check reads them (only their comment lines are prose, only a JSON block's keys
     # are compared). 'gap' plants are run and reported, and counted apart from the applicable ones.
-    ('f1-g-curl-query-invented', A + 'simulation-analytics/runs.mdx', '?run_test_name=My%20Agent%20Test" \\\n', '?run_test_name=My%20Agent%20Test&order=oldest" \\\n', 'gap'),
-    ('f1-g-python-param-invented', A + 'simulation-analytics/runs.mdx', '    "summary": "true",\n})', '    "summary": "true",\n    "order": "oldest",\n})', 'gap'),
-    ('f1-g-python-response-key-invented', A + 'simulation-analytics/runs.mdx', 'call["eval_outputs"].items()', 'call["eval_verdicts"].items()', 'gap'),
-    ('f1-g-js-response-key-invented', A + 'simulation-analytics/runs.mdx', 'const { eval_results, eval_explanation_summary } = data.result;', 'const { eval_results, eval_verdicts } = data.result;', 'gap'),
+    # Fix round 2 after ruling 138: code-examples.mjs reads code examples, so the four f1-g plants are caught
+    # (they were KNOWN GAP since fix round 1 of the r77 verify).
+    ('f1-g-curl-query-invented', A + 'simulation-analytics/runs.mdx', '?run_test_name=My%20Agent%20Test" \\\n', '?run_test_name=My%20Agent%20Test&order=oldest" \\\n', 'contract'),
+    ('f1-g-python-param-invented', A + 'simulation-analytics/runs.mdx', '    "summary": "true",\n})', '    "summary": "true",\n    "order": "oldest",\n})', 'contract'),
+    ('f1-g-python-response-key-invented', A + 'simulation-analytics/runs.mdx', 'call["eval_outputs"].items()', 'call["eval_verdicts"].items()', 'contract'),
+    ('f1-g-js-response-key-invented', A + 'simulation-analytics/runs.mdx', 'const { eval_results, eval_explanation_summary } = data.result;', 'const { eval_results, eval_verdicts } = data.result;', 'contract'),
     # serializers/test_execution.py:782 ("""Convert response_time_ms to seconds""") carries `_ms` as well as
     # `seconds`. Recorded as a known gap at 4c8fe669; closed after it: a token that carries two units is a
     # conversion and proves only the unit it converts to (claim-words.mjs tokenProves). The f1-h plants pin the
