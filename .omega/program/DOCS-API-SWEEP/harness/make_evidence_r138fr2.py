@@ -31,9 +31,12 @@ cloud = json.load(open(CLOUD)) if os.path.exists(CLOUD) else None
 base = 'e487b09cd1479c37ed98949dd695c1ecc3e4f999'
 commits = git('log', '--format=%h %s', f'{base}..HEAD').splitlines()
 plants = {
+    # The first local run of this round's plants: its one refused positive (r138fr2-pass-value-null-case) was
+    # replaced by r138fr2-pass-value-zero-case before the cloud run (see checks).
     'new_offline': summary(os.path.join(F, 'plants-new-offline.json')),
     'new_offline_resign': summary(os.path.join(F, 'plants-new-offline-resign.json')),
     'git_resign_subset': summary(os.path.join(F, 'plants-git-resign.json')),
+    'git_resign_before_fix': summary(os.path.join(F, 'plants-git-resign-before-fix.json')),
     'all_offline': summary(os.path.join(F, 'cloud/plants/plants-all-offline.json')),
     'all_offline_resign': summary(os.path.join(F, 'cloud/plants/plants-all-offline-resign.json')),
 }
@@ -72,6 +75,8 @@ ev = {
         'presence paraphrases': 'presence-claims.mjs widerClaim, after the earlier forms: ALONE ("for score templates alone"), NULL_UNLESS (a sentence that opens "Null unless ... <kind>"), KIND_LACKS ("Pass/Fail templates lack/omit it"), ONLY_KIND ("Only score templates send this"), ABSENT_FROM ("Absent from Pass/Fail summaries"). A value\'s null case ("UUID of the agent, or `null` if using a prompt template") and "excluded from both rollups" (what a sum counts) stay.',
         'cited tests': 'presence-claims.mjs under --git: each cited test\'s body (def to the next line at its indentation) must quote a key the sentence names in a code span or its `branches` names, and the cited tests together every key the sentence names. Lexical: what the test asserts about the key is the review\'s reading.',
         'keyed by': 'truth-gate.mjs WRAPPER_QUALIFIER gains "keyed by": beside a generated "Each value holds: ..." a sentence may say what a map is keyed by, which Holds cannot. A gloss that only names the object again still fails (truth-gate.test.mjs, plant r138fr2-wrapper-bare-gloss).',
+        'code examples': 'code-examples.mjs (wired into checkContracts): in every fenced block but JSON, a query parameter in a URL to the page\'s own endpoint or a params literal must be a query parameter the page documents, and a key an example reads (a subscript of a value, .get(), a destructuring) must be a name the page documents outside its code examples (a field name, a key of its response example or a JSON block, a prose code span, or the envelope status and result). It ties examples to the page; whether the backend sends a key is the contract check\'s. 0 problems on the committed pages.',
+        'wiring bug found by a plant': 'The first --git plant run missed vfy9-tests-wrong-test: api-contract-check kept only the "test file" and "defines no" lines of checkPresenceClaims under --git, so the new body check was computed and dropped. 679dd81f passes its two messages through; the plant is caught and the two real tests entries pass. The unit tests had passed, because they call checkPresenceClaims directly; the plant is what reads the CLI.',
         'plants harness': 'plants.py signs a positive control\'s planted entries in both runs (a reviewer signs true text); before, a control that adds an entry passed only with RESIGN=1. No negative changed.',
     },
     'verdict_findings': {
@@ -79,7 +84,7 @@ ev = {
         'P3 presence paraphrases': 'Fixed for the quoted forms: the eight quoted paraphrases are refused (presence-claims.test.mjs; plants vfy9-p-*). The probe\'s other 20 were not quoted in the verdict; the rule names the forms used, and a conditional claim worded otherwise is held by the review.',
         'P3 a cited test that drives another branch': 'Fixed lexically: under --git the cited test\'s body must quote the keys the sentence names (plant vfy9-tests-wrong-test, caught under --git). Whether the test drives both branches is still the review\'s reading.',
         'P3 eval-stats null item': 'Hedged: get_eval_stats returns None for a template whose output is none of Pass/Fail, score, choices or reason (no else branch), and DatasetEvalStatsView extends final_data with every result; result now reads "An item may be `null`, as it is for a template whose output type is none of `Pass/Fail`, `score`, `choices` and `reason`." Whether fid_score or clip_score can be attached to a dataset was not proven either way, so the hedge stays.',
-        'P3 code examples; scenario_columns': 'scenario_columns: its values\' keys now come from a refined shape ("Each value holds: `value`, `visible`, `dataset_column_id`, `dataset_id`, `column_name`, `data_type`. Each of them may be absent or null."). The four f1-g code-example plants stay KNOWN GAP: no check reads code examples (carried).',
+        'P3 code examples; scenario_columns': 'Fixed: code-examples.mjs reads every fenced block but JSON (design.code examples), and the four f1-g plants, KNOWN GAP since fix round 1 of the r77 verify, are caught offline and re-signed (cloud job). scenario_columns: its values\' keys now come from a refined shape ("Each value holds: `value`, `visible`, `dataset_column_id`, `dataset_id`, `column_name`, `data_type`. Each of them may be absent or null."), after "The call\'s dataset row, keyed by column name."',
         'RECORD': 'Unchanged and still held; the generator restores generated sentences byte for byte (docs-truth --write is a no-op on the tree).',
         'OWED independent review': 'Still owed to a verifier (see owed). 12 entries changed this round, listed first in r138fr2/review-sheet.json; the 16 hashes the verifier confirmed are all still current entries (none of them changed). The six refined shapes in backend-evidence.json are code-cited, not ledger entries: --git re-reads every needle; a reader should check the why of each.',
     },
@@ -96,6 +101,7 @@ ev = {
     ],
     'plants': {**plants, 'rules': PLANT_RULES},
     'cloud': cloud,
+    'tested_head_note': 'The cloud job ran at 7bf52b1c (suites, build, pagefind, dist checks, walk, every plant offline and re-signed). After it, 679dd81f changed scripts/tools/api-contract-check.mjs only in its --git branch, and the evidence commit adds only .omega files; no page, data, ledger or library file changed. The offline gate, the --git gate and the --git plant subset were rerun locally at 679dd81f.',
     'checks': checks,
     'reviews': {'writer': 'writer:docs-api-sweep-r138fr2 signed the 12 entries this round changed, each read against its cited lines at ea12cc3f44', 'sheet': '.omega/program/DOCS-API-SWEEP/r138fr2/review-sheet.json', 'hashes': '.omega/program/DOCS-API-SWEEP/r138fr2/review-hashes.txt'},
     'limitations': [
@@ -103,7 +109,7 @@ ev = {
         'The count rule fires only when a citation at that location counts with len() or .count(); a count cited to another line is held by the review (plant r138fr2-count-cite-swapped, KNOWN GAP).',
         'A value-shape claim that names no key ("Flat key-value map of averaged eval scores") is not read by any check (plant vfy9-f1-analytics-flat-alone, KNOWN GAP); the review holds it.',
         'The cited-test check is lexical (the body quotes the keys); whether the test drives both branches is the review\'s reading.',
-        'The four f1-g code-example plants remain KNOWN GAP: no check reads code examples.',
+        'code-examples.mjs reads only URLs to the page\'s own endpoint, params literals, subscripts, .get() and destructurings; a request body key in an example (json={...}) and a key read any other way are not compared.',
         'The independent ledger review is the verifier\'s (ruling 138 item 4).',
     ],
     'owed': [
