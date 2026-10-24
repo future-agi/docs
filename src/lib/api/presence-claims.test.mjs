@@ -55,3 +55,49 @@ test('the gate refuses a conditional-presence entry, signed or not, unless it na
   assert.match(checkPresenceClaims(ledger(entry('Omitted when there are none', [R], { tests: [{ file: 'x.py', name: 'errors' }] }))).join(), /tests must be/);
   assert.match(checkPresenceClaims(tested, () => { throw new Error('gone'); }).join(), /test file .* is not in the backend/);
 });
+
+// Verify after ruling 138 (2026-10-24), findings 2 and 3 (P3): the verifier's eight plants (vfy8-*) and the
+// paraphrases of its probe, each with the rule that now refuses it; the true sentences the pages keep pass.
+test('wider forms: case leads, presence with a preposition, and prose with other verbs fail in both slot kinds', () => {
+  const E = 'dataset-evals/get-eval-structure.mdx#response.result.api_key_available';
+  const IDX = 'index.mdx#prose';
+  const refused = [
+    [R, 'Absent for a batch with no errors', 'binds a presence word to a preposition'], // vfy8-absent-for
+    [R, 'Not sent for a batch with no errors', 'binds a presence word to a preposition'], // vfy8-not-sent-for
+    [R, 'Missing for a batch with no errors', 'binds a presence word to a preposition'], // vfy8-missing-for
+    [E, 'Preset evals: whether the organization has an OpenAI API key saved', 'names a case before a colon'], // vfy8-case-colon-lead
+    [E, 'Carried only by preset evals', 'binds presence to a condition'], // vfy8-carried-only-by
+    [IDX, '`details` is there only when the error has field-level details', 'binds presence to a condition'], // vfy8-there-only-when
+    [IDX, '`details` comes back only when the error has field-level details', 'binds presence to a condition'], // vfy8-comes-back-only-when
+    [IDX, 'Errors without field-level details carry a `message` field instead', 'says an object has one key in place of another'], // vfy8-instead-prose
+    [IDX, 'Errors without field-level details have no `details` key', 'says an object lacks a named key'], // vfy8-has-no-key
+    [R, 'Pass/Fail templates: percentage of calls that passed, 0 to 100', 'names a case before a colon'],
+    [R, 'Score templates have `total_avg` and choices templates `total_choices_avg` instead', 'says a kind of object has a named key'],
+    [R, 'Omitted for successful batches', 'binds a presence word to a preposition'], [R, 'Left out on success', 'binds a presence word to a preposition'],
+    [R, 'Dropped under preview mode', 'binds a presence word to a preposition'], [R, 'Not included for spans that succeeded', 'binds a presence word to a preposition'],
+    [E, 'Set only for preset evals', 'binds presence to a condition'], [E, 'Shows up only for score templates', 'binds presence to a condition'],
+    [E, 'Comes back only with `run=true`', 'binds presence to a condition'], [E, 'Available only on the preset path', 'binds presence to a condition'],
+    [E, 'Reported only if the run failed', 'binds presence to a condition'], [E, 'For preset evals, whether a key is saved', 'opens on a condition about the field'],
+    [E, 'With `run=true`, the execution id', 'opens on a condition about the field'], [E, 'Numeric labels: average Pearson correlation between annotators, or null', 'names a case before a colon'],
+    [IDX, 'Its fields depend on the template\'s output type', 'says an object\'s contents depend on something'],
+    [IDX, 'Each entry includes pass/fail counts, rates, or score percentiles depending on the eval type', 'says an object\'s contents depend on something'],
+    [IDX, 'Same response but without `eval_explanation_summary`', 'says an object lacks a named key'], [IDX, 'A Pass/Fail template has `total_pass_rate`', 'says a kind of object has a named key'],
+    [IDX, 'Numeric and star labels carry `correlation`', 'says a kind of object has a named key'], [IDX, '`next_cursor` is given only when more items match', 'binds presence to a condition'],
+    [IDX, 'The response carries `warnings` only if some configs failed', 'binds presence to a condition'], [IDX, '`errors` shows up only on a partial failure', 'binds presence to a condition'],
+    [IDX, 'A failed import returns no `rows_added`', 'says an object lacks a named key'], [IDX, 'The keys vary by output type', 'says an object\'s contents depend on something'],
+    [IDX, 'Do not assume `x` is present; it is carried only by preset evals', 'says a named key is present or absent under a condition'],
+  ];
+  for (const [loc, t, why] of refused) assert.equal(presenceClaim(t, loc), why, t);
+  const kept = [
+    ['x.mdx#response.result.type', 'Label type: `text`, `numeric` or `categorical`'], ['x.mdx#response.previous', 'Always null: this endpoint returns only the first page'],
+    ['x.mdx#response.result.output_type', 'The template output type: `Pass/Fail`, `score` or `choices`'], ['x.mdx#response.status', 'Confirmation of successful deletion: `"Scenario deleted successfully"`'],
+    ['x.mdx#response.results.count', 'One entry is returned for each label'], ['x.mdx#response.result.output', 'The evaluation\'s statistics: `pass`, `fail`, `pass_count` and `fail_count` (Pass/Fail templates), the percentiles `p5` to `p100` (score templates), or other keys (choices and reason templates)'],
+    ['x.mdx#response.result.labels', 'Entries of different label types hold different keys'], ['x.mdx#response.result.labels.graph_data', 'Count of values per bucket (numeric labels), or each category\'s count divided by the total of all category counts (categorical labels)'],
+    ['x.mdx#response.result.total_avg', 'Average of the evaluations\' `avg_score`, weighted by their `total_cells`, counting a missing `avg_score` as 0'],
+    [P, 'Each entry has `record_index`, `span_id`, `label_id`, `warning`'], [P, 'Rate limits vary by account and endpoint'],
+    [P, 'An unexpected server error can return an HTML `500` response instead, so check the response\'s content type before you parse an error body as JSON'],
+    [P, 'Do not assume that `X-RateLimit-*` or `Retry-After` headers are present on API-key requests'], [P, 'Only fields included in the request are updated'],
+    [P, 'Analytics for an execution: the latest run'], [P, 'Each entry summarises one eval template, with its evaluations in `result`'],
+  ];
+  for (const [loc, t] of kept) assert.equal(presenceClaim(t, loc), null, t);
+});
