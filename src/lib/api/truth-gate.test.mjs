@@ -203,3 +203,14 @@ test('a sentence break inside parentheses does not split the sentence', () => {
   assert.deepEqual(splitSentences('First one; Second one. (Third one.) Fourth.'), ['First one', 'Second one', '(Third one.) Fourth']);
   assert.deepEqual(splitSentences('A `f(x)` call; Next.'), ['A `f(x)` call', 'Next']);
 });
+
+// Fix round 2 after ruling 138: "keyed by" joins what a sentence beside a generated Holds may add (a map's
+// keys, which Holds cannot say); a sentence that only names the object again still fails.
+test('beside a Holds, "keyed by" is a qualifier; a bare gloss is still refused', () => {
+  const src = `---\ntitle: "T"\ndescription: "D."\n---\n\n<ApiSection title="Response" status={200}>\n  <ResponseField name="rows" type="object">%s Each value holds: \`value\`, \`visible\`. Each of them may be absent or null.</ResponseField>\n</ApiSection>\n`;
+  const facts = new Map([['response.rows', { holds: { mode: 'value', keys: ['value', 'visible'], maybe: ['value', 'visible'] } }]]);
+  const keyed = 'The call\'s dataset row, keyed by column name.';
+  assert.equal(truth(src.replace('%s', keyed), facts, [[keyed, [LOC('response.rows')]]]), '');
+  const bare = 'The call\'s dataset row.';
+  assert.match(truth(src.replace('%s', bare), facts, [[bare, [LOC('response.rows')]]]), /names a wrapper field's object again/);
+});

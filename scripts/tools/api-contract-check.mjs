@@ -13,7 +13,9 @@
  * key the code does not provably always send carries the generated "May be absent or null." (the fill
  * rule's keys, response-keys.mjs, "Always included; may be null."), and no ledger sentence ties a
  * key's presence to a condition unless its entry names a backend test that drives both branches
- * (presence-claims.mjs; the test is re-read under --git).
+ * (presence-claims.mjs; the test is re-read under --git). No ledger sentence lists the keys of a
+ * response field's entries or object, or names another unit than the `len(x)` its count cites
+ * (entry-keys.mjs): those keys come from the generator over a declared shape.
  * api-route-check covers the method, the path and the path parameters with their types.
  *
  * Backend sources (scripts/tools/api-backend-source.mjs): the platform swagger, which drf-yasg
@@ -70,6 +72,7 @@ import { checkClaimWords } from '../../src/lib/api/claim-words.mjs';
 import { checkGlossWords } from '../../src/lib/api/gloss-words.mjs';
 import { checkUiClaims } from '../../src/lib/api/ui-claims.mjs';
 import { checkPresenceClaims } from '../../src/lib/api/presence-claims.mjs';
+import { checkEntryKeys } from '../../src/lib/api/entry-keys.mjs';
 import { evidencePresenceProblems } from '../../src/lib/api/evidence-presence.mjs';
 import { checkCiteScope } from '../../src/lib/api/cite-scope.mjs';
 import { apiNavGroups, shownTextProblems } from '../../src/lib/api/shown-text.mjs';
@@ -152,7 +155,7 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
       // The return rule (ruling 138 on code-cited shapes): with the backend's files, every key the shape
       // documents as always sent is in every success return of its builder, and every key a return
       // surely builds is in the shape (offline, truth-inputs.mjs checks the marks' form).
-      if (readFile) out.push(...evidencePresenceProblems(rel, ev.response, readFile).filter((p) => !/names no builder|maybe must be|maybe names|builder must be|is cited by no proof/.test(p)));
+      if (readFile) out.push(...evidencePresenceProblems(rel, ev.response, readFile, undefined, lookup).filter((p) => !/names no builder|maybe must be|maybe names|builder must be|is cited by no proof/.test(p)));
     }
     if (ev.body) {
       try { parseCompactShape(ev.body.shape, lookup); } catch (e) { out.push(`${EVIDENCE_FILE}: ${rel} body: ${e.message}`); }
@@ -266,7 +269,7 @@ export function checkApiTruth({ pages, sources, requests, views, evidence, looku
   const rv = reviews ? checkReviews(ledger, reviews, { requireIndependent, verifierRuns }) : { problems: [], stats: null };
   const r = checkTruth(inputs.pages, inputs.factsOf, ledger);
   const shown = sources.flatMap(({ rel, source }) => [...shownTextProblems(rel, source, nav), ...pageMarkupProblems(rel, source)]);
-  return { problems: [...inputs.problems, ...checkLedgerShape(ledger, pin), ...checkClaimWords(ledger), ...checkGlossWords(ledger, views || {}), ...checkUiClaims(ledger), ...checkPresenceClaims(ledger), ...rv.problems, ...r.problems, ...shown], stats: { ...r.stats, reviews: rv.stats } };
+  return { problems: [...inputs.problems, ...checkLedgerShape(ledger, pin), ...checkClaimWords(ledger), ...checkGlossWords(ledger, views || {}), ...checkUiClaims(ledger), ...checkPresenceClaims(ledger), ...checkEntryKeys(ledger), ...rv.problems, ...r.problems, ...shown], stats: { ...r.stats, reviews: rv.stats } };
 }
 
 export const NAV_FILE = 'src/lib/navigation.ts';

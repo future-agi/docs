@@ -128,7 +128,8 @@ const andList = (keys) => {
  */
 export function maybeSentence({ keys = [], maybe = [] } = {}) {
   if (!maybe.length) return null;
-  if (maybe.length === keys.length) return 'Each of them may be absent or null';
+  // One key: "`total_rows` may be absent or null", not "Each of them ..." (fix round 2 after ruling 138).
+  if (maybe.length === keys.length && keys.length > 1) return 'Each of them may be absent or null';
   const sure = keys.filter((k) => !maybe.includes(k));
   if (maybe.length >= 4 && maybe.length > sure.length) return `Every key but ${andList(sure)} may be absent or null`;
   return `${andList(maybe)} may be absent or null`;
@@ -146,9 +147,12 @@ const DRF_PAGE = new Set(['count', 'next', 'previous', 'results']);
  * Problems: an inline object of an evidence response shape (below the top level, which is the
  * envelope or the paginator's) with a key no proof needle of that response quotes.
  */
-export function evidenceChildProblems(rel, response, where = 'src/data/api/backend-evidence.json') {
+export function evidenceChildProblems(rel, response, where = 'src/data/api/backend-evidence.json', lookup = null) {
   const out = [];
   if (!response?.shape) return out;
+  // An extra key the named schema already declares (`lookup`) refines that key's shape (an array's
+  // entries): the swagger proves the key; its new children are inline objects, quoted as below.
+  const declared = (schema) => { try { return new Set(Object.keys((lookup && lookup(schema))?.props || {})); } catch { return new Set(); } };
   const needles = (response.proof || []).map((p) => String(p?.needle || ''));
   const paginated = (response.proof || []).some((p) => /paginat/i.test(`${p?.needle || ''} ${p?.symbol || ''}`));
   const quoted = (k) => needles.some((n) => n.includes(`"${k}"`) || n.includes(`'${k}'`)) || (paginated && DRF_PAGE.has(k));
@@ -156,7 +160,8 @@ export function evidenceChildProblems(rel, response, where = 'src/data/api/backe
     if (!c || typeof c !== 'object') return;
     if ('array' in c) return walk(c.array, `${at}[]`, depth);
     if ('map' in c) return walk(c.map, `${at}{}`, depth);
-    if (c.extra) for (const [k, v] of Object.entries(c.extra)) { if (!quoted(k)) out.push(`${where}: ${rel} response: ${at ? `${at}.` : ''}${k} is added to ${c.schema} by the view, and no proof needle of the response quotes "${k}" (cite the line of the handler that sets it)`); walk(v, `${at ? `${at}.` : ''}${k}`, depth + 1); }
+    const known = c.extra ? declared(c.schema) : null;
+    if (c.extra) for (const [k, v] of Object.entries(c.extra)) { if (!quoted(k) && !known.has(k)) out.push(`${where}: ${rel} response: ${at ? `${at}.` : ''}${k} is added to ${c.schema} by the view, and no proof needle of the response quotes "${k}" (cite the line of the handler that sets it)`); walk(v, `${at ? `${at}.` : ''}${k}`, depth + 1); }
     if (!c.object || typeof c.object !== 'object') return;
     for (const [k, v] of Object.entries(c.object)) {
       if (depth > 0 && !quoted(k)) out.push(`${where}: ${rel} response: ${at}.${k} is a child of an inline object, and no proof needle of the response quotes "${k}" (cite the dict literal the handler returns)`);

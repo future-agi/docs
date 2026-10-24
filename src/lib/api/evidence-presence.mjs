@@ -51,11 +51,22 @@ export function evidenceObjects(shape) {
   return out;
 }
 
+/** The keys the named schema of a `{ schema, extra }` node declares (from `lookup`), or an empty Set. */
+function schemaKeys(lookup, name) {
+  if (!lookup || typeof name !== 'string') return new Set();
+  try { return new Set(Object.keys(lookup(name)?.props || {})); } catch { return new Set(); }
+}
+
 /**
  * Problems of the presence marks of one page's evidence response. `readFile` (the backend at --git)
- * runs the return rule; without it only the marks' form is checked.
+ * runs the return rule; without it only the marks' form is checked. `lookup` (the backend's named
+ * schemas) tells which keys of a `{ schema, extra }` node the schema already declares: an extra key the
+ * schema declares refines that key's shape (an array's entries, a map's values: entry-keys.mjs sends
+ * those key lists to the generator), and its presence stays the schema's, which response-serializers.mjs
+ * reads (DOCS-API-SWEEP fix round 2 after ruling 138); and a key the builder returns that the schema
+ * declares is the schema's too.
  */
-export function evidencePresenceProblems(rel, response, readFile = null, where = 'src/data/api/backend-evidence.json') {
+export function evidencePresenceProblems(rel, response, readFile = null, where = 'src/data/api/backend-evidence.json', lookup = null) {
   const out = [];
   if (!response?.shape) return out;
   const proofs = (response.proof || []).filter((p) => p && typeof p.file === 'string' && typeof p.symbol === 'string');
@@ -66,7 +77,8 @@ export function evidencePresenceProblems(rel, response, readFile = null, where =
     const maybe = o.node.maybe;
     if (maybe !== undefined && (!Array.isArray(maybe) || !maybe.every((k) => typeof k === 'string'))) { out.push(`${at}: maybe must be a list of its keys`); continue; }
     for (const k of maybe || []) if (!o.keys.includes(k)) out.push(`${at}: maybe names "${k}", which is not one of its keys (${o.keys.join(', ')})`);
-    const exempt = (k) => (o.depth === 0 && ENVELOPE.has(k)) || (paginated && DRF_PAGE.has(k));
+    const declared = o.node.schema ? schemaKeys(lookup, o.node.schema) : new Set();
+    const exempt = (k) => (o.depth === 0 && ENVELOPE.has(k)) || (paginated && DRF_PAGE.has(k)) || declared.has(k);
     const sure = o.keys.filter((k) => !exempt(k) && !(maybe || []).includes(k));
     const b = o.node.builder;
     if (b !== undefined && !isLink(b)) { out.push(`${at}: builder must be { file, symbol }`); continue; }

@@ -80,3 +80,24 @@ test('the envelope and the paginator\'s own keys need no builder; the extra of a
   const lookup = () => ({ kind: 'object', props: { id: { kind: 'string' } }, required: ['id'], optional: ['id'] });
   assert.deepEqual(parseCompactShape({ schema: 'Agent', extra: { versions: 'any' }, maybe: ['versions'] }, lookup).optional, ['id', 'versions']);
 });
+
+// Fix round 2 after ruling 138 (verify finding 1, P2): an array's entry keys move from hand sentences to
+// a code-cited shape, which overrides the shape of a key the swagger already declares (`errors`: an array
+// of any). Such a key keeps the schema's presence; a key the schema does not declare still needs a builder.
+test('an extra key the named schema declares refines its shape and keeps the schema\'s presence', () => {
+  const lookup = (name) => {
+    if (name !== 'BulkResult') throw new Error(`no schema ${name}`);
+    return { kind: 'object', props: { message: { kind: 'string' }, errors: { kind: 'array', items: { kind: 'any' } } }, required: ['message'], optional: ['errors'] };
+  };
+  const refine = { object: { status: 'boolean', result: { schema: 'BulkResult', extra: { errors: { array: { object: { record_index: 'integer', span_id: 'string' }, maybe: ['record_index', 'span_id'] } } } } } };
+  assert.deepEqual(evidencePresenceProblems('p.mdx', { shape: refine, proof: [] }, null, undefined, lookup), []);
+  // Without the schemas (or for a key the schema lacks) the old rule stands: a builder, or "maybe".
+  assert.match(evidencePresenceProblems('p.mdx', { shape: refine, proof: [] }).join('\n'), /result: "errors" would be documented as always sent/);
+  const added = { object: { status: 'boolean', result: { schema: 'BulkResult', extra: { invented: 'integer' } } } };
+  assert.match(evidencePresenceProblems('p.mdx', { shape: added, proof: [] }, null, undefined, lookup).join('\n'), /result: "invented" would be documented as always sent/);
+  // An entry key nothing proves always sent still needs "maybe".
+  const unflagged = { object: { status: 'boolean', result: { schema: 'BulkResult', extra: { errors: { array: { object: { record_index: 'integer' } } } } } } };
+  assert.match(evidencePresenceProblems('p.mdx', { shape: unflagged, proof: [] }, null, undefined, lookup).join('\n'), /result\.errors\[\]: "record_index" would be documented as always sent/);
+  // The generator lists the entries' keys, every one flagged.
+  assert.deepEqual(wrapperOf(parseCompactShape(refine, lookup).props.result.props.errors), { mode: 'item', keys: ['record_index', 'span_id'], maybe: ['record_index', 'span_id'] });
+});

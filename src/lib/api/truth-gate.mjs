@@ -50,7 +50,9 @@ const REQUEST_SLOT = /^(?:body|query|path|tryit)\./;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // What a hand sentence beside a generated Holds may add (verify after ruling 105, P3: "The archived
 // queue." beside delete-queue's Holds, basis reviewed, passed; the gate refused only a gloss there).
-export const WRAPPER_QUALIFIER = /\b(?:when|if|unless|only|null|empty|ordered|sorted|newest|oldest|first|last|page|paginated|none|at most|up to|by default)\b/i;
+// "Keyed by label ID": a map's Holds says what each value holds, not what its keys are (fix round 2 after
+// ruling 138, where label_distribution and scenario_columns moved their entry keys to the generator).
+export const WRAPPER_QUALIFIER = /\b(?:when|if|unless|only|null|empty|ordered|sorted|newest|oldest|first|last|page|paginated|none|at most|up to|by default|keyed by)\b/i;
 
 /**
  * What a hand sentence restates of the facts a field already shows: its default (a generated

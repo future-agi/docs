@@ -101,3 +101,58 @@ test('wider forms: case leads, presence with a preposition, and prose with other
   ];
   for (const [loc, t] of kept) assert.equal(presenceClaim(t, loc), null, t);
 });
+
+// Verify after fix round 1 of ruling 138 (2026-10-24), finding 2 (P3): the probe's quoted paraphrases,
+// each with the rule that now refuses it; the true sentences of the ledger still pass.
+test('the probe paraphrases: alone, null unless a kind, a kind that lacks or omits it, only a kind that sends it, absent from', () => {
+  const T = 'run-tests/getevalsummary.mdx#response.result.total_avg';
+  const PR = 'run-tests/getevalsummary.mdx#prose';
+  const refused = [
+    [T, 'Set for score templates alone', 'ties the key to a kind of object alone'],
+    [T, 'Null unless the template is a score template', 'ties null to a condition about a kind of object'],
+    [T, 'Pass/Fail templates lack it', 'says only some kinds of object carry the key'],
+    [T, 'The weighted average; Pass/Fail templates omit it', 'says only some kinds of object carry the key'],
+    [T, 'Only score templates send this', 'says only some kinds of object carry the key'],
+    [T, 'Absent from Pass/Fail summaries', 'says the key is absent from some objects'],
+    [PR, 'Pass/Fail templates lack `total_avg`.', 'says only some kinds of object carry the key'],
+    [PR, '`total_avg` is set for score templates alone.', 'ties the key to a kind of object alone'],
+  ];
+  for (const [loc, t, why] of refused) assert.equal(presenceClaim(t, loc), why, t);
+  const kept = [
+    [T, 'UUID of the associated agent definition, or `null` if using a prompt template'], [T, '`null` when no aggregatable rows exist (all errors / empty)'],
+    [T, 'Empty when the evaluation has no results, or when its first result is a score and none of its results is numeric'],
+    ['x.mdx#note', 'session-target eval runs (where there is no underlying span) are excluded from both rollups'],
+    [T, 'An item may be `null`, as it is for a template whose output type is none of `Pass/Fail`, `score`, `choices` and `reason`'],
+  ];
+  for (const [loc, t] of kept) assert.equal(presenceClaim(t, loc), null, t);
+});
+
+// Finding 3 (P3): a citation of an existing test that drives another branch passed (plant
+// vfy9-tests-wrong-test: test_execution_id_system_summary_populated for the summary=false sentence).
+test('under --git a cited test must quote a key the sentence or its branches name, and the tests every key the sentence names', () => {
+  const S = 'Same response but without `eval_explanation_summary` and `eval_explanation_summary_status` fields';
+  const file = 'futureagi/sdk/tests/test_analytics.py';
+  const src = [
+    'class TestSimulationAnalyticsView:',
+    '    def test_execution_id_system_summary_populated(',
+    '        self, client',
+    '    ):',
+    '        system_summary = client.get("/x").json()["result"]["system_summary"]',
+    '        assert system_summary["total_calls"] == 3',
+    '',
+    '    def test_summary_false_excludes_explanation(self, client):',
+    '        result = client.get("/x", {"summary": "false"}).json()["result"]',
+    '        assert "eval_explanation_summary" not in result',
+    '        assert "eval_explanation_summary_status" not in result',
+    '',
+  ].join('\n');
+  const read = (f) => { if (f === file) return src; throw new Error('no'); };
+  const at = ['simulation-analytics/analytics.mdx#prose'];
+  const right = [{ file, symbol: 'TestSimulationAnalyticsView', name: 'test_summary_false_excludes_explanation', branches: 'summary=false: asserts both keys are not in the result' }];
+  assert.equal(checkPresenceClaims(ledger(entry(S, at, { tests: right })), read).join(), '');
+  const wrong = [{ file, symbol: 'TestSimulationAnalyticsView', name: 'test_execution_id_system_summary_populated', branches: 'summary=false: asserts both keys are not in the result' }];
+  const out = checkPresenceClaims(ledger(entry(S, at, { tests: wrong })), read).join('\n');
+  assert.match(out, /test_execution_id_system_summary_populated quotes none of "eval_explanation_summary"/);
+  assert.match(out, /no cited test quotes "eval_explanation_summary_status"/);
+  assert.equal(checkPresenceClaims(ledger(entry(S, at, { tests: wrong }))).join(), '', 'offline: the shape only');
+});

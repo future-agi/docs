@@ -109,6 +109,25 @@ const INSTEAD = new RegExp(String.raw`\b(?:has|have|holds?|carr(?:y|ies)|contain
 // "Its fields depend on ...", "Each entry includes ... depending on the eval type".
 const DEPENDS = /\b(?:fields?|keys?|properties|contents?|includ\w*|holds?|has|have|carr\w*|contain\w*)\b[^.]*\b(?:depend(?:s|ing)?\s+on|var(?:y|ies)\s+(?:by|with)|differs?\s+by|according\s+to)\b/i;
 
+// Verify after fix round 1 of ruling 138 (2026-10-24, finding 2, P3): 28 of 32 fresh paraphrases passed,
+// among them "Set for score templates alone", "Null unless the template is a score template", "Pass/Fail
+// templates lack it", "The weighted average; Pass/Fail templates omit it", "Only score templates send
+// this", "Absent from Pass/Fail summaries", "Pass/Fail templates lack `total_avg`." and "`total_avg` is
+// set for score templates alone.". The forms they use, each refused below:
+//   a kind of object with "alone" ("for score templates alone");
+const ALONE = new RegExp(String.raw`\b${KINDS}\s+alone\b|\balone\s+(?:have|has|get|gets|carry|carries|send|sends|hold|holds)\b`, 'i');
+//   a sentence that opens on null unless a kind of object ("Null unless the template is a score
+//   template"); a value's null case ("UUID of the agent, or `null` if using a prompt template", "`null`
+//   when there are none") says what the key holds, not whether it is there, and stays;
+const NULL_UNLESS = new RegExp(String.raw`^\x60?null\x60?\s+(?:unless|except)\b[^.;]*\b${KINDS}`, 'i');
+//   a kind of object that lacks or leaves out the key ("Pass/Fail templates lack it", "... omit it");
+const KIND_LACKS = new RegExp(String.raw`\b${KINDS}\s+(?:do\s+not\s+|don't\s+|never\s+)?(?:lack|lacks|omit|omits|skip|skips|leave\s+out|leaves\s+out|drop|drops|miss|misses)\b`, 'i');
+//   only a kind of object sending it ("Only score templates send this");
+const ONLY_KIND = new RegExp(String.raw`\bonly\s+(?:[\w/-]+\s+){0,3}?${KINDS}\s+(?:send|sends|return|returns|carry|carries|have|has|hold|holds|get|gets|include|includes|set|sets|fill|fills|add|adds|report|reports)\b`, 'i');
+//   a presence word with "from" ("Absent from Pass/Fail summaries"); "excluded from both rollups" says
+//   which runs a sum counts, and stays.
+const ABSENT_FROM = /\b(?:absent|missing|omitted|not\s+(?:sent|returned|included|present))\s+from\b/i;
+
 /** The wider forms, in response and prose slots alike (verify after ruling 138). */
 function widerClaim(t) {
   if (PRESENCE_PREP.test(t) && !HEDGE.test(t)) return 'binds a presence word to a preposition';
@@ -118,6 +137,10 @@ function widerClaim(t) {
   if (HAS_NO.test(t) || WITHOUT_SPAN.test(t)) return 'says an object lacks a named key';
   if (INSTEAD.test(t)) return 'says an object has one key in place of another';
   if (DEPENDS.test(t)) return 'says an object\'s contents depend on something';
+  if (ALONE.test(t)) return 'ties the key to a kind of object alone';
+  if (NULL_UNLESS.test(t)) return 'ties null to a condition about a kind of object';
+  if (KIND_LACKS.test(t) || ONLY_KIND.test(t)) return 'says only some kinds of object carry the key';
+  if (ABSENT_FROM.test(t) && !HEDGE.test(t)) return 'says the key is absent from some objects';
   return null;
 }
 
@@ -145,6 +168,24 @@ export function presenceClaim(text, loc) {
 }
 
 const testsOf = (e) => (Array.isArray(e?.tests) ? e.tests : []);
+// What a cited test must assert (verify after fix round 1 of ruling 138, finding 3, P3: a citation of an
+// existing test that drives another branch passed every check): under --git each test's body quotes, as
+// a string literal, a key the sentence names in a code span or its `branches` names (snake_case), and
+// the tests together quote every key the sentence names. A lexical backstop: what the test asserts
+// about the key is the review's reading.
+const spanKeys = (text) => [...String(text).matchAll(/\x60([A-Za-z_]\w*)\x60/g)].map((m) => m[1]);
+const branchKeys = (text) => [...String(text || '').matchAll(/\b[A-Za-z]\w*_\w+\b/g)].map((m) => m[0]);
+const quotes = (body, k) => body.includes(`"${k}"`) || body.includes(`'${k}'`);
+/** The source of `def name(` in `src`, up to the next line indented no deeper than the def. */
+function testBody(src, name) {
+  const lines = String(src).split('\n');
+  const at = lines.findIndex((l) => new RegExp(String.raw`^\s*(?:async\s+)?def ${name}\(`).test(l));
+  if (at < 0) return '';
+  const depth = /^\s*/.exec(lines[at])[0].length;
+  let end = at + 1;
+  while (end < lines.length && (!lines[end].trim() || /^\s*/.exec(lines[end])[0].length > depth || /^\s*[)\]]/.test(lines[end]))) end++;
+  return lines.slice(at, end).join('\n');
+}
 const isTest = (t) => t && typeof t.file === 'string' && /\.py$/.test(t.file) && !t.file.startsWith('/') && typeof t.name === 'string' && /^test_\w+$/.test(t.name) && typeof t.branches === 'string' && t.branches.trim();
 
 /**
@@ -164,13 +205,19 @@ export function checkPresenceClaims(ledger, readFile = null, where = 'docs-truth
       continue;
     }
     if (!readFile) continue;
+    const bodies = [];
     for (const t of tests.filter(isTest)) {
       let text = null;
       try { text = readFile(t.file); } catch { text = null; }
       if (text === null || text === undefined) { out.push(`${where}: "${String(e.text).slice(0, 60)}": test file ${t.file} is not in the backend`); continue; }
       const cls = t.symbol ? pythonSymbolSource(text, t.symbol) : text;
-      if (!cls || !new RegExp(String.raw`^\s*(?:async\s+)?def ${t.name}\(`, 'm').test(cls)) out.push(`${where}: "${String(e.text).slice(0, 60)}": ${t.file} defines no ${t.name}${t.symbol ? ` in ${t.symbol}` : ''}`);
+      if (!cls || !new RegExp(String.raw`^\s*(?:async\s+)?def ${t.name}\(`, 'm').test(cls)) { out.push(`${where}: "${String(e.text).slice(0, 60)}": ${t.file} defines no ${t.name}${t.symbol ? ` in ${t.symbol}` : ''}`); continue; }
+      const body = testBody(cls, t.name);
+      bodies.push(body);
+      const named = [...new Set([...spanKeys(e.text), ...branchKeys(t.branches)])];
+      if (named.length && !named.some((k) => quotes(body, k))) out.push(`${where}: "${String(e.text).slice(0, 60)}": ${t.name} quotes none of ${named.map((k) => `"${k}"`).join(', ')} (the keys the sentence and its branches name), so it does not drive this claim (cite the test that asserts them)`);
     }
+    if (bodies.length) for (const k of spanKeys(e.text)) if (!bodies.some((b) => quotes(b, k))) out.push(`${where}: "${String(e.text).slice(0, 60)}": no cited test quotes "${k}", which the sentence names`);
   }
   return out;
 }
