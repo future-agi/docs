@@ -24,14 +24,29 @@ export function fencedBlocks(source) {
   return [...String(source).matchAll(FENCE)].map((m) => ({ lang: m[1] || '', code: m[2], line: String(source).slice(0, m.index).split('\n').length }));
 }
 
-/** Every name the page documents outside its code examples. */
-export function documentedNames(source) {
-  const outside = String(source).replace(FENCE, (m, lang) => (JSON_LANG.test(lang) ? m : ' '));
+/** The keys of a JSON-like value, at every depth. */
+function valueKeys(v, out = new Set()) {
+  if (Array.isArray(v)) for (const x of v) valueKeys(x, out);
+  else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { out.add(k); valueKeys(x, out); }
+  return out;
+}
+
+/**
+ * Every name the page documents outside its code examples: field names (each part), prose code spans,
+ * the keys of its JSON blocks and of its response example (`example`: readPageContract's evaluated
+ * responseExample value), and the envelope. (A bare `word:` in the page, a frontmatter key or a JSX
+ * attribute, is no documented key.)
+ */
+export function documentedNames(source, example = undefined) {
   const names = new Set(['status', 'result']);
+  const outside = String(source).replace(FENCE, ' ');
   for (const m of outside.matchAll(/<(?:ParamField|ResponseField)\b[^>]*?\b(?:name|body|query|path)="([^"]+)"/g)) for (const part of m[1].split('.')) names.add(part);
-  for (const m of outside.matchAll(/"([A-Za-z_][\w-]*)"\s*:/g)) names.add(m[1]);
-  for (const m of outside.matchAll(/\b([A-Za-z_]\w*)\s*:/g)) names.add(m[1]);
   for (const m of outside.matchAll(/`([A-Za-z_]\w*)`/g)) names.add(m[1]);
+  for (const b of fencedBlocks(source)) {
+    if (!JSON_LANG.test(b.lang)) continue;
+    for (const m of b.code.matchAll(/"([A-Za-z_][\w-]*)"\s*:/g)) names.add(m[1]);
+  }
+  for (const k of valueKeys(example)) names.add(k);
   return names;
 }
 
@@ -40,13 +55,13 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const endpointUrl = (endpoint) => new RegExp(String.raw`https?://[^\s"'\x60/]+${String(endpoint).split(/\{[^}]+\}/).map(esc).join(String.raw`[^/?\s"'\x60]+`)}\?([^\s"'\x60\\]+)`, 'g');
 
 /**
- * Problems of one endpoint page: `page` is { rel, source, endpoint, query: [names] } (readContractPages'
- * query and proseQuery joined).
+ * Problems of one endpoint page: `page` is { rel, source, endpoint, query: [names], example } (readContractPages'
+ * query and proseQuery joined, and its evaluated response example).
  */
-export function codeExampleProblems({ rel, source, endpoint, query = [] }) {
+export function codeExampleProblems({ rel, source, endpoint, query = [], example = undefined }) {
   const out = [];
   const q = new Set(query);
-  const names = documentedNames(source);
+  const names = documentedNames(source, example);
   for (const b of fencedBlocks(source)) {
     if (JSON_LANG.test(b.lang)) continue;
     const at = `${rel}:${b.line}: the ${b.lang || 'code'} example`;

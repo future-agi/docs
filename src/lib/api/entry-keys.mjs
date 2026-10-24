@@ -52,6 +52,9 @@ const LEAD_VERB = new RegExp(String.raw`^(?:it\s+)?(?:contains?|includes?|carrie
 // "`record_index` and `error` are set on every entry", "Each entry's keys: `a`, `b`".
 const KEYS_ON_EACH = new RegExp(String.raw`^(${LIST})\s+(?:is|are)\s+(?:always\s+)?(?:set|present|included|sent|there|given|filled)\s+(?:on|in|for)\s+(?:each|every|all)\b`, 'i');
 const EACH_KEYS = new RegExp(String.raw`\b(?:each|every)\b[^.;]{0,40}?\bkeys?\b\s*(?::|are|include|includes)\s*${FILL}(${LIST})`, 'i');
+// "Map of column ID → `{name, type}`": an object's keys written as a brace list in a code span (fix round 2
+// after ruling 138, the value-shape sweep over free-form fields).
+const BRACE = /\x60\{\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)+)\s*\}\x60/;
 // "Keys follow the pattern `avg_{eval_name}`", "field names use the form ...": the form of every key.
 const KEY_FORM = /\b(?:keys?|(?:key|field)\s+names?|fields?)\s+(?:all\s+)?(?:follow|use|match|take|have|are\s+in|are\s+of)\s+the\s+(?:pattern|form|format|shape|scheme)\b/i;
 
@@ -69,7 +72,9 @@ export function keyListClaim(text, loc) {
   if (each) return { why: 'lists the keys every entry holds', keys: spans(each[1]) };
   if (!response) return null;
   const obj = OBJECT_WITH.exec(t) || LEAD_VERB.exec(t);
-  return obj ? { why: 'lists the keys the object holds', keys: spans(obj[1]) } : null;
+  if (obj) return { why: 'lists the keys the object holds', keys: spans(obj[1]) };
+  const brace = BRACE.exec(t);
+  return brace ? { why: 'lists an object\'s keys in braces', keys: brace[1].split(',').map((x) => x.trim()) } : null;
 }
 
 const COUNT_LEAD = /^(?:the\s+)?(?:total\s+)?(?:number|count)\s+of\b|^how\s+many\b/i;

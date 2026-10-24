@@ -254,7 +254,7 @@ export function checkContracts(pages, contracts, evidence, readFile = null, look
     const fields = new Set([...(pg.request.body || []), ...(pg.request.query || [])].map((f) => f.path));
     problems.push(...checkStatusConditions(pg.rel, pg.request.source, fields, evidence.pages?.[pg.rel]?.statusConditions));
     // Code examples name only the query parameters and keys the page documents (code-examples.mjs).
-    problems.push(...codeExampleProblems({ rel: pg.rel, source: pg.request.source, endpoint: pg.endpoint, query: [...pg.query, ...(pg.proseQuery || [])] }));
+    problems.push(...codeExampleProblems({ rel: pg.rel, source: pg.request.source, endpoint: pg.endpoint, query: [...pg.query, ...(pg.proseQuery || [])], example: pg.example?.present && !pg.example?.error ? pg.example.value : undefined }));
   }
   if (pages.length > 1) for (const ref of Object.keys(evidence.endpointRefs || {})) if (!usedRefs.has(ref)) problems.push(`${EVIDENCE_FILE}: endpointRefs ${ref} is on no API page`);
   return { pages: pages.length, checked, problems, verified: Boolean(readFile) };

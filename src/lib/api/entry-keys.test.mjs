@@ -20,6 +20,7 @@ test('response slots: a key list of every entry or of the object fails, however 
     'Entries carry `record_index` and `error`', 'The items have `id` and `name`', 'Errors all include `record_index`',
     'Contains `record_index` and `error`', 'It includes the keys `id` and `name`', '`record_index` and `error` are set on every entry',
     'Each entry\'s keys: `record_index`, `error`', 'Every item\'s keys are `id` and `name`', 'An array of objects with `id` and `name`',
+    'Map of column ID → `{name, type}`', // the value-shape sweep's live instance (listscenarios dataset_column_config)
   ];
   for (const t of refused) assert.ok(keyListClaim(t, R), t);
   const kept = [
@@ -28,6 +29,7 @@ test('response slots: a key list of every entry or of the object fails, however 
     'The evaluation\'s statistics: `pass`, `fail`, `pass_count` and `fail_count` (Pass/Fail templates), the percentiles `p5` to `p100` (score templates), or other keys (choices and reason templates)',
     'Entries of different label types hold different keys', 'Each entry summarises one eval template, with its evaluations in `result`',
     'An item may be `null`, as it is for a template whose output type is none of `Pass/Fail`, `score`, `choices` and `reason`', 'Item counts by status (e.g. `{"pending": 50}`)',
+    '`object` mapping each observed choice to its occurrence percentage, e.g. `{"positive": 62.5, "neutral": 25.0}`', 'Empty object (`{}`) means all spans',
   ];
   for (const t of kept) assert.equal(keyListClaim(t, R), null, t);
   assert.deepEqual(keyListClaim('Each entry has `record_index`, `span_id`, and an error message field', R).keys, ['record_index', 'span_id']);
