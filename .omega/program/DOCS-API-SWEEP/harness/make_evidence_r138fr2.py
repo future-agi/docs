@@ -105,7 +105,7 @@ ev = {
     ],
     'plants': {**plants, 'rules': PLANT_RULES},
     'cloud': cloud,
-    'tested_head_note': 'Two cloud jobs: j-20261024t0928-2583ba at 7bf52b1c, and j-20261024t1026-f23534 at the head after the value-shape sweep (see cloud.head), each running the suites, build, pagefind, dist checks, the walk and every plant offline and re-signed. The --git gate and the --git plant subset were run locally at that head. Commits after it add only .omega evidence files.',
+    'tested_head_note': 'Two cloud jobs with results: j-20261024t0928-2583ba at 7bf52b1c, and j-20261024t1145-8bafd8 at 58915741, the head after the value-shape sweep and the cite-scope fix (one job between them lost its Spot VM twice), each running the suites, build, pagefind, dist checks, the walk and every plant offline and re-signed. The --git gate and the --git plant subset were run locally at that head. Commits after it add only .omega evidence files.',
     'checks': checks,
     'reviews': {'writer': 'writer:docs-api-sweep-r138fr2 signed the 17 entries this round changed, each read against its cited lines at ea12cc3f44', 'sheet': '.omega/program/DOCS-API-SWEEP/r138fr2/review-sheet.json', 'hashes': '.omega/program/DOCS-API-SWEEP/r138fr2/review-hashes.txt'},
     'limitations': [
