@@ -16,6 +16,8 @@
  * (presence-claims.mjs; the test is re-read under --git). No ledger sentence lists the keys of a
  * response field's entries or object, or names another unit than the `len(x)` its count cites
  * (entry-keys.mjs): those keys come from the generator over a declared shape.
+ * A code example sends only the query parameters, and reads only the keys, the page documents
+ * (code-examples.mjs).
  * api-route-check covers the method, the path and the path parameters with their types.
  *
  * Backend sources (scripts/tools/api-backend-source.mjs): the platform swagger, which drf-yasg
@@ -73,6 +75,7 @@ import { checkGlossWords } from '../../src/lib/api/gloss-words.mjs';
 import { checkUiClaims } from '../../src/lib/api/ui-claims.mjs';
 import { checkPresenceClaims } from '../../src/lib/api/presence-claims.mjs';
 import { checkEntryKeys } from '../../src/lib/api/entry-keys.mjs';
+import { codeExampleProblems } from '../../src/lib/api/code-examples.mjs';
 import { evidencePresenceProblems } from '../../src/lib/api/evidence-presence.mjs';
 import { checkCiteScope } from '../../src/lib/api/cite-scope.mjs';
 import { apiNavGroups, shownTextProblems } from '../../src/lib/api/shown-text.mjs';
@@ -250,6 +253,8 @@ export function checkContracts(pages, contracts, evidence, readFile = null, look
     for (const u of r.used) usedRefs.add(u);
     const fields = new Set([...(pg.request.body || []), ...(pg.request.query || [])].map((f) => f.path));
     problems.push(...checkStatusConditions(pg.rel, pg.request.source, fields, evidence.pages?.[pg.rel]?.statusConditions));
+    // Code examples name only the query parameters and keys the page documents (code-examples.mjs).
+    problems.push(...codeExampleProblems({ rel: pg.rel, source: pg.request.source, endpoint: pg.endpoint, query: [...pg.query, ...(pg.proseQuery || [])] }));
   }
   if (pages.length > 1) for (const ref of Object.keys(evidence.endpointRefs || {})) if (!usedRefs.has(ref)) problems.push(`${EVIDENCE_FILE}: endpointRefs ${ref} is on no API page`);
   return { pages: pages.length, checked, problems, verified: Boolean(readFile) };
