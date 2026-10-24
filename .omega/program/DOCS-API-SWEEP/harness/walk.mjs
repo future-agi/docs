@@ -108,7 +108,7 @@ also('annotations/items/add-items', 'Every key but added, duplicates, errors and
 also('run-tests/updateevalconfig', ['UUID of the test execution. Always included; may be null.', 'Note on the parallel tasks. Always included; may be null.'], 'Only present when');
 also('run-tests/addevalconfigs', 'Non-fatal issues encountered while processing individual configs. May be absent or null.', 'Only present if');
 PAGES.push(
-  { path: 'annotations/scores/get-scores-for-source', method: 'GET', codes: [], text: 'Every whole-item note written on the span, one per queue and annotator. May be absent or null.', absent: 'Only when source_type' },
+  { path: 'annotations/scores/get-scores-for-source', method: 'GET', codes: [], text: 'followed by older span notes from annotators who have none of those. May be absent or null.', absent: ['Only when source_type', 'Every whole-item note written on the span'] },
   { path: 'datasets/columns/get-column-details', method: 'GET', codes: [], text: 'May be absent or null.', absent: 'Absent when the ID', path_params: { dataset_id: U(71) }, expand: true },
   { path: 'datasets/columns/update-column-type', method: 'PUT', codes: ['400'], text: 'With preview: false the column is converted: message is', absent: 'the result is {', path_params: { dataset_id: U(72), column_id: U(73) } },
   { path: 'agent-versions/getversioncallexecutions', method: 'GET', codes: [], text: 'Always completed: the endpoint lists completed calls that have eval outputs.', absent: 'only completed returned', path_params: { agent_id: U(74), version_id: U(75) } },
