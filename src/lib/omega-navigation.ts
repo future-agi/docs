@@ -1239,6 +1239,10 @@ export const omegaNavigation: OmegaSection[] = [
             "href": "/docs/omega/how-to/models/use-vertex-ai"
           },
           {
+            "title": "Use an open model on Vertex AI",
+            "href": "/docs/omega/how-to/models/use-open-models-on-vertex-ai"
+          },
+          {
             "title": "Run the cookbook on your provider",
             "href": "/docs/omega/how-to/models/run-the-cookbook-on-your-provider"
           },
@@ -1550,6 +1554,10 @@ export const omegaNavigation: OmegaSection[] = [
           {
             "title": "SAP AI Core",
             "href": "/docs/omega/integrations/models/sap-ai-core"
+          },
+          {
+            "title": "Open models on Vertex AI (MaaS)",
+            "href": "/docs/omega/integrations/models/vertex-maas"
           },
           {
             "title": "IBM watsonx.ai",
