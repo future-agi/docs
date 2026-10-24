@@ -50,7 +50,7 @@ ev = {
     'lane': 'DOCS-API-SWEEP',
     'round': 'Fix round 1 after ruling 138 (verify at 7415476e: BLOCKED, one P2, three P3, one OWED). Started from release/docs-launch at 7415476e with a clean worktree (git status --porcelain printed nothing; the task line about an uncommitted evidence.json and untracked logs was stale).',
     'worktree': WT, 'branch': 'release/docs-launch', 'base': base + ' (the verify tested head)',
-    'tested_head': git('rev-parse', 'HEAD') if not cloud else cloud.get('head'),
+    'tested_head': cloud.get('head') if cloud else git('rev-parse', 'HEAD'),
     'pushed': 'no: the docs repo (future-agi/unified-docs) is never pushed; commits are local only',
     'commits': commits,
     'owned_paths': [
