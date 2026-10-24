@@ -31,6 +31,19 @@
  * every remaining sentence against its code. The static branch reading (python-blocks.mjs) proves no
  * presence any more (ruling 138: sometimesPath and needleBranch are a backstop only).
  *
+ * Launch review (DOCS-API-SWEEP verify after ruling 138, 2026-10-24, findings 2 and 3, P3): a case named
+ * as a noun phrase before a colon ("Pass/Fail templates: ...", "Preset evals: ..."), a presence word with
+ * a preposition instead of a condition word ("Absent for ...", "Missing for ...", "Not sent for ..."),
+ * and prose forms with other verbs ("`details` is there only when ...", "comes back only when ...",
+ * "carried only by ...", "Errors without field-level details have no `details` key", "Score templates
+ * have `total_avg` ... instead", "a Pass/Fail template has `total_pass_rate`", "Each entry includes ...
+ * depending on the eval type") passed: 8 of 8 verifier plants with a re-signed entry, and 29 of 30
+ * paraphrases in its probe. The vocabulary below is wider (PRESENCE_ANY), and these forms are refused
+ * in response and prose slots alike: a presence word bound to a preposition, a case lead (a lead before
+ * a colon that names no kind of value: CASE_LEAD), a key a kind of object has or carries (CASE_HAS), a
+ * named key an object has no (HAS_NO) or that is missing from it (WITHOUT_SPAN), a key in place of
+ * another (INSTEAD), and an object's contents that depend on something (DEPENDS).
+ *
  * Launch review (DOCS-API-SWEEP verify3 of r3, 2026-10-23, finding 1, P2): updateevalconfig said
  * "Only present when `run=true`" for test_execution_id, call_execution_count and note, which every
  * success return sends (EvalConfigUpdateResponseSerializer(...).data with allow_null=True), and plant
@@ -61,6 +74,53 @@ const BOUND = new RegExp(String.raw`\b(?:only\s+${PRESENCE}\s+${AFTER}|${PRESENC
 // Prose: under a condition, the result (or response, body) is or holds a set of keys.
 const RESULT_UNDER = /\b(?:with|when|if|unless|only)\b[^.]*\b(?:result|response|body|payload)\s+(?:is|holds|has|contains|includes)\s+`\{/i;
 
+// The wider vocabulary (verify after ruling 138): presence said with other verbs.
+const PRESENCE_ANY = String.raw`(?:${PRESENCE}|there|carried|carr(?:y|ies)|comes?\s+back|shows?\s+up|turns?\s+up|given|available|reported|provided|added|attached|set|filled)`;
+const PREP = String.raw`(?:for|on|in|with|without|under|by|except|during|after|before|unless|when|whenever|if|once|until|while)`;
+// "Absent for spans that succeeded", "Not sent for ...", "Missing for ...": a presence word (not the
+// wider set, whose words are common in values: "set by its type") bound to a preposition.
+// "for each ..." is a count, and "included in the request" says what a client sends.
+const PRESENCE_PREP = new RegExp(String.raw`\b(?:not\s+)?${PRESENCE}\s+(?:only\s+)?(?:for|on|in|with|without|under|by|except|during|unless)\b(?!\s+(?:each|every|all)\b|\s+(?:the|your|a)\s+(?:request|body|query)\b)`, 'i');
+// A hedge that tells the reader not to count on a key is the conservative wording itself.
+const HEDGE = /\b(?:do\s+not|don't|never)\s+(?:assume|rely|expect|count)\b/i;
+// "`details` is there only when ...", "comes back only when ...", "carried only by ...".
+const BOUND_ANY = new RegExp(String.raw`\b(?:only\s+${PRESENCE_ANY}\s+${PREP}|${PRESENCE_ANY}\s+only\s+${PREP}|(?:is|are)\s+there\s+${PREP})\b`, 'i');
+const SPAN = String.raw`\x60[^\x60]+\x60`;
+const SPAN_ONLY = new RegExp(String.raw`${SPAN}[^.;]{0,60}\bonly\s+${PREP}\b`, 'i');
+// A lead before a colon names the kind of value the field holds ("Label type: ...", "Always null: ...",
+// "The template output type: ...") or a case ("Pass/Fail templates: ...", "Preview: ...", "Preset evals:
+// ..."), which ties the field to that case. A lead is a value lead only when it opens on a determiner
+// or a question word, or names a kind of value.
+const LEAD = /^([^:.;`]{1,60}):\s/;
+const VALUE_LEAD = /^(?:the|a|an|its|this|what|how|which|whether|always|null|note|e\.g)\b|\b(?:type|status|mode|role|category|strategy|state|kind|value|message|label|definitions?|confirmation|speaker|format|unit|reason|source|origin|action|name|id|count|date|time)\b/i;
+const caseLead = (t) => { const m = LEAD.exec(t.trim()); return Boolean(m) && !VALUE_LEAD.test(m[1].trim()); };
+// The same case set off by a comma in a field's description ("For preset evals, whether ..."); "For each
+// item, ..." counts and is no case.
+const COMMA_LEAD = /^(?:for|with|in|on|under|during)\s+(?!each\b|every\b|all\b)[^,.;:]{1,60},/i;
+// "a Pass/Fail template has `total_pass_rate`", "Numeric and star labels carry `correlation`": a kind
+// of object (a word before the noun that is not each, every, all, the, its or this) holding a named key.
+const KINDS = String.raw`(?:templates?|labels?|evals?|evaluations?|items?|calls?|rows?|spans?|runs?|executions?|entries|entry|errors?|responses?|columns?|configs?|results?|scores?|records?|queues?|datasets?|tasks?|versions?|agents?|personas?|scenarios?)`;
+const CASE_HAS = new RegExp(String.raw`(?:^|[\s(,;:])(?!(?:each|every|all|the|its|this|these|those|an?|any)\s)([\w/-]+)\s+${KINDS}\s+(?:also\s+)?(?:has|have|holds?|carr(?:y|ies)|contains?|includes?|gets?|sends?|returns?)\s+(?:a\s+|an\s+)?${SPAN}`, 'i');
+// "... have no `details` key", "... without `eval_explanation_summary`": a named key an object lacks.
+const HAS_NO = new RegExp(String.raw`\b(?:has|have|holds?|carr(?:y|ies)|contains?|includes?|gets?|sends?|returns?)\s+no\s+${SPAN}`, 'i');
+const WITHOUT_SPAN = new RegExp(String.raw`\bwithout\s+(?:the\s+|a\s+|an\s+)?${SPAN}`, 'i');
+// "Score templates have `total_avg` ... instead", "carry a `message` field instead".
+const INSTEAD = new RegExp(String.raw`\b(?:has|have|holds?|carr(?:y|ies)|contains?|includes?|gets?|sends?)\s+(?:a\s+|an\s+)?${SPAN}[^.]*\binstead\b|${SPAN}(?:\s+(?:key|field|property))?\s+instead\b`, 'i');
+// "Its fields depend on ...", "Each entry includes ... depending on the eval type".
+const DEPENDS = /\b(?:fields?|keys?|properties|contents?|includ\w*|holds?|has|have|carr\w*|contain\w*)\b[^.]*\b(?:depend(?:s|ing)?\s+on|var(?:y|ies)\s+(?:by|with)|differs?\s+by|according\s+to)\b/i;
+
+/** The wider forms, in response and prose slots alike (verify after ruling 138). */
+function widerClaim(t) {
+  if (PRESENCE_PREP.test(t) && !HEDGE.test(t)) return 'binds a presence word to a preposition';
+  if (BOUND_ANY.test(t) || SPAN_ONLY.test(t)) return 'binds presence to a condition';
+  if (caseLead(t)) return 'names a case before a colon';
+  if (CASE_HAS.test(t)) return 'says a kind of object has a named key';
+  if (HAS_NO.test(t) || WITHOUT_SPAN.test(t)) return 'says an object lacks a named key';
+  if (INSTEAD.test(t)) return 'says an object has one key in place of another';
+  if (DEPENDS.test(t)) return 'says an object\'s contents depend on something';
+  return null;
+}
+
 const RESPONSE_SLOT = /#(?:tryit\.)?response\./;
 const PROSE_SLOT = /#(?:prose|note|description|title)$/;
 
@@ -68,14 +128,18 @@ const PROSE_SLOT = /#(?:prose|note|description|title)$/;
 export function presenceClaim(text, loc) {
   const t = String(text);
   if (RESPONSE_SLOT.test(loc)) {
-    if (COND_LEAD.test(t.trim())) return 'opens on a condition about the field';
+    if (COND_LEAD.test(t.trim()) || COMMA_LEAD.test(t.trim())) return 'opens on a condition about the field';
     if ((PRESENCE_RE.test(t) && CONDITION_RE.test(t)) || PRESENCE_TIMED.test(t)) return 'ties the field\'s presence to a condition';
-    return null;
+    return widerClaim(t);
   }
   if (PROSE_SLOT.test(loc)) {
     if (SPAN_PRESENT.test(t) && CONDITION_RE.test(t)) return 'says a named key is present or absent under a condition';
     if (BOUND.test(t)) return 'binds a presence word to a condition';
     if (RESULT_UNDER.test(t)) return 'says which keys the result holds under a condition';
+    // A prose case lead is a heading's or a sentence's subject ("Analytics for an execution: ..."), not
+    // a field's: only the other wider forms are read there.
+    const w = widerClaim(t);
+    if (w && w !== 'names a case before a colon') return w;
   }
   return null;
 }

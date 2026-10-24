@@ -18,6 +18,9 @@ const PRIMS = new Set(['none', 'any', 'boolean', 'string', 'integer', 'number', 
  * { "map": compact } (an object keyed by ids, every value of that shape) |
  * { "schema": "Name", "extra": { key: compact } } (a named backend schema, from `lookup`, with
  * fields the view adds to it).
+ * An object or an extra may carry "maybe": [keys] (the keys the code may leave out, evidence-presence.mjs)
+ * and "builder": { file, symbol } (the function that builds it); `maybe` becomes the shape's `optional`,
+ * which the generator flags "May be absent or null." (ruling 138).
  */
 export function parseCompactShape(c, lookup = null) {
   if (typeof c === 'string') {
@@ -31,15 +34,21 @@ export function parseCompactShape(c, lookup = null) {
     const base = lookup(c.schema);
     if (!c.extra) return base;
     const extra = Object.fromEntries(Object.entries(c.extra).map(([k, v]) => [k, parseCompactShape(v, lookup)]));
-    // The named schema's definition name and the keys it sends only sometimes (response-serializers.mjs) stay.
-    return { ...base, kind: 'object', props: { ...(base.props || {}), ...extra }, required: base.required || [] };
+    // The named schema's definition name and the keys it sends only sometimes (response-serializers.mjs)
+    // stay; the extra's `maybe` joins them.
+    const optional = [...(base.optional || []), ...maybeOf(c, extra)];
+    return { ...base, kind: 'object', props: { ...(base.props || {}), ...extra }, required: base.required || [], ...(optional.length ? { optional } : {}) };
   }
   if (c && typeof c === 'object' && c.object && typeof c.object === 'object') {
     const props = Object.fromEntries(Object.entries(c.object).map(([k, v]) => [k, parseCompactShape(v, lookup)]));
-    return { kind: 'object', props, required: Array.isArray(c.required) ? c.required : Object.keys(props) };
+    const optional = maybeOf(c, props);
+    return { kind: 'object', props, required: Array.isArray(c.required) ? c.required : Object.keys(props), ...(optional.length ? { optional } : {}) };
   }
   throw new Error(`unknown shape ${JSON.stringify(c)}`);
 }
+
+/** The keys of `props` a compact object lists in `maybe` (evidence-presence.mjs checks the list). */
+const maybeOf = (c, props) => (Array.isArray(c.maybe) ? c.maybe.filter((k) => typeof k === 'string' && k in props) : []);
 
 const kindOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v === 'number' ? (Number.isInteger(v) ? 'integer' : 'number') : typeof v);
 

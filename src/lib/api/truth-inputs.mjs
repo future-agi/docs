@@ -8,6 +8,7 @@
 import { opKey } from './backend-contract.mjs';
 import { pageFacts } from './field-facts.mjs';
 import { evidenceChildProblems, pageResponseShape, responseHoldsFacts } from './response-holds.mjs';
+import { evidencePresenceProblems } from './evidence-presence.mjs';
 import { checkPathIdEntries, pathIdFacts } from './path-ids.mjs';
 
 /**
@@ -39,6 +40,9 @@ export function truthInputs(contractPages, sources, requests, views, evidence, l
       const root = pageResponseShape(pg, contracts?.get(opKey(pg.method, pg.endpoint)), ev, responseLookup);
       for (const [k, v] of responseHoldsFacts(pg.sections, root, lossyShapes)) f.set(k, { ...(f.get(k) || {}), ...v });
       problems.push(...evidenceChildProblems(rel, ev.response));
+      // Offline: each key documented as always sent names its builder (the return rule runs under --git,
+      // in api-contract-check's checkEvidence).
+      problems.push(...evidencePresenceProblems(rel, ev.response));
       problems.push(...checkPathIdEntries(rel, ev.pathIds, pg.endpoint, undefined, views?.[rel] || null));
       for (const [k, v] of pathIdFacts(ev.pathIds)) f.set(k, { ...(f.get(k) || {}), ...v });
     }

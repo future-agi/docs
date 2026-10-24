@@ -70,6 +70,7 @@ import { checkClaimWords } from '../../src/lib/api/claim-words.mjs';
 import { checkGlossWords } from '../../src/lib/api/gloss-words.mjs';
 import { checkUiClaims } from '../../src/lib/api/ui-claims.mjs';
 import { checkPresenceClaims } from '../../src/lib/api/presence-claims.mjs';
+import { evidencePresenceProblems } from '../../src/lib/api/evidence-presence.mjs';
 import { checkCiteScope } from '../../src/lib/api/cite-scope.mjs';
 import { apiNavGroups, shownTextProblems } from '../../src/lib/api/shown-text.mjs';
 import { pageMarkupProblems } from '../../src/lib/api/page-markup.mjs';
@@ -148,6 +149,10 @@ export function checkEvidence(evidence, pages, readFile, lookup = null) {
       try { parseCompactShape(ev.response.shape, lookup); } catch (e) { out.push(`${EVIDENCE_FILE}: ${rel} response: ${e.message}`); }
       if (!Number.isInteger(ev.response.status)) out.push(`${EVIDENCE_FILE}: ${rel} response: status must be an integer`);
       proofs(`${EVIDENCE_FILE}: ${rel} response`, ev.response.proof);
+      // The return rule (ruling 138 on code-cited shapes): with the backend's files, every key the shape
+      // documents as always sent is in every success return of its builder, and every key a return
+      // surely builds is in the shape (offline, truth-inputs.mjs checks the marks' form).
+      if (readFile) out.push(...evidencePresenceProblems(rel, ev.response, readFile).filter((p) => !/names no builder|maybe must be|maybe names|builder must be|is cited by no proof/.test(p)));
     }
     if (ev.body) {
       try { parseCompactShape(ev.body.shape, lookup); } catch (e) { out.push(`${EVIDENCE_FILE}: ${rel} body: ${e.message}`); }
