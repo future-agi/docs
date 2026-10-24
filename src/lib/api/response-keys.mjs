@@ -19,8 +19,8 @@
  *                                 { "file": <the serializer's file>, "symbol": <the serializer>, "needle": "<key> = ..." } ] } } } }
  *
  * With the backend's files (--git) the check reads the handler's routed method and finds every
- * return statement: each one runs the serializer (`<Serializer>(` and `.data` in the statement) or is
- * an error exit (python-blocks.mjs ERROR: an error response or a raise). A return of anything else (a
+ * return statement: each one sends the serializer's output as it is (`return Response(<Serializer>(...).data`,
+ * nothing filtered, merged or popped: sendsSerializer) or is an error exit (python-blocks.mjs ERROR: an error response or a raise). A return of anything else (a
  * helper's body, a success dict) fails the decision, whatever branch it stands on, so no reading of
  * if/else/try/loop structure is needed. The declaration must stand in the serializer and carry
  * allow_null=True or default=.
@@ -81,9 +81,33 @@ function fillTextProblems(at, path, key, view, f) {
   return out;
 }
 
+/** The index just past the bracket that closes the one opening at `open`, or -1. */
+function closeOf(text, open) {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '(') depth++;
+    else if (text[i] === ')' && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
 /**
- * The return statements of a function's source that neither run `serializer` (`<serializer>(` and
- * `.data`) nor exit with an error: [{ line, text }] (1-based). `runs`: how many run it.
+ * Whether a return statement sends the serializer's output as it is: `return Response(<S>(...).data`
+ * or `return self._gm.success_response(<S>(...).data`, the `.data` the call's first argument and
+ * nothing after it but other arguments. A comprehension that filters the output, a splat that merges
+ * it, or a variable popped first is not this form (verify3 of r3, finding 3).
+ */
+export function sendsSerializer(statement, serializer) {
+  const t = String(statement).replace(/\s+/g, ' ').trim();
+  const m = new RegExp(String.raw`^return (?:Response|[\w.]*success_response)\( ?${serializer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\(`).exec(t);
+  if (!m) return false;
+  const end = closeOf(t, m.index + m[0].length - 1);
+  return end > 0 && /^ ?\.data ?(?:[,)])/.test(t.slice(end));
+}
+
+/**
+ * The return statements of a function's source that neither send `serializer`'s output as it is
+ * (sendsSerializer) nor exit with an error: [{ line, text }] (1-based). `runs`: how many send it.
  */
 export function strayReturns(source, serializer) {
   const lines = String(source || '').split('\n');
@@ -93,7 +117,7 @@ export function strayReturns(source, serializer) {
     if (!RETURN.test(lines[i].trim())) continue;
     const [s, e] = statementRange(lines, i);
     const text = lines.slice(s, e + 1).join('\n');
-    if (text.includes(`${serializer}(`) && /\.data\b/.test(text)) runs++;
+    if (sendsSerializer(text, serializer)) runs++;
     else if (!ERROR.test(text)) stray.push({ line: i + 1, text: lines[i].trim() });
     i = e;
   }

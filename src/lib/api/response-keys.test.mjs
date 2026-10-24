@@ -6,7 +6,7 @@
 // behind "always" chains missed early returns in else, except, for, with and nested blocks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkResponseKeys, factsWithDecisions, strayReturns } from './response-keys.mjs';
+import { checkResponseKeys, factsWithDecisions, sendsSerializer, strayReturns } from './response-keys.mjs';
 import { committed, edited, pageSource } from './page-fixture.mjs';
 
 const VIEW = [
@@ -78,13 +78,16 @@ test('verify3 finding 3: an early success return in else, except, for, with or a
     except: ['    def post(self, request):', '        try:', '            pass', '        except KeyError:', '            return Response({"x": 1})', '        return Response(OutSerializer(d).data)'],
     with: ['    def post(self, request):', '        with lock:', '            return Response(make())', '        return Response(OutSerializer(d).data)'],
     nested: ['    def post(self, request):', '        if a:', '            if b:', '                return self._other(request)', '        return Response(OutSerializer(d).data)'],
-    splat: ['    def post(self, request):', '        return Response({**OutSerializer(d).data, **({"b": 2} if full else {})})'],
+    // The output reshaped on the way out: merged, filtered, or popped first.
+    splat: ['    def post(self, request):', '        if a:', '            return Response({**OutSerializer(d).data, **extra})', '        return Response(OutSerializer(d).data)'],
+    filter: ['    def post(self, request):', '        if a:', '            return Response({k: v for k, v in OutSerializer(d).data.items() if v is not None})', '        return Response(OutSerializer(d).data)'],
+    pop: ['    def post(self, request):', '        out = OutSerializer(d).data', '        out.pop("note")', '        return Response(out)', '        return Response(OutSerializer(d).data)'],
   };
-  for (const [name, body] of Object.entries(forms)) {
-    const r = strayReturns(body.join('\n'), 'OutSerializer');
-    if (name === 'splat') { assert.equal(r.stray.length, 0, 'the body is the serializer\'s output plus more keys: the marked key is still in it'); continue; }
-    assert.equal(r.stray.length, 1, name);
-  }
+  for (const [name, body] of Object.entries(forms)) assert.equal(strayReturns(body.join('\n'), 'OutSerializer').stray.length, 1, name);
+  assert.ok(sendsSerializer('return Response(\n    OutSerializer(\n        {"id": 1}\n    ).data,\n    status=201,\n)', 'OutSerializer'));
+  assert.ok(sendsSerializer('return self._gm.success_response(OutSerializer(x).data)', 'OutSerializer'));
+  assert.ok(!sendsSerializer('return Response(OutSerializer(x).data["id"])', 'OutSerializer'));
+  assert.ok(!sendsSerializer('return Response(OtherOutSerializer(x).data)', 'OutSerializer'));
 });
 
 test('any other decision fails: "sometimes", needle chains, otherwise, builds, several paths', () => {
