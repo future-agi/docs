@@ -310,6 +310,10 @@ export const omegaNavigation: OmegaSection[] = [
             "href": "/docs/omega/components/short-term-memory"
           },
           {
+            "title": "Dynamic context",
+            "href": "/docs/omega/components/dynamic-context"
+          },
+          {
             "title": "Context engineering",
             "href": "/docs/omega/components/context-engineering"
           },
