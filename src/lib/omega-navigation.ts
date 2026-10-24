@@ -368,6 +368,14 @@ export const omegaNavigation: OmegaSection[] = [
           {
             "title": "Runtime kernel options",
             "href": "/docs/omega/components/harness-os-kernels-options"
+          },
+          {
+            "title": "Omega Studio",
+            "href": "/docs/omega/components/studio"
+          },
+          {
+            "title": "Studio presets, datasets and experiments",
+            "href": "/docs/omega/components/studio-presets-and-datasets"
           }
         ]
       },

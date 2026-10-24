@@ -144,6 +144,20 @@ export const tabNavigation: NavTab[] = [
         ]
       },
       {
+        // The Omega products inside Future AGI: the sidebar's "Agent
+        // infrastructure" group and the Omega Console product.
+        group: 'Agent Infrastructure',
+        icon: 'server',
+        items: [
+          { title: 'Overview', href: '/docs/product' },
+          { title: 'Omega Console', href: '/docs/product/console' },
+          { title: 'Studio', href: '/docs/product/studio' },
+          { title: 'Deployments', href: '/docs/product/deployments' },
+          { title: 'Sandboxes', href: '/docs/product/sandboxes' },
+          { title: 'Omega Hub', href: '/docs/product/hub' },
+        ]
+      },
+      {
         group: 'Annotations',
         icon: 'pen',
         items: [
@@ -1973,6 +1987,17 @@ const productItems: (MenuItem | undefined)[] = [
     description: 'Build agents visually, without code',
     lifecycle: 'products',
     tabs: [makeTab('Agent Playground', [platformGroup('Docs', 'Agent Playground')])],
+  }),
+  // Omega's hosted products in Future AGI: Console, Studio, Deployments,
+  // Sandboxes and the Hub (the app's "Agent infrastructure" group).
+  makeItem({
+    id: 'agent-infrastructure',
+    item: 'Agent infrastructure',
+    short: 'Agent infra',
+    icon: 'blocks',
+    description: 'Omega Console, Studio, Deployments, Sandboxes and the Hub',
+    lifecycle: 'products',
+    tabs: [makeTab('Agent infrastructure', [platformGroup('Docs', 'Agent Infrastructure')])],
   }),
   makeItem({
     id: 'falcon-ai',
