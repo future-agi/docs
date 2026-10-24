@@ -353,6 +353,13 @@ if os.path.exists(R138):
     for pid, edits, expect, resign in json.load(open(R138)):
         PLANTS.append((pid, edits, None, None, expect))
         RESIGN_EXPECT[pid] = resign
+# Fix round 1 after ruling 138 (verify at 7415476e): plants-r138fr1.json (make_plants_r138fr1.py), same format:
+# the verifier's vfy8 plants recreated, presence in code-cited shapes, avg_score, the wider forms, controls.
+R138FR1 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plants-r138fr1.json')
+if os.path.exists(R138FR1):
+    for pid, edits, expect, resign in json.load(open(R138FR1)):
+        PLANTS.append((pid, edits, None, None, expect))
+        RESIGN_EXPECT[pid] = resign
 MOOT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plants-r138-moot.json')
 MOOT = json.load(open(MOOT_FILE)) if os.path.exists(MOOT_FILE) else {}
 # RESIGN=1: after each plant's edits, sign every unreviewed ledger entry (docs-truth.mjs --sign), as a

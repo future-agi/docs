@@ -5,6 +5,7 @@
 //   { "op": "add",    "loc", "text", "basis", "cite": [...] } it carries a new one (or one another location has)
 //   { "op": "retext", "loc", "from", "to", "basis"?, "cite"? } drop + add; basis and cites default to the old entry's
 //   { "op": "rebasis", "text", "basis", "cite": [...] }        replace an entry's basis and citations everywhere
+//   { "op": "tests", "text", "tests": [...] }                   set the backend tests an entry names (presence-claims.mjs)
 // A cite is { file, token, lines?, at? }; without lines the token is looked up at the ledger's commit in
 // the backend repo (it must stand on exactly one line). An entry left with no location is removed.
 //   node ledger-edit.mjs <worktree> <ops.json> <future-agi repo>
@@ -67,6 +68,10 @@ for (const op of JSON.parse(fs.readFileSync(OPS, 'utf8'))) {
     if (!e) { problems.push(`rebasis: "${op.text.slice(0, 70)}" is not in the ledger`); continue; }
     e.basis = op.basis;
     e.cite = op.cite.map(located);
+  } else if (op.op === 'tests') {
+    const e = S[sentenceHash(op.text)];
+    if (!e) { problems.push(`tests: "${op.text.slice(0, 70)}" is not in the ledger`); continue; }
+    e.tests = op.tests;
   } else problems.push(`unknown op ${JSON.stringify(op.op)}`);
 }
 if (problems.length) { for (const p of problems) console.error(p); process.exit(1); }
