@@ -175,7 +175,9 @@ also('datasets/analytics/explanation-summary', "[] (or null) until a generation 
 // Fix round 1 after round 5 (verify at 4da53159): the add-items 413 states its cause, the executeruntest 400 adds
 // body validation and the executor's start failure, and eval_aggregation quotes "Evaluation" (no code span).
 also('annotations/items/add-items', 'The request lists more items than one add may take; split them into smaller batches.', []);
-also('run-tests/executeruntest', ['The body is not valid; or the test run has no scenarios', 'or the executor could not start the run, in which case its error message is returned.'], []);
+// Round 6 (verify at a14416a4): the executeruntest 400 causes are stated for the scenario selection
+// (scenario_ids, or all of the run's scenarios), as the gate checks them, not for the run's scenarios.
+also('run-tests/executeruntest', ["The body is not valid; or the scenario selection (scenario_ids, or all of the test run's scenarios when it is empty or omitted) is empty", 'or the executor could not start the run, in which case its error message is returned.'], ['or the test run has no scenarios, contains scenarios']);
 also('eval-tasks/eval-task-aggregations', 'Keys are eval config names ("Evaluation" for an unnamed config).', 'Keys are eval config names (Evaluation');
 PAGES.push(
   { path: 'scenarios/listscenarios', method: 'GET', codes: [], text: ['Keyed by column ID; [] when the scenario has no dataset. Each value holds: name, type. Each of them may be absent or null.', 'Your Future AGI API key, used to authenticate requests.'], absent: ['{name, type}', 'under Settings', 'Keys page'], expand: true },
