@@ -150,6 +150,7 @@ PAGES.push(
 for (const p of PAGES.slice(-5)) { p.text = [...p.text, 'Your Future AGI API key, used to authenticate requests.']; p.absent = [...p.absent, 'under Settings', 'Keys page']; }
 also('simulation-analytics/analytics', 'Each entry summarises one eval template, with its evaluations in result.', 'depending on the eval type');
 also('datasets/columns/update-column-type', 'Sample values that cannot be converted. May be absent or null.', 'Preview: sample values');
+PAGES.find((x) => x.path === 'datasets/columns/update-column-type').expand = true;
 
 // A mock API: records every request and answers 200 {"status": true, "result": {}} with CORS.
 const seen = [];
@@ -200,7 +201,8 @@ for (const [name, engine] of Object.entries(engines)) {
           else if (resp.status() !== 200) r.problems.push(`status ${resp.status()}`);
           // Nested fields sit in "Show N properties" collapsibles; a reader opens them.
           if (pg.expand) for (const b of await page.locator('.api-collapsible-trigger').all()) await b.click();
-          const body = await page.locator('body').innerText();
+          // The site sets typographic apostrophes (an MDX ' renders as \u2019); the expectations use '.
+          const body = (await page.locator('body').innerText()).replace(/[\u2018\u2019]/g, "'");
           for (const text of [].concat(pg.text)) if (!body.includes(text)) r.problems.push(`text missing: ${text}`);
           for (const code of pg.codes) if (!new RegExp(`\\b${code}\\b`).test(body)) r.problems.push(`error code ${code} not shown`);
           for (const absent of [].concat(pg.absent || [])) if (body.includes(absent)) r.problems.push(`shows ${absent}`);
