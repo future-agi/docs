@@ -378,6 +378,13 @@ if os.path.exists(R138FR3):
     for pid, edits, expect, resign in json.load(open(R138FR3)):
         PLANTS.append((pid, edits, None, None, expect))
         RESIGN_EXPECT[pid] = resign
+# Fix round 1 after round 5 (verify at 4da53159): plants-r5.json (make_plants_r5.py), same format: the 12 plants
+# whose old strings the round 5 page edits retired, ported to the text the pages carry now (originals moot).
+R5 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plants-r5.json')
+if os.path.exists(R5):
+    for pid, edits, expect, resign in json.load(open(R5)):
+        PLANTS.append((pid, edits, None, None, expect))
+        RESIGN_EXPECT[pid] = resign
 MOOT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plants-r138-moot.json')
 MOOT = json.load(open(MOOT_FILE)) if os.path.exists(MOOT_FILE) else {}
 # RESIGN=1: after each plant's edits, sign every unreviewed ledger entry (docs-truth.mjs --sign), as a

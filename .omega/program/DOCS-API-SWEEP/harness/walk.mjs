@@ -172,6 +172,11 @@ also('test-executions/getcallexecutiondetails', "a pending evaluation's entry is
 // and explanation-summary `response` states its empty forms.
 also('annotations/items/add-items', 'Number of duplicate items skipped, whether repeated in the request or already in the queue.', 'skipped because they were already in the queue');
 also('datasets/analytics/explanation-summary', "[] (or null) until a generation has completed; after that, the last completed generation's clusters, whatever status says.", []);
+// Fix round 1 after round 5 (verify at 4da53159): the add-items 413 states its cause, the executeruntest 400 adds
+// body validation and the executor's start failure, and eval_aggregation quotes "Evaluation" (no code span).
+also('annotations/items/add-items', 'The request lists more items than one add may take; split them into smaller batches.', []);
+also('run-tests/executeruntest', ['The body is not valid; or the test run has no scenarios', 'or the executor could not start the run, in which case its error message is returned.'], []);
+also('eval-tasks/eval-task-aggregations', 'Keys are eval config names ("Evaluation" for an unnamed config).', 'Keys are eval config names (Evaluation');
 PAGES.push(
   { path: 'scenarios/listscenarios', method: 'GET', codes: [], text: ['Keyed by column ID; [] when the scenario has no dataset. Each value holds: name, type. Each of them may be absent or null.', 'Your Future AGI API key, used to authenticate requests.'], absent: ['{name, type}', 'under Settings', 'Keys page'], expand: true },
   { path: 'scenarios/getscenario', method: 'GET', codes: [], text: ["The agent definition's type, \"voice\" or \"text\" (\"voice\" when it sets none)", 'Your Future AGI API key, used to authenticate requests.'], absent: ['null if undetermined', 'Raw agent type value', 'under Settings', 'Keys page'], path_params: { scenario_id: U(84) } },
@@ -226,8 +231,9 @@ for (const [name, engine] of Object.entries(engines)) {
           else if (resp.status() !== 200) r.problems.push(`status ${resp.status()}`);
           // Nested fields sit in "Show N properties" collapsibles; a reader opens them.
           if (pg.expand) for (const b of await page.locator('.api-collapsible-trigger').all()) await b.click();
-          // The site sets typographic apostrophes (an MDX ' renders as \u2019); the expectations use '.
-          const body = (await page.locator('body').innerText()).replace(/[\u2018\u2019]/g, "'");
+          // The site sets typographic apostrophes (an MDX ' renders as \u2019) and quotes (" as \u201c/\u201d);
+          // the expectations use ' and ".
+          const body = (await page.locator('body').innerText()).replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
           for (const text of [].concat(pg.text)) if (!body.includes(text)) r.problems.push(`text missing: ${text}`);
           for (const code of pg.codes) if (!new RegExp(`\\b${code}\\b`).test(body)) r.problems.push(`error code ${code} not shown`);
           for (const absent of [].concat(pg.absent || [])) if (body.includes(absent)) r.problems.push(`shows ${absent}`);
