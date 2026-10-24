@@ -251,7 +251,7 @@ test('the committed views record the EE-gate 402s, and every page whose handler 
   for (const rel of gated) {
     const key = `src/pages/docs/api/${rel}`;
     assert.ok(views[key].scan.sends.includes(402), rel);
-    assert.match(fs.readFileSync(path.join(ROOT, key), 'utf8'), /name="402"[^>]*>\s*Future AGI Cloud only:/, rel);
+    assert.match(fs.readFileSync(path.join(ROOT, key), 'utf8'), /name="402"[^>]*>\s*(?:Future AGI Cloud only:|Your organization's plan or deployment does not include)/, rel);
   }
   // update-queue's only gate is review_workflow, which needs no license: the scan's 402 is waived by
   // a cited sent:false, and the page does not name 402.

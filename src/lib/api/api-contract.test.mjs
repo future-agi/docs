@@ -200,7 +200,7 @@ test('r4 round-two semantic claims stay aligned with the verified backend behavi
     'datasets/delete-rows.mdx',
     'datasets/add-empty-rows.mdx',
   ]) assert.match(text(rel), /reported this way, not as a 404/);
-  assert.match(text('datasets/delete-rows.mdx'), /unknown row IDs are reported as 400/);
+  assert.match(text('datasets/delete-rows.mdx'), /gets 400, as do unknown row IDs, except with `selected_all_rows`/);
   assert.match(text('datasets/delete-dataset.mdx'), /missing or inaccessible.*400 rather than 404/);
 });
 

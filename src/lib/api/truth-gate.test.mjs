@@ -153,7 +153,7 @@ const VARIANTS = [
   ['personas/createpersona.mdx', TONE, 'Values: `formal`, `casual`, `neutral`. Omit it to get `formal`.'],
   ['personas/createpersona.mdx', TONE, "Values: `formal`, `casual`, `neutral`. If you don't send it, `formal` is used."],
   ['personas/createpersona.mdx', TONE, 'Values: `formal`, `casual`, `neutral`. New personas start as `formal`.'],
-  ['personas/createpersona.mdx', 'Searchable tags for filtering personas.', 'Searchable tags for filtering personas, entered in the persona creator.'],
+  ['personas/createpersona.mdx', 'Tags describing the persona.', 'Tags describing the persona, entered in the persona creator.'],
   ['annotations/queues/get-progress.mdx', 'Overall completion percentage (0–100).', 'Overall completion percentage (0–100); refresh to update it.'],
   ['annotations/queues/update-status.mdx', 'Invalid transitions return a `400` error.', 'Invalid transitions return a `400` error. Each status has its own coloured dot.'],
 ];
@@ -192,7 +192,7 @@ test('the verifier\'s sentence plants fail on the committed pages (channels b, c
   assert.match(edited('personas/updatepersona.mdx', body, `${body}\n\n\`\`\`text\nThe dashboard offers 51 accents.\n\`\`\`\n`), /"The dashboard offers 51 accents" is not generated and not in/);
   assert.match(edited('index.mdx', '| 429 | Too Many Requests — Rate limit exceeded |\n', '| 429 | Too Many Requests — Insufficient permissions |\n'), /"Insufficient permissions" is in docs-truth\/sentences.json for index.mdx#status.403, not for index.mdx#status.429/);
   assert.match(edited('simulation-analytics/runs.mdx', '<ApiSection title="Query parameters">', '| Parameter | Type | Required | Description |\n|---|---|---|---|\n| `eval_name` | string | Yes | Names. |\n\n<ApiSection title="Query parameters">'), /a parameter table/);
-  assert.match(edited('simulation-analytics/runs.mdx', '# Every execution of a run test, newest first\n', '# Every execution of a run test, oldest first\n'), /"Every execution of a run test, oldest first" is not generated and not in/);
+  assert.match(edited('simulation-analytics/runs.mdx', '# Every execution of the run tests with this name, newest first\n', '# Every execution of the run tests with this name, oldest first\n'), /"Every execution of the run tests with this name, oldest first" is not generated and not in/);
 });
 
 // Launch review (verify after ruling 105, P3): "One page of voices (10 by default; `limit` and `page`
