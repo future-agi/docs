@@ -360,6 +360,14 @@ if os.path.exists(R138FR1):
     for pid, edits, expect, resign in json.load(open(R138FR1)):
         PLANTS.append((pid, edits, None, None, expect))
         RESIGN_EXPECT[pid] = resign
+# Fix round 2 after ruling 138 (verify at e487b09c): plants-r138fr2.json (make_plants_r138fr2.py), same format:
+# the verdict's four false sentences put back with their signed entries, hand key lists and count units
+# (entry-keys.mjs), the probe's presence paraphrases, the wrong-test citation, the refined evidence shapes.
+R138FR2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plants-r138fr2.json')
+if os.path.exists(R138FR2):
+    for pid, edits, expect, resign in json.load(open(R138FR2)):
+        PLANTS.append((pid, edits, None, None, expect))
+        RESIGN_EXPECT[pid] = resign
 MOOT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plants-r138-moot.json')
 MOOT = json.load(open(MOOT_FILE)) if os.path.exists(MOOT_FILE) else {}
 # RESIGN=1: after each plant's edits, sign every unreviewed ledger entry (docs-truth.mjs --sign), as a
@@ -497,7 +505,9 @@ for pid, rel, old, new, expect in PLANTS:
         restore()
         results.append({'id': pid, 'error': bad})
         continue
-    if RESIGN:
+    # A positive control is TRUE text a reviewer has read: its planted entries are signed in both runs (fix
+    # round 2 after ruling 138: before, a control that adds an entry passed only with RESIGN=1).
+    if RESIGN or expect == 'pass':
         rv = os.path.join(copy, 'docs-truth/reviews.json')
         originals.setdefault(rv, open(rv).read())
         subprocess.run(['node', 'scripts/tools/docs-truth.mjs', '--sign', 'writer:plant-resign'], cwd=copy, env=env, capture_output=True, text=True, timeout=120)

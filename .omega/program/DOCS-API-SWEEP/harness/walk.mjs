@@ -151,6 +151,21 @@ for (const p of PAGES.slice(-5)) { p.text = [...p.text, 'Your Future AGI API key
 also('simulation-analytics/analytics', 'Each entry summarises one eval template, with its evaluations in result.', 'depending on the eval type');
 also('datasets/columns/update-column-type', 'Sample values that cannot be converted. May be absent or null.', 'Preview: sample values');
 PAGES.find((x) => x.path === 'datasets/columns/update-column-type').expand = true;
+// Fix round 2 after ruling 138 (verify at e487b09c): entry and object keys come from the generator over a
+// code-cited shape (each flagged), a count names what it counts, and the false analytics key form is gone.
+also('annotations/bulk/bulk-annotate-spans', ['Each item holds: record_index, span_id, note_index, error, annotation_error, note_error. Each of them may be absent or null.', 'Number of error entries; one record can add several.'], ['Each entry has', 'Number of records that failed']);
+PAGES.find((x) => x.path === 'annotations/bulk/bulk-annotate-spans').expand = true;
+also('simulation-analytics/analytics', ['holding its average, or 0 when there is none.', 'A choices evaluation whose calls recorded a choice adds its name'], ['Flat key-value map', 'Keys follow the pattern']);
+also('annotations/items/get-annotate-detail', 'Holds: id, name, status, instructions. Each of them may be absent or null.', ['Queue summary with', 'Queue progress with']);
+PAGES.find((x) => x.path === 'annotations/items/get-annotate-detail' && !x.expand).expand = true;
+also('annotations/queues/get-analytics', 'Per-label value distribution keyed by label UUID. Each value holds: name, type, values. Each of them may be absent or null.', 'Each entry has');
+also('datasets/analytics/eval-stats', 'An item may be null, as it is for a template whose output type is none of Pass/Fail, score, choices and reason.', []);
+also('test-executions/getcallexecutiondetails', "The call's dataset row, keyed by column name. Each value holds: value, visible, dataset_column_id, dataset_id, column_name, data_type.", "The values of the call's dataset row");
+also('datasets/columns/get-column-config', 'Each item holds: id, name. Each of them may be absent or null. May be absent or null.', 'The linked evaluation templates');
+PAGES.push(
+  { path: 'eval-tasks/get-eval-task', method: 'GET', codes: ['401', '404'], text: ['Stored JSON, [] by default.', 'Your Future AGI API key, used to authenticate requests.'], absent: ['Expanded details for each', 'under Settings', 'Keys page'], path_params: { id: U(82) } },
+  { path: 'datasets/analytics/explanation-summary', method: 'GET', codes: ['400', '401', '404', '500'], text: ['The clusters, keyed by evaluation name.', 'Your Future AGI API key, used to authenticate requests.'], absent: ['each cluster carries', 'under Settings', 'Keys page'], path_params: { dataset_id: U(83) }, expand: true },
+);
 
 // A mock API: records every request and answers 200 {"status": true, "result": {}} with CORS.
 const seen = [];
