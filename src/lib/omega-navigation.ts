@@ -825,6 +825,10 @@ export const omegaNavigation: OmegaSection[] = [
           {
             "title": "Memory benchmarks",
             "href": "/docs/omega/memory/benchmarks"
+          },
+          {
+            "title": "Memory and the dynamic context",
+            "href": "/docs/omega/memory/context-lifecycle"
           }
         ]
       },
