@@ -242,6 +242,10 @@ export const omegaNavigation: OmegaSection[] = [
             "href": "/docs/omega/components/omega-agents-options"
           },
           {
+            "title": "Omega Agents context and limits",
+            "href": "/docs/omega/components/omega-agents-context"
+          },
+          {
             "title": "Models and providers",
             "href": "/docs/omega/components/models-and-providers"
           },
