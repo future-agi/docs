@@ -58,7 +58,7 @@ TA_TEXT = "Average of the evaluations' `avg_score`, weighted by their `total_cel
 ERR_ITEM = ['pages', BULK_REL, 'response', 'shape', 'extra', 'result', 'extra', 'errors', 'array']
 NOW = {
     'errors_count': 'Number of error entries; one record can add several',
-    'duplicates': 'Number of duplicate items skipped because they were already in the queue',
+    'duplicates': 'Number of duplicate items skipped, whether repeated in the request or already in the queue',  # fix round 3
 }
 OLD_ERRORS = 'Each entry has `record_index`, `span_id`, and an error message field'
 OLD_WARNINGS = 'Each entry has `record_index`, `span_id`, `label_id`, `warning`'
@@ -100,7 +100,8 @@ for pid, text in [
     ('r138fr2-keys-plural-carry', 'The clusters, keyed by evaluation name; clusters carry `eval_config_id` and `eval_name`'),
     ('r138fr2-keys-on-every', '`eval_config_id` and `eval_name` are set on every cluster'),
 ]:
-    P.append([pid, [[XS, f'{CLUSTERS}.</ResponseField>', f'{text}.</ResponseField>'],
+    # Fix round 3 after ruling 138: the field's second sentence (its empty forms) follows; the plant swaps the first.
+    P.append([pid, [[XS, f'{CLUSTERS}. `[]`', f'{text}. `[]`'],
                     {'ledger': {'text': text, 'basis': 'reviewed', 'at': [XS_LOC], 'cite': cites(CLUSTERS), 'replaces': CLUSTERS}}], 'contract', 'caught'])
 for pid, text in [
     ('r138fr2-keys-including', 'Expanded details for each attached eval config, including `id` and `name`'),

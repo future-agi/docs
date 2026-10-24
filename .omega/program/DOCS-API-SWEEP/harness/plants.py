@@ -370,6 +370,14 @@ if os.path.exists(R138FR2):
     for pid, edits, expect, resign in json.load(open(R138FR2)):
         PLANTS.append((pid, edits, None, None, expect))
         RESIGN_EXPECT[pid] = resign
+# Fix round 3 after ruling 138 (verify at 0387c59d): plants-r138fr3.json (make_plants_r138fr3.py), same format:
+# the verifier's two pattern misses and their neighbours, the two sentences it found false or incomplete put
+# back with their signed entries, and positive controls for the count rule's noun phrase.
+R138FR3 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plants-r138fr3.json')
+if os.path.exists(R138FR3):
+    for pid, edits, expect, resign in json.load(open(R138FR3)):
+        PLANTS.append((pid, edits, None, None, expect))
+        RESIGN_EXPECT[pid] = resign
 MOOT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plants-r138-moot.json')
 MOOT = json.load(open(MOOT_FILE)) if os.path.exists(MOOT_FILE) else {}
 # RESIGN=1: after each plant's edits, sign every unreviewed ledger entry (docs-truth.mjs --sign), as a

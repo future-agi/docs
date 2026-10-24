@@ -168,6 +168,10 @@ PAGES.push(
 );
 // The value-shape sweep (same round): list-scenarios dataset_column_config, get-scenario agent_type, eval_metrics.
 also('test-executions/getcallexecutiondetails', "a pending evaluation's entry is {}.", []);
+// Fix round 3 after ruling 138 (verify at 0387c59d): add-items `duplicates` counts repeats within the request,
+// and explanation-summary `response` states its empty forms.
+also('annotations/items/add-items', 'Number of duplicate items skipped, whether repeated in the request or already in the queue.', 'skipped because they were already in the queue');
+also('datasets/analytics/explanation-summary', "[] (or null) until a generation has completed; after that, the last completed generation's clusters, whatever status says.", []);
 PAGES.push(
   { path: 'scenarios/listscenarios', method: 'GET', codes: [], text: ['Keyed by column ID; [] when the scenario has no dataset. Each value holds: name, type. Each of them may be absent or null.', 'Your Future AGI API key, used to authenticate requests.'], absent: ['{name, type}', 'under Settings', 'Keys page'], expand: true },
   { path: 'scenarios/getscenario', method: 'GET', codes: [], text: ["The agent definition's type, \"voice\" or \"text\" (\"voice\" when it sets none)", 'Your Future AGI API key, used to authenticate requests.'], absent: ['null if undetermined', 'Raw agent type value', 'under Settings', 'Keys page'], path_params: { scenario_id: U(84) } },
