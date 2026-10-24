@@ -12,10 +12,6 @@ export const redirectMap: Record<string, string> = {
   '/docs/prototype/features/evals': '/docs/evaluation/builtin',
   '/docs/prototype/features/choose-winner': '/docs/evaluation',
   '/docs/cookbook/quickstart/prototype-llm-app': '/docs/cookbook/quickstart/experimentation-compare-prompts',
-  // The Omega sync no longer publishes get-started/use-cases (scripts/omega/lib/excluded.mjs, an
-  // internal coverage tracker); its links pointed readers at the tutorials. Remove this entry when
-  // excluded.mjs drops it and the page is generated again (a page file wins over this redirect).
-  '/docs/omega/get-started/use-cases': '/docs/omega/tutorials',
   // Error Feed revamp: Concepts/Features replaced by Concepts/Guides/Reference/Troubleshooting.
   // NOTE /docs/error-feed/features/sampling is linked from inside the product
   // (frontend ConfigureProject.jsx), so that redirect must not be removed.
