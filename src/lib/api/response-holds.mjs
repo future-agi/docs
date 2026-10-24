@@ -10,7 +10,8 @@
  * (contract-compare.mjs comparePage): the response serializer the swagger declares (its declared
  * fields less the write-only ones, and less the conditional ones, which the response holds only
  * sometimes: response-serializers.mjs reads both from the serializer source), or, where the handler
- * declares none, the code-cited shape in backend-evidence.json. There
+ * declares none, the code-cited shape in backend-evidence.json, whose objects list the keys the code
+ * may leave out in "maybe" (proven by the return rule, evidence-presence.mjs and builder-keys.mjs). There
  * every key of an inline object (`{ "object": { ... } }` below the envelope) must be quoted in one of
  * the response's proof needles, which --git re-reads in the handler: the dict literal of the return
  * statement (`{"deleted": True, "archived": True, "queue_id": str(instance.pk)}`), so a child list
@@ -36,7 +37,8 @@ export function pageResponseShape(page, op, ev = {}, lookup = null) {
  * What a shape holds, when it is a wrapper: { mode: 'object' | 'item' | 'value', keys: [...], maybe:
  * [...] }, or null (a scalar, a free-form object, an array of scalars, anything the backend does not
  * declare). `keys` is every declared child; `maybe` the ones the code does not provably always send
- * (response-serializers.mjs `optional`: conditional, or marked without the fill rule), which the
+ * (the shape's `optional`: from response-serializers.mjs, conditional or marked without the fill rule,
+ * or from an evidence object's "maybe", which the return rule checks: evidence-presence.mjs), which the
  * generator flags "may be absent or null" (ruling 138). Every child is listed, so no decision can
  * drop one from the list (verify3 of r3, finding 2).
  */
