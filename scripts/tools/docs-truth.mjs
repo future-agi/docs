@@ -70,7 +70,7 @@ export function writePages(root, inputs) {
     const generated = (slot) => {
       const f = slot && facts.get(slot);
       // No facts, or an object this source declares without children: leave its text as it is.
-      if (!f || f.freeform) return null;
+      if (!f || f.freeform || f.presenceUnknown) return null;
       const sentences = renderTemplates(f, pg.fields.get(slot));
       for (const s of before.sentences.filter((x) => x.slot === slot)) {
         if ((isTemplateShaped(s.text, slot) || f.ignored) && !sentences.includes(s.text)) dropped.push(`${pg.rel}:${s.line} ${slot}: "${s.text}"`);

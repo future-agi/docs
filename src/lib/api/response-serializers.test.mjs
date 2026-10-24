@@ -9,7 +9,7 @@ import { classResolver } from './python-calls.mjs';
 import {
   applyResponseFacts, contractsWithResponseFacts, diffResponseSerializers, modelAttributes, resolveResponseSerializers, serializerResponseFacts,
 } from './response-serializers.mjs';
-import { wrapperOf, holdsSentence } from './response-holds.mjs';
+import { wrapperOf, holdsSentence, maybeSentence } from './response-holds.mjs';
 import { compareShape, comparePage } from './contract-compare.mjs';
 import { committed, edited, pageSource } from './page-fixture.mjs';
 
@@ -118,8 +118,11 @@ test('resolved from the view file, nested definitions from their parent serializ
   assert.deepEqual(r.entries.QueueLabelNested, { serializer: 'QueueLabelNestedSerializer', file: 'futureagi/core/serializers.py', writeOnly: ['secret'], conditional: [], pages: ['src/pages/docs/api/q.mdx'] });
   const applied = applyResponseFacts(root, r.entries);
   const result = applied.props.result;
-  assert.equal(holdsSentence(wrapperOf(result)), 'Holds: `id`, `name`, `project`, `labels`, `item_total`, `display_name`, `deleted`, `owner_name`, `viewer_role`, `created_at`');
+  // Ruling 138: every child is listed; the annotated (conditional) one is flagged, not dropped.
+  assert.equal(holdsSentence(wrapperOf(result)), 'Holds: `id`, `name`, `project`, `labels`, `label_count`, `item_total`, `display_name`, `deleted`, `owner_name`, `viewer_role`, `created_at`');
+  assert.equal(maybeSentence(wrapperOf(result)), '`label_count` may be absent or null');
   assert.equal(holdsSentence(wrapperOf(result.props.labels)), 'Each item holds: `id`');
+  assert.equal(maybeSentence(wrapperOf(result.props.labels)), null);
   // A write-only key is no field of the response: an example or a Response section field with it fails.
   assert.match(compareShape({ id: 'x', label_ids: [] }, result).join(), /label_ids: not a field of the backend's response/);
   assert.deepEqual(compareShape({ id: 'x', label_count: '3' }, result), [], 'a conditional key may stand in an example');
@@ -145,20 +148,26 @@ test('the facts reach response shapes only; a fresh resolution that differs from
 });
 
 // The verdict's pages, offline, with the committed facts: the old generated text fails, the new passes.
-test('the six verdict pages: the old Holds text with write-only or annotated keys fails', () => {
+// Ruling 138: an annotated key (only an annotated queryset sets it) is listed and flagged, so the
+// lists that dropped it, and the ones that list it without the flag, fail too.
+test('the six verdict pages: write-only keys stay out; annotated keys are listed and flagged', () => {
+  const counts = '`label_count`, `annotator_count`, `item_count` and `completed_count` may be absent or null.';
+  const usage = '`trace_annotations_count` and `annotation_count` may be absent or null.';
   const cases = [
     ['personas/createpersona.mdx', '`updated_at`, `simulation_type`', '`updated_at`, `profession`, `language`, `custom_properties`, `simulation_type`'],
     ['personas/updatepersona.mdx', '`updated_at`, `simulation_type`', '`updated_at`, `profession`, `language`, `custom_properties`, `simulation_type`'],
     ['personas/duplicatepersona.mdx', '`updated_at`, `simulation_type`', '`updated_at`, `profession`, `language`, `custom_properties`, `simulation_type`'],
-    ['annotations/queues/update-status.mdx', '`annotators`, `created_by`', '`annotators`, `label_ids`, `annotator_ids`, `annotator_roles`, `created_by`'],
-    ['annotations/queues/update-status.mdx', '`annotators`, `created_by`', '`annotators`, `label_count`, `annotator_count`, `item_count`, `completed_count`, `created_by`'],
-    ['annotations/labels/create-label.mdx', '`created_at`, `archived`', '`created_at`, `trace_annotations_count`, `annotation_count`, `archived`'],
-    ['annotations/labels/restore-label.mdx', '`created_at`, `archived`', '`created_at`, `trace_annotations_count`, `annotation_count`, `archived`'],
+    ['annotations/queues/update-status.mdx', '`annotators`, `label_count`', '`annotators`, `label_ids`, `annotator_ids`, `annotator_roles`, `label_count`'],
+    ['annotations/queues/update-status.mdx', '`annotators`, `label_count`, `annotator_count`, `item_count`, `completed_count`, `created_by`', '`annotators`, `created_by`'],
+    ['annotations/labels/create-label.mdx', '`created_at`, `trace_annotations_count`, `annotation_count`, `archived`', '`created_at`, `archived`'],
+    ['annotations/labels/restore-label.mdx', '`created_at`, `trace_annotations_count`, `annotation_count`, `archived`', '`created_at`, `archived`'],
+    ['annotations/queues/update-status.mdx', ` ${counts}`, ''],
+    ['annotations/labels/create-label.mdx', ` ${usage}`, ''],
   ];
   for (const [rel, now, old] of cases) {
     assert.equal(committed(rel), '', rel);
     assert.ok(pageSource(rel).includes(now), rel);
-    assert.match(edited(rel, now, old), /is a generator template, but from the code facts the generator renders "Holds: /, rel);
+    assert.match(edited(rel, now, old), /generator renders "(?:Holds: |`)/, rel);
   }
   // list-items showed the write-only source_id in its example.
   assert.match(edited('annotations/items/list-items.mdx', '"source_type": "trace",', '"source_type": "trace",\n        "source_id": "550e8400-e29b-41d4-a716-446655440001",'), /results\[0\]\.source_id: not a field of the backend's response/);

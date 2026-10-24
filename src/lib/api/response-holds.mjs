@@ -33,8 +33,12 @@ export function pageResponseShape(page, op, ev = {}, lookup = null) {
 }
 
 /**
- * What a shape holds, when it is a wrapper: { mode: 'object' | 'item' | 'value', keys: [...] }, or
- * null (a scalar, a free-form object, an array of scalars, anything the backend does not declare).
+ * What a shape holds, when it is a wrapper: { mode: 'object' | 'item' | 'value', keys: [...], maybe:
+ * [...] }, or null (a scalar, a free-form object, an array of scalars, anything the backend does not
+ * declare). `keys` is every declared child; `maybe` the ones the code does not provably always send
+ * (response-serializers.mjs `optional`: conditional, or marked without the fill rule), which the
+ * generator flags "may be absent or null" (ruling 138). Every child is listed, so no decision can
+ * drop one from the list (verify3 of r3, finding 2).
  */
 export function wrapperOf(shape) {
   let cur = shape;
@@ -42,10 +46,30 @@ export function wrapperOf(shape) {
   if (cur?.kind === 'map') { mode = 'value'; cur = cur.values; }
   while (cur?.kind === 'array') { if (mode === 'object') mode = 'item'; else if (mode === 'value') return null; cur = cur.items; }
   if (cur?.kind !== 'object' || !cur.props) return null;
-  // Keys the serializer sends only sometimes (response-serializers.mjs `optional`) are not "held".
   const optional = new Set(cur.optional || []);
-  const keys = Object.keys(cur.props).filter((k) => !optional.has(k));
-  return keys.length ? { mode, keys } : null;
+  const keys = Object.keys(cur.props);
+  return keys.length ? { mode, keys, maybe: keys.filter((k) => optional.has(k)) } : null;
+}
+
+/**
+ * Whether the code provably always sends the key a Response field documents: 'maybe' (its parent
+ * object lists it in `optional`: "May be absent or null."), 'filled' (in `filled`, the fill rule:
+ * "Always included; may be null."), null (always sent, or a key no declared object holds), or
+ * 'unknown' (`lossy`: the parent is an object this source declares without children, so --git, which
+ * reads the swagger, decides).
+ */
+export function presenceOf(top, path, lossy = false) {
+  const segs = String(path).split('.');
+  const key = segs.pop();
+  if (/^\{.*\}$/.test(key)) return null;
+  let parent = segs.length ? shapeAt(top, segs.join('.')) : top;
+  if (parent?.kind === 'map') parent = parent.values;
+  while (parent?.kind === 'array') parent = parent.items;
+  if (parent?.kind !== 'object' || !parent.props) return lossy && (parent?.kind === 'any' || (parent?.kind === 'object' && !parent.props)) ? 'unknown' : null;
+  if (!(key in parent.props)) return null;
+  if ((parent.optional || []).includes(key)) return 'maybe';
+  if ((parent.filled || []).includes(key)) return 'filled';
+  return null;
 }
 
 /**
@@ -63,12 +87,15 @@ export function responseHoldsFacts(sections, root, lossy = false) {
       if (out.has(slot)) continue;
       const sh = shapeAt(top, f.path);
       const w = wrapperOf(sh);
-      if (w) out.set(slot, { holds: w });
+      const presence = presenceOf(top, f.path, lossy);
+      const p = presence === 'unknown' ? { presenceUnknown: true } : presence ? { presence } : {};
+      if (w) out.set(slot, { holds: w, ...p });
+      else if (presence) out.set(slot, p);
       // From the Reference data (`lossy`), which drops some nested serializers the swagger has: an
       // object it declares without children, or a value it does not type, cannot be checked here, so a
       // Holds sentence there is reported unverified, and --git (the swagger) checks it. From the
       // swagger such a field holds no declared children, and a Holds sentence there fails.
-      else if (lossy && freeForm(sh)) out.set(slot, { freeform: true });
+      if (!w && lossy && freeForm(sh)) out.set(slot, { ...(out.get(slot) || {}), freeform: true });
     }
   }
   return out;
@@ -86,6 +113,27 @@ export function holdsSentence({ mode, keys }) {
   const lead = mode === 'item' ? 'Each item holds' : mode === 'value' ? 'Each value holds' : 'Holds';
   return `${lead}: ${keys.map((k) => `\`${k}\``).join(', ')}`;
 }
+
+const andList = (keys) => {
+  const names = keys.map((k) => `\`${k}\``);
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+};
+
+/**
+ * The generated sentence after a Holds for its children the code may leave out, or null: "`b` and
+ * `c` may be absent or null", "Each of them may be absent or null" (every child), or, when at least
+ * four and more than half are, "Every key but `a` may be absent or null" (the shorter list).
+ */
+export function maybeSentence({ keys = [], maybe = [] } = {}) {
+  if (!maybe.length) return null;
+  if (maybe.length === keys.length) return 'Each of them may be absent or null';
+  const sure = keys.filter((k) => !maybe.includes(k));
+  if (maybe.length >= 4 && maybe.length > sure.length) return `Every key but ${andList(sure)} may be absent or null`;
+  return `${andList(maybe)} may be absent or null`;
+}
+
+export const MAYBE_ABSENT = 'May be absent or null';
+export const ALWAYS_NULLABLE = 'Always included; may be null';
 
 // The keys success_response adds, which its own proof carries, and the keys DRF's PageNumberPagination
 // sends (framework code, not the backend's), when a proof cites the paginator.

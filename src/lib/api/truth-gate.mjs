@@ -23,7 +23,10 @@
  * Ruling 105 adds: a wrapper Response field carries its generated "Holds: ..." sentence and no gloss
  * (response-holds.mjs); a path parameter the handler looks up carries its generated "The ID of the
  * ..." (path-ids.mjs); and a field sentence that only restates the field's name, type or class is
- * refused (tautology.mjs).
+ * refused (tautology.mjs). Ruling 138 adds: a Response field whose key the code does not provably
+ * always send carries the generated "May be absent or null." (the fill rule's "Always included; may
+ * be null."), a wrapper's Holds lists every child and flags those, and no hand sentence says when a
+ * key is there (presence-claims.mjs, run beside this gate over the ledger).
  *
  * Launch-review history this replaces (r4 docs r3 verify2 to the lane's verify3): ten "The
  * dashboard offers ..." sentences on the persona pages, then "The persona creation flow offers",
@@ -36,6 +39,7 @@ import { isTemplateShaped, renderTemplates } from './templates.mjs';
 import { LEDGER_FILE } from './truth-ledger.mjs';
 import { namedValues, pageIdentifiers, sentenceHash } from './page-text.mjs';
 import { FIELD_SLOT, isTautology, tokenClassNames } from './tautology.mjs';
+import { ALWAYS_NULLABLE, MAYBE_ABSENT } from './response-holds.mjs';
 
 export { namedValues, pageIdentifiers };
 
@@ -116,6 +120,7 @@ export function checkTruth(pages, factsOf, ledger) {
       const generated = f ? renderTemplates(f, pg.fields?.get(s.slot) || {}) : [];
       if (generated.includes(s.text)) { stats.generated++; continue; }
       if (f?.freeform && /^(?:Each (?:item|value) )?Holds:/.test(s.text)) { stats.unverifiedHolds++; continue; }
+      if (f?.presenceUnknown && (s.text === MAYBE_ABSENT || s.text === ALWAYS_NULLABLE)) { stats.unverifiedHolds++; continue; }
       if (isTemplateShaped(s.text, s.slot)) {
         problems.push(f
           ? `${at}: "${s.text.slice(0, 100)}" is a generator template, but from the code facts the generator renders ${generated.length ? generated.map((g) => `"${g}."`).join(' ') : 'nothing'} here`

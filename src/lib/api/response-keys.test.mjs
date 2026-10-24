@@ -1,13 +1,12 @@
-// Response-key decisions (response-keys.mjs) and the block reader under them (python-blocks.mjs).
-// Launch review (DOCS-API-SWEEP verify of fix round 1 after ruling 105, 2026-10-23, finding 1, P2): reading
-// required=False on a plain documenting serializer as "may be missing" dropped keys 14 pages' handlers
-// always send (bulk-annotate-spans `errors` and `warnings`, get-analytics `user_id`, `name`,
-// `last_active`), and the gate refused the true complete lists. The marker now asks for a decision that
-// the handler's code proves; these tests pin each proof form and each way a decision is refused.
+// Response-key decisions (response-keys.mjs) after ruling 138: a marked key is documented "May be
+// absent or null." unless the fill rule proves it always sent, and no other decision stands.
+// Launch review (DOCS-API-SWEEP verify3 of r3, 2026-10-23): finding 1 (P2), updateevalconfig said "Only
+// present when `run=true`" for three keys the fill rule proves always sent; findings 2 and 3 (P3), a
+// "sometimes" flip dropped `config` from get-eval-structure's Holds unrefused, and the branch reader
+// behind "always" chains missed early returns in else, except, for, with and nested blocks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { needleBranch } from './python-blocks.mjs';
-import { checkResponseKeys, factsWithDecisions } from './response-keys.mjs';
+import { checkResponseKeys, factsWithDecisions, strayReturns } from './response-keys.mjs';
 import { committed, edited, pageSource } from './page-fixture.mjs';
 
 const VIEW = [
@@ -15,38 +14,25 @@ const VIEW = [
   '    def post(self, request):',
   '        if not request.data:',
   '            return self._gm.bad_request("empty")',
+  '        try:',
+  '            if request.data.get("run"):',
+  '                return Response(',
+  '                    OutSerializer({"id": 1, "note": "n"}).data',
+  '                )',
+  '            return Response(OutSerializer({"id": 1}).data)',
+  '        except Exception:',
+  '            return self._gm.internal_server_error_response("boom")',
+  '',
+  '    def put(self, request):',
   '        if request.data.get("preview"):',
   '            return self._preview(request)',
-  '        if serializer.is_valid():',
-  '            data = {',
-  '                "id": 1,',
-  '                "kind": "x",',
-  '            }',
-  '        else:',
-  '            return self._gm.bad_request(serializer.errors)',
-  '        for a in rows:',
-  '            items.append({"user_id": a["id"], "last_active": (a["t"] if a["t"] else None)})',
-  '        if extra:',
-  '            data["extra"] = extra',
-  '        stats = None',
-  '        if summary:',
-  '            data.update(',
-  '                stats={',
-  '                    "lower": True,',
-  '                },',
-  '            )',
-  '        out = OutSerializer(data).data',
-  '        return self._gm.success_response(self._fmt(data, items))',
+  '        return Response(OutSerializer({"id": 1}).data)',
   '',
-  '    def _preview(self, request):',
-  '        return self._gm.success_response({"kind": "preview", "id": 2})',
-  '',
-  '    def _fmt(self, data, items):',
-  '        return {',
-  '            "data": data,',
-  '            "items": items,',
-  '            "warnings": warnings if warnings else None,',
-  '        }',
+  '    def patch(self, request):',
+  '        for row in rows:',
+  '            if row:',
+  '                return Response({"id": 1})',
+  '        return Response(OutSerializer({"id": 1}).data)',
   '',
 ].join('\n');
 const SER = [
@@ -54,94 +40,80 @@ const SER = [
   '    id = serializers.IntegerField()',
   '    note = serializers.CharField(required=False, allow_null=True)',
   '    tip = serializers.CharField(required=False)',
+  '    level = serializers.IntegerField(',
+  '        required=False, default=0',
+  '    )',
   '',
 ].join('\n');
 const FILES = { 'v.py': VIEW, 's.py': SER };
 const readFile = (p) => { if (!(p in FILES)) throw new Error(`no ${p}`); return FILES[p]; };
-const views = { 'p.mdx': { file: 'v.py', symbol: 'V.post' } };
+const views = (handler = 'post') => ({ 'p.mdx': { file: 'v.py', symbol: `V.${handler}` } });
 const facts = (marked) => ({ Out: { serializer: 'OutSerializer', file: 's.py', writeOnly: [], conditional: [], marked, pages: ['p.mdx'] } });
-const link = (needle, extra = {}) => ({ file: 'v.py', symbol: 'V.post', needle, ...extra });
-const check = (key, sent, proof) => checkResponseKeys({ Out: { [key]: { sent, why: 'w', proof: { 'p.mdx': proof } } } }, facts([key]), views, readFile).join('\n');
+const run = (handler = 'post') => ({ file: 'v.py', symbol: `V.${handler}`, needle: 'OutSerializer(' });
+const decl = (needle) => ({ file: 's.py', symbol: 'OutSerializer', needle });
+const check = (key, d, handler = 'post', git = true) => checkResponseKeys({ Out: { [key]: { sent: 'always', why: 'w', ...d } } }, facts([key]), views(handler), git ? readFile : null).join('\n');
+const NOTE = decl('note = serializers.CharField(required=False, allow_null=True)');
 
-test('needleBranch: blocks hold, guards return a success body first; loops, try and conditional expressions do not branch', () => {
-  const src = VIEW.split('\n\n')[0];
-  assert.deepEqual(needleBranch(src, '"id": 1,').branches.map((b) => `${b.kind}:${b.header}`), ['block:if serializer.is_valid():', 'guard:if request.data.get("preview"):']);
-  // The comprehension-like loop body and a ternary value are no branch; the error guard is not counted.
-  assert.deepEqual(needleBranch(src, 'items.append({"user_id"').branches.map((b) => b.kind), ['guard']);
-  assert.equal(needleBranch(src, 'data["extra"] = extra').branches[0].header, 'if extra:');
-  assert.equal(needleBranch(src, '"id": 1,').count, 1);
-  assert.equal(needleBranch(src, 'return self._gm.bad_request').count, 2, 'a needle on two lines is not read');
-  assert.deepEqual(needleBranch(VIEW.split('\n\n')[2], '"warnings": warnings if warnings else None,').branches, []);
-});
-
-test('the marker asks for a decision; a decision names a marked key of a page the definition is behind', () => {
-  assert.match(checkResponseKeys({}, facts(['tip']), views).join(), /declares "tip" with required=False.*record whether the handler of p\.mdx always sends it/);
-  assert.match(checkResponseKeys({ Out: { id: { sent: 'always', why: 'w', proof: { 'p.mdx': [link('"id": 1,')] } } } }, facts([]), views).join(), /does not mark "id" required=False/);
-  assert.match(checkResponseKeys({ Gone: {} }, facts([]), views).join(), /no page's response holds this definition/);
-  assert.match(checkResponseKeys({ Out: { tip: { sent: 'often', why: 'w', proof: { 'q.mdx': [] } } } }, facts(['tip']), views).join(), /sent must be "always" or "sometimes"[\s\S]*no chain for p\.mdx[\s\S]*q\.mdx is not a page/);
-  // Offline (no files): the chain must start at the handler, name each next link and quote the key.
-  const off = (proof) => checkResponseKeys({ Out: { warnings: { sent: 'always', why: 'w', proof: { 'p.mdx': proof } } } }, facts(['warnings']), views).join();
-  assert.match(off([{ file: 'v.py', symbol: 'V._fmt', needle: '"warnings": warnings if warnings else None,' }]), /not at the page's handler v\.py V\.post/);
-  assert.match(off([link('return self._gm.success_response('), { file: 'v.py', symbol: 'V._fmt', needle: '"warnings": warnings if warnings else None,' }]), /link 2 \(V\._fmt\) is not named/);
-  assert.match(off([link('return self._gm.success_response(self._fmt(data, items))'), { file: 'v.py', symbol: 'V._fmt', needle: '"data": data,' }]), /does not quote "warnings"/);
-  assert.equal(off([link('return self._gm.success_response(self._fmt(data, items))'), { file: 'v.py', symbol: 'V._fmt', needle: '"warnings": warnings if warnings else None,' }]), '');
-});
-
-test('"always": a value that is null when empty is sent; a key set in a branch is not, unless the other paths are error exits', () => {
-  const fmt = [link('return self._gm.success_response(self._fmt(data, items))'), { file: 'v.py', symbol: 'V._fmt', needle: '"warnings": warnings if warnings else None,' }];
-  // `warnings` is always in _fmt's body (null when empty), but the preview guard returns another body first.
-  assert.match(check('warnings', 'always', fmt), /link 1 follows "if request\.data\.get\("preview"\):", which returns a success body first/);
-  assert.equal(check('warnings', 'sometimes', fmt), '');
-  assert.match(check('warnings', 'sometimes', [{ file: 'v.py', symbol: 'V.post', needle: 'if not request.data:' }]), /no link of the chain is on a conditional path/);
-  assert.match(check('extra', 'always', [link('data["extra"] = extra')]), /decided "always", but link 1 stands under "if extra:"/);
-  assert.equal(check('extra', 'sometimes', [link('data["extra"] = extra')]), '');
-  // `id` is built under is_valid() whose else is an error, and after a preview guard that returns
-  // another success body: otherwise covers the block, not the guard.
-  assert.match(check('id', 'always', [link('"id": 1,', { otherwise: ['return self._gm.bad_request(serializer.errors)'] })]), /follows "if request\.data\.get\("preview"\):", which returns a success body first/);
-  assert.match(check('id', 'always', [link('"id": 1,', { otherwise: ['return self._preview(request)'] })]), /is no return or raise of an error/);
-  // Several paths: the preview body and the main body both set it.
-  assert.equal(check('id', 'always', [[link('"id": 1,')], [link('return self._preview(request)'), { file: 'v.py', symbol: 'V._preview', needle: 'return self._gm.success_response({"kind": "preview", "id": 2})' }]]), '');
-  assert.match(check('id', 'always', [[link('"id": 1,')], [link('"id": 1,')]]), /take the same blocks and guards/);
-});
-
-test('"always" by the literal that builds the object, and by a serializer that fills a missing key', () => {
-  assert.equal(check('lower', 'always', [link('"lower": True,', { builds: 'stats={' })]), '');
-  assert.match(check('lower', 'always', [link('"lower": True,', { builds: 'stats = None' })]), /builds "stats = None" is no single statement .* that holds the needle/);
-  assert.match(check('lower', 'always', [link('"lower": True,')]), /stands under "if summary:"/);
-  const runs = link('out = OutSerializer(data).data');
-  assert.equal(check('note', 'always', [runs, { file: 's.py', symbol: 'OutSerializer', needle: 'note = serializers.CharField(required=False, allow_null=True)' }]), '');
-  assert.match(check('tip', 'always', [runs, { file: 's.py', symbol: 'OutSerializer', needle: 'tip = serializers.CharField(required=False)' }]), /declares "tip" without allow_null=True or a default/);
-});
-
-test('"sometimes": set only in a branch, or a body built on a conditional path without it', () => {
-  // The preview path's body has no `items`: a needle there that does not quote the key.
-  assert.equal(check('items', 'sometimes', [link('return self._preview(request)')]), '');
-  assert.match(check('items', 'sometimes', [link('if not request.data:')]), /no link of the chain is on a conditional path/);
-  assert.match(check('items', 'sometimes', [link('return self._gm.success_response(self._fmt(data, items))'), { file: 'v.py', symbol: 'V._fmt', needle: '"data": data,' }]), /does not quote "items", so it must stand on the path that builds a body without it/);
-  assert.match(check('id', 'sometimes', [[link('"id": 1,')], [link('"id": 1,')]]), /needs one path/);
-});
-
-test('the decisions drive the facts: "sometimes" is conditional, "always" stays listed', () => {
-  const f = factsWithDecisions(facts(['note', 'tip']), { Out: { tip: { sent: 'sometimes' }, note: { sent: 'always' } } });
+test('a marked key with no decision is conditional; only the fill rule makes one filled', () => {
+  const f = factsWithDecisions(facts(['note', 'tip']), { Out: { note: { sent: 'always' } } });
   assert.deepEqual(f.Out.conditional, ['tip']);
+  assert.deepEqual(f.Out.filled, ['note']);
+  assert.deepEqual(factsWithDecisions(facts(['note', 'tip']), {}).Out.conditional, ['note', 'tip']);
+  assert.equal(checkResponseKeys({}, facts(['tip']), views()).join(), '', 'no decision is asked for: the key is documented "May be absent or null."');
 });
 
-// The verify's seven positive controls: the true complete lists pass offline, the old incomplete ones fail.
-test('the complete Holds lists pass, and each list that omits an always-sent key fails', () => {
-  const cases = [
-    ['annotations/queues/get-analytics.mdx', 'Each item holds: `user_id`, `name`, `completed`, `last_active`.', 'Each item holds: `completed`.'],
-    ['annotations/queues/get-or-create-default.mdx', 'Holds: `id`, `name`, `description`, `instructions`, `status`, `is_default`.', 'Holds: `id`, `name`, `status`, `is_default`.'],
-    ['annotations/bulk/bulk-annotate-spans.mdx', '`warnings_count`, `warnings`, `errors`.', '`warnings_count`.'],
-    ['annotations/items/get-annotate-detail.mdx', '`span_notes`, `span_notes_source_id`, `progress`, `next_item_id`, `prev_item_id`.', '`span_notes`, `progress`.'],
-    ['datasets/create-empty-dataset.mdx', 'Holds: `message`, `dataset_id`, `dataset_name`, `dataset_model_type`.', 'Holds: `message`, `dataset_id`, `dataset_name`.'],
-    ['datasets/run-prompt/get-model-voices.mdx', '`supported_formats`, `default_voice`, `default_format`.', '`supported_formats`.'],
-    ['dataset-evals/get-eval-template-names.mdx', 'Each item holds: `id`, `name`, `description`.', 'Each item holds: `id`, `name`.'],
-  ];
-  for (const [rel, now, old] of cases) {
-    assert.ok(pageSource(rel).includes(now), rel);
-    assert.equal(committed(rel), '', rel);
-    assert.match(edited(rel, now, old), /is a generator template, but from the code facts the generator renders/, rel);
+test('the fill rule: every return runs the serializer or exits with an error, and the declaration fills', () => {
+  assert.equal(check('note', { proof: { 'p.mdx': [run(), NOTE] } }), '');
+  assert.equal(check('level', { proof: { 'p.mdx': [run(), decl('level = serializers.IntegerField(')] } }), '', 'a default on the next line of the statement fills too');
+  assert.match(check('tip', { proof: { 'p.mdx': [run(), decl('tip = serializers.CharField(required=False)')] } }), /declares "tip" without allow_null=True or a default/);
+  // An early return through a helper, wherever it stands (an if guard here; the verify3 forms below).
+  assert.match(check('note', { proof: { 'p.mdx': [run('put'), NOTE] } }, 'put'), /line 3 "return self\._preview\(request\)" returns without running OutSerializer/);
+  // A success dict returned from inside a loop: python-blocks.mjs called loops no branch.
+  assert.match(check('note', { proof: { 'p.mdx': [run('patch'), NOTE] } }, 'patch'), /return Response\(\{"id": 1\}\)" returns without running/);
+});
+
+test('verify3 finding 3: an early success return in else, except, for, with or a nested block fails the fill rule', () => {
+  const forms = {
+    else: ['    def post(self, request):', '        if a:', '            pass', '        else:', '            return Response({"x": 1})', '        return Response(OutSerializer(d).data)'],
+    except: ['    def post(self, request):', '        try:', '            pass', '        except KeyError:', '            return Response({"x": 1})', '        return Response(OutSerializer(d).data)'],
+    with: ['    def post(self, request):', '        with lock:', '            return Response(make())', '        return Response(OutSerializer(d).data)'],
+    nested: ['    def post(self, request):', '        if a:', '            if b:', '                return self._other(request)', '        return Response(OutSerializer(d).data)'],
+    splat: ['    def post(self, request):', '        return Response({**OutSerializer(d).data, **({"b": 2} if full else {})})'],
+  };
+  for (const [name, body] of Object.entries(forms)) {
+    const r = strayReturns(body.join('\n'), 'OutSerializer');
+    if (name === 'splat') { assert.equal(r.stray.length, 0, 'the body is the serializer\'s output plus more keys: the marked key is still in it'); continue; }
+    assert.equal(r.stray.length, 1, name);
   }
-  // A key decided "sometimes" stays out: add-items' cursor keys come only in filter mode.
-  assert.match(edited('annotations/items/add-items.mdx', 'Holds: `added`', 'Holds: `next_cursor`, `added`'), /is a generator template, but from the code facts/);
+});
+
+test('any other decision fails: "sometimes", needle chains, otherwise, builds, several paths', () => {
+  const at = (sent, proof) => checkResponseKeys({ Out: { note: { sent, why: 'w', proof: { 'p.mdx': proof } } } }, facts(['note']), views()).join();
+  assert.match(at('sometimes', [run(), NOTE]), /ruling 138 records only "always" proven by the fill rule/);
+  assert.match(at('always', [{ ...run(), needle: 'return Response(', otherwise: ['return self._gm.bad_request("empty")'] }]), /the proof is two links/);
+  assert.match(at('always', [run(), { ...NOTE, builds: 'x = {' }]), /the proof is two links/);
+  assert.match(at('always', [[run(), NOTE], [run(), NOTE]]), /the proof is two links/);
+  assert.match(at('always', [{ ...run(), symbol: 'V.put' }, NOTE]), /not the page's handler v\.py V\.post/);
+  assert.match(at('always', [{ ...run(), needle: 'Response(' }, NOTE]), /does not run OutSerializer/);
+  assert.match(at('always', [run(), decl('id = serializers.IntegerField()')]), /link 2 must be the declaration of "note"/);
+  assert.match(checkResponseKeys({ Out: { id: { sent: 'always', why: 'w', proof: { 'p.mdx': [run(), decl('id = serializers.IntegerField()')] } } } }, facts([]), views()).join(), /does not mark "id" required=False/);
+  assert.match(checkResponseKeys({ Gone: {} }, facts([]), views()).join(), /no page's response holds this definition/);
+});
+
+// The live pages, offline: updateevalconfig's three keys are filled; the verify3 plants fail.
+test('updateevalconfig reads "Always included; may be null."; a marked key elsewhere is listed and flagged', () => {
+  const rel = 'run-tests/updateevalconfig.mdx';
+  assert.equal(committed(rel), '');
+  assert.ok(pageSource(rel).includes('UUID of the test execution. Always included; may be null.'));
+  assert.match(edited(rel, 'UUID of the test execution. Always included; may be null.', 'UUID of the test execution. Only present when `run=true`.'), /generator renders "Always included; may be null\."/);
+  assert.match(edited(rel, 'UUID of the test execution. Always included; may be null.', 'UUID of the test execution. May be absent or null.'), /"May be absent or null" is a generator template, but from the code facts the generator renders "Always included; may be null\."/);
+  // vfy7-flip-sometimes-eval-structure-config: dropping `config` from the Holds fails whatever any decision says.
+  const es = 'dataset-evals/get-eval-structure.mdx';
+  assert.equal(committed(es), '');
+  assert.match(edited(es, '`mapping`, `config`, `params`', '`mapping`, `params`'), /generator renders "Holds: /);
+  // vfy7-presence-omitted-errors: a conditional-presence sentence fails, signed or not.
+  const bulk = 'annotations/bulk/bulk-annotate-spans.mdx';
+  assert.equal(committed(bulk), '');
+  assert.ok(pageSource(bulk).includes('`warnings` and `errors` may be absent or null.'));
+  assert.match(edited(bulk, ' `warnings` and `errors` may be absent or null.', ''), /generator renders "`warnings` and `errors` may be absent or null\."/);
 });

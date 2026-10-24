@@ -16,7 +16,13 @@
  *              which a field left out has anyway)
  *   maxLength  "Max N characters."
  *   holds      "Holds: `a`, `b`." (or "Each item holds: ...", "Each value holds: ...") for a Response
- *              field whose value is an object with declared children (response-holds.mjs)
+ *              field whose value is an object with declared children (response-holds.mjs), every
+ *              child listed, then "`b` may be absent or null." for the children the code does not
+ *              provably always send (ruling 138)
+ *   presence   "May be absent or null." for a Response field whose key the code does not provably
+ *              always send, and "Always included; may be null." for one the fill rule proves
+ *              (response-keys.mjs); a hand sentence may not say when the key is there
+ *              (presence-claims.mjs)
  *   pathId     "The ID of the annotation queue." for a path parameter the handler looks up by
  *              (path-ids.mjs), the model's name in words; a path slot's sentence with this lead is
  *              reserved for the generator
@@ -25,7 +31,7 @@
  * field fails, so a list, a default or an ignore claim cannot be written by hand.
  */
 import { normaliseSentence } from './page-text.mjs';
-import { holdsSentence } from './response-holds.mjs';
+import { ALWAYS_NULLABLE, MAYBE_ABSENT, holdsSentence, maybeSentence } from './response-holds.mjs';
 
 // Defaults a field left out has anyway: an empty string, list or object, the same as JSON text in a
 // query string ("[]"), and an object whose every key is null (a nested serializer with no setting).
@@ -34,7 +40,7 @@ const isEmptyDefault = (v) => EMPTY.has(JSON.stringify(v)) || (v && typeof v ===
 export const IGNORED = 'Accepted but ignored';
 export const NOT_CHECKED = 'This endpoint does not check the values';
 export const PATH_LEAD = /^(?:The\s+)?(?:ID|UUID|identifier)\s+of\s+(?:the|an?)\b/i;
-export const TEMPLATE_LEAD = /^(?:(?:Each\s+(?:item|value)\s+)?[Hh]olds\s*:|(?:Values|Suggested values|Recognised values|Accepted values|Allowed values|Possible values)\s*:|(?:Recognised\s+)?`[^`]+`\s+values\s*:|Defaults?\s+to\b|Max(?:imum)?\s+\d+\s+characters\b|Accepted but ignored\b|This endpoint does not check the values\b)/i;
+export const TEMPLATE_LEAD = /^(?:(?:Each\s+(?:item|value)\s+)?[Hh]olds\s*:|(?:Values|Suggested values|Recognised values|Accepted values|Allowed values|Possible values)\s*:|(?:Recognised\s+)?`[^`]+`\s+values\s*:|Defaults?\s+to\b|Max(?:imum)?\s+\d+\s+characters\b|Accepted but ignored\b|This endpoint does not check the values\b|May\s+be\s+(?:absent|omitted|missing|left\s+out)\b|Always\s+(?:included|present|sent)\b|(?:`[^`]+`(?:\s*,\s*`[^`]+`)*(?:,?\s+and\s+`[^`]+`)?|Each\s+of\s+them|Every\s+key\s+but\s+[^.]*?)\s+may\s+be\s+(?:absent|omitted|missing|left\s+out)\b)/i;
 
 /** A value as the templates write it: a code span (`x`, `null`, `""`, `[]`). */
 export function codeValue(v) {
@@ -64,8 +70,14 @@ export function renderTemplates(facts = {}, field = {}) {
   }
   if ('default' in facts && !isEmptyDefault(facts.default) && (field.default === null || field.default === undefined)) out.push(`Defaults to ${codeValue(facts.default)}`);
   if (typeof facts.maxLength === 'number') out.push(`Max ${facts.maxLength} characters`);
-  if (facts.holds) out.push(holdsSentence(facts.holds));
+  if (facts.holds) {
+    out.push(holdsSentence(facts.holds));
+    const m = maybeSentence(facts.holds);
+    if (m) out.push(m);
+  }
   if (facts.pathId) out.push(pathIdSentence(facts.pathId));
+  if (facts.presence === 'maybe') out.push(MAYBE_ABSENT);
+  else if (facts.presence === 'filled') out.push(ALWAYS_NULLABLE);
   return out;
 }
 

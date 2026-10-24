@@ -33,7 +33,8 @@ const sha = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
 /** The content hash of a ledger entry: text, basis, sorted locations, citations (each with sorted `at`). */
 export function entryHash(e) {
   const cite = (e?.cite || []).map((c) => ({ file: c.file, lines: c.lines, token: c.token, ...(c.at ? { at: [...c.at].sort() } : {}) }));
-  return sha(JSON.stringify({ text: e?.text, basis: e?.basis, at: [...(e?.at || [])].sort(), cite }));
+  // `tests` (presence-claims.mjs) joins the hash only when present, so older entries keep theirs.
+  return sha(JSON.stringify({ text: e?.text, basis: e?.basis, at: [...(e?.at || [])].sort(), cite, ...(e?.tests ? { tests: e.tests } : {}) }));
 }
 
 /** The hash of the whole ledger: of its entry hashes, sorted. */

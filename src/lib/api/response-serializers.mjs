@@ -9,8 +9,9 @@
  *     never serialized: it is dropped from the response shape, so the generated Holds leaves it out,
  *     and a Response section field or an example key with that name fails as not sent;
  *   - a field whose attribute (or dict key) is missing is skipped (SkipField) when it is not required
- *     and has no default and no allow_null. Such a key is CONDITIONAL: Holds, which lists the keys
- *     the response always holds, leaves it out (a reviewed sentence may say when it is there):
+ *     and has no default and no allow_null. Such a key is CONDITIONAL: Holds lists it with every
+ *     other child and the generator adds "`x` may be absent or null." (ruling 138: no sentence may
+ *     say when it is there without a test that drives both branches, presence-claims.mjs):
  *       * in a ModelSerializer, a declared read-only value field (not a nested serializer, not a
  *         SerializerMethodField) with an explicit `required=False`, no `source=`, no `default=` and
  *         no `allow_null=True`, whose name is no attribute of Meta.model (a field, property or method
@@ -21,9 +22,10 @@
  *         keys that way.
  *   - in a plain Serializer, which mostly documents a dict the handler builds and never runs, a
  *     declared field with `required=False` is MARKED (`marked`): the marker sets only the schema's
- *     required list, so it decides nothing. Each marked key needs a decision in backend-evidence.json
- *     `responseKeys`, proven from the handler's code (response-keys.mjs): "always" keeps it in Holds,
- *     "sometimes" makes it conditional.
+ *     required list, so it decides nothing. Ruling 138: a marked key is conditional ("May be absent
+ *     or null.") unless backend-evidence.json `responseKeys` records the fill rule for it
+ *     (response-keys.mjs: the handler runs the serializer on every success return and the
+ *     declaration fills a missing key), which makes it `filled` ("Always included; may be null.").
  * Fields DRF builds from Meta.fields (model fields) are always sent. A serializer (or a backend base)
  * with its own to_representation builds its keys itself, so no fact is read from it
  * (`ownRepresentation`). Read as text; no Python is run.
@@ -231,8 +233,9 @@ export function resolveResponseSerializers(roots, readFile) {
 }
 
 /**
- * The shape with the facts applied: write-only props removed, and conditional ones listed in
- * `optional` (the keys Holds leaves out). `facts`: { ref: { writeOnly, conditional } }. A new shape;
+ * The shape with the facts applied: write-only props removed, conditional ones listed in `optional`
+ * (documented "May be absent or null."), and the ones the fill rule proves in `filled` ("Always
+ * included; may be null."). `facts`: { ref: { writeOnly, conditional, filled? } }. A new shape;
  * shared sub-shapes are rewritten once.
  */
 export function applyResponseFacts(shape, facts, memo = new Map()) {
@@ -250,6 +253,7 @@ export function applyResponseFacts(shape, facts, memo = new Map()) {
     const drop = new Set(f?.writeOnly || []);
     for (const [k, v] of Object.entries(shape.props)) if (!drop.has(k)) out.props[k] = applyResponseFacts(v, facts, memo);
     if (f?.conditional?.length) out.optional = f.conditional.filter((k) => k in out.props);
+    if (f?.filled?.length) out.filled = f.filled.filter((k) => k in out.props);
     if (drop.size) out.required = (shape.required || []).filter((k) => !drop.has(k));
   }
   return out;

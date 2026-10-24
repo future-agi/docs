@@ -9,7 +9,11 @@
  * generated from code facts by the reference generator (templates.mjs: value lists, defaults, max
  * lengths, ignored fields), or it is in the ledger docs-truth/sentences.json for that page and slot
  * with a code citation (truth-ledger.mjs) re-read under --git. The ranges prose states and the Try it
- * sample are compared with the validators too (src/lib/api/prose-claims.mjs).
+ * sample are compared with the validators too (src/lib/api/prose-claims.mjs). Ruling 138: a response
+ * key the code does not provably always send carries the generated "May be absent or null." (the fill
+ * rule's keys, response-keys.mjs, "Always included; may be null."), and no ledger sentence ties a
+ * key's presence to a condition unless its entry names a backend test that drives both branches
+ * (presence-claims.mjs; the test is re-read under --git).
  * api-route-check covers the method, the path and the path parameters with their types.
  *
  * Backend sources (scripts/tools/api-backend-source.mjs): the platform swagger, which drf-yasg
@@ -65,6 +69,7 @@ import { LEDGER_FILE, checkCitations, checkLedgerShape, loadLedger } from '../..
 import { checkClaimWords } from '../../src/lib/api/claim-words.mjs';
 import { checkGlossWords } from '../../src/lib/api/gloss-words.mjs';
 import { checkUiClaims } from '../../src/lib/api/ui-claims.mjs';
+import { checkPresenceClaims } from '../../src/lib/api/presence-claims.mjs';
 import { checkCiteScope } from '../../src/lib/api/cite-scope.mjs';
 import { apiNavGroups, shownTextProblems } from '../../src/lib/api/shown-text.mjs';
 import { pageMarkupProblems } from '../../src/lib/api/page-markup.mjs';
@@ -256,7 +261,7 @@ export function checkApiTruth({ pages, sources, requests, views, evidence, looku
   const rv = reviews ? checkReviews(ledger, reviews, { requireIndependent, verifierRuns }) : { problems: [], stats: null };
   const r = checkTruth(inputs.pages, inputs.factsOf, ledger);
   const shown = sources.flatMap(({ rel, source }) => [...shownTextProblems(rel, source, nav), ...pageMarkupProblems(rel, source)]);
-  return { problems: [...inputs.problems, ...checkLedgerShape(ledger, pin), ...checkClaimWords(ledger), ...checkGlossWords(ledger, views || {}), ...checkUiClaims(ledger), ...rv.problems, ...r.problems, ...shown], stats: { ...r.stats, reviews: rv.stats } };
+  return { problems: [...inputs.problems, ...checkLedgerShape(ledger, pin), ...checkClaimWords(ledger), ...checkGlossWords(ledger, views || {}), ...checkUiClaims(ledger), ...checkPresenceClaims(ledger), ...rv.problems, ...r.problems, ...shown], stats: { ...r.stats, reviews: rv.stats } };
 }
 
 export const NAV_FILE = 'src/lib/navigation.ts';
@@ -372,6 +377,9 @@ function main() {
       problems.push(...c.problems);
       // A citation into the page's view file stands in code the page's handler reaches (cite-scope.mjs).
       problems.push(...checkCiteScope(ledger, committed.pages || {}, atPin, undefined, evidence.endpointRefs || {}));
+      // A conditional-presence sentence stands only on a test that drives both branches (ruling 138):
+      // each named test must be defined at the pin (offline, checkApiTruth checks the shape).
+      problems.push(...checkPresenceClaims(ledger, atPin).filter((p) => /test file|defines no/.test(p)));
       notes.push(...c.notes);
       cites = `re-read at ${String(ledger.commit).slice(0, 10)}${b.commit === ledger.commit ? '' : ` and found again at ${String(b.commit).slice(0, 10)}`}`;
     }

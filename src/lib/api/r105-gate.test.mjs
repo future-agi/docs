@@ -21,9 +21,9 @@ const respPage = (inner) => `---\ntitle: "T"\ndescription: "D."\n---\n\n<ApiSect
 const truth = (source, facts, rows = []) => checkTruth([{ rel: REL, source, fields: new Map(), handlerClass: 'QueueView' }], () => facts, ledgerOf([['T', ['x/page.mdx#title']], ['D', ['x/page.mdx#description']], ...rows])).problems.join('\n');
 
 test('a wrapper Response field: the generated sentence lists every declared child', () => {
-  assert.deepEqual(wrapperOf(obj(['added', 'errors'])), { mode: 'object', keys: ['added', 'errors'] });
-  assert.deepEqual(wrapperOf({ kind: 'array', items: obj(['id']) }), { mode: 'item', keys: ['id'] });
-  assert.deepEqual(wrapperOf({ kind: 'map', values: obj(['id']) }), { mode: 'value', keys: ['id'] });
+  assert.deepEqual(wrapperOf(obj(['added', 'errors'])), { mode: 'object', keys: ['added', 'errors'], maybe: [] });
+  assert.deepEqual(wrapperOf({ kind: 'array', items: obj(['id']) }), { mode: 'item', keys: ['id'], maybe: [] });
+  assert.deepEqual(wrapperOf({ kind: 'map', values: obj(['id']) }), { mode: 'value', keys: ['id'], maybe: [] });
   assert.equal(wrapperOf({ kind: 'object', props: null }), null, 'a free-form object declares no children');
   assert.equal(wrapperOf({ kind: 'array', items: { kind: 'string' } }), null);
   assert.equal(holdsSentence({ mode: 'object', keys: ['scores', 'errors'] }), 'Holds: `scores`, `errors`');
