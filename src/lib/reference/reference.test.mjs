@@ -7,7 +7,7 @@ import { readShards } from './load.mjs';
 import { BASE, buildModel, hrefOf, routeOf, sectionsOf, sourceUrl, summaryOf, kindLabelOf } from './model.mjs';
 import { legacyRouteOf, legacyRoutes, readmeRouteOf } from './routes.mjs';
 import { formatSignature, typeHtml, highlight } from './render.mjs';
-import { bodyWithoutLede, docHtml, inlineHtml, ledeAndBody, ledeOf, oldDocsTarget, splitExamples, summaryText, textOf } from './docs.mjs';
+import { bodyWithoutLede, docHtml, inlineHtml, ledeAndBody, ledeOf, oldDocsTarget, splitExamples, summaryText, textOf, withHeadingIds } from './docs.mjs';
 import { viewFor, importLines, memberGroups, tagTitle, installOf } from './page.mjs';
 import { tocEntries } from './page-symbol.mjs';
 import vm from 'node:vm';
@@ -559,3 +559,14 @@ test('Python forward references print without quotes; Literal strings and defaul
   const r = unquoteForwardRefs({ text: "(a: 'Foo') -> Run", refs: [{ start: 14, end: 17, target: 'x' }] });
   assert.equal(r.text.slice(r.refs[0].start, r.refs[0].end), 'Run');
 });
+
+test('a README page gives its headings GitHub ids, so its own #anchor links resolve (DOCS-L0 round 3)', () => {
+  const html = withHeadingIds(docHtml('## Local Studio\n\nsee [Local Studio](#local-studio)\n\n## Inside the chat: the slash-command surface\n\n## Install\n\n### Install', {}, 2));
+  assert.match(html, /<h2 id="local-studio">Local Studio<\/h2>/);
+  assert.match(html, /href="#local-studio"/);
+  assert.match(html, /<h2 id="inside-the-chat-the-slash-command-surface">/);
+  assert.match(html, /<h2 id="install">Install<\/h2>/);
+  assert.match(html, /<h3 id="install-1">Install<\/h3>/);
+  assert.equal(withHeadingIds('<h2><code>@omega/cli</code> &amp; more</h2>'), '<h2 id="omegacli--more"><code>@omega/cli</code> &amp; more</h2>');
+});
+
