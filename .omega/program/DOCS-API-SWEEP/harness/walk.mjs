@@ -74,8 +74,9 @@ PAGES.push(
 // Fix round 1 after ruling 105 (verify after ruling 105): Holds from the serializer (no write-only or
 // annotated keys), the aggregation flags and dates as the code has them, the filters that are skipped.
 PAGES.push(
-  { path: 'annotations/queues/update-status', method: 'POST', codes: [], text: 'The ID of the annotation queue.', absent: ['label_ids', 'annotator_roles', 'completed_count'], path_params: { id: U(67) } },
-  { path: 'annotations/labels/create-label', method: 'POST', codes: [], text: 'Holds: id, name, type', absent: ['trace_annotations_count'] },
+  // Ruling 138: the annotated counts are listed and flagged, not left out (see the r138 block below).
+  { path: 'annotations/queues/update-status', method: 'POST', codes: [], text: 'The ID of the annotation queue.', absent: ['label_ids', 'annotator_roles'], path_params: { id: U(67) } },
+  { path: 'annotations/labels/create-label', method: 'POST', codes: [], text: 'Holds: id, name, type' },
   { path: 'eval-tasks/eval-task-aggregations', method: 'GET', codes: [], text: ['With neither flag true, the response is the task', 'one without the other is answered with 400', 'Without it, an aggregation has no lower bound'], absent: ['At least one of', 'When omitted, no lower bound'] },
 );
 // Fix round 2 after ruling 105: Holds lists the keys the handler always sends (decided in responseKeys),
@@ -93,7 +94,29 @@ also('dataset-evals/create-custom-eval-template', 'Saved on the template. Defaul
 also('test-executions/getkpis', [], 'vary by agent type');
 also('scenarios/createscenario', 'Voice provider. Defaults to elevenlabs. Max 100 characters.', ['Default: "elevenlabs"', 'Default: "marissa"', '1 to 50 characters']);
 also('annotations/queues/add-label', 'Whether this label is required for annotators. Defaults to false.', '(default: false)');
-also('eval-tasks/eval-task-aggregations', ['When eval_aggregation or span_aggregation is true, it also holds aggregation_metadata', 'Holds: query_complete, sampled, error, provenance, row_limit, rows_scanned, rows_matched.'], []);
+also('eval-tasks/eval-task-aggregations', ['Holds: query_complete, sampled, error, provenance, row_limit, rows_scanned, rows_matched.'], []);
+// Ruling 138 (DOCS-API-SWEEP after verify3 of r3): no conditional-presence sentence renders; a key the
+// code does not provably always send reads "May be absent or null." (in a Holds, "x may be absent or
+// null."), the fill rule's keys "Always included; may be null."; the landing page qualifies the envelope.
+also('eval-tasks/eval-task-aggregations', 'Every key but eval_task_id may be absent or null.', ['it also holds aggregation_metadata', 'Present only when']);
+also('annotations/queues/update-status', 'label_count, annotator_count, item_count and completed_count may be absent or null.', []);
+also('annotations/labels/create-label', 'trace_annotations_count and annotation_count may be absent or null.', []);
+also('annotations/queues/get-analytics', 'user_id, name and last_active may be absent or null.', []);
+also('annotations/items/get-annotate-detail', 'next_item_id and prev_item_id may be absent or null.', []);
+also('annotations/bulk/bulk-annotate-spans', 'warnings and errors may be absent or null.', 'Omitted when');
+also('annotations/items/add-items', 'Every key but added, duplicates, errors and queue_status may be absent or null.', []);
+also('run-tests/updateevalconfig', ['UUID of the test execution. Always included; may be null.', 'Note on the parallel tasks. Always included; may be null.'], 'Only present when');
+also('run-tests/addevalconfigs', 'Non-fatal issues encountered while processing individual configs. May be absent or null.', 'Only present if');
+PAGES.push(
+  { path: 'annotations/scores/get-scores-for-source', method: 'GET', codes: [], text: 'Every whole-item note written on the span, one per queue and annotator. May be absent or null.', absent: 'Only when source_type' },
+  { path: 'datasets/columns/get-column-details', method: 'GET', codes: [], text: 'May be absent or null.', absent: 'Absent when the ID', path_params: { dataset_id: U(71) }, expand: true },
+  { path: 'datasets/columns/update-column-type', method: 'PUT', codes: ['400'], text: 'With preview: false the column is converted: message is', absent: 'the result is {', path_params: { dataset_id: U(72), column_id: U(73) } },
+  { path: 'agent-versions/getversioncallexecutions', method: 'GET', codes: [], text: 'Always completed: the endpoint lists completed calls that have eval outputs.', absent: 'only completed returned', path_params: { agent_id: U(74), version_id: U(75) } },
+  { path: 'annotations/labels/list-labels', method: 'GET', codes: [], text: 'trace_annotations_count and annotation_count may be absent or null.', absent: 'When include_usage_count=true, also includes' },
+  { path: 'annotations/queues/list-queues', method: 'GET', codes: [], text: 'label_count, annotator_count, item_count and completed_count may be absent or null.', absent: 'When include_counts=true, also includes' },
+  // The landing page: no method badge and no Try it; its text and layout are checked like the rest.
+  { path: '', landing: true, method: null, codes: [], text: ['Errors the API raises use a JSON envelope.', 'An unexpected server error can return an HTML 500 response instead', 'The details field may be absent or null.'], absent: ['Errors generated by the platform', 'is included only when'], auth: false },
+);
 // Every ParamField page names the Keys page for its keys, and none says "under Settings".
 for (const pg of PAGES) {
   if (pg.auth === false) continue;
@@ -143,7 +166,7 @@ for (const [name, engine] of Object.entries(engines)) {
         try {
           // The trailing slash is the built page itself (a static server answers the bare path with a
           // 301, which WebKit stalled on behind python's http.server on a loaded host).
-          const resp = await page.goto(`${SITE}/docs/api/${pg.path}/`, { waitUntil: 'load' });
+          const resp = await page.goto(pg.path ? `${SITE}/docs/api/${pg.path}/` : `${SITE}/docs/api/`, { waitUntil: 'load' });
           // 304: Firefox revalidated its cached copy of the built page with the static server (fix round
           // 1 of the r77 verify, 2026-10-23, 7 of 140 Firefox views); the body checks below still run on it.
           if (resp.status() === 304) r.notModified = true;
@@ -160,8 +183,8 @@ for (const [name, engine] of Object.entries(engines)) {
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
           if (overflow > 1) r.problems.push(`horizontal overflow ${overflow}px`);
           const badge = await page.evaluate((m) => [...document.querySelectorAll('main *')].some((el) => el.children.length === 0 && el.textContent.trim() === m), pg.method);
-          if (!badge) r.problems.push(`no ${pg.method} badge`);
-          if (scheme === 'light' && (name === 'chromium' || name === 'webkit')) await page.screenshot({ path: path.join(SHOTS, `${name}-${pg.path.replace(/\//g, '_')}-${width}.png`) });
+          if (!badge && !pg.landing) r.problems.push(`no ${pg.method} badge`);
+          if (scheme === 'light' && (name === 'chromium' || name === 'webkit')) await page.screenshot({ path: path.join(SHOTS, `${name}-${(pg.path || 'index').replace(/\//g, '_')}-${width}.png`) });
           // Try it: open, fill path parameters, point the base at the mock, send.
           const tryIt = page.getByRole('button', { name: /try it/i }).first();
           if (await tryIt.count()) {
