@@ -30,9 +30,16 @@
  *     generator writes prose, and the review holds them; an array's entries and a key form are.
  *   count units (countUnitClaim): a response-slot sentence that opens "Number of ...", "Count of ...",
  *     "Total number of ..." or "How many ...", cited to code that counts with `len(x)` or `x.count()`,
- *     must name what is counted: a word of `x` or of the field's own name ("Number of error entries"
- *     over `len(errors)`; "Number of records that failed" fails). A lexical backstop: what the noun means
- *     is the review's reading.
+ *     must name what is counted: a word of `x` or of the field's own name in the counted noun phrase,
+ *     the words after "of" up to the first comma, semicolon, parenthesis or linking word ("with",
+ *     "that", "because", "in", "of", ...), or in a code span the phrase is "in", "of" or "from" ("Number
+ *     of error entries" or "Count of the entries in `errors`" over `len(errors)`; "Number of records that
+ *     failed", "Number of failed records with errors" and "... with `errors`" fail).
+ *     A lexical backstop: what the noun means is the review's reading.
+ *
+ * Fix round 3 after ruling 138 (verify at 0387c59d, findings 4 and 6, P3): the count rule read every
+ * word of the sentence, so "Number of failed records with errors" over `len(errors)` passed on the word
+ * after "with"; and KEYS_ON_EACH needed a participle, so "`id` and `name` are on every item" passed.
  */
 
 const SPAN = String.raw`\x60[^\x60]+\x60`;
@@ -49,8 +56,9 @@ const OBJECT_WITH = new RegExp(String.raw`^(?:[\w'/-]+\s+){0,6}(?:with|holding|c
 const PLURAL = new RegExp(String.raw`\b(?:entries|items|objects|elements|records|rows|values|errors|warnings|clusters|templates|configs)\s+(?:all\s+|each\s+|always\s+)?(?:have|hold|carry|contain|include|list|share|get)\s+${FILL}(${LIST})`, 'i');
 // "Contains `record_index` and `error`": the field is the subject of a key list.
 const LEAD_VERB = new RegExp(String.raw`^(?:it\s+)?(?:contains?|includes?|carries|has|lists?|holding|containing|including|carrying|listing)\s+${FILL}(${LIST})`, 'i');
-// "`record_index` and `error` are set on every entry", "Each entry's keys: `a`, `b`".
-const KEYS_ON_EACH = new RegExp(String.raw`^(${LIST})\s+(?:is|are)\s+(?:always\s+)?(?:set|present|included|sent|there|given|filled)\s+(?:on|in|for)\s+(?:each|every|all)\b`, 'i');
+// "`record_index` and `error` are set on every entry", "`id` and `name` are on every item", "`id`
+// appears in each entry"; "Each entry's keys: `a`, `b`" is EACH_KEYS.
+const KEYS_ON_EACH = new RegExp(String.raw`^(${LIST})\s+(?:(?:is|are)\s+(?:always\s+)?(?:(?:set|present|included|sent|there|given|filled|found|returned|listed)\s+)?|(?:always\s+)?(?:appears?|exists?|occurs?|shows?\s+up)\s+)(?:on|in|for|with)\s+(?:each|every|all)\b`, 'i');
 const EACH_KEYS = new RegExp(String.raw`\b(?:each|every)\b[^.;]{0,40}?\bkeys?\b\s*(?::|are|include|includes)\s*${FILL}(${LIST})`, 'i');
 // "Map of column ID → `{name, type}`": an object's keys written as a brace list in a code span (fix round 2
 // after ruling 138, the value-shape sweep over free-form fields).
@@ -78,6 +86,26 @@ export function keyListClaim(text, loc) {
 }
 
 const COUNT_LEAD = /^(?:the\s+)?(?:total\s+)?(?:number|count)\s+of\b|^how\s+many\b/i;
+// The counted noun phrase ends at the first comma, semicolon, colon, parenthesis or full stop, or at a
+// word that links it to something else ("records with errors", "items that failed", "rows in `x`").
+const PHRASE_END = /[,;:().]|\b(?:with|without|that|which|who|whose|where|when|because|whether|if|in|on|for|from|by|of|across|per|to|after|before|during|under|over|as|than|since|at|is|are|was|were|has|have|had|can|may|might|will|would|could|should|e\.g|i\.e)\b/i;
+/**
+ * What a count sentence names as its unit: the counted noun phrase (code spans in it kept), and a code
+ * span right after it that it is "in", "of" or "from" ("Count of the entries in `errors`"). A span after
+ * any other linking word qualifies the phrase and names no unit ("failed records with `errors`").
+ */
+export function countedPhrase(text) {
+  const t = String(text).trim();
+  const lead = COUNT_LEAD.exec(t);
+  if (!lead) return '';
+  const rest = t.slice(lead.index + lead[0].length);
+  // Find the end with every code span masked, so a word inside a span ends nothing.
+  const masked = rest.replace(/\x60[^\x60]*\x60/g, (m) => 'x'.repeat(m.length));
+  const end = PHRASE_END.exec(masked);
+  if (!end) return rest.trim();
+  const of = /^(?:in|of|from)\s+(?:the\s+)?(\x60[^\x60]+\x60)/i.exec(rest.slice(end.index));
+  return `${rest.slice(0, end.index).trim()}${of ? ` ${of[1]}` : ''}`;
+}
 // What the cited code counts: `len(errors)`, `int(len(group))`, `source_rows.count()`.
 const COUNTED = /\blen\(\s*(?:int\(\s*)?([A-Za-z_][\w.]*)|([A-Za-z_]\w*)\.count\(\s*\)/g;
 const STOP = new Set(['to', 'of', 'in', 'list', 'data', 'id', 'ids', 'obj', 'objs', 'objects', 'count', 'counts', 'total', 'num', 'number', 'qs', 'queryset', 'all', 'the', 'len', 'self', 'result', 'results', 'value', 'values']);
@@ -86,8 +114,8 @@ const words = (s) => String(s).split(/[^A-Za-z]+/).filter((w) => w && !STOP.has(
 
 /**
  * Why a count sentence at `loc` does not name what its citations count, or null: the words of each
- * `len(x)` / `x.count()` in the cited tokens and of the field's name, against the sentence's words
- * (code spans left out). Only a response slot, and only when a citation counts.
+ * `len(x)` / `x.count()` in the cited tokens and of the field's name, against the words of the noun
+ * phrase it counts (countedPhrase). Only a response slot, and only when a citation counts.
  */
 export function countUnitClaim(text, loc, cite = []) {
   if (!RESPONSE_SLOT.test(loc) || !COUNT_LEAD.test(String(text).trim())) return null;
@@ -96,8 +124,9 @@ export function countUnitClaim(text, loc, cite = []) {
   const field = String(loc).split('.').pop();
   const want = new Set([...words(field.replace(/_/g, ' ')), ...counted.flatMap((a) => words(a.replace(/_/g, ' ')))]);
   if (!want.size) return null;
-  // A code span names the counted thing too ("Count of the entries in `errors`").
-  const said = words(String(text).replace(/\x60/g, ' '));
+  // The counted noun phrase names it ("Number of error entries", "Count of the entries in `errors`"); a
+  // word elsewhere in the sentence does not ("Number of failed records with errors").
+  const said = words(countedPhrase(text).replace(/\x60/g, ' ').replace(/_/g, ' '));
   if ([...want].some((w) => said.some((s) => s.startsWith(w) || w.startsWith(s)))) return null;
   return `counts ${counted.map((a) => `\`len(${a})\``).join(', ')} and names none of it (or of \`${field}\`)`;
 }

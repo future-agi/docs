@@ -2,7 +2,7 @@
 // its code counts (entry-keys.mjs; DOCS-API-SWEEP verify after fix round 1 of ruling 138, finding 1, P2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkEntryKeys, countUnitClaim, keyListClaim } from './entry-keys.mjs';
+import { checkEntryKeys, countedPhrase, countUnitClaim, keyListClaim } from './entry-keys.mjs';
 import { normaliseSentence, sentenceHash } from './page-text.mjs';
 
 const R = 'annotations/bulk/bulk-annotate-spans.mdx#response.result.errors';
@@ -21,6 +21,8 @@ test('response slots: a key list of every entry or of the object fails, however 
     'Contains `record_index` and `error`', 'It includes the keys `id` and `name`', '`record_index` and `error` are set on every entry',
     'Each entry\'s keys: `record_index`, `error`', 'Every item\'s keys are `id` and `name`', 'An array of objects with `id` and `name`',
     'Map of column ID → `{name, type}`', // the value-shape sweep's live instance (listscenarios dataset_column_config)
+    '`id` and `name` are on every item', // vfy10-keys-are-on-every (verify at 0387c59d, finding 6)
+    '`id` appears in each entry', '`record_index` is always on every entry', '`id` and `name` exist for every item',
   ];
   for (const t of refused) assert.ok(keyListClaim(t, R), t);
   const kept = [
@@ -58,6 +60,24 @@ test('count units: a count cited to len(x) names x or the field', () => {
   assert.ok(countUnitClaim('Number of annotations', G, [{ token: '"count_records": int(len(group)),' }]));
   assert.equal(countUnitClaim('Number of rows added', 'x.mdx#response.result.rows_added', [{ token: '"rows_added": source_rows.count(),' }]), null);
   assert.equal(countUnitClaim('Number of records that failed', 'x.mdx#prose', cite), null, 'response slots only');
+});
+
+test('count units: only the counted noun phrase names the unit, not a word after it (verify at 0387c59d, finding 4)', () => {
+  const C = 'annotations/bulk/bulk-annotate-spans.mdx#response.result.errors_count';
+  const cite = [{ token: '"errors_count": len(errors),' }];
+  // vfy10-count-failed-records-with-errors: one word of `errors`, after "with", in a sentence that counts records.
+  assert.match(countUnitClaim('Number of failed records with errors', C, cite), /counts `len\(errors\)`/);
+  assert.match(countUnitClaim('Number of failed records with `errors`', C, cite), /counts `len\(errors\)`/, 'a span after "with" names no unit');
+  assert.match(countUnitClaim('Number of records that had errors', C, cite), /counts `len\(errors\)`/);
+  for (const t of ['Number of error entries; one record can add several', 'Number of errors', 'Number of `errors` entries', 'Count of the entries in `errors`', 'Number of entries in the `errors` list', 'How many errors were found']) assert.equal(countUnitClaim(t, C, cite), null, t);
+  assert.equal(countedPhrase('Number of failed records with errors'), 'failed records');
+  assert.equal(countedPhrase('Number of warnings (e.g. existing annotations updated)'), 'warnings');
+  assert.equal(countedPhrase('Count of the entries in `errors`'), 'the entries `errors`');
+  // The duplicates sentence of add-items (finding 1): its phrase names the field.
+  const D = 'annotations/items/add-items.mdx#response.result.duplicates';
+  const dc = [{ token: 'duplicates += 1' }, { token: 'duplicates = len(existing_ids)' }];
+  assert.equal(countUnitClaim('Number of duplicate items skipped, whether repeated in the request or already in the queue', D, dc), null);
+  assert.ok(countUnitClaim('Number of items skipped because they were already in the queue', D, dc));
 });
 
 const entry = (text, at, cite = [{ file: 'futureagi/v.py', lines: [1, 1], token: 'x' }]) => { const t = normaliseSentence(text); return [sentenceHash(t), { text: t, basis: 'reviewed', at, cite }]; };
