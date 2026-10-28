@@ -32,11 +32,26 @@ curl -i https://gateway.futureagi.com/v1/chat/completions \
 
 ## Common issues
 
+### Requests fail with 401 `invalid_api_key`
+
+**Symptom:** 401 with `invalid_api_key`, before the request reaches a provider.
+
+The message says what is wrong, and in the OpenAI format `error.metadata.reason` names the case:
+
+| Reason | Fix |
+|---|---|
+| `missing_api_key` | Send your gateway key as `Authorization: Bearer sk-agentcc-...`. The native Google routes (`/v1beta/models/...`) take `Authorization: Bearer`, the `x-goog-api-key` header or the `key` query parameter; they do not accept the `x-api-key` header that the message mentions |
+| `future_agi_api_key` | You sent a Future AGI key from the Build Keys page. Send a gateway key, which starts with `sk-agentcc-` |
+| `not_a_gateway_key` | You sent a key that is not a gateway key, such as a model vendor's key. Add a vendor key on the Gateway Providers page, and send your gateway key |
+| `unknown_api_key` | The gateway key is mistyped, revoked or deleted. Check it on the Gateway API Keys page, or create a new one |
+
+See [Authentication (401)](/docs/command-center/guides/errors#authentication-401) for the exact messages.
+
 ### "model not found" but the model exists
 
-**Symptom:** 404 with `model_not_found` even though the model appears in `GET /v1/models`.
+**Symptom:** 404 with `model_not_found` for a model you expect to work. The message reads `model "<model>" was not found: no provider your organization can use serves it.`, can suggest up to three model IDs this key can call (`Did you mean "<model-id>"?`), and ends with `GET /v1/models lists the models this key can call.`
 
-**Quick fix:** Try the `provider/model` format to bypass model resolution:
+**Quick fix:** List the models this key can call and use one of them, or a suggested ID. To send the request to one of your providers by name, use the `provider/model` format:
 
 ```bash
 # Check available models
@@ -50,15 +65,45 @@ curl https://gateway.futureagi.com/v1/chat/completions \
   -d '{"model": "openai/gpt-4o", "messages": [{"role": "user", "content": "hi"}]}'
 ```
 
-If that works, set up a [model map](/docs/command-center/concepts/configuration#model-mapping). See [Error handling](/docs/command-center/guides/errors#model-not-found-404) for all causes.
+If that works, set up a [model map](/docs/command-center/concepts/configuration#model-mapping). A model the gateway knows, but that none of your providers serves, gets `403` instead of `404`. See [Error handling](/docs/command-center/guides/errors#model-not-found-404) for all causes.
 
 ### Provider returns 404 upstream
 
-**Symptom:** 502 with `provider_404`.
+**Symptom:** an error with code `provider_404`. Its message reads `Provider "<provider>" returned HTTP 404<optional-404-hint>: <redacted-provider-message>`. The HTTP status is the provider's own 404 on native passthrough calls, such as `/v1/messages` to an Anthropic provider or the Google routes. On OpenAI-format endpoints it depends on the provider adapter and is often 502.
 
-The gateway reached the provider, but the provider rejected the request. Most common cause: the provider API key is invalid or doesn't have access to the model. For OpenAI project-scoped keys (`sk-proj-...`), enable models in Project Settings > Model access.
+The gateway reached the provider, and the provider answered 404. For a provider your organization added, `<optional-404-hint>` is ` (check that provider's base_url and api_format on the Gateway Providers page)`: a wrong `base_url` or `api_format` is the most common cause. A provider can also answer 404 for a model your provider key cannot use. For OpenAI project-scoped keys (`sk-proj-...`), enable models in Project Settings > Model access.
 
-See [Error handling](/docs/command-center/guides/errors#provider-error-502) for details.
+An invalid or expired provider key gets `502` `provider_auth_failed` instead, not `provider_404`. See [Error handling](/docs/command-center/guides/errors#provider-error-502) for details.
+
+### Provider rejects its key (502 `provider_auth_failed`)
+
+**Symptom:** 502 with `provider_auth_failed`.
+
+The provider rejected the credential the gateway used for it with HTTP 401 or 403. Your gateway key is valid. The message says whose credential the provider rejected:
+
+- **Your organization's saved provider key**: update that key on the Gateway Providers page.
+- **Future AGI's credential**, for a call billed to Future AGI credits: retry later, and contact Future AGI support if it persists.
+- **The credential the gateway's operator configured**: the operator must update that provider's key.
+
+In the OpenAI format, `error.metadata.provider_status` holds the provider's 401 or 403, and `provider_message` its redacted message.
+
+### Provider busy (503 `provider_busy`)
+
+**Symptom:** 503 with `provider_busy` and the header `Retry-After: 1`.
+
+Every upstream slot of the provider entry stayed busy through the queue wait, so the gateway did not send the request upstream. The refused attempt is not charged: no provider call, no tokens and no cost. Retry after the `Retry-After` interval.
+
+### Requests fail with 404 `not_found`
+
+**Symptom:** 404 with `not_found` and a message that starts `Unknown endpoint: <path>.`
+
+The SDK's base URL is usually wrong, and the message says how:
+
+| The message adds | Fix |
+|---|---|
+| `Did you mean /v1<path>?` | Set your OpenAI SDK's base URL to the gateway URL ending in `/v1`, such as `https://gateway.futureagi.com/v1` |
+| `The path has /v1 twice: the Anthropic SDK adds /v1 itself` | Set the Anthropic SDK's base URL to the gateway URL without `/v1` |
+| `The path has /v1 twice: did you mean <corrected-path>?` | Set your SDK's base URL so it ends in `/v1` only once |
 
 ### Responses are slow
 
@@ -122,7 +167,9 @@ See [Guardrails](/docs/command-center/features/guardrails) for configuration opt
 
 ### Rate limits hit unexpectedly
 
-**Symptom:** 429 errors before you expect to hit limits.
+**Symptom:** 429 with `rate_limit_exceeded` or `token_rate_limit_exceeded` before you expect to hit limits.
+
+**Check the error:** in the OpenAI format, `param` names the limit that refused the call, such as `global_rpm`, and the message says what that limit counts: `Rate limit exceeded: <limit-description> (<limit-field> = <limit>). Please retry after <seconds> seconds.` The `Retry-After` header says how many seconds to wait.
 
 **Check the response headers:**
 ```
@@ -132,11 +179,13 @@ x-ratelimit-reset-requests: <seconds-until-reset>
 ```
 
 **Common causes:**
-- Per-key limits are lower than per-org limits. The most restrictive limit applies.
-- Multiple services share the same API key
+- Multiple services share the organization's limit, which counts all keys together
+- On a self-hosted gateway, a per-key, per-model or per-user limit is lower than the organization limit. The most restrictive limit applies
 - Burst traffic from retries (each retry counts against the limit)
 
-**Fix:** Increase limits in [Rate limiting](/docs/command-center/features/rate-limiting), use separate keys per service, or add backoff to retry logic.
+A 429 with `org_budget_exceeded` or `budget_exceeded` is a spent budget, not a rate limit. It has no `Retry-After`, and retrying does not help until the budget's period resets or its limit is raised. See [Budget exceeded (429)](/docs/command-center/guides/errors#budget-exceeded-429).
+
+**Fix:** Increase limits in [Rate limiting](/docs/command-center/features/rate-limiting), wait for the `Retry-After` interval, or add backoff to retry logic.
 
 ### Cost is higher than expected
 

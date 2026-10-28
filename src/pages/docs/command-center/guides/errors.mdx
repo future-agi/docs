@@ -1,94 +1,259 @@
 ---
 title: "Error Handling and HTTP Status Codes in Agent Command Center"
-description: "Reference for Agent Command Center error JSON format, 4xx and 5xx status codes with machine-readable codes, and retry strategies."
+description: "Agent Command Center error codes: HTTP status, the OpenAI, Anthropic and Google error formats, message templates, metadata, Retry-After and what to retry."
 ---
 
 ## About
 
-All Agent Command Center errors follow a consistent JSON format with machine-readable codes. This page covers the error structure, HTTP status codes, and retry strategies.
+Every error from Agent Command Center has an HTTP status, a gateway error code and a message. The JSON shape follows the API you called: OpenAI-format endpoints answer in the OpenAI format, `/v1/messages` in the Anthropic format, and the native Google routes in the Google format. This page shows how to read each format, lists the gateway's error codes with the message each one sends, and says which errors to retry.
+
+Messages on this page are templates. A value in angle brackets, such as `<model>` or `<seconds>`, stands for the value the gateway fills in.
 
 ---
 
 ## Error format
 
-All errors from Agent Command Center follow the same JSON structure:
+### OpenAI format
+
+OpenAI-format endpoints, such as `/v1/chat/completions`, `/v1/responses`, `/v1/completions`, embeddings, images, audio and Assistants, answer with this body:
 
 ```json
 {
   "error": {
-    "message": "Human-readable description of what went wrong",
-    "type": "error_category",
+    "message": "<message>",
+    "type": "<type>",
     "param": null,
-    "code": "machine_readable_code"
+    "code": "<code>"
   }
 }
 ```
 
-The `type` field groups errors into categories. The `code` field identifies the specific error. Use `code` for programmatic error handling.
+- `code` is the gateway error code. Use it for programmatic error handling.
+- `type` groups codes into categories, such as `permission_error` or `rate_limit_error`.
+- `param` is `null`, except on a rate-limit refusal, where it names the limit's field, such as `global_rpm`.
+- `metadata`, when present, carries extra detail: model suggestions, provider evidence or credit amounts.
+
+### Anthropic format
+
+`/v1/messages` and its subpaths, including `/v1/messages/count_tokens`, answer in the Anthropic format:
+
+```json
+{
+  "type": "error",
+  "error": {
+    "type": "<type>",
+    "message": "<message>"
+  }
+}
+```
+
+A provider error that the gateway attributes also carries `error.code` and `error.metadata`. A refusal that comes from the gateway itself, such as a key, model, credit, rate-limit or budget refusal, keeps only the native `type` and `message`: do not expect a gateway `code` or `metadata` in its body. Read the HTTP status, `type` and message instead.
+
+### Google format
+
+The native Google routes, `/v1beta/models/{model}:{action}`, answer in the Google format. This example is a `provider_auth_failed` error:
+
+```json
+{
+  "error": {
+    "code": 502,
+    "message": "<message>",
+    "status": "INTERNAL",
+    "details": [
+      {
+        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+        "reason": "provider_auth_failed",
+        "domain": "agentcc-gateway",
+        "metadata": {
+          "provider": "<provider>",
+          "provider_status": "<status>",
+          "provider_message": "<redacted-provider-message>"
+        }
+      }
+    ]
+  }
+}
+```
+
+- `error.code` is the numeric HTTP status, not the gateway's string code. `error.status` is the RPC status, such as `NOT_FOUND`, `PERMISSION_DENIED`, `RESOURCE_EXHAUSTED` or `UNAVAILABLE`.
+- A provider error that the gateway attributes adds `error.details[0]`, an `ErrorInfo` entry whose `domain` is `agentcc-gateway`, whose `reason` is the gateway code and whose `metadata` values are strings.
+- A refusal that comes from the gateway itself does not generally add `ErrorInfo`.
+
+### The API-key check
+
+The gateway's initial API-key check answers in the Anthropic format on `/v1/messages` and its subpaths, and in the OpenAI format everywhere else, including the Google routes. A missing or unrecognized key on a Google route therefore gets an OpenAI-format body, not a Google one.
+
+The **Code** column in the tables below is the gateway's classification of the error. Whether it appears as a JSON field follows the format rules above: a gateway refusal in the Anthropic or Google format has the classification without a separate gateway string-code field in its body. Google's numeric `error.code` still contains the HTTP status.
+
+### Endpoint groups
+
+The tables on this page name endpoints by group:
+
+| Group | Endpoints |
+|---|---|
+| Chat | `/v1/chat/completions` |
+| Messages | `/v1/messages`. Messages count is `/v1/messages/count_tokens` |
+| Responses and Completions | `/v1/responses`, `/v1/completions` |
+| GenAI | `/v1beta/models/{model}:{action}`: the generation, streaming generation, token counting and embedding actions the chosen provider supports |
+| Other model APIs | Embeddings, image and audio APIs, and Assistants operations that name a model explicitly. A run without a model override is not a lookup of its assistant's stored model |
+| Provider-call APIs | All of the above that call a provider, including the native Assistants and Vector Stores operations. A successful native response passes through unchanged |
+| Pipeline APIs | Model and provider APIs that run the authentication, rate-limit and budget checks. Batch and asynchronous work meets the same limits as each item runs; an accepted submission is not itself a successful model call |
+
+Where your gateway offers Future AGI credits, only Chat and Messages call models on them. Messages count, Responses, Completions and GenAI do not.
 
 ---
 
-## HTTP status codes
+## Error codes
 
-### Client errors (4xx)
+Each code has one row. `provider_<status>` is a family, not a fixed list: `<status>` is the provider's HTTP status, so a 404 from the provider is `provider_404`. `provider_0` has its own row because it means the provider sent no HTTP answer. The three Future AGI credit codes apply only where your gateway offers Future AGI credits.
+
+| Code | HTTP status | OpenAI `type` | Anthropic `type` | Google `status` | When |
+|---|---|---|---|---|---|
+| `invalid_json` | 400 | `invalid_request_error` | `invalid_request_error` | Not covered | Malformed JSON, the wrong body shape or a field of the wrong type |
+| `invalid_api_key` | 401 | `authentication_error` | `authentication_error` | OpenAI format (key check) | The gateway key is missing, is a Future AGI key from the Build Keys page, is not a gateway key, or is unknown, revoked or deleted |
+| `managed_credits_exhausted` | 402 | `payment_required` | `billing_error` | Not applicable | The organization has no usable Future AGI credit |
+| `managed_credits_insufficient` | 402 | `payment_required` | `billing_error` | Not applicable | Future AGI credit is held by requests in flight, or is less than the request's worst-case cost |
+| `model_not_permitted` | 403 | `permission_error` | `permission_error` | `PERMISSION_DENIED` | The key's `allowed_models` leave out the requested model, whether the model is known or not |
+| `future_agi_credits_off` | 403 | `permission_error` | `permission_error` | Not applicable | A Chat or Messages call asks for a billable Future AGI model while the organization's Future AGI credits are off |
+| `permission_denied` | 403 | `permission_error` | `permission_error` | `PERMISSION_DENIED` | A provider ACL or credential-availability denial, or a known model that cannot be served for another reason |
+| `model_not_found` | 404 | `not_found` | `not_found_error` | `NOT_FOUND` | No provider, catalogue entry or model mapping your organization can use knows the model, after the key's restrictions |
+| `not_found` | 404 | `not_found` | OpenAI format | OpenAI format | No route matches the path |
+| `rate_limit_exceeded` | 429 | `rate_limit_error` | `rate_limit_error` | `RESOURCE_EXHAUSTED` | A gateway, key or organization request window, or an organization token window, refuses the call. Gateway and key windows are self-hosted |
+| `token_rate_limit_exceeded` | 429 | `rate_limit_error` | `rate_limit_error` | `RESOURCE_EXHAUSTED` | The key's own tokens-per-minute window, set in a self-hosted `config.yaml`, is used up |
+| `org_budget_exceeded` | 429 | `rate_limit_error` | `rate_limit_error` | `RESOURCE_EXHAUSTED` | An organization budget set to block has spent an applicable total or per-model limit |
+| `budget_exceeded` | 429 | `rate_limit_error` | `rate_limit_error` | `RESOURCE_EXHAUSTED` | An operator-configured hard budget is spent |
+| `provider_auth_failed` | 502 | `upstream_error` | `api_error` | `INTERNAL` | The provider rejected the credential the gateway used for it with HTTP 401 or 403. Your gateway key is valid |
+| `provider_<status>` | Varies: see [Provider error (502)](#provider-error-502) | The adapter's type for a typed 4xx, otherwise `upstream_error` | Mapped from the HTTP status | The provider's RPC status when it sent a valid one, otherwise mapped from the HTTP status | A provider HTTP error other than 401 or 403 without a well-formed canonical vendor code, or a provider failure the gateway detected |
+| `provider_0` | 502 | `upstream_error` | `api_error` | `INTERNAL` | The connection or request to the provider failed without an HTTP answer |
+| `provider_busy` | 503 | `server_error` | `overloaded_error` on native calls and streams; `api_error` on translated non-streaming Messages | `UNAVAILABLE` | Every upstream slot of the provider entry stayed busy through the queue wait. The request was not sent upstream |
+
+The sections under [Error codes in detail](#error-codes-in-detail) give each code's endpoints, message template, metadata and headers.
+
+### Other codes
+
+These codes come from specific features and keep their own answers:
 
 | Status | Code | Meaning |
 |---|---|---|
-| 400 | `invalid_json` | Request body is not valid JSON |
 | 400 | `missing_model` | `model` field is missing from the request |
 | 400 | `missing_messages` | `messages` field is missing or empty |
-| 401 | `invalid_api_key` | API key is missing or invalid |
 | 403 | `content_blocked` | A guardrail whose action is `block` stopped the request. Guardrails set to `warn` or `log` return 200 instead |
-| 404 | `model_not_found` | Model not configured for any provider. Check `model_map` or use `provider/model` format. |
-| 429 | `rate_limit_exceeded` | Per-key or per-org rate limit exceeded |
-| 429 | `org_budget_exceeded` | Hosted organization budget limit reached (`rate_limit_error`) |
-| 429 | `budget_exceeded` | Self-hosted config-file budget limit reached (`rate_limit_error`) |
-
-### Server errors (5xx)
-
-| Status | Code | Meaning |
-|---|---|---|
 | 500 | `internal_error` | Unexpected gateway error |
 | 501 | `not_supported` | Provider doesn't support this endpoint (e.g. embeddings on a chat-only provider) |
-| 502 | `provider_<status>` | Provider returned an error |
-| 502 | `provider_404` | Provider returned 404 (usually wrong API key or model access) |
 | 503 | `all_providers_unavailable` | No provider is available to handle the request |
 | 504 | `gateway_timeout` | Request timed out waiting for provider response |
 
 ---
 
-## Common errors and fixes
+## Error codes in detail
+
+### Invalid JSON (400)
+
+`invalid_json` covers malformed JSON, the wrong body shape and fields of the wrong type. It applies to Chat, Assistants and the other APIs that use the gateway's JSON parser, and to Messages and Messages count. Native GenAI validation keeps its own answers and is not covered by these messages.
+
+| Endpoint | Message |
+|---|---|
+| OpenAI-format endpoints and Messages count | `Invalid JSON in request body: <JSON-diagnostic>` |
+| Messages | `Invalid JSON: <JSON-diagnostic>` |
+
+`<JSON-diagnostic>` uses JSON terms, for example `"<field>" must be a string, not a number.` or `the body must be a JSON object, not an array.` A syntax error keeps the JSON parser's wording. Native Messages validation does not expose the literal `invalid_json` code. Messages count refuses a non-string `model` with the JSON type diagnostic; a missing, empty or null `model` there gets the separate answer `model is required`. There is no universal metadata.
+
+### Authentication (401)
+
+`invalid_api_key` covers every refusal of the gateway key, on every key-gated API, before the request reaches a provider. The message says what is wrong. The submitted key is never echoed, and an unknown key and a revoked key get the same answer on purpose.
+
+| Reason | Message |
+|---|---|
+| `missing_api_key` | `No API key was sent. Send your gateway API key as "Authorization: Bearer sk-agentcc-..." (or in the x-api-key header); create one on the Gateway API Keys page.` |
+| `future_agi_api_key` | `This looks like a Future AGI API key (from the Build Keys page), which the gateway does not accept. Use a gateway API key instead: gateway keys start with sk-agentcc- and are created on the Gateway API Keys page.` |
+| `not_a_gateway_key` | `This API key is not recognized, and it is not a gateway key: gateway keys start with sk-agentcc- and are created on the Gateway API Keys page. A key a model vendor issued is added on the Gateway Providers page, not sent to the gateway.` |
+| `unknown_api_key` | `This gateway API key is not recognized: it may be mistyped, revoked or deleted. Check it on the Gateway API Keys page, or create a new one there.` |
+
+`sk-agentcc-...` in these messages shows the key format; it is not a credential. The OpenAI-format body names the reason in `error.metadata.reason`; the Anthropic body omits the reason and code. Both send the header `WWW-Authenticate: Bearer realm="agentcc-gateway"`.
+
+<Note>
+The native Google routes (`/v1beta/models/...`) do not accept the `x-api-key` header that the `missing_api_key` message mentions. Send the gateway key there as `Authorization: Bearer`, in the `x-goog-api-key` header or as the `key` query parameter.
+</Note>
+
+### Future AGI credits (402)
+
+Where your gateway offers Future AGI credits, a Chat or Messages call billed to them can be refused with `402`. A capability call that explicitly uses Future AGI credits gets the same messages, with "call" in place of "request".
+
+| Code | Case | Message |
+|---|---|---|
+| `managed_credits_exhausted` | Never funded | `Your organization has no Future AGI credit. <credit-add-remedy>, or use your own provider keys on the Gateway Providers page.` |
+| `managed_credits_exhausted` | Previously funded | `Your organization has used all of its Future AGI credit. <credit-add-remedy>, or use your own provider keys on the Gateway Providers page.` |
+| `managed_credits_insufficient` | Held by requests in flight, credit granted only | `Your organization's Future AGI credit is held by requests in flight. Retry shortly.` |
+| `managed_credits_insufficient` | Held by requests in flight, credit purchase available | `Your organization's Future AGI credit is held by requests in flight. Retry shortly, or add credit on the Settings Billing page.` |
+| `managed_credits_insufficient` | Less than the worst-case cost | `Your organization's Future AGI credit ($<available-usd:6dp>) does not cover this <request-or-call>'s worst-case cost ($<required-usd:6dp>). <credit-add-remedy><optional-lower-max-tokens>, or use your own provider keys on the Gateway Providers page.` |
+
+- `<credit-add-remedy>` is `Add credit on the Settings Billing page` where credit can be purchased (`managed.grant_only_credits: false`, the default). On a self-hosted install whose operator grants credit (`managed.grant_only_credits: true`, as the bundled Standalone configurations set), it is `Credit purchase is not available on this self-hosted install, so credit is granted by its operator: ask them to grant Future AGI credit`. The setting chooses the wording only; it does not add credit purchase.
+- `<optional-lower-max-tokens>` is `, lower max_tokens` for a model request and empty for a capability call. `:6dp` means the amount has six decimal places.
+- The OpenAI-format body carries `error.metadata` with `limit_source`, `remedy_hint`, `required_usd`, `available_usd`, `scope` and `resets_at` (always `null`). The Anthropic body keeps the `billing_error` type and the message without these fields.
+- The in-flight refusal sends `Retry-After: 2` in the OpenAI and Anthropic formats.
+
+### Model access (403)
+
+| Code | When | Message |
+|---|---|---|
+| `model_not_permitted` | The key's `allowed_models` leave out the requested model. Other eligibility policy denials can share this code with their own reason and message | `API key does not have access to model: <model>. This key is restricted to its allowed models (<allowed-models>); call one of them, or use a key without this restriction.` |
+| `future_agi_credits_off` | A Chat or Messages call asks for a billable Future AGI catalogue model while the organization's Future AGI credits are off, including a refused provider lock on those endpoints | `model "<model>" is a Future AGI model, and Future AGI credits are off for your organization. Turn on Future AGI credits on the Gateway Models page, or add your own provider key on the Gateway Providers page.` |
+| `permission_denied` | A provider ACL or credential-availability denial, or a known model that cannot be served for a reason other than the key's model list, Future AGI credits being off or an unknown name | An availability or ACL message, for example `provider "<provider>" is not available for this API key`, `API key does not have access to provider: <provider>` or `model "<model>" is not available for this API key` |
+
+- `model_not_permitted` applies to Chat, Messages, Messages count, Responses, Completions, GenAI, the other model APIs and Assistants operations that name a model. For the key-list refusal, the OpenAI-format body sets `error.metadata.reason` to `key_model_denied`. The message lists at most ten of the key's models. The Anthropic and Google bodies omit the gateway string code and reason; Google's numeric `error.code` still contains the HTTP status.
+- `future_agi_credits_off` applies only to Chat and Messages, where your gateway offers Future AGI credits. On Responses, Completions and GenAI, an unavailable Future AGI model gets the applicable availability or permission refusal instead. It has no metadata.
+- `permission_denied` applies to provider and model APIs and has no universal metadata keys.
 
 ### model not found (404)
+
+`model_not_found` means that no provider, catalogue entry or organization model mapping your organization can use knows the requested model, after the key's restrictions. A refused provider lock is classified the same way. It applies to Chat, Messages, Responses, Completions, GenAI and the other APIs that resolve a model. Explicit provider-prefixed dynamic routes keep their own resolution rules.
 
 ```json
 {
   "error": {
-    "message": "model \"gpt-4o\" not found in any configured provider. Configure model_map or use 'provider/model' format.",
+    "message": "model \"<model>\" was not found: no provider your organization can use serves it. Did you mean \"<model-id>\"? GET /v1/models lists the models this key can call.",
     "type": "not_found",
-    "code": "model_not_found"
+    "param": null,
+    "code": "model_not_found",
+    "metadata": {"suggestions": ["<model-id>"]}
   }
 }
 ```
 
+The message template is `model "<model>" was not found: no provider your organization can use serves it. <optional-suggestions>GET /v1/models lists the models this key can call.` The suggestion sentence is absent, or names up to three model IDs the key can call: `Did you mean "<model-id>"?`, `Did you mean "<model-id>" or "<model-id>"?` or `Did you mean "<model-id>", "<model-id>" or "<model-id>"?`, followed by a space. The OpenAI-format body also lists them in `error.metadata.suggestions`; the Anthropic and Google bodies have no such field.
+
+A model the gateway knows, but that no provider your organization can use serves, is refused with `403` instead: `permission_denied`, or `future_agi_credits_off` on Chat and Messages when it is a Future AGI model and credits are off. See [Model access (403)](#model-access-403).
+
 **Causes:**
-- The model isn't enabled for your organization's providers
-- Typo in the model name
+- The model name has a typo
+- No provider your organization can use lists the model, and no `model_map` entry names it
 
 **Fixes:**
-- Check available models: `GET /v1/models`
-- Use the `provider/model` format: `"openai/gpt-4o"`
+- Check available models: `GET /v1/models`, or use a model ID the message suggests
+- Add a provider that lists the model in its `models_list`, or map the name in `model_map`
+- Use the `<provider_name>/<model>` format to send the request to one of your providers
 
-For a hosted model alias, create a provider credential with `provider_name`, `credentials.api_key`, a publicly reachable `base_url`, `api_format` and a `models_list` containing exactly one model. Then map the alias to that provider's ID in `model_map`; [Model aliases](/docs/command-center/concepts/configuration#model-aliases) gives the full credential body and Owner/Admin user-key authentication. A provider listing multiple models sends the alias upstream unchanged. An unmapped hosted alias can instead be refused with `403` because it is not available for the API key.
+For a hosted model alias, create a provider credential with `provider_name`, `credentials.api_key`, a publicly reachable `base_url`, `api_format` and a `models_list` containing exactly one model. Then map the alias to that provider's ID in `model_map`; [Model aliases](/docs/command-center/concepts/configuration#model-aliases) gives the full credential body and Owner/Admin user-key authentication. A provider listing multiple models sends the alias upstream unchanged. An alias with no mapping is a name nothing knows, so it is refused with `404` `model_not_found`.
+
+### Unknown endpoint (404)
+
+`not_found` answers any path that matches no route, in the OpenAI format whatever SDK sent it. It has no metadata. A missing or doubled `/v1` adds base URL guidance for the SDK:
+
+| Path | Message |
+|---|---|
+| Any other unknown path | `Unknown endpoint: <path>.` |
+| Missing `/v1` | `Unknown endpoint: <path>. Did you mean /v1<path>? Set your OpenAI SDK's base_url to the gateway URL ending in /v1.` |
+| `/v1` twice, from the Anthropic SDK | `Unknown endpoint: <path>. The path has /v1 twice: the Anthropic SDK adds /v1 itself, so set its base_url to the gateway URL without /v1.` |
+| `/v1` twice, other SDKs | `Unknown endpoint: <path>. The path has /v1 twice: did you mean <corrected-path>? Set your SDK's base_url so it ends in /v1 only once.` |
 
 ### Rate limit exceeded (429)
 
-For example, when the organization's `global_rpm` limit of 500 requests per minute (all keys together) is exhausted and the window resets in 30 seconds:
+`rate_limit_exceeded` means a gateway, key or organization request window, or an organization token window, refused the call. It applies to the pipeline APIs when rate limiting is on. On the hosted gateway, rate limits are organization-wide; gateway and key windows apply to self-hosted gateways.
 
 ```json
 {
   "error": {
-    "message": "Rate limit exceeded: this organization's requests per minute, all keys together (global_rpm = 500). Please retry after 30 seconds.",
+    "message": "Rate limit exceeded: this organization's requests per minute, all keys together (global_rpm = <limit>). Please retry after <seconds> seconds.",
     "type": "rate_limit_error",
     "param": "global_rpm",
     "code": "rate_limit_exceeded"
@@ -96,16 +261,31 @@ For example, when the organization's `global_rpm` limit of 500 requests per minu
 }
 ```
 
-Check the `x-ratelimit-remaining-requests` and `x-ratelimit-reset-requests` response headers to know when to retry. See [retry strategies](#retry-strategies) below.
+The message template is `Rate limit exceeded: <limit-description> (<limit-field> = <limit>). Please retry after <seconds> seconds.` The response carries `Retry-After: <seconds>`. In the OpenAI format, `param` names the limit's field; the Anthropic and Google bodies do not carry `param`.
+
+| `param` | `<limit-description>` | Where the limit is set |
+|---|---|---|
+| `global_rpm` | `this organization's requests per minute, all keys together` | Org config `rate_limiting` |
+| `global_tpm` | `this organization's tokens per minute, all keys together` | Org config `rate_limiting` |
+| `per_key_rpm` | `requests per minute for each API key of this organization` | Org config `rate_limiting`, self-hosted |
+| `per_key_tpm` | `tokens per minute for each API key of this organization` | Org config `rate_limiting`, self-hosted |
+| `per_model_rpm` | `requests per minute for each model in this organization` | Org config `rate_limiting`, self-hosted |
+| `per_user_rpm` | `requests per minute for each user in this organization`, counted per `x-agentcc-user-id` value | Org config `rate_limiting`, self-hosted |
+| `rate_limiting.global_rpm` | `requests per minute for each API key on this gateway` | Self-hosted `config.yaml` |
+| `rate_limit_rpm` | `this API key's own requests per minute` | Self-hosted `config.yaml`, on the key |
+
+`token_rate_limit_exceeded` is the refusal for a key's own tokens-per-minute window, the `rate_limit_tpm` of a self-hosted `config.yaml` key. Organization token limits use `rate_limit_exceeded`. Its message is `Token rate limit exceeded. Please retry after <seconds> seconds.`; in the OpenAI format `param` is `rate_limit_tpm`, and the response carries `Retry-After: <seconds>`. There is no universal body metadata.
+
+Wait at least the `Retry-After` interval before you retry. The `x-ratelimit-remaining-requests` and `x-ratelimit-reset-requests` response headers show the window. See [retry strategies](#retry-strategies) below.
 
 ### Budget exceeded (429)
 
-A hosted organization budget's hard limit returns HTTP `429` with type `rate_limit_error` and code `org_budget_exceeded`:
+Budget refusals return HTTP `429` with type `rate_limit_error`. A hosted organization budget uses code `org_budget_exceeded`:
 
 ```json
 {
   "error": {
-    "message": "org budget exceeded: spent $500.00 of $500.00 monthly limit",
+    "message": "org budget exceeded: spent $<spent> of $<limit> <period> limit",
     "type": "rate_limit_error",
     "param": null,
     "code": "org_budget_exceeded"
@@ -113,7 +293,12 @@ A hosted organization budget's hard limit returns HTTP `429` with type `rate_lim
 }
 ```
 
-The self-hosted config-file budget tracker also returns HTTP `429` with type `rate_limit_error`, but uses code `budget_exceeded`.
+| Code | When | Message |
+|---|---|---|
+| `org_budget_exceeded` | An organization budget set to block has spent an applicable total or per-model limit | Organization: `org budget exceeded: spent $<spent:2dp> of $<limit:2dp> <period> limit`. Other scope: `<level> '<scope-name>' budget exceeded: spent $<spent:2dp> of $<limit:2dp> <period> limit`. Per model: `<level> '<scope-name>' per-model budget exceeded: model '<model>' spent $<spent:2dp> of $<limit:2dp> <period> limit` |
+| `budget_exceeded` | An operator-configured hard budget is spent: the self-hosted config-file budget tracker | `budget exceeded: <level> '<scope-name>' has spent $<spent> of $<limit> <period> limit`, optionally followed by ` on model '<model>'` |
+
+`:2dp` means the amount has two decimal places. Neither refusal has `error.metadata` or an automatic `Retry-After`, so retrying does not help until the budget changes. The budget's level, period, period start and action are in the request log, not in the response body. A provider that returns its own `budget_exceeded` code is a different case: the provider evidence in the metadata tells the two apart.
 
 Budget resets at the start of the next period (daily/weekly/monthly). Increase the budget in [Rate limiting & budgets](/docs/command-center/features/rate-limiting) or wait for the reset.
 
@@ -136,22 +321,85 @@ The request or response triggered a guardrail in enforce mode. Check the `x-agen
 
 ### Provider error (502)
 
+Three codes report a provider's failure: `provider_auth_failed`, the `provider_<status>` family and `provider_0`. They apply to the provider-call APIs, for non-streaming calls and for streams that fail before the handshake. Once a stream has started, a provider failure arrives as an SSE event instead, which this reference does not cover.
+
+Each carries provider evidence in its metadata: `error.metadata` in the OpenAI format and in attributed Anthropic errors, and the `ErrorInfo` entry's string metadata on the Google routes.
+
+| Key | Meaning |
+|---|---|
+| `provider` | The provider's identifier, not a URL |
+| `provider_status` | The provider's HTTP status. `0` means no HTTP error was recorded: the provider was unreachable, or the gateway detected the failure itself |
+| `provider_message` | The provider's message, with credentials redacted |
+| `provider_type`, `provider_code` | Optional: the type and code the adapter read from the provider's error. On the Google routes, `provider_type` holds the provider's RPC status |
+
+Metadata is additive: the gateway keeps any metadata the error already has and adds the provider evidence.
+
+#### `provider_auth_failed`
+
+The provider rejected the credential the gateway used for it with HTTP 401 or 403. This is not a refusal of your gateway key, and the response has no `WWW-Authenticate` header. The status is `502` on streaming and non-streaming calls. On the Google routes the RPC status stays `INTERNAL` even when the provider answered `UNAUTHENTICATED` or `PERMISSION_DENIED`; that value stays in the metadata.
+
+| Credential | Message |
+|---|---|
+| A provider key your organization saved | `Your provider "<provider>" rejected the API key saved for it (HTTP <status>). Update that key on the Gateway Providers page; your gateway API key is valid.` |
+| Future AGI's credential, for a call billed to Future AGI credits | `Provider "<provider>" rejected Future AGI's credential for it (HTTP <status>). This is not a problem with your API key; retry later, and contact Future AGI support if it persists.` |
+| The credential the gateway's operator configured | `Provider "<provider>" rejected the credential this gateway is configured with for it (HTTP <status>). This is not a problem with your API key; the gateway's operator must update that provider's key.` |
+
+Each message can end with ` The provider said: <redacted-provider-message>`. On Responses and Completions, the credential's owner is the final provider, after model selection, fallback and overrides. A Completions stream whose first upstream answer is 401 or 403 gets a normal JSON `502` before any SSE headers.
+
+#### `provider_<status>`
+
+A provider HTTP error other than 401 or 403 gets the code `provider_<status>`, with the provider's HTTP status, when the error has no well-formed canonical vendor code. Native passthrough errors other than auth errors always do. A provider failure the gateway detects itself gets it too. An error that carries a well-formed canonical code keeps that code.
+
+| Call | HTTP status of the response |
+|---|---|
+| Native passthrough, non-streaming | The provider's own status |
+| Native passthrough, streaming, before the handshake | A 4xx is kept; a 5xx becomes `502` |
+| OpenAI-format endpoints | The adapter's mapping, commonly `502` for a 5xx. A raw or non-JSON error body read by the OpenAI, Anthropic, Gemini, Azure, Bedrock or Cohere adapter gets `502`, including a raw 4xx |
+
+`provider_status` is always the provider's original HTTP status, even when the response status is `502`.
+
+| Case | Message |
+|---|---|
+| The provider answered with an HTTP error | `Provider "<provider>" returned HTTP <status><optional-404-hint>: <redacted-provider-message>` |
+| The gateway detected the failure | `Provider "<provider>" failed: <redacted-gateway-diagnostic>`, with `provider_status` `0` and no provider type or code |
+
+- `<optional-404-hint>` is ` (check that provider's base_url and api_format on the Gateway Providers page)` for a 404 from a provider your organization added, and empty otherwise.
+- `<provider>` is the provider's identifier. When there is none, the message says `The provider`, or `Your provider` in the organization-key auth message.
+- The OpenAI adapter's non-JSON fallback keeps `provider error (HTTP <status>): <raw-body-excerpt>` inside the attributed message. The excerpt stops at 500 bytes and ends with an ellipsis when the body is longer.
+
+An OpenAI-format `provider_503`:
+
 ```json
 {
   "error": {
-    "message": "provider error (HTTP 404): ",
+    "message": "Provider \"<provider>\" returned HTTP 503: <redacted-provider-message>",
     "type": "upstream_error",
-    "code": "provider_404"
+    "param": null,
+    "code": "provider_503",
+    "metadata": {
+      "provider": "<provider>",
+      "provider_status": 503,
+      "provider_message": "<redacted-provider-message>"
+    }
   }
 }
 ```
 
-The gateway reached the provider but got an error back. Common causes:
-- Provider API key is invalid or expired
-- Project-scoped key doesn't have model access enabled
-- Provider is experiencing an outage
+#### `provider_0`
 
-Configure [failover](/docs/command-center/features/routing#failover) to automatically route to backup providers when this happens.
+The connection or request to the provider failed without an HTTP answer. The response is `502` with the message `Provider "<provider>" could not be reached: <redacted-transport-diagnostic>`, `provider_status` `0`, and no provider type or code. A separate timeout path can keep its own timeout code instead.
+
+Configure [failover](/docs/command-center/features/routing#failover) to automatically route to backup providers when a provider fails.
+
+### Provider busy (503)
+
+`provider_busy` means every upstream slot of the provider entry stayed occupied through the queue wait, so the gateway refused the attempt without sending it upstream. It applies to the provider-backed APIs, including Chat, Completions, Responses, Messages, embeddings, images, speech and GenAI, before a stream starts.
+
+The message is `provider_busy: provider entry "<provider-entry>" has no free upstream slot; the request was not sent upstream, retry after the Retry-After interval`.
+
+- The response carries `Retry-After: 1` in all three formats.
+- The refused attempt makes no provider call and is not charged: no tokens and no cost. A Future AGI credit reservation for it is released. A later fallback that succeeds is billed for its own work.
+- There is no provider metadata: the gateway refused the attempt, the provider did not. Anthropic and Google gateway refusals omit a separate gateway string-code field, but their message starts with the literal code `provider_busy`. Google still carries the numeric HTTP status in `error.code`, which is `503` for this refusal.
 
 ---
 
@@ -161,7 +409,7 @@ For gateway-side retries, configure the organization's `routing.retry` settings;
 
 ### Exponential backoff
 
-The standard pattern for handling transient errors (408, 429, 5xx):
+The standard pattern for handling transient errors (408, a rate-limit 429, 5xx). When a response carries `Retry-After`, wait at least that many seconds:
 
 <Tabs items={["Python (Agent Command Center SDK)", "Python (OpenAI SDK)", "Python (manual)"]}>
 
@@ -185,6 +433,8 @@ response = client.chat.completions.create(
 )
 ```
 
+These retries go by HTTP status, so they also retry a `429` budget refusal (`org_budget_exceeded` or `budget_exceeded`), which no retry fixes: the budget stays spent until its period resets or its limit is raised. To stop on a budget refusal and retry only rate-limit refusals, set `max_retries=0` and use the [code-aware retry loop](/docs/command-center/features/rate-limiting#retry-logic).
+
 </Tab>
 
 <Tab title="Python (OpenAI SDK)">
@@ -206,6 +456,8 @@ response = client.chat.completions.create(
 )
 ```
 
+The built-in retries also go by HTTP status, so a `429` budget refusal (`org_budget_exceeded` or `budget_exceeded`) is retried too, although no retry fixes it: the budget stays spent until its period resets or its limit is raised. To stop on a budget refusal and retry only rate-limit refusals, set `max_retries=0` and use the [code-aware retry loop](/docs/command-center/features/rate-limiting#retry-logic).
+
 </Tab>
 
 <Tab title="Python (manual)">
@@ -213,6 +465,9 @@ response = client.chat.completions.create(
 ```python
 import time
 import requests
+
+# Codes a retry does not fix: a spent budget, or a provider key that was rejected
+DO_NOT_RETRY = {"org_budget_exceeded", "budget_exceeded", "provider_auth_failed"}
 
 def call_with_retry(max_attempts=4):
     for attempt in range(max_attempts):
@@ -231,10 +486,17 @@ def call_with_retry(max_attempts=4):
         if response.status_code == 200:
             return response.json()
 
-        if response.status_code in (429, 500, 502, 503, 504):
+        try:
+            code = response.json()["error"]["code"]
+        except (ValueError, KeyError, TypeError):
+            code = None
+
+        if response.status_code in (429, 500, 502, 503, 504) and code not in DO_NOT_RETRY:
             if attempt < max_attempts - 1:
-                wait = min(2 ** attempt, 30)  # 1s, 2s, 4s, capped at 30s
-                print(f"Attempt {attempt + 1} failed ({response.status_code}), retrying in {wait}s")
+                retry_after = response.headers.get("Retry-After", "")
+                # Honor Retry-After when present, else back off 1s, 2s, 4s, capped at 30s
+                wait = int(retry_after) if retry_after.isdigit() else min(2 ** attempt, 30)
+                print(f"Attempt {attempt + 1} failed ({response.status_code} {code}), retrying in {wait}s")
                 time.sleep(wait)
                 continue
 
@@ -250,18 +512,24 @@ def call_with_retry(max_attempts=4):
 
 ### What to retry
 
-| Status | Retry? | Why |
-|---|---|---|
-| 400 | No | Bad request, fix the input |
-| 401 | No | Bad credentials, fix the API key |
-| 403 | No | Blocked by guardrail or RBAC |
-| 404 | No | Model not found, fix the model name |
-| 408 | Yes | Request timeout, may succeed on retry |
-| 429 | Yes | Rate limit, back off and retry |
-| 500 | Yes | Internal error, may be transient |
-| 502 | Yes | Provider error, may recover |
-| 503 | Yes | Service unavailable, may recover |
-| 504 | Yes | Timeout, may succeed on retry |
+| Status | Code | Retry? | Why |
+|---|---|---|---|
+| 400 | `invalid_json`, `missing_model`, `missing_messages` | No | Bad request, fix the input |
+| 401 | `invalid_api_key` | No | Bad gateway key; the message says what is wrong |
+| 402 | `managed_credits_insufficient`, credit held by requests in flight | Yes, after `Retry-After` (2 seconds) | The requests in flight release their hold |
+| 402 | `managed_credits_exhausted`, or `managed_credits_insufficient` for the worst-case cost | No | Add credit, lower `max_tokens`, or use your own provider keys |
+| 403 | `model_not_permitted`, `future_agi_credits_off`, `permission_denied`, `content_blocked` | No | Key restriction, credits setting, provider access or guardrail |
+| 404 | `model_not_found`, `not_found` | No | Fix the model name or the path |
+| 408 | Request timeout | Yes | May succeed on retry |
+| 429 | `rate_limit_exceeded`, `token_rate_limit_exceeded` | Yes, after `Retry-After` | The window resets |
+| 429 | `org_budget_exceeded`, `budget_exceeded` | No | No `Retry-After`: the budget stays spent until its period resets or the limit is raised |
+| 500 | `internal_error` | Yes | May be transient |
+| 502 | `provider_auth_failed` | No | Update the provider key. For Future AGI's credential, retry later |
+| 502, or the provider's 5xx or 429 | `provider_0`, or `provider_<status>` with a 5xx or 429 status. A native non-streaming call keeps the provider's status; a native stream keeps a 429 and returns 502 for a 5xx; translated calls usually return 502 | Yes | The provider may recover, and failover can route elsewhere |
+| 4xx or 502 | `provider_<status>` with another 4xx status | No | Fix the request or the provider's configuration |
+| 503 | `provider_busy` | Yes, after `Retry-After` (1 second) | Not sent upstream and not charged |
+| 503 | `all_providers_unavailable` | Yes | Service unavailable, may recover |
+| 504 | `gateway_timeout` | Yes | Timeout, may succeed on retry |
 
 ### Using failover instead of retry
 
@@ -271,14 +539,20 @@ For production systems, configure [routing with failover](/docs/command-center/f
 
 ## Error handling in SDKs
 
+The Agent Command Center and OpenAI Python SDKs both raise `RateLimitError` for every HTTP `429`, and budget refusals are `429`s too. Check the gateway's OpenAI-format `error.code`, available as `e.code`, before deciding what to do: `org_budget_exceeded` and `budget_exceeded` need a budget reset or a higher limit, and of the `429` codes, only `rate_limit_exceeded` and `token_rate_limit_exceeded` clear after `Retry-After`. These examples set `max_retries=0` because the SDKs' built-in retries go by HTTP status and would retry a budget refusal too. For a bounded retry loop, see [Retry logic](/docs/command-center/features/rate-limiting#retry-logic).
+
 ### Agent Command Center SDK exceptions
 
 ```python
 from agentcc import AgentCC, APIStatusError, RateLimitError, AuthenticationError
 
+BUDGET_CODES = {"org_budget_exceeded", "budget_exceeded"}
+RATE_LIMIT_CODES = {"rate_limit_exceeded", "token_rate_limit_exceeded"}
+
 client = AgentCC(
     api_key="sk-agentcc-your-key",
     base_url="https://gateway.futureagi.com",
+    max_retries=0,  # Built-in retries go by status and would retry a budget refusal.
 )
 
 try:
@@ -286,10 +560,16 @@ try:
         model="gpt-4o",
         messages=[{"role": "user", "content": "Hello"}],
     )
-except RateLimitError:
-    print("Rate limited, back off and retry")
-except AuthenticationError:
-    print("Bad API key")
+except RateLimitError as e:
+    if e.code in BUDGET_CODES:
+        print("Budget spent: do not retry until its period resets or its limit is raised")
+    elif e.code in RATE_LIMIT_CODES:
+        # Wait the Retry-After seconds, then retry
+        print(f"Rate limited ({e.code}), Retry-After: {e.response.headers.get('Retry-After')}")
+    else:
+        print(f"429 {e.code}: {e.message}")
+except AuthenticationError as e:
+    print(f"Gateway key rejected: {e.message}")
 except APIStatusError as e:
     print(f"API error {e.status_code}: {e.message}")
 ```
@@ -297,11 +577,15 @@ except APIStatusError as e:
 ### OpenAI SDK exceptions
 
 ```python
-from openai import OpenAI, RateLimitError, AuthenticationError, APIError
+from openai import OpenAI, APIStatusError, RateLimitError, AuthenticationError
+
+BUDGET_CODES = {"org_budget_exceeded", "budget_exceeded"}
+RATE_LIMIT_CODES = {"rate_limit_exceeded", "token_rate_limit_exceeded"}
 
 client = OpenAI(
     base_url="https://gateway.futureagi.com/v1",
     api_key="sk-agentcc-your-key",
+    max_retries=0,  # Built-in retries go by status and would retry a budget refusal.
 )
 
 try:
@@ -309,11 +593,17 @@ try:
         model="gpt-4o",
         messages=[{"role": "user", "content": "Hello"}],
     )
-except RateLimitError:
-    print("Rate limited")
-except AuthenticationError:
-    print("Bad API key")
-except APIError as e:
+except RateLimitError as e:
+    if e.code in BUDGET_CODES:
+        print("Budget spent: do not retry until its period resets or its limit is raised")
+    elif e.code in RATE_LIMIT_CODES:
+        # Wait the Retry-After seconds, then retry
+        print(f"Rate limited ({e.code}), Retry-After: {e.response.headers.get('Retry-After')}")
+    else:
+        print(f"429 {e.code}: {e.message}")
+except AuthenticationError as e:
+    print(f"Gateway key rejected: {e.message}")
+except APIStatusError as e:
     print(f"API error {e.status_code}: {e.message}")
 ```
 
