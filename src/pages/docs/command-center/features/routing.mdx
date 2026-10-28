@@ -1,6 +1,6 @@
 ---
 title: "Agent Command Center Routing, Failover, and Load Balancing"
-description: "Distribute LLM traffic across providers with automatic failover, retries, circuit breaking, and weight-based routing for high availability."
+description: "Distribute LLM traffic across providers with automatic failover, retries, circuit breaking, and routing strategies for high availability."
 ---
 
 ## About
@@ -14,7 +14,6 @@ Agent Command Center's routing layer distributes requests across multiple provid
 - **High availability**: Automatic failover to backup providers when primary is down or rate-limited
 - **Cost optimization**: Route to the cheapest provider that supports the requested model
 - **Latency reduction**: Route to the fastest provider based on recent response times
-- **Traffic distribution**: Split traffic across providers by weight for capacity management
 
 ---
 
@@ -26,45 +25,50 @@ Agent Command Center's routing layer distributes requests across multiple provid
 | **Retries** | Repeated attempts to send a request after a failure, using exponential backoff to avoid overwhelming the provider |
 | **Circuit breaking** | A protection mechanism that stops sending requests to a failing provider entirely, then gradually tests recovery before resuming full traffic |
 | **Timeouts** | Maximum duration Agent Command Center waits for a provider response before treating the request as failed |
-| **Routing strategy** | The algorithm Agent Command Center uses to select which provider handles each request (e.g., round robin, weighted, latency-based) |
+| **Routing strategy** | The algorithm Agent Command Center uses to select which provider handles each request (e.g., round robin, latency-based) |
 
 ### Configuration parameters
 
-These parameters appear in the JSON configuration blocks throughout this page.
+These are the fields of the org config's `routing` section. The JSON blocks on this page are bodies for `POST /agentcc/gateways/default/update-config/`, which merges them into the active org config. A self-hosted gateway takes the same `failover`, `retry` and `circuit_breaker` sections under `routing:` in `config.yaml`, with `default_strategy` in place of `strategy`.
 
-**Failover:**
+**Failover** (`failover`):
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `enabled` | boolean | Turn failover on or off |
-| `providers` | string[] | Ordered list of providers to try when one fails |
-| `failover_on` | number[] | HTTP status codes that trigger failover (e.g., 429, 500, 502, 503, 504) |
+| `max_attempts` | number | Maximum number of attempts |
+| `on_status_codes` | number[] | HTTP status codes that trigger failover (e.g., 429, 500, 502, 503, 504) |
+| `on_timeout` | boolean | Also fail over when the provider times out |
+| `per_attempt_timeout` | duration | Time limit for each attempt |
 
-**Retries:**
+**Retries** (`retry`):
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `max_retries` | number | 2 | Maximum number of retry attempts before giving up |
-| `initial_backoff_ms` | number | 100 | Wait time (ms) before the first retry |
-| `max_backoff_ms` | number | 10000 | Upper limit on wait time between retries |
-| `backoff_multiplier` | number | 2 | Multiplier applied to backoff after each retry (e.g., 100ms → 200ms → 400ms) |
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `enabled` | boolean | Turn retries on or off |
+| `max_retries` | number | Maximum number of retry attempts before giving up |
+| `initial_delay` | duration | Wait before the first retry (e.g., `100ms`) |
+| `max_delay` | duration | Upper limit on the wait between retries (e.g., `10s`) |
+| `multiplier` | number | Multiplier applied to the delay after each retry (e.g., 100ms → 200ms → 400ms) |
+| `on_status_codes` | number[] | HTTP status codes that trigger a retry |
+| `on_timeout` | boolean | Also retry when the provider times out |
 
-**Circuit breaker:**
+**Circuit breaker** (`circuit_breaker`):
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `enabled` | boolean | Turn circuit breaking on or off |
-| `error_threshold_percent` | number | Error rate (%) that trips the circuit open |
-| `min_requests` | number | Minimum request count before the error threshold is evaluated |
-| `open_duration_seconds` | number | How long (seconds) the circuit stays open before testing recovery |
-| `half_open_max_requests` | number | Number of trial requests allowed during the half-open recovery test |
+| `failure_threshold` | number | Failures that trip the circuit open |
+| `success_threshold` | number | Successful trial requests needed before the circuit closes again |
+| `cooldown` | duration | How long the circuit stays open before testing recovery (e.g., `60s`) |
+| `on_status_codes` | number[] | HTTP status codes counted as failures |
 
 **Timeouts:**
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `request_timeout_seconds` | number | Maximum total time for the entire request (including retries and failovers) |
-| `provider_timeout_seconds` | number | Maximum time to wait for a single provider response |
+| `model_timeouts` | map of model to duration | Time limit for requests to a given model (e.g., `"gpt-4o": "25s"`) |
+| `failover.per_attempt_timeout` | duration | Time limit for each attempt during failover |
 
 ---
 
@@ -73,7 +77,6 @@ These parameters appear in the JSON configuration blocks throughout this page.
 | Strategy | Config value | How it works |
 |----------|-------------|-------------|
 | Round Robin | `round-robin` | Evenly across providers in rotation (default) |
-| Weighted | `weighted` | Based on assigned weights (e.g., 70% OpenAI, 30% Anthropic) |
 | Least Latency | `least-latency` | Routes to the fastest provider based on recent response times |
 | Cost Optimized | `cost-optimized` | Cheapest provider that supports the requested model |
 | Adaptive | `adaptive` | Dynamically adjusts weights based on real-time performance |
@@ -83,11 +86,13 @@ These parameters appear in the JSON configuration blocks throughout this page.
 
 ## Configuring a routing strategy
 
-<Tabs items={["Dashboard", "Python (Agent Command Center SDK)", "TypeScript (Agent Command Center SDK)"]}>
+The REST calls authenticate with your Future AGI API key and secret key in the `X-Api-Key` and `X-Secret-Key` headers; the `sk-agentcc-` gateway key does not work there.
+
+<Tabs items={["Dashboard", "cURL", "TypeScript (fetch)"]}>
   <Tab title="Dashboard">
 
     1. Go to **Agent Command Center > Routing** in the Future AGI dashboard
-    2. Select a strategy from the dropdown and configure provider weights, failover, retries, etc.
+    2. Select a strategy from the dropdown and configure failover, retries, etc.
     3. Click **Save**
 
     **Fallbacks, retries, and circuit breaking:**
@@ -96,58 +101,43 @@ These parameters appear in the JSON configuration blocks throughout this page.
     3. Toggle it on, set your values, and click **Save**
 
   </Tab>
-  <Tab title="Python (Agent Command Center SDK)">
-    ```python
-    from agentcc import AgentCC
+  <Tab title="cURL">
+    ```bash
+    # Strategy and failover: the org config's routing section (merge patch)
+    curl -X POST https://api.futureagi.com/agentcc/gateways/default/update-config/ \
+      -H "X-Api-Key: $FI_API_KEY" \
+      -H "X-Secret-Key: $FI_SECRET_KEY" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "routing": {
+          "strategy": "least-latency",
+          "failover": {"enabled": true, "max_attempts": 3, "on_status_codes": [429, 500, 502, 503, 504]}
+        }
+      }'
 
-    client = AgentCC(
-        api_key="sk-agentcc-your-key",
-        base_url="https://gateway.futureagi.com",
-        control_plane_url="https://api.futureagi.com",
-    )
-
-    # Create a weighted routing policy
-    policy = client.routing.create(
-        name="Production routing",
-        strategy="weighted",
-        config={"weights": {"openai": 70, "anthropic": 30}},
-        description="70/30 split between OpenAI and Anthropic",
-    )
-
-    # List all routing policies
-    policies = client.routing.list()
-
-    # Update an existing policy
-    client.routing.update(
-        policy["id"],
-        strategy="least-latency",
-        config={"providers": ["openai", "anthropic", "gemini"], "failover_on": [429, 500, 502, 503, 504]},
-    )
+    # Read the active config, routing included
+    curl https://api.futureagi.com/agentcc/org-configs/active/ \
+      -H "X-Api-Key: $FI_API_KEY" \
+      -H "X-Secret-Key: $FI_SECRET_KEY"
     ```
   </Tab>
-  <Tab title="TypeScript (Agent Command Center SDK)">
+  <Tab title="TypeScript (fetch)">
     ```typescript
-    import { AgentCC } from "@agentcc/client";
-
-    const client = new AgentCC({
-      apiKey: "sk-agentcc-your-key",
-      baseUrl: "https://gateway.futureagi.com",
-      controlPlaneUrl: "https://api.futureagi.com",
+    const res = await fetch("https://api.futureagi.com/agentcc/gateways/default/update-config/", {
+      method: "POST",
+      headers: {
+        "X-Api-Key": process.env.FI_API_KEY!,
+        "X-Secret-Key": process.env.FI_SECRET_KEY!,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        routing: {
+          strategy: "least-latency",
+          failover: { enabled: true, max_attempts: 3, on_status_codes: [429, 500, 502, 503, 504] },
+        },
+      }),
     });
-
-    const policy = await client.routing.create({
-      name: "Production routing",
-      strategy: "weighted",
-      config: { weights: { openai: 70, anthropic: 30 } },
-      description: "70/30 split between OpenAI and Anthropic",
-    });
-
-    const policies = await client.routing.list();
-
-    await client.routing.update(policy.id, {
-      strategy: "least-latency",
-      config: { providers: ["openai", "anthropic", "gemini"], failoverOn: [429, 500, 502, 503, 504] },
-    });
+    const { result } = await res.json(); // { version, gateway_synced, warnings }
     ```
   </Tab>
 </Tabs>
@@ -156,21 +146,20 @@ These parameters appear in the JSON configuration blocks throughout this page.
 
 ## Failover
 
-Failover triggers on specific HTTP status codes and error conditions: 429 (rate limit), 5xx (server errors), timeouts, and connection errors. The providers array defines the failover order. When the primary provider fails, Agent Command Center automatically routes to the next provider in the list.
+Failover triggers on the HTTP status codes in `on_status_codes`, such as 429 (rate limit) and 5xx (server errors), and on timeouts when `on_timeout` is set. When the primary provider fails, Agent Command Center automatically routes the request to the next available provider, up to `max_attempts` attempts.
 
 ```json
 {
-  "failover": {
-    "enabled": true,
-    "providers": ["openai", "anthropic", "gemini"],
-    "failover_on": [429, 500, 502, 503, 504]
+  "routing": {
+    "failover": {
+      "enabled": true,
+      "max_attempts": 3,
+      "on_status_codes": [429, 500, 502, 503, 504],
+      "on_timeout": true
+    }
   }
 }
 ```
-
-<Note>
-The providers array defines the failover order. Agent Command Center will attempt each provider in sequence until one succeeds.
-</Note>
 
 ---
 
@@ -178,20 +167,23 @@ The providers array defines the failover order. Agent Command Center will attemp
 
 Agent Command Center uses exponential backoff for retries. This means it waits progressively longer between each retry attempt. For example, 100ms, then 200ms, then 400ms. This gives struggling providers time to recover instead of flooding them with rapid retry requests.
 
-| Setting | Description | Default |
+| Setting | Description | Example |
 |---------|-------------|---------|
 | max_retries | Maximum number of retry attempts | 2 |
-| initial_backoff_ms | Initial backoff duration in milliseconds | 100 |
-| max_backoff_ms | Maximum backoff duration in milliseconds | 10000 |
-| backoff_multiplier | Multiplier for exponential backoff | 2 |
+| initial_delay | Wait before the first retry, as a duration | `100ms` |
+| max_delay | Maximum wait between retries, as a duration | `10s` |
+| multiplier | Multiplier for exponential backoff | 2 |
 
 ```json
 {
-  "retries": {
-    "max_retries": 2,
-    "initial_backoff_ms": 100,
-    "max_backoff_ms": 10000,
-    "backoff_multiplier": 2
+  "routing": {
+    "retry": {
+      "enabled": true,
+      "max_retries": 2,
+      "initial_delay": "100ms",
+      "max_delay": "10s",
+      "multiplier": 2
+    }
   }
 }
 ```
@@ -212,12 +204,13 @@ The circuit breaker has three states:
 
 ```json
 {
-  "circuit_breaker": {
-    "enabled": true,
-    "error_threshold_percent": 50,
-    "min_requests": 10,
-    "open_duration_seconds": 60,
-    "half_open_max_requests": 3
+  "routing": {
+    "circuit_breaker": {
+      "enabled": true,
+      "failure_threshold": 5,
+      "success_threshold": 2,
+      "cooldown": "60s"
+    }
   }
 }
 ```
@@ -230,13 +223,12 @@ Circuit breaking works seamlessly with failover. When a circuit opens, Agent Com
 
 ## Timeouts
 
-Configure per-request and per-provider timeouts to prevent hanging requests.
+Set a time limit per model with `model_timeouts`, and a limit for each failover attempt with `failover.per_attempt_timeout`, to prevent hanging requests.
 
 ```json
 {
-  "timeouts": {
-    "request_timeout_seconds": 30,
-    "provider_timeout_seconds": 25
+  "routing": {
+    "model_timeouts": {"gpt-4o": "25s"}
   }
 }
 ```
@@ -245,40 +237,16 @@ Configure per-request and per-provider timeouts to prevent hanging requests.
 
 ## Example: High-availability setup
 
-This configuration combines weighted routing, failover, retries, and circuit breaking for a production setup:
+This configuration combines a routing strategy, failover, retries, circuit breaking, and a model timeout for a production setup:
 
 ```json
 {
-  "name": "Production HA",
-  "strategy": "weighted",
-  "config": {
-    "weights": {
-      "openai": 60,
-      "anthropic": 30,
-      "gemini": 10
-    },
-    "failover": {
-      "enabled": true,
-      "providers": ["openai", "anthropic", "gemini"],
-      "failover_on": [429, 500, 502, 503, 504]
-    },
-    "retries": {
-      "max_retries": 2,
-      "initial_backoff_ms": 100,
-      "max_backoff_ms": 10000,
-      "backoff_multiplier": 2
-    },
-    "circuit_breaker": {
-      "enabled": true,
-      "error_threshold_percent": 50,
-      "min_requests": 10,
-      "open_duration_seconds": 60,
-      "half_open_max_requests": 3
-    },
-    "timeouts": {
-      "request_timeout_seconds": 30,
-      "provider_timeout_seconds": 25
-    }
+  "routing": {
+    "strategy": "least-latency",
+    "failover": {"enabled": true, "max_attempts": 3, "on_status_codes": [429, 500, 502, 503, 504], "on_timeout": true},
+    "retry": {"enabled": true, "max_retries": 2, "initial_delay": "100ms", "max_delay": "10s", "multiplier": 2},
+    "circuit_breaker": {"enabled": true, "failure_threshold": 5, "success_threshold": 2, "cooldown": "60s"},
+    "model_timeouts": {"gpt-4o": "25s"}
   }
 }
 ```
@@ -288,6 +256,10 @@ This configuration combines weighted routing, failover, retries, and circuit bre
 ## Conditional routing
 
 Route requests to specific providers based on request attributes. Rules are evaluated in priority order (lower number = higher priority). First match wins.
+
+<Note>
+Conditional routing is a self-hosted gateway feature: set `routing.conditional_routes` in the gateway's `config.yaml`. The hosted gateway does not apply conditional routes yet.
+</Note>
 
 Supported fields: `model`, `user`, `stream`, `provider`, `session_id`, `request_id`, `metadata.<key>`
 
@@ -345,28 +317,9 @@ You can also combine conditions with `$and`, `$or`, and `$not`:
 
 ## Real-world patterns
 
-### Gradual provider migration
-
-Migrate from one provider to another without a big-bang switch. Start with 10% traffic to the new provider and increase over time:
-
-```json
-{
-  "name": "Gradual migration to Anthropic",
-  "strategy": "weighted",
-  "config": {
-    "weights": {
-      "openai": 90,
-      "anthropic": 10
-    }
-  }
-}
-```
-
-Increase the Anthropic weight over days or weeks. If issues arise, dial it back immediately.
-
 ### Cost optimization across tiers
 
-Use conditional routing to direct different request types to the most cost-effective provider:
+On a self-hosted gateway, use conditional routing in `config.yaml` to direct different request types to the most cost-effective provider:
 
 ```yaml
 routing:
@@ -396,20 +349,17 @@ Spread load across providers so a single rate limit doesn't block your applicati
 
 ```json
 {
-  "name": "Rate limit absorption",
-  "strategy": "round-robin",
-  "config": {
-    "providers": ["openai", "anthropic", "gemini"],
+  "routing": {
+    "strategy": "round-robin",
     "failover": {
       "enabled": true,
-      "providers": ["openai", "anthropic", "gemini"],
-      "failover_on": [429, 500, 502, 503, 504]
+      "on_status_codes": [429, 500, 502, 503, 504]
     }
   }
 }
 ```
 
-When OpenAI rate-limits you, traffic automatically shifts to Anthropic and Gemini.
+When one provider rate-limits you (429), the request fails over to another provider.
 
 ---
 
@@ -484,6 +434,10 @@ Force a request to a specific provider, bypassing the routing strategy. Useful f
 Set it via the `x-agentcc-provider-lock` header or `provider_lock` in request metadata:
 
 ```python
+from agentcc import AgentCC
+
+client = AgentCC(api_key="sk-agentcc-your-key", base_url="https://gateway.futureagi.com")
+
 response = client.chat.completions.create(
     model="gpt-4o",
     messages=[{"role": "user", "content": "Hello"}],

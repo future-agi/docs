@@ -1,11 +1,11 @@
 ---
 title: "Rate Limiting and Budget Controls in Agent Command Center"
-description: "Set per-key, per-org, and global RPM limits. Enforce monthly spend budgets and per-key credit balances to prevent runaway costs and protect provider quotas."
+description: "Set per-key, per-org, and global RPM limits and enforce monthly spend budgets to prevent runaway costs and protect provider quotas."
 ---
 
 ## About
 
-Rate limiting controls how many requests a key or org can make per minute. Budgets control how much money can be spent per period. Credits give individual keys a prepaid USD balance. All three work together to prevent runaway costs and protect provider quotas.
+Rate limiting controls how many requests a key or org can make per minute. Budgets control how much money can be spent per period. Together they prevent runaway costs and protect provider quotas. On a self-hosted gateway, a managed key can also carry a USD credit balance (see [Managed key credits](#managed-key-credits-self-hosted)).
 
 ---
 
@@ -13,82 +13,63 @@ Rate limiting controls how many requests a key or org can make per minute. Budge
 
 - **Prevent abuse**: Cap RPM per key so one user can't monopolize gateway capacity
 - **Control spending**: Set monthly budgets per org so teams can't exceed their allocation
-- **Reseller billing**: Give each customer key a credit balance that auto-deducts per request
 - **Protect provider quotas**: Global RPM limits prevent hitting provider rate limits
 
 ---
 
 ## Rate limiting
 
-Agent Command Center supports rate limits at three levels: global, per-org, and per-key.
+Agent Command Center supports rate limits per org and per key, and a per-key limit on a self-hosted gateway.
 
 | Level | Scope | How to set |
 |---|---|---|
-| **Global** | All requests to the gateway | `config.yaml` |
-| **Per-org** | All requests from one organization | Org config via admin API |
-| **Per-key** | Requests using a specific API key | Key config (RPM and TPM) |
+| **Per-org** | All requests from one organization, all keys together | Org config `rate_limiting.global_rpm` / `global_tpm` |
+| **Per-key** | Each API key of the organization (the same limit for every key) | Org config `rate_limiting.per_key_rpm` / `per_key_tpm` |
+| **Self-hosted** | Each API key on a self-hosted gateway | `config.yaml` `rate_limiting.global_rpm` |
 
-The most restrictive limit applies. If the global limit is 1000 RPM and a key's limit is 100 RPM, that key is capped at 100 RPM.
+The most restrictive limit applies. If the org limit is 1000 RPM and the per-key limit is 100 RPM, each key is capped at 100 RPM.
 
 ### Configuration
 
-<Tabs items={["Dashboard", "Python (Agent Command Center SDK)", "TypeScript (Agent Command Center SDK)"]}>
+The REST calls authenticate with your Future AGI API key and secret key in the `X-Api-Key` and `X-Secret-Key` headers; the `sk-agentcc-` gateway key does not work there.
+
+<Tabs items={["Dashboard", "cURL", "TypeScript (fetch)"]}>
 
 <Tab title="Dashboard">
 
-Go to **Agent Command Center > Rate Limits** in the Future AGI dashboard to set global and per-org limits.
+Go to **Agent Command Center > Rate Limits** in the Future AGI dashboard to set the org's limits.
 
-Per-key limits are set when creating or editing a key in **Settings > API Keys**.
+A key itself takes no rate limit: the API refuses `rate_limit_rpm` and `rate_limit_tpm` on a key. Use `per_key_rpm` and `per_key_tpm` in the org config for a limit on each key.
 
 </Tab>
 
-<Tab title="Python (Agent Command Center SDK)">
+<Tab title="cURL">
 
-```python
-from agentcc import AgentCC
-
-client = AgentCC(
-    api_key="sk-agentcc-your-key",
-    base_url="https://gateway.futureagi.com",
-    control_plane_url="https://api.futureagi.com",
-)
-
-# Set per-org rate limits
-client.org_configs.create(
-    org_id="your-org-id",
-    config={
-        "rate_limiting": {
-            "enabled": True,
-            "rpm": 500,     # requests per minute for this org
-            "tpm": 100000,  # tokens per minute for this org
-        }
-    }
-)
+```bash
+curl -X POST https://api.futureagi.com/agentcc/gateways/default/update-config/ \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"rate_limiting": {"enabled": true, "global_rpm": 500, "global_tpm": 100000}}'
 ```
 
+Add `per_key_rpm` / `per_key_tpm` here for a limit on each key of the org.
+
 </Tab>
 
-<Tab title="TypeScript (Agent Command Center SDK)">
+<Tab title="TypeScript (fetch)">
 
 ```typescript
-import { AgentCC } from "@agentcc/client";
-
-const client = new AgentCC({
-    apiKey: "sk-agentcc-your-key",
-    baseUrl: "https://gateway.futureagi.com",
-    controlPlaneUrl: "https://api.futureagi.com",
+const res = await fetch("https://api.futureagi.com/agentcc/gateways/default/update-config/", {
+  method: "POST",
+  headers: {
+    "X-Api-Key": process.env.FI_API_KEY!,
+    "X-Secret-Key": process.env.FI_SECRET_KEY!,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ rate_limiting: { enabled: true, global_rpm: 500, global_tpm: 100000 } }),
 });
-
-await client.orgConfigs.create({
-    orgId: "your-org-id",
-    config: {
-        rate_limiting: {
-            enabled: true,
-            rpm: 500,
-            tpm: 100000,
-        },
-    },
-});
+const { result } = await res.json(); // { version, gateway_synced, warnings }
 ```
 
 </Tab>
@@ -98,7 +79,7 @@ await client.orgConfigs.create({
 **Self-hosted config.yaml:**
 
 ```yaml
-# Global rate limit (all requests)
+# Requests per minute for each API key on this gateway
 rate_limiting:
   enabled: true
   global_rpm: 1000
@@ -137,6 +118,8 @@ When a rate limit is exceeded:
 ```
 
 ### Retry logic
+
+The Agent Command Center Python client already retries 429 responses itself (`max_retries`, default 2), so a loop like the one below runs on top of those retries. Pass `max_retries=0` to the client when you use your own loop.
 
 <Tabs items={["Python (Agent Command Center SDK)", "Python (OpenAI SDK)", "cURL"]}>
 
@@ -224,11 +207,13 @@ Set spending limits per org, per key, per user, or per model. Budgets can be dai
 
 | Setting | Description |
 |---|---|
-| `period` | `daily`, `weekly`, `monthly`, or `total` |
-| `limit` | USD amount |
-| `action` | `block` (hard limit, reject requests) or `warn` (soft limit, log warning) |
+| `org_period` | `daily`, `weekly`, `monthly`, or `total` |
+| `org_limit` | USD amount |
+| `hard_limit` | `true` blocks requests when the limit is reached; `false` only warns |
 
-<Tabs items={["Dashboard", "Python (Agent Command Center SDK)", "TypeScript (Agent Command Center SDK)"]}>
+These are the org config's `budgets` fields. In a self-hosted `config.yaml`, the org budget is `budgets.org` with `limit` and `period`.
+
+<Tabs items={["Dashboard", "cURL", "TypeScript (fetch)"]}>
 
 <Tab title="Dashboard">
 
@@ -236,42 +221,33 @@ Go to **Agent Command Center > Budgets** in the Future AGI dashboard to set org-
 
 </Tab>
 
-<Tab title="Python (Agent Command Center SDK)">
+<Tab title="cURL">
 
-```python
-client.org_configs.create(
-    org_id="your-org-id",
-    config={
-        "budgets": {
-            "enabled": True,
-            "org_budget": {
-                "period": "monthly",
-                "limit": 500.00,
-                "action": "block",
-            }
-        }
-    }
-)
+```bash
+curl -X POST https://api.futureagi.com/agentcc/gateways/default/update-config/ \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"budgets": {"enabled": true, "org_limit": 500.0, "org_period": "monthly", "hard_limit": true}}'
 ```
+
+`hard_limit` true blocks when the limit is reached; false only warns.
 
 </Tab>
 
-<Tab title="TypeScript (Agent Command Center SDK)">
+<Tab title="TypeScript (fetch)">
 
 ```typescript
-await client.orgConfigs.create({
-    orgId: "your-org-id",
-    config: {
-        budgets: {
-            enabled: true,
-            org_budget: {
-                period: "monthly",
-                limit: 500.00,
-                action: "block",
-            },
-        },
-    },
+const res = await fetch("https://api.futureagi.com/agentcc/gateways/default/update-config/", {
+  method: "POST",
+  headers: {
+    "X-Api-Key": process.env.FI_API_KEY!,
+    "X-Secret-Key": process.env.FI_SECRET_KEY!,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ budgets: { enabled: true, org_limit: 500.0, org_period: "monthly", hard_limit: true } }),
 });
+const { result } = await res.json(); // { version, gateway_synced, warnings }
 ```
 
 </Tab>
@@ -283,13 +259,12 @@ await client.orgConfigs.create({
 ```yaml
 budgets:
   enabled: true
-  org_budget:
-    period: monthly
+  org:
     limit: 500.00
-    action: block
+    period: monthly
 ```
 
-When a budget is exceeded with `action: block`, new requests return:
+When a budget with a hard limit is exceeded, new requests return:
 
 ```json
 {
@@ -303,28 +278,34 @@ When a budget is exceeded with `action: block`, new requests return:
 
 ---
 
-## Managed key credits
+## Managed key credits (self-hosted)
 
-Managed keys have a USD credit balance that auto-deducts the cost of each request. When credits run out, requests are blocked.
+Managed keys and their USD credit balances are a self-hosted gateway feature. Declare the key with its starting balance in the gateway's `config.yaml`, and top it up through the gateway's admin API (`/-/keys`), which takes the gateway admin token and is not available on `gateway.futureagi.com`.
 
 **Create a managed key with credits:**
 
-```bash
-curl -X POST https://gateway.futureagi.com/-/keys \
-  -H "Authorization: Bearer your-admin-token" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "customer-key",
-    "key_type": "managed",
-    "credit_balance": 25.00
-  }'
+```yaml
+# Self-hosted gateway config.yaml
+auth:
+  enabled: true
+  keys:
+    - name: "customer-key"
+      key: "sk-agentcc-customer-key"
+      key_type: "managed"
+      credit_balance: 25.00
 ```
 
-**Add more credits:**
+```bash
+# Find the key's id
+curl http://localhost:8080/-/keys \
+  -H "Authorization: Bearer $AGENTCC_ADMIN_TOKEN"
+```
+
+**Add more credits** (managed keys only; `KEY_ID` is the id from `GET /-/keys`):
 
 ```bash
-curl -X POST "https://gateway.futureagi.com/-/keys/key_123/credits" \
-  -H "Authorization: Bearer your-admin-token" \
+curl -X POST "http://localhost:8080/-/keys/KEY_ID/credits" \
+  -H "Authorization: Bearer $AGENTCC_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"amount": 50.00}'
 ```
