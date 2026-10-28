@@ -1,11 +1,11 @@
 ---
 title: "Virtual Keys & Access Control"
-description: "Manage sk-agentcc-* virtual keys in Agent Command Center — restrict models, providers, and IPs with RBAC roles and enforce per-key rate limits and budgets."
+description: "Manage Agent Command Center virtual keys and hosted model and provider restrictions, with self-hosted config.yaml options for RBAC and per-key IP controls."
 ---
 
 ## About
 
-Virtual keys (`sk-agentcc-...`) authenticate requests and control what each caller can do. You can restrict models, providers, IPs, tools, and rate limits per key, and layer RBAC roles on top for team-level governance. Agent Command Center provides three levels of IP control: global, per-org, and per-key.
+Virtual keys (`sk-agentcc-...`) authenticate requests and control what each caller can do. Hosted keys can restrict models and providers. Set shared per-key rate limits through the org config's `rate_limiting.per_key_rpm` and `rate_limiting.per_key_tpm`, and organization IP restrictions through its `ip_acl` section. Individual-key IP restrictions and RPM/TPM limits, managed-key credit balances, RBAC roles/teams and the global IP ACL are self-hosted `config.yaml` options, not hosted key-creation fields.
 
 ## Virtual API keys
 
@@ -21,17 +21,18 @@ The gateway key representation includes the following properties. This is not th
 |---|---|---|
 | `name` | string | Display name for the key |
 | `owner` | string | User ID or email of the key owner |
-| `key_type` | string | `byok` (default) or `managed` (credit-based billing) |
+| `key_type` | string | `byok` (default); `managed` credit balances are self-hosted `config.yaml` only. |
 | `models` | string[] | Models this key can call. Empty = all models. |
 | `providers` | string[] | Providers this key can use. Empty = all providers. |
-| `allowed_ips` | string[] | IPs or CIDRs allowed to use this key. Empty = no restriction. |
+| `allowed_ips` | string[] | Self-hosted `config.yaml`: IPs or CIDRs allowed to use this key. Empty = no restriction. |
 | `allowed_tools` | string[] | Function/tool names this key can invoke. Empty = all tools. |
 | `denied_tools` | string[] | Tools blocked for this key, regardless of allow list. |
-| `rate_limit_rpm` | int | Requests per minute limit for this key. 0 = no limit. |
-| `rate_limit_tpm` | int | Tokens per minute limit for this key. 0 = no limit. |
+| `rate_limit_rpm` | int | Self-hosted `config.yaml`: requests per minute limit for this key. 0 = no limit. |
+| `rate_limit_tpm` | int | Self-hosted `config.yaml`: tokens per minute limit for this key. 0 = no limit. |
 | `expires_at` | datetime | When the key expires. Null = no expiry. |
-| `metadata` | object | Arbitrary key-value pairs for tracking (team, env, feature, etc.) |
-| `credit_balance` | float | USD balance for a managed key on a self-hosted gateway. |
+| `metadata` | object | Tracking values such as env or feature. Hosted keys reject reserved keys including `team`, `role` and `allow_policy_override`. |
+| `credit_balance` | float | USD balance for a managed key in self-hosted `config.yaml`. |
+| `guardrails.overrides` | array | Self-hosted `config.yaml` only: per-key overrides of named guardrail rules under `auth.keys[]`. |
 
 ### Key types
 
@@ -93,13 +94,31 @@ The gateway's `/-/keys` admin API and [managed-key credit operations](/docs/comm
 
 ## Organization-wide guardrails
 
-Guardrail policies use `global` scope and apply across the organization. Configure the checks in the org's `guardrails` settings; do not attach separate policies to individual keys or projects. See [Setting up guardrails](/docs/command-center/features/guardrails#setting-up-guardrails).
+Hosted guardrail policies use `global` scope and apply across the organization. Configure the checks in the org's `guardrails` settings; do not attach separate hosted policies to individual keys or projects. See [Setting up guardrails](/docs/command-center/features/guardrails#setting-up-guardrails).
+
+### Per-key guardrail overrides (self-hosted)
+
+A self-hosted gateway supports per-key rule overrides at `auth.keys[].guardrails.overrides` in `config.yaml`. These override named guardrail rules; they are not hosted key- or project-scoped policy records. For example, given a configured rule named `pii-detection`, log its detections for a testing key:
+
+```yaml
+# Self-hosted config.yaml
+auth:
+  keys:
+    - name: "internal-testing"
+      key: "sk-agentcc-test-key-value"
+      guardrails:
+        overrides:
+          - name: "pii-detection"
+            action: "log"
+```
+
+For a request-specific mode instead, see [Per-request guardrail mode](/docs/command-center/features/guardrails#per-request-guardrail-mode-self-hosted); its metadata opt-in and RBAC permission are separate from these configured rule overrides.
 
 ---
 
 ## RBAC (Role-Based Access Control)
 
-Layer team-level permissions on top of individual key restrictions. RBAC runs at pipeline priority 30, after authentication.
+RBAC roles and teams are self-hosted `config.yaml` features, not hosted org-config settings. Layer team-level permissions on top of individual key restrictions. RBAC runs at pipeline priority 30, after authentication. Hosted key metadata cannot carry the reserved keys `team`, `role` or `allow_policy_override`; creation with these fields returns `400`.
 
 ### Roles and permissions
 
@@ -123,6 +142,7 @@ Permission patterns support wildcards:
 - `models:*` - all models
 - `models:gpt-*` - all models starting with "gpt-"
 - `providers:openai` - exact provider match
+- `guardrails:override` - required with RBAC enabled to send `X-Guardrail-Policy` (or its aliases); the [self-hosted mode](/docs/command-center/features/guardrails#per-request-guardrail-mode-self-hosted) also requires the key's `allow_policy_override` metadata flag when `config.yaml` guardrail rules exist
 
 ### Teams
 
@@ -149,7 +169,7 @@ When determining a user's role, Agent Command Center checks in this order (first
 3. **Team-level** - the team's default role
 4. **Global default** - `default_role` in RBAC config
 
-The team is determined from `team` in the key's metadata. Set it when creating the key:
+On a self-hosted gateway, the team is determined from `team` in the key's metadata. Set it in `config.yaml` or when creating the key through the self-hosted gateway admin API; this is not a hosted key-creation payload:
 
 ```json
 {
@@ -165,11 +185,11 @@ If no team is set in metadata, only the global default role applies.
 
 ## IP access control
 
-Three layers of IP control, checked in order. Any deny at any layer blocks the request.
+Self-hosted gateways have three layers of IP control, checked in order. Any deny at any layer blocks the request. On hosted, configure organization IP restrictions with the org config's `ip_acl` section through [update-config](/docs/command-center/concepts/configuration#example-configuration), not with per-key `allowed_ips`.
 
 ### Layer 1: Global ACL (pipeline priority 10)
 
-Runs before authentication. Blocks IPs at the network level.
+Self-hosted `config.yaml` only. Runs before authentication and blocks IPs at the network level.
 
 ```yaml
 ip_acl:
@@ -202,7 +222,7 @@ curl -X PUT "http://localhost:8080/-/orgs/org_123/config" \
 
 ### Layer 3: Per-key IP restriction
 
-Set on the virtual key's `allowed_ips` field. This is checked inside the auth plugin (priority 20), not as a separate pipeline stage.
+Self-hosted `config.yaml` only: set the virtual key's `allowed_ips` field. This is checked inside the auth plugin (priority 20), not as a separate pipeline stage.
 
 Hosted key creation refuses `allowed_ips`; it is not an option in the hosted control-plane example above.
 
@@ -212,7 +232,7 @@ All three layers accept both bare IPs (`192.168.1.1`) and CIDR notation (`10.0.0
 
 ## Model aliases
 
-To use a hosted model alias, add a provider credential that lists exactly one model, then map the alias to that provider's ID in `model_map`. A provider listing multiple models sends the requested name upstream unchanged. See [Model aliases](/docs/command-center/concepts/configuration#model-aliases) for the supported pattern.
+To use a hosted model alias, create a provider credential with `provider_name`, `credentials.api_key`, a publicly reachable `base_url`, `api_format` and a `models_list` containing exactly one model. Then map the alias to that provider's ID in `model_map`. A provider listing multiple models sends the requested name upstream unchanged. See [Model aliases](/docs/command-center/concepts/configuration#model-aliases) for the full credential body and Owner/Admin user-key authentication.
 
 ---
 
