@@ -128,8 +128,8 @@ const installRoute = '/docs/omega/get-started/installation';
 export const OMEGA_INSTALL = isHiddenRoute(installRoute) ? undefined : installRoute;
 /**
  * Install line (D6): the registry command, or how to get it. A CLI ships with the npm package that
- * owns its bin (`agent-harness` with @omega/agent-harness), linked to that package's page; an Omega
- * package that is not on a registry yet links the installation guide (the package guide is its own fact).
+ * owns its bin (`agent-harness` with @omega/agent-harness), linked to that package's page when published;
+ * otherwise its source-install label links only the installation guide. Unpublished Omega packages do too.
  * `note`: the documented version when the registry's latest differs ("Documents 0.2.3; the latest release is 0.3.0.").
  */
 export function installOf(e, model) {
@@ -142,10 +142,13 @@ export function installOf(e, model) {
     const owner = pkg.registry?.name || '@omega/cli';
     const page = model ? [...model.packages.values()].find((x) => x.pkg.language === 'typescript' && x.pkg.name === owner) : null;
     const pending = `Ships with ${owner}${page && isPublished(page.pkg) ? '' : ' · Not on npm yet · install from source'}`;
-    return { pending, href: page?.route || OMEGA_INSTALL };
+    const href = page && isPublished(page.pkg) ? page.route : OMEGA_INSTALL;
+    return href && !isHiddenRoute(href) ? { pending, href } : { pending };
   }
   const reg = pkg.language === 'python' ? 'PyPI' : 'npm';
-  return { pending: `Not on ${reg} yet · install from source`, href: e.product === 'omega' ? OMEGA_INSTALL : e.docsUrl };
+  const pending = `Not on ${reg} yet · install from source`;
+  const href = e.product === 'omega' ? OMEGA_INSTALL : e.docsUrl;
+  return href && !isHiddenRoute(href) ? { pending, href } : { pending };
 }
 /** Guides of a package: its guide, then config `extraGuides`, each with its page title. */
 export function guidesOf(model, e) {

@@ -24,6 +24,7 @@ import { declarationHtml, paramTable, propertiesTable, restTitle, wrapUnion } fr
 import { lintText } from './publish.mjs';
 import { bodySchemaOf, fieldTreeHtml, restExample } from './rest-body.mjs';
 import fs from 'node:fs';
+import { loader } from '../__fixtures__/hidden-routes-loader.mjs';
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '__fixtures__/shards');
 const CONFIG = {
@@ -371,12 +372,12 @@ test('unpublished packages never show an install command, even when one is store
   }
 });
 
-test('a CLI with an unpublished owner qualifies its Ships with line and keeps the owner link', () => {
+test('a CLI with an unpublished owner qualifies its Ships with line and links installation instructions', () => {
   const cli = { pkg: { language: 'cli', registry: { name: '@omega/cli', published: true } } };
   for (const registry of [undefined, null, {}, { published: false }, { published: 'true' }]) {
     const owner = { pkg: { language: 'typescript', name: '@omega/cli', registry }, route: '/reference/typescript/omega-cli' };
     const m = { packages: new Map([['typescript:omega-cli', owner]]) };
-    assert.deepEqual(installOf(cli, m), { pending: 'Ships with @omega/cli · Not on npm yet · install from source', href: owner.route });
+    assert.deepEqual(installOf(cli, m), { pending: 'Ships with @omega/cli · Not on npm yet · install from source', href: '/docs/omega/get-started/installation' });
   }
 });
 
@@ -428,6 +429,124 @@ test('HTML package views and Markdown twins share publication-gated install line
   const html = fs.readFileSync(new URL('../../components/reference/PackagePage.astro', import.meta.url), 'utf8');
   assert.match(html, /v\.install\?\.pending/);
   assert.match(html, /href=\{v\.install\.href\}>\{v\.install\.pending\}/);
+});
+
+test('hidden installation keeps every Omega pending label but no href, owner link or fallback', () => {
+  const installRoute = '/docs/omega/get-started/installation';
+  const { installOf: hiddenInstall, OMEGA_INSTALL } = loader([installRoute])('src/lib/reference/page.mjs');
+  assert.equal(OMEGA_INSTALL, undefined);
+  for (const language of ['typescript', 'python', 'cli']) {
+    const pkg = { language, install: 'unpublished command', registry: { published: false } };
+    const entry = { pkg, product: 'omega', docsUrl: '/docs/omega/get-started' };
+    const owner = { pkg: { language: 'typescript', name: '@omega/cli', registry: { published: false } }, route: '/reference/typescript/omega-cli' };
+    for (const m of [undefined, { packages: new Map() }, { packages: new Map([['typescript:omega-cli', owner]]) }]) {
+      const pending = language === 'cli' ? 'Ships with @omega/cli · Not on npm yet · install from source' : `Not on ${language === 'python' ? 'PyPI' : 'npm'} yet · install from source`;
+      const line = hiddenInstall(entry, m);
+      assert.equal(line.pending, pending);
+      assert.equal(line.href, undefined, `${language} must not fall back to another route`);
+      assert.equal(Object.hasOwn(line, 'href'), false, `${language} omits the href property`);
+      assert.equal(line.command, undefined);
+    }
+  }
+});
+
+test('visible installation keeps the exact source-guide href with empty or unrelated selections', () => {
+  const installRoute = '/docs/omega/get-started/installation';
+  const ownerRoute = '/reference/typescript/omega-cli';
+  for (const selected of [[], ['/docs/unrelated'], [ownerRoute]]) {
+    const { installOf: visibleInstall, OMEGA_INSTALL } = loader(selected)('src/lib/reference/page.mjs');
+    assert.equal(OMEGA_INSTALL, installRoute);
+    const owner = { pkg: { language: 'typescript', name: '@omega/cli', registry: { published: false } }, route: ownerRoute };
+    for (const language of ['typescript', 'python', 'cli']) {
+      for (const m of [undefined, { packages: new Map([['typescript:omega-cli', owner]]) }]) {
+        const line = visibleInstall({ pkg: { language }, product: 'omega', docsUrl: '/docs/omega/get-started' }, m);
+        assert.equal(line.href, installRoute, `${language}: source labels link only the install guide`);
+        assert.match(line.pending, /install from source$/);
+      }
+    }
+  }
+});
+
+test('hidden CLI owner targets never fall back, while published-owner labels and visible targets stay', () => {
+  const ownerRoute = '/reference/typescript/omega-kit';
+  const installRoute = '/docs/omega/get-started/installation';
+  const owner = { pkg: { language: 'typescript', name: '@omega/kit', registry: { published: true } }, route: ownerRoute };
+  const cli = { pkg: { language: 'cli', registry: { name: owner.pkg.name } } };
+  const m = { packages: new Map([['typescript:omega-kit', owner]]) };
+  for (const selected of [[], [installRoute], [ownerRoute], [installRoute, ownerRoute]]) {
+    const { installOf: selectedInstall } = loader(selected)('src/lib/reference/page.mjs');
+    const line = selectedInstall(cli, m);
+    assert.equal(line.pending, 'Ships with @omega/kit');
+    assert.equal(line.href, selected.includes(ownerRoute) ? undefined : ownerRoute);
+    assert.equal(Object.hasOwn(line, 'href'), !selected.includes(ownerRoute));
+  }
+});
+
+test('pending npm and PyPI guide targets are unlinked by normalized visibility, not replaced', () => {
+  const installRoute = '/docs/omega/get-started/installation';
+  const guide = '/docs/platform/source-installation';
+  for (const selected of [[], [installRoute, guide]]) {
+    const { installOf: selectedInstall } = loader(selected)('src/lib/reference/page.mjs');
+    for (const language of ['typescript', 'python']) {
+      for (const target of [installRoute, guide]) {
+        for (const href of [target, `${target}/?tab=source#steps`, `https://docs.futureagi.com${target}/index.html`]) {
+          const line = selectedInstall({ pkg: { language }, product: 'platform', docsUrl: href });
+          assert.equal(line.pending, `Not on ${language === 'python' ? 'PyPI' : 'npm'} yet · install from source`);
+          assert.equal(line.href, selected.length ? undefined : href);
+          assert.equal(Object.hasOwn(line, 'href'), !selected.length);
+        }
+      }
+      const external = `https://example.com${guide}`;
+      assert.equal(selectedInstall({ pkg: { language }, product: 'platform', docsUrl: external }).href, external);
+      assert.equal(Object.hasOwn(selectedInstall({ pkg: { language }, product: 'platform' }), 'href'), false);
+    }
+  }
+});
+
+test('hidden selections preserve published commands, version notes, and REST/MCP omission', () => {
+  const { installOf: selectedInstall } = loader(['/docs/omega/get-started/installation'])('src/lib/reference/page.mjs');
+  for (const language of ['typescript', 'python', 'cli', 'rest', 'mcp']) {
+    const pkg = { language, install: 'published command', version: '1.0.0', registry: { published: true, latest: '1.1.0' } };
+    const line = selectedInstall({ pkg });
+    if (['rest', 'mcp'].includes(language)) assert.equal(line, null);
+    else {
+      assert.equal(line.command, pkg.install);
+      assert.equal(line.note, 'Documents 1.0.0; the latest release is 1.1.0.');
+      assert.equal(line.pending, undefined);
+    }
+  }
+});
+
+test('actual package HTML and Markdown keep unlinked pending text under a hidden selection', async () => {
+  const { renderOne } = await import('../__fixtures__/hidden-routes-render.mjs');
+  const installRoute = '/docs/omega/get-started/installation';
+  for (const selected of [[], [installRoute]]) {
+    const load = loader(selected);
+    const { buildModel } = load('src/lib/reference/model.mjs');
+    const { viewFor } = load('src/lib/reference/page.mjs');
+    const { markdownFor } = load('src/lib/reference/markdown.mjs');
+    const packages = [
+      { id: 'typescript:omega-cli', language: 'typescript', name: '@omega/cli', slug: 'omega-cli' },
+      { id: 'python:omega-source', language: 'python', name: 'omega-source', slug: 'omega-source' },
+      { id: 'cli:omega', language: 'cli', name: 'omega', slug: 'omega', registry: { name: '@omega/cli' } },
+    ];
+    const m = buildModel(packages.map((pkg) => ({ schemaVersion: 1, source: { id: 'omega' }, package: pkg, modules: [], symbols: [] })), { config: {} });
+    const renderLoad = (file) => file.endsWith('/reference/load.mjs') ? { getModel: () => m } : load(file);
+    for (const entry of m.packages.values()) {
+      const v = viewFor(m, entry.route);
+      const html = await renderOne('src/components/reference/PackagePage.astro', renderLoad, entry.route, { v });
+      const fact = html.match(/<dt>Install<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1];
+      assert.ok(fact?.includes(v.install.pending), entry.route);
+      if (selected.length) {
+        assert.doesNotMatch(fact, /<a\b|href=/);
+        assert.equal(fact, v.install.pending);
+      } else assert.ok(fact.includes(`href="${installRoute}"`));
+      const md = markdownFor(m, entry.route);
+      assert.ok(md.includes(`\n${v.install.pending}\n`));
+      assert.ok(!md.includes(`[${v.install.pending}]`));
+      assert.ok(!md.includes(installRoute));
+    }
+  }
 });
 
 test('isPublished is strict and exact-version evidence never bypasses publication', async () => {
