@@ -80,13 +80,17 @@ export function badgesOf(sym, pkg) {
   return out;
 }
 
+/** Registry commands and release labels require confirmed publication. */
+export const isPublished = (pkg) => pkg.registry?.published === true;
+
 /**
  * The version a page shows. The commit it was generated from stays in the tooltip and the .md
  * twin's Source line, not in the label: a bare short SHA on every page means nothing to a
- * reader, and a link to it would 404 while the source repository is private. A package that is not
- * published to its registry shows no version at all, so a source version never reads like a release.
+ * reader, and a link to it would 404 while the source repository is private. A published package shows
+ * its documented version only when the registry confirms that exact version or names it as latest,
+ * so a source version never reads like a release without a matching publication receipt.
  */
-export const versionOf = (pkg) => (pkg.registry?.published === true ? pkg.version || '' : '');
+export const versionOf = (pkg) => (isPublished(pkg) && (pkg.registry.versionPublished === true || pkg.registry.latest === pkg.version) ? pkg.version || '' : '');
 
 /**
  * Previous and next symbol in the same topic (or module), in listing order. A package's Start here symbols

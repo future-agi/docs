@@ -9,7 +9,7 @@ import { cliLede, summaryText, textOf } from './docs.mjs';
 import { interfaceTabs } from './counterparts.mjs';
 import { readmeOf } from './publish.mjs';
 import { readmeRouteOf } from './routes.mjs';
-import { badgesOf, importLines, memberGroups, symbolView, tagTitle, versionOf } from './page-symbol.mjs';
+import { badgesOf, importLines, isPublished, memberGroups, symbolView, tagTitle, versionOf } from './page-symbol.mjs';
 import { pageTitle, usagesOf } from './learn.mjs';
 import { cardWorthy, restTitle } from './blocks.mjs';
 
@@ -133,13 +133,14 @@ export const OMEGA_INSTALL = '/docs/omega/get-started/installation';
 export function installOf(e, model) {
   const { pkg } = e;
   if (['rest', 'mcp'].includes(pkg.language)) return null;
-  const latest = pkg.registry?.published ? pkg.registry.latest : null;
+  const latest = isPublished(pkg) ? pkg.registry.latest : null;
   const note = latest && pkg.version && latest !== pkg.version ? `Documents ${pkg.version}; the latest release is ${latest}.` : '';
-  if (pkg.install) return { command: pkg.install, note };
+  if (pkg.install && isPublished(pkg)) return { command: pkg.install, note };
   if (pkg.language === 'cli') {
     const owner = pkg.registry?.name || '@omega/cli';
     const page = model ? [...model.packages.values()].find((x) => x.pkg.language === 'typescript' && x.pkg.name === owner) : null;
-    return { pending: `Ships with ${owner}`, href: page?.route || OMEGA_INSTALL };
+    const pending = `Ships with ${owner}${page && isPublished(page.pkg) ? '' : ' · Not on npm yet · install from source'}`;
+    return { pending, href: page?.route || OMEGA_INSTALL };
   }
   const reg = pkg.language === 'python' ? 'PyPI' : 'npm';
   return { pending: `Not on ${reg} yet · install from source`, href: e.product === 'omega' ? OMEGA_INSTALL : e.docsUrl };
