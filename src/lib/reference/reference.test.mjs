@@ -9,7 +9,7 @@ import { legacyRouteOf, legacyRoutes, readmeRouteOf } from './routes.mjs';
 import { formatSignature, typeHtml, highlight } from './render.mjs';
 import { bodyWithoutLede, docHtml, inlineHtml, ledeAndBody, ledeOf, oldDocsTarget, splitExamples, summaryText, textOf, withHeadingIds } from './docs.mjs';
 import { viewFor, importLines, memberGroups, tagTitle, installOf } from './page.mjs';
-import { tocEntries } from './page-symbol.mjs';
+import { tocEntries, versionOf } from './page-symbol.mjs';
 import vm from 'node:vm';
 import { El } from './__fixtures__/mini-dom.mjs';
 import { markdownFor, llmsTxt, packageLlmsTxt, legacyMarkdown } from './markdown.mjs';
@@ -570,3 +570,11 @@ test('a README page gives its headings GitHub ids, so its own #anchor links reso
   assert.equal(withHeadingIds('<h2><code>@omega/cli</code> &amp; more</h2>'), '<h2 id="omegacli--more"><code>@omega/cli</code> &amp; more</h2>');
 });
 
+
+test('a package page shows a version label only for a published package: an unpublished one is not on a registry yet', () => {
+  assert.equal(versionOf({ version: '0.0.1', registry: { kind: 'none', name: '@omega/core', published: false } }), '');
+  assert.equal(versionOf({ version: '0.0.1', registry: { kind: 'npm', name: '@omega/cli' } }), '');
+  assert.equal(versionOf({ version: '0.0.1' }), '');
+  assert.equal(versionOf({ version: '0.1.2', registry: { kind: 'npm', latest: '0.1.2', name: '@future-agi/sdk', published: true } }), '0.1.2');
+  assert.equal(versionOf({ registry: { kind: 'pypi', name: 'futureagi', published: true } }), '');
+});

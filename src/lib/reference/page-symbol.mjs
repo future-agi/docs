@@ -83,9 +83,10 @@ export function badgesOf(sym, pkg) {
 /**
  * The version a page shows. The commit it was generated from stays in the tooltip and the .md
  * twin's Source line, not in the label: a bare short SHA on every page means nothing to a
- * reader, and a link to it would 404 while the source repository is private.
+ * reader, and a link to it would 404 while the source repository is private. A package that is not
+ * published to its registry shows no version at all, so a source version never reads like a release.
  */
-export const versionOf = (pkg) => pkg.version || '';
+export const versionOf = (pkg) => (pkg.registry?.published === true ? pkg.version || '' : '');
 
 /**
  * Previous and next symbol in the same topic (or module), in listing order. A package's Start here symbols
