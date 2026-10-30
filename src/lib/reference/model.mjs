@@ -12,6 +12,7 @@
 import { BASE, ROOT_SLUG, routeOf } from './routes.mjs';
 import { globRe, referenceConfig, topicsFor } from './topics.mjs';
 import { isHiddenRoute } from '../hidden-routes.mjs';
+import { isExcludedRoute } from '../excluded-routes.mjs';
 
 export { BASE, routeOf };
 export const PAGE_SIZE = 500; // rows on one listing page
@@ -176,7 +177,7 @@ function unquotePyTypes(o, depth = 0) {
 export function buildModel(shards, opts = {}) {
   const cfg = opts.config || referenceConfig();
   const excluded = excludedBy(cfg);
-  const excludedIds = new Set(); // what publish.exclude hid: a link to one of these prints as plain text
+  const excludedIds = new Set(); // excluded packages/symbols: links to these print as plain text
   const packages = new Map(); // id -> entry
   const modules = new Map(); // id -> { mod, pkgId, symbols: [], route, root }
   const symbols = new Map();
@@ -195,6 +196,12 @@ export function buildModel(shards, opts = {}) {
 
   for (const shard of shards) {
     const pkg = shard.package;
+    // Filter before indexing: routes, listings, search, twins and type links all
+    // share this model. Never rewrite the generated shard to enforce visibility.
+    if (isExcludedRoute(routeOf(pkg.id))) {
+      for (const s of shard.symbols) excludedIds.add(s.id);
+      continue;
+    }
     if (packages.has(pkg.id)) { problems.push(`duplicate package ${pkg.id}`); continue; }
     const entry = { pkg, source: shard.source, modules: [], symbolIds: [], route: routeOf(pkg.id), counts: {}, topics: [] };
     packages.set(pkg.id, entry);

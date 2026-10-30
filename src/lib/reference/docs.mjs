@@ -30,6 +30,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hrefOf } from './model.mjs';
+import { isExcludedRoute } from '../excluded-routes.mjs';
+import { unlinkHiddenMarkdown } from '../hidden-markdown.mjs';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const unesc = (s) => s.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -304,6 +306,7 @@ function post(html, base) {
     .replace(/<code>([^<\n]{1,64})<\/code>/g, (m, t) => (unesc(t).length <= 24 && /[\s-]/.test(t) ? `<code class="ref-nw">${t}</code>` : m))
     .replace(/<pre><code(?: class="language-([^"]+)")?>([\s\S]*?)<\/code><\/pre>/g, (_, lang, code) => codeCard(unesc(code).replace(/\n$/, ''), lang || ''))
     .replace(/<a href="https:\/\/docs\.futureagi\.com(\/future-agi\/[^"#]+)(#[^"]*)?">([\s\S]*?)<\/a>/g, oldDocsLink)
+    .replace(/<a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g, (all, href, label) => isExcludedRoute(unesc(href)) ? label : all)
     .replace(/<a href="(https?:\/\/[^"]+)">/g, '<a href="$1" rel="noopener">');
 }
 function renderMd(md, ctx, base) {
@@ -527,7 +530,8 @@ export function splitExamples(markdown) {
 /** Markdown for the .md twins: the pre-pass output with links made absolute. */
 export function mdForTwin(markdown, ctx = {}, site = 'https://docs.futureagi.com') {
   if (!markdown) return '';
-  return outsideCode(cleanDoc(String(markdown)), (t) => inlinePass(t, ctx))
+  const md = outsideCode(cleanDoc(String(markdown)), (t) => inlinePass(t, ctx))
     .replace(/\]\((\/reference\/[^)#\s]+)(#[^)\s]*)?\)/g, (_, p, a) => `](${site}${p}.md${a || ''})`)
     .replace(/\]\((\/docs\/[^)\s]*)\)/g, (_, p) => `](${site}${p})`);
+  return unlinkHiddenMarkdown(md, '/reference');
 }

@@ -2,9 +2,10 @@
 import type { APIRoute } from 'astro';
 import { getModel } from '../../../../lib/reference/load.mjs';
 import { packageLlmsTxt } from '../../../../lib/reference/markdown.mjs';
+import { isExcludedRoute } from '../../../../lib/excluded-routes.mjs';
 
 export function getStaticPaths() {
-  return [...getModel().packages.values()].map((e) => ({ params: { lang: e.pkg.language, pkg: e.route.split('/').pop() }, props: { id: e.pkg.id } }));
+  return [...getModel().packages.values()].filter((e) => !isExcludedRoute(e.route)).map((e) => ({ params: { lang: e.pkg.language, pkg: e.route.split('/').pop() }, props: { id: e.pkg.id } }));
 }
 export const GET: APIRoute = ({ props }) => {
   const model = getModel();

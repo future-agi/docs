@@ -1,12 +1,14 @@
 import routes from '../data/hidden-routes.json' with { type: 'json' };
+import { hasExcludedRoutes, isExcludedRoute } from './excluded-routes.mjs';
 
-/** Build-time listing policy. URLs and source pages are never removed. */
+/** Listing policy: noindex routes plus routes excluded from the build entirely. */
 const hidden = new Set(routes);
 const SITE = 'https://docs.futureagi.com';
-export const hasHiddenRoutes = hidden.size > 0;
+export const hasHiddenRoutes = hidden.size > 0 || hasExcludedRoutes;
 
 /** Match links as well as pathnames, but never hide a different site's URL. */
 export function isHiddenRoute(href, base = '/') {
+  if (isExcludedRoute(href, base)) return true;
   if (!hidden.size || !href) return false;
   try {
     const url = new URL(href, new URL(base, SITE));
@@ -20,7 +22,7 @@ export function isHiddenRoute(href, base = '/') {
 
 /** An empty policy is an identity operation, including object identity/order. */
 export function filterNavigation(entries) {
-  if (!hidden.size) return entries;
+  if (!hasHiddenRoutes) return entries;
   const firstHref = (entry) => entry.href || ['items', 'groups', 'tabs']
     .flatMap((key) => entry[key] || []).map(firstHref).find(Boolean);
   const visit = (entry) => {

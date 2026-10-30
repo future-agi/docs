@@ -4,6 +4,7 @@
  * here) so a 20k-page build does not pay a component-instance cost per token.
  */
 import { hrefOf } from './model.mjs';
+import { isExcludedRoute } from '../excluded-routes.mjs';
 
 export const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -36,7 +37,7 @@ function refHref(ref, model) {
   if (ref.target) {
     return hrefOf(model, ref.target);
   }
-  if (ref.external?.href && /^(https?:)?\/\//.test(ref.external.href)) return ref.external.href;
+  if (ref.external?.href && /^(https?:)?\/\//.test(ref.external.href) && !isExcludedRoute(ref.external.href)) return ref.external.href;
   return null;
 }
 

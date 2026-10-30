@@ -10,33 +10,34 @@ export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const require = createRequire(import.meta.url);
 export const sampleRoutes = ['/docs/observe/quickstart', '/docs/omega/get-started/quickstart', '/docs/command-center/quickstart', '/docs/visible'];
 const raw = '---\ntitle: Fixture\ndescription: Fixture description\n---\n## Details\nFixture body.';
-const files = new Map(sampleRoutes.map((route) => [path.join(root, 'src/pages', `${route}.mdx`), raw]));
+function directoryEntries(dir, pageRoutes) {
+  const children = new Map();
+  for (const route of pageRoutes) {
+    const relative = path.relative(dir, path.join(root, 'src/pages', `${route}.mdx`));
+    if (relative.startsWith('..')) continue;
+    const [name, ...rest] = relative.split(path.sep);
+    children.set(name, { name, isDirectory: () => rest.length > 0 });
+  }
+  return [...children.values()];
+}
 const fixtureFs = {
   existsSync: () => true,
   readFileSync: () => raw,
   statSync: () => ({ mtime: new Date('2026-10-30T00:00:00Z') }),
   readFile: async () => raw,
-  readdir: async (dir) => {
-    const children = new Map();
-    for (const file of files.keys()) {
-      const relative = path.relative(dir, file);
-      if (relative.startsWith('..')) continue;
-      const [name, ...rest] = relative.split(path.sep);
-      children.set(name, { name, isDirectory: () => rest.length > 0 });
-    }
-    return [...children.values()];
-  },
 };
 class FixedDate extends Date {
   constructor(...args) { super(...(args.length ? args : ['2026-10-30T00:00:00Z'])); }
 }
 
-export function loader(routes = [], overrides = {}, content = raw) {
+export function loader(routes = [], overrides = {}, content = raw, exclusions = { pages: [], subtrees: [] }, pageRoutes = sampleRoutes) {
   const cache = new Map();
   function load(relative) {
     const file = path.resolve(root, relative);
     if (cache.has(file)) return cache.get(file).exports;
     if (file.endsWith('/src/data/hidden-routes.json')) return routes;
+    // No exclusions by default: the original noindex baseline predates this cut.
+    if (file.endsWith('/src/data/excluded-routes.json')) return exclusions;
     if (file.endsWith('.json')) return JSON.parse(fs.readFileSync(file, 'utf8'));
     let source = overrides[path.relative(root, file)] ?? fs.readFileSync(file, 'utf8');
     source = source.replace(/import\.meta\.glob<[^\n]+?\('\.\/omega-navigation\.ts', \{ eager: true \}\)/, '({"./omega-navigation.ts": require("./omega-navigation.ts")})');
@@ -53,7 +54,7 @@ export function loader(routes = [], overrides = {}, content = raw) {
     cache.set(file, module);
     const localRequire = (specifier) => {
       if (specifier === 'fs' || specifier === 'node:fs' || specifier === 'fs/promises' || specifier === 'node:fs/promises') {
-        return { ...fixtureFs, readFileSync: () => content, readFile: async () => content };
+        return { ...fixtureFs, readdir: async (dir) => directoryEntries(dir, pageRoutes), readFileSync: () => content, readFile: async () => content };
       }
       if (!specifier.startsWith('.')) return require(specifier);
       let target = path.resolve(path.dirname(file), specifier);

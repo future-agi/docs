@@ -8,11 +8,15 @@ import { getModel } from '../../lib/reference/load.mjs';
 import { BASE } from '../../lib/reference/model.mjs';
 import { legacyRoutes } from '../../lib/reference/routes.mjs';
 import { legacyMarkdown, markdownFor } from '../../lib/reference/markdown.mjs';
+import { isExcludedRoute } from '../../lib/excluded-routes.mjs';
 
 export function getStaticPaths() {
   const model = getModel();
-  const paths = [...model.routes.keys()].filter((r) => r !== BASE).map((route) => ({ params: { slug: route.slice(BASE.length + 1) }, props: { route } }));
-  for (const [from, to] of legacyRoutes(model)) paths.push({ params: { slug: from.slice(BASE.length + 1) }, props: { route: null, moved: to } });
+  const paths = [...model.routes.keys()].filter((r) => r !== BASE && !isExcludedRoute(r)).map((route) => ({ params: { slug: route.slice(BASE.length + 1) }, props: { route } }));
+  for (const [from, to] of legacyRoutes(model)) {
+    if (isExcludedRoute(from) || isExcludedRoute(to)) continue;
+    paths.push({ params: { slug: from.slice(BASE.length + 1) }, props: { route: null, moved: to } });
+  }
   return paths;
 }
 export const GET: APIRoute = ({ props }) =>

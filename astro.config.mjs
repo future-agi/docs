@@ -11,6 +11,7 @@ import { viteDocsTransform } from './src/plugins/vite-docs-transform.mjs';
 import { redirectMap } from './src/lib/redirects.ts';
 import { isHiddenRoute } from './src/lib/hidden-routes.mjs';
 import { rehypeHiddenLinks } from './src/plugins/rehype-hidden-links.mjs';
+import { excludeRoutes } from './src/plugins/exclude-routes.mjs';
 
 /**
  * GFM table alignment as an inline style, the way MDX's JSX output writes it.
@@ -75,6 +76,7 @@ export default defineConfig({
     plugins: [tailwindcss(), viteDocsTransform()]
   },
   integrations: [
+    excludeRoutes(),
     react(),
     // optimize: static MDX subtrees (code blocks, tables, prose) are compiled to one
     // HTML string instead of one JSX call per element and per Shiki token. This

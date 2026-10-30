@@ -10,6 +10,8 @@
  * '-' is a reserved segment for pages that are not symbols: '-/all', '-/modules',
  * '-/readme', '-/<topic>', and '-/<group>' under an interface.
  */
+import { isExcludedRoute } from '../excluded-routes.mjs';
+
 export const BASE = '/reference';
 export const ROOT_SLUG = 'index';
 const V1_BIG_MODULE = 400; // v1: modules over this size were split into category listings
@@ -64,7 +66,7 @@ export function readmeRouteOf(model, e) {
  */
 export function legacyRoutes(model) {
   const out = new Map();
-  const add = (from, to) => { if (from !== to && !model.routes.has(from) && model.routes.has(to.split('#')[0].split('?')[0])) out.set(from, to); };
+  const add = (from, to) => { if (!isExcludedRoute(from) && !isExcludedRoute(to) && from !== to && !model.routes.has(from) && model.routes.has(to.split('#')[0].split('?')[0])) out.set(from, to); };
   for (const m of model.modules.values()) {
     if (m.mod.slug !== ROOT_SLUG) continue;
     const pkgRoute = model.packages.get(m.pkgId).route;

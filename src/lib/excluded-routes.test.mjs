@@ -1,0 +1,226 @@
+// Run this file alone with NODE_OPTIONS=--max-old-space-size=600.
+// Pure models, real getStaticPaths, single-file compilation and a build-hook fixture; no site build.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import net from 'node:net';
+import vm from 'node:vm';
+import { pathToFileURL } from 'node:url';
+import ts from 'typescript';
+import { transform } from '@astrojs/compiler';
+import { excludedRoutes, isExcludedRoute } from './excluded-routes.mjs';
+import * as visibility from './hidden-routes.mjs';
+import * as reference from './reference/model.mjs';
+import * as routes from './reference/routes.mjs';
+import * as markdown from './reference/markdown.mjs';
+import * as search from './reference/search.mjs';
+import * as rank from './reference/rank.mjs';
+import { viewFor } from './reference/page.mjs';
+import { sidebarHtml } from './reference/sidebar.mjs';
+import { typeHtml } from './reference/render.mjs';
+import { docHtml, mdForTwin } from './reference/docs.mjs';
+import { rehypeHiddenLinks } from '../plugins/rehype-hidden-links.mjs';
+import { excludeRoutes } from '../plugins/exclude-routes.mjs';
+import { loader, listingOutputs, root } from './__fixtures__/hidden-routes-loader.mjs';
+import { navigationModule } from '../../scripts/omega/lib/nav.mjs';
+
+net.Socket.prototype.connect = () => { throw new Error('network forbidden in excluded-route checks'); };
+globalThis.fetch = () => { throw new Error('fetch forbidden in excluded-route checks'); };
+const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+const HOW_TO = '/docs/omega/how-to/tools/use-the-omega-hub';
+const ids = ['omega-hub', 'omega-robotics-adapter', 'omega-visible', 'omega-other'];
+const shards = ids.map((slug) => {
+  const id = `typescript:${slug}`;
+  const modules = ['index', 'nested', 'other'].map((name) => ({ id: `${id}/${name}`, slug: name, name, importPath: name }));
+  return {
+    source: { id: 'omega' },
+    package: { id, slug, name: slug, language: 'typescript', subgroup: 'Core', readme: { markdown: 'Read me.' } },
+    modules,
+    symbols: modules.flatMap((m) => Array.from({ length: m.slug === 'other' ? 1 : 501 }, (_, i) => ({
+      id: `${m.id}/Item${i}`, module: m.id, slug: `Item${i}`, name: `Item${i}`, kind: 'interface',
+      source: { path: 'src/example.ts' }, doc: { summary: 'An example.' },
+    }))),
+  };
+});
+const config = { topics: Object.fromEntries(shards.map((s) => [s.package.id, [{ slug: 'examples', title: 'Examples', files: ['**'] }]])) };
+const raw = loader()('src/lib/reference/model.mjs').buildModel(shards, { config });
+const model = reference.buildModel(shards, { config });
+const forbidden = (value) => {
+  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  for (const route of [...excludedRoutes.pages, ...excludedRoutes.subtrees]) assert.ok(!text.includes(route), `unexpected link to ${route}`);
+};
+
+// Execute the actual source function, not a reimplementation of its filtering.
+function pageModule(file, input = model, redirects = {}) {
+  let source = read(file);
+  if (file.endsWith('.astro')) source = source.split('---')[1];
+  const js = ts.transpileModule(source, {
+    fileName: file + '.ts', reportDiagnostics: true,
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  });
+  assert.deepEqual(js.diagnostics, []);
+  const module = { exports: {} };
+  const require = (specifier) => {
+    if (specifier.endsWith('/load.mjs')) return { getModel: () => input };
+    if (specifier.endsWith('/model.mjs')) return reference;
+    if (specifier.endsWith('/routes.mjs')) return routes;
+    if (specifier.endsWith('/markdown.mjs')) return markdown;
+    if (specifier.endsWith('/search.mjs')) return search;
+    if (specifier.endsWith('/rank.mjs')) return rank;
+    if (specifier.endsWith('/excluded-routes.mjs')) return { isExcludedRoute };
+    if (specifier.endsWith('/redirects')) return { redirectMap: redirects };
+    if (specifier.endsWith('/page.mjs')) return { viewFor: () => null };
+    if (specifier.endsWith('.astro')) return {};
+    throw new Error(`Unexpected import ${specifier}`);
+  };
+  // Only the declarations/exported functions matter; page-level redirects must not run.
+  const body = file.endsWith('[...redirect].astro') ? js.outputText.split('const { target, from }')[0] : js.outputText;
+  vm.runInNewContext(body, { require, module, exports: module.exports, Response, URL, Astro: { props: {} } });
+  return module.exports;
+}
+
+test('exact docs pages and whole reference subtrees, with slash/output aliases and no prefix collisions', () => {
+  for (const route of [...excludedRoutes.pages, ...excludedRoutes.subtrees]) {
+    for (const suffix of ['', '/', '?x=1#member', '.html', '/index.html/', '.md', '.md#member']) {
+      assert.equal(isExcludedRoute(route + suffix), true, route + suffix);
+      assert.equal(isExcludedRoute(`https://docs.futureagi.com${route}${suffix}`), true);
+      assert.equal(isExcludedRoute(`https://example.com${route}${suffix}`), false);
+    }
+    assert.equal(isExcludedRoute(`${route}-extra`), false);
+  }
+  for (const prefix of excludedRoutes.subtrees) {
+    for (const suffix of ['/nested/Thing', '/-/readme', '/-/all/2', '/-/modules', '/-/examples/3', '/index/Thing', '/index/-/other/2', '/llms.txt']) {
+      assert.equal(isExcludedRoute(prefix + suffix), true);
+    }
+  }
+  assert.equal(isExcludedRoute('hub/', '/docs/omega/reference/packages/'), true);
+  assert.equal(isExcludedRoute('/reference/typescript/%6fmega-hub/Thing'), true);
+  assert.equal(isExcludedRoute(HOW_TO), false);
+  assert.equal(visibility.isHiddenRoute(HOW_TO), false);
+  assert.equal(isExcludedRoute(`${excludedRoutes.pages[0]}/child`), false);
+});
+
+test('model removes every excluded route kind, retaining all other packages and generated inputs', () => {
+  const before = JSON.stringify(shards);
+  reference.buildModel(shards, { config });
+  assert.equal(JSON.stringify(shards), before);
+  assert.deepEqual([...model.routes.keys()], [...raw.routes.keys()].filter((r) => !isExcludedRoute(r)));
+  for (const prefix of excludedRoutes.subtrees) {
+    const hidden = [...raw.routes.values()].filter((r) => r.route.startsWith(prefix + '/') || r.route === prefix);
+    for (const kind of ['package', 'module', 'symbol', 'readme', 'all', 'modules', 'topic']) assert.ok(hidden.some((r) => r.type === kind), kind);
+    assert.ok(hidden.some((r) => r.type === 'module' && r.page === 2));
+    assert.ok(hidden.some((r) => r.type === 'all' && r.page === 3));
+    assert.ok(hidden.some((r) => r.type === 'topic' && r.page === 3));
+  }
+  for (const [id, entry] of model.packages) {
+    assert.equal(entry.symbolCount, raw.packages.get(id).symbolCount);
+    assert.deepEqual(entry.allOrder, Array.from(raw.packages.get(id).allOrder));
+  }
+  for (const id of ['typescript:omega-hub/index/Item0', 'typescript:omega-robotics-adapter/nested/Item3']) {
+    assert.ok(model.excludedIds.has(id));
+    assert.equal(reference.hrefOf(model, id), null);
+    assert.equal(typeHtml({ text: 'Example', refs: [{ start: 0, end: 7, target: id }] }, model), 'Example');
+  }
+});
+
+test('actual getStaticPaths filters HTML, Markdown, package llms and v1 redirect stubs, even with an unfiltered model', async () => {
+  const expected = [...raw.routes.keys()].filter((r) => r !== '/reference' && !isExcludedRoute(r));
+  const html = 'src/pages/reference/[...slug].astro';
+  assert.deepEqual(Array.from(pageModule(html, raw).getStaticPaths(), (p) => p.props.route), expected);
+  const md = pageModule('src/pages/reference/[...slug].md.ts', raw).getStaticPaths();
+  assert.deepEqual(Array.from(md.filter((p) => p.props.route), (p) => p.props.route), expected);
+  for (const p of md) assert.equal(isExcludedRoute(`/reference/${p.params.slug}`), false);
+  const packages = pageModule('src/pages/reference/[lang]/[pkg]/llms.txt.ts', raw).getStaticPaths();
+  assert.deepEqual(Array.from(packages, (p) => p.params.pkg), ['omega-visible', 'omega-other']);
+  const legacy = routes.legacyRoutes(raw);
+  assert.ok(legacy.size > 0);
+  for (const [from, to] of legacy) { assert.equal(isExcludedRoute(from), false); assert.equal(isExcludedRoute(to), false); }
+  assert.ok(legacy.has('/reference/typescript/omega-visible/index/Item0'));
+  const redirects = {
+    ...Object.fromEntries(legacy),
+    '/reference/typescript/omega-hub/index/Item0': '/reference/typescript/omega-visible/Item0',
+    '/reference/typescript/omega-robotics-adapter/index': '/reference/typescript/omega-robotics-adapter',
+    '/old-hub': '/reference/typescript/omega-hub/',
+    '/old-how-to': HOW_TO,
+  };
+  const stubs = pageModule('src/pages/[...redirect].astro', model, redirects).getStaticPaths();
+  for (const p of stubs) { assert.equal(isExcludedRoute('/' + p.params.redirect), false); assert.equal(isExcludedRoute(p.props.target), false); }
+  assert.ok(stubs.some((p) => p.props.target === HOW_TO));
+  for (const file of [html, 'src/pages/[...redirect].astro']) {
+    const compiled = await transform(read(file), { filename: path.join(root, file) });
+    assert.equal(compiled.diagnostics.filter((d) => d.severity === 1).length, 0);
+  }
+});
+
+test('home, language/group listings, sidebar, search and llms only link emitted packages', async () => {
+  forbidden(reference.productGroups(model, 'typescript'));
+  for (const route of ['/reference', '/reference/typescript', '/reference/typescript/-/core']) {
+    forbidden(viewFor(model, route));
+    forbidden(markdown.markdownFor(model, route));
+  }
+  forbidden(sidebarHtml(model, { language: 'typescript', route: '/reference/typescript' }));
+  forbidden(search.symbolRows(model, 'typescript'));
+  forbidden(markdown.llmsTxt(model));
+  for (const e of model.packages.values()) forbidden(markdown.packageLlmsTxt(model, e));
+  for (const file of ['src/pages/reference/llms.txt.ts', 'src/pages/reference/symbols.json.ts', 'src/pages/reference/-/search/[lang].json.ts']) {
+    forbidden(await pageModule(file).GET({ params: { lang: 'typescript' } }).text());
+  }
+});
+
+test('generated navigation uses the template filter, drops only two package entries and keeps the hub how-to', async () => {
+  const before = loader()('src/lib/omega-navigation.ts').omegaNavigation;
+  const load = loader([], {}, undefined, excludedRoutes, [...excludedRoutes.pages, HOW_TO, '/docs/visible']);
+  const after = load('src/lib/omega-navigation.ts').omegaNavigation;
+  assert.deepEqual(JSON.parse(JSON.stringify(after)), visibility.filterNavigation(JSON.parse(JSON.stringify(before))));
+  forbidden(after);
+  assert.ok(JSON.stringify(after).includes(HOW_TO));
+  const template = navigationModule({ sections: before, repo: 'fixture', commit: 'fixture' });
+  assert.match(template, /import \{ filterNavigation \} from '\.\/hidden-routes.mjs'/);
+  assert.match(template, /filterNavigation\(/);
+  const outputs = await listingOutputs(load);
+  for (const output of Object.values(outputs)) forbidden(output);
+  for (const key of ['navigation', 'pages', 'llms.txt', 'llms-full.txt', 'search-data.json']) assert.ok(outputs[key].includes(HOW_TO), key);
+});
+
+test('links are plain text in compiled docs and reference HTML/Markdown, without editing generated content', () => {
+  for (const href of [...excludedRoutes.pages, ...excludedRoutes.subtrees.map((p) => p + '/Thing')]) {
+    const tree = { children: [{ type: 'element', tagName: 'a', properties: { href }, children: [{ type: 'text', value: 'Label' }] }] };
+    rehypeHiddenLinks()(tree, { path: `${root}/src/pages${HOW_TO}.mdx` });
+    assert.equal(tree.children[0].tagName, 'span');
+    assert.equal(tree.children[0].properties.href, undefined);
+    const doc = { markdown: `[Label](${href})` };
+    assert.equal(docHtml(doc, { model }), '<p>Label</p>');
+    assert.equal(mdForTwin(doc.markdown, { model }), 'Label');
+    assert.equal(typeHtml({ text: 'Label', refs: [{ start: 0, end: 5, external: { href: `https://docs.futureagi.com${href}` } }] }, model), 'Label');
+  }
+  assert.match(docHtml({ markdown: `[Keep](${HOW_TO})` }), /<a href=/);
+  assert.match(mdForTwin(`[Keep](${HOW_TO})`), /\[Keep\]/);
+});
+
+test('build-generated hook removes actual output files before indexing, keeps neighboring pages and source MDX', async (t) => {
+  const dir = fs.mkdtempSync(path.join(root, '.exclude-output-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const before = excludedRoutes.pages.map((p) => read(`src/pages${p}.mdx`));
+  const removed = [
+    ...excludedRoutes.pages.flatMap((p) => [p + '/index.html', p + '.html', p + '.md']),
+    ...excludedRoutes.subtrees.flatMap((p) => [p + '/index.html', p + '.md', p + '.html', p + '/index/Thing/index.html', p + '/-/all/2/index.html', p + '/llms.txt']),
+  ];
+  const kept = [HOW_TO + '/index.html', '/reference/typescript/omega-visible/index.html', excludedRoutes.pages[0] + '/child/index.html', excludedRoutes.subtrees[0] + '-extra/index.html'];
+  for (const p of [...removed, ...kept]) {
+    const file = path.join(dir, p);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'fixture');
+  }
+  await excludeRoutes().hooks['astro:build:generated']({ dir: pathToFileURL(dir + '/') });
+  for (const p of removed) assert.equal(fs.existsSync(path.join(dir, p)), false, p);
+  for (const p of kept) assert.equal(fs.readFileSync(path.join(dir, p), 'utf8'), 'fixture', p);
+  assert.deepEqual(excludedRoutes.pages.map((p) => read(`src/pages${p}.mdx`)), before);
+  const source = read('astro.config.mjs');
+  assert.match(source, /import \{ excludeRoutes \} from '\.\/src\/plugins\/exclude-routes.mjs'/);
+  assert.match(source, /integrations:\s*\[\s*excludeRoutes\(\)/);
+  const filter = source.match(/filter: \(page\) => \{([\s\S]*?)\n\s*\},/)[1];
+  const inSitemap = new Function('page', 'isHiddenRoute', 'notInSitemap', filter);
+  for (const p of removed) assert.equal(inSitemap('https://docs.futureagi.com' + p, visibility.isHiddenRoute, new Set()), false, p);
+  assert.equal(inSitemap('https://docs.futureagi.com' + HOW_TO, visibility.isHiddenRoute, new Set()), true);
+});
