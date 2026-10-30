@@ -354,6 +354,98 @@ test('landing pages: products, groups and the D6 install line', () => {
   assert.deepEqual(mv.sections.map(([h]) => h), ['Classes', 'Functions', 'Interfaces', 'Types']);
 });
 
+test('published packages keep their install command and documented-version note', () => {
+  for (const language of ['typescript', 'python']) {
+    const pkg = { language, install: language === 'python' ? 'pip install example' : 'npm install example', version: '1.0.0', registry: { published: true, latest: '1.1.0' } };
+    assert.deepEqual(installOf({ pkg }), { command: pkg.install, note: 'Documents 1.0.0; the latest release is 1.1.0.' });
+    assert.deepEqual(installOf({ pkg: { ...pkg, version: '1.1.0' } }), { command: pkg.install, note: '' });
+  }
+});
+
+test('unpublished packages never show an install command, even when one is stored', () => {
+  for (const language of ['typescript', 'python']) for (const registry of [undefined, null, {}, { published: false }, { published: 'true' }, { published: 1 }]) {
+    const pkg = { language, install: 'stored registry command', registry };
+    const pending = `Not on ${language === 'python' ? 'PyPI' : 'npm'} yet · install from source`;
+    assert.deepEqual(installOf({ pkg, product: 'omega', docsUrl: '/guide' }), { pending, href: '/docs/omega/get-started/installation' });
+    assert.deepEqual(installOf({ pkg, product: 'platform', docsUrl: '/guide' }), { pending, href: '/guide' });
+  }
+});
+
+test('a CLI with an unpublished owner qualifies its Ships with line and keeps the owner link', () => {
+  const cli = { pkg: { language: 'cli', registry: { name: '@omega/cli', published: true } } };
+  for (const registry of [undefined, null, {}, { published: false }, { published: 'true' }]) {
+    const owner = { pkg: { language: 'typescript', name: '@omega/cli', registry }, route: '/reference/typescript/omega-cli' };
+    const m = { packages: new Map([['typescript:omega-cli', owner]]) };
+    assert.deepEqual(installOf(cli, m), { pending: 'Ships with @omega/cli · Not on npm yet · install from source', href: owner.route });
+  }
+});
+
+test('a CLI with a published owner keeps its unqualified Ships with line', () => {
+  const owner = { pkg: { language: 'typescript', name: '@omega/kit', registry: { published: true } }, route: '/reference/typescript/omega-kit' };
+  const cli = { pkg: { language: 'cli', registry: { name: owner.pkg.name, published: false } } };
+  assert.deepEqual(installOf(cli, { packages: new Map([['typescript:omega-kit', owner]]) }), { pending: 'Ships with @omega/kit', href: owner.route });
+});
+
+test('a CLI without a TypeScript owner qualifies its fallback and links the source guide', () => {
+  const cli = { pkg: { language: 'cli' } };
+  const expected = { pending: 'Ships with @omega/cli · Not on npm yet · install from source', href: '/docs/omega/get-started/installation' };
+  assert.deepEqual(installOf(cli), expected);
+  assert.deepEqual(installOf(cli, { packages: new Map() }), expected);
+  const notOwner = { pkg: { language: 'python', name: '@omega/cli', registry: { published: true } }, route: '/reference/python/other' };
+  assert.deepEqual(installOf(cli, { packages: new Map([['python:other', notOwner]]) }), expected);
+});
+
+test('CLI install commands require publication too; REST and MCP have no install line', () => {
+  const pkg = { language: 'cli', install: 'npm install example', registry: { published: false } };
+  assert.deepEqual(installOf({ pkg }), { pending: 'Ships with @omega/cli · Not on npm yet · install from source', href: '/docs/omega/get-started/installation' });
+  assert.deepEqual(installOf({ pkg: { ...pkg, registry: { published: true } } }), { command: pkg.install, note: '' });
+  for (const language of ['rest', 'mcp']) assert.equal(installOf({ pkg: { ...pkg, language, registry: { published: true } } }), null);
+});
+
+test('HTML package views and Markdown twins share publication-gated install lines', () => {
+  const shard = (pkg) => ({ schemaVersion: 1, source: { id: 'omega' }, package: pkg, modules: [], symbols: [] });
+  for (const published of [false, true]) {
+    const owner = { id: 'typescript:omega-cli', language: 'typescript', name: '@omega/cli', slug: 'omega-cli', install: 'npm install @omega/cli', registry: { published } };
+    const cli = { id: 'cli:omega', language: 'cli', name: 'omega', slug: 'omega', registry: { name: owner.name } };
+    const m = buildModel([shard(owner), shard(cli)], { config: {} });
+    const cliView = viewFor(m, '/reference/cli/omega');
+    const pending = `Ships with @omega/cli${published ? '' : ' · Not on npm yet · install from source'}`;
+    assert.equal(cliView.install.pending, pending);
+    assert.ok(markdownFor(m, cliView.route).includes(`\n${pending}\n`));
+    const ownerView = viewFor(m, '/reference/typescript/omega-cli');
+    const md = markdownFor(m, ownerView.route);
+    if (published) {
+      assert.equal(ownerView.install.command, owner.install);
+      assert.ok(md.includes(`\n${owner.install}\n`));
+      assert.doesNotMatch(md, /Not on npm yet/);
+    } else {
+      assert.equal(ownerView.install.command, undefined);
+      assert.equal(ownerView.install.pending, 'Not on npm yet · install from source');
+      assert.ok(md.includes(`\n${ownerView.install.pending}\n`));
+      assert.ok(!md.includes(owner.install));
+    }
+  }
+  const html = fs.readFileSync(new URL('../../components/reference/PackagePage.astro', import.meta.url), 'utf8');
+  assert.match(html, /v\.install\?\.pending/);
+  assert.match(html, /href=\{v\.install\.href\}>\{v\.install\.pending\}/);
+});
+
+test('isPublished is strict and exact-version evidence never bypasses publication', async () => {
+  const { isPublished } = await import('./page-symbol.mjs');
+  assert.equal(typeof isPublished, 'function');
+  for (const registry of [undefined, null, {}, { published: false }, { published: 'true' }, { published: 1 }, { published: true }]) {
+    const pkg = { registry: registry && { ...registry, versionPublished: true, latest: '1.0.0' }, version: '1.0.0', status: 'stable' };
+    assert.equal(isPublished(pkg), registry?.published === true);
+    assert.equal(versionOf(pkg), isPublished(pkg) ? pkg.version : '');
+  }
+});
+
+test('landing package chips use isPublished rather than the presence of an install command', () => {
+  const html = fs.readFileSync(new URL('../../components/reference/LandingPage.astro', import.meta.url), 'utf8');
+  assert.match(html, /import \{ isPublished \} from '\.\.\/\.\.\/lib\/reference\/page-symbol\.mjs';/);
+  assert.match(html, /const pending = \(e: any\) => !isPublished\(e\.pkg\) && \(e\.pkg\.language === 'typescript' \|\| e\.pkg\.language === 'python'\);/);
+});
+
 test('markdown twins exist for every route, carry tables and resolved links; llms.txt per package', () => {
   for (const route of model.routes.keys()) assert.ok(markdownFor(model, route), route);
   const md = markdownFor(model, '/reference/rest/futureagi/datasets/createDataset');
@@ -571,10 +663,36 @@ test('a README page gives its headings GitHub ids, so its own #anchor links reso
 });
 
 
-test('a package page shows a version label only for a published package: an unpublished one is not on a registry yet', () => {
+test('a version label needs publication and a receipt for the documented version', () => {
   assert.equal(versionOf({ version: '0.0.1', registry: { kind: 'none', name: '@omega/core', published: false } }), '');
   assert.equal(versionOf({ version: '0.0.1', registry: { kind: 'npm', name: '@omega/cli' } }), '');
   assert.equal(versionOf({ version: '0.0.1' }), '');
-  assert.equal(versionOf({ version: '0.1.2', registry: { kind: 'npm', latest: '0.1.2', name: '@future-agi/sdk', published: true } }), '0.1.2');
+  for (const kind of ['npm', 'pypi']) {
+    assert.equal(versionOf({ version: '0.1.2', registry: { kind, latest: '0.1.2', published: true } }), '0.1.2');
+  }
   assert.equal(versionOf({ registry: { kind: 'pypi', name: 'futureagi', published: true } }), '');
+});
+
+test('a different latest release is not a receipt for the documented version; installs retain the lag note', () => {
+  for (const language of ['typescript', 'python']) {
+    const pkg = { language, version: '0.2.3', install: language === 'python' ? 'pip install example' : 'npm install example', registry: { published: true, latest: '0.3.0' } };
+    assert.equal(versionOf(pkg), '');
+    assert.deepEqual(installOf({ pkg }), { command: pkg.install, note: 'Documents 0.2.3; the latest release is 0.3.0.' });
+    for (const versionPublished of [false, 'true', 1]) {
+      assert.equal(versionOf({ ...pkg, registry: { ...pkg.registry, versionPublished } }), '');
+    }
+  }
+});
+
+test('an exact-version receipt permits the documented version even when latest differs or is absent', () => {
+  for (const latest of ['0.3.0', undefined]) {
+    assert.equal(versionOf({ version: '0.2.3', registry: { published: true, latest, versionPublished: true } }), '0.2.3');
+  }
+});
+
+test('publication without latest or an exact-version receipt never labels a source version', () => {
+  assert.equal(versionOf({ version: '0.2.3', status: 'stable', registry: { published: true } }), '');
+  for (const version of [undefined, null, '']) {
+    assert.equal(versionOf({ version, registry: { published: true, versionPublished: true } }), '');
+  }
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Refreshes lock.registry: for every package in the generated index, is it on
-// npm / PyPI and what is the newest version? (Public registry reads only.)
+// npm / PyPI, is its documented version published, and what is newest? (Public registry reads only.)
 // The sync reads these from the lock, so generation stays offline and
 // reproducible; a published version that differs from the pinned source shows
 // up in the shard diff of the weekly bump.
@@ -32,6 +32,17 @@ export function ownerFields(language, j) {
   return { repository: latest.repository ?? j.repository, homepage: latest.homepage ?? j.homepage, author: latest.author ?? j.author, maintainers: j.maintainers };
 }
 
+/** True when registry metadata proves the documented version exists (PyPI also requires a release file). */
+export function versionPublished(language, j, version) {
+  if (typeof version !== 'string' || !version) return false;
+  if (language === 'typescript') return Object.hasOwn(j?.versions ?? {}, version);
+  if (language === 'python') {
+    const files = j?.releases?.[version];
+    return Object.hasOwn(j?.releases ?? {}, version) && Array.isArray(files) && files.length > 0;
+  }
+  return false;
+}
+
 async function main() {
   const lockPath = join(REPO_ROOT, 'reference.lock.json');
   const lock = JSON.parse(readFileSync(lockPath, 'utf8'));
@@ -43,17 +54,17 @@ async function main() {
     const url = p.language === 'python' ? `https://pypi.org/pypi/${encodeURIComponent(p.name)}/json` : `https://registry.npmjs.org/${p.name.replace('/', '%2F')}`;
     const res = await fetch(url).catch(() => null);
     if (!res) throw new Error(`registry unreachable for ${p.name}`);
-    if (res.status === 404) { out[p.id] = { published: false }; continue; }
+    if (res.status === 404) { out[p.id] = { published: false, versionPublished: false }; continue; }
     if (!res.ok) throw new Error(`${url}: ${res.status}`);
     const j = await res.json();
     const latest = p.language === 'python' ? j.info.version : j['dist-tags']?.latest;
     if (!ownedBy(ownerFields(p.language, j), lock.sources?.[p.source]?.repo)) {
       // The name is taken by another publisher: not ours to install.
-      out[p.id] = { published: false, nameTakenBy: 'another publisher', ...(latest ? { foreignLatest: latest } : {}) };
+      out[p.id] = { published: false, versionPublished: false, nameTakenBy: 'another publisher', ...(latest ? { foreignLatest: latest } : {}) };
       foreign.push(`${p.name} (${p.language === 'python' ? 'PyPI' : 'npm'} ${latest ?? '?'})`);
       continue;
     }
-    out[p.id] = { published: true, latest };
+    out[p.id] = { published: true, latest, versionPublished: versionPublished(p.language, j, p.version) };
   }
   lock.registry = Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : 1)));
   writeFileSync(lockPath, JSON.stringify(lock, null, 2) + '\n');
