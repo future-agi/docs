@@ -11,6 +11,7 @@
  */
 import { BASE, ROOT_SLUG, routeOf } from './routes.mjs';
 import { globRe, referenceConfig, topicsFor } from './topics.mjs';
+import { isHiddenRoute } from '../hidden-routes.mjs';
 
 export { BASE, routeOf };
 export const PAGE_SIZE = 500; // rows on one listing page
@@ -230,7 +231,8 @@ export function buildModel(shards, opts = {}) {
     e.product = productOf(e);
     e.group = groupOf(e, cfg);
     e.groupSlug = slugify(e.group);
-    e.docsUrl = docsFor(e);
+    const docsUrl = docsFor(e);
+    e.docsUrl = isHiddenRoute(docsUrl) ? null : docsUrl;
     e.summary = (cfg.publish?.summaries || {})[e.pkg.id] || templatedSummary(e, cfg) || e.pkg.summary || '';
     e.symbolCount = e.symbolIds.length;
     for (const k of e.symbolIds) { const kind = symbols.get(k).kind; e.counts[kind] = (e.counts[kind] || 0) + 1; }

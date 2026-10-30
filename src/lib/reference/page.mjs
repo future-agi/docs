@@ -12,6 +12,7 @@ import { readmeRouteOf } from './routes.mjs';
 import { badgesOf, importLines, memberGroups, symbolView, tagTitle, versionOf } from './page-symbol.mjs';
 import { pageTitle, usagesOf } from './learn.mjs';
 import { cardWorthy, restTitle } from './blocks.mjs';
+import { isHiddenRoute } from '../hidden-routes.mjs';
 
 export { importLines, memberGroups, badgesOf };
 export const START_HERE = 6;
@@ -123,7 +124,8 @@ function groupView(model, r) {
   };
 }
 
-export const OMEGA_INSTALL = '/docs/omega/get-started/installation';
+const installRoute = '/docs/omega/get-started/installation';
+export const OMEGA_INSTALL = isHiddenRoute(installRoute) ? undefined : installRoute;
 /**
  * Install line (D6): the registry command, or how to get it. A CLI ships with the npm package that
  * owns its bin (`agent-harness` with @omega/agent-harness), linked to that package's page; an Omega
@@ -147,7 +149,7 @@ export function installOf(e, model) {
 /** Guides of a package: its guide, then config `extraGuides`, each with its page title. */
 export function guidesOf(model, e) {
   const list = [e.docsUrl && { url: e.docsUrl }, ...((model.config.extraGuides || {})[e.pkg.id] || [])].filter(Boolean);
-  return list.map((g) => ({ url: g.url, title: g.title || pageTitle(g.url) || 'Guide' }));
+  return list.filter((g) => !isHiddenRoute(g.url)).map((g) => ({ url: g.url, title: g.title || pageTitle(g.url) || 'Guide' }));
 }
 const documented = (s) => (summaryText(s.doc) ? 1 : 0);
 /** The CLIs a TypeScript package installs (cli:omega ships with @omega/cli), as { name, href }. */

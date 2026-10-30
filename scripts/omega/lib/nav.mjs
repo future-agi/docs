@@ -201,6 +201,8 @@ export function navigationModule({ sections, repo, commit }) {
 // The Omega docs sidebar, one section per Omega docs tab, placed on the agent lifecycle.
 // Every href is a page under /docs/omega (an index page is served at its directory's URL).
 
+import { filterNavigation } from './hidden-routes.mjs';
+
 export interface OmegaNavLink {
   title: string;
   href: string;
@@ -227,6 +229,6 @@ export interface OmegaSection {
 
 export const omegaSource = ${JSON.stringify({ repo, commit })} as const;
 
-export const omegaNavigation: OmegaSection[] = ${JSON.stringify(sections, null, 2)};
+export const omegaNavigation: OmegaSection[] = filterNavigation(${JSON.stringify(sections, null, 2)});
 `;
 }

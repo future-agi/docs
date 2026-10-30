@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { isHiddenRoute } from '../lib/hidden-routes.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getModel } from '../lib/reference/load.mjs';
@@ -102,7 +103,7 @@ export const GET: APIRoute = async () => {
 
 async function collectLinks(items: NavItem[], lines: string[], seen: Set<string>) {
   for (const item of items) {
-    if (item.href) {
+    if (item.href && !isHiddenRoute(item.href)) {
       const h = normalizeHref(item.href);
       if (!seen.has(h)) {
         seen.add(h);
@@ -159,6 +160,7 @@ async function walkDocsPages(
     if (await isUnlisted(full)) continue;
     const stem = entry.name.replace(/\.(mdx|md)$/, '');
     const href = stem === 'index' ? prefix : `${prefix}/${stem}`;
+    if (isHiddenRoute(href)) continue;
     const title = await readTitle(full).catch(() => null);
     out.push({
       href,

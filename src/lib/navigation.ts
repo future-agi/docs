@@ -6,6 +6,8 @@
  * Tab-based navigation: Each tab has its own sidebar groups
  */
 
+import { filterNavigation, isHiddenRoute } from './hidden-routes.mjs';
+
 export interface NavItem {
   title: string;
   href?: string;
@@ -29,7 +31,7 @@ export interface NavTab {
 }
 
 // Main tab-based navigation structure
-export const tabNavigation: NavTab[] = [
+export const tabNavigation: NavTab[] = filterNavigation([
   {
     tab: 'Docs',
     icon: 'book',
@@ -1633,7 +1635,7 @@ export const tabNavigation: NavTab[] = [
       },
     ]
   },
-];
+]);
 
 // Top nav tabs (derived from tabNavigation)
 export const topNav = tabNavigation.map(tab => ({
@@ -2146,7 +2148,7 @@ export function pageTrail(currentPath: string, title: string, active: ActiveNav 
   const page = normalizeHref(currentPath);
   const trail: Required<Crumb>[] = [];
   for (const c of [{ name: 'Future AGI Docs', href: '/' }, ...eyebrow, { name: title, href: page }]) {
-    if (!c.href) continue;
+    if (!c.href || isHiddenRoute(c.href)) continue;
     const h = normalizeHref(c.href);
     if (h === page && c.name !== title) continue; // the item or tab landing is this page
     if (trail.some((t) => t.href === h)) continue;

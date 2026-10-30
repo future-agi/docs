@@ -1,4 +1,6 @@
 import type { APIRoute } from 'astro';
+import { isHiddenRoute } from '../lib/hidden-routes.mjs';
+import { unlinkHiddenMarkdown } from '../lib/hidden-markdown.mjs';
 import fs from 'fs/promises';
 import path from 'path';
 import { allMenuPages, normalizeHref } from '../lib/navigation';
@@ -23,7 +25,7 @@ export const GET: APIRoute = async () => {
   const seen = new Set<string>();
   for (const page of allMenuPages()) {
     const href = normalizeHref(page.href);
-    if (seen.has(href)) continue;
+    if (seen.has(href) || isHiddenRoute(href)) continue;
     const content = await readPageContent(href);
     if (!content) continue;
     seen.add(href);
@@ -86,6 +88,7 @@ async function walkDocsPages(
     if (await isUnlisted(full)) continue;
     const stem = entry.name.replace(/\.(mdx|md)$/, '');
     const href = stem === 'index' ? prefix : `${prefix}/${stem}`;
+    if (isHiddenRoute(href)) continue;
     const title = await readTitle(full).catch(() => null);
     out.push({
       href,
@@ -131,7 +134,7 @@ async function readPageContent(href: string): Promise<string | null> {
   for (const filePath of candidates) {
     try {
       const raw = await fs.readFile(filePath, 'utf-8');
-      return withLead(raw, stripFrontmatterAndImports(raw));
+      return unlinkHiddenMarkdown(withLead(raw, stripFrontmatterAndImports(raw)), href);
     } catch {
       continue;
     }

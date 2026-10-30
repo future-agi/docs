@@ -7,6 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { isHiddenRoute } from '../hidden-routes.mjs';
 
 const titles = new Map();
 /** Title of a site page from its frontmatter, read relative to cwd (Astro bundles this file). */
@@ -36,7 +37,7 @@ export function usagesOf(model, sym) {
     if (!d.url || byUrl.has(d.url)) continue;
     byUrl.set(d.url, { url: d.url + (d.anchor ? `#${d.anchor}` : ''), title: d.title, type: /\/cookbook\//.test(d.url) ? 'cookbook' : 'guide', how: d.how, evidence: null });
   }
-  return [...byUrl.values()].sort((a, b) => rank(a) - rank(b) || (a.url < b.url ? -1 : 1));
+  return [...byUrl.values()].filter((e) => !isHiddenRoute(e.url)).sort((a, b) => rank(a) - rank(b) || (a.url < b.url ? -1 : 1));
 }
 
 /** { entries: [{ url, title, type, tested }], fallback: { url, title } | null } */
@@ -46,6 +47,6 @@ export function learnFor(model, sym, entry) {
   // No page uses the symbol: the guide of its topic (config `topicDocs`), else the package's guide.
   const topic = model.symTopic?.get(sym.id);
   const url = (topic && (model.config.topicDocs || {})[`${entry.pkg.id}/${topic.slug}`]) || entry.docsUrl;
-  if (!entries.length && url) fallback = { url, title: pageTitle(url) || entry.pkg.name };
+  if (!entries.length && url && !isHiddenRoute(url)) fallback = { url, title: pageTitle(url) || entry.pkg.name };
   return { entries, fallback };
 }

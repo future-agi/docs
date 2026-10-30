@@ -4,6 +4,8 @@
 // The Omega docs sidebar, one section per Omega docs tab, placed on the agent lifecycle.
 // Every href is a page under /docs/omega (an index page is served at its directory's URL).
 
+import { filterNavigation } from './hidden-routes.mjs';
+
 export interface OmegaNavLink {
   title: string;
   href: string;
@@ -30,7 +32,7 @@ export interface OmegaSection {
 
 export const omegaSource = {"repo":"future-agi/omega","commit":"8c6bf9827443647d34ed9923e1616c89430d9ffd"} as const;
 
-export const omegaNavigation: OmegaSection[] = [
+export const omegaNavigation: OmegaSection[] = filterNavigation([
   {
     "section": "Omega",
     "lifecycle": "build",
@@ -2983,4 +2985,4 @@ export const omegaNavigation: OmegaSection[] = [
       }
     ]
   }
-];
+]);

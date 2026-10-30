@@ -9,6 +9,8 @@ import sitemap from '@astrojs/sitemap';
 import react from '@astrojs/react';
 import { viteDocsTransform } from './src/plugins/vite-docs-transform.mjs';
 import { redirectMap } from './src/lib/redirects.ts';
+import { isHiddenRoute } from './src/lib/hidden-routes.mjs';
+import { rehypeHiddenLinks } from './src/plugins/rehype-hidden-links.mjs';
 
 /**
  * GFM table alignment as an inline style, the way MDX's JSX output writes it.
@@ -77,13 +79,13 @@ export default defineConfig({
     // optimize: static MDX subtrees (code blocks, tables, prose) are compiled to one
     // HTML string instead of one JSX call per element and per Shiki token. This
     // takes the build's live heap from about 8 GB to about 1.2 GB.
-    mdx({ optimize: true, rehypePlugins: [rehypeTableAlignToStyle] }),
+    mdx({ optimize: true, rehypePlugins: [rehypeTableAlignToStyle, rehypeHiddenLinks] }),
     sitemap({
       // /reference/-/… are fragments the reference pages load (widgets, nav), not pages.
       // Reference listing pages 2..N (…/-/all/2, …/-/<topic>/2, <module>/-/2) are noindex.
       filter: (page) => {
         const p = new URL(page).pathname.replace(/\/+$/, '') || '/';
-        return !notInSitemap.has(p) && !p.startsWith('/reference/-/') && !(p.startsWith('/reference/') && /\/-\/(?:[^/]+\/)?\d+$/.test(p));
+        return !isHiddenRoute(p) && !notInSitemap.has(p) && !p.startsWith('/reference/-/') && !(p.startsWith('/reference/') && /\/-\/(?:[^/]+\/)?\d+$/.test(p));
       },
     })
   ],

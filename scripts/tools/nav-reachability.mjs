@@ -65,6 +65,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isHiddenRoute } from '../../src/lib/hidden-routes.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
@@ -424,6 +425,7 @@ for (const route of [...pages].sort()) {
   const entry = { route, section: sectionOf(route), file, note: whyUnreached(route) };
   if (rule) hidden.push({ ...entry, allowedBy: rule.path, reason: rule.reason });
   else if (isUnlisted(file)) hidden.push({ ...entry, allowedBy: 'frontmatter unlisted: true', reason: 'marked unlisted in its frontmatter' });
+  else if (isHiddenRoute(route)) hidden.push({ ...entry, allowedBy: 'src/data/hidden-routes.json', reason: 'route-level listing policy' });
   else unreachable.push(entry);
 }
 const staleAllow = allowRules
@@ -492,9 +494,10 @@ if (omega.omegaSource) say(`  Omega nav:             ${omega.omegaSource.repo}@$
 say(`  Pages (src/pages/docs): ${pages.size}`);
 say(`  Menu:                  ${menuItemCount} items, ${tabCount} tabs, ${reached.size} distinct targets`);
 say(`  Reached by the nav:    ${reachedPages}`);
-const hiddenByList = hidden.filter((h) => h.allowedBy !== 'frontmatter unlisted: true').length;
-const hiddenUnlisted = hidden.length - hiddenByList;
-const hiddenNote = [hiddenByList ? `${hiddenByList} allowlisted in nav-hidden.json` : '', hiddenUnlisted ? `${hiddenUnlisted} unlisted in frontmatter` : ''].filter(Boolean).join(', ');
+const hiddenByRoute = hidden.filter((h) => h.allowedBy === 'src/data/hidden-routes.json').length;
+const hiddenByList = hidden.filter((h) => h.allowedBy !== 'frontmatter unlisted: true' && h.allowedBy !== 'src/data/hidden-routes.json').length;
+const hiddenUnlisted = hidden.length - hiddenByList - hiddenByRoute;
+const hiddenNote = [hiddenByList ? `${hiddenByList} allowlisted in nav-hidden.json` : '', hiddenUnlisted ? `${hiddenUnlisted} unlisted in frontmatter` : '', hiddenByRoute ? `${hiddenByRoute} hidden by route policy` : ''].filter(Boolean).join(', ');
 say(`  Unreachable:           ${unreachable.length}${unreachable.length ? '  FAIL' : '  ok'}${hiddenNote ? `   (hidden on purpose: ${hiddenNote})` : ''}`);
 if (listedUnlisted.length) say(`  Unlisted but in nav:   ${listedUnlisted.length}  warn`);
 say(`  Nav -> missing page:   ${navMissing.length}${navMissing.length ? '  FAIL' : '  ok'}`);

@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { isHiddenRoute } from '../lib/hidden-routes.mjs';
 import { allMenuPages } from '../lib/navigation';
 import fs from 'fs';
 import path from 'path';
@@ -81,7 +82,7 @@ function readSource(href: string): string | null {
 }
 
 export const GET: APIRoute = () => {
-  const entries: SearchEntry[] = allMenuPages().map((page) => {
+  const entries: SearchEntry[] = allMenuPages().filter((page) => !isHiddenRoute(page.href)).map((page) => {
     const content = readSource(page.href);
     const fm = content ? extractFrontmatter(content) : {};
     return {
