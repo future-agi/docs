@@ -64,9 +64,10 @@ function homeView(model) {
     // One interface order everywhere: TypeScript, Python, then the platform's REST API and MCP server.
     { ...PRODUCTS[1], cards: [card('typescript', 'platform', 'TypeScript'), card('python', 'platform', 'Python'), card('rest', 'platform', 'REST API', `${count('rest', 'operation').toLocaleString('en-US')} endpoints`, true), card('mcp', 'platform', 'MCP server', `${count('mcp', 'tool').toLocaleString('en-US')} tools`, true)] },
   ].map((p) => ({ ...p, cards: p.cards.filter(Boolean) })).filter((p) => p.cards.length);
+  const names = products.map((p) => p.id === 'platform' ? `the ${p.label}` : p.label).join(' and ');
   return {
     type: 'home', pageType: 'home', title: 'API reference | Future AGI Docs', heading: 'API reference',
-    description: 'Every class, function, command and endpoint of Omega and the Future AGI platform, generated from source at a pinned commit.',
+    description: `Every class, function, command and endpoint${names ? ` of ${names}` : ''}, generated from source at a pinned commit.`,
     crumbs: [{ name: 'Reference' }], products, tabs: interfaceTabs(model, {}), toc: [], sidebar: {}, finder: finder(null),
   };
 }

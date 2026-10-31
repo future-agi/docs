@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { isHiddenRoute } from '../lib/hidden-routes.mjs';
 import { unlinkHiddenMarkdown } from '../lib/hidden-markdown.mjs';
+import { omegaPublicationMarkdown } from '../lib/omega-publication.mjs';
 import fs from 'fs/promises';
 import path from 'path';
 import { allMenuPages, normalizeHref } from '../lib/navigation';
@@ -173,6 +174,10 @@ function stripFrontmatterAndImports(content: string): string {
   result = result.replace(/<Mermaid\s+chart=\{`([\s\S]*?)`\}\s*\/>/g, (_m, chart: string) => {
     return '\n```mermaid\n' + chart.trim() + '\n```\n';
   });
+
+  // Preserve the same receipted text as the HTML page before stripping JSX/imports.
+  result = result.replace(/<OmegaPublication\s+section="(prerequisite|gateway)"\s*\/>/g,
+    (_m, section: string) => omegaPublicationMarkdown(section));
 
   // Park fenced code so the prose rules below can't edit sample code
   const fences: string[] = [];
