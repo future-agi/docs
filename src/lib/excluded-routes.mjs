@@ -1,7 +1,8 @@
 import routes from '../data/excluded-routes.json' with { type: 'json' };
 
 // Unlike hidden-routes (noindex), these URLs must not exist in the static output.
-// Keep the two docs guards even after the producer stops emitting their MDX.
+// Holds remain after a producer rename: corrected output AND an owner-gated
+// publication receipt must be accepted before removing a route from the policy.
 export const excludedRoutes = routes;
 export const hasExcludedRoutes = routes.pages.length + routes.subtrees.length > 0;
 const SITE = 'https://docs.futureagi.com';

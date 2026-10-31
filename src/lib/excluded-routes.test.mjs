@@ -28,7 +28,8 @@ import { navigationModule } from '../../scripts/omega/lib/nav.mjs';
 net.Socket.prototype.connect = () => { throw new Error('network forbidden in excluded-route checks'); };
 globalThis.fetch = () => { throw new Error('fetch forbidden in excluded-route checks'); };
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-const HOW_TO = '/docs/omega/how-to/tools/use-the-omega-hub';
+const readDoc = (route) => read(`src/pages${route}${fs.existsSync(path.join(root, `src/pages${route}.mdx`)) ? '.mdx' : '/index.mdx'}`);
+const HOW_TO = '/docs/omega/how-to/tools/install-a-plugin';
 const ids = ['omega-hub', 'omega-robotics-adapter', 'omega-visible', 'omega-other'];
 const shards = ids.map((slug) => {
   const id = `typescript:${slug}`;
@@ -48,7 +49,11 @@ const raw = loader()('src/lib/reference/model.mjs').buildModel(shards, { config 
 const model = reference.buildModel(shards, { config });
 const forbidden = (value) => {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
-  for (const route of [...excludedRoutes.pages, ...excludedRoutes.subtrees]) assert.ok(!text.includes(route), `unexpected link to ${route}`);
+  // Exact-page holds may have visible descendants. Inspect whole link targets,
+  // not substrings (holding /docs/omega must not reject a kept child route).
+  for (const [, route] of text.matchAll(/["'(>](?:https:\/\/docs\.futureagi\.com)?(\/(?:docs|reference)(?:\/[^\s"'<>()[\]{}\\,;]*)?)/g)) {
+    assert.equal(isExcludedRoute(route), false, `unexpected link to ${route}`);
+  }
 };
 
 // Execute the actual source function, not a reimplementation of its filtering.
@@ -106,7 +111,7 @@ test('model removes every excluded route kind, retaining all other packages and 
   reference.buildModel(shards, { config });
   assert.equal(JSON.stringify(shards), before);
   assert.deepEqual([...model.routes.keys()], [...raw.routes.keys()].filter((r) => !isExcludedRoute(r)));
-  for (const prefix of excludedRoutes.subtrees) {
+  for (const prefix of ids.slice(0, 2).map((slug) => `/reference/typescript/${slug}`)) {
     const hidden = [...raw.routes.values()].filter((r) => r.route.startsWith(prefix + '/') || r.route === prefix);
     for (const kind of ['package', 'module', 'symbol', 'readme', 'all', 'modules', 'topic']) assert.ok(hidden.some((r) => r.type === kind), kind);
     assert.ok(hidden.some((r) => r.type === 'module' && r.page === 2));
@@ -168,7 +173,7 @@ test('home, language/group listings, sidebar, search and llms only link emitted 
   }
 });
 
-test('generated navigation uses the template filter, drops only two package entries and keeps the hub how-to', async () => {
+test('generated navigation uses the template filter, drops held entries and keeps an unaffected how-to', async () => {
   const before = loader()('src/lib/omega-navigation.ts').omegaNavigation;
   const load = loader([], {}, undefined, excludedRoutes, [...excludedRoutes.pages, HOW_TO, '/docs/visible']);
   const after = load('src/lib/omega-navigation.ts').omegaNavigation;
@@ -201,7 +206,7 @@ test('links are plain text in compiled docs and reference HTML/Markdown, without
 test('build-generated hook removes actual output files before indexing, keeps neighboring pages and source MDX', async (t) => {
   const dir = fs.mkdtempSync(path.join(root, '.exclude-output-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const before = excludedRoutes.pages.map((p) => read(`src/pages${p}.mdx`));
+  const before = excludedRoutes.pages.map((p) => readDoc(p));
   const removed = [
     ...excludedRoutes.pages.flatMap((p) => [p + '/index.html', p + '.html', p + '.md']),
     ...excludedRoutes.subtrees.flatMap((p) => [p + '/index.html', p + '.md', p + '.html', p + '/index/Thing/index.html', p + '/-/all/2/index.html', p + '/llms.txt']),
@@ -215,7 +220,7 @@ test('build-generated hook removes actual output files before indexing, keeps ne
   await excludeRoutes().hooks['astro:build:generated']({ dir: pathToFileURL(dir + '/') });
   for (const p of removed) assert.equal(fs.existsSync(path.join(dir, p)), false, p);
   for (const p of kept) assert.equal(fs.readFileSync(path.join(dir, p), 'utf8'), 'fixture', p);
-  assert.deepEqual(excludedRoutes.pages.map((p) => read(`src/pages${p}.mdx`)), before);
+  assert.deepEqual(excludedRoutes.pages.map((p) => readDoc(p)), before);
   const source = read('astro.config.mjs');
   assert.match(source, /import \{ excludeRoutes \} from '\.\/src\/plugins\/exclude-routes.mjs'/);
   assert.match(source, /integrations:\s*\[\s*excludeRoutes\(\)/);

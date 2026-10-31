@@ -7,7 +7,8 @@
  * Data directory, first match wins:
  *   1. REFERENCE_DATA_DIR (absolute or relative to cwd)
  *   2. src/data/reference            (the committed ingest output)
- *   3. src/lib/reference/__fixtures__/shards   (pages are then noindex)
+ * Missing ingest data fails closed. Test fixtures are never a site fallback:
+ * noindex would still serve their package names, code, Markdown and search data.
  * Relative to cwd, never import.meta.url: Astro bundles this file into dist/.
  */
 import fs from 'node:fs';
@@ -15,7 +16,6 @@ import path from 'node:path';
 import { buildModel } from './model.mjs';
 
 export const LANGS = ['typescript', 'python', 'cli', 'rest', 'mcp'];
-const FIXTURE_DIR = 'src/lib/reference/__fixtures__/shards';
 
 function hasShards(dir) {
   return LANGS.some((l) => {
@@ -27,7 +27,7 @@ export function resolveDataDir(env = process.env, cwd = process.cwd()) {
   if (env.REFERENCE_DATA_DIR) return { dir: path.resolve(cwd, env.REFERENCE_DATA_DIR), fixtures: false };
   const real = path.join(cwd, 'src/data/reference');
   if (hasShards(real)) return { dir: real, fixtures: false };
-  return { dir: path.join(cwd, FIXTURE_DIR), fixtures: true };
+  throw new Error('Reference ingest data is missing; test fixtures must not be served.');
 }
 
 /** The usages sidecar (usages.json, compact form) as Map(symbol id -> [{ url, title, type, how, evidence }]). */

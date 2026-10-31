@@ -3,7 +3,8 @@ import test from 'node:test';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readShards } from './load.mjs';
+import { readShards, resolveDataDir } from './load.mjs';
+import { tmpdir } from 'node:os';
 import { BASE, buildModel, hrefOf, routeOf, sectionsOf, sourceUrl, summaryOf, kindLabelOf } from './model.mjs';
 import { legacyRouteOf, legacyRoutes, readmeRouteOf } from './routes.mjs';
 import { formatSignature, typeHtml, highlight } from './render.mjs';
@@ -31,14 +32,29 @@ const CONFIG = {
   apiBaseUrl: 'https://api.futureagi.com',
   groupRules: [{ match: '^(@traceai/|traceai)', group: 'Tracing' }],
   groupLabels: { 'Platform client': 'Platform SDK' },
-  packageDocs: { 'typescript:omega-sdk': '/docs/omega/get-started/quickstart' },
+  packageDocs: { 'typescript:fixture-sdk': '/docs/fixture/source-guide' },
   groupDocs: { 'omega:Core': '/docs/omega', 'platform:Evaluation': '/docs/evaluation' },
-  topics: { 'typescript:omega-core': [{ slug: 'memory', title: 'Memory', files: ['memory*'] }, { slug: 'more', title: 'More', files: ['**'] }] },
-  counterparts: [['python:omega-agents', 'typescript:omega-sdk']],
+  topics: { 'typescript:fixture-core': [{ slug: 'memory', title: 'Memory', files: ['memory*'] }, { slug: 'more', title: 'More', files: ['**'] }] },
+  counterparts: [['python:omega-agents', 'typescript:fixture-sdk']],
   publish: { lint: { deny: ['\\bRSI\\b', '\\b[A-Z]{2,5}-[A-Z]{2,5}-\\d{3}\\b'], allow: ['SHA-256', 'CWE-\\d+'] } },
 };
-const model = buildModel(readShards(dir), { fixtures: true, config: CONFIG });
-const SDK = 'typescript:omega-sdk';
+// Renderer fixtures use a test-only route namespace, not held production IDs.
+// Keep their names/docs/symbols intact; the real-policy suite covers original
+// generated SDK/core IDs and fails if they enter indexing or rendered output.
+function rendererShards() {
+  const remap = (value) => {
+    if (typeof value === 'string') return value
+      .replaceAll('typescript:omega-sdk', 'typescript:fixture-sdk')
+      .replaceAll('typescript:omega-core', 'typescript:fixture-core')
+      .replace(/^cli:omega(?=\/|$)/, 'cli:fixture-cli');
+    if (Array.isArray(value)) return value.map(remap);
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, remap(v)]));
+    return value;
+  };
+  return remap(readShards(dir));
+}
+const model = buildModel(rendererShards(), { fixtures: true, config: CONFIG });
+const SDK = 'typescript:fixture-sdk';
 
 test('redirect lookup works when the caller cwd is not the docs repository', () => {
   const moduleUrl = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'docs.mjs')).href;
@@ -55,31 +71,31 @@ test('fixtures build a model without route problems', () => {
 });
 
 test('route v2: the root module segment is dropped; module and subpath routes stay', () => {
-  assert.equal(routeOf(`${SDK}/index/createClient`), '/reference/typescript/omega-sdk/createClient');
-  assert.equal(routeOf(`${SDK}/client/createClient`), '/reference/typescript/omega-sdk/client/createClient');
+  assert.equal(routeOf(`${SDK}/index/createClient`), '/reference/typescript/fixture-sdk/createClient');
+  assert.equal(routeOf(`${SDK}/client/createClient`), '/reference/typescript/fixture-sdk/client/createClient');
   assert.equal(routeOf('python:omega-agents/index/Agent'), '/reference/python/omega-agents/Agent');
-  assert.equal(routeOf(`${SDK}/index`), '/reference/typescript/omega-sdk');
-  assert.equal(model.routes.get('/reference/typescript/omega-sdk/createClient').type, 'symbol');
-  assert.equal(model.routes.get('/reference/typescript/omega-sdk').type, 'package');
-  assert.equal(model.routes.get('/reference/typescript/omega-sdk/client').type, 'module');
-  assert.equal(model.routes.get('/reference/typescript/omega-sdk/index'), undefined, 'a root module has no page');
+  assert.equal(routeOf(`${SDK}/index`), '/reference/typescript/fixture-sdk');
+  assert.equal(model.routes.get('/reference/typescript/fixture-sdk/createClient').type, 'symbol');
+  assert.equal(model.routes.get('/reference/typescript/fixture-sdk').type, 'package');
+  assert.equal(model.routes.get('/reference/typescript/fixture-sdk/client').type, 'module');
+  assert.equal(model.routes.get('/reference/typescript/fixture-sdk/index'), undefined, 'a root module has no page');
   assert.equal(model.routes.get('/reference/rest/futureagi/schemas/Dataset').type, 'symbol');
 });
 
 test('legacy v1 routes map to their v2 pages and never shadow a live route', () => {
-  assert.equal(legacyRouteOf(`${SDK}/index/createClient`), '/reference/typescript/omega-sdk/index/createClient');
+  assert.equal(legacyRouteOf(`${SDK}/index/createClient`), '/reference/typescript/fixture-sdk/index/createClient');
   const legacy = legacyRoutes(model);
-  assert.equal(legacy.get('/reference/typescript/omega-sdk/index/createClient'), '/reference/typescript/omega-sdk/createClient');
-  assert.equal(legacy.get('/reference/typescript/omega-sdk/index'), '/reference/typescript/omega-sdk');
+  assert.equal(legacy.get('/reference/typescript/fixture-sdk/index/createClient'), '/reference/typescript/fixture-sdk/createClient');
+  assert.equal(legacy.get('/reference/typescript/fixture-sdk/index'), '/reference/typescript/fixture-sdk');
   assert.equal(legacy.get('/reference/python/omega-agents/index/Agent'), '/reference/python/omega-agents/Agent');
   for (const [from, to] of legacy) { assert.ok(!model.routes.has(from), from); assert.ok(model.routes.has(to.split('#')[0]), to); }
   assert.match(legacyMarkdown('/reference/python/omega-agents/Agent'), /^Moved: https:\/\/docs\.futureagi\.com\/reference\/python\/omega-agents\/Agent\.md\n/);
 });
 
 test('CLI commands are anchors on their family page, not pages', () => {
-  assert.equal(model.routes.get('/reference/cli/omega/mcp/serve'), undefined);
-  assert.equal(hrefOf(model, 'cli:omega/mcp/serve'), '/reference/cli/omega/mcp#serve');
-  assert.equal(hrefOf(model, 'cli:omega/mcp'), '/reference/cli/omega/mcp');
+  assert.equal(model.routes.get('/reference/cli/fixture-cli/mcp/serve'), undefined);
+  assert.equal(hrefOf(model, 'cli:fixture-cli/mcp/serve'), '/reference/cli/fixture-cli/mcp#serve');
+  assert.equal(hrefOf(model, 'cli:fixture-cli/mcp'), '/reference/cli/fixture-cli/mcp');
 });
 
 test('route collisions are case-insensitive problems', () => {
@@ -111,7 +127,7 @@ test('topics: glob matching, first match wins, catch-all last, topic and all lis
 test('docs pipeline: {@link}, RST roles and literals, lists after text, headings shifted, fences highlighted, HTML escaped', () => {
   const ctx = { model, pkgId: SDK };
   const h = docHtml({ markdown: 'Use {@link createClient} or {@link OmegaClient | the client}.\nSee :meth:`~omega.OmegaClient.close` and ``raw``.\nOptions:\n- one\n- two\n\n#### Example\n\n```ts\nlet a = 1 < 2;\n```\n\n<script>alert(1)</script> [x](javascript:alert(1))' }, ctx);
-  assert.match(h, /<a href="\/reference\/typescript\/omega-sdk\/(client\/)?createClient"><code>createClient<\/code><\/a>/);
+  assert.match(h, /<a href="\/reference\/typescript\/fixture-sdk\/(client\/)?createClient"><code>createClient<\/code><\/a>/);
   // Short inline code with a space stays on one line (recheck r2: 'omega help --all' broke after a '-').
   assert.match(h, /<code class="ref-nw">the client<\/code>/);
   assert.match(h, /<code>raw<\/code>/);
@@ -182,12 +198,12 @@ test('Python imports are printed as stored (no "from from"); TypeScript interfac
   const v = viewFor(model, '/reference/python/omega-agents/create_agent');
   assert.deepEqual(v.imports, ['from omega_agents import create_agent']);
   assert.doesNotMatch(markdownFor(model, '/reference/python/omega-agents/create_agent'), /from from/);
-  assert.match(viewFor(model, `/reference/typescript/omega-sdk/client/ClientOptions`).imports[0], /^import type \{ ClientOptions \}/);
+  assert.match(viewFor(model, `/reference/typescript/fixture-sdk/client/ClientOptions`).imports[0], /^import type \{ ClientOptions \}/);
   assert.deepEqual(importLines({ name: 'X', importPaths: ['a'] }, { language: 'cli' }), []);
 });
 
 test('symbol view: frame blocks, members grouped, inherited collapsed, Learn always present', () => {
-  const v = viewFor(model, '/reference/typescript/omega-sdk/client/OmegaClient');
+  const v = viewFor(model, '/reference/typescript/fixture-sdk/client/OmegaClient');
   const ids = v.toc.map((t) => t.id);
   // Section ids carry 'sec-' so a member named 'description' keeps its own anchor.
   for (const id of ['sec-signature', 'sec-methods', 'sec-learn']) assert.ok(ids.includes(id), id);
@@ -332,14 +348,14 @@ test('interface tabs link to counterparts: symbol, package with ?from=, or the i
   const agent = model.symbols.get('python:omega-agents/index/create_agent');
   const tabs = interfaceTabs(model, { language: 'python', product: 'omega', pkgId: 'python:omega-agents', sym: agent });
   const ts = tabs.find((t) => t.id === 'typescript').href;
-  assert.ok(ts === hrefOf(model, counterpartSymbol(model, agent, SDK)?.id || '') || ts.startsWith('/reference/typescript/omega-sdk?from='), ts);
+  assert.ok(ts === hrefOf(model, counterpartSymbol(model, agent, SDK)?.id || '') || ts.startsWith('/reference/typescript/fixture-sdk?from='), ts);
   assert.equal(tabs.find((t) => t.id === 'python').current, true);
   assert.equal(tabs.find((t) => t.id === 'rest').href, '/reference/rest', 'no Omega package there: the interface page, never a dead tab');
   assert.equal(interfaceTabs(model, {})[0].current, true);
 });
 
 test('private repo: no source link; public repo: pinned link', () => {
-  assert.equal(viewFor(model, `/reference/typescript/omega-sdk/client/createClient`).srcUrl, null);
+  assert.equal(viewFor(model, `/reference/typescript/fixture-sdk/client/createClient`).srcUrl, null);
   assert.match(viewFor(model, '/reference/python/agent-learning-kit/evals/metrics/Groundedness').srcUrl, /^https:\/\/github\.com\/future-agi\/agent-learning-kit\/blob\/[0-9a-f]{40}\/python\/fi\/evals\/metrics\/groundedness\.py#L30$/);
   assert.equal(sourceUrl({ publicSourceLinks: true, repo: 'a/b', commit: 'c' }, { path: 'x.ts', line: 3, endLine: 9 }), 'https://github.com/a/b/blob/c/x.ts#L3-L9');
 });
@@ -347,12 +363,74 @@ test('private repo: no source link; public repo: pinned link', () => {
 test('landing pages: products, groups and the D6 install line', () => {
   const home = viewFor(model, BASE);
   assert.deepEqual(home.products.map((p) => p.id), ['omega', 'platform']);
-  const v = viewFor(model, '/reference/typescript/omega-sdk');
-  assert.equal(v.guide, '/docs/omega/get-started/quickstart');
+  const v = viewFor(model, '/reference/typescript/fixture-sdk');
+  assert.equal(v.guide, '/docs/fixture/source-guide');
   assert.match(installOf({ pkg: { language: 'typescript', name: '@omega/x' }, docsUrl: '/d' }).pending, /^Not on npm yet/);
   assert.deepEqual(sectionsOf([]), []);
-  const mv = viewFor(model, '/reference/typescript/omega-sdk/client');
+  const mv = viewFor(model, '/reference/typescript/fixture-sdk/client');
   assert.deepEqual(mv.sections.map(([h]) => h), ['Classes', 'Functions', 'Interfaces', 'Types']);
+});
+
+test('unknown and third-party CLI owners never appear in pending labels; href policy is unchanged', () => {
+  const install = '/docs/omega/get-started/installation';
+  for (const name of [undefined, null, '', '@omega/cli', '@omega/kit']) {
+    for (const published of [false, true]) {
+      const owner = { pkg: { language: 'typescript', name, registry: { published } }, route: '/reference/typescript/owner' };
+      const cli = { pkg: { language: 'cli', registry: { name } } };
+      const m = { packages: new Map([['typescript:owner', owner]]) };
+      const target = name && published ? owner.route : install;
+      for (const hidden of [[], [target]]) {
+        const { installOf: selected } = loader(hidden)('src/lib/reference/page.mjs');
+        const value = selected(cli, m);
+        assert.equal(value.pending, 'Not on npm yet · install from source');
+        assert.equal(value.href, hidden.length ? undefined : target);
+        assert.equal(Object.hasOwn(value, 'href'), !hidden.length);
+        assert.doesNotMatch(JSON.stringify(value), /@omega\//);
+      }
+    }
+  }
+});
+
+test('published flags cannot authorize third-party-scope install commands', () => {
+  for (const language of ['typescript', 'cli']) {
+    for (const fields of [{ install: 'npm install @omega/core' }, { name: '@omega/core', install: 'npm install example' }, { registry: { name: '@omega/core', published: true }, install: 'npm install example' }]) {
+      const value = installOf({ pkg: { language, registry: { published: true }, ...fields }, product: 'omega' });
+      assert.equal(value.command, undefined);
+      assert.equal(value.pending, 'Not on npm yet · install from source');
+      assert.equal(value.href, undefined, 'the real cut excludes the installation guide');
+      assert.doesNotMatch(JSON.stringify(value), /@omega\//);
+    }
+  }
+});
+
+test('owned unpublished CLI packages retain qualification but omit the held install-guide href', () => {
+  const cli = { pkg: { language: 'cli', registry: { name: '@agentcc/client' } } };
+  const owner = { pkg: { language: 'typescript', name: '@agentcc/client', registry: { published: false } } };
+  assert.deepEqual(installOf(cli, { packages: new Map([['typescript:client', owner]]) }), {
+    pending: 'Ships with @agentcc/client · Not on npm yet · install from source',
+  });
+});
+
+test('the site loader fails closed instead of publishing the reference fixtures', () => {
+  const cwd = fs.mkdtempSync(path.join(tmpdir(), 'reference-no-fallback-'));
+  try {
+    const fixtures = path.join(cwd, 'src/lib/reference/__fixtures__/shards/typescript');
+    fs.mkdirSync(fixtures, { recursive: true });
+    fs.writeFileSync(path.join(fixtures, 'control.json'), JSON.stringify({ package: { name: '@omega/core' } }));
+    assert.throws(() => resolveDataDir({}, cwd), /test fixtures must not be served/);
+    const ingested = path.join(cwd, 'src/data/reference');
+    fs.mkdirSync(path.join(ingested, 'typescript'), { recursive: true });
+    fs.writeFileSync(path.join(ingested, 'typescript/control.json'), '{}');
+    assert.deepEqual(resolveDataDir({}, cwd), { dir: ingested, fixtures: false });
+    assert.deepEqual(resolveDataDir({ REFERENCE_DATA_DIR: 'explicit' }, cwd), { dir: path.join(cwd, 'explicit'), fixtures: false });
+  } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test('hand-authored reference fixture data contains neither the third-party scope nor unpublished npm installs', () => {
+  for (const shard of readShards(dir)) {
+    assert.doesNotMatch(JSON.stringify(shard), /@omega\//);
+    if (shard.source.id === 'omega' && ['typescript', 'cli'].includes(shard.package.language)) assert.equal(shard.package.install, undefined);
+  }
 });
 
 test('published packages keep their install command and documented-version note', () => {
@@ -367,29 +445,29 @@ test('unpublished packages never show an install command, even when one is store
   for (const language of ['typescript', 'python']) for (const registry of [undefined, null, {}, { published: false }, { published: 'true' }, { published: 1 }]) {
     const pkg = { language, install: 'stored registry command', registry };
     const pending = `Not on ${language === 'python' ? 'PyPI' : 'npm'} yet · install from source`;
-    assert.deepEqual(installOf({ pkg, product: 'omega', docsUrl: '/guide' }), { pending, href: '/docs/omega/get-started/installation' });
+    assert.deepEqual(installOf({ pkg, product: 'omega', docsUrl: '/guide' }), { pending });
     assert.deepEqual(installOf({ pkg, product: 'platform', docsUrl: '/guide' }), { pending, href: '/guide' });
   }
 });
 
-test('a CLI with an unpublished owner qualifies its Ships with line and links installation instructions', () => {
+test('a CLI with a third-party unpublished owner uses a package-free line without the held source guide', () => {
   const cli = { pkg: { language: 'cli', registry: { name: '@omega/cli', published: true } } };
   for (const registry of [undefined, null, {}, { published: false }, { published: 'true' }]) {
-    const owner = { pkg: { language: 'typescript', name: '@omega/cli', registry }, route: '/reference/typescript/omega-cli' };
-    const m = { packages: new Map([['typescript:omega-cli', owner]]) };
-    assert.deepEqual(installOf(cli, m), { pending: 'Ships with @omega/cli · Not on npm yet · install from source', href: '/docs/omega/get-started/installation' });
+    const owner = { pkg: { language: 'typescript', name: '@omega/cli', registry }, route: '/reference/typescript/fixture-cli' };
+    const m = { packages: new Map([['typescript:fixture-cli', owner]]) };
+    assert.deepEqual(installOf(cli, m), { pending: 'Not on npm yet · install from source' });
   }
 });
 
 test('a CLI with a published owner keeps its unqualified Ships with line', () => {
-  const owner = { pkg: { language: 'typescript', name: '@omega/kit', registry: { published: true } }, route: '/reference/typescript/omega-kit' };
+  const owner = { pkg: { language: 'typescript', name: '@agentcc/kit', registry: { published: true } }, route: '/reference/typescript/omega-kit' };
   const cli = { pkg: { language: 'cli', registry: { name: owner.pkg.name, published: false } } };
-  assert.deepEqual(installOf(cli, { packages: new Map([['typescript:omega-kit', owner]]) }), { pending: 'Ships with @omega/kit', href: owner.route });
+  assert.deepEqual(installOf(cli, { packages: new Map([['typescript:omega-kit', owner]]) }), { pending: 'Ships with @agentcc/kit', href: owner.route });
 });
 
-test('a CLI without a TypeScript owner qualifies its fallback and links the source guide', () => {
+test('a CLI without a TypeScript owner qualifies its fallback without the held source guide', () => {
   const cli = { pkg: { language: 'cli' } };
-  const expected = { pending: 'Ships with @omega/cli · Not on npm yet · install from source', href: '/docs/omega/get-started/installation' };
+  const expected = { pending: 'Not on npm yet · install from source' };
   assert.deepEqual(installOf(cli), expected);
   assert.deepEqual(installOf(cli, { packages: new Map() }), expected);
   const notOwner = { pkg: { language: 'python', name: '@omega/cli', registry: { published: true } }, route: '/reference/python/other' };
@@ -398,7 +476,7 @@ test('a CLI without a TypeScript owner qualifies its fallback and links the sour
 
 test('CLI install commands require publication too; REST and MCP have no install line', () => {
   const pkg = { language: 'cli', install: 'npm install example', registry: { published: false } };
-  assert.deepEqual(installOf({ pkg }), { pending: 'Ships with @omega/cli · Not on npm yet · install from source', href: '/docs/omega/get-started/installation' });
+  assert.deepEqual(installOf({ pkg }), { pending: 'Not on npm yet · install from source' });
   assert.deepEqual(installOf({ pkg: { ...pkg, registry: { published: true } } }), { command: pkg.install, note: '' });
   for (const language of ['rest', 'mcp']) assert.equal(installOf({ pkg: { ...pkg, language, registry: { published: true } } }), null);
 });
@@ -406,14 +484,14 @@ test('CLI install commands require publication too; REST and MCP have no install
 test('HTML package views and Markdown twins share publication-gated install lines', () => {
   const shard = (pkg) => ({ schemaVersion: 1, source: { id: 'omega' }, package: pkg, modules: [], symbols: [] });
   for (const published of [false, true]) {
-    const owner = { id: 'typescript:omega-cli', language: 'typescript', name: '@omega/cli', slug: 'omega-cli', install: 'npm install @omega/cli', registry: { published } };
-    const cli = { id: 'cli:omega', language: 'cli', name: 'omega', slug: 'omega', registry: { name: owner.name } };
+    const owner = { id: 'typescript:fixture-cli', language: 'typescript', name: '@agentcc/cli', slug: 'omega-cli', install: 'npm install @agentcc/cli', registry: { published } };
+    const cli = { id: 'cli:fixture-cli', language: 'cli', name: 'omega', slug: 'omega', registry: { name: owner.name } };
     const m = buildModel([shard(owner), shard(cli)], { config: {} });
-    const cliView = viewFor(m, '/reference/cli/omega');
-    const pending = `Ships with @omega/cli${published ? '' : ' · Not on npm yet · install from source'}`;
+    const cliView = viewFor(m, '/reference/cli/fixture-cli');
+    const pending = `Ships with @agentcc/cli${published ? '' : ' · Not on npm yet · install from source'}`;
     assert.equal(cliView.install.pending, pending);
     assert.ok(markdownFor(m, cliView.route).includes(`\n${pending}\n`));
-    const ownerView = viewFor(m, '/reference/typescript/omega-cli');
+    const ownerView = viewFor(m, '/reference/typescript/fixture-cli');
     const md = markdownFor(m, ownerView.route);
     if (published) {
       assert.equal(ownerView.install.command, owner.install);
@@ -438,9 +516,9 @@ test('hidden installation keeps every Omega pending label but no href, owner lin
   for (const language of ['typescript', 'python', 'cli']) {
     const pkg = { language, install: 'unpublished command', registry: { published: false } };
     const entry = { pkg, product: 'omega', docsUrl: '/docs/omega/get-started' };
-    const owner = { pkg: { language: 'typescript', name: '@omega/cli', registry: { published: false } }, route: '/reference/typescript/omega-cli' };
-    for (const m of [undefined, { packages: new Map() }, { packages: new Map([['typescript:omega-cli', owner]]) }]) {
-      const pending = language === 'cli' ? 'Ships with @omega/cli · Not on npm yet · install from source' : `Not on ${language === 'python' ? 'PyPI' : 'npm'} yet · install from source`;
+    const owner = { pkg: { language: 'typescript', name: '@omega/cli', registry: { published: false } }, route: '/reference/typescript/fixture-cli' };
+    for (const m of [undefined, { packages: new Map() }, { packages: new Map([['typescript:fixture-cli', owner]]) }]) {
+      const pending = language === 'cli' ? 'Not on npm yet · install from source' : `Not on ${language === 'python' ? 'PyPI' : 'npm'} yet · install from source`;
       const line = hiddenInstall(entry, m);
       assert.equal(line.pending, pending);
       assert.equal(line.href, undefined, `${language} must not fall back to another route`);
@@ -452,13 +530,13 @@ test('hidden installation keeps every Omega pending label but no href, owner lin
 
 test('visible installation keeps the exact source-guide href with empty or unrelated selections', () => {
   const installRoute = '/docs/omega/get-started/installation';
-  const ownerRoute = '/reference/typescript/omega-cli';
+  const ownerRoute = '/reference/typescript/fixture-cli';
   for (const selected of [[], ['/docs/unrelated'], [ownerRoute]]) {
     const { installOf: visibleInstall, OMEGA_INSTALL } = loader(selected)('src/lib/reference/page.mjs');
     assert.equal(OMEGA_INSTALL, installRoute);
     const owner = { pkg: { language: 'typescript', name: '@omega/cli', registry: { published: false } }, route: ownerRoute };
     for (const language of ['typescript', 'python', 'cli']) {
-      for (const m of [undefined, { packages: new Map([['typescript:omega-cli', owner]]) }]) {
+      for (const m of [undefined, { packages: new Map([['typescript:fixture-cli', owner]]) }]) {
         const line = visibleInstall({ pkg: { language }, product: 'omega', docsUrl: '/docs/omega/get-started' }, m);
         assert.equal(line.href, installRoute, `${language}: source labels link only the install guide`);
         assert.match(line.pending, /install from source$/);
@@ -470,13 +548,13 @@ test('visible installation keeps the exact source-guide href with empty or unrel
 test('hidden CLI owner targets never fall back, while published-owner labels and visible targets stay', () => {
   const ownerRoute = '/reference/typescript/omega-kit';
   const installRoute = '/docs/omega/get-started/installation';
-  const owner = { pkg: { language: 'typescript', name: '@omega/kit', registry: { published: true } }, route: ownerRoute };
+  const owner = { pkg: { language: 'typescript', name: '@agentcc/kit', registry: { published: true } }, route: ownerRoute };
   const cli = { pkg: { language: 'cli', registry: { name: owner.pkg.name } } };
   const m = { packages: new Map([['typescript:omega-kit', owner]]) };
   for (const selected of [[], [installRoute], [ownerRoute], [installRoute, ownerRoute]]) {
     const { installOf: selectedInstall } = loader(selected)('src/lib/reference/page.mjs');
     const line = selectedInstall(cli, m);
-    assert.equal(line.pending, 'Ships with @omega/kit');
+    assert.equal(line.pending, 'Ships with @agentcc/kit');
     assert.equal(line.href, selected.includes(ownerRoute) ? undefined : ownerRoute);
     assert.equal(Object.hasOwn(line, 'href'), !selected.includes(ownerRoute));
   }
@@ -526,9 +604,9 @@ test('actual package HTML and Markdown keep unlinked pending text under a hidden
     const { viewFor } = load('src/lib/reference/page.mjs');
     const { markdownFor } = load('src/lib/reference/markdown.mjs');
     const packages = [
-      { id: 'typescript:omega-cli', language: 'typescript', name: '@omega/cli', slug: 'omega-cli' },
+      { id: 'typescript:fixture-cli', language: 'typescript', name: '@omega/cli', slug: 'omega-cli' },
       { id: 'python:omega-source', language: 'python', name: 'omega-source', slug: 'omega-source' },
-      { id: 'cli:omega', language: 'cli', name: 'omega', slug: 'omega', registry: { name: '@omega/cli' } },
+      { id: 'cli:fixture-cli', language: 'cli', name: 'omega', slug: 'omega', registry: { name: '@omega/cli' } },
     ];
     const m = buildModel(packages.map((pkg) => ({ schemaVersion: 1, source: { id: 'omega' }, package: pkg, modules: [], symbols: [] })), { config: {} });
     const renderLoad = (file) => file.endsWith('/reference/load.mjs') ? { getModel: () => m } : load(file);
@@ -571,8 +649,8 @@ test('markdown twins exist for every route, carry tables and resolved links; llm
   assert.match(md, /POST https:\/\/api\.futureagi\.com\/model-hub\/develops\/create-empty-dataset\//);
   assert.match(md, /## Responses/);
   assert.match(markdownFor(model, '/reference/python/omega-agents/create_agent'), /\| `name` \| `str` \| yes \|/);
-  assert.match(llmsTxt(model), /\[@omega\/sdk\]\(https:\/\/docs\.futureagi\.com\/reference\/typescript\/omega-sdk\/llms\.txt\)/);
-  assert.match(packageLlmsTxt(model, model.packages.get(SDK)), /\[createClient\]\(https:\/\/docs\.futureagi\.com\/reference\/typescript\/omega-sdk\/(client\/)?createClient\.md\)/);
+  assert.match(llmsTxt(model), /\[@future-agi\/omega-sdk\]\(https:\/\/docs\.futureagi\.com\/reference\/typescript\/fixture-sdk\/llms\.txt\)/);
+  assert.match(packageLlmsTxt(model, model.packages.get(SDK)), /\[createClient\]\(https:\/\/docs\.futureagi\.com\/reference\/typescript\/fixture-sdk\/(client\/)?createClient\.md\)/);
 });
 
 test('identifier search: exact beats prefix beats substring; snake and camel meet; method rows; adjustments', () => {
@@ -593,15 +671,15 @@ test('identifier search: exact beats prefix beats substring; snake and camel mee
 
 test('search rows link CLI commands to their family anchor and endpoints carry their title', () => {
   const { rows } = symbolRows(model, 'cli');
-  assert.equal(rows.find((r) => r[0] === 'omega mcp serve')[4], '/cli/omega/mcp#serve');
+  assert.equal(rows.find((r) => r[0] === 'omega mcp serve')[4], '/cli/fixture-cli/mcp#serve');
   const rest = symbolRows(model, 'rest').rows.find((r) => r[1] === 'operation');
   assert.ok(rest[6].match(/^(GET|POST|PUT|PATCH|DELETE) \//));
 });
 
 test('sidebar: one interface, products and groups, the current package open, never symbols', () => {
-  const h = sidebarHtml(model, { route: '/reference/typescript/omega-sdk/client', language: 'typescript', pkgId: SDK, moduleId: `${SDK}/client`, kind: 'module' });
+  const h = sidebarHtml(model, { route: '/reference/typescript/fixture-sdk/client', language: 'typescript', pkgId: SDK, moduleId: `${SDK}/client`, kind: 'module' });
   assert.match(h, /class="ref-product">Omega/);
-  assert.match(h, /href="\/reference\/typescript\/omega-sdk\/client"/);
+  assert.match(h, /href="\/reference\/typescript\/fixture-sdk\/client"/);
   assert.doesNotMatch(h, /createClient/);
   assert.doesNotMatch(h, /\/reference\/python\//, 'other interfaces are not listed');
 });
@@ -630,22 +708,22 @@ test('route table has no duplicates ignoring case; every non-CLI symbol has a ro
 
 test('a CLI without a README of its own links, and redirects, to its TypeScript package README (recheck r2 R2-P1-5)', () => {
   const pkg = (id, language, name, registry) => ({ route: routeOf(id), pkg: { id, language, name, registry } });
-  const cli = pkg('cli:omega', 'cli', 'omega', { kind: 'npm', name: '@omega/cli' });
-  const ts = pkg('typescript:omega-cli', 'typescript', '@omega/cli');
-  const kit = pkg('cli:kit', 'cli', 'kit', { kind: 'npm', name: '@omega/kit' });
+  const cli = pkg('cli:fixture-cli', 'cli', 'omega', { kind: 'npm', name: '@omega/cli' });
+  const ts = pkg('typescript:fixture-cli', 'typescript', '@omega/cli');
+  const kit = pkg('cli:kit', 'cli', 'kit', { kind: 'npm', name: '@agentcc/kit' });
   const model = { packages: new Map([[cli.pkg.id, cli], [ts.pkg.id, ts], [kit.pkg.id, kit]]), routes: new Map([[`${ts.route}/-/readme`, {}], [ts.route, {}], [cli.route, {}], [kit.route, {}]]), modules: new Map() };
-  assert.equal(readmeRouteOf(model, cli), '/reference/typescript/omega-cli/-/readme');
-  assert.equal(readmeRouteOf(model, ts), '/reference/typescript/omega-cli/-/readme');
+  assert.equal(readmeRouteOf(model, cli), '/reference/typescript/fixture-cli/-/readme');
+  assert.equal(readmeRouteOf(model, ts), '/reference/typescript/fixture-cli/-/readme');
   assert.equal(readmeRouteOf(model, kit), null, 'no TypeScript package of that name: no README');
-  assert.equal(legacyRoutes(model).get('/reference/cli/omega/-/readme'), '/reference/typescript/omega-cli/-/readme');
+  assert.equal(legacyRoutes(model).get('/reference/cli/fixture-cli/-/readme'), '/reference/typescript/fixture-cli/-/readme');
   model.routes.set(`${cli.route}/-/readme`, {});
-  assert.equal(readmeRouteOf(model, cli), '/reference/cli/omega/-/readme', 'its own README wins');
+  assert.equal(readmeRouteOf(model, cli), '/reference/cli/fixture-cli/-/readme', 'its own README wins');
 });
 
 test('link audit: fixtures resolve, and a dangling target is reported', () => {
   assert.deepEqual(auditModel(model), []);
   const broken = structuredClone([...model.symbols.values()].find((x) => x.id.endsWith('/createClient') && x.signatures));
-  broken.signatures[0].text.refs[0].target = 'typescript:omega-sdk/client/Nope';
+  broken.signatures[0].text.refs[0].target = 'typescript:fixture-sdk/client/Nope';
   const m2 = { ...model, symbols: new Map(model.symbols).set(broken.id, broken) };
   assert.equal(auditModel(m2).length, 1);
 });
@@ -661,8 +739,8 @@ test('old API pages match REST operations by method and path template', () => {
 });
 
 test('no listing links a CLI command to a page that does not exist', () => {
-  const md = markdownFor(model, '/reference/cli/omega/mcp');
-  assert.doesNotMatch(md, /\/reference\/cli\/omega\/mcp\/serve\)/);
+  const md = markdownFor(model, '/reference/cli/fixture-cli/mcp');
+  assert.doesNotMatch(md, /\/reference\/cli\/fixture-cli\/mcp\/serve\)/);
 });
 
 test('search index files are packed and unpack to the same rows', async () => {

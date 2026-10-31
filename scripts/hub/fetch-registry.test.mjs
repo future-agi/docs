@@ -76,7 +76,16 @@ test('--from-file writes the registry, one file per entry and nothing else, with
   for (const ref of ['acme-labs/csv-answers', 'future-agi/first-agent', 'sam-dev/notes-tools']) {
     const doc = readJson(path.join(out, 'entries', `${ref}.json`));
     assert.equal(doc.schema, 'omega-hub-docs-entry/v1');
-    assert.ok(doc.readme.length > 0 && doc.files.every((f) => typeof f.content === 'string'), ref);
+    assert.ok(doc.readme.length > 0, ref);
+    // These exact sample bodies are withheld until publication is verified.
+    // Every other fixture file must still retain its string content.
+    const withheld = ref === 'acme-labs/csv-answers' || ref === 'future-agi/first-agent';
+    if (withheld) assert.equal(doc.files.find((f) => f.path === 'main.mjs')?.content, null, ref);
+    for (const file of doc.files) {
+      if (withheld && file.path === 'main.mjs') continue;
+      assert.equal(typeof file.content, 'string', `${ref}/${file.path}`);
+    }
+    assert.doesNotMatch(JSON.stringify(doc), /@omega\//, ref);
   }
   assert.ok(!existsSync(path.join(out, 'avatars')));
 });

@@ -18,11 +18,15 @@ test('the registry fixture produces 3 entry pages, a tombstone page and a redire
   assert.deepEqual(plan.filter((p) => p.kind === 'redirect').map((p) => [p.ref, p.to]), [['acme-labs/old-csv', '/hub/acme-labs/csv-answers']]);
 });
 
-test('each entry page has its README, files with text, versions and cast', async () => {
+test('entry pages keep metadata but withhold package-import samples until publication is verified', async () => {
   const hub = loadRegistry(await fixtureDataDir(), quiet);
   const detail = hub.detail('future-agi/first-agent');
   assert.match(detail.readme, /^# Your first agent in one file/);
-  assert.ok(detail.files.some((file) => file.path === 'main.mjs' && file.content.includes('runAgent')));
+  assert.equal(detail.files.find((file) => file.path === 'main.mjs').content, null);
+  assert.ok(detail.files.some((file) => file.path === 'README.md' && file.content.includes('runAgent')));
+  assert.equal(hub.detail('acme-labs/csv-answers').files.find((file) => file.path === 'main.mjs').content, null);
+  assert.doesNotMatch(JSON.stringify(hub.registry), /@omega\//);
+  for (const entry of hub.registry.entries) assert.doesNotMatch(JSON.stringify(hub.detail(entry.ref)), /@omega\//);
   assert.equal(detail.versions[0].version, '1.0.0');
   assert.match(detail.cast, /"version":2/);
   assert.equal(hub.detail('acme-labs/csv-answers').versions.find((v) => v.version === '1.0.0').status, 'yanked');

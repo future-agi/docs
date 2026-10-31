@@ -39,8 +39,8 @@ function tsPackage(slug, name, mods, perMod, group) {
   }
   write('typescript', slug, { schemaVersion: 1, source: src('omega'), package: { id: P, language: 'typescript', name, slug, project: 'typescript', group, summary: `Package ${name}.`, version: '1.0.0' }, modules, symbols });
 }
-tsPackage('omega-core', '@omega/core', 30, (m) => (m === 0 ? Math.round(8300 * scale) : Math.round(60 * scale)), 'Agent framework');
-for (let p = 0; p < 22; p++) tsPackage(`omega-pkg${p}`, `@omega/pkg${p}`, 4, (m) => Math.round(80 * scale), 'Agent framework');
+tsPackage('omega-core', '@future-agi/omega-core', 30, (m) => (m === 0 ? Math.round(8300 * scale) : Math.round(60 * scale)), 'Agent framework');
+for (let p = 0; p < 22; p++) tsPackage(`omega-pkg${p}`, `@future-agi/omega-pkg${p}`, 4, (m) => Math.round(80 * scale), 'Agent framework');
 for (let p = 0; p < 44; p++) tsPackage(`traceai-p${p}`, `@traceai/p${p}`, 1, () => Math.round(16 * scale), 'Tracing');
 function pyPackage(slug, name, n) {
   const P = `python:${slug}`;

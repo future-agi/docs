@@ -12,6 +12,7 @@ import { redirectMap } from './src/lib/redirects.ts';
 import { isHiddenRoute } from './src/lib/hidden-routes.mjs';
 import { rehypeHiddenLinks } from './src/plugins/rehype-hidden-links.mjs';
 import { excludeRoutes } from './src/plugins/exclude-routes.mjs';
+import { servedNpmNamesGuard } from './scripts/tools/served-npm-names-astro.mjs';
 
 /**
  * GFM table alignment as an inline style, the way MDX's JSX output writes it.
@@ -89,7 +90,9 @@ export default defineConfig({
         const p = new URL(page).pathname.replace(/\/+$/, '') || '/';
         return !isHiddenRoute(p) && !notInSitemap.has(p) && !p.startsWith('/reference/-/') && !(p.startsWith('/reference/') && /\/-\/(?:[^/]+\/)?\d+$/.test(p));
       },
-    })
+    }),
+    // Also enforce on direct Astro CLI builds, which bypass npm postbuild.
+    servedNpmNamesGuard(),
   ],
   markdown: {
     shikiConfig: {

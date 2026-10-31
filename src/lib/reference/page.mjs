@@ -137,11 +137,15 @@ export function installOf(e, model) {
   if (['rest', 'mcp'].includes(pkg.language)) return null;
   const latest = isPublished(pkg) ? pkg.registry.latest : null;
   const note = latest && pkg.version && latest !== pkg.version ? `Documents ${pkg.version}; the latest release is ${latest}.` : '';
-  if (pkg.install && isPublished(pkg)) return { command: pkg.install, note };
+  // A publication flag cannot make a third-party scope an Omega install command.
+  const forbidden = (value) => typeof value === 'string' && value.includes('@omega/');
+  if (pkg.install && isPublished(pkg) && ![pkg.install, pkg.name, pkg.registry?.name].some(forbidden)) return { command: pkg.install, note };
   if (pkg.language === 'cli') {
-    const owner = pkg.registry?.name || '@omega/cli';
-    const page = model ? [...model.packages.values()].find((x) => x.pkg.language === 'typescript' && x.pkg.name === owner) : null;
-    const pending = `Ships with ${owner}${page && isPublished(page.pkg) ? '' : ' · Not on npm yet · install from source'}`;
+    const owner = pkg.registry?.name;
+    const page = owner && model ? [...model.packages.values()].find((x) => x.pkg.language === 'typescript' && x.pkg.name === owner) : null;
+    const pending = !owner || forbidden(owner)
+      ? 'Not on npm yet · install from source'
+      : `Ships with ${owner}${page && isPublished(page.pkg) ? '' : ' · Not on npm yet · install from source'}`;
     const href = page && isPublished(page.pkg) ? page.route : OMEGA_INSTALL;
     return href && !isHiddenRoute(href) ? { pending, href } : { pending };
   }

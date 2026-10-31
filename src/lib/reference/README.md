@@ -8,7 +8,7 @@ publish overrides and lint).
 
 | Piece | Where |
 |---|---|
-| Shard and sidecar loader (data dir: `REFERENCE_DATA_DIR`, else `src/data/reference`, else the built-in fixtures, which makes every page `noindex`) | `load.mjs` |
+| Shard and sidecar loader (data dir: `REFERENCE_DATA_DIR`, else `src/data/reference`, otherwise fail closed; built-in fixtures are test-only, never a site fallback) | `load.mjs` |
 | URL rules: v2 routes (the root module's `index` segment dropped), v1 routes and the redirects they need | `routes.mjs` |
 | Model: packages, products and groups, topics, route table, reverse indexes, CLI anchors | `model.mjs`, `topics.mjs` |
 | The Markdown pipeline (micromark + GFM, `{@link}` and RST pre-pass, Shiki), plain text, ledes, examples | `docs.mjs` |

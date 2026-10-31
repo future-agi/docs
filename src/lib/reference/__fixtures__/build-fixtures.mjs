@@ -44,7 +44,7 @@ function write(lang, slug, shard) {
   fs.writeFileSync(path.join(out, lang, `${slug}.json`), head + '\n');
 }
 
-// ── @omega/sdk ──────────────────────────────────────────────────────────────
+// ── @future-agi/omega-sdk ──────────────────────────────────────────────────────────────
 {
   const P = 'typescript:omega-sdk';
   const source = { id: 'omega', repo: 'future-agi/omega', commit: COMMIT, ref: 'dev', publicSourceLinks: false, generator: { name: 'omega-reference-ts', version: '1', tool: 'typedoc@0.28.14' } };
@@ -67,7 +67,7 @@ function write(lang, slug, shard) {
   const symbols = [
     {
       id: `${P}/client/OmegaClient`, name: 'OmegaClient', slug: 'OmegaClient', kind: 'class', module: `${P}/client`,
-      importPaths: ['@omega/sdk', '@omega/sdk/client'],
+      importPaths: ['@future-agi/omega-sdk', '@future-agi/omega-sdk/client'],
       doc: doc('Typed HTTP client for an Omega server.', 'Typed HTTP client for an Omega server.\n\nCreate one with `createClient` and reuse it: it keeps connections alive and retries idempotent requests.\n\n```ts\nconst client = new OmegaClient({ baseUrl: "http://localhost:4141" });\nconst agents = await client.listAgents();\n```'),
       signatures: [sig('class OmegaClient')],
       implements: [tt('{Disposable|}')],
@@ -86,10 +86,10 @@ function write(lang, slug, shard) {
     },
     {
       id: `${P}/client/BaseClient`, name: 'BaseClient', slug: 'BaseClient', kind: 'class', module: `${P}/client`, doc: doc('Connection handling shared by clients.'),
-      signatures: [sig('abstract class BaseClient')], source: { path: 'packages/sdk/src/base.ts', line: 8 }, importPaths: ['@omega/sdk/client'],
+      signatures: [sig('abstract class BaseClient')], source: { path: 'packages/sdk/src/base.ts', line: 8 }, importPaths: ['@future-agi/omega-sdk/client'],
     },
     {
-      id: `${P}/client/createClient`, name: 'createClient', slug: 'createClient', kind: 'function', module: `${P}/client`, importPaths: ['@omega/sdk', '@omega/sdk/client'],
+      id: `${P}/client/createClient`, name: 'createClient', slug: 'createClient', kind: 'function', module: `${P}/client`, importPaths: ['@future-agi/omega-sdk', '@future-agi/omega-sdk/client'],
       doc: doc('Create an Omega client.', 'Create an Omega client.\n\nThe address comes from `options.baseUrl`, then `OMEGA_BASE_URL`.\n\n- Retries idempotent requests twice.\n- Sends `options.apiKey` as a bearer token.'),
       signatures: [
         sig('createClient(options?: {ClientOptions|' + P + '/client/ClientOptions}): {OmegaClient|' + P + '/client/OmegaClient}', {
@@ -104,7 +104,7 @@ function write(lang, slug, shard) {
       hashes: { signature: '0011223344556677', doc: '8899aabbccddeeff' },
     },
     {
-      id: `${P}/client/ClientOptions`, name: 'ClientOptions', slug: 'ClientOptions', kind: 'interface', module: `${P}/client`, importPaths: ['@omega/sdk', '@omega/sdk/client'],
+      id: `${P}/client/ClientOptions`, name: 'ClientOptions', slug: 'ClientOptions', kind: 'interface', module: `${P}/client`, importPaths: ['@future-agi/omega-sdk', '@future-agi/omega-sdk/client'],
       doc: doc('Options for `createClient`.'), signatures: [sig('interface ClientOptions')], source: { path: 'packages/sdk/src/client.ts', line: 20 },
       members: [
         { name: 'baseUrl', anchor: 'baseUrl', kind: 'property', optional: true, type: tt('string'), default: '"http://localhost:4141"', doc: doc('Server address.') },
@@ -123,32 +123,32 @@ function write(lang, slug, shard) {
   ];
   write('typescript', 'omega-sdk', {
     schemaVersion: 1, source,
-    package: { id: P, language: 'typescript', name: '@omega/sdk', slug: 'omega-sdk', project: 'typescript', group: 'Agent framework', subgroup: 'Core', version: '0.0.1', registry: { kind: 'npm', name: '@omega/sdk', published: false }, install: 'npm install @omega/sdk', summary: 'Typed client for an Omega server: list agents, start tasks, stream events.', readme: doc('Typed client for an Omega server.', 'Typed client for an Omega server.\n\nUse it from Node 20+ or a browser.', '<p>Typed client for an Omega server.</p><p>Use it from Node 20+ or a browser.</p>'), edition: 'oss', status: 'beta', docsUrl: '/docs/omega/reference/packages/sdk' },
+    package: { id: P, language: 'typescript', name: '@future-agi/omega-sdk', slug: 'omega-sdk', project: 'typescript', group: 'Agent framework', subgroup: 'Core', version: '0.0.1', registry: { kind: 'npm', name: '@future-agi/omega-sdk', published: false }, summary: 'Typed client for an Omega server: list agents, start tasks, stream events.', readme: doc('Typed client for an Omega server.', 'Typed client for an Omega server.\n\nUse it from Node 20+ or a browser.', '<p>Typed client for an Omega server.</p><p>Use it from Node 20+ or a browser.</p>'), edition: 'oss', status: 'beta', docsUrl: '/docs/omega/reference/packages/sdk' },
     modules: [
-      { id: `${P}/client`, slug: 'client', importPath: '@omega/sdk/client', summary: 'The HTTP client, its options and errors.', symbolCount: 8 },
-      { id: `${P}/index`, slug: 'index', importPath: '@omega/sdk', summary: 'Everything the package exports from its root.', symbolCount: 4 },
+      { id: `${P}/client`, slug: 'client', importPath: '@future-agi/omega-sdk/client', summary: 'The HTTP client, its options and errors.', symbolCount: 8 },
+      { id: `${P}/index`, slug: 'index', importPath: '@future-agi/omega-sdk', summary: 'Everything the package exports from its root.', symbolCount: 4 },
     ],
     symbols,
   });
 }
 
-// ── @omega/core (testing + a module without symbols of every kind) ─────────
+// ── @future-agi/omega-core (testing + a module without symbols of every kind) ─────────
 {
   const P = 'typescript:omega-core';
   const source = { id: 'omega', repo: 'future-agi/omega', commit: COMMIT, ref: 'dev', publicSourceLinks: false, generator: { name: 'omega-reference-ts', version: '1', tool: 'typedoc@0.28.14' } };
   const symbols = [
-    { id: `${P}/testing/createScriptedModel`, name: 'createScriptedModel', slug: 'createScriptedModel', kind: 'function', module: `${P}/testing`, importPaths: ['@omega/core/testing'], doc: doc('A model that replays a script, for tests that must not call a provider.'), signatures: [sig('createScriptedModel(script: {ScriptStep|' + P + '/testing/ScriptStep}[]): {ScriptedModel|' + P + '/testing/ScriptedModel}', { parameters: [prm('script', '{ScriptStep|' + P + '/testing/ScriptStep}[]', { doc: doc('Replies, in order.') })], returns: { type: tt('{ScriptedModel|' + P + '/testing/ScriptedModel}') } })], source: { path: 'packages/core/src/testing/scripted.ts', line: 12 }, usages: { docs: [{ title: 'Testing agents', url: '/docs/omega/guides/testing', how: 'import' }], examples: [{ path: 'examples/test-an-agent/agent.test.ts', test: 'examples/test-an-agent/agent.test.ts', evidence: 'passed' }] } },
-    { id: `${P}/testing/ScriptedModel`, name: 'ScriptedModel', slug: 'ScriptedModel', kind: 'class', module: `${P}/testing`, importPaths: ['@omega/core/testing'], doc: doc('Model returned by createScriptedModel.'), signatures: [sig('class ScriptedModel')], source: { path: 'packages/core/src/testing/scripted.ts', line: 40 }, members: [{ name: 'calls', anchor: 'calls', kind: 'property', readonly: true, type: tt('number'), doc: doc('Calls so far.') }] },
+    { id: `${P}/testing/createScriptedModel`, name: 'createScriptedModel', slug: 'createScriptedModel', kind: 'function', module: `${P}/testing`, importPaths: ['@future-agi/omega-core/testing'], doc: doc('A model that replays a script, for tests that must not call a provider.'), signatures: [sig('createScriptedModel(script: {ScriptStep|' + P + '/testing/ScriptStep}[]): {ScriptedModel|' + P + '/testing/ScriptedModel}', { parameters: [prm('script', '{ScriptStep|' + P + '/testing/ScriptStep}[]', { doc: doc('Replies, in order.') })], returns: { type: tt('{ScriptedModel|' + P + '/testing/ScriptedModel}') } })], source: { path: 'packages/core/src/testing/scripted.ts', line: 12 }, usages: { docs: [{ title: 'Testing agents', url: '/docs/omega/guides/testing', how: 'import' }], examples: [{ path: 'examples/test-an-agent/agent.test.ts', test: 'examples/test-an-agent/agent.test.ts', evidence: 'passed' }] } },
+    { id: `${P}/testing/ScriptedModel`, name: 'ScriptedModel', slug: 'ScriptedModel', kind: 'class', module: `${P}/testing`, importPaths: ['@future-agi/omega-core/testing'], doc: doc('Model returned by createScriptedModel.'), signatures: [sig('class ScriptedModel')], source: { path: 'packages/core/src/testing/scripted.ts', line: 40 }, members: [{ name: 'calls', anchor: 'calls', kind: 'property', readonly: true, type: tt('number'), doc: doc('Calls so far.') }] },
     { id: `${P}/testing/ScriptStep`, name: 'ScriptStep', slug: 'ScriptStep', kind: 'type', module: `${P}/testing`, doc: doc('One scripted reply.'), type: tt('string | { text: string }'), signatures: [sig('type ScriptStep = string | { text: string }')] },
-    { id: `${P}/index/defineWorkflow`, name: 'defineWorkflow', slug: 'defineWorkflow', kind: 'function', module: `${P}/index`, importPaths: ['@omega/core', '@omega/core/workflow'], doc: doc('Declare a workflow of steps that run in order or in parallel.', 'Declare a workflow of steps that run in order or in parallel.\n\n```ts\nconst wf = defineWorkflow({ name: "triage", steps: [fetchTicket, classify] });\n```'), signatures: [sig('defineWorkflow<TInput, TOutput>(definition: WorkflowDefinition<TInput, TOutput>): Workflow<TInput, TOutput>', { typeParameters: [prm('TInput', 'unknown', { doc: doc('Input type.') }), prm('TOutput', 'unknown')], parameters: [prm('definition', 'WorkflowDefinition<TInput, TOutput>', { doc: doc('Name and steps.') })], returns: { type: tt('Workflow<TInput, TOutput>') } })], source: { path: 'packages/core/src/workflow/define.ts', line: 90 }, usages: { docs: [{ title: 'Workflows', url: '/docs/omega/guides/workflows', how: 'import' }], examples: [{ path: 'examples/workflow-triage/main.ts', evidence: 'passed' }] } },
-    { id: `${P}/index/InMemoryMemoryStore`, name: 'InMemoryMemoryStore', slug: 'InMemoryMemoryStore', kind: 'class', module: `${P}/index`, importPaths: ['@omega/core', '@omega/memory'], doc: doc('Memory store that keeps everything in the process. For tests and demos.'), signatures: [sig('class InMemoryMemoryStore implements MemoryStore')], source: { path: 'packages/core/src/memory/in-memory.ts', line: 15 } },
+    { id: `${P}/index/defineWorkflow`, name: 'defineWorkflow', slug: 'defineWorkflow', kind: 'function', module: `${P}/index`, importPaths: ['@future-agi/omega-core', '@future-agi/omega-core/workflow'], doc: doc('Declare a workflow of steps that run in order or in parallel.', 'Declare a workflow of steps that run in order or in parallel.\n\n```ts\nconst wf = defineWorkflow({ name: "triage", steps: [fetchTicket, classify] });\n```'), signatures: [sig('defineWorkflow<TInput, TOutput>(definition: WorkflowDefinition<TInput, TOutput>): Workflow<TInput, TOutput>', { typeParameters: [prm('TInput', 'unknown', { doc: doc('Input type.') }), prm('TOutput', 'unknown')], parameters: [prm('definition', 'WorkflowDefinition<TInput, TOutput>', { doc: doc('Name and steps.') })], returns: { type: tt('Workflow<TInput, TOutput>') } })], source: { path: 'packages/core/src/workflow/define.ts', line: 90 }, usages: { docs: [{ title: 'Workflows', url: '/docs/omega/guides/workflows', how: 'import' }], examples: [{ path: 'examples/workflow-triage/main.ts', evidence: 'passed' }] } },
+    { id: `${P}/index/InMemoryMemoryStore`, name: 'InMemoryMemoryStore', slug: 'InMemoryMemoryStore', kind: 'class', module: `${P}/index`, importPaths: ['@future-agi/omega-core', '@future-agi/omega-memory'], doc: doc('Memory store that keeps everything in the process. For tests and demos.'), signatures: [sig('class InMemoryMemoryStore implements MemoryStore')], source: { path: 'packages/core/src/memory/in-memory.ts', line: 15 } },
   ];
   write('typescript', 'omega-core', {
     schemaVersion: 1, source,
-    package: { id: P, language: 'typescript', name: '@omega/core', slug: 'omega-core', project: 'typescript', group: 'Agent framework', subgroup: 'Core', version: '0.0.1', registry: { kind: 'npm', name: '@omega/core', published: false }, install: 'npm install @omega/core', summary: 'The agent runtime: workflows, memory, tools, tasks and the testing helpers.', edition: 'oss', status: 'beta', docsUrl: '/docs/omega/reference/packages/core', assets: [{ exportPath: './schema/omega.schema.json', path: 'schema/omega.schema.json', mediaType: 'application/schema+json' }] },
+    package: { id: P, language: 'typescript', name: '@future-agi/omega-core', slug: 'omega-core', project: 'typescript', group: 'Agent framework', subgroup: 'Core', version: '0.0.1', registry: { kind: 'npm', name: '@future-agi/omega-core', published: false }, summary: 'The agent runtime: workflows, memory, tools, tasks and the testing helpers.', edition: 'oss', status: 'beta', docsUrl: '/docs/omega/reference/packages/core', assets: [{ exportPath: './schema/omega.schema.json', path: 'schema/omega.schema.json', mediaType: 'application/schema+json' }] },
     modules: [
-      { id: `${P}/index`, slug: 'index', importPath: '@omega/core', summary: 'The root entry: workflows, memory and the rest of the runtime.', symbolCount: 2 },
-      { id: `${P}/testing`, slug: 'testing', importPath: '@omega/core/testing', summary: 'Scripted models and helpers for tests.', symbolCount: 3 },
+      { id: `${P}/index`, slug: 'index', importPath: '@future-agi/omega-core', summary: 'The root entry: workflows, memory and the rest of the runtime.', symbolCount: 2 },
+      { id: `${P}/testing`, slug: 'testing', importPath: '@future-agi/omega-core/testing', summary: 'Scripted models and helpers for tests.', symbolCount: 3 },
     ],
     symbols,
   });
@@ -189,7 +189,7 @@ function write(lang, slug, shard) {
   const cmd = (family, name, summary, c, extra = {}) => ({ id: name === family ? `${P}/${family}` : `${P}/${family}/${name}`, name: `omega ${family}${name === family ? '' : ' ' + name}`, slug: name, kind: 'command', module: `${P}/${family}`, doc: doc(summary), cli: { family, path: `omega ${family}${name === family ? '' : ' ' + name}`, ...c }, ...extra });
   write('cli', 'omega', {
     schemaVersion: 1, source,
-    package: { id: P, language: 'cli', name: 'omega', slug: 'omega', project: 'cli', group: 'Agent framework', subgroup: 'Tooling', version: '0.0.1', registry: { kind: 'none' }, install: 'npm install -g @omega/cli', summary: 'The omega command line: run agents, serve MCP, open the web console.', edition: 'oss' },
+    package: { id: P, language: 'cli', name: 'omega', slug: 'omega', project: 'cli', group: 'Agent framework', subgroup: 'Tooling', version: '0.0.1', registry: { kind: 'none' }, summary: 'The omega command line: run agents, serve MCP, open the web console.', edition: 'oss' },
     modules: [{ id: `${P}/mcp`, slug: 'mcp', importPath: 'omega mcp', summary: 'Serve and inspect MCP servers.', symbolCount: 2 }, { id: `${P}/web`, slug: 'web', importPath: 'omega web', summary: 'The local web console.', symbolCount: 1 }],
     symbols: [
       cmd('mcp', 'mcp', 'Work with MCP servers.', { usage: ['omega mcp <command> [options]'], aliases: [], subcommands: [{ path: 'omega mcp serve', usage: ['omega mcp serve [--port <n>] [--stdio]'], arguments: [], flags: [{ name: '--port', value: '<n>', default: '4142', doc: doc('Port to listen on.') }, { name: '--stdio', doc: doc('Serve over stdin and stdout instead.') }] }, { path: 'omega mcp list', usage: ['omega mcp list [--json]'], flags: [{ name: '--json', doc: doc('Print JSON.') }] }], exitCodes: [{ code: 0, meaning: 'Success' }, { code: 2, meaning: 'Bad usage' }], helpText: 'Usage: omega mcp <command> [options]\n\nCommands:\n  serve   Serve the agent tools over MCP\n  list    List configured MCP servers\n' }),
