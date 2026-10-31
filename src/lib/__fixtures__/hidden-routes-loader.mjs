@@ -30,7 +30,7 @@ class FixedDate extends Date {
   constructor(...args) { super(...(args.length ? args : ['2026-10-30T00:00:00Z'])); }
 }
 
-export function loader(routes = [], overrides = {}, content = raw, exclusions = { pages: [], subtrees: [] }, pageRoutes = sampleRoutes) {
+export function loader(routes = [], overrides = {}, content = raw, exclusions = { pages: [], subtrees: [] }, pageRoutes = sampleRoutes, decision) {
   const cache = new Map();
   function load(relative) {
     const file = path.resolve(root, relative);
@@ -38,6 +38,16 @@ export function loader(routes = [], overrides = {}, content = raw, exclusions = 
     if (file.endsWith('/src/data/hidden-routes.json')) return routes;
     // No exclusions by default: the original noindex baseline predates this cut.
     if (file.endsWith('/src/data/excluded-routes.json')) return exclusions;
+    // Fixture policies need their own complete partition, not the committed
+    // production inventory. Optional real validated decisions exercise release consumers.
+    if (file.endsWith('/src/lib/excluded-routes.mjs') && decision) return decision;
+    if (file.endsWith('/src/data/excluded-routes-release.json')) return {
+      schemaVersion: 1, rule: 'isolated fixture partition', groups: {
+        omega: { ...exclusions, receipt: null },
+        'omega-agents': { pages: [], subtrees: [], receipt: null },
+        memory: { pages: [], subtrees: [], receipt: null },
+      },
+    };
     if (file.endsWith('.json')) return JSON.parse(fs.readFileSync(file, 'utf8'));
     let source = overrides[path.relative(root, file)] ?? fs.readFileSync(file, 'utf8');
     source = source.replace(/import\.meta\.glob<[^\n]+?\('\.\/omega-navigation\.ts', \{ eager: true \}\)/, '({"./omega-navigation.ts": require("./omega-navigation.ts")})');

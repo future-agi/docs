@@ -60,7 +60,7 @@ function homeView(model) {
   };
   const count = (lang, kind) => [...model.symbols.values()].filter((s) => s.id.startsWith(`${lang}:`) && s.kind === kind).length;
   const products = [
-    { ...PRODUCTS[0], cards: [card('typescript', 'omega', 'TypeScript'), card('python', 'omega', 'Python'), card('cli', 'omega', 'CLI')] },
+    { ...PRODUCTS[0], cards: [card('typescript', 'omega', 'TypeScript'), card('cli', 'omega', 'CLI')] },
     // One interface order everywhere: TypeScript, Python, then the platform's REST API and MCP server.
     { ...PRODUCTS[1], cards: [card('typescript', 'platform', 'TypeScript'), card('python', 'platform', 'Python'), card('rest', 'platform', 'REST API', `${count('rest', 'operation').toLocaleString('en-US')} endpoints`, true), card('mcp', 'platform', 'MCP server', `${count('mcp', 'tool').toLocaleString('en-US')} tools`, true)] },
   ].map((p) => ({ ...p, cards: p.cards.filter(Boolean) })).filter((p) => p.cards.length);
