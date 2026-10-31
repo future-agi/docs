@@ -61,6 +61,50 @@ function resolve(config, sourceRoot) {
   return policy.resolveExclusions(fixtureHold, config, sourceRoot);
 }
 
+const withdrawn = '/reference/python/omega-agents';
+const committedRelease = JSON.parse(fs.readFileSync(new URL('../data/excluded-routes-release.json', import.meta.url)));
+
+test('withdrawn Omega Python subtree is held under every output alias', () => {
+  assert.ok(hold.subtrees.includes(withdrawn));
+  assert.deepEqual(committedRelease.groups.withdrawn, { pages: [], subtrees: [withdrawn], receipt: null });
+  for (const suffix of ['', '/', '.html', '.md', '/index.html/', '/Agent', '/-/readme', '/-/all/2', '/llms.txt']) {
+    assert.equal(policy.isExcludedRoute(withdrawn + suffix), true, suffix);
+  }
+});
+
+test('withdrawn rejects every non-null receipt before source binding, naming the owner ruling', () => {
+  const held = { ...fixtureHold, subtrees: [...fixtureHold.subtrees, withdrawn] };
+  for (const receipt of [false, 0, '', undefined, {}, releaseMemory().groups.memory.receipt]) {
+    const cfg = config();
+    cfg.groups.withdrawn = { pages: [], subtrees: [withdrawn], receipt };
+    assert.throws(() => policy.resolveExclusions(held, cfg, root), /withdrawn.*null.*owner ruling.*2026-10-31/i);
+  }
+});
+
+test('releasing omega-agents never releases withdrawn Python and partition stays exact', (t) => {
+  const dir = fixture(t), cfg = config();
+  const held = { ...fixtureHold, subtrees: [...fixtureHold.subtrees, withdrawn] };
+  cfg.groups.withdrawn = { pages: [], subtrees: [withdrawn], receipt: null };
+  cfg.groups['omega-agents'].receipt = {
+    locator: `/release-evidence/owner-publication#sha256=${sha}`,
+    producer: { commit, sha256: digest(['src/pages/docs/omega/chat/index.mdx', 'src/data/reference/omega-index.json', 'src/data/reference/usages.json']) },
+  };
+  const decision = policy.resolveExclusions(held, cfg, dir);
+  assert.equal(decision.isExcludedRoute('/docs/omega/chat'), false);
+  for (const route of [withdrawn, withdrawn + '/Agent', withdrawn + '/-/readme', withdrawn + '/llms.txt']) assert.equal(decision.isExcludedRoute(route), true, route);
+  for (const mutate of [
+    (c) => c.groups['omega-agents'].subtrees.push(withdrawn),
+    (c) => c.groups.withdrawn.subtrees.pop(),
+    (c) => c.groups.withdrawn.subtrees.push('/reference/python/not-held'),
+  ]) {
+    const invalid = structuredClone(cfg); mutate(invalid);
+    assert.throws(() => policy.resolveExclusions(held, invalid, dir), /duplicate|missing|unknown/);
+  }
+  const nested = withdrawn + '/Agent';
+  const overlap = structuredClone(cfg); overlap.groups['omega-agents'].pages.push(nested);
+  assert.throws(() => policy.resolveExclusions({ ...held, pages: [...held.pages, nested] }, overlap, dir), /overlapping release partition groups/);
+});
+
 test('all-null: same candidate A excluded set and fixed alias answers', () => {
   assert.deepEqual(policy.excludedRoutes.pages, hold.pages);
   assert.deepEqual(policy.excludedRoutes.subtrees, hold.subtrees);

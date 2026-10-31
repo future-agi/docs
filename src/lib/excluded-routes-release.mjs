@@ -4,7 +4,7 @@ import { producerBinding } from './excluded-routes-source.mjs';
 
 const SITE = 'https://docs.futureagi.com';
 const KINDS = ['pages', 'subtrees'];
-const PRODUCTS = ['omega', 'omega-agents', 'memory', 'shared'];
+const PRODUCTS = ['omega', 'omega-agents', 'memory', 'shared', 'withdrawn'];
 const SHA256 = /^[0-9a-f]{64}$/;
 // Site evidence vocabulary, checked after decoding (plus the original hold terms).
 const PLACEHOLDER = /todo|tbd|placeholder|\b(?:FIXME|changeme|replace_me|your_[a-z_]+)\b|<[^<>]*>|\b(?:0\.0\.0|x\.y\.z)\b/i;
@@ -43,6 +43,11 @@ function validatePartition(hold, release) {
   }
   for (const [name, group] of Object.entries(release.groups)) {
     if (!PRODUCTS.includes(name) || !object(group)) throw new Error(`unknown partition group: ${name}`);
+    // Withdrawal is not a publication hold: no receipt can reopen it. A future
+    // owner decision must explicitly change the policy, not populate a receipt.
+    if (name === 'withdrawn' && group.receipt !== null) {
+      throw new Error('withdrawn receipt must always be null: owner ruling 2026-10-31 removes Omega Python completely; reconsider after one month');
+    }
     if (!Object.hasOwn(group, 'receipt')) throw new Error(`missing receipt in partition group: ${name}`);
     for (const kind of KINDS) {
       if (!Array.isArray(group[kind])) throw new Error(`missing partition list: ${name}.${kind}`);

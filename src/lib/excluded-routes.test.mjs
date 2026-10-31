@@ -85,6 +85,40 @@ function pageModule(file, input = model, redirects = {}) {
   return module.exports;
 }
 
+test('withdrawn real Python shard never reaches routes, language sections, search or llms; platform is unchanged', async () => {
+  const python = fs.readdirSync(path.join(root, 'src/data/reference/python')).filter((f) => f.endsWith('.json'))
+    .map((f) => JSON.parse(read(`src/data/reference/python/${f}`)));
+  const config = JSON.parse(read('scripts/reference/reference.config.json'));
+  const shard = python.find((s) => s.package.id === 'python:omega-agents');
+  assert.ok(shard, 'generated input stays in the tree');
+  assert.equal(shard.symbols.length, 63);
+  const before = JSON.stringify(shard);
+  const visible = reference.buildModel(structuredClone(python), { config });
+  const platform = reference.buildModel(structuredClone(python.filter((s) => s.source.id !== 'omega')), { config });
+  assert.equal(visible.packages.has('python:omega-agents'), false);
+  assert.deepEqual([...visible.routes], [...platform.routes]);
+  assert.deepEqual([...visible.packages], [...platform.packages]);
+  assert.deepEqual(reference.productGroups(visible, 'python').map((g) => g.product), ['platform']);
+  for (const sym of shard.symbols) {
+    assert.ok(visible.excludedIds.has(sym.id));
+    assert.equal(reference.hrefOf(visible, sym.id), null);
+  }
+  const outputs = [
+    viewFor(visible, '/reference/python'), markdown.markdownFor(visible, '/reference/python'),
+    sidebarHtml(visible, { language: 'python', route: '/reference/python' }),
+    search.symbolRows(visible, 'python'), markdown.llmsTxt(visible),
+    ...[...visible.packages.values()].map((e) => markdown.packageLlmsTxt(visible, e)),
+  ];
+  for (const output of outputs) assert.doesNotMatch(typeof output === 'string' ? output : JSON.stringify(output), /\/reference\/python\/omega-agents/);
+  for (const file of ['src/pages/reference/[...slug].astro', 'src/pages/reference/[...slug].md.ts', 'src/pages/reference/[lang]/[pkg]/llms.txt.ts']) {
+    assert.doesNotMatch(JSON.stringify(pageModule(file, visible).getStaticPaths()), /omega-agents/);
+  }
+  for (const file of ['src/pages/reference/llms.txt.ts', 'src/pages/reference/symbols.json.ts', 'src/pages/reference/-/search/[lang].json.ts']) {
+    assert.doesNotMatch(await pageModule(file, visible).GET({ params: { lang: 'python' } }).text(), /\/reference\/python\/omega-agents/);
+  }
+  assert.equal(JSON.stringify(shard), before, 'generated data is not rewritten');
+});
+
 test('exact docs pages and whole reference subtrees, with slash/output aliases and no prefix collisions', () => {
   for (const route of [...excludedRoutes.pages, ...excludedRoutes.subtrees]) {
     for (const suffix of ['', '/', '?x=1#member', '.html', '/index.html/', '.md', '.md#member']) {

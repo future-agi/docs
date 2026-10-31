@@ -29,8 +29,8 @@ function fixture(t) {
 }
 
 test('committed partition is complete, all-null, and follows navigation/path membership', () => {
-  assert.deepEqual(Object.keys(release.groups), ['omega', 'omega-agents', 'memory']);
-  assert.equal(hold.pages.length, 556); assert.equal(hold.subtrees.length, 36);
+  assert.deepEqual(Object.keys(release.groups), ['omega', 'omega-agents', 'memory', 'withdrawn']);
+  assert.equal(hold.pages.length, 556); assert.equal(hold.subtrees.length, 37);
   const source = fs.readFileSync(path.join(root, 'src/lib/omega-navigation.ts'), 'utf8');
   const nav = JSON.parse(source.slice(source.indexOf('filterNavigation(') + 'filterNavigation('.length, source.lastIndexOf(')')));
   function hrefs(value) {
@@ -46,7 +46,8 @@ test('committed partition is complete, all-null, and follows navigation/path mem
     for (const route of [...group.pages, ...group.subtrees]) {
       assert.equal(assigned.has(route), false, route);
       assigned.set(route, name);
-      const expected = memory.has(route) || /(?:^|[/_-])memory(?:$|[/_-])|persistent-mind/.test(route) ? 'memory' :
+      const expected = route === '/reference/python/omega-agents' ? 'withdrawn' :
+        memory.has(route) || /(?:^|[/_-])memory(?:$|[/_-])|persistent-mind/.test(route) ? 'memory' :
         agents.has(route) || /\/docs\/omega\/chat(?:\/|$)|omega-agents|terminal-agent|agent-harness|\/components\/work-agent$|\/reference\/typescript\/omega-agent-server$/.test(route) ? 'omega-agents' : 'omega';
       assert.equal(name, expected, route);
     }
@@ -57,6 +58,12 @@ test('committed partition is complete, all-null, and follows navigation/path mem
 
 test('every real group source resolves, digest is order-independent, and individual releases preserve all other holds', () => {
   for (const [name, group] of Object.entries(release.groups)) {
+    if (name === 'withdrawn') {
+      const cfg = structuredClone(release);
+      cfg.groups.withdrawn.receipt = { locator: '/release-evidence/owner-approved#sha256=' + 'a'.repeat(64), producer: producerBinding(group, root) };
+      assert.throws(() => resolveExclusions(hold, cfg, root), /withdrawn.*null.*owner ruling/);
+      continue;
+    }
     const actual = producerBinding(group, root);
     assert.equal(actual.commit, commit);
     assert.match(actual.sha256, /^[0-9a-f]{64}$/);

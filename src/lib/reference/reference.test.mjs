@@ -35,17 +35,18 @@ const CONFIG = {
   packageDocs: { 'typescript:fixture-sdk': '/docs/fixture/source-guide' },
   groupDocs: { 'omega:Core': '/docs/omega', 'platform:Evaluation': '/docs/evaluation' },
   topics: { 'typescript:fixture-core': [{ slug: 'memory', title: 'Memory', files: ['memory*'] }, { slug: 'more', title: 'More', files: ['**'] }] },
-  counterparts: [['python:omega-agents', 'typescript:fixture-sdk']],
+  counterparts: [['python:fixture-python', 'typescript:fixture-sdk']],
   publish: { lint: { deny: ['\\bRSI\\b', '\\b[A-Z]{2,5}-[A-Z]{2,5}-\\d{3}\\b'], allow: ['SHA-256', 'CWE-\\d+'] } },
 };
 // Renderer fixtures use a test-only route namespace, not held production IDs.
 // Keep their names/docs/symbols intact; the real-policy suite covers original
-// generated SDK/core IDs and fails if they enter indexing or rendered output.
+// generated SDK/core/Python IDs and fails if they enter indexing or rendered output.
 function rendererShards() {
   const remap = (value) => {
     if (typeof value === 'string') return value
       .replaceAll('typescript:omega-sdk', 'typescript:fixture-sdk')
       .replaceAll('typescript:omega-core', 'typescript:fixture-core')
+      .replaceAll('python:omega-agents', 'python:fixture-python')
       .replace(/^cli:omega(?=\/|$)/, 'cli:fixture-cli');
     if (Array.isArray(value)) return value.map(remap);
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, remap(v)]));
@@ -73,7 +74,7 @@ test('fixtures build a model without route problems', () => {
 test('route v2: the root module segment is dropped; module and subpath routes stay', () => {
   assert.equal(routeOf(`${SDK}/index/createClient`), '/reference/typescript/fixture-sdk/createClient');
   assert.equal(routeOf(`${SDK}/client/createClient`), '/reference/typescript/fixture-sdk/client/createClient');
-  assert.equal(routeOf('python:omega-agents/index/Agent'), '/reference/python/omega-agents/Agent');
+  assert.equal(routeOf('python:fixture-python/index/Agent'), '/reference/python/fixture-python/Agent');
   assert.equal(routeOf(`${SDK}/index`), '/reference/typescript/fixture-sdk');
   assert.equal(model.routes.get('/reference/typescript/fixture-sdk/createClient').type, 'symbol');
   assert.equal(model.routes.get('/reference/typescript/fixture-sdk').type, 'package');
@@ -87,9 +88,9 @@ test('legacy v1 routes map to their v2 pages and never shadow a live route', () 
   const legacy = legacyRoutes(model);
   assert.equal(legacy.get('/reference/typescript/fixture-sdk/index/createClient'), '/reference/typescript/fixture-sdk/createClient');
   assert.equal(legacy.get('/reference/typescript/fixture-sdk/index'), '/reference/typescript/fixture-sdk');
-  assert.equal(legacy.get('/reference/python/omega-agents/index/Agent'), '/reference/python/omega-agents/Agent');
+  assert.equal(legacy.get('/reference/python/fixture-python/index/Agent'), '/reference/python/fixture-python/Agent');
   for (const [from, to] of legacy) { assert.ok(!model.routes.has(from), from); assert.ok(model.routes.has(to.split('#')[0]), to); }
-  assert.match(legacyMarkdown('/reference/python/omega-agents/Agent'), /^Moved: https:\/\/docs\.futureagi\.com\/reference\/python\/omega-agents\/Agent\.md\n/);
+  assert.match(legacyMarkdown('/reference/python/fixture-python/Agent'), /^Moved: https:\/\/docs\.futureagi\.com\/reference\/python\/fixture-python\/Agent\.md\n/);
 });
 
 test('CLI commands are anchors on their family page, not pages', () => {
@@ -195,9 +196,9 @@ test('plain text, lede and examples: no markup in summaries, the lede is not rep
 
 test('Python imports are printed as stored (no "from from"); TypeScript interfaces import as types', () => {
   assert.equal(importLines({ name: 'Dataset', importPaths: ['from fi.datasets import Dataset'] }, { language: 'python' })[0], 'from fi.datasets import Dataset');
-  const v = viewFor(model, '/reference/python/omega-agents/create_agent');
+  const v = viewFor(model, '/reference/python/fixture-python/create_agent');
   assert.deepEqual(v.imports, ['from omega_agents import create_agent']);
-  assert.doesNotMatch(markdownFor(model, '/reference/python/omega-agents/create_agent'), /from from/);
+  assert.doesNotMatch(markdownFor(model, '/reference/python/fixture-python/create_agent'), /from from/);
   assert.match(viewFor(model, `/reference/typescript/fixture-sdk/client/ClientOptions`).imports[0], /^import type \{ ClientOptions \}/);
   assert.deepEqual(importLines({ name: 'X', importPaths: ['a'] }, { language: 'cli' }), []);
 });
@@ -324,7 +325,7 @@ test('"On this page": every member is listed, the first 60 shown, then "Show all
 test('reference-ui.js: "Show all N" reveals every hidden TOC member and retires the button', () => {
   const listeners = {};
   const document = { addEventListener: (t, f) => (listeners[t] ||= []).push(f), querySelector: () => null, querySelectorAll: () => [], activeElement: null, createElement: (t) => new El(t) };
-  const ctx = { document, location: { pathname: '/reference/python/omega-agents/OmegaClient', search: '', hash: '' }, URLSearchParams, console, setTimeout, fetch: () => new Promise(() => {}), CSS: { escape: (x) => x } };
+  const ctx = { document, location: { pathname: '/reference/python/fixture-python/OmegaClient', search: '', hash: '' }, URLSearchParams, console, setTimeout, fetch: () => new Promise(() => {}), CSS: { escape: (x) => x } };
   ctx.window = ctx;
   ctx.addEventListener = () => {};
   ctx.requestIdleCallback = () => {};
@@ -345,8 +346,8 @@ test('reference-ui.js: "Show all N" reveals every hidden TOC member and retires 
 
 test('interface tabs link to counterparts: symbol, package with ?from=, or the interface page', () => {
   assert.equal(squash('create_agent'), squash('createAgent'));
-  const agent = model.symbols.get('python:omega-agents/index/create_agent');
-  const tabs = interfaceTabs(model, { language: 'python', product: 'omega', pkgId: 'python:omega-agents', sym: agent });
+  const agent = model.symbols.get('python:fixture-python/index/create_agent');
+  const tabs = interfaceTabs(model, { language: 'python', product: 'omega', pkgId: 'python:fixture-python', sym: agent });
   const ts = tabs.find((t) => t.id === 'typescript').href;
   assert.ok(ts === hrefOf(model, counterpartSymbol(model, agent, SDK)?.id || '') || ts.startsWith('/reference/typescript/fixture-sdk?from='), ts);
   assert.equal(tabs.find((t) => t.id === 'python').current, true);
@@ -648,7 +649,7 @@ test('markdown twins exist for every route, carry tables and resolved links; llm
   const md = markdownFor(model, '/reference/rest/futureagi/datasets/createDataset');
   assert.match(md, /POST https:\/\/api\.futureagi\.com\/model-hub\/develops\/create-empty-dataset\//);
   assert.match(md, /## Responses/);
-  assert.match(markdownFor(model, '/reference/python/omega-agents/create_agent'), /\| `name` \| `str` \| yes \|/);
+  assert.match(markdownFor(model, '/reference/python/fixture-python/create_agent'), /\| `name` \| `str` \| yes \|/);
   assert.match(llmsTxt(model), /\[@future-agi\/omega-sdk\]\(https:\/\/docs\.futureagi\.com\/reference\/typescript\/fixture-sdk\/llms\.txt\)/);
   assert.match(packageLlmsTxt(model, model.packages.get(SDK)), /\[createClient\]\(https:\/\/docs\.futureagi\.com\/reference\/typescript\/fixture-sdk\/(client\/)?createClient\.md\)/);
 });
