@@ -3,17 +3,19 @@ import test from 'node:test';
 import { displayedStrings, formulaText, rulesView } from './rules-view.mjs';
 import { randomizeRules, readFixture } from './test-fixture.mjs';
 
-test('every text in the rules reaches the page view, and nothing else does', async () => {
+test('rules text reaches the page view; a security note replaces the email action', async () => {
   const { rules } = await readFixture();
   const random = randomizeRules(rules);
   const shown = displayedStrings(rulesView(random));
   const expected = [
     ...random.admission.flatMap((s) => [s.title, s.text]), ...random.content.flatMap((r) => [r.key, r.text]), ...random.checklist.map((i) => i.text),
     ...Object.values(random.counts), random.trending.text, ...random.reviewMeans,
-    random.targets.review, random.targets.securityReport, random.targets.otherReport, random.contacts.security, random.contacts.securityNote
+    random.targets.review, random.targets.securityReport, random.targets.otherReport, random.contacts.securityNote
   ];
   assert.deepEqual([...shown].sort(), [...expected].sort());
-  assert.equal(shown.length, 10 * 2 + 8 * 2 + 10 + 3 + 1 + 2 + 3 + 2);
+  assert.equal(shown.length, 10 * 2 + 8 * 2 + 10 + 3 + 1 + 2 + 3 + 1);
+  const direct = rulesView({ contacts: { security: 'reports@example.org', securityNote: '' } });
+  assert.deepEqual(displayedStrings(direct), ['reports@example.org']);
 });
 
 test('the real rules version 1: two review paragraphs, the published Trending weights, the contacts', async () => {

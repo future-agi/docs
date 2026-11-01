@@ -23,7 +23,20 @@ export function safeUrl(value, schemes = ['http', 'https', 'mailto']) {
 
 const textOf = (node) => (node.type === 'text' ? node.value : (node.children ?? []).map(textOf).join(''));
 
-const isRemote = (src) => /^https?:/i.test(src);
+const isRemote = (src) => /^(?:https?:|\/\/)/i.test(src);
+
+/** Resolve a README bundle path without allowing traversal, encoded separators or root paths. */
+export function bundleLink(value, fileBase) {
+  if (!fileBase || /[\p{Cc}\p{Cf}\\]/u.test(value)) return null;
+  const [, path, suffix = ''] = /^([^?#]*)([?#].*)?$/.exec(value) ?? [];
+  if (!path || path.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(path)) return null;
+  const clean = path.replace(/^\.\//, '');
+  try {
+    const parts = clean.split('/').map(decodeURIComponent);
+    if (parts.some((part) => !part || part === '..' || part === '.' || /[/\\\p{Cc}\p{Cf}]/u.test(part))) return null;
+    return `${fileBase}/${parts.map(encodeURIComponent).join('/')}${suffix}`;
+  } catch { return null; }
+}
 
 /**
  * An image becomes a link to it, never an <img> (SPEC §1.2: no third-party loads, no tracking pixels).
@@ -36,9 +49,9 @@ function imageAsLink(props, insideLink, fileBase) {
   const label = { type: 'text', value: `Image: ${alt || src.split('/').pop() || 'untitled'}` };
   if (insideLink || !safeUrl(src, ['http', 'https']) || !src) return { type: 'text', value: alt ? `[${alt}]` : '' };
   if (isRemote(src)) return { type: 'element', tagName: 'a', properties: { href: src, rel: 'nofollow noopener noreferrer', className: ['hub-img-link'] }, children: [label] };
-  const clean = src.replace(/^\.\//, '');
-  if (!fileBase || clean.startsWith('/') || clean.split('/').includes('..') || /^[a-z][a-z0-9+.-]*:/i.test(clean)) return { type: 'text', value: alt ? `[${alt}]` : '' };
-  return { type: 'element', tagName: 'a', properties: { href: `${fileBase}/${clean.split('/').map(encodeURIComponent).join('/')}`, rel: 'nofollow noopener noreferrer', className: ['hub-img-link'] }, children: [label] };
+  const href = bundleLink(src, fileBase);
+  if (!href) return { type: 'text', value: alt ? `[${alt}]` : '' };
+  return { type: 'element', tagName: 'a', properties: { href, rel: 'nofollow noopener noreferrer', className: ['hub-img-link'] }, children: [label] };
 }
 
 /** Walks the hast: images become links, unsafe href is dropped, external links are marked, the first h1 goes, fenced code is highlighted. */
@@ -50,8 +63,14 @@ function rehypeHub({ fileBase = null } = {}) {
       if (node.type === 'element') {
         const props = node.properties ?? (node.properties = {});
         if (node.tagName === 'a') {
-          if (props.href !== undefined && !safeUrl(props.href)) delete props.href;
-          else if (/^https?:/i.test(String(props.href ?? ''))) props.rel = 'nofollow noopener noreferrer';
+          const href = String(props.href ?? '');
+          if (!safeUrl(href)) delete props.href;
+          else if (isRemote(href)) props.rel = 'nofollow noopener noreferrer';
+          else if (href && !href.startsWith('#') && !/^mailto:/i.test(href)) {
+            const resolved = bundleLink(href, fileBase);
+            if (resolved) { props.href = resolved; props.rel = 'nofollow noopener noreferrer'; }
+            else delete props.href;
+          }
         }
         if (node.tagName === 'img' && parent) { parent.children[parent.children.indexOf(node)] = imageAsLink(props, insideLink, fileBase); return; }
         if (node.tagName === 'h1' && !droppedH1 && parent) { droppedH1 = true; parent.children.splice(parent.children.indexOf(node), 1); return; }

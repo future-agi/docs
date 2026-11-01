@@ -83,13 +83,13 @@ test('the fixture build: entry, tombstone, redirect, legacy and publisher pages'
     const notes = page(dist, 'hub/sam-dev/notes-tools');
     assert.ok(notes.includes('Not ranked: quality'));
     assert.match(notes, /<strong>—<\/strong>/);
-    assert.ok(page(dist, 'hub/someone/thing').includes('Removed: security issue'));
+    assert.ok(page(dist, 'hub/someone/thing').includes('Removed by Future AGI: security issue'));
     assert.equal(refreshTo(page(dist, 'hub/acme-labs/old-csv')), '/hub/acme-labs/csv-answers');
     assert.equal(refreshTo(page(dist, 'hub/first-agent')), '/hub/future-agi/first-agent');
     assert.equal(refreshTo(page(dist, 'hub/notes-plugin')), '/hub');
     assert.equal(refreshTo(page(dist, 'hub/makers')), '/hub/publishers');
     const browse = page(dist, 'hub');
-    assert.ok(browse.includes('Maintainer picks this week'));
+    assert.ok(browse.includes('Maintainer picks'));
     assert.match(browse, /<li class="hub-card" data-card data-ref="sam-dev\/notes-tools" hidden/);
     for (const handle of ['acme-labs', 'future-agi', 'sam-dev']) assert.ok(existsSync(path.join(dist, 'hub', 'publishers', handle, 'index.html')), handle);
     assert.ok(page(dist, 'hub/publishers').includes('Acme Labs'));

@@ -2,6 +2,52 @@
 import { parseAnsi } from './ansi.mjs';
 import { fullText, lastLines, parseCast, timeline } from './cast.mjs';
 
+export function announceCopy(message) {
+  const live = document.getElementById('hub-announce');
+  if (live) { live.textContent = ''; setTimeout(() => { live.textContent = message; }, 50); }
+}
+
+/** A rejected Clipboard API write may fall back, but success must be observed. */
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  const active = document.activeElement;
+  const area = Object.assign(document.createElement('textarea'), { value: text });
+  area.style.position = 'fixed'; area.style.opacity = '0';
+  try {
+    document.body.append(area); area.select();
+    return document.execCommand('copy') === true;
+  } catch { return false; }
+  finally { area.remove(); active?.focus({ preventScroll: true }); }
+}
+
+export async function copyFeedback(button, text) {
+  if (!await copyText(text)) {
+    announceCopy('Copy failed. Select the text and copy it manually.');
+    return false;
+  }
+  const label = button.querySelector('[data-label]') ?? button;
+  const before = label.dataset.original ?? label.textContent;
+  label.dataset.original = before;
+  label.textContent = 'Copied';
+  button.setAttribute('data-copied', '');
+  announceCopy('Copied to the clipboard');
+  setTimeout(() => { label.textContent = before; button.removeAttribute('data-copied'); }, 1600);
+  return true;
+}
+
+/** DOM order, keyboard order and visual order must agree without replacing card nodes. */
+export function orderCards(grid, cards, list) {
+  const shown = new Set(list.map((entry) => entry.ref));
+  cards.forEach((el, ref) => { el.hidden = !shown.has(ref); });
+  list.forEach((entry) => { const card = cards.get(entry.ref); if (card) grid.append(card); });
+}
+
+export function closeMenu(menu) {
+  const returnFocus = menu.contains(document.activeElement);
+  menu.open = false;
+  if (returnFocus) menu.querySelector('summary')?.focus();
+}
+
 export function initCopy(root = document) {
   root.querySelectorAll('[data-copy]').forEach((button) => {
     if (button.dataset.bound) return;
@@ -11,16 +57,7 @@ export function initCopy(root = document) {
       const isFile = source.startsWith('#');
       // File and manifest copies are byte-for-byte; only inline commands are trimmed.
       const text = isFile ? document.querySelector(source)?.textContent ?? '' : source.trim();
-      try { await navigator.clipboard.writeText(text); } catch {
-        const area = Object.assign(document.createElement('textarea'), { value: text });
-        document.body.append(area); area.select(); document.execCommand('copy'); area.remove();
-      }
-      const label = button.querySelector('[data-label]') ?? button;
-      const before = label.dataset.original ?? label.textContent;
-      label.dataset.original = before;
-      label.textContent = 'Copied';
-      button.setAttribute('data-copied', '');
-      setTimeout(() => { label.textContent = before; button.removeAttribute('data-copied'); }, 1600);
+      await copyFeedback(button, text);
     });
   });
 }
@@ -94,7 +131,7 @@ export function initCast(player) {
   let index = 0, rate = 1, timer = null, playing = false;
   const shown = () => frames.slice(0, index).map((frame) => frame.text).join('');
   const draw = () => { paint(screen, shown()); screen.scrollTop = screen.scrollHeight; };
-  const setPlaying = (on) => { playing = on; play.textContent = on ? 'Pause' : (index >= frames.length ? 'Replay' : 'Play'); play.setAttribute('aria-pressed', String(on)); };
+  const setPlaying = (on) => { playing = on; play.textContent = on ? 'Pause' : (index >= frames.length ? 'Replay' : 'Play');  };
   const tick = () => {
     if (!playing) return;
     if (index >= frames.length) return setPlaying(false);
@@ -109,8 +146,7 @@ export function initCast(player) {
   skip.addEventListener('click', () => { stop(); index = frames.length; draw(); setPlaying(false); });
   restart.addEventListener('click', () => { stop(); index = 0; start(); });
   copy.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(lastLines(final, 10_000).join('\n')); } catch {}
-    copy.textContent = 'Copied'; setTimeout(() => (copy.textContent = 'Copy text'), 1600);
+    await copyFeedback(copy, lastLines(final, 10_000).join('\n'));
   });
   if (reduce) { index = frames.length; draw(); setPlaying(false); return; }
   paint(screen, '');

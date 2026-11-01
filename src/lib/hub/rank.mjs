@@ -107,7 +107,7 @@ export function facets(entries, { tagLimit = 12, generatedAt = null } = {}) {
   };
 }
 
-/** This week's maintainer picks (§6.4): ranked entries the export marks, newest week first, at most 6. */
+/** Maintainer picks (§6.4): ranked entries the export marks, newest week first, at most 6. */
 export function picksOf(entries) {
   return entries
     .filter((entry) => entry.ranked !== false && entry.pick && entry.pick.week)

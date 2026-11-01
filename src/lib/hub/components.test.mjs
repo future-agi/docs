@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { renderHub } from './component-test-helper.mjs';
+import { displayedStrings, rulesView } from './rules-view.mjs';
+import { randomizeRules } from './test-fixture.mjs';
+import { isHiddenRoute } from '../hidden-routes.mjs';
+const noHiddenLinks = (html) => {
+  for (const [, href] of html.matchAll(/href="(\/[^\"]*)"/g)) assert.equal(isHiddenRoute(href), false, href);
+};
+const snapshot = JSON.parse(readFileSync(new URL('../../../scripts/hub/fixtures/registry-export.json', import.meta.url), 'utf8'));
+const entry = () => structuredClone(snapshot.entries.find((e) => e.ref === 'future-agi/first-agent'));
+const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+const component = (name, props) => renderHub(`../../components/hub/${name}.astro`, props);
+const data = (registry = snapshot) => ({ hub: { connected: true, registry }, rules: rulesView(registry.rules) });
+
+test('null disclosure has no confirmation badge; a recorded disclosure does', async () => {
+  const empty = await component('DisclosurePanel', { disclosure: null });
+  assert.ok(empty.includes('No disclosure is recorded for this version.')); assert.ok(!empty.includes('Confirmed in review'));
+  const present = await component('DisclosurePanel', { disclosure: { network: 'None.' } });
+  assert.ok(present.includes('Confirmed in review')); assert.ok(present.includes('None.'));
+});
+
+test('CLI capability gates add, run, remix, install, live run and prerequisites', async () => {
+  const e = entry(); e.latest.capabilities.cli = false;
+  const props = { entry: e, manifest: { install: { plugin: '.' } }, appUrl: 'https://app.example/hub/team/entry', registryUrl: snapshot.registry };
+  const use = await component('UseThis', props);
+  assert.doesNotMatch(use, /omega hub (?:add|run|new)|git clone|omega plugins|built Omega checkout/);
+  assert.match(use, /Open in Future AGI/);
+  const keys = await component('KeysNeeded', props); assert.doesNotMatch(keys, /omega hub run/);
+  e.latest.capabilities.cli = true;
+  const enabled = await component('UseThis', props);
+  assert.match(enabled, /omega hub run hub:future-agi\/first-agent@1\.0\.0/);
+  assert.match(enabled, /--registry/); assert.match(enabled, /omega plugins verify PLUGIN_ID/);
+  assert.doesNotMatch(enabled, /Until Omega is on npm|git clone|OMEGA_HOME|pnpm install/);
+  noHiddenLinks(enabled);
+  assert.equal(enabled.includes('/docs/omega/get-started/installation'), !isHiddenRoute('/docs/omega/get-started/installation'));
+  assert.equal(enabled.includes('No <code>omega</code> yet?'), !isHiddenRoute('/docs/omega/get-started/installation'));
+  assert.ok(enabled.includes('<code>omega hub run</code> needs a built Omega checkout; <code>omega hub add</code> works without one.'));
+  const mcpManifest = { id: e.id ?? 'x', install: { mcp: { name: 'notes', command: ['node', 'notes-server.mjs'] } } };
+  const mcp = await component('UseThis', { ...props, manifest: mcpManifest });
+  assert.ok(mcp.includes('copies the files and registers nothing.'));
+  assert.ok(mcp.includes('From a built Omega checkout, the MCP server is registered.'));
+  assert.ok(!mcp.includes('works without one.'));
+  for (const preferred of [{ plugin: '.' }, { skillpack: '.' }]) {
+    const mixed = await component('UseThis', { ...props, manifest: { ...mcpManifest, install: { ...mcpManifest.install, ...preferred } } });
+    assert.ok(mixed.includes('works without one.'));
+    assert.ok(!mixed.includes('copies the files and registers nothing.'));
+  }
+  const disabledMcp = await component('UseThis', { ...props, entry: { ...e, latest: { ...e.latest, capabilities: { cli: false } } }, manifest: mcpManifest });
+  assert.doesNotMatch(disabledMcp, /built Omega checkout|copies the files and registers nothing|omega mcp get/);
+  const live = await component('KeysNeeded', props);
+  assert.match(live, /omega hub run hub:future-agi\/first-agent@1\.0\.0/); assert.match(live, /--live/); assert.match(live, /--registry/);
+});
+
+test('rendered add, run, live and publish copies use bare safe registry URLs and pinned versions', async () => {
+  const registry = 'https://catalog.example/omega-hub/v1';
+  const e = entry(); e.latest.version = '2.3.4';
+  e.latest.models.live = [{ model: 'vendor:model' }];
+  const props = { entry: e, manifest: {}, appUrl: null, registryUrl: registry };
+  const use = await component('UseThis', props);
+  const live = await component('KeysNeeded', props);
+  const submit = await renderHub('../../pages/hub/submit.astro', {}, data({ ...snapshot, registry }));
+  // Assert actual Copy-button payloads, not only command-helper output or surrounding prose.
+  assert.ok(use.includes(`data-copy="omega hub add hub:${e.ref}@2.3.4 --registry ${registry}"`));
+  assert.ok(use.includes(`data-copy="omega hub run hub:${e.ref}@2.3.4 --registry ${registry}"`));
+  assert.ok(live.includes(`data-copy="omega hub run hub:${e.ref}@2.3.4 --live vendor:model --registry ${registry}"`));
+  assert.ok(submit.includes(`data-copy="omega hub login --registry ${registry}\nomega hub publish ./my-entry --wait --registry ${registry}"`));
+  assert.ok(submit.includes(`data-copy="omega hub login --token-stdin --registry ${registry}"`));
+  assert.ok(submit.includes(`data-copy="omega hub status --registry ${registry}"`));
+});
+
+test('hosted rendered templates omit the registry override and pin the selected version', async () => {
+  const registry = 'https://api.futureagi.com/omega-hub/v1';
+  const e = entry(); e.latest.version = '2.3.4';
+  e.latest.models.live = [{ model: 'vendor:model' }];
+  const props = { entry: e, manifest: { install: { mcp: { name: 'notes' } } }, appUrl: null, registryUrl: registry };
+  const use = await component('UseThis', props);
+  const live = await component('KeysNeeded', props);
+  const submit = await renderHub('../../pages/hub/submit.astro', {}, data({ ...snapshot, registry }));
+  for (const html of [use, live, submit]) assert.ok(!html.includes('--registry'));
+  for (const command of [
+    `omega hub add hub:${e.ref}@2.3.4`,
+    `omega hub add hub:${e.ref}@2.3.4 --install`,
+    `omega hub run hub:${e.ref}@2.3.4`,
+    `omega hub new my-first-agent --from hub:${e.ref}@2.3.4`,
+  ]) assert.ok(use.includes(`data-copy="${command}"`), command);
+  assert.ok(live.includes(`data-copy="omega hub run hub:${e.ref}@2.3.4 --live vendor:model"`));
+  assert.ok(submit.includes('data-copy="omega hub login\nomega hub publish ./my-entry --wait"'));
+  assert.ok(submit.includes('data-copy="omega hub login --token-stdin"'));
+  assert.ok(submit.includes('data-copy="omega hub status"'));
+});
+
+test('entry key pills follow keys, and README precedes the rail in document order', async () => {
+  const e = entry(); e.noKeyNeeded = true;
+  const html = await component('EntryView', { entry: e, detail: { readme: '## Read this first\n\n[source](main.mjs)' }, registry: snapshot, rules: rulesView(snapshot.rules), discord: 'https://discord.example' });
+  assert.ok(html.includes('Keyless run on a scripted model'));
+  assert.ok(!html.includes('>Runs without a key<')); assert.ok(!html.includes('>No key needed<'));
+  assert.ok(html.indexOf('hub-entry-main') < html.indexOf('hub-rail'));
+  assert.ok(html.includes(`/versions/${e.latest.version}/files/main.mjs`));
+  e.latest.keys = [];
+  const noKey = await component('EntryView', { entry: e, detail: null, registry: snapshot, rules: rulesView(snapshot.rules), discord: 'https://discord.example' });
+  assert.ok(noKey.includes('>No key needed<')); assert.ok(!noKey.includes('Keyless run on'));
+});
+
+test('failed Evidence step has a flag icon, not a passing check; counts have an accessible zero label', async () => {
+  const e = entry(); e.latest.checkSummary.steps = { unpack: 'fail' }; e.installs30d = 0;
+  const html = await component('Evidence', { entry: e, rules: snapshot.rules, reviewMeans: [] });
+  assert.match(html, /class="is-fail"[\s\S]*Failed/);
+  const source = read('../../components/hub/Evidence.astro'); assert.ok(source.includes("step.status === 'pass' ? 'check' : 'flag'"));
+  const card = await component('HubCard', { entry: e }); assert.ok(card.includes('No installs in the last 30 days')); assert.match(card, /aria-hidden="true">—/);
+  const cast = await component('CastPlayer', { label: 'example', cast: '{"version":2,"width":80,"height":24}\n[0,"o","hello"]\n' });
+  assert.match(cast, /data-play/); assert.doesNotMatch(cast, /aria-pressed/);
+});
+
+test('submit renders rules-selected contacts, correct paths, registry commands and dispatch-only freshness', async () => {
+  const d = data();
+  const html = await renderHub('../../pages/hub/submit.astro', {}, d);
+  assert.ok(html.includes('author.github')); assert.ok(html.includes('hub/my-entry/omega.hub.json'));
+  noHiddenLinks(html);
+  assert.equal(html.includes('/docs/omega/get-started/installation'), !isHiddenRoute('/docs/omega/get-started/installation'));
+  if (isHiddenRoute('/docs/omega/get-started/installation')) assert.ok(html.includes('root of your built Omega checkout.'));
+  assert.match(html, /root of your built Omega checkout/);
+  assert.ok(html.includes('omega hub publish ./my-entry --wait --registry'));
+  assert.ok(html.includes('data-copy="cd hub"'));
+  assert.ok(html.indexOf('data-copy="cd hub"') < html.indexOf('data-copy="omega hub login'));
+  assert.ok(html.includes('<code>omega hub check</code> and <code>omega hub publish</code> need a built Omega source checkout.'));
+  assert.doesNotMatch(html, /git clone|OMEGA_HOME/);
+  assert.ok(html.includes('omega hub login --registry')); assert.ok(html.includes('omega hub status --registry'));
+  assert.ok(html.includes('latest successful build'));
+  assert.doesNotMatch(html, /Usually minutes|refreshes every hour|within 30 days|mailto:security@/);
+  assert.ok(html.includes(d.rules.contacts.securityNote));
+  assert.equal(html.split(d.rules.contacts.securityNote).length - 1, 1);
+  d.rules.contacts.securityNote = ''; d.rules.contacts.security = 'reports@example.org';
+  const contact = await renderHub('../../pages/hub/submit.astro', {}, d);
+  assert.ok(contact.includes('mailto:reports@example.org')); assert.ok(!contact.includes('security@futureagi.com'));
+});
+
+test('randomized rules still render without an email action contradicted by the security note', async () => {
+  const registry = { ...snapshot, rules: randomizeRules(snapshot.rules) };
+  const d = data(registry);
+  const html = await renderHub('../../pages/hub/submit.astro', {}, d);
+  for (const text of displayedStrings(d.rules)) assert.ok(html.includes(text), text);
+  assert.ok(!html.includes(`mailto:${d.rules.contacts.security}`));
+});
+
+test('connected-empty registry has its own initial state, distinct from missing data', async () => {
+  const registry = { ...snapshot, entries: [], publishers: [] };
+  const html = await renderHub('../../pages/hub/index.astro', {}, data(registry));
+  assert.ok(html.includes('No entries are listed in this registry.')); assert.ok(html.includes('href="/hub/submit"'));
+  assert.ok(!html.includes('Clear filters')); assert.ok(!html.includes('id="hub-index"'));
+  const absent = await renderHub('../../pages/hub/index.astro', {}, { hub: { connected: false, registry: null }, rules: null });
+  assert.ok(absent.includes('The Hub registry is not connected')); assert.ok(!absent.includes('No entries are listed in this registry.'));
+});
+
+test('tag overflow, zero no-key facet, vendors and historical picks are represented truthfully', async () => {
+  const e = entry(); e.tags = Array.from({ length: 14 }, (_, i) => `tag-${String(i).padStart(2, '0')}`); e.noKeyNeeded = true;
+  e.pick = { week: '2025-01-01', why: 'Selected example' };
+  const html = await renderHub('../../pages/hub/index.astro', {}, data({ ...snapshot, entries: [e] }));
+  assert.ok(html.includes('More tags')); assert.ok(html.includes('data-tag="tag-13"'));
+  assert.ok(html.includes('hub-clear-inline')); assert.ok(!html.includes('data-toggle="noKey"'));
+  assert.ok(html.includes('Maintainer picks')); assert.ok(!html.includes('Maintainer picks this week'));
+  assert.ok(html.includes('>OpenAI '));
+  const source = read('../../pages/hub/index.astro');
+  assert.ok(source.includes('orderCards(grid, cards, list)')); assert.doesNotMatch(source, /style\.order/);
+  assert.ok(source.includes('moreTags.open = true')); assert.ok(source.includes('Tags: ${state.tags.join'));
+});
+
+test('docs token contrast and focus contracts, copy status region and menu return wiring', () => {
+  const css = read('../../styles/hub.css'); assert.ok(!css.includes('--hub-accent'));
+  assert.match(css, /focus-visible \{ outline: 2px solid var\(--color-text-muted\)/);
+  assert.match(css, /\.hub-chip small \{ color: var\(--color-text-muted\)/);
+  assert.match(css, /\.hub-tabs \[role=tab\] small \{[^}]*color: var\(--color-text-muted\)/);
+  assert.match(css, /li\.is-fail \.hub-icon \{ color: var\(--color-error\)/);
+  assert.match(read('../../layouts/HubLayout.astro'), /role="status" aria-live="polite" id="hub-announce"/);
+  assert.match(read('../../pages/hub/[publisher]/[name].astro'), /setTimeout\(\(\) => closeMenu\(menu\), 900\)/);
+  const missing = read('../../pages/404.astro'); assert.ok(missing.includes('hubMissingLinks(location.pathname')); assert.ok(missing.includes('may be newer, removed, or the address may be incorrect')); assert.ok(missing.includes('hub-404-sep'));
+});

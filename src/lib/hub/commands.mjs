@@ -1,38 +1,58 @@
 /** The commands an entry page shows, for the registry CLI (SPEC §12.2). Everything comes from the entry. */
 
-/** Until Omega is on npm, `omega` is the CLI of a built checkout; the last two lines define it for this shell. */
-export const PREREQUISITES = Object.freeze([
-  'git clone https://github.com/future-agi/omega.git',
-  'cd omega',
-  'pnpm install',
-  'pnpm build',
-  'export OMEGA_HOME="$PWD"',
-  'omega() { node "$OMEGA_HOME/packages/cli/dist/index.js" "$@"; }'
-]);
+export const INSTALL_DOCS = '/docs/omega/get-started/installation';
 
 /**
  * `hub:publisher/name[@version]`, the CLI's registry reference (§2.3). The version is pinned only when it is
  * x.y.z: this text is copied into a shell, so nothing else ever follows the `@`.
  */
 export const hubRef = (ref, version = null) => `hub:${ref}${version && /^\d+\.\d+\.\d+$/.test(String(version)) ? `@${version}` : ''}`;
-export const addCommand = (ref, version) => `omega hub add ${hubRef(ref, version)}`;
-export const runCommand = (ref) => `omega hub run ${hubRef(ref)}`;
-export const installCommand = (ref, version) => `${addCommand(ref, version)} --install`;
-export const liveCommand = (ref, model) => `omega hub run ${hubRef(ref)} --live ${model}`;
+/** The CLI default; regional, development and custom registries still need an override. */
+export const DEFAULT_REGISTRY = 'https://api.futureagi.com/omega-hub/v1';
+/** POSIX token quoting, shared with the in-app Hub command builder. */
+export function shellQuote(value) {
+  const text = String(value);
+  return /^[a-zA-Z0-9_@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\"'\"'")}'`;
+}
+function registryArgs(registry) {
+  const url = new URL(registry);
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Invalid registry URL');
+  const value = String(registry).replace(/\/+$/, '');
+  return value === DEFAULT_REGISTRY ? [] : ['--registry', value];
+}
+export function hubCommand(args, registry = DEFAULT_REGISTRY) {
+  return ['omega', 'hub', ...args, ...registryArgs(registry)].map(shellQuote).join(' ');
+}
+export function registryFlag(registry) {
+  const args = registryArgs(registry);
+  return args.length ? ` ${args.map(shellQuote).join(' ')}` : '';
+}
+export const addCommand = (ref, version, registry) => hubCommand(['add', hubRef(ref, version)], registry);
+export const runCommand = (ref, version, registry) => hubCommand(['run', hubRef(ref, version)], registry);
+export const installCommand = (ref, version, registry) => hubCommand(['add', hubRef(ref, version), '--install'], registry);
+export const liveCommand = (ref, version, model, registry) => hubCommand(['run', hubRef(ref, version), '--live', model], registry);
 /** A remix starts from an approved bundle and sets `remix_of` (§6.3). */
-export const remixCommand = (ref, version) => `omega hub new my-${ref.split('/')[1]} --from ${hubRef(ref, version)}`;
+export const remixCommand = (ref, version, registry) => hubCommand(['new', `my-${ref.split('/')[1]}`.slice(0, 40).replace(/-+$/, ''), '--from', hubRef(ref, version)], registry);
+export const loginCommand = (registry) => hubCommand(['login'], registry);
+export const tokenLoginCommand = (registry) => hubCommand(['login', '--token-stdin'], registry);
+export const publishCommand = (registry) => hubCommand(['publish', './my-entry', '--wait'], registry);
+export const statusCommand = (registry) => hubCommand(['status'], registry);
+export const publishCommands = (registry) => [loginCommand(registry), publishCommand(registry)].join('\n');
+/** Missing key data is not evidence that an entry needs no key. */
+export const noKeysNeeded = (entry) => Array.isArray(entry.latest?.keys) && entry.latest.keys.length === 0;
+export const vendorLabel = (vendor) => ({ openai: 'OpenAI', anthropic: 'Anthropic', vertex: 'Vertex AI', gemini: 'Gemini', google: 'Google', openrouter: 'OpenRouter' })[vendor] ?? vendor;
 
 /** What to run after `add --install`, from the manifest's own install block (plugins install switched off). */
 export function installFollowUp(manifest) {
   const install = manifest?.install;
   if (!install || typeof install !== 'object') return null;
   const id = String(manifest.id ?? '');
-  if (install.plugin) return { text: 'The plugin installs switched off. Read it, then enable it:', commands: ['omega plugins list', 'omega plugins inspect <plugin id>', 'omega plugins enable <plugin id>'] };
+  if (install.plugin) return { text: 'The plugin installs switched off. Run omega plugins list, replace PLUGIN_ID below with its installed id, then inspect and verify it before enabling it.', commands: ['omega plugins list', 'omega plugins inspect PLUGIN_ID', 'omega plugins verify PLUGIN_ID', 'omega plugins enable PLUGIN_ID'] };
   if (install.skillpack) {
     const where = install.skillpack === '.' ? id : `${id}/${install.skillpack}`;
     return { text: 'The skill pack is inspected and planned, not installed. Read the plan, then run the install command it prints:', commands: [`omega capability-packs inspect ${where}`, `omega capability-packs plan ${where}`] };
   }
-  if (install.mcp?.name) return { text: 'The MCP server is registered. Check it:', commands: [`omega mcp get ${install.mcp.name}`] };
+  if (install.mcp?.name) return { text: 'From a built Omega checkout, the MCP server is registered. Check it:', commands: [`omega mcp get ${install.mcp.name}`] };
   return null;
 }
 

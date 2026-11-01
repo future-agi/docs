@@ -5,21 +5,21 @@ description: "How Agent Command Center works — request pipeline, plugin execut
 
 ## About
 
-Each request runs the plugins enabled for its deployment, in a fixed order: authentication, request guardrails, caching, budget checks, rate limiting, then the provider call, followed by response guardrails, cost tracking and logging. On self-hosted or operator-enabled gateways, cache hits skip the provider entirely, not the guardrails. Response caching is off on the hosted gateway. Per-org configuration keeps tenants isolated.
+Each request runs the plugins enabled for its deployment, in a fixed order: authentication, request guardrails, caching, budget checks, rate limiting, then the provider call, followed by cost tracking, response guardrails and logging. On self-hosted or operator-enabled gateways, cache hits skip the provider entirely, not the guardrails. Response caching is off on the hosted gateway. Per-org configuration keeps tenants isolated.
 
 ## The request pipeline
 
 Agent Command Center is a proxy that sits between your application and your LLM providers. Every request passes through a chain of plugins before reaching the provider, and the response passes through another chain on the way back.
 
-The plugins run in a fixed priority order. Lower numbers run first:
+The plugins enabled for a deployment run in a fixed priority order. Lower numbers run first; the cache plugin is off on hosted:
 
 ### Pre-request plugins (run before the provider call)
 
 | Priority | Plugin | What it does |
 |---|---|---|
-| 10 | **IP ACL** | Blocks requests from denied IP addresses or CIDR ranges |
+| 10 | **IP ACL** | Blocks denied IPs or CIDR ranges: the organization's `ip_acl`, plus the gateway-wide `config.yaml` ACL on a self-hosted gateway |
 | 20 | **Auth** | Validates the virtual API key, identifies the organization |
-| 30 | **RBAC** | Checks role-based permissions (can this key call this model?) |
+| 30 | **RBAC** | Checks configured roles and teams on a self-hosted gateway |
 | 34 | **Guardrails** | Runs safety checks on the incoming request (PII, injection, inline keyword checks, etc.) before cache lookup |
 | 35 | **Cache** | Checks for an exact cache match. On an exact hit, skips the remaining pre-request plugins and the provider call. |
 | 40 | **Budget** | Checks org/key/user spend against configured limits |
@@ -29,7 +29,7 @@ The plugins run in a fixed priority order. Lower numbers run first:
 
 ### Provider call
 
-After all pre-request plugins pass, Agent Command Center forwards the request to the selected LLM provider. The routing layer picks the provider based on your configured strategy (round-robin, least-latency, etc.) and handles failover if the primary provider is down.
+After applicable pre-request checks pass, the gateway calls the selected provider. Routing behavior depends on the configured strategy; provider failover runs only when enabled in the routing configuration.
 
 ### Post-response plugins (run after the provider responds)
 
@@ -37,13 +37,13 @@ Some post-plugins run sequentially because they depend on each other. The rest r
 
 **Sequential (order matters):**
 
-| Priority | Plugin | What it does |
+| Post priority | Plugin | What it does |
 |---|---|---|
+| 1 | **Cost** | Calculates the request cost from token usage and model pricing |
 | 34 | **Guardrails** | Runs response checks on the answer, including a cached answer, before it is returned |
 | 35 | **Cache** | Writes the fresh response to cache for future requests |
 | 40 | **Budget** | Updates spend counters |
 | 80 | **Rate limit** | Updates rate counters |
-| 500 | **Cost** | Calculates the request cost from token usage and model pricing |
 | 510 | **Credits** | Credit accounting; for a self-hosted managed key, debits the USD balance declared in `config.yaml` |
 
 **Parallel (independent observers, run concurrently):**
@@ -96,8 +96,8 @@ Each virtual key can have its own restrictions:
 - **RPM/TPM limits (self-hosted)** - individual-key limits from `config.yaml`, or the org config's `rate_limiting.per_key_rpm` and `rate_limiting.per_key_tpm` for every key of an organization
 - **Expiration date** - auto-expires the key
 - **Allowed IPs (self-hosted)** - individual-key IP restrictions from `config.yaml`; hosted uses the org config's `ip_acl` section
-- **Tool allow/deny lists** - control which function calls are permitted
-- **BYOK (Bring Your Own Key)** - let the caller supply their own provider key
+- **Tool allow/deny lists (self-hosted)** - configure function/tool restrictions on keys in `config.yaml`; these are not hosted key-create fields
+- **BYOK (Bring Your Own Key)** - use provider credentials stored separately for the organization
 - **Credit balance (self-hosted)** - a USD balance declared for a managed key in `config.yaml`; see [Managed key credits](/docs/command-center/features/rate-limiting#managed-key-credits-self-hosted)
 
 [Future AGI credits](/docs/command-center/concepts/virtual-keys#future-agi-credits-hosted), where offered, belong to the organization and are separate from self-hosted per-key `config.yaml` balances.
@@ -135,7 +135,7 @@ When a setting is defined in multiple places, the most specific one wins:
 Request headers > API key config > Organization config > Global config
 ```
 
-On an operator-enabled gateway, if the org sets cache TTL to 5 minutes but a request sends `x-agentcc-cache-ttl: 60`, that request uses a 60-second TTL.
+On a self-hosted or operator-enabled gateway with the cache running and the organization opted in, if the org sets cache TTL to 5 minutes but a request sends `x-agentcc-cache-ttl: 60`, that request uses a 60-second TTL.
 
 Overrides depend on the setting; they do not make guardrail policies key-scoped. Guardrail policies use organization-wide (`global`) scope. See [Configuration](/docs/command-center/concepts/configuration) for the supported per-request settings.
 
@@ -151,7 +151,7 @@ Configuration changes take effect without restarting the gateway.
 - Provider clients are rebuilt with new credentials
 - Dynamic guardrail configs are refreshed
 - Budget counters are recalculated
-- Cache namespaces are isolated per org, so one org's cache change doesn't affect others
+- On self-hosted or operator-enabled gateways, cache entries are partitioned by the authenticated organization's identity
 
 **Key revocation:** When a key is revoked via the admin API, the revocation is broadcast to all gateway replicas via Redis pub/sub immediately - no waiting for the next sync.
 
@@ -171,7 +171,7 @@ Configuration changes take effect without restarting the gateway.
 
 For streaming requests, pre-request plugins run normally before the stream starts. Checks on the response read the answer the gateway assembles from the stream. See [Streaming with Guardrails](/docs/command-center/features/streaming#streaming-with-guardrails).
 
-Streaming requests bypass the cache entirely - both on read and write. This is because streaming responses arrive in chunks and caching partial streams creates consistency problems.
+Streaming and embedding requests are not served from the response cache. Hosted response caching is off.
 
 ---
 

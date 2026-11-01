@@ -124,6 +124,6 @@ export const unrankedText = (entry) => (entry.ranked === false ? `Not ranked: ${
 export function tombstoneText(tombstone) {
   const category = String(tombstone?.category ?? '');
   const when = shortDate(tombstone?.at);
-  const what = category === "publisher's request" ? "Removed at the publisher's request" : `Removed: ${category || 'breaks Hub rules'}`;
+  const what = category === "publisher's request" ? "Removed at the publisher's request" : `Removed by Future AGI: ${category || 'breaks Hub rules'}`;
   return when ? `${what} · ${when}` : what;
 }

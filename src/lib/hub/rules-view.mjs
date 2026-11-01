@@ -58,6 +58,6 @@ export function displayedStrings(view) {
     view.trending.text,
     ...view.reviewMeans,
     view.targets.review, view.targets.securityReport, view.targets.otherReport,
-    view.contacts.security, view.contacts.securityNote
+    view.contacts.securityNote ? '' : view.contacts.security, view.contacts.securityNote
   ].filter(Boolean);
 }

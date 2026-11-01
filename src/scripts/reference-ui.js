@@ -28,6 +28,31 @@ let loaded = false;
 let pending = null; // 'search' | 'ai': what the reader asked for before they arrived
 let pendingFrom = null; // the button the reader pressed for it, which gets focus back on close
 
+function widgetFeedback(what, state, from = pendingFrom) {
+  let status = document.getElementById('ref-widget-status');
+  if (!status) {
+    status = document.createElement('div');
+    status.id = 'ref-widget-status';
+    status.className = 'ref-widget-status';
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+    status.setAttribute('aria-atomic', 'true');
+    document.body.appendChild(status);
+  }
+  if (state === 'pending') {
+    const inline = from && !from.closest('#site-header');
+    status.classList.toggle('ref-widget-status-inline', !!inline);
+    if (inline) from.insertAdjacentElement('afterend', status);
+    else document.body.appendChild(status);
+  }
+  if (from) from.setAttribute('aria-busy', state === 'pending' ? 'true' : 'false');
+  status.textContent = state === 'pending'
+    ? (what === 'search' ? 'Loading search…' : 'Loading assistant…')
+    : state === 'error'
+      ? (what === 'search' ? 'Search could not load. Select Search again to retry.' : 'Assistant could not load. Select Ask AI again to retry.')
+      : '';
+}
+
 function adopt(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   // Stylesheets the page lacks (normally none: the widgets' CSS sits in the
@@ -66,7 +91,9 @@ function loadWidgets() {
       .then(adopt)
       .then(() => { loaded = true; replay(); }, (err) => {
         widgets = null; // let a later request try again
+        if (pending) widgetFeedback(pending, 'error');
         pending = null;
+        pendingFrom = null;
         console.error('reference: could not load the search and chat widgets', err);
       });
   }
@@ -81,6 +108,7 @@ function whenDefined(name, tries = 100) {
 
 function replay() {
   const p = pending;
+  if (p) widgetFeedback(p, 'loaded');
   pending = null;
   // Safari does not focus a button on click, and the search modal (which records the control the
   // pointer pressed, to give focus back to it) was not on the page yet: hand it the button now.
@@ -95,11 +123,14 @@ function replay() {
 }
 
 function request(what, from = null) {
+  if (pendingFrom && pendingFrom !== from) pendingFrom.setAttribute('aria-busy', 'false');
   pending = what;
   pendingFrom = from;
   if (loaded) replay();
-  else loadWidgets();
+  else { widgetFeedback(what, 'pending'); loadWidgets(); }
 }
+
+if (document.body) widgetFeedback('search', 'loaded', null);
 
 // Until a widget is set up, Header's own handlers find no opener and do
 // nothing, so these catch the same gestures; after that they stand aside.
@@ -127,10 +158,10 @@ document.addEventListener('keydown', (e) => {
 const LANG = { typescript: 'TypeScript', python: 'Python', cli: 'CLI', rest: 'REST', mcp: 'MCP' };
 const pageLang = (location.pathname.split('/')[2] || '');
 
-function openSearch(opts) {
+function openSearch(opts, from = document.activeElement) {
   const go = () => window.openSearchModal(opts);
   if (ready('search')) go();
-  else { pending = 'search'; window.__refSearchOpts = opts; loadWidgets(); }
+  else { window.__refSearchOpts = opts; request('search', from); }
 }
 // The interface switch landed here without an exact counterpart: say so, offer a search.
 (function fromNotice() {
@@ -265,10 +296,10 @@ document.addEventListener('click', (e) => {
   } else if (t.hasAttribute('data-copy-link')) {
     copy(new URL(t.getAttribute('data-copy-link'), location.href).href, t);
   } else if (t.hasAttribute('data-ref-search')) {
-    openSearch({ scope: 'reference', lang: LANG[pageLang] || '' });
+    openSearch({ scope: 'reference', lang: LANG[pageLang] || '' }, t);
   } else if (t.hasAttribute('data-ask-ai')) {
     if (ready('ai')) window.openAiChat();
-    else request('ai');
+    else request('ai', t);
   } else if (t.getAttribute('role') === 'tab') {
     const list = t.parentElement;
     const root = list.parentElement;

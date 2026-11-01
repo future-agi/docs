@@ -3,7 +3,7 @@ import test from 'node:test';
 import { countText, derivedFrom, disclosureOf, evidenceOf, formatCount, liveChecks, remixesOf, shortDate, shortDigest, sparkline, tierLabel, tombstoneText, unrankedText } from './facts.mjs';
 import { loadRegistry } from './registry.mjs';
 import { jsonForScript } from './safe-json.mjs';
-import { addCommand, describeRequires, hubRef, installFollowUp, liveCommand, PREREQUISITES, remixCommand, runCommand } from './commands.mjs';
+import { addCommand, describeRequires, hubRef, installFollowUp, liveCommand, remixCommand, runCommand } from './commands.mjs';
 import { fixtureDataDir } from './test-fixture.mjs';
 
 const fixture = async () => loadRegistry(await fixtureDataDir(), { warn: () => {} }).registry;
@@ -79,7 +79,7 @@ test('tiers, dates, digests, tombstones', () => {
   assert.equal(shortDate('2026-01-05T00:00:00Z'), 'Jan 5, 2026');
   assert.equal(shortDate(null), '');
   assert.equal(shortDigest('sha256:ABCDEF0123456789'), 'sha256:abcdef01');
-  assert.equal(tombstoneText({ category: 'security issue', at: '2026-10-13T16:00:00Z' }), 'Removed: security issue · Oct 13, 2026');
+  assert.equal(tombstoneText({ category: 'security issue', at: '2026-10-13T16:00:00Z' }), 'Removed by Future AGI: security issue · Oct 13, 2026');
   assert.equal(tombstoneText({ category: "publisher's request", at: null }), "Removed at the publisher's request");
 });
 
@@ -91,11 +91,11 @@ test('inline JSON cannot end its script element', () => {
 
 test('commands use the registry reference hub:publisher/name', () => {
   assert.equal(hubRef('future-agi/first-agent', '1.0.0'), 'hub:future-agi/first-agent@1.0.0');
-  assert.equal(addCommand('future-agi/first-agent', '1.0.0'), 'omega hub add hub:future-agi/first-agent@1.0.0');
-  assert.equal(runCommand('future-agi/first-agent'), 'omega hub run hub:future-agi/first-agent');
-  assert.equal(liveCommand('a/bb', 'openai:gpt-4o-mini'), 'omega hub run hub:a/bb --live openai:gpt-4o-mini');
-  assert.equal(remixCommand('future-agi/first-agent', '1.0.0'), 'omega hub new my-first-agent --from hub:future-agi/first-agent@1.0.0');
-  assert.ok(PREREQUISITES.some((line) => /^omega\(\) \{ node ".*packages\/cli\/dist\/index\.js"/.test(line)));
+  const registry = 'https://registry.example/v1';
+  assert.equal(addCommand('future-agi/first-agent', '1.0.0', registry), `omega hub add hub:future-agi/first-agent@1.0.0 --registry ${registry}`);
+  assert.equal(runCommand('future-agi/first-agent', '1.0.0', registry), `omega hub run hub:future-agi/first-agent@1.0.0 --registry ${registry}`);
+  assert.equal(liveCommand('a/bb', '1.0.0', 'openai:gpt-4o-mini', registry), `omega hub run hub:a/bb@1.0.0 --live openai:gpt-4o-mini --registry ${registry}`);
+  assert.equal(remixCommand('future-agi/first-agent', '1.0.0', registry), `omega hub new my-first-agent --from hub:future-agi/first-agent@1.0.0 --registry ${registry}`);
   assert.deepEqual(describeRequires({ node: '>=22.13', playwright: true, bins: ['omega'] }), ['Node 22.13 or later', 'Playwright Chromium', 'omega on your PATH']);
   assert.match(installFollowUp({ id: 'p', install: { mcp: { name: 'notes' } } }).commands[0], /omega mcp get notes/);
   assert.equal(installFollowUp({ id: 'p', install: null }), null);
