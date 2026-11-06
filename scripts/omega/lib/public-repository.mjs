@@ -37,10 +37,17 @@ function repositoryTarget(url, setting) {
   const parts = parsed.pathname.replace(/^\/future-agi\/omega(?:\.git)?\/?/, '');
   const match = /^(blob|tree)\/([^/]+\/.+)$/.exec(parts);
   if (match) {
-    // The builder writes the configured ref literally, including any slashes. Strip
-    // that full boundary before falling back to copied links with a single ref segment.
-    const builderPrefix = `${encodePath(builderPublicRef(setting))}/`;
-    const filePath = match[2].startsWith(builderPrefix)
+    // Match the builder's literal ref and its URL-normalized form before splitting
+    // copied links with a single ref segment. URL.pathname keeps +, @ and % literal,
+    // unlike encodePath; retain the encoded spelling for existing copied links too.
+    const builderRef = builderPublicRef(setting);
+    const literalPrefix = `${builderRef}/`;
+    const builderPrefix = [
+      literalPrefix,
+      new URL(literalPrefix, parsed.origin).pathname.slice(1),
+      `${encodePath(builderRef)}/`
+    ].find((prefix) => match[2].startsWith(prefix));
+    const filePath = builderPrefix
       ? match[2].slice(builderPrefix.length)
       : match[2].slice(match[2].indexOf('/') + 1);
     let file = filePath;
