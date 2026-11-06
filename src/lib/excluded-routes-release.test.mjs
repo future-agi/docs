@@ -105,17 +105,27 @@ test('releasing omega-agents never releases withdrawn Python and partition stays
   assert.throws(() => policy.resolveExclusions({ ...held, pages: [...held.pages, nested] }, overlap, dir), /overlapping release partition groups/);
 });
 
-test('all-null: same candidate A excluded set and fixed alias answers', () => {
+test('all-null committed policy (RL 2310cv): only withdrawn Python is excluded; lifted aliases serve', () => {
   assert.deepEqual(policy.excludedRoutes.pages, hold.pages);
   assert.deepEqual(policy.excludedRoutes.subtrees, hold.subtrees);
+  assert.deepEqual(hold.pages, []);
+  assert.deepEqual(hold.subtrees, [withdrawn]);
+  for (const name of ['omega', 'omega-agents', 'memory']) {
+    assert.deepEqual(committedRelease.groups[name], { pages: [], subtrees: [], receipt: null }, name);
+  }
   const sample = [
-    ['/docs/omega', true], ['/docs/omega/', true], ['/docs/omega/index.html/', true],
-    ['/docs/omega.md?download=1#top', true], ['/docs/omega?x=1', true],
-    ['/docs/omega/chat', true], ['/docs/omega/memory/index.html', true],
-    ['/reference/typescript/omega-memory/Item.md?x=1', true],
-    ['/reference/typescript/%6fmega-memory/Item', true],
+    ['/docs/omega', false], ['/docs/omega/', false], ['/docs/omega/index.html/', false],
+    ['/docs/omega.md?download=1#top', false], ['/docs/omega?x=1', false],
+    ['/docs/omega/chat', false], ['/docs/omega/memory/index.html', false],
+    ['/docs/omega/get-started/installation', false],
+    ['/reference/typescript/omega-memory/Item.md?x=1', false],
+    ['/reference/typescript/%6fmega-memory/Item', false],
+    ['/reference/typescript/omega-agent-server', false], ['/reference/cli/omega-agents', false],
+    [withdrawn, true], [withdrawn + '.md?x=1', true], [withdrawn + '/Agent/index.html', true],
+    ['/reference/python/%6fmega-agents/Agent', true], ['https://docs.futureagi.com' + withdrawn + '/', true],
+    [withdrawn + '-extra', false],
     ['/docs/omega/how-to/tools/install-a-plugin', false], ['/docs/omega/not-held', false],
-    ['/docs/omega-extra', false], ['https://external.invalid/docs/omega', false], ['', false],
+    ['/docs/omega-extra', false], ['https://external.invalid' + withdrawn, false], ['', false],
   ];
   for (const [url, expected] of sample) assert.equal(policy.isExcludedRoute(url), expected, url);
 });

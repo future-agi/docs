@@ -28,9 +28,18 @@ function fixture(t) {
   return { dir, put };
 }
 
-test('committed partition is complete, all-null, and follows navigation/path membership', () => {
+const withdrawn = '/reference/python/omega-agents';
+const locator = '/release-evidence/owner-approved#sha256=' + 'a'.repeat(64);
+// Real sources a held-again memory group would bind (RL 2310cv lifted the committed one).
+const heldAgain = { pages: ['/docs/omega/memory', '/docs/omega/memory/cli', '/docs/omega/memory/stores'], subtrees: ['/reference/typescript/omega-memory'] };
+
+test('committed partition is complete, all-null, holds only withdrawn Omega Python and follows membership (RL 2310cv)', () => {
   assert.deepEqual(Object.keys(release.groups), ['omega', 'omega-agents', 'memory', 'withdrawn']);
-  assert.equal(hold.pages.length, 556); assert.equal(hold.subtrees.length, 37);
+  assert.deepEqual(hold.pages, []); assert.deepEqual(hold.subtrees, [withdrawn]);
+  for (const name of ['omega', 'omega-agents', 'memory']) {
+    assert.deepEqual(release.groups[name], { pages: [], subtrees: [], receipt: null }, `${name} is lifted`);
+  }
+  assert.deepEqual(release.groups.withdrawn, { pages: [], subtrees: [withdrawn], receipt: null });
   const source = fs.readFileSync(path.join(root, 'src/lib/omega-navigation.ts'), 'utf8');
   const nav = JSON.parse(source.slice(source.indexOf('filterNavigation(') + 'filterNavigation('.length, source.lastIndexOf(')')));
   function hrefs(value) {
@@ -56,26 +65,31 @@ test('committed partition is complete, all-null, and follows navigation/path mem
   assert.deepEqual(resolveExclusions(hold, release, root).excludedRoutes, hold);
 });
 
-test('every real group source resolves, digest is order-independent, and individual releases preserve all other holds', () => {
-  for (const [name, group] of Object.entries(release.groups)) {
-    if (name === 'withdrawn') {
-      const cfg = structuredClone(release);
-      cfg.groups.withdrawn.receipt = { locator: '/release-evidence/owner-approved#sha256=' + 'a'.repeat(64), producer: producerBinding(group, root) };
-      assert.throws(() => resolveExclusions(hold, cfg, root), /withdrawn.*null.*owner ruling/);
-      continue;
-    }
-    const actual = producerBinding(group, root);
-    assert.equal(actual.commit, commit);
-    assert.match(actual.sha256, /^[0-9a-f]{64}$/);
-    assert.deepEqual(producerBinding({ pages: [...group.pages].reverse(), subtrees: [...group.subtrees].reverse() }, root), actual);
-    const cfg = structuredClone(release);
-    // Fixture-only receipt: never written to the committed policy or published.
-    cfg.groups[name].receipt = { locator: '/release-evidence/owner-approved#sha256=' + 'a'.repeat(64), producer: actual };
-    const decision = resolveExclusions(hold, cfg, root);
-    for (const kind of ['pages', 'subtrees']) {
-      assert.deepEqual(decision.excludedRoutes[kind], hold[kind].filter((route) => !group[kind].includes(route)));
-    }
+test('lifted groups cannot carry a receipt, withdrawn refuses one, and held-again real sources still bind', () => {
+  const cfg = structuredClone(release);
+  cfg.groups.withdrawn.receipt = { locator, producer: producerBinding(release.groups.withdrawn, root) };
+  assert.throws(() => resolveExclusions(hold, cfg, root), /withdrawn.*null.*owner ruling/);
+  for (const name of ['omega', 'omega-agents', 'memory']) {
+    // An empty lifted group has nothing to release; a receipt on it fails the build.
+    assert.throws(() => producerBinding(release.groups[name], root), /empty release group/, name);
+    const withReceipt = structuredClone(release);
+    withReceipt.groups[name].receipt = { locator, producer: { commit, sha256: 'a'.repeat(64) } };
+    assert.throws(() => resolveExclusions(hold, withReceipt, root), /empty release group/, name);
   }
+  // If routes are ever held again, the receipt contract still binds the real source bytes.
+  const actual = producerBinding(heldAgain, root);
+  assert.equal(actual.commit, commit);
+  assert.match(actual.sha256, /^[0-9a-f]{64}$/);
+  assert.deepEqual(producerBinding({ pages: [...heldAgain.pages].reverse(), subtrees: [...heldAgain.subtrees].reverse() }, root), actual);
+  const held = { pages: [...heldAgain.pages], subtrees: [...heldAgain.subtrees, ...hold.subtrees] };
+  const again = structuredClone(release);
+  again.groups.memory = { ...structuredClone(heldAgain), receipt: null };
+  assert.deepEqual(resolveExclusions(held, again, root).excludedRoutes, held, 'null receipt keeps a held-again group held');
+  // Fixture-only receipt: never written to the committed policy or published.
+  again.groups.memory.receipt = { locator, producer: actual };
+  const decision = resolveExclusions(held, again, root);
+  assert.deepEqual(decision.excludedRoutes.pages, []);
+  assert.deepEqual(decision.excludedRoutes.subtrees, [withdrawn], 'releasing memory never releases withdrawn Python');
 });
 
 test('source digest independently matches length-framed raw files, not parsed or normalized content', (t) => {
@@ -141,14 +155,15 @@ test('producer binding refuses missing/ambiguous source, symlinks, dirty lock an
 });
 
 test('reference data override cannot substitute unbound bytes for a released group', () => {
+  const held = { pages: [...heldAgain.pages], subtrees: [...heldAgain.subtrees, ...hold.subtrees] };
   const cfg = structuredClone(release);
-  cfg.groups.memory.receipt = { locator: '/release-evidence/owner-approved#sha256=' + 'a'.repeat(64), producer: producerBinding(cfg.groups.memory, root) };
+  cfg.groups.memory = { ...structuredClone(heldAgain), receipt: { locator, producer: producerBinding(heldAgain, root) } };
   const previous = process.env.REFERENCE_DATA_DIR;
   try {
     process.env.REFERENCE_DATA_DIR = 'unbound-reference-fixture';
-    assert.throws(() => resolveExclusions(hold, cfg, root), /committed reference source directory/);
-    // Null receipts don't change candidate A's behavior for reference fixtures.
-    assert.deepEqual(resolveExclusions(hold, release, root).excludedRoutes.pages, hold.pages);
+    assert.throws(() => resolveExclusions(held, cfg, root), /committed reference source directory/);
+    // Null receipts don't change the committed decision for reference fixtures.
+    assert.deepEqual(resolveExclusions(hold, release, root).excludedRoutes, hold);
   } finally {
     if (previous === undefined) delete process.env.REFERENCE_DATA_DIR;
     else process.env.REFERENCE_DATA_DIR = previous;
