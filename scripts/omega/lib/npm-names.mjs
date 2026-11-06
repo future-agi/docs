@@ -95,7 +95,7 @@ export function mapPackageNames(text, options = {}) {
     if (!prose || prose.isBare(offset) || /^[/#]/.test(out.slice(offset + whole.length))) return name;
     const first = !seen.has(name);
     seen.add(name);
-    return first && !prose.disclosed(offset) ? unpublished(name) : name;
+    return first && !prose.disclosed(offset, name) ? unpublished(name) : name;
   });
   if (report) {
     for (const token of out.match(GUARD_TOKEN) ?? []) {

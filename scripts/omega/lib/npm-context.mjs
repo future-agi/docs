@@ -75,7 +75,7 @@ export function proseContext(text) {
   const boundaries = [0];
   for (const match of text.matchAll(/[.!?](?=\s|$)|\n[ \t]*\n/g)) boundaries.push(match.index + match[0].length);
   boundaries.push(text.length);
-  const disclosed = (index) => {
+  const disclosed = (index, name) => {
     let lo = 0, hi = boundaries.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
@@ -83,7 +83,10 @@ export function proseContext(text) {
       else hi = mid;
     }
     const sentence = text.slice(boundaries[lo - 1], boundaries[lo]);
-    return /\bprivate\b|\bnot\s+published\b/i.test(sentence);
+    // The disclosure must have this package as its subject, not a catalog/draft
+    // elsewhere in the sentence. Package names contain only letters, digits and hyphens.
+    const subject = `(?<![\\w/-])(?:@omega/)?${name}(?![\\w/-])(?:\\s+package)?[\x60*_]*`;
+    return new RegExp(`${subject}(?:\\s*,\\s*which)?\\s+is\\s+[\x60*_]*(?:private\\b|not\\s+published\\b)`, 'i').test(sentence);
   };
   return { isBare, disclosed };
 }

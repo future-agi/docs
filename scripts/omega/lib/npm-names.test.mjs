@@ -316,6 +316,9 @@ const contextCases = [
   ['later prose mention', 'Use @omega/studio. Then @omega/studio runs.\n\nUse @omega/hub; @omega/hub validates.', 'Use ' + phrase('studio') + '. Then studio runs.\n\nUse ' + phrase('hub') + '; hub validates.'],
   ['private sentence', '@omega/studio is `private: true`. Then @omega/studio runs.', 'studio is `private: true`. Then studio runs.'],
   ['not-published sentence', '@omega/hub is not\npublished to npm. Then @omega/hub validates.', 'hub is not\npublished to npm. Then hub validates.'],
+  ['unrelated private catalog is not a disclosure', 'Use @omega/hub to publish a private catalog.', 'Use ' + phrase('hub') + ' to publish a private catalog.'],
+  ['unrelated unpublished draft is not a disclosure', '@omega/hub validates a draft that is not published.', phrase('hub') + ' validates a draft that is not published.'],
+  ['another package disclosure is not this package disclosure', '@omega/studio is private; use @omega/hub.', 'studio is private; use ' + phrase('hub') + '.'],
   ['separate sentence is not a disclosure', 'Other code is private. Use @omega/hub.', 'Other code is private. Use ' + phrase('hub') + '.'],
   ['import line', 'import { server } from "@omega/studio";', '// the studio package is not published to npm in this release and is built from the omega repo'],
   ['fenced code', '~~~ts\nconst name = "@omega/studio";\n~~~\n\nUse @omega/studio.', '~~~ts\nconst name = "studio";\n~~~\n\nUse ' + phrase('studio') + '.']
