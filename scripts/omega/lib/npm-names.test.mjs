@@ -362,3 +362,14 @@ test('unpublished context rule: direct type/specifier fields never become commen
   const out = mapPackageNamesDeep({ importPath: '@omega/studio/tools', importPaths: ['@omega/hub'], type: { text: 'import("@omega/studio").Server' } });
   assert.deepEqual(out, { importPath: 'studio/tools', importPaths: ['hub'], type: { text: 'import("studio").Server' } });
 });
+
+test('registry installs and published imports stay public beside checkout advice', () => {
+  const original = "**Fix.** For an application, run `npm install @future-agi/omega-core@0.1.0` and import from `@future-agi/omega-core`. To run the workspace example unchanged, keep your file inside the checkout, link the workspace package, or import `<checkout>/packages/core/dist/index.js` by absolute path.";
+  const workspaceDirs = new Map([['@omega/core', 'packages/core']]);
+  for (const manager of ['npm install', 'npm add', 'pnpm install', 'pnpm add', 'yarn install', 'yarn add', 'bun install', 'bun add']) {
+    const input = original.replace('npm install', manager);
+    assert.equal(mapPackageNames(input, { workspaceDirs }), input);
+  }
+  assert.equal(mapPackageNames('Run `pnpm add @future-agi/omega-core@0.1.0` inside the checkout; `@omega/core` resolves by name.', { workspaceDirs }),
+    'Run `pnpm add @future-agi/omega-core@0.1.0` inside the checkout; `packages/core` resolves under their workspace names.');
+});

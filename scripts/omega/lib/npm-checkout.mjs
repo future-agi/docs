@@ -30,7 +30,14 @@ export function mapCheckoutNames(text, { workspaceDirs = new Map(), names }) {
     if (!dir) throw new Error(`no workspace manifest for ${internal}; refusing to guess a package directory`);
     return dir;
   };
-  const asPaths = (line) => line.replace(token(), directory);
+  const asPaths = (line) => {
+    // An application install/import can share a sentence with checkout advice. Never
+    // turn its published coordinate into a source directory just because of that advice.
+    const publicRanges = [...line.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+(?:add|install|i)\b[^`\n;&]*|\bimport\s+from\s+`[^`]+`|`(?:import|export)\b[^`]+`/g)]
+      .map((match) => [match.index, match.index + match[0].length]);
+    return line.replace(token(), (name, offset) =>
+      publicRanges.some(([start, end]) => offset >= start && offset < end) ? name : directory(name));
+  };
   // A Markdown soft wrap can separate --filter from its argument. Map the complete text
   // before line-specific rules, retaining whitespace, quoting, ellipses and negation.
   const selectors = text.replace(new RegExp(`(--filter(?:=|\\s+)["']?(?:!?\\.\\.\\.)?!?)(${NAME})(?![A-Za-z0-9_*-])`, 'g'),
