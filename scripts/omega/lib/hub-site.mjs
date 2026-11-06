@@ -23,8 +23,9 @@ export function normalizeHubText(text, stats, { workspaceDirs = new Map() } = {}
   // The approved Markdown is kept byte-exact in the data file. Only its link destination
   // changes to this site's route, like every upstream .md link in the converter.
   const limit = words['spot3.hub-npm-limit'].replace('../../get-started/installation.md', '/docs/omega/get-started/installation');
-  if (!out.includes(limit)) out = out.replace(/^- (?:Omega is not on npm|The CLI and shipped libraries are available on npm|\*\*npm packages: Coming soon\.\*\*)[^\n]*$/m, '- ' + limit);
-  if (!foundCapture || !out.includes(row) || !out.includes(limit)) stats.siteNotes.missing.push('how-to/tools/use-the-omega-hub');
+  if (!out.includes(limit)) out = out.replace(/^- (?:Omega is not on npm|The CLI and shipped libraries are (?:available on npm|not on npm in this release)|\*\*npm packages: Coming soon\.\*\*)[^\n]*$/m, '- ' + limit);
+  const missing = [!foundCapture && 'capture', !out.includes(row) && 'row211', !out.includes(limit) && 'npm-limit'].filter(Boolean);
+  if (missing.length) stats.siteNotes.missing.push('how-to/tools/use-the-omega-hub: ' + missing.join(', '));
   else stats.siteNotes.applied.push('how-to/tools/use-the-omega-hub');
   return out;
 }

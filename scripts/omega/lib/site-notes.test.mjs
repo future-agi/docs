@@ -64,3 +64,13 @@ test('a shortened pinned Hub excerpt is restored from the actual pinned capture'
   assert.equal(restoreHubCapture('Before\n' + short + '\nAfter', original), 'Before\n' + original + '\nAfter');
   assert.throws(() => restoreHubCapture(short, ''), /must be unique/);
 });
+
+test('Hub current prepublication limit is replaced without inventing a new capture', () => {
+  const input = ['```text', '$ omega hub add cafe-chat-page', 'It imports @omega/core.', '```', '',
+    '- The CLI and shipped libraries are not on npm in this release (**Coming soon**), but these checkout-backed Hub entries use workspace imports.', '',
+    sitePolicy.texts['spot3.row211']].join('\n');
+  const stats = newStats();
+  const out = applySiteNotes('how-to/tools/use-the-omega-hub', input, stats, { workspaceDirs: new Map([['@omega/core', 'packages/core']]) });
+  assert.deepEqual(stats.siteNotes.missing, []);
+  assert.ok(out.includes(sitePolicy.texts['spot3.hub-npm-limit'].replace('../../get-started/installation.md', '/docs/omega/get-started/installation')));
+});
