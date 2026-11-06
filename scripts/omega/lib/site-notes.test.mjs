@@ -6,16 +6,21 @@ const newStats = () => ({ siteNotes: { applied: [], missing: [] } });
 const siteText = 'The whole site, the Omega pages and the Future AGI platform pages together, is available to coding agents as ' +
   '[/llms.txt](/llms.txt) (an index of every page) and [/llms-full.txt](/llms-full.txt) (the full text).';
 
-test('index note replaces the current Omega Markdown claim with the whole-site endpoints', () => {
-  const stats = newStats();
-  const suffix = ' [Use these docs from a coding agent](/docs/omega/get-started/coding-agents) sets up coding agents.';
-  const text = '## For coding agents\n\nEvery page is served as Markdown, with `llms.txt`.' + suffix;
-  assert.equal(applySiteNotes('index', text, stats), '## For coding agents\n\n' + siteText + suffix);
-  assert.deepEqual(stats.siteNotes, { applied: ['index'], missing: [] });
-});
+for (const [version, anchor] of [
+  ['current', 'Every page is served as Markdown, with `llms.txt`.'],
+  ['pinned', 'Every page is also served as Markdown, with `llms.txt`.']
+]) {
+  test(`index note replaces the ${version} Omega Markdown claim with the whole-site endpoints`, () => {
+    const stats = newStats();
+    const suffix = ' [Use these docs from a coding agent](/docs/omega/get-started/coding-agents) sets up coding agents.';
+    const text = '## For coding agents\n\n' + anchor + suffix;
+    assert.equal(applySiteNotes('index', text, stats), '## For coding agents\n\n' + siteText + suffix);
+    assert.deepEqual(stats.siteNotes, { applied: ['index'], missing: [] });
+  });
+}
 
 test('a missing index anchor is recorded rather than silently publishing a stale claim', () => {
-  for (const text of ['The source wording changed.', 'Every page is also served as Markdown, with `llms.txt`.']) {
+  for (const text of ['The source wording changed.', 'Every page is now served as Markdown, with `llms.txt`.', 'Every page is served as HTML, with `llms.txt`.']) {
     const stats = newStats();
     assert.equal(applySiteNotes('index', text, stats), text);
     assert.deepEqual(stats.siteNotes, { applied: [], missing: ['index'] });

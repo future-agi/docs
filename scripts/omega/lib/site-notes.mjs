@@ -7,9 +7,9 @@
  * `applySiteNotes`: a few sentences describe files the Omega site serves and this site does
  * not (each page's Markdown twin, Omega's own llms.txt). They are rewritten to say what this
  * site serves: /llms.txt (the index of the whole site, platform and Omega) and
- * /llms-full.txt (its full text). Each note is keyed on the exact text it replaces or sits
- * before; when that text is gone (the Omega page changed), the sync fails and names the note,
- * rather than publishing a stale claim.
+ * /llms-full.txt (its full text). Each note names the exact text it replaces or sits before,
+ * optionally as a list of alternatives for supported source pins. When none is present
+ * (the Omega page changed), the sync fails and names the note rather than publishing a stale claim.
  *
  * `structureCheck`: a page whose Omega source has tab groups, card grids or steps must come
  * out with as many Tabs or CodeGroup, CardGroup and Steps components. The structure travels
@@ -29,7 +29,10 @@ const SITE_LLMS =
 const NOTES = [
   {
     slug: 'index',
-    replace: 'Every page is served as Markdown, with `llms.txt`.',
+    replace: [
+      'Every page is served as Markdown, with `llms.txt`.',
+      'Every page is also served as Markdown, with `llms.txt`.'
+    ],
     with: SITE_LLMS
   },
   {
@@ -50,13 +53,14 @@ const NOTES = [
 export function applySiteNotes(slug, text, stats, options = {}) {
   let out = slug === 'how-to/tools/use-the-omega-hub' ? normalizeHubText(text, stats, options) : text;
   for (const note of NOTES.filter((candidate) => candidate.slug === slug)) {
-    const anchor = note.replace ?? note.before;
-    const at = out.indexOf(anchor);
-    if (at < 0) {
+    const anchors = [note.replace ?? note.before].flat();
+    const anchor = anchors.find((candidate) => out.includes(candidate));
+    if (anchor === undefined) {
       stats.siteNotes.missing.push(slug);
       continue;
     }
-    out = note.replace ? out.replace(note.replace, note.with) : `${out.slice(0, at)}${note.insert}\n${out.slice(at)}`;
+    const at = out.indexOf(anchor);
+    out = note.replace ? out.replace(anchor, note.with) : `${out.slice(0, at)}${note.insert}\n${out.slice(at)}`;
     stats.siteNotes.applied.push(slug);
   }
   const landing = slug === 'deploy/index'
