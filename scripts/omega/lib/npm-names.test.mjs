@@ -53,7 +53,6 @@ test('install commands: npm, pnpm, yarn and bun, with flags, versions and severa
     ['npm i -D @omega/cli', `npm i -D ${CLI}`],
     ['npm install --save @omega/core @omega/memory', `npm install --save ${CORE} @future-agi/omega-memory`],
     ['pnpm add @omega/sdk', 'pnpm add @future-agi/omega-sdk'],
-    ['pnpm --filter @omega/core build', `pnpm --filter ${CORE} build`],
     ['yarn add @omega/core@^1.2.0', `yarn add ${CORE}@^1.2.0`],
     ['bun add @omega/cli@latest', `bun add ${CLI}@latest`],
     ['npx @omega/cli init', `npx ${CLI} init`],
@@ -163,7 +162,7 @@ test('the map is the recorded ship list; the docs home names agree', () => {
   assert.deepEqual(config.homeNames['typescript:omega'], [npmNames.get('@omega/core'), npmNames.get('@omega/sdk')]);
 });
 
-test('UNMAPPED: packages with no recorded name stay as written and are reported with their place', () => {
+test('UNMAPPED: packages absent from ship get release wording and are reported with their place', () => {
   const text = [
     'import { createComputerUseAgent } from "@omega/computer-use-provider";',
     'build `@omega/hub`, `@omega/studio` and `@omega/agent-server` from source; `@omega/studio-protocol` ships.',
@@ -171,21 +170,24 @@ test('UNMAPPED: packages with no recorded name stay as written and are reported 
   ].join('\n');
   const report = newNameReport();
   const out = mapPackageNames(text, { report, where: 'integrations/tools/computer-use' });
-  assert.match(out, /from "@omega\/computer-use-provider"/);
-  assert.match(out, /`@omega\/hub`, `@omega\/studio` and `@omega\/agent-server`/);
+  assert.match(out, /^\/\/ the computer-use provider package is not published to npm in this release and is built from the omega repo/m);
+  for (const name of ['hub', 'studio', 'agent-server', 'core-extra']) assert.ok(out.includes(`the ${name} package, which is not published to npm in this release`));
   assert.match(out, /`@future-agi\/omega-studio-protocol` ships/);
-  assert.match(out, /`@omega\/core-extra` is not `@future-agi\/omega-core`/);
+  assert.doesNotMatch(out, /@omega\//);
   assert.deepEqual([...report.unmapped.keys()].sort(), ['@omega/agent-server', '@omega/computer-use-provider', '@omega/core-extra', '@omega/hub', '@omega/studio']);
   assert.deepEqual([...report.unmapped.get('@omega/hub')], ['integrations/tools/computer-use']);
   assert.equal(report.mapped, 2);
   const lines = describeNameReport(report).join('\n');
-  assert.match(lines, /UNMAPPED \(no recorded publish name; left as written\): @omega\/hub on 1 place\(s\): integrations\/tools\/computer-use/);
+  assert.match(lines, /UNPUBLISHED.*@omega\/hub on 1 place\(s\): integrations\/tools\/computer-use/);
 });
 
-test('scope mentions that are not a package name are reported separately and left alone', () => {
+test('scope mentions are described without implying npm coordinates; malformed names stay visible', () => {
   const text = 'Every `@omega/*` name, `@omega/...`, a bare @omega/ and `@omega/${name}` belong to the scope; also @omega/core-* and @omega/core_x.';
   const report = newNameReport();
-  assert.equal(mapPackageNames(text, { report, where: 'reference/index' }), text);
+  const out = mapPackageNames(text, { report, where: 'reference/index' });
+  assert.match(out, /Omega workspace packages/);
+  assert.match(out, /@omega\/core-\* and @omega\/core_x/);
+  assert.doesNotMatch(out, /@omega\/(?:\*|\.\.\.|\$\{name\})/);
   assert.equal(report.mapped, 0);
   assert.equal(report.unmapped.size, 0);
   assert.ok(report.scope.has('@omega/*'));
@@ -210,4 +212,60 @@ test('other scopes, published names and names glued to a word are not rewritten'
 test('strings only: object keys, numbers and nulls are untouched', () => {
   const value = { '@omega/core': '@omega/core', list: ['@omega/sdk', 1, null, true], nested: { a: undefined } };
   assert.deepEqual(mapPackageNamesDeep(value), { '@omega/core': CORE, list: ['@future-agi/omega-sdk', 1, null, true], nested: { a: undefined } });
+});
+
+// Checkout names are not registry names. Deliberately use a directory unlike the package name.
+const workspaceDirs = new Map([['@omega/core', 'packages/engine'], ['@omega/cli', 'packages/terminal'], ['@omega/sdk', 'packages/client']]);
+const checkoutCases = [
+  ['pnpm filter', 'pnpm --filter @omega/core build', 'pnpm --filter ./packages/engine build'],
+  ['already mapped filter', `pnpm --filter ${CORE} test`, 'pnpm --filter ./packages/engine test'],
+  ['quoted Docker dependency selector', 'RUN pnpm --filter "@omega/cli..." build', 'RUN pnpm --filter "./packages/terminal..." build'],
+  ['multiple selectors', 'pnpm --filter=@omega/core --filter @omega/sdk build', 'pnpm --filter=./packages/engine --filter ./packages/client build'],
+  ['workspace specifier', '"@omega/core": "workspace:*"', '"packages/engine": "workspace:*"'],
+  ['package manifest block', '```json title="package.json"\n{ "name": "@omega/core", "dependencies": { "@omega/sdk": "workspace:*" } }\n```', '```json title="package.json"\n{ "name": "packages/engine", "dependencies": { "packages/client": "workspace:*" } }\n```'],
+  ['workspace globs', '```yaml title="pnpm-workspace.yaml"\npackages:\n  - "@omega/core"\n```', '```yaml title="pnpm-workspace.yaml"\npackages:\n  - "packages/engine"\n```'],
+  ['repository paths', 'packages/@omega/core/src/index.ts', 'packages/engine/src/index.ts'],
+  ['changeset summary, not a forged executable changeset', '"@omega/core": minor', '"packages/engine": minor # directory shown instead of the workspace package name'],
+  ['error, explicitly abbreviated', "Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@omega/sdk'", 'Error [ERR_MODULE_NOT_FOUND]: Cannot find package [workspace name omitted; see packages/client]'],
+  ['git tag, explicitly a description', 'git tag named `@omega/cli@<version>`', 'git tag named `[workspace name omitted; see packages/terminal]@<version>`'],
+  ['checkout resolution', 'Inside the checkout, a file imports `@omega/core` by name.', 'Inside the checkout, a file imports from `<checkout>/packages/engine/dist/index.js` by absolute path.']
+];
+for (const [context, before, after] of checkoutCases) {
+  test(`checkout-local census: ${context}`, () => {
+    assert.equal(mapPackageNames(before, { workspaceDirs }), after);
+    assert.equal(mapPackageNames(after, { workspaceDirs }), after, 'idempotent');
+  });
+}
+
+test('a checkout selector without a matching manifest fails instead of guessing a directory', () => {
+  assert.throws(() => mapPackageNames('pnpm --filter @omega/new-package build', { workspaceDirs }), /workspace.*new-package|new-package.*workspace/i);
+});
+
+test('workspace directory reader derives paths from package manifests, not name suffixes', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { readWorkspaceDirs } = await import('./npm-names.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'omega-names-'));
+  mkdirSync(join(root, 'packages/renamed'), { recursive: true });
+  writeFileSync(join(root, 'packages/renamed/package.json'), JSON.stringify({ name: '@omega/core' }));
+  assert.deepEqual([...readWorkspaceDirs(root)], [['@omega/core', 'packages/renamed']]);
+});
+
+test('unpublished rule follows ship, including future additions, and sidebar stays unscoped', () => {
+  for (const name of ['hub', 'studio', 'agent-server', 'managed-runtime', 'computer-use-provider', 'new-unshipped']) {
+    const full = `@omega/${name}`;
+    assert.equal(npmNames.has(full), false);
+    const display = name.replace(/-provider$/, ' provider');
+    assert.equal(mapPackageNames(full), `the ${display} package, which is not published to npm in this release`);
+    assert.equal(mapPackageNames(full, { context: 'sidebar' }), name);
+    assert.equal(mapPackageNames(`import { x } from '${full}';`), `// the ${display} package is not published to npm in this release and is built from the omega repo`);
+    const next = { ...distribution, ship: { ...distribution.ship, libraries: [...distribution.ship.libraries, full] } };
+    assert.equal(mapPackageNames(full, { distribution: next }), `@future-agi/omega-${name}`);
+    assert.equal(mapPackageNames(`import { x } from '${full}';`, { distribution: next }), `import { x } from '@future-agi/omega-${name}';`);
+  }
+});
+
+test('unpublished multiline imports are replaced by one comment, not a partial declaration', () => {
+  assert.equal(mapPackageNames('import {\n  a,\n  b\n} from "@omega/hub";\nconst n = 1;'), '// the hub package is not published to npm in this release and is built from the omega repo\nconst n = 1;');
 });

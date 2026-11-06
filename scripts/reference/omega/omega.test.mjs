@@ -172,12 +172,12 @@ test('mapShardText writes recorded package names, keeps the layout, and reports 
   const text = namedShard();
   const report = newNameReport();
   const mapped = mapShardText(text, { report, where: 'typescript/omega-core.json' });
-  assert.equal(mapped, text.replaceAll('@omega/core', '@future-agi/omega-core').replaceAll('@omega/memory', '@future-agi/omega-memory').replaceAll('@omega/sdk', '@future-agi/omega-sdk').replaceAll('@omega/cli', '@future-agi/omega'));
+  assert.equal(mapped, text.replaceAll('@omega/core', '@future-agi/omega-core').replaceAll('@omega/memory', '@future-agi/omega-memory').replaceAll('@omega/sdk', '@future-agi/omega-sdk').replaceAll('@omega/cli', '@future-agi/omega').replaceAll('@omega/hub', 'hub').replaceAll('@omega/*', 'Omega workspace packages'));
   assert.equal(mapped.split('\n').length, text.split('\n').length, 'one element per line, as the extractor wrote it');
   const shard = JSON.parse(mapped);
   assert.equal(shard.package.name, '@future-agi/omega-core');
   assert.equal(shard.package.registry.name, '@future-agi/omega-core');
-  assert.equal(shard.package.readme.markdown, '# @future-agi/omega-core\n\n`npm install @future-agi/omega-core`\nSee @omega/hub and @omega/*.');
+  assert.equal(shard.package.readme.markdown, '# @future-agi/omega-core\n\n`npm install @future-agi/omega-core`\nSee hub and Omega workspace packages.');
   assert.deepEqual(shard.symbols[0].importPaths, ['@future-agi/omega-core', '@future-agi/omega-memory/eval']);
   assert.deepEqual(shard.symbols[0].hashes, { signature: '2732f985f65ebc05' });
   assert.deepEqual([...report.unmapped.keys()], ['@omega/hub']);
@@ -220,4 +220,37 @@ test('the step writes publish names, passes the drift check, and --check reprodu
   stale.package.name = '@omega/core';
   writeFileSync(join(data, 'typescript/omega-a.json'), `${JSON.stringify(stale)}\n`);
   assert.equal(syncOmegaReference({ omegaDir: dir, dataDir: data, check: true, env, log: quiet }).differs, true);
+});
+
+test('shards use bare names for unshipped packages, retaining JSON layout and provenance', () => {
+  for (const name of ['hub', 'studio', 'agent-server', 'managed-runtime', 'computer-use-provider', 'future-private']) {
+    const text = JSON.stringify({ name: `@omega/${name}`, importPath: `@omega/${name}/tools`, type: { text: `import("@omega/${name}").A` }, hashes: { signature: 'untouched' } }, null, 2) + '\n';
+    const mapped = mapShardText(text);
+    assert.equal(mapped, text.replaceAll(`@omega/${name}`, name));
+    assert.equal(mapShardText(mapped), mapped);
+  }
+});
+
+test('shard string values retain checkout contexts through JSON escaping', () => {
+  const workspaceDirs = new Map([['@omega/core', 'packages/engine']]);
+  const values = [
+    ['pnpm --filter "@omega/core..." build', 'pnpm --filter "./packages/engine..." build'],
+    ['"@omega/core": "workspace:*"', '"packages/engine": "workspace:*"'],
+    ['```json title="package.json"\n{"name":"@omega/core"}\n```', '```json title="package.json"\n{"name":"packages/engine"}\n```'],
+    ['```yaml title="pnpm-workspace.yaml"\npackages:\n  - "@omega/core"\n```', '```yaml title="pnpm-workspace.yaml"\npackages:\n  - "packages/engine"\n```'],
+    ['packages/@omega/core/src/a.ts', 'packages/engine/src/a.ts'],
+    ['"@omega/core": minor', '"packages/engine": minor # directory shown instead of the workspace package name'],
+    ["Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@omega/core'", 'Error [ERR_MODULE_NOT_FOUND]: Cannot find package [workspace name omitted; see packages/engine]'],
+    ['git tag named `@omega/core@<version>`', 'git tag named `[workspace name omitted; see packages/engine]@<version>`']
+  ];
+  for (const [before, after] of values) {
+    const input = JSON.stringify({ readme: { markdown: before } }, null, 2) + '\n';
+    assert.equal(mapShardText(input, { workspaceDirs }), JSON.stringify({ readme: { markdown: after } }, null, 2) + '\n');
+  }
+});
+
+test('shard policy follows the distribution when a formerly private package ships', async () => {
+  const { distribution } = await import('../../omega/lib/npm-names.mjs');
+  const next = { ...distribution, ship: { ...distribution.ship, libraries: [...distribution.ship.libraries, '@omega/hub'] } };
+  assert.equal(mapShardText('{"name":"@omega/hub"}\n', { distribution: next }), '{"name":"@future-agi/omega-hub"}\n');
 });
