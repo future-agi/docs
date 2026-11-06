@@ -38,6 +38,7 @@ import { escapeMdxText, plainText } from './lib/inline.mjs';
 import { applyExclusions, excludedLinks, excludedSlugs, isExcluded } from './lib/excluded.mjs';
 import { createLinkRewriter, newLinkReport } from './lib/links.mjs';
 import { buildNavigation, navigationModule } from './lib/nav.mjs';
+import { describeNameReport, mapPackageNamesDeep, newNameReport } from './lib/npm-names.mjs';
 import { buildOmegaSite, omegaCommit, readOmegaSite } from './lib/omega-site.mjs';
 import { applyOutput, compareOutput, writeStaged } from './lib/output.mjs';
 import { badgeFields, describe, endsWithColon, firstProse, loadBadgeWording, metaDescription } from './lib/page-meta.mjs';
@@ -210,7 +211,13 @@ async function main() {
     const stage = path.join(temp, 'stage');
     console.log(`omega: building the Omega site at ${info.commit.slice(0, 12)} …`);
     buildOmegaSite(omegaDir, siteDir, info.commit);
-    const { pages } = await readOmegaSite(siteDir);
+    const { pages: omegaPages } = await readOmegaSite(siteDir);
+    // Omega's workspace names (@omega/<name>) are not what it publishes under: every recorded
+    // package name in a page's title, lead, headings and twin becomes its publish name before
+    // anything is derived from them, so the lead still matches the body, a heading's id follows
+    // its text and the sidebar, the frontmatter and every anchor agree. See lib/npm-names.mjs.
+    const nameReport = newNameReport();
+    const pages = omegaPages.map((page) => mapPackageNamesDeep(page, { report: nameReport, where: page.slug }));
     const routes = planRoutes(pages);
     // Cookbook recipes are titled and referred to by name on this site, not by list number.
     for (const page of pages) if (isRecipeSlug(page.slug)) page.title = recipeTitle(page.title);
@@ -313,7 +320,9 @@ async function main() {
     }
 
     const navigation = await buildNavigation({ omegaDir, pages, hrefOf: (slug) => routes.get(slug).href, emptySlugs, excludedSlugs: excludedSlugs() });
-    await writeStaged(stage, NAV_FILE, navigationModule({ sections: navigation.sections, repo: REPO, commit: info.commit }));
+    // The sidebar labels come from Omega's own NAV as well as from page titles.
+    const sections = mapPackageNamesDeep(navigation.sections, { report: nameReport, where: 'sidebar' });
+    await writeStaged(stage, NAV_FILE, navigationModule({ sections, repo: REPO, commit: info.commit }));
 
     const excluded = pages.filter((page) => isExcluded(page.slug)).map((page) => page.slug);
     const lock = { repo: REPO, commit: info.commit, tree: info.tree, pages: pages.length - excluded.length, ...(excluded.length ? { excluded } : {}), generatedAt: new Date().toISOString() };
@@ -335,10 +344,7 @@ async function main() {
         `${navigation.hidden.size} left out as unlisted (${emptySlugs.size} with an empty body, of them ${emptyStubs} of the ${stubs} stubs; ${retired} retired; still generated)`
     );
     console.log(`omega: ${stats.codeBlocks} code blocks, ${stats.mermaid} mermaid diagrams, ${stats.details} details blocks, callouts: ${callouts || 'none'}`);
-    console.log(`omega: npm examples: ${stats.npmNames.rewritten} specifiers mapped to recorded publish names; ${stats.npmNames.unmapped.length} UNMAPPED (unchanged)`);
-    for (const item of stats.npmNames.unmapped) {
-      console.warn(`  UNMAPPED ${item.page}: example line ${item.line}: ${item.specifier}`);
-    }
+    for (const line of describeNameReport(nameReport)) console.log(`omega: npm names: ${line}`);
     const structure = stats.structure;
     console.log(
       `omega: structure: ${structure.tabGroups} tab groups (${structure.tabs} tabs; ${structure.codeGroups} as code groups), ` +

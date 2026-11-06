@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { anchorMapFor } from './headings.mjs';
+import {
+  classifyRemaining,
+  describeNameReport,
+  distribution,
+  mapPackageNames,
+  mapPackageNamesDeep,
+  newNameReport,
+  npmNames
+} from './npm-names.mjs';
+import { metaDescription } from './page-meta.mjs';
+import { dropLeadParagraph } from './twin.mjs';
+
+const CORE = '@future-agi/omega-core';
+const CLI = '@future-agi/omega';
+
+const forms = [
+  ['named import', "import { tool } from '@omega/core';", `import { tool } from '${CORE}';`],
+  ['default import', 'import Omega from "@omega/sdk";', 'import Omega from "@future-agi/omega-sdk";'],
+  ['namespace import', "import * as core from '@omega/core';", `import * as core from '${CORE}';`],
+  ['side-effect import', "import '@omega/core';", `import '${CORE}';`],
+  ['multiline import', "import {\n  tool,\n  agent\n} from\n  '@omega/core';", `import {\n  tool,\n  agent\n} from\n  '${CORE}';`],
+  ['type import', "import type { Tool } from '@omega/core';", `import type { Tool } from '${CORE}';`],
+  ['inline type import', "import { type Tool, tool } from '@omega/core';", `import { type Tool, tool } from '${CORE}';`],
+  ['require', "const core = require('@omega/core');", `const core = require('${CORE}');`],
+  ['dynamic import', "const core = await import('@omega/core');", `const core = await import('${CORE}');`],
+  ['template-literal dynamic import', 'await import(`@omega/core`);', `await import(\`${CORE}\`);`],
+  ['type expression', "type Tool = import('@omega/core').Tool;", `type Tool = import('${CORE}').Tool;`],
+  ['import equals', "import core = require('@omega/core');", `import core = require('${CORE}');`],
+  ['re-export', "export { tool } from '@omega/core';", `export { tool } from '${CORE}';`],
+  ['export all with a subpath', "export * from '@omega/core/testing';", `export * from '${CORE}/testing';`],
+  ['subpath', "import { x } from '@omega/memory/backends';", "import { x } from '@future-agi/omega-memory/backends';"],
+  ['the CLI is @future-agi/omega', "import '@omega/cli';", `import '${CLI}';`],
+  ['the CLI with a subpath', "import '@omega/cli/bin';", `import '${CLI}/bin';`],
+  ['a comment', '// uses @omega/core for the agent', `// uses ${CORE} for the agent`]
+];
+for (const [label, before, after] of forms) {
+  test(`specifier form, ${label}: only the package prefix changes`, () => {
+    const report = newNameReport();
+    assert.equal(mapPackageNames(before, { report }), after);
+    assert.equal(report.mapped, 1);
+    assert.equal(report.unmapped.size + report.scope.size + report.other.size, 0);
+    assert.equal(mapPackageNames(after), after, 'idempotent');
+  });
+}
+
+test('install commands: npm, pnpm, yarn and bun, with flags, versions and several packages', () => {
+  const cases = [
+    ['npm install @omega/core', `npm install ${CORE}`],
+    ['npm i -D @omega/cli', `npm i -D ${CLI}`],
+    ['npm install --save @omega/core @omega/memory', `npm install --save ${CORE} @future-agi/omega-memory`],
+    ['pnpm add @omega/sdk', 'pnpm add @future-agi/omega-sdk'],
+    ['pnpm --filter @omega/core build', `pnpm --filter ${CORE} build`],
+    ['yarn add @omega/core@^1.2.0', `yarn add ${CORE}@^1.2.0`],
+    ['bun add @omega/cli@latest', `bun add ${CLI}@latest`],
+    ['npx @omega/cli init', `npx ${CLI} init`],
+    ['node_modules/@omega/core/dist/index.js', `node_modules/${CORE}/dist/index.js`]
+  ];
+  for (const [before, after] of cases) assert.equal(mapPackageNames(before), after, before);
+  // A fenced shell block and the same words in prose are handled alike.
+  const doc = ['Run `npm install @omega/core`, then:', '```sh', 'pnpm add @omega/core @omega/memory', '```'].join('\n');
+  assert.equal(mapPackageNames(doc), ['Run `npm install ' + CORE + '`, then:', '```sh', `pnpm add ${CORE} @future-agi/omega-memory`, '```'].join('\n'));
+});
+
+test('inline code, prose punctuation, links, tables and headings', () => {
+  const text = [
+    '## `@omega/core` value exports',
+    'Use `@omega/core`, `@omega/memory` and (@omega/sdk). It is @omega/core: see @omega/sdk.',
+    'See [`@omega/memory`](/docs/omega/reference/packages/memory) and [@omega/sdk#OmegaClientOptions.timeout](#x).',
+    '| Package | Role |',
+    '| `@omega/gateway` | Routes models |'
+  ].join('\n');
+  const out = mapPackageNames(text);
+  assert.equal(
+    out,
+    [
+      '## `@future-agi/omega-core` value exports',
+      'Use `@future-agi/omega-core`, `@future-agi/omega-memory` and (@future-agi/omega-sdk). It is @future-agi/omega-core: see @future-agi/omega-sdk.',
+      'See [`@future-agi/omega-memory`](/docs/omega/reference/packages/memory) and [@future-agi/omega-sdk#OmegaClientOptions.timeout](#x).',
+      '| Package | Role |',
+      '| `@future-agi/omega-gateway` | Routes models |'
+    ].join('\n')
+  );
+});
+
+test('escape sequences in JSON and JS strings do not hide a package name', () => {
+  assert.equal(mapPackageNames('"a\\n@omega/core\\tb @omega/sdk"'), `"a\\n${CORE}\\tb @future-agi/omega-sdk"`);
+  assert.equal(mapPackageNames('"\\"@omega/core\\""'), `"\\"${CORE}\\""`);
+});
+
+test('reference metadata: package name, registry, import paths, signatures, readme and diagnostics', () => {
+  const shard = {
+    package: { id: 'typescript:omega-core', name: '@omega/core', registry: { kind: 'none', name: '@omega/core', published: false } },
+    modules: [{ id: 'm', importPath: '@omega/core/framework', summary: 'Types for @omega/core' }],
+    symbols: [{ id: 'typescript:omega-core/index/A', importPaths: ['@omega/core', '@omega/memory'], type: { text: 'import("@omega/core").A' }, source: { path: 'packages/core/src/a.ts' } }],
+    readme: { markdown: '# @omega/core\n\n`npm install @omega/core`\n@omega/memory is below' },
+    diagnostics: [{ message: '@omega/core re-exports it' }]
+  };
+  const report = newNameReport();
+  const out = mapPackageNamesDeep(shard, { report, where: 'shard' });
+  assert.equal(out.package.name, CORE);
+  assert.equal(out.package.registry.name, CORE);
+  assert.equal(out.modules[0].importPath, `${CORE}/framework`);
+  assert.equal(out.modules[0].summary, `Types for ${CORE}`);
+  assert.deepEqual(out.symbols[0].importPaths, [CORE, '@future-agi/omega-memory']);
+  assert.equal(out.symbols[0].type.text, `import("${CORE}").A`);
+  assert.equal(out.readme.markdown, `# ${CORE}\n\n\`npm install ${CORE}\`\n@future-agi/omega-memory is below`);
+  assert.equal(out.diagnostics[0].message, `${CORE} re-exports it`);
+  // Paths, ids and other fields are not package names: nothing else changes.
+  assert.equal(out.package.id, shard.package.id);
+  assert.equal(out.symbols[0].source.path, 'packages/core/src/a.ts');
+  assert.notEqual(out, shard);
+  assert.equal(shard.package.name, '@omega/core', 'the input is not modified');
+  assert.equal(report.mapped, 11);
+});
+
+test('frontmatter: a description with an install command, and the meta description cut from the mapped text', () => {
+  const lead =
+    'Build Omega from source and check that it runs, before you start the quickstart. Nothing is on npm yet: every package is private. Run npm install @omega/core to see.';
+  const mapped = mapPackageNames(lead);
+  assert.match(mapped, /npm install @future-agi\/omega-core to see\.$/);
+  assert.doesNotMatch(mapped, /@omega\//);
+  const short = metaDescription(mapped.repeat(2));
+  assert.ok(short === null || !/@omega\//.test(short));
+});
+
+test('the lead still matches the body once both are mapped, and not otherwise', () => {
+  const lead = 'Import `@omega/core` to define an agent.';
+  const body = 'Import `@omega/core` to define an agent.\n\n## Next\n';
+  assert.equal(dropLeadParagraph(mapPackageNames(body), mapPackageNames(lead)).leadInBody, false);
+  assert.match(dropLeadParagraph(mapPackageNames(body), mapPackageNames(lead)).description, /@future-agi\/omega-core/);
+  assert.equal(dropLeadParagraph(mapPackageNames(body), mapPackageNames(lead)).body.trim(), '## Next');
+  // Half-mapped input keeps the lead paragraph in the body: that is why the mapping runs on all of them.
+  assert.match(dropLeadParagraph(mapPackageNames(body), lead).body, /Import/);
+});
+
+test('a heading that holds a package name keeps its incoming anchors', () => {
+  const omegaHeadings = [
+    { depth: 1, id: 'title', text: 'Packages' },
+    { depth: 2, id: 'omegacore-value-exports', text: '`@omega/core` value exports' }
+  ];
+  const siteHeadings = [
+    { depth: 2, slug: 'future-agiomega-core-value-exports', text: `${CORE} value exports` }
+  ];
+  const mapped = mapPackageNamesDeep(omegaHeadings);
+  const { map } = anchorMapFor(mapped, siteHeadings);
+  assert.equal(map.get('omegacore-value-exports'), 'future-agiomega-core-value-exports');
+  // Without mapping Omega's heading text the anchor would no longer resolve.
+  assert.equal(anchorMapFor(omegaHeadings, siteHeadings).map.has('omegacore-value-exports'), false);
+});
+
+test('the map is the recorded ship list; the docs home names agree', () => {
+  assert.equal(npmNames.size, distribution.ship.libraries.length + 1);
+  for (const name of distribution.ship.libraries) assert.equal(npmNames.get(name), `${distribution.names.npm}-${name.slice('@omega/'.length)}`);
+  assert.equal(npmNames.get('@omega/cli'), '@future-agi/omega');
+  assert.equal(distribution.names.npm, '@future-agi/omega');
+  assert.match(distribution.decision, /ruling 711/);
+  assert.deepEqual(distribution.thirdPartyHeld.npm, ['@omega/*']);
+  const config = JSON.parse(readFileSync(new URL('../../reference/reference.config.json', import.meta.url), 'utf8'));
+  assert.deepEqual(config.homeNames['typescript:omega'], [npmNames.get('@omega/core'), npmNames.get('@omega/sdk')]);
+});
+
+test('UNMAPPED: packages with no recorded name stay as written and are reported with their place', () => {
+  const text = [
+    'import { createComputerUseAgent } from "@omega/computer-use-provider";',
+    'build `@omega/hub`, `@omega/studio` and `@omega/agent-server` from source; `@omega/studio-protocol` ships.',
+    '`@omega/core-extra` is not `@omega/core`.'
+  ].join('\n');
+  const report = newNameReport();
+  const out = mapPackageNames(text, { report, where: 'integrations/tools/computer-use' });
+  assert.match(out, /from "@omega\/computer-use-provider"/);
+  assert.match(out, /`@omega\/hub`, `@omega\/studio` and `@omega\/agent-server`/);
+  assert.match(out, /`@future-agi\/omega-studio-protocol` ships/);
+  assert.match(out, /`@omega\/core-extra` is not `@future-agi\/omega-core`/);
+  assert.deepEqual([...report.unmapped.keys()].sort(), ['@omega/agent-server', '@omega/computer-use-provider', '@omega/core-extra', '@omega/hub', '@omega/studio']);
+  assert.deepEqual([...report.unmapped.get('@omega/hub')], ['integrations/tools/computer-use']);
+  assert.equal(report.mapped, 2);
+  const lines = describeNameReport(report).join('\n');
+  assert.match(lines, /UNMAPPED \(no recorded publish name; left as written\): @omega\/hub on 1 place\(s\): integrations\/tools\/computer-use/);
+});
+
+test('scope mentions that are not a package name are reported separately and left alone', () => {
+  const text = 'Every `@omega/*` name, `@omega/...`, a bare @omega/ and `@omega/${name}` belong to the scope; also @omega/core-* and @omega/core_x.';
+  const report = newNameReport();
+  assert.equal(mapPackageNames(text, { report, where: 'reference/index' }), text);
+  assert.equal(report.mapped, 0);
+  assert.equal(report.unmapped.size, 0);
+  assert.ok(report.scope.has('@omega/*'));
+  assert.ok(report.scope.has('@omega/...'));
+  assert.ok(report.scope.has('@omega/'));
+  assert.ok(report.scope.has('@omega/${name}'));
+  assert.deepEqual(classifyRemaining('@omega/hub](/x)'), { kind: 'unmapped', key: '@omega/hub' });
+  assert.deepEqual(classifyRemaining('@omega/*'), { kind: 'scope', key: '@omega/*' });
+});
+
+test('other scopes, published names and names glued to a word are not rewritten', () => {
+  const text = '@other/core @future-agi/omega-core name@omega/core MY@omega/sdk @OMEGA/core';
+  const report = newNameReport();
+  assert.equal(mapPackageNames(text, { report }), text);
+  assert.equal(report.mapped, 0);
+  // The guard is case-insensitive and sees the glued names; they are listed, not hidden.
+  assert.ok(report.other.has('@omega/core'));
+  assert.ok(report.other.has('@omega/sdk'));
+  assert.ok(report.other.has('@OMEGA/core'));
+});
+
+test('strings only: object keys, numbers and nulls are untouched', () => {
+  const value = { '@omega/core': '@omega/core', list: ['@omega/sdk', 1, null, true], nested: { a: undefined } };
+  assert.deepEqual(mapPackageNamesDeep(value), { '@omega/core': CORE, list: ['@future-agi/omega-sdk', 1, null, true], nested: { a: undefined } });
+});

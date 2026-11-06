@@ -20,7 +20,6 @@
 
 import { mermaidCompat, withAccessibleTitle, withOmegaClasses } from './mermaid.mjs';
 import { infoTitle, stripAnnotationMarker } from './provenance.mjs';
-import { rewriteNpmSpecifiers } from './npm-specifiers.mjs';
 
 const stripIndent = (line, width) => {
   let index = 0;
@@ -55,8 +54,7 @@ export function renderFence({ line, indent, info, body, closer }, ctx) {
   ctx.stats.codeBlocks += 1;
   const frame = index === null ? null : frameAt(ctx, index, info);
   if (infoTitle(info)) ctx.stats.code.titled += 1;
-  const annotated = frame?.annotated ? body.map(stripAnnotationMarker) : body;
-  const code = annotated.length === 0 ? [] : rewriteNpmSpecifiers(annotated.join('\n'), { language, stats: ctx.stats.npmNames, page: ctx.page }).split('\n');
+  const code = frame?.annotated ? body.map(stripAnnotationMarker) : body;
   if (frame?.annotated) ctx.stats.code.annotated += 1;
   const fence = [line, ...code, closer];
   if (!frame || (!frame.title && !frame.caption)) return { lines: fence, mermaid: false };
