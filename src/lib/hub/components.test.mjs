@@ -187,7 +187,7 @@ test('with no public repository /hub lists all 27 entries with their manifest wo
     assert.doesNotMatch(card, /class="hub-num"|hub-tier|installs in the last|> likes</, `${entry.id}: no registry facts`);
   }
   assert.ok(html.includes('In the omega repository'));
-  assert.ok(html.includes('<code>hub/</code> folder (<span>Source: Coming soon</span>)'));
+  assert.ok(html.includes('<code>hub/</code> folder of the omega repository (<span>Source: Coming soon</span>)'));
   assert.equal(html.split('Source: Coming soon').length - 1, catalogue.entries.length + 1);
   assert.doesNotMatch(html, /github\.com\/future-agi\/omega|\/tree\/|and links to its source/);
   assert.ok(!html.includes(catalogue.commit.slice(0, 8)));
