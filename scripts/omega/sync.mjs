@@ -33,7 +33,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { convertBody, newStats, tidy } from './lib/convert.mjs';
 import { isRecipeSlug, recipeTitle, recipesFrom } from './lib/cookbook-names.mjs';
-import { anchorMapFor, createHeadingReader } from './lib/headings.mjs';
+import { anchorMapFor, createPageReader } from './lib/headings.mjs';
 import { escapeMdxText, plainText } from './lib/inline.mjs';
 import { applyExclusions, excludedLinks, excludedSlugs, isExcluded } from './lib/excluded.mjs';
 import { createLinkRewriter, newLinkReport } from './lib/links.mjs';
@@ -233,7 +233,7 @@ async function main() {
       if (page.url) bySitePath.set(page.url, page);
     }
     const assetExists = (sitePath) => existsSync(path.join(siteDir, ...sitePath.split('/')));
-    const readHeadings = await createHeadingReader();
+    const readPage = await createPageReader();
     const provenance = await createProvenance({ omegaDir, publicRepository });
     const wording = await loadBadgeWording(omegaDir);
     // Each page's source, for its code provenance and the structure check.
@@ -257,9 +257,9 @@ async function main() {
     for (const page of pages) {
       const body = renderBody(page, firstPass(page, newLinkReport()), newStats(), codeOf(page), recipes, workspaceDirs);
       try {
-        const headings = await readHeadings(body, page.slug);
+        const { headings, ids } = await readPage(body, page.slug);
         siteHeadings.set(page.slug, headings);
-        anchorMaps.set(page.slug, anchorMapFor(page.headings, headings));
+        anchorMaps.set(page.slug, anchorMapFor(page.headings, headings, ids));
       } catch (error) {
         const where = error.line ? `:${error.line}:${error.column}` : '';
         failures.push(`${PAGES_DIR}/${routes.get(page.slug).file}${where} (body) ${error.reason ?? error.message}`);
@@ -270,8 +270,8 @@ async function main() {
     }
 
     for (const page of retained) {
-      const headings = await readHeadings(page.content.replace(/^---\n[\s\S]*?\n---\n/, ''), page.slug);
-      anchorMaps.set(page.slug, { map: new Map(), siteIds: new Set(headings.map((h) => h.slug)) });
+      const { ids } = await readPage(page.content.replace(/^---\n[\s\S]*?\n---\n/, ''), page.slug);
+      anchorMaps.set(page.slug, { map: new Map(), siteIds: ids });
       await writeStaged(stage, `${PAGES_DIR}/${page.slug}.mdx`, page.content);
     }
 
@@ -294,7 +294,7 @@ async function main() {
       const body = renderBody(page, rewriter(page, report), stats, codeOf(page), recipes, workspaceDirs);
       const missing = structureCheck(sources.get(page.slug), body);
       if (missing) structureFailures.push(`${page.slug}: ${missing}`);
-      const headings = await readHeadings(body, page.slug).catch((error) => {
+      const { headings } = await readPage(body, page.slug).catch((error) => {
         throw new Error(`page ${page.slug} does not compile after link rewriting: ${error.reason ?? error.message}`);
       });
       const before = siteHeadings.get(page.slug).map((heading) => heading.slug).join('\n');

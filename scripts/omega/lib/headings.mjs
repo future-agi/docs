@@ -31,11 +31,26 @@ async function loadPipeline() {
   }
 }
 
-/**
- * A function that compiles one MDX body (no frontmatter) and returns its headings as
- * [{ depth, slug, text }], or throws with the position of the first MDX error.
- */
-export async function createHeadingReader() {
+/** Collect actual rendered ids, not anchor-shaped text inside code or escaped HTML. */
+function rehypePageIds() {
+  return (tree, file) => {
+    const ids = new Set();
+    const visit = (node) => {
+      if (node.type === 'element' && typeof node.properties?.id === 'string') ids.add(node.properties.id);
+      if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
+        for (const attribute of node.attributes ?? []) {
+          if (attribute.type === 'mdxJsxAttribute' && attribute.name === 'id' && typeof attribute.value === 'string') ids.add(attribute.value);
+        }
+      }
+      for (const child of node.children ?? []) visit(child);
+    };
+    visit(tree);
+    file.data.omegaIds = ids;
+  };
+}
+
+/** Compile one MDX body and return its headings plus all static rendered ids. */
+export async function createPageReader() {
   const pipeline = await loadPipeline();
   const processor = pipeline.createProcessor({
     format: 'mdx',
@@ -44,14 +59,21 @@ export async function createHeadingReader() {
     remarkPlugins: [pipeline.remarkGfm, pipeline.remarkSmartypants],
     rehypePlugins: [
       [pipeline.rehypeRaw, { passThrough: pipeline.nodeTypes }],
-      [pipeline.rehypeHeadingIds, { experimentalHeadingIdCompat: false }]
+      [pipeline.rehypeHeadingIds, { experimentalHeadingIdCompat: false }],
+      rehypePageIds
     ]
   });
-  return async function readHeadings(body, name) {
+  return async function readPage(body, name) {
     const file = new pipeline.VFile({ path: `${name}.mdx`, value: body });
     await processor.process(file);
-    return file.data.astro?.headings ?? [];
+    return { headings: file.data.astro?.headings ?? [], ids: file.data.omegaIds };
   };
+}
+
+/** Compile a body and return only its headings, preserving the heading-reader API. */
+export async function createHeadingReader() {
+  const readPage = await createPageReader();
+  return async (body, name) => (await readPage(body, name)).headings;
 }
 
 /** Text reduced to letters and digits, so smartypants and punctuation do not matter. */
@@ -67,7 +89,7 @@ const headingKey = (text) =>
  * the rendered source can differ in which headings they hold. The first depth-1 heading is
  * the title the layout draws: it maps to '' (link to the top of the page).
  */
-export function anchorMapFor(omegaHeadings, siteHeadings) {
+export function anchorMapFor(omegaHeadings, siteHeadings, siteIds = siteHeadings.map((heading) => heading.slug)) {
   const byKey = new Map();
   for (const heading of siteHeadings) {
     const key = headingKey(heading.text);
@@ -91,5 +113,5 @@ export function anchorMapFor(omegaHeadings, siteHeadings) {
       if (!map.has(heading.id)) map.set(heading.id, ids[count]);
     }
   }
-  return { map, siteIds: new Set(siteHeadings.map((heading) => heading.slug)) };
+  return { map, siteIds: new Set(siteIds) };
 }

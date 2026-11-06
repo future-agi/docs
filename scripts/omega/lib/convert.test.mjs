@@ -9,8 +9,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { convertBody, newStats, tidy } from './convert.mjs';
 import { recipeCardTitle, recipeTitle, recipesFrom } from './cookbook-names.mjs';
-import { createHeadingReader } from './headings.mjs';
+import { anchorMapFor, createHeadingReader, createPageReader } from './headings.mjs';
 import { plainText } from './inline.mjs';
+import { createLinkRewriter, newLinkReport } from './links.mjs';
 import { markerLine } from './markers.mjs';
 import { sourceFences } from './provenance.mjs';
 import { structureCheck } from './site-notes.mjs';
@@ -191,6 +192,55 @@ test('a CLI flag in prose keeps its two hyphens in the text, the heading id and 
   const [heading] = await readHeadings(out, 'flags');
   assert.equal(heading.text, 'omega permissions approve --expires-at accepts text');
   assert.equal(heading.slug, 'omega-permissions-approve---expires-at-accepts-text');
+});
+
+test('installation compatibility anchors remain real MDX destinations', async () => {
+  const alias = 'your-own-agent-file-until-the-packages-are-published';
+  const { out } = convert([`<a id="${alias}"></a>`, '', '## Your own agent file', '', 'Use your own agent.']);
+  assert.match(out, new RegExp(`^<a id="${alias}"></a>`, 'm'));
+  assert.doesNotMatch(out, /\\<a/);
+  const readPage = await createPageReader();
+  const { headings, ids } = await readPage(out, 'installation-alias');
+  assert.deepEqual(headings.map((heading) => heading.slug), ['your-own-agent-file']);
+  assert.deepEqual(await readHeadings(out, 'installation-alias'), headings);
+  assert.ok(ids.has(alias), 'the compiled MDX has a real alias id');
+  assert.ok(ids.has('your-own-agent-file'));
+  const entry = anchorMapFor([{ depth: 2, id: 'your-own-agent-file', text: 'Your own agent file' }], headings, ids);
+  const target = { slug: 'get-started/installation', markdown: 'get-started/installation.md' };
+  const rewriter = createLinkRewriter({
+    bySitePath: new Map([[target.markdown, target]]),
+    routes: new Map([[target.slug, { href: `/docs/omega/${target.slug}` }]]),
+    mapAnchor: (slug, anchor) => entry.map.get(anchor) ?? (entry.siteIds.has(anchor) ? anchor : null),
+    assetExists: () => false
+  });
+  const report = newLinkReport();
+  for (const [slug, relative] of [
+    ['help/troubleshooting/install-and-build', '../../get-started/installation.md'],
+    ['tutorials/share-your-agent', '../get-started/installation.md']
+  ]) {
+    const rewrite = rewriter({ slug, markdown: `${slug}.md` }, report);
+    for (let i = 0; i < 2; i += 1) assert.equal(rewrite(`${relative}#${alias}`), `/docs/omega/${target.slug}#${alias}`);
+  }
+  assert.equal(report.internal, 4);
+  assert.deepEqual(report.unresolvedAnchors, []);
+});
+
+test('anchor preservation leaves examples and arbitrary HTML escaped or in code', async () => {
+  const { out } = convert([
+    '```html', '<a id="fenced-alias"></a>', '```', '',
+    '`<a id="inline-alias"></a>`', '',
+    '<a id="event-alias" onclick="run()"></a>', '',
+    '<a id="link-alias" href="/somewhere"></a>', '',
+    '<a id="content-alias">visible text</a>', '',
+    '<a id="{expression}"></a>', '',
+    '  <a id="valid-alias"></a>'
+  ]);
+  assert.match(out, /```html\n<a id="fenced-alias"><\/a>\n```/);
+  assert.match(out, /`<a id="inline-alias"><\/a>`/);
+  assert.match(out, /\\<a id="event-alias"/);
+  const readPage = await createPageReader();
+  const { ids } = await readPage(out, 'anchor-examples');
+  assert.deepEqual([...ids], ['valid-alias']);
 });
 
 test('the Diagram label becomes the chart accTitle, and Omega node classes get a classDef', () => {

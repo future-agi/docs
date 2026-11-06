@@ -32,6 +32,8 @@ const HEADING = /^ {0,3}#{1,6}(\s|$)/;
 const DETAILS_OPEN = /^(\s*)<details(\s+open)?>\s*(?:<summary>(.*?)<\/summary>)?\s*$/i;
 const SUMMARY = /^(\s*)<summary>(.*?)<\/summary>\s*$/i;
 const DETAILS_CLOSE = /^(\s*)<\/details>\s*$/i;
+// Only standalone, empty aliases with a literal slug id bypass ordinary HTML escaping.
+const ANCHOR_ALIAS = /^ {0,3}<a id="[A-Za-z][A-Za-z0-9_-]*"><\/a>\s*$/;
 const TABLE_ROW = /^\s*\|/;
 
 /** How each GitHub alert kind is drawn with the site's components. */
@@ -134,6 +136,14 @@ export function convertLines(lines, ctx) {
       }
       out.push(...convertQuote(body, quote[1], ctx));
       index = end;
+      continue;
+    }
+
+    if (ANCHOR_ALIAS.test(line)) {
+      flush();
+      blankLine(out);
+      out.push(line.trim(), '');
+      index += 1;
       continue;
     }
 
