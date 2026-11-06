@@ -1,0 +1,149 @@
+---
+title: "DeepSeek (traceAI)"
+description: "Trace DeepSeek chat and reasoner calls in Future AGI with traceAI-deepseek: install, register, instrument the OpenAI client, and read cache tokens."
+---
+
+## About
+
+The `traceAI-deepseek` package traces chat completions sent to the DeepSeek API. DeepSeek is OpenAI-compatible, so you keep using the official `openai` client with `base_url="https://api.deepseek.com/v1"`, and `DeepSeekInstrumentor` records each call as an LLM span with DeepSeek-specific extras: prompt cache hit and miss tokens, reasoning tokens, and `reasoning_content` from `deepseek-reasoner`.
+
+<Note>
+The instrumentor patches the OpenAI client class that `DeepSeek` is reached through, but only records calls whose `base_url` matches `deepseek.com`. Other OpenAI-client traffic in the same process (for example plain OpenAI calls) is passed through untraced by this package. Use [traceAI-openai](/docs/integrations/traceai/openai) for that traffic.
+</Note>
+
+<Warning>
+Version 0.1.0 has two defects you should know before enabling it in production. A request that includes a `system` message produces no span, and `stream=True` raises a `TypeError` while you iterate the stream. Both were reproduced against a mocked DeepSeek endpoint. See [Known limitations](#known-limitations-in-010). Use non-streaming calls without a system message until they are fixed.
+</Warning>
+
+
+## Prerequisites
+
+| Requirement | Value |
+| --- | --- |
+| Python | >= 3.10 |
+| Package | `traceAI-deepseek` (PyPI, version 0.1.0) |
+| Client library | `openai >= 1.0.0` |
+| Future AGI keys | `FI_API_KEY` and `FI_SECRET_KEY` |
+| DeepSeek key | `DEEPSEEK_API_KEY` |
+
+## 1. Install
+
+```bash
+pip install traceAI-deepseek openai
+```
+
+---
+
+## 2. Set environment variables
+
+Create API keys in Future AGI, then export them next to your DeepSeek key. See [environment variables](/docs/sdk/tracing/environment-variables) for the full list, including `FI_BASE_URL` for self-hosted deployments.
+
+```python
+import os
+
+os.environ["FI_API_KEY"] = "your-futureagi-api-key"
+os.environ["FI_SECRET_KEY"] = "your-futureagi-secret-key"
+os.environ["DEEPSEEK_API_KEY"] = "your-deepseek-api-key"
+```
+
+---
+
+## 3. Register a trace provider
+
+`register()` creates the Observe project (if it does not exist yet) and returns the tracer provider that exports spans to Future AGI. See the [`register()` reference](/docs/sdk/tracing/register).
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="deepseek_project",
+)
+```
+
+---
+
+## 4. Instrument
+
+Create the instrumentor and pass the provider from step 3.
+```python
+from traceai_deepseek import DeepSeekInstrumentor
+
+DeepSeekInstrumentor().instrument(tracer_provider=trace_provider)
+```
+
+---
+
+## 5. Call DeepSeek as usual
+
+Point the `openai` client at DeepSeek. The instrumentor recognises the client by `deepseek.com` in its `base_url`. Put your instructions in the user message.
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.environ["DEEPSEEK_API_KEY"],
+    base_url="https://api.deepseek.com/v1",
+)
+
+response = client.chat.completions.create(
+    model="deepseek-chat",
+    messages=[
+        {"role": "user", "content": "In two sentences, explain what prompt caching saves."},
+    ],
+    temperature=0.2,
+)
+print(response.choices[0].message.content)
+```
+
+---
+
+## What you see in Observe
+
+Each call produces one root span named `deepseek.chat.completions`. The attributes below were captured against a mocked DeepSeek endpoint (no network calls to DeepSeek).
+
+| Attribute | Value |
+| --- | --- |
+| `gen_ai.span.kind` | `LLM` |
+| `gen_ai.provider.name` | `deepseek` |
+| `gen_ai.request.model` | The model you passed |
+| `gen_ai.request.parameters` | JSON of `temperature`, `max_tokens`, `top_p`, `stop`, `stream`, `frequency_penalty`, `presence_penalty`, `seed`, `logprobs`, `top_logprobs`, `n` when set |
+| `gen_ai.input.messages.N.message.role` / `.message.content` | Every input message (multimodal content lists are reduced to their text parts) |
+| `input.value` | The content of the last user message |
+| `gen_ai.output.messages.N.message.role` / `.message.content` | Each returned choice |
+| `output.value` | The full response as JSON (verified: the plain-text content is written first and then replaced by the JSON) |
+| `gen_ai.usage.input_tokens`, `.output_tokens`, `.total_tokens` | From `usage` |
+| `deepseek.prompt_cache_hit_tokens`, `deepseek.prompt_cache_miss_tokens` | From `usage`, when DeepSeek returns them |
+| `deepseek.reasoning_tokens` | From `usage.completion_tokens_details.reasoning_tokens` |
+| `deepseek.reasoning_content`, `gen_ai.output.messages.N.reasoning_content` | The reasoning text from `deepseek-reasoner` |
+| `deepseek.response_id`, `deepseek.finish_reason`, `deepseek.has_logprobs` | Response id, finish reason, and whether logprobs were returned |
+| `deepseek.tools_count`, `deepseek.tools.N.name`, `.description` | Request tools, first 10 only, descriptions cut to 200 characters |
+| `deepseek.tool_calls_count`, `deepseek.tool_calls.N.id`, `.type`, `.function.name`, `.function.arguments` | Tool calls in the response, first 10 only |
+
+
+Open **Observe**, select the project you named in `register(...)`, and open **Tracing**. You see a trace per call with a `deepseek.chat.completions` span, the model, token counts, and for `deepseek-reasoner` the reasoning attributes. If nothing arrives, work through [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| No span for a call that has a `system` message | Known defect in 0.1.0, see below. Move the instruction into the first user message. |
+| `TypeError: 'NoneType' object is not iterable` while iterating a `stream=True` response | Known defect in 0.1.0, see below. Call without `stream=True`, or call `DeepSeekInstrumentor().uninstrument()` for streaming code paths. |
+| No spans appear, no errors | The client `base_url` does not contain `deepseek.com`. A proxy or gateway URL is not matched. |
+| A span appears but has no output attributes and its status stays unset | The response had no `completion_tokens_details` (the field is null). The finalisation step failed and logged `Failed to finalize response`. Input attributes and the span are still exported. |
+
+
+## Known limitations in 0.1.0
+
+- **System messages drop the whole span.** The request extractor reads `SpanAttributes.GEN_AI_PROVIDER_NAME_PROMPT`, which is not defined in `fi-instrumentation-otel` (1.1.0 or the pinned source). The resulting `AttributeError` is swallowed and the call proceeds, so your application works but no span is recorded.
+- **`stream=True` raises in your code.** The streaming extractor iterates `delta["tool_calls"]`, which the `openai` client serialises as `None` on every chunk. The `TypeError` propagates out of your `for chunk in stream` loop.
+- **Missing `completion_tokens_details` loses the output attributes** (see Troubleshooting).
+- **Limits.** Request tools and tool calls are capped at the first 10 entries, and tool descriptions at 200 characters. The streaming summary stores the first 500 characters of reasoning.
+
+## Next steps
+
+- [All traceAI integrations](/docs/integrations/traceai)
+- [`register()` reference](/docs/sdk/tracing/register) and [environment variables](/docs/sdk/tracing/environment-variables)
+- [Add your own attributes, metadata and tags](/docs/sdk/tracing/add-attributes-metadata-tags) to the spans this package creates
+- [Spans](/docs/observe/concepts/spans) and [traces](/docs/observe/concepts/traces) explained

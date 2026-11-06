@@ -24,6 +24,7 @@ const COMPONENT_MAP = {
   Icon: '@docs/Icon.astro',
   Mermaid: '@docs/Mermaid.astro',
   Note: '@docs/Note.astro',
+  OmegaPublication: '@docs/OmegaPublication.astro',
   ParamField: '@docs/ParamField.astro',
   PricingCalculator: '@docs/PricingCalculator.astro',
   Prerequisites: '@docs/Prerequisites.astro',

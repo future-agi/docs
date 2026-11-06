@@ -6,6 +6,8 @@
  * Tab-based navigation: Each tab has its own sidebar groups
  */
 
+import { filterNavigation, isHiddenRoute } from './hidden-routes.mjs';
+
 export interface NavItem {
   title: string;
   href?: string;
@@ -29,7 +31,7 @@ export interface NavTab {
 }
 
 // Main tab-based navigation structure
-export const tabNavigation: NavTab[] = [
+export const tabNavigation: NavTab[] = filterNavigation([
   {
     tab: 'Docs',
     icon: 'book',
@@ -40,6 +42,7 @@ export const tabNavigation: NavTab[] = [
         icon: 'rocket',
         items: [
           { title: 'Overview', href: '/docs' },
+          { title: 'Choose your path', href: '/docs/get-started/choose-your-path' },
           {
             title: 'Bring your data in',
             items: [
@@ -53,8 +56,6 @@ export const tabNavigation: NavTab[] = [
             title: 'Migrate',
             items: [
               { title: 'Migrate from Langfuse', href: '/docs/get-started/migrate/langfuse' },
-              { title: 'Migrate from LangSmith', badge: 'Coming soon' },
-              { title: 'Migrate from Arize', badge: 'Coming soon' },
             ]
           },
           {
@@ -63,13 +64,18 @@ export const tabNavigation: NavTab[] = [
               { title: 'Overview', href: '/docs/self-hosting' },
               { title: 'Requirements', href: '/docs/self-hosting/requirements' },
               { title: 'Installation', href: '/docs/self-hosting/installation' },
+              { title: 'Helm (Kubernetes)', href: '/docs/self-hosting/helm' },
+              { title: 'Container images', href: '/docs/self-hosting/images' },
               {
                 title: 'Configuration',
                 items: [
+                  { title: 'First-run setup', href: '/docs/self-hosting/configuration/launch-mode' },
                   { title: 'System configuration', href: '/docs/self-hosting/configuration/system' },
                   { title: 'Environment variables', href: '/docs/self-hosting/configuration/environment' },
+                  { title: 'Configuration reference', href: '/docs/self-hosting/configuration/reference' },
                   { title: 'Profiles', href: '/docs/self-hosting/configuration/profiles' },
-                  { title: 'Launch mode', href: '/docs/self-hosting/configuration/launch-mode' },
+                  { title: 'Users & sign-in', href: '/docs/self-hosting/user-management' },
+                  { title: 'Telemetry', href: '/docs/self-hosting/configuration/telemetry' },
                 ]
               },
               {
@@ -83,6 +89,7 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Upgrades & rollback', href: '/docs/self-hosting/production/upgrades-rollback' },
                 ]
               },
+              { title: 'Local development', href: '/docs/self-hosting/development' },
               { title: 'Troubleshooting & FAQs', href: '/docs/self-hosting/troubleshooting' },
               { title: 'Support', href: '/docs/self-hosting/support' },
             ]
@@ -136,6 +143,20 @@ export const tabNavigation: NavTab[] = [
               { title: 'Agent Playground FAQ & fixes', href: '/docs/agent-playground/troubleshooting' },
             ]
           },
+        ]
+      },
+      {
+        // The Omega products inside Future AGI: the sidebar's "Agent
+        // infrastructure" group and the Omega Console product.
+        group: 'Agent Infrastructure',
+        icon: 'server',
+        items: [
+          { title: 'Overview', href: '/docs/product' },
+          { title: 'Omega Console', href: '/docs/product/console' },
+          { title: 'Studio', href: '/docs/product/studio' },
+          { title: 'Deployments', href: '/docs/product/deployments' },
+          { title: 'Sandboxes', href: '/docs/product/sandboxes' },
+          { title: 'Omega Hub', href: '/docs/product/hub' },
         ]
       },
       {
@@ -394,6 +415,7 @@ export const tabNavigation: NavTab[] = [
                 ]
               },
               { title: 'Create a custom eval', href: '/docs/evaluation/guides/custom-evals' },
+              { title: 'Write a code eval', href: '/docs/evaluation/guides/code-evals' },
               { title: 'Build a composite evals', href: '/docs/evaluation/guides/composite-evals' },
               { title: 'Set up guardrails', href: '/docs/evaluation/guides/guardrails' },
               { title: 'Add ground truth', href: '/docs/evaluation/guides/ground-truth' },
@@ -490,7 +512,7 @@ export const tabNavigation: NavTab[] = [
                       { title: 'Contains Code', href: '/docs/evaluation/builtin/is-code' },
                       { title: 'Text to SQL', href: '/docs/evaluation/builtin/text-to-sql' },
                       { title: 'Is JSON', href: '/docs/evaluation/builtin/is-json' },
-                      { title: 'One Line', href: '/docs/evaluation/builtin/contain-evals' },
+                      { title: 'Contains', href: '/docs/evaluation/builtin/contain-evals' },
                       { title: 'Contains Valid Link', href: '/docs/evaluation/builtin/contains-valid-link' },
                       { title: 'Is Email', href: '/docs/evaluation/builtin/is-email' },
                       { title: 'No Invalid Links', href: '/docs/evaluation/builtin/no-invalid-links' },
@@ -578,6 +600,12 @@ export const tabNavigation: NavTab[] = [
               { title: 'Use the MCP Server in your IDE', href: '/docs/falcon-ai/guides/use-the-mcp-server' },
             ]
           },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'MCP server tool reference', href: '/docs/falcon-ai/reference/mcp-tools' },
+            ]
+          },
         ]
       },
       {
@@ -616,6 +644,8 @@ export const tabNavigation: NavTab[] = [
               { title: 'Users', href: '/docs/observe/concepts/users' },
               { title: 'Voice observability', href: '/docs/observe/concepts/voice-observability' },
               { title: 'Observability model', href: '/docs/observe/concepts/observability-model' },
+              { title: 'What a good trace looks like', href: '/docs/observe/concepts/good-traces' },
+              { title: 'Token and cost tracking', href: '/docs/observe/concepts/token-and-cost' },
             ]
           },
           {
@@ -630,6 +660,10 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Display options', href: '/docs/observe/guides/explore-dashboard/display-options' },
                 ]
               },
+              { title: 'Custom dashboards and widgets', href: '/docs/observe/guides/custom-dashboards' },
+              { title: 'Share a trace', href: '/docs/observe/guides/share-a-trace' },
+              { title: 'Agent Graph and Agent Path', href: '/docs/observe/guides/agent-graph' },
+              { title: 'Compare app versions', href: '/docs/observe/guides/compare-app-versions' },
               { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
               { title: 'Voice Observability', href: '/docs/observe/features/voice' },
@@ -722,6 +756,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Commit & compare versions', href: '/docs/prompt/guides/commit-and-compare-versions' },
               { title: 'Evaluate prompt outputs', href: '/docs/prompt/guides/evaluate-prompt-outputs' },
               { title: 'Track prompt performance', href: '/docs/prompt/guides/track-prompt-performance' },
+              { title: 'Fetch prompts in production', href: '/docs/prompt/guides/fetch-prompts-in-production' },
               { title: 'Organize prompts in folders', href: '/docs/prompt/guides/organize-prompts-in-folders' },
             ]
           },
@@ -787,11 +822,14 @@ export const tabNavigation: NavTab[] = [
               { title: 'API Keys', href: '/docs/admin-settings/api-keys' },
               { title: 'Profile & Security', href: '/docs/admin-settings/profile-security' },
               { title: 'Organization Settings', href: '/docs/admin-settings/organization-settings' },
+              { title: 'Single Sign-On', href: '/docs/admin-settings/sso' },
               { title: 'User Management', href: '/docs/admin-settings/user-management' },
               { title: 'Workspace Management', href: '/docs/admin-settings/workspace-management' },
               { title: 'AI Providers', href: '/docs/admin-settings/ai-providers' },
               { title: 'Integrations', href: '/docs/admin-settings/integrations' },
               { title: 'Usage Summary', href: '/docs/admin-settings/usage-summary' },
+              { title: 'Data Retention', href: '/docs/admin-settings/data-retention' },
+              { title: 'Delete Data', href: '/docs/admin-settings/delete-data' },
             ]
           },
           { title: 'Roles & Permissions', href: '/docs/roles-and-permissions' },
@@ -829,6 +867,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Guides',
             items: [
               { title: 'Connect your agent', href: '/docs/simulation/guides/connect-your-agent' },
+              { title: 'Simulation environments', href: '/docs/simulation/guides/environments' },
               { title: 'Create scenarios', href: '/docs/simulation/guides/create-scenarios' },
               { title: 'Create personas', href: '/docs/simulation/guides/create-personas' },
               {
@@ -909,6 +948,8 @@ export const tabNavigation: NavTab[] = [
         group: 'Integrations',
         items: [
           { title: 'Overview', href: '/docs/integrations' },
+          { title: 'Omega', href: '/docs/integrations/omega', badge: 'New' },
+          { title: 'OpenTelemetry (OTLP)', href: '/docs/integrations/opentelemetry' },
           {
             title: 'LLM Providers',
             items: [
@@ -922,6 +963,14 @@ export const tabNavigation: NavTab[] = [
               { title: 'MistralAI', href: '/docs/integrations/traceai/mistralai' },
               { title: 'Together AI', href: '/docs/integrations/traceai/togetherai' },
               { title: 'Ollama', href: '/docs/integrations/traceai/ollama' },
+              { title: 'Cerebras', href: '/docs/integrations/traceai/cerebras' },
+              { title: 'Cohere', href: '/docs/integrations/traceai/cohere' },
+              { title: 'DeepSeek', href: '/docs/integrations/traceai/deepseek' },
+              { title: 'Fireworks AI', href: '/docs/integrations/traceai/fireworks' },
+              { title: 'Hugging Face', href: '/docs/integrations/traceai/huggingface' },
+              { title: 'MiniMax', href: '/docs/integrations/traceai/minimax' },
+              { title: 'vLLM', href: '/docs/integrations/traceai/vllm' },
+              { title: 'xAI', href: '/docs/integrations/traceai/xai' },
               { title: 'Portkey', href: '/docs/integrations/traceai/portkey' },
             ]
           },
@@ -945,6 +994,26 @@ export const tabNavigation: NavTab[] = [
               { title: 'MCP', href: '/docs/integrations/traceai/mcp' },
               { title: 'Mastra', href: '/docs/integrations/traceai/mastra' },
               { title: 'Vercel AI SDK', href: '/docs/integrations/traceai/vercel' },
+              { title: 'A2A', href: '/docs/integrations/traceai/a2a' },
+              { title: 'Agno', href: '/docs/integrations/traceai/agno' },
+              { title: 'BeeAI', href: '/docs/integrations/traceai/beeai' },
+              { title: 'Claude Agent SDK', href: '/docs/integrations/traceai/claude-agent-sdk' },
+              { title: 'Pydantic AI', href: '/docs/integrations/traceai/pydantic-ai' },
+              { title: 'Strands Agents', href: '/docs/integrations/traceai/strands' },
+            ]
+          },
+          {
+            title: 'Vector Databases',
+            items: [
+              { title: 'Chroma', href: '/docs/integrations/traceai/chromadb' },
+              { title: 'LanceDB', href: '/docs/integrations/traceai/lancedb' },
+              { title: 'Milvus', href: '/docs/integrations/traceai/milvus' },
+              { title: 'MongoDB Atlas', href: '/docs/integrations/traceai/mongodb' },
+              { title: 'pgvector', href: '/docs/integrations/traceai/pgvector' },
+              { title: 'Pinecone', href: '/docs/integrations/traceai/pinecone' },
+              { title: 'Qdrant', href: '/docs/integrations/traceai/qdrant' },
+              { title: 'Redis', href: '/docs/integrations/traceai/redis' },
+              { title: 'Weaviate', href: '/docs/integrations/traceai/weaviate' },
             ]
           },
           {
@@ -1226,6 +1295,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Log prompt templates', href: '/docs/sdk/tracing/log-prompt-templates' },
               { title: 'Events, exceptions & status', href: '/docs/sdk/tracing/add-events-exceptions-status' },
               { title: 'Mask attributes', href: '/docs/sdk/tracing/mask-span-attributes' },
+              { title: 'Short-lived processes', href: '/docs/sdk/tracing/short-lived-processes' },
               { title: 'Create tool spans', href: '/docs/sdk/tracing/create-tool-spans' },
               { title: 'Get span context', href: '/docs/sdk/tracing/get-current-span-context' },
               { title: 'In-line evals', href: '/docs/sdk/tracing/in-line-evals' },
@@ -1565,7 +1635,7 @@ export const tabNavigation: NavTab[] = [
       },
     ]
   },
-];
+]);
 
 // Top nav tabs (derived from tabNavigation)
 export const topNav = tabNavigation.map(tab => ({
@@ -1633,3 +1703,563 @@ export const builtinEvals = tabNavigation[0].groups
 export const integrations = tabNavigation[1].groups[0].items;
 
 export const cookbooks = tabNavigation[2].groups.flatMap(g => g.items);
+
+// ════════════════════════════════════════════════════════════════════════════
+// Unified lifecycle navigation
+// ════════════════════════════════════════════════════════════════════════════
+//
+// The site is organised like docs.langchain.com: a top-level product menu
+// ordered by the agent lifecycle (Home, Build, Test, Deploy, Monitor) plus a
+// "Products and setup" section. Every menu item has an icon, a one-line
+// description and its tabs; every tab has its sidebar groups.
+//
+// `tabNavigation` above stays the registry of Future AGI platform pages (its
+// hrefs are what `npm run audit-links` reads). The menu below only REFERENCES
+// its groups, so no platform URL changes. Omega's sections come from the
+// generated module `./omega-navigation.ts` (written by `npm run sync:omega`);
+// it is loaded optionally so the site still builds before the first sync.
+//
+// Every platform page in `tabNavigation` must land in exactly one tab. Pages
+// that no menu entry places are collected into a "More" tab under Platform
+// setup (and reported at build time), so a new page can never vanish.
+
+/** The contract shape of `src/lib/omega-navigation.ts` (generated). */
+export interface OmegaSection {
+  section: string;
+  lifecycle: 'build' | 'deploy' | 'monitor' | 'products';
+  tab: string;
+  href: string;
+  groups: { group: string; items: { title: string; href: string; items?: { title: string; href: string }[] }[] }[];
+}
+
+export type Lifecycle = 'home' | 'build' | 'test' | 'deploy' | 'monitor' | 'products';
+
+export interface MenuTab {
+  tab: string;
+  /** Landing page of the tab: its first linked page. */
+  href: string;
+  groups: NavGroup[];
+  source: 'platform' | 'omega';
+}
+
+export interface MenuItem {
+  /** URL-safe id, e.g. `test` or `platform-setup`. */
+  id: string;
+  item: string;
+  /** A shorter name for the header button on a phone, when `item` is long ("Terminal agent"). */
+  short?: string;
+  icon: string;
+  description: string;
+  lifecycle: Lifecycle;
+  /** Where the menu entry goes: the first tab's landing page. */
+  href: string;
+  tag?: string;
+  tabs: MenuTab[];
+}
+
+export interface MenuSection {
+  product: string;
+  items: MenuItem[];
+}
+
+export interface ActiveNav {
+  section: MenuSection;
+  item: MenuItem;
+  tab: MenuTab;
+}
+
+/**
+ * The open-source repositories behind the site. The header's GitHub link and
+ * star count follow the page: Omega's repository on Omega pages, the platform's
+ * everywhere else (home included). Counts are never added together.
+ */
+export const GITHUB_REPOS = {
+  omega: { slug: 'future-agi/omega', name: 'Omega' },
+  platform: { slug: 'future-agi/future-agi', name: 'Future AGI' },
+} as const;
+
+export function githubRepoFor(active: ActiveNav): (typeof GITHUB_REPOS)[keyof typeof GITHUB_REPOS] {
+  return active.tab.source === 'omega' ? GITHUB_REPOS.omega : GITHUB_REPOS.platform;
+}
+
+// ── Omega (generated, optional) ─────────────────────────────────────────────
+
+const omegaModules = import.meta.glob<{ omegaNavigation?: OmegaSection[]; omegaSource?: { repo: string; commit: string } }>('./omega-navigation.ts', { eager: true });
+
+/** Omega's docs sections, or `[]` until `src/lib/omega-navigation.ts` exists. */
+export const omegaSections: OmegaSection[] = Object.values(omegaModules)[0]?.omegaNavigation ?? [];
+
+/** The Omega repository and commit the generated pages came from (undefined before the first sync). */
+export const omegaSource: { repo: string; commit: string } | undefined = Object.values(omegaModules)[0]?.omegaSource;
+
+/** `/docs/omega/index`, `/docs/omega/x.html` and `/docs/omega/x/` all name the same page. */
+export function normalizeHref(href: string): string {
+  let h = href.split('#')[0].split('?')[0];
+  h = h.replace(/\.html$/, '').replace(/\/index$/, '');
+  h = h.replace(/\/+$/, '');
+  return h || '/';
+}
+
+function omegaGroups(section: OmegaSection): NavGroup[] {
+  // A nested group renders as a collapsible folder (its label is not a link), so
+  // a group page that is not also one of its children is kept as "Overview".
+  const convert = (item: { title: string; href: string; items?: { title: string; href: string }[] }): NavItem => {
+    if (!item.items?.length) return { title: item.title, href: normalizeHref(item.href) };
+    const children = item.items.map(convert);
+    const own = item.href ? normalizeHref(item.href) : undefined;
+    if (own && !item.items.some((c) => normalizeHref(c.href) === own)) children.unshift({ title: 'Overview', href: own });
+    return { title: item.title, collapsible: true, items: children };
+  };
+  return section.groups
+    .map((g) => ({ group: g.group, items: g.items.map(convert) }))
+    .filter((g) => g.items.length > 0);
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+/** First linked page in a list of items, however deep. */
+export function firstHref(items: NavItem[]): string | undefined {
+  for (const it of items) {
+    if (it.href) return it.href;
+    if (it.items) {
+      const h = firstHref(it.items);
+      if (h) return h;
+    }
+  }
+  return undefined;
+}
+
+function findPlatformGroup(tabName: string, groupName: string): NavGroup | undefined {
+  return tabNavigation.find((t) => t.tab === tabName)?.groups.find((g) => g.group === groupName);
+}
+
+/** A whole platform group, optionally without some top-level items (moved elsewhere). */
+function platformGroup(tabName: string, groupName: string, opts: { exclude?: string[]; as?: string } = {}): NavGroup | undefined {
+  const g = findPlatformGroup(tabName, groupName);
+  if (!g) return undefined;
+  const exclude = new Set(opts.exclude ?? []);
+  return { group: opts.as ?? g.group, icon: g.icon, items: g.items.filter((i) => !exclude.has(i.title)) };
+}
+
+/** The children of one top-level item of a platform group, as a group of its own. */
+function platformSubtree(tabName: string, groupName: string, itemTitle: string, as?: string): NavGroup | undefined {
+  const it = findPlatformGroup(tabName, groupName)?.items.find((i) => i.title === itemTitle);
+  if (!it?.items?.length) return undefined;
+  return { group: as ?? it.title, items: it.items };
+}
+
+function makeTab(tab: string, groups: (NavGroup | undefined)[], href?: string): MenuTab | undefined {
+  const gs = groups.filter((g): g is NavGroup => !!g && g.items.length > 0);
+  const landing = href ?? firstHref(gs.flatMap((g) => g.items));
+  if (!landing) return undefined;
+  return { tab, href: landing, groups: gs, source: 'platform' };
+}
+
+function omegaTabs(lifecycle: OmegaSection['lifecycle']): MenuTab[] {
+  return omegaSections
+    .filter((s) => s.lifecycle === lifecycle)
+    .map((s): MenuTab | undefined => {
+      const groups = omegaGroups(s);
+      const href = s.href ? normalizeHref(s.href) : firstHref(groups.flatMap((g) => g.items));
+      return href ? { tab: s.tab, href, groups, source: 'omega' } : undefined;
+    })
+    .filter((t): t is MenuTab => !!t);
+}
+
+function makeItem(item: Omit<MenuItem, 'href' | 'tabs'> & { tabs: (MenuTab | undefined)[]; href?: string }): MenuItem | undefined {
+  const tabs = item.tabs.filter((t): t is MenuTab => !!t);
+  if (!tabs.length) return undefined;
+  return { ...item, tabs, href: item.href ?? tabs[0].href };
+}
+
+// ── The menu ────────────────────────────────────────────────────────────────
+
+const omegaProductItems: (MenuItem | undefined)[] = omegaSections
+  .filter((s) => s.lifecycle === 'products')
+  .map((s) => {
+    const isChat = /chat|terminal/i.test(`${s.section} ${s.tab}`);
+    const name = /omega/i.test(s.section) ? s.section : `Omega ${s.section.charAt(0).toLowerCase()}${s.section.slice(1)}`;
+    const groups = omegaGroups(s);
+    const href = s.href ? normalizeHref(s.href) : firstHref(groups.flatMap((g) => g.items));
+    return makeItem({
+      id: `omega-${s.section.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`,
+      item: isChat && !/terminal/i.test(name) ? `${name} (terminal agent)` : name,
+      ...(isChat ? { short: 'Terminal agent' } : {}),
+      icon: isChat ? 'terminal' : 'box',
+      description: isChat ? 'Code with an agent in your terminal' : `Omega ${s.tab}`,
+      lifecycle: 'products',
+      tabs: href ? [{ tab: s.tab, href, groups, source: 'omega' }] : [],
+    });
+  });
+
+const lifecycleItems: (MenuItem | undefined)[] = [
+  makeItem({
+    id: 'home',
+    item: 'Home',
+    icon: 'home',
+    description: 'Get started with Future AGI',
+    lifecycle: 'home',
+    href: '/',
+    tabs: [
+      { tab: 'Overview', href: '/', groups: [], source: 'platform' },
+      makeTab('Get started', [platformGroup('Docs', 'Get Started', { exclude: ['Self-Hosting'] })]),
+    ],
+  }),
+  makeItem({
+    id: 'build',
+    item: 'Build',
+    icon: 'hammer',
+    // Build is Omega alone, as LangChain's Build is its open-source frameworks:
+    // one product per tab row, so no tab needs a label saying whose it is.
+    // Future AGI's no-code builders are items under Products and setup.
+    description: 'Build agents that work together with open-source Omega',
+    lifecycle: 'build',
+    tag: 'Open source',
+    tabs: omegaTabs('build'),
+  }),
+  makeItem({
+    id: 'test',
+    item: 'Test',
+    icon: 'flask',
+    description: 'Evaluate, simulate, review and improve agents',
+    lifecycle: 'test',
+    // What you test with (datasets, and the knowledge bases that ground
+    // synthetic data and simulations), how you score and simulate, the human
+    // review loop, then automatic improvement.
+    tabs: [
+      makeTab('Evaluation', [platformGroup('Docs', 'Evaluation')]),
+      makeTab('Datasets', [platformGroup('Docs', 'Dataset'), platformGroup('Docs', 'Knowledge Base')]),
+      makeTab('Simulation', [platformGroup('Docs', 'Simulation')]),
+      makeTab('Annotations', [platformGroup('Docs', 'Annotations')]),
+      makeTab('Optimization', [platformGroup('Docs', 'Optimization')]),
+    ],
+  }),
+  makeItem({
+    id: 'deploy',
+    item: 'Deploy',
+    icon: 'rocket',
+    // The description covers the item's tabs in order: shipping agents (the deploy
+    // guides), routing and guarding their traffic (Agent Command Center, Protect)
+    // and serving versioned prompts. Prompts sits here as LangChain files its
+    // Prompt Hub under Deploy: versions and labels decide which prompt is live.
+    description: 'Ship agents, route and guard traffic, and serve versioned prompts',
+    lifecycle: 'deploy',
+    tabs: [
+      ...omegaTabs('deploy'),
+      // Agent Command Center is Future AGI's LLM gateway (providers, routing,
+      // guardrails, caching, cost): it lives under Deploy, not Monitor.
+      makeTab('Agent Command Center', [platformGroup('Docs', 'Agent Command Center')]),
+      makeTab('Protect', [platformGroup('Docs', 'Protect')]),
+      makeTab('Prompts', [platformGroup('Docs', 'Prompt')]),
+    ],
+  }),
+  makeItem({
+    id: 'monitor',
+    item: 'Monitor',
+    icon: 'chart',
+    description: 'Trace, debug and alert on agents in production',
+    lifecycle: 'monitor',
+    tabs: [
+      makeTab('Observability', [platformGroup('Docs', 'Observability')]),
+      makeTab('Error Feed', [platformGroup('Docs', 'Error Feed')]),
+      ...omegaTabs('monitor'),
+    ],
+  }),
+];
+
+const productItems: (MenuItem | undefined)[] = [
+  makeItem({
+    id: 'platform-setup',
+    item: 'Platform setup',
+    icon: 'server',
+    description: 'Self-host, administer and bill Future AGI',
+    lifecycle: 'products',
+    tabs: [
+      makeTab('Self-hosting', [platformSubtree('Docs', 'Get Started', 'Self-Hosting', 'Self-hosting')]),
+      makeTab('Admin & settings', [platformGroup('Docs', 'RBAC', { exclude: ['Billing'], as: 'Admin & settings' })]),
+      makeTab('Billing', [platformSubtree('Docs', 'RBAC', 'Billing')]),
+    ],
+  }),
+  // Future AGI's no-code agent builder, as LangChain lists "No-code agents" here.
+  makeItem({
+    id: 'agent-playground',
+    item: 'Agent Playground',
+    short: 'Playground',
+    icon: 'workflow',
+    description: 'Build agents visually, without code',
+    lifecycle: 'products',
+    tabs: [makeTab('Agent Playground', [platformGroup('Docs', 'Agent Playground')])],
+  }),
+  // Omega's hosted products in Future AGI: Console, Studio, Deployments,
+  // Sandboxes and the Hub (the app's "Agent infrastructure" group).
+  makeItem({
+    id: 'agent-infrastructure',
+    item: 'Agent infrastructure',
+    short: 'Agent infra',
+    icon: 'blocks',
+    description: 'Omega Console, Studio, Deployments, Sandboxes and the Hub',
+    lifecycle: 'products',
+    tabs: [makeTab('Agent infrastructure', [platformGroup('Docs', 'Agent Infrastructure')])],
+  }),
+  makeItem({
+    id: 'falcon-ai',
+    item: 'Falcon AI',
+    icon: 'sparkles',
+    description: 'The AI assistant inside Future AGI',
+    lifecycle: 'products',
+    tabs: [makeTab('Falcon AI', [platformGroup('Docs', 'Falcon AI')])],
+  }),
+  ...omegaProductItems,
+  makeItem({
+    id: 'integrations',
+    item: 'Integrations',
+    icon: 'plug',
+    // Build > Integrations holds Omega's providers, tools and memory backends;
+    // this item is the platform side (traceAI instrumentation).
+    description: 'Trace frameworks and model SDKs into Future AGI (traceAI)',
+    lifecycle: 'products',
+    tabs: [makeTab('Integrations', [platformGroup('Integrations', 'Integrations')])],
+  }),
+  makeItem({
+    id: 'sdk-api',
+    item: 'SDKs and API',
+    icon: 'code',
+    description: 'Python and TypeScript SDKs, REST API reference',
+    lifecycle: 'products',
+    tabs: [
+      makeTab('SDK reference', tabNavigation.find((t) => t.tab === 'SDK')?.groups ?? []),
+      makeTab('API reference', [platformGroup('API', 'API Reference')]),
+    ],
+  }),
+  makeItem({
+    id: 'cookbooks',
+    item: 'Cookbooks',
+    icon: 'book',
+    description: 'End-to-end recipes and walkthroughs',
+    lifecycle: 'products',
+    tabs: [
+      makeTab('Quickstarts', [platformGroup('Cookbooks', 'Get Started', { as: 'Quickstarts' })]),
+      makeTab('Use cases', [platformGroup('Cookbooks', 'Use Cases')]),
+      makeTab('Platform', [platformGroup('Cookbooks', 'Platform')]),
+    ],
+  }),
+];
+
+// ── Coverage: every platform page must land in exactly one tab ──────────────
+
+function collectHrefs(items: NavItem[], out: string[]) {
+  for (const it of items) {
+    if (it.href) out.push(normalizeHref(it.href));
+    if (it.items) collectHrefs(it.items, out);
+  }
+}
+
+const placedHrefs = new Set<string>();
+for (const item of [...lifecycleItems, ...productItems]) {
+  for (const t of item?.tabs ?? []) {
+    placedHrefs.add(normalizeHref(t.href));
+    const hs: string[] = [];
+    for (const g of t.groups) collectHrefs(g.items, hs);
+    hs.forEach((h) => placedHrefs.add(h));
+  }
+}
+
+const unplacedGroups: NavGroup[] = [];
+for (const t of tabNavigation) {
+  for (const g of t.groups) {
+    const hs: string[] = [];
+    collectHrefs(g.items, hs);
+    const missing = hs.filter((h) => !placedHrefs.has(h));
+    if (!missing.length) continue;
+    // Keep the missing pages in their original group structure.
+    const prune = (items: NavItem[]): NavItem[] =>
+      items
+        .map((i) => (i.items ? { ...i, items: prune(i.items) } : i))
+        .filter((i) => (i.items ? i.items.length > 0 : !!i.href && !placedHrefs.has(normalizeHref(i.href))));
+    unplacedGroups.push({ group: `${t.tab}: ${g.group}`, items: prune(g.items) });
+  }
+}
+if (unplacedGroups.length) {
+  console.warn(
+    `[navigation] ${unplacedGroups.length} platform group(s) have pages no lifecycle tab places; showing them under Platform setup > More: ${unplacedGroups.map((g) => g.group).join(', ')}`,
+  );
+  const setup = productItems.find((i) => i?.id === 'platform-setup');
+  const more = makeTab('More', unplacedGroups);
+  if (setup && more) setup.tabs.push(more);
+}
+
+/** The product menu: the lifecycle first, then products and setup. */
+export const lifecycleMenu: MenuSection[] = [
+  { product: 'Agent development lifecycle', items: lifecycleItems.filter((i): i is MenuItem => !!i) },
+  { product: 'Products and setup', items: productItems.filter((i): i is MenuItem => !!i) },
+];
+
+/** Every menu item, in menu order. */
+export const menuItems: MenuItem[] = lifecycleMenu.flatMap((s) => s.items);
+
+// ── Where a page sits: eyebrow and structured-data breadcrumbs ──────────────
+
+/** A page's sidebar group in `tab`, and the folders above it (outermost first). */
+export function pagePlacement(tab: MenuTab, href: string): { group: string; folders: string[] } | undefined {
+  const target = normalizeHref(href);
+  const walk = (items: NavItem[], folders: string[]): string[] | undefined => {
+    for (const it of items) {
+      if (it.href && normalizeHref(it.href) === target) return folders;
+      if (it.items) {
+        const hit = walk(it.items, [...folders, it.title]);
+        if (hit) return hit;
+      }
+    }
+    return undefined;
+  };
+  for (const g of tab.groups) {
+    const folders = walk(g.items, []);
+    if (folders) return { group: g.group, folders };
+  }
+  return undefined;
+}
+
+export interface Crumb {
+  name: string;
+  /** Absent for a sidebar group, which is a heading, not a page. */
+  href?: string;
+}
+
+/**
+ * The page's place in the site, from the navigation (never from URL segments,
+ * which often are not pages):
+ * - `eyebrow`: menu item, tab (when it differs), then the sidebar section the
+ *   page sits in: its group when the tab has several, else its top folder
+ *   (left out when it repeats the tab or item name). Shown above the title.
+ * - `trail`: the BreadcrumbList for JSON-LD: the docs home, menu item, tab and
+ *   the page, each a real page, without repeats.
+ */
+export function pageTrail(currentPath: string, title: string, active: ActiveNav = getActiveNav(currentPath)): { eyebrow: Crumb[]; trail: Required<Crumb>[] } {
+  const { item, tab } = active;
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const eyebrow: Crumb[] = [{ name: item.item, href: item.href }];
+  if (!same(tab.tab, item.item)) eyebrow.push({ name: tab.tab, href: tab.href });
+  const where = pagePlacement(tab, currentPath);
+  if (where) {
+    const section = tab.groups.length > 1 ? where.group : where.folders[0];
+    if (section && !same(section, tab.tab) && !same(section, item.item)) eyebrow.push({ name: section });
+  }
+
+  const page = normalizeHref(currentPath);
+  const trail: Required<Crumb>[] = [];
+  for (const c of [{ name: 'Future AGI Docs', href: '/' }, ...eyebrow, { name: title, href: page }]) {
+    if (!c.href || isHiddenRoute(c.href)) continue;
+    const h = normalizeHref(c.href);
+    if (h === page && c.name !== title) continue; // the item or tab landing is this page
+    if (trail.some((t) => t.href === h)) continue;
+    trail.push({ name: c.name, href: h });
+  }
+  return { eyebrow, trail };
+}
+
+// ── Active item / tab from the URL ──────────────────────────────────────────
+
+interface Placement { section: number; item: number; tab: number }
+const hrefIndex = new Map<string, Placement>();
+lifecycleMenu.forEach((section, si) =>
+  section.items.forEach((item, ii) =>
+    item.tabs.forEach((tab, ti) => {
+      const hs: string[] = [];
+      for (const g of tab.groups) collectHrefs(g.items, hs);
+      // The first registration wins, so a page shared by two tabs stays with the first.
+      for (const h of hs) if (!hrefIndex.has(h)) hrefIndex.set(h, { section: si, item: ii, tab: ti });
+      const landing = normalizeHref(tab.href);
+      if (!hrefIndex.has(landing)) hrefIndex.set(landing, { section: si, item: ii, tab: ti });
+    }),
+  ),
+);
+
+function placementToActive(p: Placement): ActiveNav {
+  const section = lifecycleMenu[p.section];
+  const item = section.items[p.item];
+  return { section, item, tab: item.tabs[p.tab] };
+}
+
+/** Does the menu list this page (exactly, after normalizing)? */
+export function isKnownHref(href: string): boolean {
+  return hrefIndex.has(normalizeHref(href));
+}
+
+/**
+ * Old sections kept for links and redirects (see scripts/tools/nav-hidden.json)
+ * whose pages have no listed ancestor: they show the menu item and tab of the
+ * page that replaced them instead of falling back to Home.
+ */
+const SUPERSEDED_SECTIONS: [prefix: string, replacement: string][] = [
+  // The tracing concept pages were replaced by the Observe concept pages.
+  ['/docs/tracing', '/docs/observe/concepts/traces'],
+];
+
+/**
+ * The menu item and tab a URL belongs to: the exact page if the menu lists it,
+ * otherwise its nearest listed ancestor path (so unlisted pages such as
+ * `/docs/observe/features/alerts` stay in their product). `/` and `/docs` never
+ * match as ancestors. Anything else falls back to Home.
+ */
+export function getActiveNav(currentPath: string): ActiveNav {
+  const path = normalizeHref(currentPath);
+  const exact = hrefIndex.get(path);
+  if (exact && path !== '/') return placementToActive(exact);
+  let p = path;
+  while (p.lastIndexOf('/') > 0) {
+    p = p.slice(0, p.lastIndexOf('/'));
+    if (p === '/docs') break;
+    const hit = hrefIndex.get(p);
+    if (hit) return placementToActive(hit);
+  }
+  // Superseded sections with no listed ancestor take their replacement's place.
+  for (const [prefix, target] of SUPERSEDED_SECTIONS) {
+    if (path === prefix || path.startsWith(`${prefix}/`)) {
+      const hit = hrefIndex.get(normalizeHref(target));
+      if (hit) return placementToActive(hit);
+    }
+  }
+  const home = lifecycleMenu[0].items.find((i) => i.id === 'home') ?? menuItems[0];
+  const homeSection = lifecycleMenu.find((s) => s.items.includes(home)) ?? lifecycleMenu[0];
+  // Unlisted /docs pages sit with the platform's Get started; anything else (the
+  // landing, the 404 page) shows the Home overview.
+  const tab = path.startsWith('/docs') ? home.tabs.find((t) => t.tab === 'Get started') ?? home.tabs[0] : home.tabs[0];
+  return { section: homeSection, item: home, tab };
+}
+
+/** Flat, de-duplicated page list of a tab, in sidebar order (for prev/next). */
+export function tabPages(tab: MenuTab): { title: string; href: string; group: string }[] {
+  const out: { title: string; href: string; group: string }[] = [];
+  const seen = new Set<string>();
+  const walk = (items: NavItem[], group: string) => {
+    for (const it of items) {
+      if (it.href) {
+        const h = normalizeHref(it.href);
+        if (!seen.has(h)) {
+          seen.add(h);
+          out.push({ title: it.title, href: it.href, group });
+        }
+      }
+      if (it.items) walk(it.items, group);
+    }
+  };
+  for (const g of tab.groups) walk(g.items, g.group);
+  return out;
+}
+
+/** Every page the menu lists, with where it sits (search, llms.txt). */
+export function allMenuPages(): { title: string; href: string; group: string; tab: string; item: string; lifecycle: Lifecycle; source: 'platform' | 'omega' }[] {
+  const out: { title: string; href: string; group: string; tab: string; item: string; lifecycle: Lifecycle; source: 'platform' | 'omega' }[] = [];
+  const seen = new Set<string>();
+  for (const item of menuItems) {
+    for (const tab of item.tabs) {
+      for (const page of tabPages(tab)) {
+        const h = normalizeHref(page.href);
+        if (seen.has(h)) continue;
+        seen.add(h);
+        out.push({ ...page, tab: tab.tab, item: item.item, lifecycle: item.lifecycle, source: tab.source });
+      }
+    }
+  }
+  return out;
+}

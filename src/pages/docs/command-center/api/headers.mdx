@@ -1,17 +1,21 @@
 ---
 title: "Request & Response Headers"
-description: "Reference for all x-agentcc-* headers in Agent Command Center — control caching, sessions, and routing per request; read cost, latency, and provider in responses."
+description: "Reference for Agent Command Center headers — control sessions and routing per request, and read cost, latency, and provider metadata from responses."
 ---
 
 ## About
 
-Agent Command Center reads `x-agentcc-*` request headers to control per-request behavior (caching, sessions, routing) and writes `x-agentcc-*` response headers to report what happened (which provider, latency, cost, cache status).
+Agent Command Center reads `x-agentcc-*` request headers to control sessions and routing, and writes `x-agentcc-*` response headers to report the provider, latency, and cost. Cache-control and cache-status headers apply only to self-hosted or operator-enabled gateways whose response cache is running; the hosted gateway's response cache is off.
 
 The Agent Command Center SDK handles these automatically. If you're using the OpenAI SDK or cURL, set them manually or use `create_headers()` to generate them.
 
 ---
 
 ## Request headers
+
+### Authentication
+
+Use a gateway API key, not a Build Keys credential. Native Google routes use Bearer, `x-goog-api-key`, or the `key` query parameter; they do not accept `x-api-key`. The initial gateway-key gate uses the Anthropic error format on Messages and its subpaths, and the OpenAI format elsewhere, including Google routes. See [Authentication](/docs/command-center/guides/errors#authentication-401).
 
 ### Tracking and correlation
 
@@ -22,7 +26,7 @@ The Agent Command Center SDK handles these automatically. If you're using the Op
 | `x-agentcc-session-name` | string | Human-readable label for the session (used alongside `session-id`). |
 | `x-agentcc-session-path` | string | Hierarchical path within a session, e.g. `/search/rerank`. |
 | `x-agentcc-request-id` | string | Client-generated request ID for idempotency and log correlation. |
-| `x-agentcc-user-id` | string | User identifier for per-user tracking, budgets, and analytics. |
+| `x-agentcc-user-id` | string | User identifier for per-user tracking, budgets, and analytics on Chat. For self-hosted `per_user_rpm` limits, Chat uses the agent user ID (this header or `metadata.agent.user_id`), falling back to the body's `user` field. Completions and Responses use the body's `user` field. |
 
 ### Metadata and properties
 
@@ -33,10 +37,12 @@ The Agent Command Center SDK handles these automatically. If you're using the Op
 
 ### Cache control
 
+These controls apply only to self-hosted or operator-enabled gateways whose response cache is running. Caching is opt-in per organization there. The hosted gateway's response cache is off; request headers cannot turn it on.
+
 | Header | Value | Description |
 |---|---|---|
 | `x-agentcc-cache-ttl` | integer (seconds) | Override the cache TTL for this request. |
-| `x-agentcc-cache-namespace` | string | Route to a specific cache namespace for isolation (e.g. `prod`, `staging`). |
+| `x-agentcc-cache-namespace` | string | Partitions exact-match cache entries within the authenticated organization's cache; use it for separate namespaces such as `prod` and `staging`. |
 | `x-agentcc-cache-force-refresh` | `true` | Bypass cache, fetch a fresh response from the provider, and update the cache with the new result. |
 | `Cache-Control` | `no-store` | Disable caching entirely for this request. The response is not read from or written to cache. |
 
@@ -51,52 +57,63 @@ The Agent Command Center SDK handles these automatically. If you're using the Op
 
 | Header | Value | Description |
 |---|---|---|
-| `x-agentcc-guardrail-policy` | string | Comma-separated list of guardrail policy IDs to apply to this request. Overrides org-level guardrail config. |
+| `X-Guardrail-Policy` | `log-only`, `disabled`, or `strict` | Self-hosted only: sets a mode for `config.yaml` guardrail rules, including org overrides of same-named rules, not checks defined only in the org config or policy IDs. Aliases: `x-agentcc-guardrail-policy` and the flat `"guardrail-policy"` key in `x-agentcc-config`. If both headers are sent, `X-Guardrail-Policy` wins. When `config.yaml` rules exist, a key without `metadata.allow_policy_override: "true"` gets `403`; an authorized key sending an invalid mode gets `400` `invalid_policy`. With only org-config checks, the guardrail plugin ignores the header and returns no policy-override `403`. With RBAC enabled, the role separately needs `guardrails:override` to send the header. Not available on Future AGI hosted. See [Per-request guardrail mode](/docs/command-center/features/guardrails#per-request-guardrail-mode-self-hosted) for operator setup in `config.yaml` or through the gateway admin API. |
 
-### Gateway config (full override)
+### Gateway config
 
 | Header | Value | Description |
 |---|---|---|
-| `x-agentcc-config` | JSON string | Full `GatewayConfig` serialized as JSON. Overrides all per-request settings (cache, retry, fallback, guardrails, routing, timeouts). The Agent Command Center SDK's `GatewayConfig.to_headers()` generates this automatically. |
-| `x-agentcc-request-timeout` | integer (ms) | Total request timeout in milliseconds. Also set automatically when using `TimeoutConfig.total` in the SDK. The gateway echoes the applied timeout back as `x-agentcc-timeout-ms` in the response. |
+| `x-agentcc-config` | JSON string | From SDK `GatewayConfig` sections, only `cache.ttl`, `cache.namespace`, and `cache.force_refresh` are applied; other SDK sections and cache fields are ignored and named in `X-Agentcc-Config-Ignored`. The header may also carry documented per-request header names without the `x-agentcc-` prefix, for example `{"cache-ttl":300,"trace-id":"trace-abc"}`; these flat keys are applied. Unknown keys are refused with `400` `invalid_agentcc_config`, not silently ignored. It does not enable caching or select guardrail policies by ID. See [GatewayConfig reference](/docs/command-center/concepts/configuration#gatewayconfig-reference). |
+| `x-agentcc-request-timeout` | integer (ms) | Total request timeout in milliseconds. Also set automatically from `TimeoutConfig.total` by the Python SDK; the TypeScript client's `config` does not send this header. The gateway echoes the applied timeout back as `x-agentcc-timeout-ms` in the response. |
 
 ---
 
 ## Response headers
 
-### Always present
+Where your gateway offers Future AGI credits, a call can use that balance instead of your own provider key. The billing-mode values below describe which route served the call, not whether credits are offered by a deployment.
+
+### Model response headers
+
+Headers depend on how far the request progressed. Early refusals can omit provider/model and other pipeline headers; use the error response rather than treating these headers as universally present.
 
 | Header | Example | Description |
 |---|---|---|
 | `x-agentcc-request-id` | `req-a1b2c3` | Unique identifier for this request. Use this when filing support tickets or searching logs. |
 | `x-agentcc-trace-id` | `trace-x7y8z9` | Trace ID for distributed tracing. Matches the request header if one was sent. |
-| `x-agentcc-provider` | `openai` | Which provider served this request. |
+| `x-agentcc-provider` | `openai` | Which provider served this request: your provider's ID for a BYOK call, or the gateway's Future AGI provider ID for a call billed to Future AGI credits. |
 | `x-agentcc-model-used` | `gpt-4o-2024-08-06` | Actual model returned by the provider. May differ from the requested model if routing redirected the request. |
 | `x-agentcc-latency-ms` | `342` | Total gateway latency in milliseconds, including the provider call. |
 | `x-agentcc-timeout-ms` | `30000` | Timeout that was applied to this request. |
+| `x-agentcc-billing-mode` | `managed` or `byok` | `managed`: billed to the organization's Future AGI credits; `byok`: billed to your own provider key. |
 
 ### Conditional
 
 | Header | Present when | Value |
 |---|---|---|
-| `x-agentcc-cost` | Model has pricing data | Estimated cost in USD (e.g. `0.00234`). Returns `0` on exact cache hits. |
-| `x-agentcc-cache` | Caching is enabled | `hit`, `hit_exact`, `hit_semantic`, `miss`, or `skip` |
+| `x-agentcc-cost` | Model has pricing data (absent on cache hits) | Estimated cost in USD (e.g. `0.00234`). Not sent on cache hits, which are not charged. |
+| `x-agentcc-cache` | The response cache is running on a self-hosted or operator-enabled gateway | `hit_exact`, `miss`, or a value starting with `skip` (`skip_org_disabled` when the organization's cache is off); `hit_semantic` only on a self-hosted gateway with semantic caching enabled. Absent when the gateway's response cache is not running, including on hosted. |
 | `x-agentcc-guardrail-triggered` | A guardrail fired | `true` |
 | `x-agentcc-fallback-used` | A provider fallback occurred | `true` |
-| `x-agentcc-routing-strategy` | A routing policy is active | Strategy name: `round-robin`, `weighted`, `least-latency`, `cost-optimized`, `adaptive`, `fastest` |
-| `x-agentcc-credits-remaining` | Managed key with credit balance | Remaining USD balance (e.g. `12.50`) |
+| `x-agentcc-routing-strategy` | A routing policy is active | Strategy name: `round-robin`, `least-latency`, `cost-optimized`, `adaptive`, `fastest` |
+| `x-agentcc-credits-remaining` | Self-hosted managed key with a `config.yaml` credit balance | Remaining per-key USD balance (e.g. `12.500000`), not the organization's Future AGI credits balance where offered |
 
 ### Rate limit headers
 
-Present when rate limiting is enabled for the key or org.
+Present when a requests-per-minute limit applies to the request. See [Rate limiting](/docs/command-center/features/rate-limiting).
 
 | Header | Description |
 |---|---|
 | `x-ratelimit-limit-requests` | Maximum requests allowed per minute |
 | `x-ratelimit-remaining-requests` | Requests remaining in the current window |
-| `x-ratelimit-reset-requests` | Unix timestamp when the window resets |
+| `x-ratelimit-reset-requests` | Seconds until the rate-limit window resets |
+
+A refusal you can retry carries `Retry-After`, in seconds: a `429` `rate_limit_exceeded` or `token_rate_limit_exceeded`, a `503` `provider_busy` (1 second), and a `402` `managed_credits_insufficient` while Future AGI credit is held by requests in flight (2 seconds). Budget refusals (`org_budget_exceeded`, `budget_exceeded`) do not send it. See [Error handling](/docs/command-center/guides/errors#what-to-retry).
 
 ---
+
+## Error response headers
+
+Gateway errors with a positive retry interval send `Retry-After` in seconds. A 503 `provider_busy` refusal sends `Retry-After: 1`. A gateway-key 401 sends a Bearer `WWW-Authenticate` challenge; a provider credential refusal is instead 502 `provider_auth_failed`. Block budget refusals do not set an automatic retry interval. See [Error handling](/docs/command-center/guides/errors).
 
 ## Reading headers
 
@@ -121,13 +138,13 @@ print(response.choices[0].message.content)
 print(response.agentcc.provider)            # openai
 print(response.agentcc.latency_ms)          # 342
 print(response.agentcc.cost)                # 0.00015
-print(response.agentcc.cache_status)        # miss
+print(response.agentcc.cache_status)        # No cache status on hosted (response cache is off)
 print(response.agentcc.model_used)          # gpt-4o-2024-08-06
 print(response.agentcc.request_id)          # req-a1b2c3
 print(response.agentcc.trace_id)            # trace-x7y8z9
 print(response.agentcc.guardrail_triggered) # False
 print(response.agentcc.fallback_used)       # False
-print(response.agentcc.routing_strategy)    # None (or "weighted", etc.)
+print(response.agentcc.routing_strategy)    # None (or "round-robin", etc.)
 
 # Rate limit info (when enabled)
 if response.agentcc.ratelimit:
@@ -200,19 +217,17 @@ response = client.chat.completions.create(
 )
 ```
 
-For gateway config, pass a `GatewayConfig` to the client constructor (applies to all requests) or override per-request with `extra_headers`:
+For cache TTL, namespace, and force-refresh, pass a `GatewayConfig` to the client constructor or override per-request with `extra_headers`. These cache examples require a self-hosted or operator-enabled gateway with its response cache running and the organization opted in; request headers cannot enable it. Set client retries with `max_retries`:
 
 ```python
-from agentcc import AgentCC, GatewayConfig, CacheConfig, RetryConfig
+from agentcc import AgentCC, GatewayConfig, CacheConfig
 
 # Client-level config (applies to all requests)
 client = AgentCC(
     api_key="sk-agentcc-your-key",
-    base_url="https://gateway.futureagi.com",
-    config=GatewayConfig(
-        cache=CacheConfig(ttl=300, namespace="prod"),
-        retry=RetryConfig(max_retries=3),
-    ),
+    base_url="http://localhost:8080",
+    max_retries=3,
+    config=GatewayConfig(cache=CacheConfig(ttl=300, namespace="prod")),
 )
 
 # Per-request override
@@ -226,14 +241,13 @@ response = client.chat.completions.create(
 
 ### OpenAI SDK with create_headers()
 
-Use `create_headers()` to generate all `x-agentcc-*` headers for the OpenAI SDK:
+Use `create_headers()` to generate `x-agentcc-*` headers for the OpenAI SDK:
 
 ```python
 from openai import OpenAI
-from agentcc import create_headers, GatewayConfig, CacheConfig
+from agentcc import create_headers
 
 headers = create_headers(
-    config=GatewayConfig(cache=CacheConfig(strategy="semantic", ttl=600)),
     trace_id="trace-abc",
     session_id="sess-123",
     user_id="user-42",
@@ -263,7 +277,6 @@ curl -X POST https://gateway.futureagi.com/v1/chat/completions \
   -H "x-agentcc-trace-id: trace-123" \
   -H "x-agentcc-user-id: user-42" \
   -H "x-agentcc-metadata: {\"team\":\"ml\",\"env\":\"prod\"}" \
-  -H "x-agentcc-cache-ttl: 300" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "gpt-4o",
@@ -280,7 +293,7 @@ curl -X POST https://gateway.futureagi.com/v1/chat/completions \
     Primary API endpoint with streaming and function calling
   </Card>
   <Card title="Caching" href="/docs/command-center/features/caching">
-    Configure cache strategies and per-request cache control
+    Configure exact-match caching and per-request cache control on self-hosted or operator-enabled gateways
   </Card>
   <Card title="Configuration" href="/docs/command-center/concepts/configuration">
     Full GatewayConfig reference and override hierarchy

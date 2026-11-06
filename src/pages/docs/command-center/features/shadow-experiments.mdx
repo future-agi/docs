@@ -1,20 +1,27 @@
 ---
-title: "Shadow Experiments for LLM Traffic in Agent Command Center"
-description: "Silently mirror production LLM requests to a shadow model without affecting users. Compare cost, latency, and quality on real traffic before switching."
+title: "Self-Hosted Shadow Experiments in Agent Command Center"
+description: "Mirror LLM traffic to a shadow model through config.yaml on a self-hosted gateway. Mirroring is operator-wide across every organization using that gateway."
 ---
 
 ## About
 
-Shadow experiments let you silently copy a percentage of production LLM requests to a second model without affecting the user-facing response. Your primary model handles the request normally and returns the response to the user. Simultaneously, a background process sends a copy of the same request to a shadow model for evaluation.
+On a self-hosted gateway, shadow experiments let you copy a percentage of production LLM requests to a second model without affecting the user-facing response. Your primary model handles the request normally and returns the response to the user. Simultaneously, a background process sends a copy of the same request to a shadow model for evaluation.
 
-This approach gives you real production data for model comparison, cost analysis, and provider migration testing, all without any impact on user experience. Results are collected and synced to the Future AGI dashboard for analysis.
+This approach gives you real production data for model comparison, cost analysis, and provider migration testing, all without any impact on user experience.
+
+<Note>
+Self-hosted operators can configure `routing.mirror` in `config.yaml` to sample eligible operator traffic; application-managed comparisons are separate from the inactive shadow-experiment workflow. Hosted shadow experiments do not mirror traffic; there is no supported hosted API or console flow. The hosted control plane refuses `routing.mirror`. SDK per-request mirror settings do not enable mirroring.
+</Note>
+
+<Warning>
+Mirroring is operator-wide: the same rules apply to every organization's traffic through that gateway. Source-model and sampling rules are not an organization boundary. Configure targets with this cross-organization scope in mind.
+</Warning>
 
 ## When to use
 
 - **Model evaluation**: Test a new model on real production traffic before switching
 - **Cost comparison**: Compare pricing and token usage between models without affecting users
 - **Provider migration**: Validate a provider switch (e.g., OpenAI to Anthropic) on a fraction of traffic
-- **Prompt validation**: Test prompt changes in production before full rollout
 - **Latency analysis**: Compare response times between models under real load
 
 ## How it works
@@ -24,81 +31,24 @@ When you enable shadow experiments:
 1. A request arrives at the gateway for your primary model
 2. The primary model processes the request and returns the response to the user immediately
 3. Simultaneously, a background goroutine sends a copy of the request to the shadow model
-4. The shadow model's response, latency, token count, and status code are captured
-5. Results are collected and periodically synced to the Future AGI dashboard
+4. If `routing.mirror.capture_results` is `true`, the shadow model's response, latency, token count, and status code are stored; otherwise mirroring sends the request without storing a result
 
 The user never waits for the shadow model. If the shadow call fails or times out, it doesn't affect the primary response.
 
 ## Configuration
 
-### Per-request (SDK)
-
-Pass a `GatewayConfig` with `TrafficMirrorConfig` to enable mirroring:
-
-<CodeGroup>
-```python Python
-from agentcc import AgentCC, GatewayConfig, TrafficMirrorConfig
-
-client = AgentCC(
-    api_key="sk-agentcc-...",
-    base_url="https://gateway.futureagi.com",
-    config=GatewayConfig(
-        mirror=TrafficMirrorConfig(
-            target_model="claude-sonnet-4-6",
-            target_provider="anthropic",
-            sample_rate=0.1,  # Mirror 10% of traffic
-        )
-    ),
-)
-
-# Normal request — 10% of traffic is silently mirrored to Claude
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "Summarize the latest AI news."}],
-)
-print(response.choices[0].message.content)
-```
-
-```typescript TypeScript
-import { AgentCC } from "@futureagi/agentcc";
-
-const client = new AgentCC({
-  apiKey: "sk-agentcc-...",
-  baseUrl: "https://gateway.futureagi.com",
-  config: {
-    mirror: {
-      target_model: "claude-sonnet-4-6",
-      target_provider: "anthropic",
-      sample_rate: 0.1,  // Mirror 10% of traffic
-    },
-  },
-});
-
-const response = await client.chat.completions.create({
-  model: "gpt-4o",
-  messages: [{ role: "user", content: "Summarize the latest AI news." }],
-});
-console.log(response.choices[0].message.content);
-```
-</CodeGroup>
-
-### Configuration options
-
-- **`target_model`**: The model to mirror traffic to (e.g., `"claude-sonnet-4-6"`)
-- **`target_provider`**: The provider of the shadow model (e.g., `"anthropic"`, `"openai"`)
-- **`sample_rate`**: Float between 0.0 and 1.0. `0.1` mirrors 10% of traffic, `1.0` mirrors 100%
-- **`enabled`**: Set to `false` to disable mirroring (defaults to `true`)
-
 ### Gateway-level (config.yaml)
 
-For persistent configuration, add a `routing.mirror` section to `config.yaml`:
+Mirroring is configured in the self-hosted gateway's `config.yaml`. Add a `routing.mirror` section; these rules apply across all organizations using the gateway:
 
 ```yaml
 routing:
   mirror:
     enabled: true
+    capture_results: true  # Store results; mirroring alone does not store them
     rules:
-      - source_model: "gpt-4o"
+      - experiment_id: "exp_xyz"
+        source_model: "gpt-4o"
         target_provider: "anthropic"
         target_model: "claude-sonnet-4-6"
         sample_rate: 0.1    # Mirror 10% of gpt-4o traffic
@@ -115,11 +65,54 @@ routing:
 
 Use `"*"` as the `source_model` to mirror all requests regardless of the primary model. Rules are evaluated in order, so place more specific rules before wildcard rules.
 
+### Configuration options
+
+- **`enabled`**: Turns operator-wide mirroring on for the self-hosted gateway
+- **`capture_results`**: Set `routing.mirror.capture_results: true` to store shadow results. Without it, requests are mirrored but results are not stored
+- **`experiment_id`**: Per-rule identifier copied into each captured result's `experiment_id`
+- **`source_model`**: The primary model whose traffic a rule mirrors, or `"*"` for all models
+- **`target_provider`**: The provider of the shadow model (e.g., `"anthropic"`, `"openai"`)
+- **`target_model`**: The model to mirror traffic to (e.g., `"claude-sonnet-4-6"`)
+- **`sample_rate`**: Float between 0.0 and 1.0. `0.1` mirrors 10% of traffic, `1.0` mirrors 100%
+
+### Sending requests
+
+The application code does not change. Send requests to the self-hosted gateway as usual:
+
+<CodeGroup>
+```python Python
+from agentcc import AgentCC
+
+client = AgentCC(api_key="sk-agentcc-...", base_url="http://localhost:8080")
+
+# With routing.mirror in config.yaml, 10% of gpt-4o requests are copied
+# to the shadow model; the caller gets the primary model's response.
+response = client.chat.completions.create(
+    model="gpt-4o",
+    messages=[{"role": "user", "content": "Summarize the latest AI news."}],
+)
+print(response.choices[0].message.content)
+```
+
+```typescript TypeScript
+import { AgentCC } from "@agentcc/client";
+
+const client = new AgentCC({ apiKey: "sk-agentcc-...", baseUrl: "http://localhost:8080" });
+
+// Mirroring comes from routing.mirror in the gateway's config.yaml
+const response = await client.chat.completions.create({
+  model: "gpt-4o",
+  messages: [{ role: "user", content: "Summarize the latest AI news." }],
+});
+console.log(response.choices[0].message.content);
+```
+</CodeGroup>
+
 ---
 
 ## Collected data
 
-Each mirrored request produces a shadow result with the following fields:
+Results are stored only when `routing.mirror.capture_results` is `true`. With capture enabled, each mirrored request produces a shadow result with the following fields; `experiment_id` comes from that mirror rule:
 
 ```json
 {
@@ -161,10 +154,6 @@ Each mirrored request produces a shadow result with the following fields:
 | `prompt_hash` | Hash of the prompt for deduplication and analysis |
 | `created_at` | Timestamp when the shadow result was created |
 
-<Note>
-Shadow results appear in the Future AGI dashboard after periodic sync. Direct API access to results is not currently available.
-</Note>
-
 ---
 
 ## Limitations
@@ -172,7 +161,7 @@ Shadow results appear in the Future AGI dashboard after periodic sync. Direct AP
 - Shadow copies are always non-streaming, even if the original request was streaming
 - You are billed for shadow calls at standard provider rates
 - `sample_rate` is a float from 0.0 to 1.0 (not a percentage). `0.1` = 10%, `1.0` = 100%
-- Shadow calls have a 30-second timeout. Timeouts are recorded as errors but don't affect the primary response
+- Shadow calls have a 30-second timeout. With result capture enabled, timeouts are recorded as errors; they don't affect the primary response
 - Shadow failures never affect the user-facing response
 
 ## Next Steps

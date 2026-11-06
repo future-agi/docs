@@ -1,13 +1,13 @@
 ---
 title: "LLM Response Caching in Agent Command Center"
-description: "Cache LLM responses at the gateway with exact match and semantic caching. Cut provider costs and latency for repeated queries across all providers."
+description: "Configure response caching on a self-hosted or operator-enabled gateway, with org opt-in, TTL, cache headers, and semantic caching on self-hosted deployments."
 ---
 
 ## About
 
-Agent Command Center caches LLM responses server-side. A cache hit returns an instant response without calling the provider. The `X-AgentCC-Cache` response header shows cache status (`hit` or `miss`), and `X-AgentCC-Cost` returns `0` on exact cache hits since no provider tokens were consumed.
+Response caching is a deployment-configured Agent Command Center feature for self-hosted or operator-enabled gateways. It is off on the hosted gateway. A cache hit returns the stored response without calling the provider. When the gateway's response cache is running, the `X-AgentCC-Cache` response header shows exact-match cache status: `hit_exact`, `miss`, or a value starting with `skip` (`skip_org_disabled` when the organization's cache is off). An exact cache hit is not charged, and the response carries no `X-AgentCC-Cost` header.
 
-No client-side cache logic needed. Caching works for all providers through the same configuration.
+The operator must enable the response cache at the gateway level first. On that deployment, caching is opt-in per organization: enable it and set its default TTL in the organization config. Request headers and org settings cannot override a gateway-level disabled cache. No cache-status header is sent when the gateway's cache is not running.
 
 ---
 
@@ -19,71 +19,90 @@ No client-side cache logic needed. Caching works for all providers through the s
 
 ---
 
-## Exact match vs semantic cache
+## Exact match caching
 
-| | Exact match | Semantic cache |
-|---|---|---|
-| **How it matches** | Identical request parameters (same messages, model, temperature) | Similar queries via vector embeddings |
-| **Example** | Same prompt, character for character | "What's the weather today?" matches "Tell me today's weather" |
-| **Latency** | Fastest - hash lookup | Slightly higher - embedding computation |
-| **Use case** | Deterministic queries, templates | Paraphrased questions, conversational variations |
-| **Cost on hit** | Zero (skips cost/credits plugins) | Cost plugins still run (embedding lookup has overhead) |
+| | Exact match |
+|---|---|
+| **Availability** | Self-hosted or operator-enabled gateway with cache running and organization opted in |
+| **How it matches** | Matching cache-key fields, including messages, model, and temperature |
+| **Cost on hit** | No provider call; the cost plugin skips cache hits |
 
 <Note>
-Streaming requests bypass cache entirely - both on read and write. Cache only applies to non-streaming completions.
+Streaming requests bypass cache entirely - both on read and write. Embeddings (`/v1/embeddings`) are never cached.
 </Note>
 
-<Warning>
-An exact match hit returns the stored response as it was stored, without a provider call. [Guardrails](/docs/command-center/features/guardrails) that check the request (Pre stage) do not run on that request, so a guardrail you enable after an entry is cached does not apply to it until the entry expires. Guardrails that check the response (Post stage) still run on what is served.
-</Warning>
+<Note>
+An exact match hit returns the stored response without a provider call. [Guardrails](/docs/command-center/features/guardrails) that check the request (Pre stage) run before the cache, so a blocked request is never served from cache. Guardrails that check the response (Post stage) run on the cached answer before it is returned.
+</Note>
 
 ---
 
 ## Configuration
 
-| Setting | Description | Default |
+On a self-hosted or operator-enabled gateway with the cache running, there are two organization-level settings:
+
+| Setting | Description | Example |
 |---|---|---|
-| `enabled` | Enable or disable caching | `false` |
-| `strategy` | `"exact"` or `"semantic"` | `"exact"` |
-| `default_ttl` | Time-to-live for cached entries (e.g. `5m`, `1h`) | `5m` |
-| `max_entries` | Maximum number of cached entries (LRU eviction) | `10000` |
+| `enabled` | Enable or disable exact-match caching | `true` |
+| `default_ttl` | Time-to-live for cached entries, in seconds | `300` |
 
-<Tabs items={["Dashboard", "Python (Agent Command Center SDK)", "TypeScript (Agent Command Center SDK)"]}>
+<Tabs items={["Self-hosted dashboard", "cURL + Python SDK", "TypeScript (fetch + SDK)"]}>
 
-<Tab title="Dashboard">
+<Tab title="Self-hosted dashboard">
 
-Go to **Agent Command Center > Caching** in the Future AGI dashboard to enable caching, choose a strategy, and set TTL.
+In your self-hosted deployment's organization cache settings, enable the organization cache and set its default TTL only after the operator enables the gateway cache. These are organization cache settings, not semantic-cache settings.
 
 </Tab>
 
-<Tab title="Python (Agent Command Center SDK)">
+<Tab title="cURL + Python SDK">
+
+For a self-hosted installation with the gateway cache enabled, turn caching on for the org (cURL). The examples use a local control plane at `http://localhost:8000` and gateway at `http://localhost:8080`; replace these with your deployment's URLs:
+
+```bash
+curl -X POST http://localhost:8000/agentcc/gateways/default/update-config/ \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"cache": {"enabled": true, "default_ttl": 300}}'
+```
+
+Then set this client's TTL and namespace (Python):
 
 ```python
 from agentcc import AgentCC, GatewayConfig, CacheConfig
 
-# Set cache config at the client level
+# Sent on every request as x-agentcc-cache-ttl / x-agentcc-cache-namespace
 client = AgentCC(
     api_key="sk-agentcc-your-key",
-    base_url="https://gateway.futureagi.com",
-    config=GatewayConfig(
-        cache=CacheConfig(enabled=True, strategy="exact", ttl=300, namespace="prod"),
-    ),
+    base_url="http://localhost:8080",
+    config=GatewayConfig(cache=CacheConfig(ttl=300, namespace="prod")),
 )
 ```
 
 </Tab>
 
-<Tab title="TypeScript (Agent Command Center SDK)">
+<Tab title="TypeScript (fetch + SDK)">
 
 ```typescript
-import { AgentCC } from '@futureagi/agentcc';
+import { AgentCC } from '@agentcc/client';
 
+// 1. Turn caching on for the org (control plane)
+const res = await fetch("http://localhost:8000/agentcc/gateways/default/update-config/", {
+  method: "POST",
+  headers: {
+    "X-Api-Key": process.env.FI_API_KEY!,
+    "X-Secret-Key": process.env.FI_SECRET_KEY!,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ cache: { enabled: true, default_ttl: 300 } }),
+});
+const { result } = await res.json(); // { version, gateway_synced, warnings }
+
+// 2. Per-request TTL and namespace for this client (gateway)
 const client = new AgentCC({
-    apiKey: 'sk-agentcc-your-key',
-    baseUrl: 'https://gateway.futureagi.com',
-    config: {
-        cache: { enabled: true, strategy: 'exact', ttl: 300, namespace: 'prod' },
-    },
+  apiKey: 'sk-agentcc-your-key',
+  baseUrl: 'http://localhost:8080',
+  config: { cache: { ttl: 300, namespace: 'prod' } },
 });
 ```
 
@@ -91,7 +110,11 @@ const client = new AgentCC({
 
 </Tabs>
 
-**Self-hosted config.yaml:**
+The operator enables the gateway cache first, then each organization opts in through its org config, not through the client. The client's cache settings only travel as request headers: the gateway reads the TTL and namespace from them, not `enabled`.
+
+For control-plane writes, use a Future AGI **user key**: send its API key and secret in `X-Api-Key` and `X-Secret-Key`. The key carries its owner's organization role: Owner and Admin can write; Member receives `403`. A `sk-agentcc-` gateway key does not authenticate these calls.
+
+**Self-hosted config.yaml:** The default TTL is a duration string rather than seconds.
 
 ```yaml
 cache:
@@ -102,9 +125,15 @@ cache:
 
 ---
 
+## Semantic caching (self-hosted)
+
+Semantic caching is available only through `cache.semantic` in a self-hosted gateway's `config.yaml`. It is operator-wide, not an organization setting. It cannot be enabled through hosted org config; all hosted response caching is off.
+
+---
+
 ## Cache namespaces
 
-Partition cache into isolated buckets. Each namespace maintains its own entries, so entries from one environment don't leak into another.
+Namespaces partition exact-match entries within the authenticated organization. Semantic matching, when configured by a self-hosted operator, is scoped by organization and model rather than the exact-match namespace.
 
 Use the `x-agentcc-cache-namespace` request header or set it in the SDK config:
 
@@ -156,7 +185,7 @@ response = client.chat.completions.create(
 from openai import OpenAI
 
 client = OpenAI(
-    base_url="https://gateway.futureagi.com/v1",
+    base_url="http://localhost:8080/v1",
     api_key="sk-agentcc-your-key",
 )
 
@@ -172,7 +201,7 @@ response = client.chat.completions.create(
 <Tab title="cURL">
 
 ```bash
-curl -X POST https://gateway.futureagi.com/v1/chat/completions \
+curl -X POST http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-agentcc-your-key" \
   -H "x-agentcc-cache-force-refresh: true" \
   -H "Content-Type: application/json" \
@@ -190,23 +219,13 @@ curl -X POST https://gateway.futureagi.com/v1/chat/completions \
 
 ## Cache backends
 
-**Exact match backends:**
-
 | Backend | Use case |
 |---|---|
 | In-memory (default) | Single-instance deployments, development |
 | Redis | Multi-instance deployments, shared cache across replicas |
 
-**Semantic cache backends** (vector stores):
-
-| Backend | Notes |
-|---|---|
-| In-memory | Development and small-scale deployments |
-| Qdrant | Production-grade self-hosted vector search |
-| Pinecone | Managed vector database |
-
 <Note>
-Backend configuration is set at the gateway level in `config.yaml`. If you're using the cloud gateway at `gateway.futureagi.com`, the backend is managed for you.
+Backend configuration is set by the operator at the gateway level in `config.yaml`. It is not a hosted console setting.
 </Note>
 
 ---
@@ -221,9 +240,9 @@ Backend configuration is set at the gateway level in `config.yaml`. If you're us
     Monitor spending per provider and model
   </Card>
   <Card title="Rate limiting" href="/docs/command-center/features/rate-limiting">
-    Set per-key and per-org rate limits
+    Set organization-wide rate limits; per-key rate limits are self-hosted only
   </Card>
   <Card title="How it works" href="/docs/command-center/concepts/core">
-    See where caching fits in the request pipeline
+    See where caching fits in the pipeline on self-hosted or operator-enabled gateways
   </Card>
 </CardGroup>

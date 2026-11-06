@@ -13,11 +13,10 @@ Common issues and how to diagnose them when requests through Agent Command Cente
 
 When something isn't working, start here:
 
-1. Check the `x-agentcc-request-id` response header and search for it in your logs
-2. Check `x-agentcc-provider` to confirm which provider handled the request
-3. Check `x-agentcc-model-used` to confirm the actual model (may differ from requested if routing changed it)
-4. Compare `x-agentcc-latency-ms` against your expected latency
-5. Check `x-agentcc-cost` to verify pricing is as expected
+1. Read the HTTP status and the [API-family error format](/docs/command-center/guides/errors#error-format).
+2. Save the request ID when present and use it to correlate logs.
+3. For attributed provider errors, inspect the upstream status and redacted provider evidence; a provider credential refusal is not a gateway-key refusal.
+4. Do not assume provider, model, latency or cost headers are present on an early refusal.
 
 Use `curl -i` to see all response headers:
 
@@ -32,11 +31,26 @@ curl -i https://gateway.futureagi.com/v1/chat/completions \
 
 ## Common issues
 
+### Requests fail with 401 `invalid_api_key`
+
+**Symptom:** 401 with `invalid_api_key`, before the request reaches a provider.
+
+The message says what is wrong, and in the OpenAI format `error.metadata.reason` names the case:
+
+| Reason | Fix |
+|---|---|
+| `missing_api_key` | Send your gateway key as `Authorization: Bearer sk-agentcc-...`. The native Google routes (`/v1beta/models/...`) take `Authorization: Bearer`, the `x-goog-api-key` header or the `key` query parameter; they do not accept the `x-api-key` header. Their missing-key message lists the Google-specific options |
+| `future_agi_api_key` | You sent a Future AGI key from the Build Keys page. Send a gateway key, which starts with `sk-agentcc-` |
+| `not_a_gateway_key` | You sent a key that is not a gateway key, such as a model vendor's key. Add a vendor key on the Gateway Providers page, and send your gateway key |
+| `unknown_api_key` | The gateway key is mistyped, revoked or deleted. Check it on the Gateway API Keys page, or create a new one |
+
+See [Authentication (401)](/docs/command-center/guides/errors#authentication-401) for the exact messages.
+
 ### "model not found" but the model exists
 
-**Symptom:** 404 with `model_not_found` even though the model appears in `GET /v1/models`.
+**Symptom:** 404 with `model_not_found` for a model you expect to work. The message reads `model "<model>" was not found: no provider your organization can use serves it.`, can suggest up to three model IDs this key can call (`Did you mean "<model-id>"?`), and ends with `GET /v1/models lists the models this key can call.`
 
-**Quick fix:** Try the `provider/model` format to bypass model resolution:
+**Quick fix:** List the models this key can call and use one of them, or a suggested ID. To send the request to one of your providers by name, use the `provider/model` format:
 
 ```bash
 # Check available models
@@ -50,15 +64,45 @@ curl https://gateway.futureagi.com/v1/chat/completions \
   -d '{"model": "openai/gpt-4o", "messages": [{"role": "user", "content": "hi"}]}'
 ```
 
-If that works, set up a [model map](/docs/command-center/concepts/configuration#model-mapping). See [Error handling](/docs/command-center/guides/errors#model-not-found-404) for all causes.
+If that works, set up a [model map](/docs/command-center/concepts/configuration#model-mapping). A model the gateway knows, but that none of your providers serves, gets `403` instead of `404`. See [Error handling](/docs/command-center/guides/errors#model-not-found-404) for all causes.
 
 ### Provider returns 404 upstream
 
-**Symptom:** 502 with `provider_404`.
+**Symptom:** an error with code `provider_404`. Its message reads `Provider "<provider>" returned HTTP 404<optional-404-hint>: <redacted-provider-message>`. The HTTP status is the provider's own 404 on native passthrough calls, such as `/v1/messages` to an Anthropic provider or the Google routes. On OpenAI-format endpoints it depends on the provider adapter and is often 502.
 
-The gateway reached the provider, but the provider rejected the request. Most common cause: the provider API key is invalid or doesn't have access to the model. For OpenAI project-scoped keys (`sk-proj-...`), enable models in Project Settings > Model access.
+The gateway reached the provider, and the provider answered 404. For a provider your organization added, `<optional-404-hint>` is ` (check that provider's base_url and api_format on the Gateway Providers page)`: a wrong `base_url` or `api_format` is the most common cause. A provider can also answer 404 for a model your provider key cannot use. For OpenAI project-scoped keys (`sk-proj-...`), enable models in Project Settings > Model access.
 
-See [Error handling](/docs/command-center/guides/errors#provider-error-502) for details.
+An invalid or expired provider key gets `502` `provider_auth_failed` instead, not `provider_404`. See [Error handling](/docs/command-center/guides/errors#provider-error-502) for details.
+
+### Provider rejects its key (502 `provider_auth_failed`)
+
+**Symptom:** 502 with `provider_auth_failed`.
+
+The provider rejected the credential the gateway used for it with HTTP 401 or 403. Your gateway key is valid. The message says whose credential the provider rejected:
+
+- **Your organization's saved provider key**: update that key on the Gateway Providers page.
+- **Future AGI's credential**, for a call billed to Future AGI credits: retry later, and contact Future AGI support if it persists.
+- **The credential the gateway's operator configured**: the operator must update that provider's key.
+
+In the OpenAI format, `error.metadata.provider_status` holds the provider's 401 or 403, and `provider_message` its redacted message.
+
+### Provider busy (503 `provider_busy`)
+
+**Symptom:** 503 with `provider_busy` and the header `Retry-After: 1`.
+
+Every upstream slot of the provider entry stayed busy through the queue wait, so the gateway did not send the request upstream. The refused attempt is not charged: no provider call, no tokens and no cost. Retry after the `Retry-After` interval.
+
+### Requests fail with 404 `not_found`
+
+**Symptom:** 404 with `not_found` and a message that starts `Unknown endpoint: <path>.`
+
+The SDK's base URL is usually wrong, and the message says how:
+
+| The message adds | Fix |
+|---|---|
+| `Did you mean /v1<path>?` | Set your OpenAI SDK's base URL to the gateway URL ending in `/v1`, such as `https://gateway.futureagi.com/v1` |
+| `The path has /v1 twice: the Anthropic SDK adds /v1 itself` | Set the Anthropic SDK's base URL to the gateway URL without `/v1` |
+| `The path has /v1 twice: did you mean <corrected-path>?` | Set your SDK's base URL so it ends in `/v1` only once |
 
 ### Responses are slow
 
@@ -66,30 +110,32 @@ See [Error handling](/docs/command-center/guides/errors#provider-error-502) for 
 
 **Possible causes:**
 1. **Provider latency**: Check if the provider itself is slow. Compare `x-agentcc-latency-ms` with direct provider calls.
-2. **No caching**: Repeated identical requests hit the provider every time. Enable [caching](/docs/command-center/features/caching).
+2. **No caching**: Hosted response caching is off, so repeated requests still call the provider. On a self-hosted or operator-enabled gateway, check deployment-level cache enablement and organization opt-in; see [Caching](/docs/command-center/features/caching).
 3. **Wrong routing strategy**: `least-latency` routing picks the fastest provider automatically. See [routing](/docs/command-center/features/routing).
 4. **Large prompts**: Token count affects latency. Check `usage.prompt_tokens` in the response.
 5. **Guardrail overhead**: Pre-request guardrails add latency. Check if guardrails are processing-heavy.
 
 ### Cache isn't working
 
-**Symptom:** `x-agentcc-cache` always shows `miss` or doesn't appear.
+This diagnostic applies to self-hosted or operator-enabled gateways. The hosted gateway's cache is off and sends no cache-status header.
+
+**Symptom:** `x-agentcc-cache` always shows `miss` or `skip_org_disabled`, or doesn't appear.
 
 **Checklist:**
-- Is caching enabled? Check your org config or `GatewayConfig`.
-- Are you sending streaming requests? Streaming bypasses cache entirely.
-- Are the requests identical? Exact-match cache requires identical model, messages, temperature, and all parameters.
+- Is the operator's gateway-level cache enabled? If not, there is no cache-status header. If it is running, has the organization opted in using `cache.enabled` and `cache.default_ttl`? An org that has not opted in reports `skip_org_disabled`. `GatewayConfig` cannot enable caching.
+- Are you sending streaming or embedding requests? Neither is served from the response cache.
+- Are the requests identical? Exact-match cache requires identical model, messages, and temperature.
 - Is the TTL too short? Requests may expire before the next identical request arrives.
 - Are you using different cache namespaces? Each namespace is isolated.
 
 ```python
-# Force a cache test: send the same non-streaming request twice
+# On an operator-enabled gateway, after org opt-in, send the same non-streaming request twice
 from agentcc import AgentCC, GatewayConfig, CacheConfig
 
 client = AgentCC(
     api_key="sk-agentcc-your-key",
-    base_url="https://gateway.futureagi.com",
-    config=GatewayConfig(cache=CacheConfig(enabled=True, strategy="exact", ttl=300)),
+    base_url="http://localhost:8080",
+    config=GatewayConfig(cache=CacheConfig(ttl=300)),
 )
 
 # First call
@@ -97,7 +143,7 @@ r1 = client.chat.completions.create(
     model="gpt-4o",
     messages=[{"role": "user", "content": "What is 2+2?"}],
 )
-print(f"Call 1 cache: {r1.agentcc.cache_status}")  # miss or None
+print(f"Call 1 cache: {r1.agentcc.cache_status}")  # miss (skip_org_disabled if the org cache is off)
 
 # Second call (same input)
 r2 = client.chat.completions.create(
@@ -120,21 +166,26 @@ See [Guardrails](/docs/command-center/features/guardrails) for configuration opt
 
 ### Rate limits hit unexpectedly
 
-**Symptom:** 429 errors before you expect to hit limits.
+**Symptom:** 429 with `rate_limit_exceeded` or `token_rate_limit_exceeded` before you expect to hit limits.
 
-**Check the response headers:**
-```
-x-ratelimit-limit-requests: 100
-x-ratelimit-remaining-requests: 0
-x-ratelimit-reset-requests: 1714000000
+**Check the error:** in the OpenAI format, `param` names the limit that refused the call, such as `global_rpm`, and the message says what that limit counts: `Rate limit exceeded: <limit-description> (<limit-field> = <limit>). Please retry after <seconds> seconds.` The `Retry-After` header says how many seconds to wait.
+
+**For a rate-window refusal, inspect the retry interval and headers when present:**
+```text
+Retry-After: <seconds>
+x-ratelimit-limit-requests: <requests-per-minute>
+x-ratelimit-remaining-requests: <remaining-requests>
+x-ratelimit-reset-requests: <seconds-until-reset>
 ```
 
 **Common causes:**
-- Per-key limits are lower than per-org limits. The most restrictive limit applies.
-- Multiple services share the same API key
+- Multiple services share the organization's limit, which counts all keys together
+- On a self-hosted gateway, a per-key, per-model or per-user limit is lower than the organization limit. The most restrictive limit applies
 - Burst traffic from retries (each retry counts against the limit)
 
-**Fix:** Increase limits in [Rate limiting](/docs/command-center/features/rate-limiting), use separate keys per service, or add backoff to retry logic.
+A 429 with `org_budget_exceeded` or `budget_exceeded` is a spent budget, not a rate limit. It has no `Retry-After`, and retrying does not help until the budget's period resets or its limit is raised. See [Budget exceeded (429)](/docs/command-center/guides/errors#budget-exceeded-429).
+
+**Fix:** Increase limits in [Rate limiting](/docs/command-center/features/rate-limiting), wait for the `Retry-After` interval, or add backoff to retry logic.
 
 ### Cost is higher than expected
 
@@ -149,7 +200,7 @@ x-ratelimit-reset-requests: 1714000000
    )
    ```
 3. Check the analytics dashboard for cost-by-model breakdown
-4. Look for missing cache hits on repeated queries
+4. On self-hosted or operator-enabled gateways only, look for missing cache hits on repeated queries; hosted response caching is off
 5. Check if the `race` routing strategy is enabled (bills all providers, not just the winner)
 
 See [Cost tracking](/docs/command-center/features/cost-tracking) for attribution and budgets.
@@ -159,6 +210,7 @@ See [Cost tracking](/docs/command-center/features/cost-tracking) for attribution
 **Symptom:** Requests fail with provider errors but don't route to backup providers.
 
 **Checklist:**
+- Is this an embedding request? Embeddings make one upstream attempt when admitted for execution and do not fail over.
 - Is failover enabled in your routing config?
 - Does `failover_on` include the status code you're seeing? (Default: `[429, 500, 502, 503, 504]`)
 - Are backup providers configured with valid credentials?
@@ -174,7 +226,7 @@ If you can't resolve the issue:
 1. Collect the `x-agentcc-request-id` from the failing request
 2. Note the timestamp and error message
 3. Check the [Error handling](/docs/command-center/guides/errors) guide for the specific error code
-4. Contact support with the request ID - it links to the full request/response log on our end
+4. Contact support with the request ID to find the request log entry. Request and response bodies are included only when the deployment enables body logging
 
 ---
 

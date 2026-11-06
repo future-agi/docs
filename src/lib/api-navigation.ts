@@ -210,7 +210,7 @@ export const apiNavigation: ApiNavGroup[] = [
       {
         "title": "Update evaluation configuration",
         "href": "/docs/api/run-tests/updateevalconfig",
-        "method": "PATCH"
+        "method": "POST"
       },
       {
         "title": "Delete evaluation configuration",
@@ -325,7 +325,7 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Clone Dataset", "href": "/docs/api/datasets/clone-dataset", "method": "POST" },
       { "title": "Duplicate Dataset", "href": "/docs/api/datasets/duplicate-dataset", "method": "POST" },
       { "title": "Add as New Dataset", "href": "/docs/api/datasets/add-as-new", "method": "POST" },
-      { "title": "Update Dataset", "href": "/docs/api/datasets/update-dataset", "method": "POST" },
+      { "title": "Update Dataset", "href": "/docs/api/datasets/update-dataset", "method": "PUT" },
       { "title": "Merge Dataset", "href": "/docs/api/datasets/merge-dataset", "method": "POST" },
       { "title": "Delete Dataset", "href": "/docs/api/datasets/delete-dataset", "method": "DELETE" },
       { "title": "Add Rows from File", "href": "/docs/api/datasets/add-rows-from-file", "method": "POST" },
@@ -334,7 +334,7 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Add Rows from HuggingFace", "href": "/docs/api/datasets/add-rows-from-huggingface", "method": "POST" },
       { "title": "Duplicate Rows", "href": "/docs/api/datasets/duplicate-rows", "method": "POST" },
       { "title": "Delete Rows", "href": "/docs/api/datasets/delete-rows", "method": "DELETE" },
-      { "title": "Update Cell Value", "href": "/docs/api/datasets/update-cell-value", "method": "PUT" }
+      { "title": "Update Cell Value", "href": "/docs/api/datasets/update-cell-value", "method": "POST" }
     ]
   },
   {

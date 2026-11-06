@@ -1,0 +1,317 @@
+# Unified docs checks.
+#
+# Every pull request (to any branch) runs two independent jobs:
+#
+#   build       npm install; the navigation reachability audit
+#               (scripts/tools/nav-reachability.mjs); `npx astro build` of the
+#               whole site (Future AGI platform pages and the generated Omega
+#               pages); the source link audit (`npm run audit-links`); the
+#               built-site link and anchor check (scripts/tools/internal-links.mjs);
+#               then the API route/contract tests (`npm run test:api`,
+#               `npm run check:api-routes`, `npm run check:api-contract`) and
+#               method badges (`npm run check:api-methods`: every badge in the
+#               left nav and the Try it list is its page's method).
+#   omega-sync  Checks out future-agi/omega at the commit pinned in
+#               omega.lock.json and runs `npm run check:omega`, which fails when
+#               a generated Omega file (src/pages/docs/omega/**,
+#               src/lib/omega-navigation.ts, public/omega/**, omega.lock.json)
+#               is not exactly what `npm run sync:omega` writes from that commit
+#               (someone edited a generated file, or the sync changed).
+#
+# check:omega needs an omega checkout. The omega repository is private, so the
+# job reads it with the OMEGA_REPO_TOKEN repository secret: a fine-grained token
+# (or a GitHub App token) with read-only "Contents" access to future-agi/omega.
+#   - Fork pull requests and Dependabot never receive repository secrets. For
+#     them the job skips the check with a notice and passes.
+#   - Every other run (a pull request from a branch of this repository, or a
+#     manual run) FAILS while the secret is missing, so a green check always
+#     means the Omega pages were compared. An admin adds the secret once.
+# Once omega is public, drop the secret and use `github.token` instead.
+#
+# Layout inside $GITHUB_WORKSPACE (actions/checkout cannot write outside it):
+#
+#   unified-docs/   this repository (every `run:` step works here)
+#   omega/          future-agi/omega at the pinned commit
+#
+# check:omega (scripts/omega/sync.mjs --check) finds the omega checkout through
+# the OMEGA_REPO environment variable, set below to the absolute path of omega/.
+# The sync records the checkout's HEAD, which here is the commit in the lock.
+#
+# This workflow never deploys anything.
+# See README.md ("Checks") and AGENTS.md ("CI").
+name: Unified checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unified-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build site and check links
+    # Build memory. The site has about 1,800 pages with the Omega pages. With
+    # `mdx({ optimize: true })` in astro.config.mjs a full `astro build` holds
+    # about 1.2 GB of live heap, peaks at a 2.0 to 3.2 GB footprint and takes 53
+    # to 55 s (measured on macOS with Node 26); it passed with 1,536 and 2,048 MB
+    # heap limits and at Node's default 4 GB. A standard ubuntu-latest runner
+    # holds that easily.
+    # Without `optimize` the same build needed an 8 GB live heap and a 10.6 GB
+    # footprint, and ran out of heap at 4 and 6 GB.
+    #
+    # 4096 MB is the operating point. It is a ceiling, not an allocation, and it
+    # is also the regression guard: a change that brings the old footprint back
+    # fails here with "JavaScript heap out of memory" in a few minutes, instead
+    # of a runner that is killed or thrashes. If that happens, check that
+    # astro.config.mjs still has `mdx({ optimize: true })` before raising the
+    # limit. The build step prints its peak memory with GNU time
+    # ("Maximum resident set size" in the log; installed best-effort) so the
+    # numbers above can be checked on Linux and Node 22.
+    #
+    # Two optional repository variables override this without editing the file:
+    #   DOCS_BUILD_HEAP_MB  the V8 heap limit for the build, in MB (default 4096)
+    #   DOCS_BUILD_RUNNER   a runner label with more memory (default ubuntu-latest;
+    #                       an unknown label waits for a runner forever)
+    # The first step fails fast when the heap limit does not fit the runner's RAM.
+    runs-on: ${{ vars.DOCS_BUILD_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    env:
+      DOCS_BUILD_HEAP_MB: ${{ vars.DOCS_BUILD_HEAP_MB || '4096' }}
+      NODE_OPTIONS: --max-old-space-size=${{ vars.DOCS_BUILD_HEAP_MB || '4096' }}
+
+    steps:
+      - name: Check the heap limit fits this runner
+        run: |
+          total_kb=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2>/dev/null || true)
+          if [ -z "$total_kb" ]; then
+            echo "Cannot read /proc/meminfo on this runner; skipping the memory check."
+            exit 0
+          fi
+          total_mb=$((total_kb / 1024))
+          echo "Runner RAM: ${total_mb} MB. Build heap limit: ${DOCS_BUILD_HEAP_MB} MB."
+          # The build process needs about 1 GB beyond its V8 heap.
+          if [ "$((DOCS_BUILD_HEAP_MB + 1024))" -gt "$total_mb" ]; then
+            echo "::error title=Build heap does not fit the runner::DOCS_BUILD_HEAP_MB is ${DOCS_BUILD_HEAP_MB} MB but this runner has ${total_mb} MB of RAM. Set the DOCS_BUILD_RUNNER repository variable to a runner with more memory (a 12288 MB heap needs a runner with 16 GB or more), or lower DOCS_BUILD_HEAP_MB. See the comment on the build job in unified-checks.yml."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Every page is reachable from the navigation
+        run: node scripts/tools/nav-reachability.mjs
+
+      - name: Hub logic and likes tests
+        run: npm run test:hub
+
+      - name: API contract unit tests
+        run: npm run test:api
+
+      - name: API routes match the backend
+        run: npm run check:api-routes
+
+      - name: API contracts match the backend
+        run: npm run check:api-contract
+
+      - name: Build the site
+        run: |
+          # GNU time reports the build's peak memory. Best effort: the build
+          # runs without it when it cannot be installed.
+          if [ ! -x /usr/bin/time ]; then
+            sudo -n apt-get install -y -qq --no-install-recommends time >/dev/null 2>&1 || true
+          fi
+          if [ -x /usr/bin/time ]; then
+            /usr/bin/time -v npx astro build
+          else
+            npx astro build
+          fi
+
+      # Direct Astro invocation skips npm lifecycle scripts. Run the SAME final
+      # search-index + scope gate as npm build, after every generated output.
+      - name: Index search and reject third-party Omega package names
+        run: npm run postbuild
+
+      - name: Scope gate and generated hold regressions
+        run: npm run test:served-npm-names && npm run test:omega-scope-hold
+
+      - name: Reference page budgets (median <= 60 kB, max <= 400 kB)
+        run: npm run check:reference:pages
+
+      - name: Audit links (sources)
+        run: npm run audit-links
+
+      - name: Check internal links and anchors (built site)
+        run: node scripts/tools/internal-links.mjs
+
+      - name: No Omega count token reaches a reader (built site)
+        run: node scripts/tools/count-token-check.mjs
+
+      - name: API method badges match their pages (built site)
+        run: npm run check:api-methods
+
+  omega-sync:
+    name: Omega pages match omega.lock.json
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Secrets cannot be tested in `if:` directly; expose it as an env var.
+      OMEGA_REPO_TOKEN: ${{ secrets.OMEGA_REPO_TOKEN }}
+      # 'true' for runs that never receive repository secrets: fork pull
+      # requests and Dependabot. Only those may skip the check without failing.
+      NO_SECRETS_EXPECTED: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || github.actor == 'dependabot[bot]' }}
+    defaults:
+      run:
+        working-directory: unified-docs
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: unified-docs
+
+      - name: Read omega.lock.json
+        id: lock
+        run: |
+          node --input-type=module <<'EOF'
+          import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+
+          const out = (key, value) => appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
+          const fail = (message) => { console.log(`::error title=omega.lock.json::${message}`); process.exit(1); };
+
+          if (!existsSync('omega.lock.json')) {
+            console.log('omega.lock.json not found: Omega pages have not been synced into this branch.');
+            out('present', 'false');
+            process.exit(0);
+          }
+
+          const text = readFileSync('omega.lock.json', 'utf8');
+          let lock;
+          try { lock = JSON.parse(text); } catch (error) { fail(`not valid JSON: ${error.message}`); }
+
+          // Accept the pin at the top level or under an "omega" key.
+          const scope = lock && typeof lock.omega === 'object' ? lock.omega : lock;
+          const commit = ['commit', 'sha', 'rev', 'ref'].map((key) => scope?.[key]).find((v) => typeof v === 'string' && v);
+          if (!commit || !/^[0-9a-f]{40}$/.test(commit)) {
+            console.log(text);
+            fail('expected the full 40-character omega commit under "commit" (actions/checkout cannot fetch a short SHA or a branch pin).');
+          }
+
+          // "future-agi/omega", or a GitHub URL for it; defaults to future-agi/omega.
+          const rawRepo = ['repository', 'repo', 'remote', 'url'].map((key) => scope?.[key]).find((v) => typeof v === 'string' && v) || 'future-agi/omega';
+          const repository = rawRepo.replace(/^(https?:\/\/|git@)github\.com[/:]/, '').replace(/\.git$/, '').replace(/\/$/, '');
+          if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) fail(`cannot read a GitHub owner/name from "${rawRepo}".`);
+
+          const scripts = JSON.parse(readFileSync('package.json', 'utf8')).scripts || {};
+          if (!scripts['check:omega']) fail('omega.lock.json exists but package.json has no "check:omega" script.');
+
+          console.log(`omega pin: ${repository}@${commit}`);
+          out('present', 'true');
+          out('commit', commit);
+          out('repository', repository);
+          EOF
+
+      - name: Skip (no omega.lock.json)
+        if: steps.lock.outputs.present != 'true'
+        run: |
+          msg="omega.lock.json is not in this branch, so there are no generated Omega pages to check."
+          echo "::notice title=Omega check skipped::$msg"
+          echo "### Omega check skipped" >> "$GITHUB_STEP_SUMMARY"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Skip (fork or Dependabot pull request, no secrets)
+        if: steps.lock.outputs.present == 'true' && env.OMEGA_REPO_TOKEN == '' && env.NO_SECRETS_EXPECTED == 'true'
+        run: |
+          msg="Skipped check:omega: fork pull requests and Dependabot do not receive the OMEGA_REPO_TOKEN secret, and future-agi/omega is private. A maintainer runs 'npm run check:omega -- --omega /path/to/omega' locally, with omega checked out at the commit in omega.lock.json."
+          echo "::notice title=Omega check skipped::$msg"
+          echo "### Omega check skipped" >> "$GITHUB_STEP_SUMMARY"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail (OMEGA_REPO_TOKEN is not set)
+        if: steps.lock.outputs.present == 'true' && env.OMEGA_REPO_TOKEN == '' && env.NO_SECRETS_EXPECTED != 'true'
+        run: |
+          msg="OMEGA_REPO_TOKEN is not set, so the generated Omega pages were NOT compared with omega.lock.json. An admin adds the repository secret OMEGA_REPO_TOKEN: a fine-grained token with read-only Contents access to future-agi/omega."
+          echo "::error title=Omega check not run::$msg"
+          echo "### Omega check not run" >> "$GITHUB_STEP_SUMMARY"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Check out omega at the pinned commit
+        if: steps.lock.outputs.present == 'true' && env.OMEGA_REPO_TOKEN != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.lock.outputs.repository }}
+          ref: ${{ steps.lock.outputs.commit }}
+          token: ${{ secrets.OMEGA_REPO_TOKEN }}
+          path: omega
+          # Only the pinned commit: actions/checkout fetches that SHA directly.
+          # The generated pages do not depend on git history today. If the sync
+          # ever starts reading `git log` dates, switch to fetch-depth: 0 (a
+          # shallow clone dates every page to the pinned commit).
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Node.js
+        if: steps.lock.outputs.present == 'true' && env.OMEGA_REPO_TOKEN != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: unified-docs/package-lock.json
+
+      - name: Install dependencies
+        if: steps.lock.outputs.present == 'true' && env.OMEGA_REPO_TOKEN != ''
+        run: npm install
+
+      - name: Check generated Omega pages
+        if: steps.lock.outputs.present == 'true' && env.OMEGA_REPO_TOKEN != ''
+        env:
+          OMEGA_REPO: ${{ github.workspace }}/omega
+        run: npm run check:omega
+
+      # No Omega-pinned Hub check: the Hub pages come from the Omega Hub registry export (npm run fetch:hub),
+      # not from the Omega commit in omega.lock.json (Omega Hub SPEC §14.4, §15).
+
+  reference-platform:
+    name: Platform reference data (quick, no sources)
+    # scripts/reference/sync.mjs --check --quick: schema validation of every
+    # committed shard, route uniqueness, link targets, lock/commit/sha256
+    # consistency, the size budget, and that the Omega shards come from the
+    # commit in omega.lock.json. It needs no source checkout, so it runs
+    # on every pull request. The byte-for-byte regeneration is reference-full.yml.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Reference extractor tests (no Python)
+        run: npm run test:reference
+      - name: Quick consistency check of the committed shards
+        run: npm run check:reference
+      # The API reference pages against the backend, offline: the backend is the
+      # committed REST Reference data (the platform swagger at the commit
+      # reference.lock.json pins) plus src/data/api/backend-evidence.json. Each
+      # check names every mismatch. A maintainer re-reads the evidence citations
+      # against a live branch with `npm run check:api-contract -- --git <future-agi clone>`.
+      - name: API docs tests (routes, query parameters, responses, badges, samples)
+        run: npm run test:api
+      - name: Every API page's method and path is a backend route
+        run: npm run check:api-routes
+      - name: Every API page's query parameters and responses match the backend
+        run: npm run check:api-contract

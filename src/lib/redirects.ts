@@ -1,3 +1,6 @@
+import { referenceRedirects } from './reference/redirects.mjs';
+import { allMenuPages } from './navigation';
+
 // Auto-generated redirect map: old Mintlify URLs → new docs URLs
 // 275 redirects from futureagi.mintlify.app
 export const redirectMap: Record<string, string> = {
@@ -54,6 +57,10 @@ export const redirectMap: Record<string, string> = {
   '/docs/installation': '/docs/sdk',
   // billing-pricing.mdx deleted as legacy
   '/docs/admin-settings/billing-pricing': '/docs/admin-settings',
+  // API pages emptied and dropped from the API sidebar in 061f140b; the empty files built as blank pages, so they were deleted
+  '/docs/api/run-tests/getcallexecutions': '/docs/api/run-tests/gettestexecutions',
+  '/docs/api/run-tests/updatetestcomponents': '/docs/api/run-tests/getruntestdetails',
+  '/docs/api/scenarios/addemptyrowstodataset': '/docs/api/datasets/add-empty-rows',
   '/docs/observability': '/docs/integrations/traceai',
   '/docs/tracing': '/docs/integrations/traceai',
   // guessable URLs that 404 (register A8, A12, A14)
@@ -372,6 +379,9 @@ export const redirectMap: Record<string, string> = {
   '/sdk-reference/python-sdk-client': '/docs/sdk',
   '/sdk-reference/testcase': '/docs/sdk/testcase',
   '/sdk-reference/tracing': '/docs/sdk/tracing',
+  // Orphaned self-hosting pages removed with the Standalone / Distributed / Helm rewrite
+  '/docs/self-hosting/docker-compose': '/docs/self-hosting/installation',
+  '/docs/self-hosting/configuration': '/docs/self-hosting/configuration/system',
   '/docs/self-hosting/environment': '/docs/self-hosting/configuration/environment',
   '/docs/simulation/features/run-simulation': '/docs/simulation/guides/run-voice-simulation',
   '/docs/simulation/features/simulation-using-sdk': '/docs/simulation/guides/run-chat-simulation',
@@ -478,4 +488,81 @@ export const redirectMap: Record<string, string> = {
   '/docs/tracing/auto/togetherai': '/docs/integrations/traceai/togetherai',
   '/docs/tracing/auto/vercel': '/docs/integrations/traceai/vercel',
   '/docs/tracing/auto/vertexai': '/docs/integrations/traceai/vertexai',
+
+  // Omega pages the release-line sync (release/omega-launch 2afe4a0cc) no longer generates.
+  // The tutorials were written on Omega's development line and never merged into the release
+  // line, so their tested examples are not part of the release; they go to the tutorials index
+  // until they land there. The memory comparison log is excluded by Omega's own builder, which
+  // sends it to the reader's version of the comparison.
+  '/docs/omega/reference/memory/06-comparison': '/docs/omega/help/background/memory-comparison',
+  '/docs/omega/tutorials/company-brain': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/content-builder': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/contract-review': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/corrective-rag': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/daily-briefing': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/drug-label-assistant': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/enrich-a-list': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/filing-analyst': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/general-agent': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/hr-policy-assistant': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/investment-committee': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/issue-to-pull-request': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/job-matcher': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/knowledge-router': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/lead-qualifier': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/local-deep-researcher': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/meeting-notes-to-actions': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/memory-benchmark': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/memory-that-consolidates': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/orders-and-returns': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/podcast-from-article': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/quiz-generator': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/regulation-qa': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/review-a-pull-request': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/shopping-assistant': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/simulate-users': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/trial-matcher': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/trip-planner': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/tutor-that-remembers': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/voice-311-line': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/voice-companion': '/docs/omega/tutorials',
 };
+
+/**
+ * Reference redirects. '/reference/javascript/*' and former package slugs are live now.
+ * The old '/docs/api/**' pages stay (they still build, so their redirect would never
+ * fire): their targets are in apiRedirectMap, to be merged into redirectMap and the
+ * pages deleted when the reference goes live.
+ */
+const referenceMap = referenceRedirects();
+export const apiRedirectMap: Record<string, string> = Object.fromEntries(Object.entries(referenceMap).filter(([k]) => k.startsWith('/docs/')));
+for (const [from, to] of Object.entries(referenceMap)) if (from.startsWith('/reference/')) redirectMap[from] = to;
+
+/**
+ * Omega section folders with no page of their own (/docs/omega/get-started, /help, /deploy,
+ * /components, /production and the how-to and integration subfolders): a reader who trims a
+ * URL back to its folder got a 404. Each redirects to the first page under it in menu order,
+ * else the first page by path. Computed from the generated pages, so a folder that gains an
+ * index page in a later sync stops redirecting by itself.
+ */
+export function omegaFolderRedirects(files: string[], menuHrefs: string[]): Record<string, string> {
+  const route = (f: string) => f.replace(/^.*\/pages/, '').replace(/\.(md|mdx)$/, '').replace(/\/index$/, '');
+  const pages = new Set(files.map(route));
+  const out: Record<string, string> = {};
+  const folders = new Set<string>();
+  for (const page of pages) {
+    const parts = page.split('/');
+    for (let i = 4; i < parts.length; i++) folders.add(parts.slice(0, i).join('/'));
+  }
+  for (const folder of [...folders].sort()) {
+    if (pages.has(folder)) continue;
+    const under = (h: string) => h.startsWith(`${folder}/`) && pages.has(h);
+    const target = menuHrefs.find(under) ?? [...pages].filter(under).sort()[0];
+    if (target) out[folder] = target;
+  }
+  return out;
+}
+const omegaFiles = Object.keys(import.meta.glob('../pages/docs/omega/**/*.{md,mdx}'));
+for (const [from, to] of Object.entries(omegaFolderRedirects(omegaFiles, allMenuPages().map((p) => p.href.replace(/\/$/, ''))))) {
+  if (!(from in redirectMap)) redirectMap[from] = to;
+}

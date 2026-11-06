@@ -1,0 +1,329 @@
+# Reference refresh: brings everything this site generates from Omega and the
+# platform repositories up to date, checks it, and opens or updates ONE pull
+# request on the branch bot/reference-refresh.
+#
+# Triggers
+#   schedule             daily at 05:37 UTC, from Omega `dev`
+#   repository_dispatch  type omega-dev-updated, sent by future-agi/omega's
+#                        .github/workflows/reference-dispatch.yml when `dev`
+#                        moves (client_payload.sha is the Omega commit)
+#   workflow_dispatch    inputs: omega_ref (branch, tag or full SHA; default
+#                        dev) and auto_merge (default false)
+#
+# What one run does (every `run:` step works in unified-docs/)
+#   1. Checks out future-agi/omega at the ref and runs `pnpm install` and
+#      `pnpm build` (the CLI extractor reads the built `omega` binary).
+#   2. Installs the pinned griffe twice, hash-checked, from Omega's
+#      scripts/reference/python/requirements.txt (for Omega's Python extractor,
+#      through REFERENCE_PYTHON, which makes a missing griffe an error) and from
+#      this repository's scripts/reference/platform/py/requirements.txt (for
+#      the platform Python packages).
+#   3. Syncs, in this order, all from the one Omega checkout:
+#        npm run sync:omega             Omega docs pages, navigation, images and omega.lock.json
+#        npm run sync:reference:omega   Omega reference shards + omega-index.json (Omega's own extractors)
+#        npm run sync:reference         platform reference shards at the pins in reference.lock.json
+#      The platform pins themselves move weekly in reference-bump.yml.
+#   4. Runs the checks and records each exit code: test:reference,
+#      check:reference (includes the drift check: Omega shards from the commit
+#      in omega.lock.json), nav-reachability, astro build, check:reference:pages,
+#      audit-links, internal-links and the reference link audit (model and dist).
+#   5. If any generated file changed, force-pushes one commit on top of the base
+#      branch to the bot branch and opens the pull request, or updates the open
+#      one. The body lists every check with its exit code.
+#
+# Failed checks do not stop the pull request: a known open item (the 30 MB
+# shard budget in check:reference) would otherwise keep every refresh from
+# being seen. Instead the job ends red, the body says which checks failed, and
+# auto-merge is never enabled. Auto-merge is enabled only when the run was
+# started by hand with auto_merge: true AND every check passed; every other
+# run turns auto-merge off on the pull request, because the run may have just
+# pushed content nobody has reviewed. Branch protection still applies.
+#
+# Secrets
+#   OMEGA_REPO_TOKEN         (required) read-only "Contents" access to
+#                            future-agi/omega. Without it the run prints a
+#                            notice and does nothing. Same secret as unified-checks.yml.
+#   RELEASE_BOT_APP_ID,      (recommended) the GitHub App reference-bump.yml
+#   RELEASE_BOT_PRIVATE_KEY  uses. Its token pushes the bot branch and opens the
+#                            pull request, which then runs the pull request
+#                            checks. Without them the run falls back to
+#                            GITHUB_TOKEN: that needs "Allow GitHub Actions to
+#                            create and approve pull requests", and such a pull
+#                            request does not start its own checks.
+#   On future-agi/omega: UNIFIED_DOCS_DISPATCH_TOKEN (Contents read and write
+#   on this repository) lets reference-dispatch.yml send omega-dev-updated.
+#
+# Repository variables shared with unified-checks.yml: DOCS_BUILD_RUNNER (runner
+# label) and DOCS_BUILD_HEAP_MB (build heap, default 4096).
+#
+# Omega is checked out with fetch-depth 1, as in unified-checks.yml, so the
+# pages this run writes are the pages check:omega reproduces there.
+# See README.md ("Reference refresh").
+name: Reference refresh
+
+on:
+  schedule:
+    - cron: '37 5 * * *'
+  repository_dispatch:
+    types: [omega-dev-updated]
+  workflow_dispatch:
+    inputs:
+      omega_ref:
+        description: Omega branch, tag or full commit SHA to refresh from
+        type: string
+        default: dev
+      auto_merge:
+        description: Enable auto-merge on the pull request (only when every check passed)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: reference-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: Refresh from Omega and the platform sources
+    runs-on: ${{ vars.DOCS_BUILD_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 75
+    env:
+      # Secrets cannot be tested in `if:` directly; an empty value means "not set".
+      OMEGA_REPO_TOKEN: ${{ secrets.OMEGA_REPO_TOKEN }}
+      BOT_APP_ID: ${{ secrets.RELEASE_BOT_APP_ID }}
+      OMEGA_REF: ${{ github.event.client_payload.sha || inputs.omega_ref || 'dev' }}
+      AUTO_MERGE: ${{ github.event_name == 'workflow_dispatch' && inputs.auto_merge && 'true' || 'false' }}
+      BASE_BRANCH: ${{ github.ref_name }}
+      # bot/reference-refresh for the default branch; a manual run on another branch gets its own bot branch.
+      BOT_BRANCH: bot/reference-refresh${{ (github.event_name == 'workflow_dispatch' && github.ref_name != github.event.repository.default_branch) && format('-{0}', github.ref_name) || '' }}
+      DOCS_BUILD_HEAP_MB: ${{ vars.DOCS_BUILD_HEAP_MB || '4096' }}
+
+    steps:
+      - name: Skip (OMEGA_REPO_TOKEN is not set)
+        if: env.OMEGA_REPO_TOKEN == ''
+        run: |
+          msg="OMEGA_REPO_TOKEN is not set, so future-agi/omega cannot be read and nothing was refreshed. An admin adds the repository secret OMEGA_REPO_TOKEN: a fine-grained token with read-only Contents access to future-agi/omega."
+          echo "::notice title=Reference refresh skipped::$msg"
+          echo "### Reference refresh skipped" >> "$GITHUB_STEP_SUMMARY"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the Omega ref
+        if: env.OMEGA_REPO_TOKEN != ''
+        run: |
+          if ! printf '%s' "$OMEGA_REF" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$' || printf '%s' "$OMEGA_REF" | grep -q '\.\.'; then
+            echo "::error title=Bad Omega ref::the Omega ref is not a branch, tag or commit name"
+            exit 1
+          fi
+          echo "Omega ref: $OMEGA_REF (event: $GITHUB_EVENT_NAME, base: $BASE_BRANCH, bot branch: $BOT_BRANCH, auto-merge requested: $AUTO_MERGE)"
+
+      - name: Bot token (GitHub App)
+        id: app-token
+        if: env.OMEGA_REPO_TOKEN != '' && env.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
+      - name: Note the GITHUB_TOKEN fallback
+        if: env.OMEGA_REPO_TOKEN != '' && env.BOT_APP_ID == ''
+        run: echo "::warning title=No bot app token::RELEASE_BOT_APP_ID is not set, so the pull request is opened with GITHUB_TOKEN. That needs 'Allow GitHub Actions to create and approve pull requests', and the pull request's own checks will not start by themselves."
+
+      - name: Check out this repository
+        if: env.OMEGA_REPO_TOKEN != ''
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: unified-docs
+          token: ${{ steps.app-token.outputs.token || github.token }}
+
+      - name: Check out future-agi/omega
+        if: env.OMEGA_REPO_TOKEN != ''
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: future-agi/omega
+          ref: ${{ env.OMEGA_REF }}
+          token: ${{ secrets.OMEGA_REPO_TOKEN }}
+          path: omega
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up pnpm (the version in Omega's packageManager)
+        if: env.OMEGA_REPO_TOKEN != ''
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: omega/package.json
+
+      - name: Set up Node.js
+        if: env.OMEGA_REPO_TOKEN != ''
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: unified-docs/package-lock.json
+
+      - name: Set up Python
+        id: python
+        if: env.OMEGA_REPO_TOKEN != ''
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.14'
+
+      - name: Install and build Omega
+        if: env.OMEGA_REPO_TOKEN != ''
+        working-directory: omega
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Install this site's dependencies
+        if: env.OMEGA_REPO_TOKEN != ''
+        working-directory: unified-docs
+        run: npm ci
+
+      - name: Install the pinned griffe (Omega's and the platform's Python extractors)
+        if: env.OMEGA_REPO_TOKEN != ''
+        env:
+          PY: ${{ steps.python.outputs.python-path }}
+        run: |
+          "$PY" -m venv "$RUNNER_TEMP/omega-reference-python"
+          "$RUNNER_TEMP/omega-reference-python/bin/pip" install --require-hashes -r omega/scripts/reference/python/requirements.txt
+          "$PY" -m venv unified-docs/.cache/reference-venv
+          unified-docs/.cache/reference-venv/bin/pip install --require-virtualenv -r unified-docs/scripts/reference/platform/py/requirements.txt
+
+      - name: Sync the Omega docs pages (moves omega.lock.json)
+        if: env.OMEGA_REPO_TOKEN != ''
+        working-directory: unified-docs
+        env:
+          OMEGA_REPO: ${{ github.workspace }}/omega
+        run: |
+          npm run sync:omega
+
+      - name: Sync the Omega reference shards (Omega's extractors, same commit)
+        if: env.OMEGA_REPO_TOKEN != ''
+        working-directory: unified-docs
+        env:
+          OMEGA_REPO: ${{ github.workspace }}/omega
+          REFERENCE_PYTHON: ${{ runner.temp }}/omega-reference-python/bin/python
+        run: npm run sync:reference:omega
+
+      - name: Sync the platform reference shards (pins in reference.lock.json)
+        if: env.OMEGA_REPO_TOKEN != ''
+        working-directory: unified-docs
+        run: npm run sync:reference
+
+      - name: Checks
+        id: checks
+        if: env.OMEGA_REPO_TOKEN != ''
+        working-directory: unified-docs
+        run: |
+          set +e
+          table="$RUNNER_TEMP/checks.md"
+          printf '| Check | Exit code |\n|---|---|\n' > "$table"
+          failed=0
+          check() {
+            label="$1"; shift
+            log="$RUNNER_TEMP/check-$label.log"
+            "$@" > "$log" 2>&1
+            code=$?
+            echo "::group::$label (exit $code)"; tail -n 200 "$log"; echo "::endgroup::"
+            if [ "$code" -ne 0 ]; then failed=1; echo "::error title=$label failed::exit $code (see the $label group in this step's log)"; fi
+            printf '| `%s` | %s |\n' "$*" "$code" >> "$table"
+          }
+          check test-reference npm run test:reference
+          check check-reference npm run check:reference
+          check nav-reachability node scripts/tools/nav-reachability.mjs
+          check build env NODE_OPTIONS="--max-old-space-size=$DOCS_BUILD_HEAP_MB" npx astro build
+          check page-budgets npm run check:reference:pages
+          check audit-links npm run audit-links
+          check internal-links node scripts/tools/internal-links.mjs
+          check reference-audit-model node src/lib/reference/audit.mjs
+          check reference-audit-dist node src/lib/reference/audit.mjs --dist dist
+          cat "$table" >> "$GITHUB_STEP_SUMMARY"
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the pull request
+        if: env.OMEGA_REPO_TOKEN != ''
+        working-directory: unified-docs
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          CHECKS_FAILED: ${{ steps.checks.outputs.failed }}
+        run: |
+          set -euo pipefail
+          owned=(omega.lock.json src/pages/docs/omega src/lib/omega-navigation.ts public/omega src/data/reference reference.lock.json)
+          # A pathspec that matches nothing is fatal for git add (public/omega exists only when Omega's pages use images).
+          paths=()
+          for p in "${owned[@]}"; do
+            if [ -e "$p" ] || [ -n "$(git ls-files -- "$p")" ]; then paths+=("$p"); fi
+          done
+          git add -A -- "${paths[@]}"
+          if [ -n "$(git status --porcelain --untracked-files=no | grep -v '^[MADR] ' || true)" ]; then
+            echo "::warning title=Unexpected changes::a sync changed files outside the generated paths; they are not committed:"
+            git status --porcelain --untracked-files=no | grep -v '^[MADR] ' || true
+          fi
+          open_pr=$(gh pr list --head "$BOT_BRANCH" --base "$BASE_BRANCH" --state open --json number --jq '.[0].number // empty')
+          if git diff --cached --quiet; then
+            echo "No change: $BASE_BRANCH already matches Omega $OMEGA_REF and the pinned platform sources."
+            if [ -n "$open_pr" ]; then
+              gh pr close "$open_pr" --delete-branch --comment "Closing: $BASE_BRANCH already matches this refresh (Omega $OMEGA_REF)."
+            fi
+            exit 0
+          fi
+
+          omega=$(node -p "require('./omega.lock.json').commit")
+          short="${omega:0:9}"
+          slug="${APP_SLUG:-github-actions}"
+          bot_id=$(gh api "users/${slug}%5Bbot%5D" --jq .id)
+          git config user.name "${slug}[bot]"
+          git config user.email "${bot_id}+${slug}[bot]@users.noreply.github.com"
+          git checkout -q -B "$BOT_BRANCH"
+          git commit -q -m "chore(reference): refresh from future-agi/omega@${short}" \
+            -m "Generated by .github/workflows/reference-refresh.yml (run ${GITHUB_RUN_ID}, event ${GITHUB_EVENT_NAME}, Omega ref ${OMEGA_REF})."
+          git push --force origin "HEAD:refs/heads/$BOT_BRANCH"
+
+          body="$RUNNER_TEMP/pr-body.md"
+          {
+            echo "Automated refresh from \`future-agi/omega@${omega}\` (ref \`${OMEGA_REF}\`, event \`${GITHUB_EVENT_NAME}\`)."
+            echo
+            echo "- Omega docs pages, navigation, images and \`omega.lock.json\` (\`npm run sync:omega\`)"
+            echo "- Omega reference shards and \`src/data/reference/omega-index.json\` (\`npm run sync:reference:omega\`)"
+            echo "- Platform reference shards at the pins in \`reference.lock.json\` (\`npm run sync:reference\`)"
+            echo
+            echo "### Checks"
+            echo
+            cat "$RUNNER_TEMP/checks.md"
+            echo
+            if [ "$CHECKS_FAILED" = "1" ]; then echo "**Some checks failed**, so auto-merge is off. Logs: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"; echo; fi
+            echo "### Files"
+            echo
+            echo '```'
+            git diff --stat HEAD~1 | tail -n 40
+            echo '```'
+            echo
+            echo "Each run replaces this branch with one commit on top of \`${BASE_BRANCH}\`. Do not push to it by hand."
+          } > "$body"
+          title="chore(reference): refresh from future-agi/omega@${short}"
+          if [ -n "$open_pr" ]; then
+            gh pr edit "$open_pr" --title "$title" --body-file "$body"
+            pr="$open_pr"
+          else
+            gh pr create --base "$BASE_BRANCH" --head "$BOT_BRANCH" --title "$title" --body-file "$body"
+            pr=$(gh pr list --head "$BOT_BRANCH" --base "$BASE_BRANCH" --state open --json number --jq '.[0].number')
+          fi
+          if [ "$AUTO_MERGE" = "true" ] && [ "$CHECKS_FAILED" = "0" ]; then
+            gh pr merge "$pr" --auto --squash
+            echo "Auto-merge enabled on #$pr."
+          else
+            gh pr merge "$pr" --disable-auto > /dev/null 2>&1 || true
+            [ "$AUTO_MERGE" = "true" ] && echo "::warning title=Auto-merge not enabled::a check failed"
+            echo "Pull request #$pr is up to date; auto-merge is off."
+          fi
+          echo "### Pull request #$pr" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail when a check failed
+        if: env.OMEGA_REPO_TOKEN != '' && steps.checks.outputs.failed == '1'
+        run: |
+          echo "::error title=Reference refresh checks failed::see the Checks step; the pull request was still opened or updated, with auto-merge off"
+          exit 1

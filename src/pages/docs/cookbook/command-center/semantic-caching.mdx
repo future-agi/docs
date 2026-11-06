@@ -1,7 +1,7 @@
 ---
 title: "Reduce LLM Costs With Semantic Caching"
 slug: "semantic-caching"
-description: "Turn on exact and semantic response caching at the gateway so paraphrased duplicate prompts return cached answers instead of paying for the same call twice."
+description: "Compare exact-match and semantic response caching on a self-hosted or operator-enabled gateway using cache-status headers, latency, and provider costs."
 date: "2026-08-18"
 author: "futureagi-engineering"
 products:
@@ -20,7 +20,7 @@ page-type: "cookbook"
 ---
 
 <TLDR>
-Enable caching once in the Agent Command Center dashboard, turn on the L2 semantic cache, and your existing OpenAI SDK code starts returning cached answers for paraphrased prompts. The `x-agentcc-cache: hit_semantic` response header confirms it, with no application-code rewrites.
+Use a self-hosted or operator-enabled gateway with its response cache running; response caching is off on hosted. Opt in for your organization on that deployment. Its cache status is `hit_exact`, `miss`, or a value starting with `skip` (`skip_org_disabled` when the organization's cache is off). Semantic caching for paraphrased prompts, including `x-agentcc-cache: hit_semantic`, requires a self-hosted gateway with semantic caching enabled by its operator.
 </TLDR>
 
 <div style={{display: "flex", gap: "8px", flexWrap: "wrap", margin: "0.5rem 0 1rem"}}>
@@ -33,15 +33,16 @@ Enable caching once in the Agent Command Center dashboard, turn on the L2 semant
 | 10 min | Beginner | `openai` |
 
 <Prerequisites>
-- Future AGI account → [app.futureagi.com](https://app.futureagi.com)
-- Agent Command Center API key starting with `sk-agentcc-` (Settings → API Keys)
+- A self-hosted or operator-enabled gateway with its response cache running and access to its organization configuration
+- An API key for that gateway starting with `sk-agentcc-` (**Gateway > API Keys**)
 - At least one LLM provider configured in [Agent Command Center → Providers](/docs/command-center/features/providers)
 - Python 3.11+
+- For the semantic-caching step: [semantic caching configured by the operator](/docs/command-center/features/caching#semantic-caching-self-hosted) of your self-hosted gateway
 </Prerequisites>
 
 ## Install
 
-Install the OpenAI SDK and set your Agent Command Center API key.
+Install the OpenAI SDK, set your gateway API key, and set `AGENTCC_BASE_URL` to your self-hosted or operator-enabled gateway's OpenAI-compatible URL ending in `/v1`. The example below uses a local self-hosted gateway.
 
 ```bash
 pip install openai
@@ -49,6 +50,7 @@ pip install openai
 
 ```bash
 export AGENTCC_API_KEY="sk-agentcc-your-key"
+export AGENTCC_BASE_URL="http://localhost:8080/v1"
 ```
 
 ## Tutorial
@@ -56,7 +58,7 @@ export AGENTCC_API_KEY="sk-agentcc-your-key"
 <Steps>
 <Step title="Send a baseline request and note the cost">
 
-Point the OpenAI SDK at the gateway and send a request. The response headers tell you exactly what it cost and whether it came from cache.
+Point the OpenAI SDK at the gateway and send a request. The response headers report cache status and, when model pricing is available and the response is not a cache hit, estimated provider cost.
 
 ```python
 import os
@@ -66,7 +68,7 @@ API_KEY = os.environ["AGENTCC_API_KEY"]
 
 client = OpenAI(
     api_key=API_KEY,
-    base_url="https://gateway.futureagi.com/v1",
+    base_url=os.environ["AGENTCC_BASE_URL"],
 )
 
 r = client.chat.completions.with_raw_response.create(
@@ -78,21 +80,16 @@ print(f"cost:    ${r.headers.get('x-agentcc-cost')}")
 print(f"latency: {r.headers.get('x-agentcc-latency-ms')}ms")
 ```
 
-You should see `x-agentcc-cache` empty or `miss` on a fresh call. The cost and latency are what you'd pay every time without caching.
+With the operator-enabled gateway cache running but the organization's cache off, expect `x-agentcc-cache: skip_org_disabled`. When exact-match caching is enabled, a fresh eligible request returns `miss`, and a matching cached request returns `hit_exact`; other bypasses return a value starting with `skip`.
+
+Streaming and embedding requests are not served from the response cache.
 
 </Step>
-<Step title="Turn on exact caching in the dashboard">
+<Step title="Opt your organization into the operator-enabled cache">
 
-In the dashboard, go to **Gateway → Providers → Cache** and click **Configure Cache**. Toggle:
+Have the operator confirm that the gateway-level cache is enabled, then set your organization's `cache.enabled` to `true` and `cache.default_ttl` to `3600` seconds (or a value that fits your data freshness needs). See [Configuration](/docs/command-center/features/caching#configuration) for self-hosted dashboard and API examples. This is not a hosted cache-setting step.
 
-- **Enable Response Cache**: on
-- **Default TTL**: `1h` (or whatever fits your data freshness needs)
-
-Save. Caching is now active for every request through the gateway. The dashboard shows `Enabled: Yes` with `L1 Backend: memory`, and `Semantic Cache: Disabled` confirms only exact matches are served right now. No client change required.
-
-<Note>
-L1 is always exact-match; `memory` just means it's stored in-process. Switch to Redis or disk for a multi-instance gateway.
-</Note>
+Exact-match caching is now active for eligible non-streaming requests in your organization on this deployment; no client change is required.
 
 Run the same prompt twice:
 
@@ -106,7 +103,7 @@ r2 = client.chat.completions.with_raw_response.create(model="gpt-4o-mini", messa
 print(f"call 2: {r2.headers.get('x-agentcc-cache')} | ${r2.headers.get('x-agentcc-cost')}")
 ```
 
-You should see call 1 come back `miss`. Call 2 comes back `hit_exact`, instant, with `$0` provider cost. Exact caching is fast and free, but only helps when prompts are byte-identical.
+For a fresh cache entry, call 1 returns `miss` and call 2 returns `hit_exact` without another provider call. Exact caching requires matching cache-key fields, including messages, model, and temperature, rather than a byte-identical request body.
 
 <Tip>
 Use cache **namespaces** to isolate environments or experiments. Set `x-agentcc-cache-namespace: staging` on a request to keep its cache separate from production. Each namespace is independent. A `prod` hit won't leak into `staging`.
@@ -115,16 +112,18 @@ Use cache **namespaces** to isolate environments or experiments. Set `x-agentcc-
 </Step>
 <Step title="Switch to semantic caching for paraphrased prompts">
 
-Real customers don't ask the same question the same way twice. Semantic caching matches prompts by meaning rather than exact text. It runs as an L2 fallback after the L1 exact-match check.
+This step is **self-hosted only**. Semantic caching is configured by the gateway operator through `cache.semantic` in `config.yaml`, not through the hosted dashboard. An operator-enabled gateway without semantic caching can skip this step and continue measuring exact-match caching. This tutorial does not run on the hosted gateway.
 
-In the same **Configure Cache** dialog, enable:
+Semantic caching matches prompts by meaning rather than exact text. It runs as an L2 fallback after the L1 exact-match check. See [Semantic caching (self-hosted)](/docs/command-center/features/caching#semantic-caching-self-hosted).
 
-- **Enable Semantic Cache**: on
-- **Similarity Threshold**: `0.92` (similarity, 0 to 1, higher is stricter)
-
-The same client code now matches paraphrases:
+Before running this example, set `AGENTCC_BASE_URL` to your self-hosted gateway's OpenAI-compatible URL ending in `/v1`, and set `AGENTCC_API_KEY` to a key for that gateway. The example uses that self-hosted client:
 
 ```python
+client = OpenAI(
+    api_key=os.environ["AGENTCC_API_KEY"],
+    base_url=os.environ["AGENTCC_BASE_URL"],
+)
+
 prompts = [
     "What is your return policy?",
     "Can I return a product I bought?",
@@ -136,19 +135,19 @@ for p in prompts:
         model="gpt-4o-mini",
         messages=[{"role": "user", "content": p}],
     )
-    print(f"{(r.headers.get('x-agentcc-cache') or 'miss'):14} | ${r.headers.get('x-agentcc-cost')} | {p}")
+    print(f"{(r.headers.get('x-agentcc-cache') or 'missing'):14} | ${r.headers.get('x-agentcc-cost')} | {p}")
 ```
 
-You should see the first prompt come back `miss`. The rest are paraphrases above the 0.92 similarity threshold and come back as `hit_semantic` with near-zero cost.
+On a self-hosted gateway with semantic caching enabled, a paraphrase that meets the configured similarity threshold can return `hit_semantic`. A new cache entry starts with `miss`, and exact repeats can return `hit_exact`. Hosted requests do not return `hit_semantic`.
 
 <Tip>
-Tune the threshold carefully. Too low (e.g., 0.7) and unrelated questions collide; too high (e.g., 0.99) and you only catch near-exact matches. Start at 0.92 and adjust based on your hit rate vs false-positive rate.
+On a self-hosted gateway, tune the threshold carefully with the operator. Too low (e.g., 0.7) and unrelated questions collide; too high (e.g., 0.99) and you only catch near-exact matches. Start at 0.92 and adjust based on your hit rate vs false-positive rate.
 </Tip>
 
 </Step>
 <Step title="Measure the savings">
 
-Loop over a realistic mixed batch and tally cache hits, total cost, and latency.
+Loop over a realistic mixed batch and tally cache hits, total cost, and latency. This uses the self-hosted or operator-enabled client from the earlier steps, with exact-match caching alone or with semantic caching as well.
 
 ```python
 import time
@@ -172,7 +171,7 @@ for p in batch:
         model="gpt-4o-mini",
         messages=[{"role": "user", "content": p}],
     )
-    tally[r.headers.get("x-agentcc-cache") or "miss"] += 1
+    tally[r.headers.get("x-agentcc-cache") or "missing"] += 1
     total_cost += float(r.headers.get("x-agentcc-cost") or 0)
 
 print(f"cache results: {tally}")
@@ -180,7 +179,7 @@ print(f"total cost:    ${total_cost:.5f}")
 print(f"wall time:     {time.time() - start:.1f}s")
 ```
 
-For this illustrative batch, expect most calls to land as `hit_exact` or `hit_semantic` after the first pass over each unique question, with only the six first-seen prompts costing full price. Compare the total cost against the same batch with caching disabled. That's your savings, and it scales with how repetitive your real traffic is.
+On your operator-enabled gateway, expect `hit_exact` for matching repeated requests while their entries remain cached; first-seen requests return `miss`. A self-hosted gateway with semantic caching enabled can also return `hit_semantic` for qualifying paraphrases. A value starting with `skip` indicates a bypass, including `skip_org_disabled` when the organization's cache is off. Compare the total cost against the same batch with caching disabled to measure savings for your traffic.
 
 </Step>
 <Step title="Bypass or invalidate the cache when you need fresh answers">
@@ -196,7 +195,7 @@ r = client.chat.completions.with_raw_response.create(
 print(f"forced refresh: {r.headers.get('x-agentcc-cache')}")
 ```
 
-You should see `miss` on the forced call.
+With the organization's cache enabled, expect `miss` on the forced call. If it is off, the status remains `skip_org_disabled`; this header does not enable caching.
 
 For a global wipe after a prompt-template update, route your traffic to a fresh namespace by setting `x-agentcc-cache-namespace: support-v2` instead of `support`. The old cache stays available to anything still pointed at `support`.
 
@@ -204,19 +203,20 @@ For a global wipe after a prompt-template update, route your traffic to a fresh 
 </Steps>
 
 <Check>
-You enabled exact then semantic caching in the dashboard, watched paraphrased prompts return cached responses with `x-agentcc-cache: hit_semantic`, and measured the cost drop on a realistic batch, without changing application code beyond pointing at the gateway.
+You opted your organization into exact-match caching on a self-hosted or operator-enabled gateway and checked `hit_exact`, `miss`, or skip-prefixed statuses, including `skip_org_disabled` when the organization's cache is off. If you completed the optional self-hosted semantic-caching step, you also checked for `hit_semantic` on qualifying paraphrases. You measured cache results and costs for the gateway you used; semantic caching was not enabled through the hosted dashboard.
 </Check>
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `x-agentcc-cache` header is missing on every response | Requests aren't going through the gateway, or `base_url` points somewhere else | Confirm `base_url="https://gateway.futureagi.com/v1"` and that `AGENTCC_API_KEY` is set |
-| Call 2 with the identical prompt still shows `miss` | Response Cache isn't enabled, or the TTL already expired | Check **Gateway → Providers → Cache** shows `Enabled: Yes`, and confirm the TTL covers your test window |
-| Two calls with the same text return `miss` twice | The request bodies aren't byte-identical: different `temperature`, `max_tokens`, or message order breaks an exact match | Keep every parameter identical across calls, or rely on semantic caching for near-duplicates |
-| Paraphrases never come back as `hit_semantic` | L2 Semantic Cache is still toggled off, or the similarity threshold is set too high for the paraphrase | Enable **L2 Semantic Cache** in the Configure Cache dialog and lower the threshold, e.g. from `0.99` to `0.92` |
-| Unrelated questions return the same cached answer | Similarity threshold is set too low, so distinct prompts collide | Raise the threshold (e.g. `0.92` to `0.97`) and re-run your batch to confirm hits still land where expected |
-| Request fails with a 401 or 403 | `AGENTCC_API_KEY` is unset, expired, or missing the `sk-agentcc-` prefix | Regenerate the key under Settings → API Keys and re-export `AGENTCC_API_KEY` |
+| `x-agentcc-cache` header is missing on every response | The gateway-level cache is off, as it is on hosted, or the client points at a different gateway | Use a self-hosted or operator-enabled gateway, have its operator confirm the cache is running, and set `AGENTCC_BASE_URL` and `AGENTCC_API_KEY` for that deployment |
+| Every call shows `skip_org_disabled` | The gateway cache is running but the organization has not opted in | On that operator-enabled deployment, enable **Response Cache** in the organization's cache settings; request headers alone do not enable it |
+| Call 2 with the identical prompt still shows `miss` | The cached entry may have expired | Confirm the TTL covers your test window and the cache-key fields match |
+| Two calls with the same text return `miss` twice | Cache-key fields differ: different `temperature`, `max_tokens`, or message order breaks an exact match | Use matching cache-key fields, including messages, model, and temperature; not every request parameter participates in matching |
+| Paraphrases never come back as `hit_semantic` | The self-hosted semantic cache may be disabled or the threshold too high | Use a self-hosted gateway with operator-configured `cache.semantic` in `config.yaml`; have the operator check its settings rather than enabling semantic caching in the hosted dashboard |
+| Unrelated questions return the same cached answer on a self-hosted semantic cache | Similarity threshold is set too low, so distinct prompts collide | Ask the gateway operator to raise the threshold (e.g., `0.92` to `0.97`) and re-run your batch to confirm hits still land where expected |
+| Request fails with a 401 or 403 | `AGENTCC_API_KEY` is unset, expired, or missing the `sk-agentcc-` prefix | Regenerate the key under **Gateway > API Keys** on your deployment and re-export `AGENTCC_API_KEY` |
 | `x-agentcc-cache-force-refresh: true` doesn't return a fresh answer | The header value was sent as a boolean instead of the string `"true"`, or the header name is misspelled | Pass `extra_headers={"x-agentcc-cache-force-refresh": "true"}` exactly, with a string value |
 
 Next: [Caching](/docs/command-center/features/caching) covers cache modes, TTL, invalidation, and per-org configuration.
