@@ -65,7 +65,7 @@ export function parseArgs(argv) {
 
 function describeLocal(out) {
   const file = path.join(out, 'registry.json');
-  if (!existsSync(file)) return { doc: null, line: `no Hub data in ${out}: the Hub pages will say the registry is not connected` };
+  if (!existsSync(file)) return { doc: null, line: `no Hub data in ${out}: the registry is not connected, so /hub lists only the omega repository entries in src/data/hub-catalogue.json` };
   try {
     const doc = JSON.parse(readFileSync(file, 'utf8'));
     return { doc, line: `${out} holds ${doc.entries?.length ?? 0} entries generated ${doc.generatedAt}` };
