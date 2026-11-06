@@ -207,6 +207,33 @@ test('registry-only pages say the registry is Coming soon and point to /hub when
   }
 });
 
+const SOON = /<span class="hub-pill is-warn">Coming soon<\/span>/g;
+const soonCount = (html) => (html.match(SOON) ?? []).length;
+
+test('app actions link when the registry names its Future AGI app, and say Coming soon when it does not', async () => {
+  const withApp = await component('EntryView', { entry: entry(), detail: null, registry: snapshot, rules: rulesView(snapshot.rules), discord: 'https://discord.example' });
+  assert.match(withApp, /href="https:\/\/app\.example\.com\/dashboard\/hub\/future-agi\/first-agent"[^>]*>Like on Future AGI</);
+  assert.match(withApp, />Open in Future AGI </); assert.match(withApp, />Report</);
+  assert.equal(soonCount(withApp), 0, 'a registry that names its app shows no Coming soon');
+  const registry = { ...snapshot }; delete registry.app;
+  const html = await component('EntryView', { entry: entry(), detail: null, registry, rules: rulesView(snapshot.rules), discord: 'https://discord.example' });
+  assert.match(html, /Like on Future AGI <span class="hub-pill is-warn">Coming soon<\/span>/);
+  assert.match(html, /Open in Future AGI <span class="hub-pill is-warn">Coming soon<\/span>/);
+  assert.match(html, /Report in Future AGI <span class="hub-pill is-warn">Coming soon<\/span>/);
+  assert.doesNotMatch(html, /app\.example\.com/, 'no link into an app the registry does not name');
+  assert.equal(soonCount(html), 3);
+  const e = entry(); e.latest.capabilities.cli = false;
+  const noCli = await component('UseThis', { entry: e, manifest: {}, appUrl: null, registryUrl: snapshot.registry });
+  assert.match(noCli, /Opening it in Future AGI: <span class="hub-pill is-warn">Coming soon<\/span>/);
+  const submitWith = await renderHub('../../pages/hub/submit.astro', {}, data());
+  assert.match(submitWith, /href="https:\/\/app\.example\.com\/dashboard\/hub\/settings"/); assert.match(submitWith, /href="https:\/\/app\.example\.com\/dashboard\/hub\/publish"/);
+  assert.equal(soonCount(submitWith), 0);
+  const submit = await renderHub('../../pages/hub/submit.astro', {}, data(registry));
+  assert.doesNotMatch(submit, /app\.example\.com/);
+  for (const part of ['Upload in Future AGI: ', 'Hub settings of Future AGI ', 'Publish page in Future AGI ', 'you sign in first) ']) assert.ok(submit.includes(`${part}<span class="hub-pill is-warn">Coming soon</span>`), part);
+  assert.equal(soonCount(submit), 4);
+});
+
 test('tag overflow, zero no-key facet, vendors and historical picks are represented truthfully', async () => {
   const e = entry(); e.tags = Array.from({ length: 14 }, (_, i) => `tag-${String(i).padStart(2, '0')}`); e.noKeyNeeded = true;
   e.pick = { week: '2025-01-01', why: 'Selected example' };
