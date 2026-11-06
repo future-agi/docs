@@ -1064,15 +1064,11 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/reference/memory/05-evaluation"
           },
           {
-            "title": "6. Memory systems compared",
-            "href": "/docs/omega/help/background/memory-comparison"
-          },
-          {
             "title": "7. Boundaries, and the defects we found",
             "href": "/docs/omega/reference/memory/07-boundaries"
           },
           {
-            "title": "8. Ingestion connectors",
+            "title": "Ingestion connectors",
             "href": "/docs/omega/reference/memory/08-ingestion-connectors"
           },
           {
@@ -1100,7 +1096,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/reference/memory/14-doc-integrity"
           },
           {
-            "title": "15. Human memory as the design axis",
+            "title": "Human memory as the design axis",
             "href": "/docs/omega/reference/memory/15-human-memory"
           },
           {
