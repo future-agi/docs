@@ -229,6 +229,7 @@ test('anchor preservation leaves examples and arbitrary HTML escaped or in code'
   const { out } = convert([
     '```html', '<a id="fenced-alias"></a>', '```', '',
     '`<a id="inline-alias"></a>`', '',
+    '`multiline code', '<a id="multiline-alias"></a>', 'ends here`', '',
     '<a id="event-alias" onclick="run()"></a>', '',
     '<a id="link-alias" href="/somewhere"></a>', '',
     '<a id="content-alias">visible text</a>', '',
