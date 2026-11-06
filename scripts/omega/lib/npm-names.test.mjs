@@ -228,7 +228,7 @@ const checkoutCases = [
   ['changeset summary, not a forged executable changeset', '"@omega/core": minor', '"packages/engine": minor # directory shown instead of the workspace package name'],
   ['error, explicitly abbreviated', "Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@omega/sdk'", 'Error [ERR_MODULE_NOT_FOUND]: Cannot find package [workspace name omitted; see packages/client]'],
   ['git tag, explicitly a description', 'git tag named `@omega/cli@<version>`', 'git tag named `[workspace name omitted; see packages/terminal]@<version>`'],
-  ['checkout resolution', 'Inside the checkout, a file imports `@omega/core` by name.', 'Inside the checkout, a file imports from `<checkout>/packages/engine/dist/index.js` by absolute path.']
+  ['checkout resolution', 'Inside the checkout, a file imports `@omega/core` by name.', 'Inside the checkout, a file imports the workspace package in `packages/engine` by its workspace name.']
 ];
 for (const [context, before, after] of checkoutCases) {
   test(`checkout-local census: ${context}`, () => {
@@ -260,10 +260,16 @@ test('unpublished rule follows ship, including future additions, and sidebar sta
     assert.equal(mapPackageNames(full), `the ${display} package, which is not published to npm in this release`);
     assert.equal(mapPackageNames(full, { context: 'sidebar' }), name);
     assert.equal(mapPackageNames(`import { x } from '${full}';`), `// the ${display} package is not published to npm in this release and is built from the omega repo`);
+    assert.equal(mapPackageNames(`- **Import:** \x60import { x } from "${full}"\x60.`), `- **Import:** \x60// the ${display} package is not published to npm in this release and is built from the omega repo\x60.`);
     const next = { ...distribution, ship: { ...distribution.ship, libraries: [...distribution.ship.libraries, full] } };
     assert.equal(mapPackageNames(full, { distribution: next }), `@future-agi/omega-${name}`);
     assert.equal(mapPackageNames(`import { x } from '${full}';`, { distribution: next }), `import { x } from '@future-agi/omega-${name}';`);
   }
+});
+
+test('scope references do not become fabricated directory names or npm commands', () => {
+  assert.equal(mapPackageNames('Links live in `node_modules/@omega/`.'), 'Links live in `node_modules/`.');
+  assert.equal(mapPackageNames('Do not `npm install @omega/...`.'), 'Do not `install from the Omega workspace scope`.');
 });
 
 test('unpublished multiline imports are replaced by one comment, not a partial declaration', () => {

@@ -48,6 +48,13 @@ export function mapPackageNames(text, options = {}) {
   const recordUnpublished = (name) => { if (report) note(report.unmapped, `@omega/${name}`, where); };
   let out = mapCheckoutNames(text, { ...options, names });
   if (context === 'prose') {
+    // Inline import instructions are code too (for example a page's **Import:** bullet).
+    out = out.replace(/`([^`\n]+)`/g, (whole, code) => {
+      const m = /^(?:import|export)\b.*['"]@omega\/([a-z0-9-]+)(?:\/[^'"]*)?['"];?$/.exec(code);
+      if (!m || names.has(`@omega/${m[1]}`)) return whole;
+      recordUnpublished(m[1]);
+      return '`' + comment(m[1]) + '`';
+    });
     // Replace the entire declaration, including multiline imports, never a partial import statement.
     out = out.replace(/^[ \t]*(?:import|export)\s+(?:(?!\n\s*```)[\s\S])*?['"]@omega\/([a-z0-9-]+)(?:\/[^'"\n]*)?['"][ \t]*;?[ \t]*(?=\n|$)/gm,
       (whole, name) => {
@@ -62,6 +69,9 @@ export function mapPackageNames(text, options = {}) {
         return comment(name);
       });
   }
+  // Preserve the real parent directory; do not manufacture a node_modules path or install command.
+  out = out.replace(/node_modules\/@omega\/(?=[`"'\s]|$)/g, 'node_modules/');
+  out = out.replace(/(?:npm (?:install|i)|pnpm add|yarn add|bun add) @omega\/(?:\.\.\.|\*)/g, 'install from the Omega workspace scope');
   // A scope wildcard describes a set of checkout packages, not an installable npm name.
   out = out.replace(new RegExp(`${BEFORE}@omega/(?:\\*|\\.{3}|\\$\\{[^}]+\\}|(?=[\\s\x60"'.,;)\\]]|$))`, 'g'), (token) => {
     if (report) note(report.scope, token, where);

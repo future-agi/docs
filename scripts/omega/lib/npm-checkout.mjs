@@ -53,7 +53,7 @@ export function mapCheckoutNames(text, { workspaceDirs = new Map(), names }) {
     }
     if (/inside the checkout|root `package.json`|resolve[s]? by name|from a script at the checkout/i.test(line)) {
       line = line.replace(new RegExp(`imports? \x60(${NAME})\x60 by name`, 'g'),
-        (_, name) => `imports from \x60<checkout>/${directory(name)}/dist/index.js\x60 by absolute path`);
+        (_, name) => `imports the workspace package in \x60${directory(name)}\x60 by its workspace name`);
       line = asPaths(line).replace(/resolve(s)? by name/g, 'resolve$1 under their workspace names');
     }
     return line;
