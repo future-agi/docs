@@ -9,8 +9,8 @@
  *   <dir>/avatars/<handle>.<png|jpg>    uploaded avatars, copied from the registry
  *
  * The directory is OMEGA_HUB_DATA_DIR, default src/data/omega-hub (gitignored: it is written at build
- * time, never committed). With no data the Hub pages render a "not connected" state; a local build never
- * fails for want of it. Data written from the test fixture carries `fixture: true`, and every Hub page
+ * time, never committed). With no data /hub lists the omega repository's hub/ entries (catalogue.mjs) and the
+ * registry-only pages say the registry is Coming soon; a local build never fails for want of it. Data written from the test fixture carries `fixture: true`, and every Hub page
  * built from it says so (it is never presented as the registry). A production build (OMEGA_HUB_PRODUCTION)
  * accepts only a live registry read; see production.mjs.
  */

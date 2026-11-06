@@ -5,12 +5,16 @@
  *
  *   OMEGA_HUB_REGISTRY=<url> node scripts/hub/fetch-registry.mjs   fetch the export and the entry reads into
  *                                                                 the data directory
- *   ... --production  (or OMEGA_HUB_PRODUCTION=1)                 the deploy: OMEGA_HUB_REGISTRY must be an
- *                                                                 https URL on a public host, the read must
- *                                                                 succeed, and the export must not be the
- *                                                                 fixture or link to a non-public host.
+ *   ... --production  (or OMEGA_HUB_PRODUCTION=1)                 the deploy: when OMEGA_HUB_REGISTRY is set it
+ *                                                                 must be an https URL on a public host, the
+ *                                                                 read must succeed, and the export must not be
+ *                                                                 the fixture or link to a non-public host.
  *                                                                 Otherwise exit 1, and registry.json is
- *                                                                 removed so no older data can be built from
+ *                                                                 removed so no older data can be built from.
+ *                                                                 When it is not set, nothing is fetched, the
+ *                                                                 old registry.json is removed and the command
+ *                                                                 exits 0: the registry is Coming soon and /hub
+ *                                                                 lists the omega repository entries only
  *   node scripts/hub/fetch-registry.mjs --fixture  (or OMEGA_HUB_FIXTURE=1)
  *                                                                 local builds: write the test fixture
  *                                                                 (scripts/hub/fixtures/registry-export.json),
@@ -27,8 +31,10 @@
  *
  * `--registry <url>` overrides OMEGA_HUB_REGISTRY. Outside production, with no registry configured or none
  * answering, the data already there is kept, the command says so and exits 0: a local build never fails for
- * want of a registry. In production that is a failure, and so is --fixture or --from-file (a production build
- * renders only a live read; src/lib/hub/data.ts refuses anything else as well, see src/lib/hub/production.mjs).
+ * want of a registry. In production a registry that is set but not public, not answering or not shippable is a
+ * failure, and so is --fixture or --from-file (a production build renders only a live read; src/lib/hub/data.ts
+ * refuses anything else as well, see src/lib/hub/production.mjs). With no registry set at all, production
+ * drops any older data and succeeds: the registry is Coming soon, and /hub lists the omega repository entries.
  * The data layout is documented in src/lib/hub/registry.mjs; the snapshot format in scripts/hub/lib/snapshot.mjs.
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -65,7 +71,7 @@ export function parseArgs(argv) {
 
 function describeLocal(out) {
   const file = path.join(out, 'registry.json');
-  if (!existsSync(file)) return { doc: null, line: `no Hub data in ${out}: the Hub pages will say the registry is not connected` };
+  if (!existsSync(file)) return { doc: null, line: `no Hub data in ${out}: the registry is not connected, so /hub lists only the omega repository entries in src/data/hub-catalogue.json` };
   try {
     const doc = JSON.parse(readFileSync(file, 'utf8'));
     return { doc, line: `${out} holds ${doc.entries?.length ?? 0} entries generated ${doc.generatedAt}` };
@@ -75,9 +81,10 @@ function describeLocal(out) {
 }
 
 /**
- * In production, a failed fetch also removes registry.json from the data directory: without it the pages
- * have no registry data, which the production build refuses, so neither an earlier read nor a snapshot
- * written by hand can be shipped by a build step that runs anyway. Only that one file is removed.
+ * In production, a failed fetch (or no registry configured) also removes registry.json from the data directory:
+ * without it the pages have no registry data, so neither an earlier read nor a snapshot written by hand can be
+ * shipped by a build step that runs anyway; at most that step builds the Coming-soon state with the omega
+ * repository entries (production.mjs). Only that one file is removed.
  */
 async function dropRegistry(out) {
   const file = path.join(out, 'registry.json');
@@ -129,6 +136,10 @@ export async function main(argv = process.argv.slice(2), { env = process.env, fe
   const given = args.registry ?? env.OMEGA_HUB_REGISTRY;
   const base = registryBase(given);
   const local = describeLocal(out);
+  if (production && !args.check && !String(given ?? '').trim()) {
+    log(`fetch-registry: production: OMEGA_HUB_REGISTRY is not set, so the Omega Hub registry is Coming soon and /hub lists only the omega repository entries in src/data/hub-catalogue.json${await dropRegistry(out)}`);
+    return 0;
+  }
   if (production) {
     const problem = !String(given ?? '').trim() ? 'OMEGA_HUB_REGISTRY is not set'
       : !base ? `"${String(given).trim()}" is not an http(s) URL` : publicUrlProblem(base);

@@ -69,7 +69,7 @@ node scripts/tools/internal-links.mjs    # every link and #anchor in the built d
 | `npm run preview` | Serve the production build locally |
 | `npm run new-doc <path> [title]` | Scaffold a platform page and add it to the navigation |
 | `npm run audit-links` | Broken navigation links, broken content links, orphan pages (`-- --verbose` lists orphans) |
-| `npm run fetch:hub` | Write the Hub data (`src/data/omega-hub/`, gitignored, never committed) from the Omega Hub registry that `OMEGA_HUB_REGISTRY` names; `npm run build` runs it first. With no registry the Hub pages say the registry is not connected |
+| `npm run fetch:hub` | Write the Hub data (`src/data/omega-hub/`, gitignored, never committed) from the Omega Hub registry that `OMEGA_HUB_REGISTRY` names; `npm run build` runs it first. With no registry, `/hub` lists the omega repository's `hub/` entries (`src/data/hub-catalogue.json`) and the registry-only Hub pages say the registry is Coming soon |
 | `npm run fetch:hub -- --fixture` | Local builds only: write the test fixture instead (or `OMEGA_HUB_FIXTURE=1 npm run build`). Every Hub page built from it says it shows sample data and is kept out of search |
 | `npm run sync:omega -- --omega /path/to/omega` | Regenerate the Omega pages from an omega checkout (see below; `OMEGA_REPO=/path/to/omega` works too) |
 | `npm run check:omega -- --omega /path/to/omega` | Fail if any generated Omega file differs from what `sync:omega` would write. Without `--omega` or `OMEGA_REPO` it stops with "no Omega checkout" |
@@ -201,7 +201,7 @@ Without griffe, Omega's driver skips Python: the step keeps the committed Python
 
 **Deploy.** The guarded `deploy.yml` in this branch cannot publish (the `push` trigger is commented out and the job runs only in `future-agi/docs`). Until it reaches `main`, though, pushes to `main` run main's copy, the unguarded original, which would publish as soon as AWS secrets resolve here. So the workflow should also be disabled in the repository settings (`gh workflow disable "Deploy Product Docs" -R future-agi/unified-docs`). Re-enabling it is the owner's decision.
 
-**Hub pages in a deploy.** `deploy.yml` builds the Hub as a production build: `fetch-registry.mjs --production` and `OMEGA_HUB_PRODUCTION=1` fail the run unless the export is read from the Omega Hub registry (`vars.OMEGA_HUB_REGISTRY`, an https URL on a public host), and `astro build` fails on any other Hub data: the test fixture, a saved or local snapshot (such as one fetched from a registry on `127.0.0.1`), or none. A failed run publishes nothing, so the previous site stays up.
+**Hub pages in a deploy.** `deploy.yml` builds the Hub as a production build: `fetch-registry.mjs --production` and `OMEGA_HUB_PRODUCTION=1` fail the run when `vars.OMEGA_HUB_REGISTRY` is set but is not an https URL on a public host, does not answer, or serves an export that cannot ship, and `astro build` fails on any other Hub data: the test fixture or a saved or local snapshot (such as one fetched from a registry on `127.0.0.1`). With `vars.OMEGA_HUB_REGISTRY` not set at all, the run succeeds and the Hub shows the omega repository entries with the registry marked Coming soon. A failed run publishes nothing, so the previous site stays up.
 
 ## Contributing
 
