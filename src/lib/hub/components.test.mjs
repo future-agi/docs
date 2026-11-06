@@ -5,6 +5,9 @@ import { renderHub } from './component-test-helper.mjs';
 import { displayedStrings, rulesView } from './rules-view.mjs';
 import { randomizeRules } from './test-fixture.mjs';
 import { isHiddenRoute } from '../hidden-routes.mjs';
+import { catalogue } from './catalogue.mjs';
+import { entryPagePlan } from './registry.mjs';
+const escapeHtml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const noHiddenLinks = (html) => {
   for (const [, href] of html.matchAll(/href="(\/[^\"]*)"/g)) assert.equal(isHiddenRoute(href), false, href);
 };
@@ -145,12 +148,63 @@ test('randomized rules still render without an email action contradicted by the 
 });
 
 test('connected-empty registry has its own initial state, distinct from missing data', async () => {
-  const registry = { ...snapshot, entries: [], publishers: [] };
+  const registry = { ...snapshot, entries: [], publishers: [], tombstones: [], redirects: [] };
   const html = await renderHub('../../pages/hub/index.astro', {}, data(registry));
   assert.ok(html.includes('No entries are listed in this registry.')); assert.ok(html.includes('href="/hub/submit"'));
   assert.ok(!html.includes('Clear filters')); assert.ok(!html.includes('id="hub-index"'));
+  assert.equal(catalogueCards(html).length, catalogue.entries.length, 'an empty registry hides no repository entry');
   const absent = await renderHub('../../pages/hub/index.astro', {}, { hub: { connected: false, registry: null }, rules: null });
-  assert.ok(absent.includes('The Hub registry is not connected')); assert.ok(!absent.includes('No entries are listed in this registry.'));
+  assert.ok(!absent.includes('No entries are listed in this registry.'));
+  assert.ok(!/not connected/i.test(absent));
+});
+
+const catalogueCards = (html) => [...html.matchAll(/<li class="hub-card hub-cat-card" id="([a-z0-9-]+)" data-catalogue="\1"/g)].map((m) => m[1]);
+const absentData = { hub: { connected: false, registry: null }, rules: null };
+
+test('with no registry data /hub lists all 27 omega hub/ entries with their manifest words, source links and a Coming soon label', async () => {
+  const html = await renderHub('../../pages/hub/index.astro', {}, absentData);
+  assert.equal(catalogue.entries.length, 27);
+  assert.deepEqual(catalogueCards(html), catalogue.entries.map((e) => e.id));
+  for (const entry of catalogue.entries) {
+    const card = html.slice(html.indexOf(`id="${entry.id}" data-catalogue`), html.indexOf('</li>', html.indexOf(`id="${entry.id}" data-catalogue`)));
+    assert.ok(card.includes(`href="${entry.url}"`), `${entry.id}: source link`);
+    assert.ok(card.includes(escapeHtml(entry.title)), `${entry.id}: title`);
+    assert.ok(card.includes(escapeHtml(entry.tagline)), `${entry.id}: tagline`);
+    assert.match(card, /Open in Future AGI<span class="sr-only">:<\/span><\/span> <span class="hub-pill is-warn">Coming soon<\/span>/, `${entry.id}: Coming soon`);
+    assert.doesNotMatch(card, /class="hub-num"|hub-tier|installs in the last|> likes</, `${entry.id}: no registry facts`);
+  }
+  assert.ok(html.includes('In the omega repository'));
+  assert.ok(html.includes(`<code>${catalogue.commit.slice(0, 8)}</code>`));
+  assert.ok(html.includes('The Omega Hub registry is Coming soon.'));
+  // The review sentence describes registry listings, so a page with none does not say it.
+  assert.ok(!html.includes('approved by a Future AGI maintainer before it is listed'));
+  for (const hiding of [/not connected/i, /sample data/i, /staged rollout/i, /early access/i]) assert.doesNotMatch(html, hiding);
+  assert.ok(!html.includes('id="hub-index"'), 'no registry browse script data without a registry');
+});
+
+test('with registry data /hub keeps the registry listing and adds only the repository entries the registry has no page for', async () => {
+  const html = await renderHub('../../pages/hub/index.astro', {}, data());
+  assert.ok(html.includes('approved by a Future AGI maintainer before it is listed'));
+  assert.ok(html.includes('id="hub-index"'));
+  assert.match(html, /data-card data-ref="future-agi\/first-agent"/);
+  const known = new Set(entryPagePlan(snapshot).map((page) => page.ref));
+  const expected = catalogue.entries.filter((e) => !known.has(`future-agi/${e.id}`)).map((e) => e.id);
+  assert.ok(expected.length < catalogue.entries.length && !expected.includes('first-agent'));
+  assert.deepEqual(catalogueCards(html), expected);
+  assert.ok(html.includes('More in the omega repository')); assert.ok(html.includes('with no listing in this registry'));
+  assert.ok(!html.includes('The Omega Hub registry is Coming soon.'));
+  const all = { ...snapshot, entries: [], tombstones: [], redirects: catalogue.entries.map((e) => ({ from: `future-agi/${e.id}`, to: 'future-agi/first-agent' })) };
+  const none = await renderHub('../../pages/hub/index.astro', {}, data(all));
+  assert.deepEqual(catalogueCards(none), []); assert.ok(!none.includes('More in the omega repository'));
+});
+
+test('registry-only pages say the registry is Coming soon and point to /hub when the build has no registry data', async () => {
+  for (const page of ['../../pages/hub/submit.astro', '../../pages/hub/publishers/index.astro']) {
+    const html = await renderHub(page, {}, absentData);
+    assert.match(html, /The Omega Hub registry <span class="hub-pill is-warn">Coming soon<\/span>/, page);
+    assert.ok(html.includes('href="/hub"'), page);
+    assert.doesNotMatch(html, /not connected|OMEGA_HUB_REGISTRY|fetch-registry/i, page);
+  }
 });
 
 test('tag overflow, zero no-key facet, vendors and historical picks are represented truthfully', async () => {
