@@ -5,7 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { mapCheckoutNames } from './npm-checkout.mjs';
-import { packageNameContext, proseContext } from './npm-context.mjs';
+import { descriptionFields, packageNameContext, proseContext } from './npm-context.mjs';
 export { readWorkspaceDirs } from './npm-checkout.mjs';
 
 export const distribution = JSON.parse(readFileSync(new URL('./npm-distribution.json', import.meta.url), 'utf8'));
@@ -41,15 +41,36 @@ export function classifyRemaining(token) {
   return { kind: 'other', key: token };
 }
 
+/** plainText() removes scoped code references before previews are assembled. Recover only
+ * manifest-known unpublished names (or scoped names present on this page), only in previews. */
+function scopeDescriptionNames(text, options, names) {
+  const candidates = new Set([
+    ...[...(options.workspaceDirs?.keys() ?? [])].filter((name) => /^@omega\/[a-z0-9-]+$/.test(name)),
+    ...[...text.matchAll(PACKAGE)].map((match) => `@omega/${match[1]}`)
+  ].filter((name) => !names.has(name)).map((name) => name.slice('@omega/'.length)));
+  if (!candidates.size) return text;
+  const bareName = new RegExp(`(?<![\\w/@.-])(${[...candidates].sort((a, b) => b.length - a.length).join('|')})(?![\\w/#-]|\\.[a-zA-Z0-9])`, 'g');
+  for (const { start, end } of descriptionFields(text).reverse()) {
+    const value = text.slice(start, end);
+    text = text.slice(0, start) + value.replace(bareName, (whole, name, offset) => {
+      // A CLI subcommand in a plain-text preview is not a package mention.
+      if (/\bomega\s+$/.test(value.slice(0, offset))) return whole;
+      return `@omega/${name}`;
+    }) + text.slice(end);
+  }
+  return text;
+}
+
 /** Prose is Markdown-aware; sidebar, bare and shard metadata never get release phrases. */
 export function mapPackageNames(text, options = {}) {
   if (typeof text !== 'string') return text;
-  // Accept the previous producer's exact wording when composing already-generated pages too.
-  text = text.replace(/the ([a-z0-9]+(?:-[a-z0-9]+)*(?: provider)?) package, which is not published to npm in this release/g,
-    (_, name) => `@omega/${name.replace(/ provider$/, '-provider')}`);
-  if (!/@(?:omega\/|future-agi\/omega)/i.test(text)) return text;
   const { report = null, where = '', context = 'prose' } = options;
   const names = options.distribution ? namesFor(options.distribution) : npmNames;
+  // Accept the previous producer's exact wording when composing already-generated pages too.
+  text = text.replace(/[Tt]he ([a-z0-9]+(?:-[a-z0-9]+)*(?: provider)?) package, which is not published to npm in this release/g,
+    (_, name) => `@omega/${name.replace(/ provider$/, '-provider')}`);
+  if (context === 'prose') text = scopeDescriptionNames(text, options, names);
+  if (!/@(?:omega\/|future-agi\/omega)/i.test(text)) return text;
   const recordUnpublished = (name) => { if (report) note(report.unmapped, `@omega/${name}`, where); };
   let out = mapCheckoutNames(text, { ...options, names });
   if (context === 'prose') {
@@ -85,6 +106,7 @@ export function mapPackageNames(text, options = {}) {
   });
   const prose = context === 'prose' ? proseContext(out) : null;
   const seen = new Set();
+  const previewSeen = new Set();
   out = out.replace(PACKAGE, (whole, name, offset) => {
     const mapped = names.get(`@omega/${name}`);
     if (mapped !== undefined) {
@@ -93,9 +115,15 @@ export function mapPackageNames(text, options = {}) {
     }
     recordUnpublished(name);
     if (!prose || prose.isBare(offset) || /^[/#]/.test(out.slice(offset + whole.length))) return name;
-    const first = !seen.has(name);
-    seen.add(name);
-    return first && !prose.disclosed(offset, name) ? unpublished(name) : name;
+    const field = prose.descriptionAt(offset);
+    // description is the page's lead; metaDescription is a separately displayed preview.
+    const mentions = field?.key === 'metaDescription' ? previewSeen : seen;
+    const first = !mentions.has(name);
+    mentions.add(name);
+    if (!first || prose.disclosed(offset, name)) return name;
+    let wording = unpublished(name);
+    if (field && /^\s+[\w`*]/.test(out.slice(offset + whole.length))) wording += ',';
+    return field && prose.startsSentence(offset) ? 'T' + wording.slice(1) : wording;
   });
   if (report) {
     for (const token of out.match(GUARD_TOKEN) ?? []) {
