@@ -41,3 +41,14 @@ test('builder ref and upstream/copy links follow the same public policy', () => 
   assert.doesNotMatch(rewriteRepositoryLinks('git clone https://github.com/future-agi/omega.git', null), /https?:/);
   assert.equal(rewriteRepositoryLinks('git clone https://github.com/future-agi/omega.git', setting), 'git clone https://github.com/public-example/docs.git');
 });
+
+test('repository cards are plain paths without dangling relative hrefs', () => {
+  const url = 'https://github.com/future-agi/omega/blob/main/examples/demo/README.md';
+  const card = `<Card title={"Example"} href={"${url}"}>\nBody.\n</Card>`;
+  const plain = rewriteRepositoryLinks(card, null);
+  assert.doesNotMatch(plain, /href=/);
+  assert.ok(plain.includes('`examples/demo/README.md`'));
+  assert.equal(rewriteRepositoryLinks(plain, null), plain);
+  assert.doesNotMatch(rewriteRepositoryLinks('<Card title={"Example"} href={"examples/demo/README.md"}>\nBody.\n</Card>', null), /href=/);
+  assert.match(rewriteRepositoryLinks(card, { repo: 'public-example/docs', ref: 'main' }), /href=\{"https:\/\/github.com\/public-example\/docs\/blob\/main\/examples\/demo\/README.md"\}/);
+});

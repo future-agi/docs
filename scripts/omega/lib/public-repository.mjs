@@ -46,7 +46,16 @@ function repositoryTarget(url, setting) {
 
 export function rewriteRepositoryLinks(text, setting = publicRepositorySetting()) {
   setting = validatePublicRepository(setting);
-  let out = text.replace(new RegExp(`\\[((?:[^\\[\\]\\n]|\\[[^\\]\\n]*\\])*)\\]\\((${INTERNAL})\\)`, 'g'), (whole, label, url) => {
+  const internal = new RegExp(`^${INTERNAL}$`);
+  let out = text.replace(/<Card\b([^\n]*?) href=\{("(?:[^"\\]|\\.)*")\}([^\n]*?)>/g, (whole, before, quoted, after) => {
+    const href = JSON.parse(quoted);
+    const target = internal.test(href) ? repositoryTarget(href, setting)
+      : /^(?:examples|packages|docs)\//.test(href) ? { text: href, href: publicBlob(href, '', setting) } : null;
+    if (!target) return whole;
+    return target.href ? `<Card${before} href={${JSON.stringify(target.href)}}${after}>`
+      : `<Card${before}${after}>\n\n\`${target.text}\`\n`;
+  });
+  out = out.replace(new RegExp(`\\[((?:[^\\[\\]\\n]|\\[[^\\]\\n]*\\])*)\\]\\((${INTERNAL})\\)`, 'g'), (whole, label, url) => {
     const target = repositoryTarget(url, setting);
     return target.href ? `[${label}](${target.href})` : `\`${target.text}\``;
   });
