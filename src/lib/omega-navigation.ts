@@ -2449,7 +2449,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/reference/packages/agent-harness",
             "items": [
               {
-                "title": "@omega/agent-harness",
+                "title": "@future-agi/omega-agent-harness",
                 "href": "/docs/omega/reference/packages/agent-harness"
               },
               {
@@ -2457,15 +2457,15 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
                 "href": "/docs/omega/reference/packages/agent-server"
               },
               {
-                "title": "@omega/bench",
+                "title": "@future-agi/omega-bench",
                 "href": "/docs/omega/reference/packages/bench"
               },
               {
-                "title": "@omega/browser-tools-provider",
+                "title": "@future-agi/omega-browser-tools-provider",
                 "href": "/docs/omega/reference/packages/browser-tools-provider"
               },
               {
-                "title": "@omega/code-worker-adapter",
+                "title": "@future-agi/omega-code-worker-adapter",
                 "href": "/docs/omega/reference/packages/code-worker-adapter"
               },
               {
@@ -2473,7 +2473,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
                 "href": "/docs/omega/reference/packages/computer-use-provider"
               },
               {
-                "title": "@omega/gateway",
+                "title": "@future-agi/omega-gateway",
                 "href": "/docs/omega/reference/packages/gateway"
               },
               {
@@ -2481,43 +2481,43 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
                 "href": "/docs/omega/reference/packages/hub"
               },
               {
-                "title": "@omega/model-chat-provider",
+                "title": "@future-agi/omega-model-chat-provider",
                 "href": "/docs/omega/reference/packages/model-chat-provider"
               },
               {
-                "title": "@omega/model-provider-adapter",
+                "title": "@future-agi/omega-model-provider-adapter",
                 "href": "/docs/omega/reference/packages/model-provider-adapter"
               },
               {
-                "title": "@omega/model-response-provider",
+                "title": "@future-agi/omega-model-response-provider",
                 "href": "/docs/omega/reference/packages/model-response-provider"
               },
               {
-                "title": "@omega/realtime-adapter",
+                "title": "@future-agi/omega-realtime-adapter",
                 "href": "/docs/omega/reference/packages/realtime-adapter"
               },
               {
-                "title": "@omega/realtime-room-provider",
+                "title": "@future-agi/omega-realtime-room-provider",
                 "href": "/docs/omega/reference/packages/realtime-room-provider"
               },
               {
-                "title": "@omega/realtime-telephony-provider",
+                "title": "@future-agi/omega-realtime-telephony-provider",
                 "href": "/docs/omega/reference/packages/realtime-telephony-provider"
               },
               {
-                "title": "@omega/realtime-web-provider",
+                "title": "@future-agi/omega-realtime-web-provider",
                 "href": "/docs/omega/reference/packages/realtime-web-provider"
               },
               {
-                "title": "@omega/robotics-adapter",
+                "title": "@future-agi/omega-robotics-adapter",
                 "href": "/docs/omega/reference/packages/robotics-adapter"
               },
               {
-                "title": "@omega/robotics-ros2-provider",
+                "title": "@future-agi/omega-robotics-ros2-provider",
                 "href": "/docs/omega/reference/packages/robotics-ros2-provider"
               },
               {
-                "title": "@omega/sandbox-hosted-provider",
+                "title": "@future-agi/omega-sandbox-hosted-provider",
                 "href": "/docs/omega/reference/packages/sandbox-hosted-provider"
               },
               {
@@ -2525,23 +2525,23 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
                 "href": "/docs/omega/reference/packages/studio"
               },
               {
-                "title": "@omega/studio-protocol",
+                "title": "@future-agi/omega-studio-protocol",
                 "href": "/docs/omega/reference/packages/studio-protocol"
               },
               {
-                "title": "@omega/studio-ui",
+                "title": "@future-agi/omega-studio-ui",
                 "href": "/docs/omega/reference/packages/studio-ui"
               },
               {
-                "title": "@omega/workflow-graph-provider",
+                "title": "@future-agi/omega-workflow-graph-provider",
                 "href": "/docs/omega/reference/packages/workflow-graph-provider"
               },
               {
-                "title": "@omega/workflow-local-provider",
+                "title": "@future-agi/omega-workflow-local-provider",
                 "href": "/docs/omega/reference/packages/workflow-local-provider"
               },
               {
-                "title": "@omega/workflow-runtime-adapter",
+                "title": "@future-agi/omega-workflow-runtime-adapter",
                 "href": "/docs/omega/reference/packages/workflow-runtime-adapter"
               }
             ]
