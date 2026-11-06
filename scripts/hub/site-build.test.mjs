@@ -158,13 +158,12 @@ test('text nobody reviews (a publisher name and bio) cannot leave the JSON-LD el
   } finally { await done(); }
 });
 
-test('a production build fails on any Hub data but a live read of a public registry: fixture, local demo, saved file, none', { skip }, async () => {
+test('a production build fails on any Hub data but a live read of a public registry: fixture, local demo, saved file', { skip }, async () => {
   const demo = { registry: 'http://127.0.0.1:8740/omega-hub/v1', app: 'http://127.0.0.1:8742/dashboard/hub' };
   const cases = [
     ['fixture', JSON.parse(readFileSync(FIXTURE, 'utf8')), { kind: 'fixture' }, /the data is the test fixture/],
     ['demo', liveSnapshot(demo), { kind: 'registry', url: demo.registry }, /registry that is not public/],
-    ['file', liveSnapshot(), { kind: 'file' }, /not read from a registry \(source: file\)/],
-    ['none', null, undefined, /there is no registry data/]
+    ['file', liveSnapshot(), { kind: 'file' }, /not read from a registry \(source: file\)/]
   ];
   for (const [name, snapshot, source, why] of cases) {
     const { result, output, work } = await astroBuild(`prod-${name}`, snapshot, { source, production: true });
@@ -175,6 +174,17 @@ test('a production build fails on any Hub data but a live read of a public regis
       assert.ok(!existsSync(path.join(work, 'dist', 'hub', 'index.html')), `${name}: a Hub page was written`);
     } finally { await rm(work, { recursive: true, force: true }); }
   }
+});
+
+test('a production build with no registry configured and no data succeeds: the omega hub/ entries and Coming soon', { skip }, async () => {
+  const { dist, done } = await build('prodnone', null, { production: true });
+  try {
+    const browse = page(dist, 'hub');
+    assert.equal((browse.match(/data-catalogue="/g) ?? []).length, 27);
+    assert.ok(browse.includes('The Omega Hub registry is Coming soon.'));
+    assert.ok(page(dist, 'hub/submit').includes('Coming soon'));
+    assert.ok(!browse.includes('data-hub-sample'));
+  } finally { await done(); }
 });
 
 test('a production build of a live public registry read renders the Hub with no sample notice', { skip }, async () => {

@@ -360,15 +360,20 @@ test('production: a live read of a public https registry is written with its sou
   } finally { await server.close(); }
 });
 
-test('production: no registry configured fails, and removes registry.json so nothing older can be built', async () => {
-  for (const [argv, env] of [[['--production'], {}], [['--production'], { OMEGA_HUB_REGISTRY: '' }], [[], { OMEGA_HUB_PRODUCTION: 'true' }], [['--production'], { OMEGA_HUB_REGISTRY: 'registry.futureagi.com' }]]) {
+test('production: no registry configured succeeds as Coming soon, and removes registry.json so nothing older can be built', async () => {
+  for (const [argv, env] of [[['--production'], {}], [['--production'], { OMEGA_HUB_REGISTRY: '' }], [['--production'], { OMEGA_HUB_REGISTRY: '  ' }], [[], { OMEGA_HUB_PRODUCTION: 'true' }]]) {
     const out = await leftOver();
     const { code, out: said } = await run([...argv, '--out', out], env);
-    assert.equal(code, 1, `${argv.join(' ')} ${JSON.stringify(env)}: ${said}`);
-    assert.match(said, /production: .*(not set|not an http\(s\) URL)/);
+    assert.equal(code, 0, `${argv.join(' ')} ${JSON.stringify(env)}: ${said}`);
+    assert.match(said, /production: OMEGA_HUB_REGISTRY is not set, so the Omega Hub registry is Coming soon and \/hub lists only the omega repository entries/);
     assert.ok(!existsSync(path.join(out, 'registry.json')), 'registry.json is still there');
     assert.equal(loadRegistry(out, { warn: () => {} }).connected, false);
   }
+  const out = await leftOver();
+  const { code, out: said } = await run(['--production', '--out', out], { OMEGA_HUB_REGISTRY: 'registry.futureagi.com' });
+  assert.equal(code, 1, said);
+  assert.match(said, /production: .*not an http\(s\) URL/);
+  assert.ok(!existsSync(path.join(out, 'registry.json')), 'a registry that is set but not a URL still removes older data');
 });
 
 test('production: a loopback, private or plain-http registry is refused before any request', async () => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { writeData } from '../../../scripts/hub/lib/snapshot.mjs';
-import { assertProductionData, exportProblem, fixtureBuild, nonPublicHost, productionBuild, productionDataProblem, publicUrlProblem } from './production.mjs';
+import { assertProductionData, exportProblem, fixtureBuild, nonPublicHost, productionBuild, productionDataProblem, publicUrlProblem, registryUnset } from './production.mjs';
 import { loadRegistry } from './registry.mjs';
 import { fixtureDataDir, readFixture } from './test-fixture.mjs';
 
@@ -94,9 +94,26 @@ test('assertProductionData throws only in a production build, and names the fix'
     assert.equal(assertProductionData(fixture, env), fixture, 'a local build keeps the fixture (labelled as sample data)');
     assert.equal(assertProductionData(none, env), none, 'a local build keeps "not connected"');
   }
-  for (const loaded of [fixture, none]) {
-    assert.throws(() => assertProductionData(loaded, { OMEGA_HUB_PRODUCTION: '1' }), /OMEGA_HUB_PRODUCTION is set and .*fetch-registry\.mjs --production/);
+  for (const [loaded, env] of [[fixture, {}], [fixture, { OMEGA_HUB_REGISTRY: PUBLIC.registry }], [none, { OMEGA_HUB_REGISTRY: PUBLIC.registry }], [none, { OMEGA_HUB_REGISTRY: 'http://127.0.0.1:8740/omega-hub/v1' }]]) {
+    assert.throws(() => assertProductionData(loaded, { OMEGA_HUB_PRODUCTION: '1', ...env }), /OMEGA_HUB_PRODUCTION is set and .*fetch-registry\.mjs --production/);
   }
   const live = loadRegistry(await liveDataDir(), quiet);
   assert.equal(assertProductionData(live, { OMEGA_HUB_PRODUCTION: '1' }), live);
+  assert.equal(assertProductionData(live, { OMEGA_HUB_PRODUCTION: '1', OMEGA_HUB_REGISTRY: PUBLIC.registry }), live);
+});
+
+test('a production build with no registry configured and no data is the Coming-soon state, not a failure', async () => {
+  const none = loadRegistry(path.join(await fixtureDataDir(), 'nothing'), quiet);
+  assert.equal(none.connected, false);
+  for (const env of [{ OMEGA_HUB_PRODUCTION: '1' }, { OMEGA_HUB_PRODUCTION: '1', OMEGA_HUB_REGISTRY: '' }, { OMEGA_HUB_PRODUCTION: 'true', OMEGA_HUB_REGISTRY: '   ' }]) {
+    assert.equal(assertProductionData(none, env), none, JSON.stringify(env));
+  }
+  assert.equal(registryUnset({}), true); assert.equal(registryUnset({ OMEGA_HUB_REGISTRY: ' ' }), true); assert.equal(registryUnset({ OMEGA_HUB_REGISTRY: PUBLIC.registry }), false);
+  // Nothing else is let through: the fixture, a saved file and a registry on this machine still stop the build.
+  const fixture = loadRegistry(await fixtureDataDir(), quiet);
+  assert.throws(() => assertProductionData(fixture, { OMEGA_HUB_PRODUCTION: '1', OMEGA_HUB_REGISTRY: '' }), /test fixture/);
+  const saved = loadRegistry(await liveDataDir({}, { kind: 'file' }), quiet);
+  assert.throws(() => assertProductionData(saved, { OMEGA_HUB_PRODUCTION: '1', OMEGA_HUB_REGISTRY: '' }), /not read from a registry/);
+  const demo = loadRegistry(await liveDataDir({}, { kind: 'registry', url: 'http://127.0.0.1:8740/omega-hub/v1' }), quiet);
+  assert.throws(() => assertProductionData(demo, { OMEGA_HUB_PRODUCTION: '1', OMEGA_HUB_REGISTRY: '' }), /registry that is not public/);
 });

@@ -5,7 +5,8 @@
  * the registry-only pages say the registry is Coming soon. Data from the test fixture has `hub.fixture` true,
  * and every Hub page says its registry rows are sample data.
  * A production build (OMEGA_HUB_PRODUCTION=1) fails here unless the data is a live read of a public
- * registry (production.mjs): it never ships the fixture, a saved or local snapshot, or "not connected".
+ * registry (production.mjs): it never ships the fixture or a saved or local snapshot. With no registry
+ * configured and no data it builds the Coming-soon state (the repository entries on /hub) instead of failing.
  */
 import { assertProductionData } from './production.mjs';
 import { dataDirOf, loadRegistry } from './registry.mjs';
