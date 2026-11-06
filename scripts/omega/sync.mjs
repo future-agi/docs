@@ -335,6 +335,10 @@ async function main() {
         `${navigation.hidden.size} left out as unlisted (${emptySlugs.size} with an empty body, of them ${emptyStubs} of the ${stubs} stubs; ${retired} retired; still generated)`
     );
     console.log(`omega: ${stats.codeBlocks} code blocks, ${stats.mermaid} mermaid diagrams, ${stats.details} details blocks, callouts: ${callouts || 'none'}`);
+    console.log(`omega: npm examples: ${stats.npmNames.rewritten} specifiers mapped to recorded publish names; ${stats.npmNames.unmapped.length} UNMAPPED (unchanged)`);
+    for (const item of stats.npmNames.unmapped) {
+      console.warn(`  UNMAPPED ${item.page}: example line ${item.line}: ${item.specifier}`);
+    }
     const structure = stats.structure;
     console.log(
       `omega: structure: ${structure.tabGroups} tab groups (${structure.tabs} tabs; ${structure.codeGroups} as code groups), ` +

@@ -23,6 +23,7 @@ import { newCodeStats, renderFence } from './code-blocks.mjs';
 import { convertContainer, newStructureStats } from './containers.mjs';
 import { convertInline, plainText } from './inline.mjs';
 import { readMarkerLine } from './markers.mjs';
+import { newNpmStats } from './npm-specifiers.mjs';
 
 const FENCE_OPEN = /^(\s*)(`{3,}|~{3,})(.*)$/;
 const QUOTE = /^(\s*)>\s?/;
@@ -263,6 +264,7 @@ export function newStats() {
     brokenTableRows: [],
     structure: newStructureStats(),
     code: newCodeStats(),
+    npmNames: newNpmStats(),
     siteNotes: { applied: [], missing: [] }
   };
 }
@@ -287,7 +289,7 @@ function dropDiagramLabel(out) {
  */
 export function convertBody(lines, { rewriteLink, stats, codeFrame = null, sourceFences = null, page = null, recipes = null }) {
   const run = (provenance, into) => {
-    const ctx = { rewriteLink, recipes, stats: into, codeFrame, provenance, fences: [], quoteDepth: 0 };
+    const ctx = { rewriteLink, recipes, page, stats: into, codeFrame, provenance, fences: [], quoteDepth: 0 };
     ctx.convertInline = (text) => convertInline(text, rewriteLink, recipes);
     const out = convertLines(lines, ctx);
     return { out, fences: ctx.fences };
@@ -311,6 +313,8 @@ function mergeStats(into, from) {
   for (const key of ['mermaid', 'codeBlocks', 'details', 'redactions']) into[key] += from[key];
   for (const [kind, count] of Object.entries(from.callouts)) into.callouts[kind] = (into.callouts[kind] ?? 0) + count;
   into.brokenTableRows.push(...from.brokenTableRows);
+  into.npmNames.rewritten += from.npmNames.rewritten;
+  into.npmNames.unmapped.push(...from.npmNames.unmapped);
   for (const [key, value] of Object.entries(from.structure)) {
     if (value instanceof Set) for (const item of value) into.structure[key].add(item);
     else into.structure[key] += value;
