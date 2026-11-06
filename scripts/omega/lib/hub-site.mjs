@@ -28,3 +28,11 @@ export function normalizeHubText(text, stats, { workspaceDirs = new Map() } = {}
   else stats.siteNotes.applied.push('how-to/tools/use-the-omega-hub');
   return out;
 }
+
+/** Recover a previously shortened served excerpt from the exact pinned source capture. */
+export function restoreHubCapture(text, source) {
+  const captures = (value) => [...value.matchAll(/```(?:text|txt|plaintext)[^\n]*\n[\s\S]*?\n```/g)].filter((m) => m[0].includes('$ omega hub add '));
+  const current = captures(text), original = captures(source);
+  if (current.length !== 1 || original.length !== 1) throw new Error('Hub capture must be unique in the served page and pinned source');
+  return text.slice(0, current[0].index) + original[0][0] + text.slice(current[0].index + current[0][0].length);
+}

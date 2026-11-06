@@ -7,6 +7,7 @@ import { listFiles } from './lib/output.mjs';
 import { mapPackageNames, readWorkspaceDirs } from './lib/npm-names.mjs';
 import { rewriteRepositoryLinks, publicRepositorySetting } from './lib/public-repository.mjs';
 import { applySiteNotes } from './lib/site-notes.mjs';
+import { restoreHubCapture } from './lib/hub-site.mjs';
 import { omegaCommit } from './lib/omega-site.mjs';
 import { createHeadingReader } from './lib/headings.mjs';
 
@@ -27,7 +28,9 @@ const anchors = new Map();
 const stats = { siteNotes: { applied: [], missing: [] } };
 for (const file of files.filter((file) => file.endsWith('.mdx'))) {
   const old = await readFile(path.join(pagesDir, file), 'utf8');
-  let text = mapPackageNames(old, { workspaceDirs });
+  const input = file === 'how-to/tools/use-the-omega-hub.mdx'
+    ? restoreHubCapture(old, await readFile(path.join(omegaArg, 'docs/public-docs/how-to/tools/use-the-omega-hub.md'), 'utf8')) : old;
+  let text = mapPackageNames(input, { workspaceDirs });
   text = text.replace(/\bVerified by:/g, 'Source test:');
   text = rewriteRepositoryLinks(text, setting);
   const slug = file.slice(0, -4);
@@ -37,8 +40,9 @@ for (const file of files.filter((file) => file.endsWith('.mdx'))) {
     if (footer < 0) throw new Error(`No generated footer on ${file}`);
     text = applySiteNotes(slug, text.slice(0, footer), stats, { workspaceDirs }) + '\n' + text.slice(footer);
   }
-  const before = await readHeadings(old, slug);
+  const headingText = (value) => (value.match(/^#{1,6} .+$/gm) ?? []).join('\n');
   const after = await readHeadings(text, slug);
+  const before = headingText(old) === headingText(text) ? after : await readHeadings(old, slug);
   const map = new Map();
   // New notice headings are appended; other headings retain their order.
   for (let i = 0; i < before.length; i++) if (after[i] && before[i].slug !== after[i].slug) map.set(before[i].slug, after[i].slug);
@@ -56,7 +60,7 @@ for (const [file, value] of staged) {
     rewrittenAnchors++;
     return route + '#' + next;
   });
-  await readHeadings(text, file);
+  if (text !== value.text) await readHeadings(text, file);
   if (text !== value.old) changed.push(file);
   value.text = text;
 }

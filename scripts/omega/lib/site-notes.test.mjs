@@ -55,3 +55,12 @@ test('Hub capture normalization, disclosure and final troubleshooting row are ex
   assert.ok(out.includes(sitePolicy.texts['spot3.hub-npm-limit'].replace('../../get-started/installation.md', '/docs/omega/get-started/installation')));
   assert.equal(applySiteNotes('how-to/tools/use-the-omega-hub', out, newStats(), options), out);
 });
+
+import { restoreHubCapture } from './hub-site.mjs';
+
+test('a shortened pinned Hub excerpt is restored from the actual pinned capture', () => {
+  const short = '```text\n$ omega hub add cafe-chat-page\nNext: run it\n```';
+  const original = '```text\n$ omega hub add cafe-chat-page\nIt imports @omega/core.\nNext: run it\n```';
+  assert.equal(restoreHubCapture('Before\n' + short + '\nAfter', original), 'Before\n' + original + '\nAfter');
+  assert.throws(() => restoreHubCapture(short, ''), /must be unique/);
+});
