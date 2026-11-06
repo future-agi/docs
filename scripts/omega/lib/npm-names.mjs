@@ -56,11 +56,12 @@ export function mapPackageNames(text, options = {}) {
       return '`' + comment(m[1]) + '`';
     });
     // Replace the entire declaration, including multiline imports, never a partial import statement.
-    out = out.replace(/^[ \t]*(?:import|export)\s+(?:(?!\n\s*```)[\s\S])*?['"]@omega\/([a-z0-9-]+)(?:\/[^'"\n]*)?['"][ \t]*;?[ \t]*(?=\n|$)/gm,
-      (whole, name) => {
-        if (names.has(`@omega/${name}`)) return whole;
-        recordUnpublished(name);
-        return comment(name);
+    out = out.replace(/^[ \t]*(?:import|export)\s+(?:(?:type\s+)?(?:\{[^}]*\}|\*[^;\n]*?|[A-Za-z_$][\w$]*(?:\s*,\s*\{[^}]*\})?)\s+from\s+)?(["'])([^"'\n]+)\1[ \t]*;?[ \t]*(?=\n|$)/gm,
+      (whole, quote, specifier) => {
+        const match = /^@omega\/([a-z0-9-]+)(?:\/|$)/.exec(specifier);
+        if (!match || names.has(`@omega/${match[1]}`)) return whole;
+        recordUnpublished(match[1]);
+        return comment(match[1]);
       });
     out = out.replace(/^.*(?:require|import)\(['"`]@omega\/([a-z0-9-]+)(?:\/[^'"`\n]*)?['"`]\).*$/gm,
       (whole, name) => {

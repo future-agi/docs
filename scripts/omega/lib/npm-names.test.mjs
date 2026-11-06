@@ -272,6 +272,13 @@ test('scope references do not become fabricated directory names or npm commands'
   assert.equal(mapPackageNames('Do not `npm install @omega/...`.'), 'Do not `install from the Omega workspace scope`.');
 });
 
+test('an unpublished import never consumes an adjacent published declaration', () => {
+  for (const specifier of ['@omega/core', '@future-agi/omega-core']) {
+    const text = `import type { ModelProvider } from "${specifier}";\nimport { create } from "@omega/computer-use-provider";\nimport { local } from "./local.ts";`;
+    assert.equal(mapPackageNames(text), 'import type { ModelProvider } from "@future-agi/omega-core";\n// the computer-use provider package is not published to npm in this release and is built from the omega repo\nimport { local } from "./local.ts";');
+  }
+});
+
 test('unpublished multiline imports are replaced by one comment, not a partial declaration', () => {
   assert.equal(mapPackageNames('import {\n  a,\n  b\n} from "@omega/hub";\nconst n = 1;'), '// the hub package is not published to npm in this release and is built from the omega repo\nconst n = 1;');
 });
