@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sha256 } from '../lib/model.mjs';
 import { OMEGA_INDEX, omegaDrift } from './drift.mjs';
-import { collectExtracted, planOmega, skippedLanguages, syncOmegaReference } from './step.mjs';
+import { newNameReport } from '../../omega/lib/npm-names.mjs';
+import { collectExtracted, mapShardText, planOmega, skippedLanguages, syncOmegaReference } from './step.mjs';
 
 const quiet = () => {};
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
@@ -35,8 +36,9 @@ import { join } from 'node:path';
 const argv = process.argv.slice(2);
 const out = argv[argv.indexOf('--out') + 1];
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+const named = process.env.FAKE_WORKSPACE_NAMES;
 const shard = (id) => ({ schemaVersion: 1, source: { id: 'omega', repo: 'future-agi/omega', commit, publicSourceLinks: false, generator: { name: 'g', version: '1' } },
-  package: { id, language: id.split(':')[0], name: id, slug: id.split(':')[1] }, modules: [], symbols: [{ id: id + '/index/A' }] });
+  package: { id, language: id.split(':')[0], name: named ? '@omega/core' : id, slug: id.split(':')[1] }, modules: [], symbols: [{ id: id + '/index/A' }] });
 const write = (file, value) => { mkdirSync(join(out, file, '..'), { recursive: true }); writeFileSync(join(out, file), JSON.stringify(value) + '\\n'); };
 write('typescript/omega-a.json', shard('typescript:omega-a'));
 write('http/omega-web.openapi.json', { openapi: '3.1.0', paths: {} });
@@ -141,4 +143,81 @@ test('drift: no Omega data passes; a missing index, an edited shard or a missing
   writeFileSync(join(data, 'cli/omega.json'), text.replace('index/A', 'index/B'));
   assert.match(omegaDrift({ dataDir: data, omegaLock: { commit } }).join('\n'), /differs from its sha256/);
   assert.match(omegaDrift({ dataDir: data, omegaLock: null }).join('\n'), /no omega\.lock\.json/);
+});
+
+// The Omega workspace names are not the published ones; the shards are written with the recorded publish names.
+const layout = (head, items) => `${head},\n  "modules": [],\n  "symbols": [\n${items.map((item) => `    ${JSON.stringify(item)}`).join(',\n')}\n  ]\n}\n`;
+const namedShard = () => {
+  const head = JSON.stringify(
+    {
+      schemaVersion: 1,
+      source: { id: 'omega', repo: 'future-agi/omega', commit: 'a'.repeat(40), publicSourceLinks: false, generator: { name: 'g', version: '1' } },
+      package: {
+        id: 'typescript:omega-core', language: 'typescript', name: '@omega/core', slug: 'omega-core',
+        registry: { kind: 'none', name: '@omega/core', published: false },
+        readme: { markdown: '# @omega/core\n\n`npm install @omega/core`\nSee @omega/hub and @omega/*.' }
+      }
+    },
+    null,
+    2
+  ).replace(/\n\}$/, '');
+  const items = [
+    { id: 'typescript:omega-core/index/A', importPaths: ['@omega/core', '@omega/memory/eval'], type: { text: 'import("@omega/core").A' }, hashes: { signature: '2732f985f65ebc05' } },
+    { id: 'typescript:omega-core/index/B', summary: 'Re-exported by @omega/sdk and @omega/cli' }
+  ];
+  return layout(head, items);
+};
+
+test('mapShardText writes recorded package names, keeps the layout, and reports what has no recorded name', () => {
+  const text = namedShard();
+  const report = newNameReport();
+  const mapped = mapShardText(text, { report, where: 'typescript/omega-core.json' });
+  assert.equal(mapped, text.replaceAll('@omega/core', '@future-agi/omega-core').replaceAll('@omega/memory', '@future-agi/omega-memory').replaceAll('@omega/sdk', '@future-agi/omega-sdk').replaceAll('@omega/cli', '@future-agi/omega'));
+  assert.equal(mapped.split('\n').length, text.split('\n').length, 'one element per line, as the extractor wrote it');
+  const shard = JSON.parse(mapped);
+  assert.equal(shard.package.name, '@future-agi/omega-core');
+  assert.equal(shard.package.registry.name, '@future-agi/omega-core');
+  assert.equal(shard.package.readme.markdown, '# @future-agi/omega-core\n\n`npm install @future-agi/omega-core`\nSee @omega/hub and @omega/*.');
+  assert.deepEqual(shard.symbols[0].importPaths, ['@future-agi/omega-core', '@future-agi/omega-memory/eval']);
+  assert.deepEqual(shard.symbols[0].hashes, { signature: '2732f985f65ebc05' });
+  assert.deepEqual([...report.unmapped.keys()], ['@omega/hub']);
+  assert.deepEqual([...report.scope.keys()], ['@omega/*']);
+  assert.equal(mapShardText(mapped), mapped, 'idempotent');
+  assert.equal(mapShardText('{"a":1}\n'), '{"a":1}\n');
+});
+
+test('mapShardText refuses a package name in an object key rather than guess', () => {
+  assert.throws(() => mapShardText('{"dependencies":{"@omega/core":"workspace:*"}}\n', { where: 'cli/omega.json' }), /cli\/omega\.json: mapping the package names changed more than string values/);
+});
+
+test('collectExtracted maps package names, and the index records the sha256 of the text as written', () => {
+  const out = tmp('omega-out-');
+  put(out, 'typescript/omega-core.json', namedShard());
+  const report = newNameReport();
+  const extracted = collectExtracted(out, undefined, report);
+  const { text, shard } = extracted.files.get('typescript/omega-core.json');
+  assert.equal(shard.package.name, '@future-agi/omega-core');
+  assert.equal(text, mapShardText(namedShard()));
+  assert.ok(report.mapped >= 8);
+  const { next } = planOmega({ dataDir: tmp('omega-data-'), extracted, info: { commit: 'a'.repeat(40), tree: 'b'.repeat(40) } });
+  const index = JSON.parse(next.get(OMEGA_INDEX));
+  assert.equal(index.packages[0].sha256, sha256(text));
+  assert.equal(index.packages[0].bytes, Buffer.byteLength(text));
+});
+
+test('the step writes publish names, passes the drift check, and --check reproduces the mapped shards', () => {
+  const { dir, commit } = fakeOmega();
+  const data = tmp('omega-data-');
+  const env = { ...process.env, FAKE_WORKSPACE_NAMES: '1' };
+  const lines = [];
+  syncOmegaReference({ omegaDir: dir, dataDir: data, omegaLock: { commit }, env, log: (line) => lines.push(line) });
+  assert.equal(JSON.parse(readFileSync(join(data, 'typescript/omega-a.json'), 'utf8')).package.name, '@future-agi/omega-core');
+  assert.ok(lines.some((line) => /npm names: 2 package-name occurrence\(s\) mapped/.test(line)));
+  assert.deepEqual(omegaDrift({ dataDir: data, omegaLock: { commit } }), []);
+  assert.equal(syncOmegaReference({ omegaDir: dir, dataDir: data, check: true, env, log: quiet }).differs, false);
+  // Shards still holding the workspace name are out of date: a run with the mapping would change them.
+  const stale = JSON.parse(readFileSync(join(data, 'typescript/omega-a.json'), 'utf8'));
+  stale.package.name = '@omega/core';
+  writeFileSync(join(data, 'typescript/omega-a.json'), `${JSON.stringify(stale)}\n`);
+  assert.equal(syncOmegaReference({ omegaDir: dir, dataDir: data, check: true, env, log: quiet }).differs, true);
 });
