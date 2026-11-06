@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { LEGACY_IDS } from '../../src/lib/hub/legacy.mjs';
-import { DEFAULT_OUT, SCHEMA, buildCatalogue, main, parseArgs, rowOf, serialize, sourceUrl } from './catalogue.mjs';
+import { DEFAULT_OUT, SCHEMA, buildCatalogue, main, parseArgs, rowOf, serialize } from './catalogue.mjs';
 
 const SHA = 'fc908fb39358a71a06c07a17a4bb6574b19079e4';
 const manifest = (id, patch = {}) => ({ schema: 'omega-hub/v1', id, kind: 'agent', title: `Title of ${id}`, tagline: `What ${id} does.`, tags: ['starter'], cover: { emoji: '👋', from: 'blue', to: 'indigo' }, ...patch });
@@ -21,25 +21,24 @@ function omegaTree(entries, extra = (hub) => hub) {
   return dir;
 }
 
-test('a row holds the manifest words, the entry path and a source link pinned to the commit', () => {
-  const row = rowOf('first-agent', manifest('first-agent', { keys: [{ name: 'OPENAI_API_KEY' }], models: { live: [] } }), SHA);
+test('a row holds the manifest words and entry path without a pinned source URL', () => {
+  const row = rowOf('first-agent', manifest('first-agent', { keys: [{ name: 'OPENAI_API_KEY' }], models: { live: [] } }));
   assert.deepEqual(row, {
     id: 'first-agent', kind: 'agent', title: 'Title of first-agent', tagline: 'What first-agent does.', tags: ['starter'],
-    cover: { emoji: '👋', from: 'blue', to: 'indigo' }, source: 'hub/first-agent',
-    url: `https://github.com/future-agi/omega/tree/${SHA}/hub/first-agent`
+    cover: { emoji: '👋', from: 'blue', to: 'indigo' }, source: 'hub/first-agent'
   });
-  assert.equal(rowOf('x-y', manifest('x-y', { cover: { emoji: '★', from: 'teal' } }), SHA).cover.from, 'gray');
-  assert.equal(rowOf('x-y', manifest('x-y', { cover: undefined, tags: undefined }), SHA).cover, null);
-  assert.deepEqual(rowOf('x-y', manifest('x-y', { tags: undefined }), SHA).tags, []);
+  assert.equal(rowOf('x-y', manifest('x-y', { cover: { emoji: '★', from: 'teal' } })).cover.from, 'gray');
+  assert.equal(rowOf('x-y', manifest('x-y', { cover: undefined, tags: undefined })).cover, null);
+  assert.deepEqual(rowOf('x-y', manifest('x-y', { tags: undefined })).tags, []);
 });
 
 test('a manifest that cannot give a one-line row fails with its folder name', () => {
-  assert.throws(() => rowOf('first-agent', manifest('other'), SHA), /hub\/first-agent\/omega\.hub\.json: id is "other"/);
-  assert.throws(() => rowOf('a-b', manifest('a-b', { tagline: '' }), SHA), /tagline is not a one-line string/);
-  assert.throws(() => rowOf('a-b', manifest('a-b', { tagline: 'two\nlines' }), SHA), /tagline is not a one-line string/);
-  assert.throws(() => rowOf('a-b', manifest('a-b', { title: 3 }), SHA), /title is not a one-line string/);
-  assert.throws(() => rowOf('a-b', manifest('a-b', { tags: 'starter' }), SHA), /tags is not a list/);
-  assert.throws(() => rowOf('a-b', [], SHA), /not a JSON object/);
+  assert.throws(() => rowOf('first-agent', manifest('other')), /hub\/first-agent\/omega\.hub\.json: id is "other"/);
+  assert.throws(() => rowOf('a-b', manifest('a-b', { tagline: '' })), /tagline is not a one-line string/);
+  assert.throws(() => rowOf('a-b', manifest('a-b', { tagline: 'two\nlines' })), /tagline is not a one-line string/);
+  assert.throws(() => rowOf('a-b', manifest('a-b', { title: 3 })), /title is not a one-line string/);
+  assert.throws(() => rowOf('a-b', manifest('a-b', { tags: 'starter' })), /tags is not a list/);
+  assert.throws(() => rowOf('a-b', []), /not a JSON object/);
 });
 
 test('the catalogue lists every entry folder sorted by id, skips _ and . folders and files, and fails on a folder it cannot read', () => {
@@ -49,7 +48,9 @@ test('the catalogue lists every entry folder sorted by id, skips _ and . folders
     const catalogue = buildCatalogue(dir, SHA);
     assert.equal(catalogue.schema, SCHEMA);
     assert.equal(catalogue.commit, SHA);
-    assert.equal(catalogue.url, sourceUrl(SHA, 'hub'));
+    assert.equal(catalogue.path, 'hub');
+    assert.ok(!Object.hasOwn(catalogue, 'url'));
+    assert.ok(catalogue.entries.every((entry) => !Object.hasOwn(entry, 'url')));
     assert.deepEqual(catalogue.entries.map((e) => e.id), ['first-agent', 'web-chat']);
     assert.equal(serialize(catalogue), serialize(buildCatalogue(dir, SHA)), 'the output is deterministic');
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -82,15 +83,20 @@ test('--check passes on an identical file and fails on a missing or different on
   assert.throws(() => parseArgs(['--omega']), /--omega needs a value/);
 });
 
-test('the checked-in catalogue: the 27 hub/ entries at one omega commit, each with a manifest tagline and a pinned source link', () => {
+test('the checked-in catalogue: 27 entries with manifest words and paths; the commit is provenance, not a URL', () => {
   const catalogue = JSON.parse(readFileSync(DEFAULT_OUT, 'utf8'));
   assert.equal(catalogue.schema, SCHEMA);
   assert.match(catalogue.commit, /^[0-9a-f]{40}$/);
+  assert.equal(catalogue.path, 'hub');
+  assert.ok(!Object.hasOwn(catalogue, 'url'));
   assert.deepEqual(catalogue.entries.map((e) => e.id).sort(), [...LEGACY_IDS].sort());
   for (const entry of catalogue.entries) {
-    assert.equal(entry.url, sourceUrl(catalogue.commit, `hub/${entry.id}`), entry.id);
+    assert.ok(!Object.hasOwn(entry, 'url'), entry.id);
     assert.equal(entry.source, `hub/${entry.id}`);
     for (const field of ['kind', 'title', 'tagline']) assert.ok(typeof entry[field] === 'string' && entry[field].trim() && !entry[field].includes('\n'), `${entry.id}.${field}`);
   }
-  assert.equal(readFileSync(DEFAULT_OUT, 'utf8'), serialize(catalogue), 'the file is exactly what the generator writes');
+  const dir = omegaTree(Object.fromEntries(catalogue.entries.map((entry) => [entry.id, entry])));
+  try {
+    assert.equal(readFileSync(DEFAULT_OUT, 'utf8'), serialize(buildCatalogue(dir, catalogue.commit)), 'the file is exactly what the generator writes');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

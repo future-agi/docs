@@ -9,10 +9,11 @@
  *   ... --out <file>                                                       write (or check) another file
  *
  * <dir> holds hub/: an omega checkout at <sha>, or a copy of its hub/ folder inside a directory. <sha> is the
- * full 40-character commit; every row links to its source at that commit, as the generated Omega pages do.
+ * full 40-character commit, retained as provenance only. Public source URLs are configured at build time
+ * in src/lib/hub/catalogue.mjs; this generator never writes links to the internal repository.
  *
  * Each row carries only what the entry's own manifest (hub/<id>/omega.hub.json) says: id, kind, title,
- * tagline, tags and cover, plus its path and source link. Nothing else in the folder is read. Folders starting
+ * tagline, tags and cover, plus its path. Nothing else in the folder is read. Folders starting
  * with "_" or "." are not entries (hub/README.md); any other folder without a usable manifest fails the run,
  * so an entry is never dropped without a word.
  */
@@ -29,13 +30,10 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const ID = /^[a-z][a-z0-9-]{1,39}$/;
 const COLORS = ['red', 'yellow', 'green', 'blue', 'indigo', 'purple', 'pink', 'gray'];
 
-/** The source of `rel` (a path inside the repository) at `commit`, in the form the generated Omega pages use. */
-export const sourceUrl = (commit, rel) => `https://github.com/${REPO}/tree/${commit}/${rel}`;
-
 const oneLine = (value) => typeof value === 'string' && value.trim() !== '' && !/[\r\n]/.test(value);
 
 /** One catalogue row from a manifest; throws with the folder name when the manifest cannot give one. */
-export function rowOf(id, manifest, commit) {
+export function rowOf(id, manifest) {
   const problem = (what) => new Error(`hub/${id}/omega.hub.json: ${what}`);
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw problem('not a JSON object');
   if (manifest.id !== id) throw problem(`id is ${JSON.stringify(manifest.id)}, not the folder name "${id}"`);
@@ -50,8 +48,7 @@ export function rowOf(id, manifest, commit) {
     tagline: manifest.tagline,
     tags,
     cover: cover && oneLine(cover.emoji) ? { emoji: cover.emoji, from: COLORS.includes(cover.from) ? cover.from : 'gray', to: COLORS.includes(cover.to) ? cover.to : 'gray' } : null,
-    source: `hub/${id}`,
-    url: sourceUrl(commit, `hub/${id}`)
+    source: `hub/${id}`
   };
 }
 
@@ -68,10 +65,10 @@ export function buildCatalogue(omegaDir, commit) {
     if (!existsSync(file)) throw new Error(`hub/${item.name}: no omega.hub.json`);
     let manifest;
     try { manifest = JSON.parse(readFileSync(file, 'utf8')); } catch (error) { throw new Error(`hub/${item.name}/omega.hub.json: not JSON (${error.message})`); }
-    entries.push(rowOf(item.name, manifest, commit));
+    entries.push(rowOf(item.name, manifest));
   }
   if (entries.length === 0) throw new Error(`no entries in ${hubDir}`);
-  return { schema: SCHEMA, repo: REPO, commit, path: 'hub', url: sourceUrl(commit, 'hub'), entries };
+  return { schema: SCHEMA, repo: REPO, commit, path: 'hub', entries };
 }
 
 export const serialize = (catalogue) => `${JSON.stringify(catalogue, null, 2)}\n`;
