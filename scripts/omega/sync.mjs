@@ -45,6 +45,7 @@ import { badgeFields, describe, endsWithColon, firstProse, loadBadgeWording, met
 import { publicRepositorySetting, rewriteRepositoryLinks } from './lib/public-repository.mjs';
 import { createProvenance, sourceFences } from './lib/provenance.mjs';
 import { ASSETS_DIR, PAGES_DIR, planRoutes } from './lib/routes.mjs';
+import { retainedSitePages, addRetainedNavigation } from './lib/site-policy.mjs';
 import { applySiteNotes, structureCheck } from './lib/site-notes.mjs';
 import { dropLeadParagraph, redactLocalPaths, twinBody } from './lib/twin.mjs';
 
@@ -116,11 +117,11 @@ function leadOf(page) {
  * and the page's source fences (null when the source cannot be read); `recipes` names the
  * cookbook recipes the page refers to by number (see lib/cookbook-names.mjs).
  */
-function renderBody(page, rewriteLink, stats, code, recipes) {
+function renderBody(page, rewriteLink, stats, code, recipes, workspaceDirs) {
   const { body } = leadOf(page);
   const converted = convertBody(body.split('\n'), { rewriteLink, stats, codeFrame: code.codeFrame, sourceFences: code.fences, page: page.slug, recipes });
   const lines = tidy(converted).join('\n');
-  return applyExclusions(page.slug, applySiteNotes(page.slug, redactLocalPaths(lines, stats), stats), stats);
+  return applyExclusions(page.slug, applySiteNotes(page.slug, redactLocalPaths(lines, stats), stats, { workspaceDirs }), stats);
 }
 
 /** A page with nothing under its title but its lead (a stub, "a heading and one line"). */
@@ -221,12 +222,13 @@ async function main() {
     const nameReport = newNameReport();
     const workspaceDirs = readWorkspaceDirs(omegaDir);
     const pages = omegaPages.map((page) => mapPackageNamesDeep(page, { workspaceDirs, report: nameReport, where: page.slug }));
-    const routes = planRoutes(pages);
+    const retained = await retainedSitePages(root, new Set(pages.map((page) => page.slug)));
+    const routes = planRoutes([...pages, ...retained]);
     // Cookbook recipes are titled and referred to by name on this site, not by list number.
     for (const page of pages) if (isRecipeSlug(page.slug)) page.title = recipeTitle(page.title);
     const recipes = recipesFrom(pages, { title: (page) => plainText(page.title), hrefOf: (slug) => routes.get(slug).href, escape: escapeMdxText });
     const bySitePath = new Map();
-    for (const page of pages) {
+    for (const page of [...pages, ...retained]) {
       bySitePath.set(page.markdown, page);
       if (page.url) bySitePath.set(page.url, page);
     }
@@ -253,7 +255,7 @@ async function main() {
     const firstPass = createLinkRewriter({ bySitePath, routes, mapAnchor: (slug, anchor) => anchor, assetExists });
     const siteHeadings = new Map();
     for (const page of pages) {
-      const body = renderBody(page, firstPass(page, newLinkReport()), newStats(), codeOf(page), recipes);
+      const body = renderBody(page, firstPass(page, newLinkReport()), newStats(), codeOf(page), recipes, workspaceDirs);
       try {
         const headings = await readHeadings(body, page.slug);
         siteHeadings.set(page.slug, headings);
@@ -265,6 +267,12 @@ async function main() {
     }
     if (failures.length > 0) {
       throw new Error(`${failures.length} page(s) are not valid MDX after conversion:\n  ${failures.slice(0, 40).join('\n  ')}`);
+    }
+
+    for (const page of retained) {
+      const headings = await readHeadings(page.content, page.slug);
+      anchorMaps.set(page.slug, { map: new Map(), siteIds: new Set(headings.map((h) => h.slug)) });
+      await writeStaged(stage, `${PAGES_DIR}/${page.slug}.mdx`, page.content);
     }
 
     // Pass 2: the real conversion, with anchors translated. Each page is compiled again, and
@@ -283,7 +291,7 @@ async function main() {
     const structureFailures = [];
     const leftLinks = [];
     for (const page of pages) {
-      const body = renderBody(page, rewriter(page, report), stats, codeOf(page), recipes);
+      const body = renderBody(page, rewriter(page, report), stats, codeOf(page), recipes, workspaceDirs);
       const missing = structureCheck(sources.get(page.slug), body);
       if (missing) structureFailures.push(`${page.slug}: ${missing}`);
       const headings = await readHeadings(body, page.slug).catch((error) => {
@@ -325,12 +333,13 @@ async function main() {
     const navPages = omegaPages.map((page) => ({ ...page, title: mapPackageNamesDeep(page.title, { workspaceDirs, context: 'sidebar' }) }));
     for (const page of navPages) if (isRecipeSlug(page.slug)) page.title = recipeTitle(page.title);
     const navigation = await buildNavigation({ omegaDir, pages: navPages, hrefOf: (slug) => routes.get(slug).href, emptySlugs, excludedSlugs: excludedSlugs() });
+    addRetainedNavigation(navigation, retained);
     // The sidebar labels come from Omega's own NAV as well as from page titles.
     const sections = mapPackageNamesDeep(navigation.sections, { workspaceDirs, context: 'sidebar', report: nameReport, where: 'sidebar' });
     await writeStaged(stage, NAV_FILE, navigationModule({ sections, repo: REPO, commit: info.commit }));
 
     const excluded = pages.filter((page) => isExcluded(page.slug)).map((page) => page.slug);
-    const lock = { repo: REPO, commit: info.commit, tree: info.tree, pages: pages.length - excluded.length, ...(excluded.length ? { excluded } : {}), generatedAt: new Date().toISOString() };
+    const lock = { repo: REPO, commit: info.commit, tree: info.tree, pages: pages.length - excluded.length + retained.length, ...(excluded.length ? { excluded } : {}), generatedAt: new Date().toISOString() };
     if (info.dirty) lock.dirty = true;
     await writeStaged(stage, LOCK_FILE, `${JSON.stringify(lock, null, 2)}\n`);
 
@@ -362,7 +371,7 @@ async function main() {
     const code = stats.code;
     console.log(
       `omega: code frames: ${code.titled} titled fences, ${code.framed} drawn with a title bar, ${code.captions} provenance captions ` +
-        `(${code.verifiedBy} "Verified by" links), ${code.annotated} annotated blocks, ${code.classDefs} diagram class definitions added`
+        `(${code.verifiedBy} "Source test" links), ${code.annotated} annotated blocks, ${code.classDefs} diagram class definitions added`
     );
     if (stats.unpaired?.length > 0) {
       console.log(`omega: ${stats.unpaired.length} page(s) whose fences do not pair with their source (titles kept, captions dropped):`);

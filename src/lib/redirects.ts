@@ -1,9 +1,11 @@
+import { omegaRedirects } from './omega-redirects.mjs';
 import { referenceRedirects } from './reference/redirects.mjs';
 import { allMenuPages } from './navigation';
 
 // Auto-generated redirect map: old Mintlify URLs → new docs URLs
 // 275 redirects from futureagi.mintlify.app
 export const redirectMap: Record<string, string> = {
+  ...omegaRedirects,
   // Prototype was deprecated and removed from the dashboard; its pages now point at Evaluation
   '/docs/prototype': '/docs/evaluation',
   '/docs/prototype/concepts/understanding-prototype': '/docs/evaluation',

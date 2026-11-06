@@ -10,6 +10,8 @@
  * a no-op, and --check passes on an up-to-date tree at any later time.
  */
 
+import { siteOwnedFiles } from './site-policy.mjs';
+
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -79,7 +81,7 @@ export async function compareOutput(stageRoot, repoRoot, owned, lockPath) {
         file === lockPath ? withoutGeneratedAt(staged.toString('utf8')) === withoutGeneratedAt(current.toString('utf8')) : staged.equals(current);
       if (!same) changed.push(file);
     }
-    for (const file of repoFiles) if (!stagedSet.has(file)) removed.push(file);
+    for (const file of repoFiles) if (!stagedSet.has(file) && !siteOwnedFiles.has(file)) removed.push(file);
   }
   return { added, changed, removed };
 }

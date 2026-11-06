@@ -38,3 +38,20 @@ test('site notes leave unrelated pages unchanged', () => {
   assert.equal(applySiteNotes('other', text, stats), text);
   assert.deepEqual(stats.siteNotes, { applied: [], missing: [] });
 });
+
+import { sitePolicy } from './site-policy.mjs';
+
+test('Hub capture normalization, disclosure and final troubleshooting row are explicit', () => {
+  const input = ['## Check that it works', '', '```text', '$ omega hub add cafe-chat-page',
+    'It imports @future-agi/omega-core. Run from your checkout.', '```', '', '## Limits', '',
+    '- The CLI and shipped libraries are available on npm, but these checkout-backed Hub entries use workspace imports.', '',
+    '| `It imports @future-agi/omega-core, which ... cannot resolve` | Missing packages | Use the checkout |'].join('\n');
+  const options = { workspaceDirs: new Map([['@omega/core', 'packages/core']]) };
+  const out = applySiteNotes('how-to/tools/use-the-omega-hub', input, newStats(), options);
+  assert.ok(out.includes(sitePolicy.texts['spot3.served-notice'] + '\n\n```text'));
+  assert.match(out, /It imports packages\/core/);
+  assert.doesNotMatch(out, /@omega\/|It imports @future-agi/);
+  assert.ok(out.includes(sitePolicy.texts['spot3.row211']));
+  assert.ok(out.includes(sitePolicy.texts['spot3.hub-npm-limit'].replace('../../get-started/installation.md', '/docs/omega/get-started/installation')));
+  assert.equal(applySiteNotes('how-to/tools/use-the-omega-hub', out, newStats(), options), out);
+});

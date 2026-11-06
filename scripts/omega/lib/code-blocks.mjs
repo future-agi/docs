@@ -8,7 +8,7 @@
  * - Any other fence is kept as written. Astro's code highlighter drops a fence's meta, so
  *   a block with a title (an author's `title="…"`, or the file an include fills it from) is
  *   wrapped in the site's `<CodeBlock title=…>`, and its provenance (the source lines on
- *   GitHub, the test that runs it, "Verified by" markers, output checked in CI) is a caption
+ *   GitHub, the test that runs it, "Source test" markers, output checked in CI) is a caption
  *   line under it. provenance.mjs works out both; `ctx.codeFrame` is its `codeFrame`.
  *   Annotated blocks lose their `// (n)` markers, as on the Omega site, since the numbered
  *   notes follow the block.
@@ -59,7 +59,7 @@ export function renderFence({ line, indent, info, body, closer }, ctx) {
   const fence = [line, ...code, closer];
   if (!frame || (!frame.title && !frame.caption)) return { lines: fence, mermaid: false };
   if (frame.caption) ctx.stats.code.captions += 1;
-  if (frame.caption.includes('Verified by:')) ctx.stats.code.verifiedBy += (frame.caption.match(/Verified by:/g) ?? []).length;
+  if (frame.caption.includes('Source test:')) ctx.stats.code.verifiedBy += (frame.caption.match(/Source test:/g) ?? []).length;
   if (indent !== '' || ctx.quoteDepth > 0) {
     // JSX inside a list item or a quote is fragile in MDX: the block stays a plain fence,
     // and the caption is a line of its own under it.

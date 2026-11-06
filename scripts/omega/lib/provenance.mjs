@@ -177,7 +177,7 @@ export async function createProvenance({ omegaDir, publicRepository = publicRepo
       parts.push(blob(include.path, range) ? `Source: [${text}](${blob(include.path, range)})` : `Source: \`${include.path}${range}\``);
     }
     const verified = markers.filter((marker) => marker.kind === 'verified-by' && marker.target);
-    for (const marker of verified) parts.push(`Verified by: ${link(marker.target)}`);
+    for (const marker of verified) parts.push(`Source test: ${link(marker.target)}`);
     if (include && verified.length === 0 && runnerFor) {
       const runner = runnerFor(path.posix.normalize(include.path));
       if (runner && exists(runner)) parts.push(`Tested by: ${link(runner)}`);

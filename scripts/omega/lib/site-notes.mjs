@@ -18,6 +18,8 @@
  * here instead of flattening every tab group into stacked text.
  */
 
+import { normalizeHubText } from './hub-site.mjs';
+import { sitePolicy } from './site-policy.mjs';
 import { scanOutsideFences } from './markers.mjs';
 
 const SITE_LLMS =
@@ -45,8 +47,8 @@ const NOTES = [
 ];
 
 /** The page text with this site's notes applied; `stats.siteNotes` records what fired. */
-export function applySiteNotes(slug, text, stats) {
-  let out = text;
+export function applySiteNotes(slug, text, stats, options = {}) {
+  let out = slug === 'how-to/tools/use-the-omega-hub' ? normalizeHubText(text, stats, options) : text;
   for (const note of NOTES.filter((candidate) => candidate.slug === slug)) {
     const anchor = note.replace ?? note.before;
     const at = out.indexOf(anchor);
@@ -55,6 +57,16 @@ export function applySiteNotes(slug, text, stats) {
       continue;
     }
     out = note.replace ? out.replace(note.replace, note.with) : `${out.slice(0, at)}${note.insert}\n${out.slice(at)}`;
+    stats.siteNotes.applied.push(slug);
+  }
+  const landing = slug === 'deploy/index'
+    ? [sitePolicy.texts['hosted-client-heading'], sitePolicy.texts['hosted-client-body']]
+    : slug === 'integrations/index' ? ['Python', sitePolicy.texts['python-notice']] : null;
+  if (landing) {
+    const section = `## ${landing[0]}\n\n${landing[1]}`;
+    const heading = new RegExp(`^## ${landing[0]}\\s*\n[\\s\\S]*?(?=^## |$(?![\\s\\S]))`, 'm');
+    out = heading.test(out) ? out.replace(heading, section + '\n\n') : out.trimEnd() + '\n\n' + section;
+    out = out.trimEnd();
     stats.siteNotes.applied.push(slug);
   }
   return out;

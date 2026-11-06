@@ -153,7 +153,7 @@ test('code frames: fences pair with the source, captions carry provenance, annot
   const codeFrame = (info, entry) => {
     const include = entry?.markers.find((marker) => marker.kind === 'include');
     const verified = entry?.markers.find((marker) => marker.kind === 'verified-by');
-    const caption = include ? 'Source: [lines](https://example.test)' : verified ? `Verified by: \`${verified.target}\`` : '';
+    const caption = include ? 'Source: [lines](https://example.test)' : verified ? `Source test: \`${verified.target}\`` : '';
     if (!include && !caption && !entry?.annotated) return null;
     return { title: include ? include.path : null, language: null, caption, annotated: Boolean(entry?.annotated) };
   };
@@ -175,12 +175,12 @@ test('code frames: fences pair with the source, captions carry provenance, annot
   const { out, stats } = convert(twin, { codeFrame, sourceFences: fences, page: 'p' });
   assert.equal(stats.unpaired, undefined);
   assert.match(out, /<CodeBlock title=\{"examples\/a\.ts"\}>\n\n```ts title="examples\/a\.ts#L2-L4"\nconst a = 1;\n```\n\n<\/CodeBlock>/);
-  assert.match(out, /Verified by: `examples\/b\.test\.ts`/);
+  assert.match(out, /Source test: `examples\/b\.test\.ts`/);
   await readHeadings(out, 'code');
   // A twin with a fence the source does not have: no pairing, no captions, and a report line.
   const unpaired = convert([...twin, '', `${fence}js`, 'x', fence], { codeFrame, sourceFences: fences, page: 'p' });
   assert.equal(unpaired.stats.unpaired.length, 1);
-  assert.doesNotMatch(unpaired.out, /Verified by/);
+  assert.doesNotMatch(unpaired.out, /Source test/);
 });
 
 test('a CLI flag in prose keeps its two hyphens in the text, the heading id and the TOC', async () => {
@@ -265,4 +265,18 @@ test('cookbook recipes are named, not numbered, in links and in prose', async ()
   assert.match(out, /Cookbook 99 does not exist\. The `cookbook 01` span is code\./);
   assert.match(out, /\| Trace \| The \[Traces to OpenTelemetry\]\(\/docs\/omega\/cookbook\/57-otlp-traces\) cookbook \|/);
   assert.ok((await readHeadings(out)) !== undefined);
+});
+
+import { createProvenance } from './provenance.mjs';
+
+test('generated source-test captions never claim Verified by', async () => {
+  const reader = await createProvenance({ omegaDir: '/nonexistent-omega-test', publicRepository: null });
+  const entry = { language: 'ts', markers: [{ kind: 'verified-by', target: 'examples/a.test.ts' }] };
+  const frame = reader.codeFrame('ts', entry);
+  assert.match(frame.caption, /Source test: `examples\/a.test.ts`/);
+  assert.doesNotMatch(frame.caption, /verified by/i);
+  const { out, stats } = convert(['```ts', 'const x = 1;', '```'], { codeFrame: reader.codeFrame, sourceFences: [entry], page: 'source-test' });
+  assert.match(out, /Source test:/);
+  assert.doesNotMatch(out, /verified by/i);
+  assert.equal(stats.code.verifiedBy, 1);
 });
