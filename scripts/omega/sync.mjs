@@ -121,7 +121,7 @@ function renderBody(page, rewriteLink, stats, code, recipes, workspaceDirs) {
   const { body } = leadOf(page);
   const converted = convertBody(body.split('\n'), { rewriteLink, stats, codeFrame: code.codeFrame, sourceFences: code.fences, page: page.slug, recipes });
   const lines = tidy(converted).join('\n');
-  return applyExclusions(page.slug, applySiteNotes(page.slug, redactLocalPaths(lines, stats), stats, { workspaceDirs }), stats);
+  return rewriteRepositoryLinks(applyExclusions(page.slug, applySiteNotes(page.slug, redactLocalPaths(lines, stats), stats, { workspaceDirs }), stats));
 }
 
 /** A page with nothing under its title but its lead (a stub, "a heading and one line"). */
