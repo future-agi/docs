@@ -26,7 +26,31 @@ test('a SHA-like public ref is refused, never silently linked', async () => {
   }
 });
 
-import { builderPublicRef, publicRepositorySetting, rewriteRepositoryLinks } from './public-repository.mjs';
+import { builderPublicRef, publicBlob, publicRepositorySetting, rewriteRepositoryLinks, validatePublicRepository } from './public-repository.mjs';
+import { buildOmegaSite } from './omega-site.mjs';
+
+const refError = /OMEGA_DOCS_PUBLIC_REF.*branch or release tag.*allowed characters.*A-Za-z0-9._\/-/;
+const refusedRefs = [
+  'release/v1#hotfix', "release/v1'next", 'release/(v1)', 'a+b', 'a@b', 'a%b',
+  'release/v1+hotfix', 'release/v1@next', 'release/v1%hotfix', 'release/v1+révision', 'release/v1%2Fnext',
+  'main#', 'main?', 'main&next', 'main;next', 'main=next', 'main!next', 'main,next',
+  'a b', 'a\nb', 'main\n', 'a\\b', 'a:b', 'a~b', 'a^b', 'a?b', 'a*b', 'a[b',
+  'a..b', '/main', 'main/', 'main//next', 'main@{next}', '.hidden', 'a/.hidden',
+  'main.', 'a.lock', 'a.lock/next', '-main', '.', '..', '', null, 42, {}, ['main']
+];
+for (const ref of refusedRefs) {
+  test(`public ref is refused with an actionable error: ${JSON.stringify(ref)}`, async () => {
+    const setting = { repo: 'public-example/docs', ref };
+    assert.throws(() => validatePublicRepository(setting), refError);
+    assert.throws(() => publicRepositorySetting({ OMEGA_DOCS_PUBLIC_REPO: setting.repo, OMEGA_DOCS_PUBLIC_REF: ref }), refError);
+    assert.throws(() => builderPublicRef(setting), refError);
+    assert.throws(() => publicBlob('packages/core/src/index.ts', '', setting), refError);
+    assert.throws(() => rewriteRepositoryLinks('No links needed to reject invalid configuration.', setting), refError);
+    await assert.rejects(createProvenance({ ...options, publicRepository: setting }), refError);
+    // Validation must run before starting the real builder or touching its output.
+    assert.throws(() => buildOmegaSite('/nonexistent-omega-test', '/nonexistent-omega-output', setting), refError);
+  });
+}
 
 test('builder ref and upstream/copy links follow the same public policy', () => {
   assert.equal(builderPublicRef(null), 'main');
@@ -42,7 +66,7 @@ test('builder ref and upstream/copy links follow the same public policy', () => 
   assert.equal(rewriteRepositoryLinks('git clone https://github.com/future-agi/omega.git', setting), 'git clone https://github.com/public-example/docs.git');
 });
 
-for (const ref of ['release/v1', 'releases/stable/v1', 'release/v1+hotfix', 'release/v1@next', 'release/v1%hotfix', 'release/v1+révision', 'release/v1%2Fnext']) {
+for (const ref of ['main', 'v1.2.3', 'release/v1', 'a/b/c', 'feature-x_y.z', 'releases/stable/v1']) {
   test(`builder links keep the full ref boundary for ${ref}`, () => {
     const setting = { repo: 'public-example/docs', ref };
     const builderRef = builderPublicRef(setting);
