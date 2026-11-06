@@ -10,6 +10,12 @@ npm run test:omega                         # the converter's tests (no Omega che
 
 You can set `OMEGA_REPO` instead of passing `--omega`. The other options are `--out-dir <docs repo>` (write into another checkout of this site), `--pin <rev>` and `--keep-temp` (keep the builder output and the staged files for debugging). `--pin` records `<rev>` as the commit instead of `HEAD`, and `<rev>` must have the same tree as `HEAD`.
 
+## Public repository links
+
+Public source links are opt-in, independent of the recorded source pin. Set both `OMEGA_DOCS_PUBLIC_REPO=owner/repository` and `OMEGA_DOCS_PUBLIC_REF=<branch-or-release-tag>` to enable them. With both unset, repository references stay plain file paths rather than linking to a private checkout.
+
+The public ref must use only `[A-Za-z0-9._/-]`, contain no `..` or `@{`, have no leading or trailing `/`, and pass `git check-ref-format --allow-onelevel`. There is an additional intentional restriction: **SHA-like names of 7–40 hexadecimal characters are refused, including purely numeric refs of that length**, even if they are valid Git branch or tag names. For example, the numeric release tag `20261106` is refused because its spelling looks like a commit SHA. Validation cannot distinguish that tag from a commit abbreviation by syntax alone. Use an unambiguous name such as `v20261106` or `release/20261106` instead. This is not a blanket ban on numeric names of other lengths, nor a check that the named ref exists remotely.
+
 ## What it writes
 
 The script owns every file on this list. Change the Omega source, not these files, then run the sync again.

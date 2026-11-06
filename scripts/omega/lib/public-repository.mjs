@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 // Configuration is rechecked for each link, but each allowed ref needs only one Git check.
 const checkedRefs = new Set();
 const REF_ERROR = 'OMEGA_DOCS_PUBLIC_REF must be a branch or release tag, never a commit SHA; ' +
+  'SHA-like refs (7-40 hexadecimal characters, including purely numeric refs of that length) are refused even when valid Git names; use a non-SHA-like name such as v20261106; ' +
   'allowed characters: [A-Za-z0-9._/-], no "..", no leading/trailing "/", no "@{"; ' +
   'must pass git check-ref-format --allow-onelevel';
 

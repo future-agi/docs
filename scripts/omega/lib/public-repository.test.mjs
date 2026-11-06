@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { createProvenance } from './provenance.mjs';
 
@@ -30,6 +31,24 @@ import { builderPublicRef, publicBlob, publicRepositorySetting, rewriteRepositor
 import { buildOmegaSite } from './omega-site.mjs';
 
 const refError = /OMEGA_DOCS_PUBLIC_REF.*branch or release tag.*allowed characters.*A-Za-z0-9._\/-/;
+
+for (const ref of ['1'.repeat(7), '20261106', '1'.repeat(40)]) {
+  test(`Git-valid numeric public ref ${ref} is intentionally refused as SHA-like`, () => {
+    assert.equal(spawnSync('git', ['check-ref-format', '--allow-onelevel', ref]).status, 0);
+    const setting = { repo: 'public-example/docs', ref };
+    const numericError = /SHA-like refs \(7-40 hexadecimal characters, including purely numeric refs of that length\) are refused even when valid Git names; use a non-SHA-like name such as v20261106/;
+    assert.throws(() => validatePublicRepository(setting), numericError);
+    assert.throws(() => publicRepositorySetting({ OMEGA_DOCS_PUBLIC_REPO: setting.repo, OMEGA_DOCS_PUBLIC_REF: ref }), numericError);
+    assert.throws(() => buildOmegaSite('/nonexistent-omega-test', '/nonexistent-omega-output', setting), numericError);
+  });
+}
+
+test('numeric-ref documentation does not broaden the inherited SHA-like restriction', () => {
+  for (const ref of ['1'.repeat(6), '1'.repeat(41), 'v20261106', 'release/20261106']) {
+    const setting = { repo: 'public-example/docs', ref };
+    assert.deepEqual(validatePublicRepository(setting), setting);
+  }
+});
 const refusedRefs = [
   'release/v1#hotfix', "release/v1'next", 'release/(v1)', 'a+b', 'a@b', 'a%b',
   'release/v1+hotfix', 'release/v1@next', 'release/v1%hotfix', 'release/v1+révision', 'release/v1%2Fnext',
