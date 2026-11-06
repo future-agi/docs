@@ -11,6 +11,12 @@
  * before; when that text is gone (the Omega page changed), the sync fails and names the note,
  * rather than publishing a stale claim.
  *
+ * The Hub guide's three sentences about a "staged rollout" and "early access" are rewritten to say what
+ * the Hub does (answers only the organisations it has admitted, signed in with a Hub token), and the
+ * step that needs the Hub inside Future AGI says Coming soon, as the docs Hub page does
+ * (src/pages/docs/product/hub.mdx). The CLI's own refusal sentences, quoted in the "What you see"
+ * column, are left as the CLI prints them.
+ *
  * `structureCheck`: a page whose Omega source has tab groups, card grids or steps must come
  * out with as many Tabs or CodeGroup, CardGroup and Steps components. The structure travels
  * through the builder's twins as markers written by lib/twin-markers.mjs, so a builder that
@@ -24,7 +30,24 @@ const SITE_LLMS =
   'The whole site, the Omega pages and the Future AGI platform pages together, is available to coding agents as ' +
   '[/llms.txt](/llms.txt) (an index of every page) and [/llms-full.txt](/llms-full.txt) (the full text).';
 
+const HUB_GUIDE = 'how-to/tools/use-the-omega-hub';
+
 const NOTES = [
+  {
+    slug: HUB_GUIDE,
+    replace: 'While the Hub is in its staged rollout, [sign in first](#if-something-goes-wrong).',
+    with: 'Until the Hub is open to everyone, it answers only the organisations it has admitted, signed in with a Hub token, so [sign in first](#if-something-goes-wrong).'
+  },
+  {
+    slug: HUB_GUIDE,
+    replace: "The Hub is in its staged rollout and the request carried no Hub token | Create a token in the app's Hub settings, run",
+    with: "The Hub is not open to everyone yet: it answers only admitted organisations, signed in with a Hub token, and the request carried none | Create a token in the app's Hub settings (Coming soon in Future AGI), run"
+  },
+  {
+    slug: HUB_GUIDE,
+    replace: "Your token's organisation is not in the Hub's current rollout stage | Ask your Future AGI contact for early access |",
+    with: "The Hub has not admitted the organisation your token belongs to | Ask your Future AGI contact to have it admitted |"
+  },
   {
     slug: 'index',
     replace: 'Every page is also served as Markdown, with `llms.txt`.',
