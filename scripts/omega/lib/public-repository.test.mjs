@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createProvenance } from './provenance.mjs';
+
+const options = { omegaDir: '/nonexistent-omega-test', repo: 'future-agi/omega', commit: 'a'.repeat(40) };
+const entry = { markers: [{ kind: 'include', path: 'examples/a.ts', start: 2, end: 4 }, { kind: 'verified-by', target: 'examples/a.test.ts' }] };
+
+test('repository provenance is plain file paths when the public setting is unset', async () => {
+  const provenance = await createProvenance({ ...options, publicRepository: null });
+  const frame = provenance.codeFrame('ts', entry);
+  assert.doesNotMatch(frame.caption, /https?:|GitHub|\]\(/);
+  assert.match(frame.caption, /`examples\/a\.ts#L2-L4`/);
+  assert.match(frame.caption, /`examples\/a\.test\.ts`/);
+});
+
+test('repository provenance uses only the configured public repository and named ref', async () => {
+  const provenance = await createProvenance({ ...options, publicRepository: { repo: 'public-example/omega-docs', ref: 'release/v1' } });
+  const caption = provenance.codeFrame('ts', entry).caption;
+  assert.match(caption, /https:\/\/github\.com\/public-example\/omega-docs\/blob\/release%2Fv1\/examples\/a\.ts#L2-L4/);
+  assert.doesNotMatch(caption, /future-agi\/omega/);
+});
+
+test('a SHA-like public ref is refused, never silently linked', async () => {
+  for (const length of [7, 12, 40]) {
+    await assert.rejects(createProvenance({ ...options, publicRepository: { repo: 'public-example/docs', ref: 'a'.repeat(length) } }), /branch or release tag/);
+  }
+});
+
+import { builderPublicRef, publicRepositorySetting, rewriteRepositoryLinks } from './public-repository.mjs';
+
+test('builder ref and upstream/copy links follow the same public policy', () => {
+  assert.equal(builderPublicRef(null), 'main');
+  const setting = publicRepositorySetting({ OMEGA_DOCS_PUBLIC_REPO: 'public-example/docs', OMEGA_DOCS_PUBLIC_REF: 'v1.0.0' });
+  assert.equal(builderPublicRef(setting), 'v1.0.0');
+  assert.throws(() => publicRepositorySetting({ OMEGA_DOCS_PUBLIC_REPO: 'public-example/docs' }));
+  const url = `https://github.com/future-agi/omega/blob/${'a'.repeat(40)}/examples/a.ts#L1`;
+  const before = `| [Other](/docs) | [test](${url}) |`;
+  assert.equal(rewriteRepositoryLinks(before, null), '| [Other](/docs) | `examples/a.ts#L1` |');
+  assert.equal(rewriteRepositoryLinks(before, setting), '| [Other](/docs) | [test](https://github.com/public-example/docs/blob/v1.0.0/examples/a.ts#L1) |');
+  assert.equal(rewriteRepositoryLinks('[third](https://github.com/example/other/blob/main/a.ts)', null), '[third](https://github.com/example/other/blob/main/a.ts)');
+  assert.doesNotMatch(rewriteRepositoryLinks('git clone https://github.com/future-agi/omega.git', null), /https?:/);
+  assert.equal(rewriteRepositoryLinks('git clone https://github.com/future-agi/omega.git', setting), 'git clone https://github.com/public-example/docs.git');
+});

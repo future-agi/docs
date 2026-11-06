@@ -42,6 +42,7 @@ import { describeNameReport, mapPackageNamesDeep, newNameReport, readWorkspaceDi
 import { buildOmegaSite, omegaCommit, readOmegaSite } from './lib/omega-site.mjs';
 import { applyOutput, compareOutput, writeStaged } from './lib/output.mjs';
 import { badgeFields, describe, endsWithColon, firstProse, loadBadgeWording, metaDescription } from './lib/page-meta.mjs';
+import { publicRepositorySetting, rewriteRepositoryLinks } from './lib/public-repository.mjs';
 import { createProvenance, sourceFences } from './lib/provenance.mjs';
 import { ASSETS_DIR, PAGES_DIR, planRoutes } from './lib/routes.mjs';
 import { applySiteNotes, structureCheck } from './lib/site-notes.mjs';
@@ -203,6 +204,7 @@ async function main() {
   const root = path.resolve(args.outDir ?? DEFAULT_ROOT);
   if (!existsSync(path.join(root, 'package.json'))) throw new Error(`${root} is not the docs repository (no package.json)`);
 
+  const publicRepository = publicRepositorySetting();
   const info = omegaCommit(omegaDir, args.pin);
   if (info.dirty) console.warn(`warning: ${omegaDir} has uncommitted changes; the pages will not match commit ${info.commit}`);
   const temp = await mkdtemp(path.join(os.tmpdir(), 'omega-sync-'));
@@ -210,7 +212,7 @@ async function main() {
     const siteDir = path.join(temp, 'site');
     const stage = path.join(temp, 'stage');
     console.log(`omega: building the Omega site at ${info.commit.slice(0, 12)} …`);
-    buildOmegaSite(omegaDir, siteDir, info.commit);
+    buildOmegaSite(omegaDir, siteDir, publicRepository);
     const { pages: omegaPages } = await readOmegaSite(siteDir);
     // Omega's workspace names (@omega/<name>) are not what it publishes under: every recorded
     // package name in a page's title, lead, headings and twin becomes its publish name before
@@ -230,7 +232,7 @@ async function main() {
     }
     const assetExists = (sitePath) => existsSync(path.join(siteDir, ...sitePath.split('/')));
     const readHeadings = await createHeadingReader();
-    const provenance = await createProvenance({ omegaDir, repo: REPO, commit: info.commit });
+    const provenance = await createProvenance({ omegaDir, publicRepository });
     const wording = await loadBadgeWording(omegaDir);
     // Each page's source, for its code provenance and the structure check.
     const sources = new Map();
@@ -296,7 +298,7 @@ async function main() {
       if (isEmptyBody(body)) emptySlugs.add(page.slug);
       const unlisted = emptySlugs.has(page.slug) || page.status === 'retired';
       const shown = emptySlugs.has(page.slug) ? stubNote(page, (slug) => routes.get(slug)?.href) : body;
-      await writeStaged(stage, `${PAGES_DIR}/${routes.get(page.slug).file}`, pageFile(page, shown, info.commit, { unlisted, wording }));
+      await writeStaged(stage, `${PAGES_DIR}/${routes.get(page.slug).file}`, rewriteRepositoryLinks(pageFile(page, shown, info.commit, { unlisted, wording }), publicRepository));
     }
     if (structureFailures.length > 0) {
       throw new Error(

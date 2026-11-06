@@ -17,9 +17,11 @@
  * pair up gets titles only, and the sync report names it.
  *
  * `codeFrame` turns one fence's info string and markers into what the page shows: a title
- * for the Code Block component and a caption line under it with links into the repository
- * at the synced commit (never a branch, so a line range always points at the lines shown).
+ * for the Code Block component and a caption line under it with links into the configured public repository at a branch/tag, or plain source paths.
+ * The source commit remains recorded separately; a moving public ref is not an execution receipt.
  */
+
+import { publicBlob, publicRepositorySetting, validatePublicRepository } from './public-repository.mjs';
 
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -128,13 +130,13 @@ export function infoTitle(info) {
   return match ? (match[1] ?? match[2] ?? match[3]) : null;
 }
 
-const encodePath = (relative) => relative.split('/').map(encodeURIComponent).join('/');
 
 /**
  * The provenance reader for one sync: `forPage(page)` reads a page's source fences (null
  * when the source cannot be read), and `codeFrame(info, entry)` is the frame of one fence.
  */
-export async function createProvenance({ omegaDir, repo, commit }) {
+export async function createProvenance({ omegaDir, publicRepository = publicRepositorySetting() }) {
+  publicRepository = validatePublicRepository(publicRepository);
   let runnerFor = null;
   try {
     const frame = path.join(omegaDir, 'docs', 'public-docs', 'site', 'highlight', '_frame.mjs');
@@ -142,9 +144,9 @@ export async function createProvenance({ omegaDir, repo, commit }) {
   } catch {
     runnerFor = null; // an older checkout: includes get no "Tested by" link
   }
-  const blob = (file, anchor = '') => `https://github.com/${repo}/blob/${commit}/${encodePath(file)}${anchor}`;
+  const blob = (file, anchor = '') => publicBlob(file, anchor, publicRepository);
   const exists = (file) => existsSync(path.join(omegaDir, ...file.split('/')));
-  const link = (file, text = `\`${file}\``) => `[${text}](${blob(file)})`;
+  const link = (file, text = `\`${file}\``) => blob(file) ? `[${text}](${blob(file)})` : `\`${file}\``;
 
   async function forPage(page) {
     const source = page.source ? path.join(omegaDir, ...page.source.split('/')) : null;
@@ -172,7 +174,7 @@ export async function createProvenance({ omegaDir, repo, commit }) {
     if (include) {
       const range = include.start ? `#L${include.start}-L${include.end}` : '';
       const text = include.start ? `lines ${include.start}–${include.end} on GitHub` : 'view on GitHub';
-      parts.push(`Source: [${text}](${blob(include.path, range)})`);
+      parts.push(blob(include.path, range) ? `Source: [${text}](${blob(include.path, range)})` : `Source: \`${include.path}${range}\``);
     }
     const verified = markers.filter((marker) => marker.kind === 'verified-by' && marker.target);
     for (const marker of verified) parts.push(`Verified by: ${link(marker.target)}`);

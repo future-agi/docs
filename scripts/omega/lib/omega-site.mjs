@@ -11,6 +11,8 @@
  *   written as text, and links pointing at other twins or at GitHub.
  */
 
+import { builderPublicRef, publicRepositorySetting } from './public-repository.mjs';
+
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -50,7 +52,8 @@ export function omegaCommit(omegaDir, pin) {
  * lib/twin-markers.mjs preloaded, so its Markdown twins keep tab groups, card grids, steps
  * and the hero as structure markers (see that module).
  */
-export function buildOmegaSite(omegaDir, outDir, repoRef) {
+export function buildOmegaSite(omegaDir, outDir, publicRepository = publicRepositorySetting()) {
+  const repoRef = builderPublicRef(publicRepository);
   const preload = pathToFileURL(fileURLToPath(new URL('./twin-markers.mjs', import.meta.url))).href;
   const result = spawnSync(process.execPath, ['--import', preload, BUILDER, '--out', outDir, '--repo-ref', repoRef], {
     cwd: omegaDir,
