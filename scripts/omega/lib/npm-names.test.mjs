@@ -337,6 +337,18 @@ test('unpublished context rule: structured page titles and headings are not runn
   assert.equal(mapPackageNamesDeep(page).lead, out.lead, 'each page starts a fresh prose state');
 });
 
+test('unpublished context rule: legacy generated wording is reclassified without touching import comments', () => {
+  const input = ['---', 'title: "' + phrase('studio') + '"', '---', '',
+    'Use `' + phrase('studio') + '`.', '', phrase('studio') + ' runs. Then ' + phrase('studio') + ' stops.', '',
+    '`the computer-use provider package, which is not published to npm in this release`',
+    '// the computer-use provider package is not published to npm in this release and is built from the omega repo'].join('\n');
+  const expected = ['---', 'title: "studio"', '---', '', 'Use `studio`.', '',
+    phrase('studio') + ' runs. Then studio stops.', '', '`computer-use-provider`',
+    '// the computer-use provider package is not published to npm in this release and is built from the omega repo'].join('\n');
+  assert.equal(mapPackageNames(input), expected);
+  assert.equal(mapPackageNames(expected), expected);
+});
+
 test('unpublished context rule: direct type/specifier fields never become comments or prose', () => {
   const out = mapPackageNamesDeep({ importPath: '@omega/studio/tools', importPaths: ['@omega/hub'], type: { text: 'import("@omega/studio").Server' } });
   assert.deepEqual(out, { importPath: 'studio/tools', importPaths: ['hub'], type: { text: 'import("studio").Server' } });

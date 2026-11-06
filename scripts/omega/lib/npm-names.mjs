@@ -5,6 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { mapCheckoutNames } from './npm-checkout.mjs';
+import { packageNameContext, proseContext } from './npm-context.mjs';
 export { readWorkspaceDirs } from './npm-checkout.mjs';
 
 export const distribution = JSON.parse(readFileSync(new URL('./npm-distribution.json', import.meta.url), 'utf8'));
@@ -18,7 +19,7 @@ const BEFORE = String.raw`(?:(?<![A-Za-z0-9_@])|(?<=\\[nrt]))`;
 const PACKAGE = new RegExp(`${BEFORE}@omega/(${NAME})(?![A-Za-z0-9_*-])`, 'g');
 const GUARD_TOKEN = /@omega\/[^\s<>"'`\\]*/gi;
 const bare = (name) => name.replace(/-provider$/, ' provider');
-const unpublished = (name) => `the ${bare(name)} package, which is not published to npm in this release`;
+const unpublished = (name) => `the ${name} package, which is not published to npm in this release`;
 const comment = (name) => `// the ${bare(name)} package is not published to npm in this release and is built from the omega repo`;
 
 export function newNameReport() {
@@ -40,9 +41,13 @@ export function classifyRemaining(token) {
   return { kind: 'other', key: token };
 }
 
-/** Text mapper; context is prose (default), sidebar, or shard. Checkout rules take precedence. */
+/** Prose is Markdown-aware; sidebar, bare and shard metadata never get release phrases. */
 export function mapPackageNames(text, options = {}) {
-  if (typeof text !== 'string' || !/@(?:omega\/|future-agi\/omega)/i.test(text)) return text;
+  if (typeof text !== 'string') return text;
+  // Accept the previous producer's exact wording when composing already-generated pages too.
+  text = text.replace(/the ([a-z0-9]+(?:-[a-z0-9]+)*(?: provider)?) package, which is not published to npm in this release/g,
+    (_, name) => `@omega/${name.replace(/ provider$/, '-provider')}`);
+  if (!/@(?:omega\/|future-agi\/omega)/i.test(text)) return text;
   const { report = null, where = '', context = 'prose' } = options;
   const names = options.distribution ? namesFor(options.distribution) : npmNames;
   const recordUnpublished = (name) => { if (report) note(report.unmapped, `@omega/${name}`, where); };
@@ -65,7 +70,7 @@ export function mapPackageNames(text, options = {}) {
       });
     out = out.replace(/^.*(?:require|import)\(['"`]@omega\/([a-z0-9-]+)(?:\/[^'"`\n]*)?['"`]\).*$/gm,
       (whole, name) => {
-        if (names.has(`@omega/${name}`)) return whole;
+        if (names.has(`@omega/${name}`) || /^\s*(?:export\s+)?(?:type|interface)\b/.test(whole)) return whole;
         recordUnpublished(name);
         return comment(name);
       });
@@ -78,14 +83,19 @@ export function mapPackageNames(text, options = {}) {
     if (report) note(report.scope, token, where);
     return 'Omega workspace packages';
   });
-  out = out.replace(PACKAGE, (whole, name) => {
+  const prose = context === 'prose' ? proseContext(out) : null;
+  const seen = new Set();
+  out = out.replace(PACKAGE, (whole, name, offset) => {
     const mapped = names.get(`@omega/${name}`);
     if (mapped !== undefined) {
       if (report) report.mapped += 1;
       return mapped;
     }
     recordUnpublished(name);
-    return context === 'prose' ? unpublished(name) : name;
+    if (!prose || prose.isBare(offset) || /^[/#]/.test(out.slice(offset + whole.length))) return name;
+    const first = !seen.has(name);
+    seen.add(name);
+    return first && !prose.disclosed(offset) ? unpublished(name) : name;
   });
   if (report) {
     for (const token of out.match(GUARD_TOKEN) ?? []) {
@@ -101,7 +111,9 @@ export function mapPackageNamesDeep(value, options = {}) {
   if (typeof value === 'string') return mapPackageNames(value, options);
   if (Array.isArray(value)) return value.map((item) => mapPackageNamesDeep(item, options));
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapPackageNamesDeep(item, options)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapPackageNamesDeep(item, {
+      ...options, context: packageNameContext(key, options.context)
+    })]));
   }
   return value;
 }
