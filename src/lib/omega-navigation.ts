@@ -2453,7 +2453,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
                 "href": "/docs/omega/reference/packages/agent-harness"
               },
               {
-                "title": "@omega/agent-server",
+                "title": "agent-server",
                 "href": "/docs/omega/reference/packages/agent-server"
               },
               {
@@ -2469,7 +2469,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
                 "href": "/docs/omega/reference/packages/code-worker-adapter"
               },
               {
-                "title": "@omega/computer-use-provider",
+                "title": "computer-use-provider",
                 "href": "/docs/omega/reference/packages/computer-use-provider"
               },
               {
@@ -2477,7 +2477,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
                 "href": "/docs/omega/reference/packages/gateway"
               },
               {
-                "title": "@omega/hub",
+                "title": "hub",
                 "href": "/docs/omega/reference/packages/hub"
               },
               {
@@ -2521,7 +2521,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
                 "href": "/docs/omega/reference/packages/sandbox-hosted-provider"
               },
               {
-                "title": "@omega/studio",
+                "title": "studio",
                 "href": "/docs/omega/reference/packages/studio"
               },
               {
