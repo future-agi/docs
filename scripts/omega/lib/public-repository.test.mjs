@@ -42,14 +42,17 @@ test('builder ref and upstream/copy links follow the same public policy', () => 
   assert.equal(rewriteRepositoryLinks('git clone https://github.com/future-agi/omega.git', setting), 'git clone https://github.com/public-example/docs.git');
 });
 
-test('builder links keep the full slash-bearing ref boundary when rewritten', () => {
-  for (const ref of ['release/v1', 'releases/stable/v1']) {
+for (const ref of ['release/v1', 'releases/stable/v1', 'release/v1+hotfix', 'release/v1@next', 'release/v1%hotfix', 'release/v1+révision', 'release/v1%2Fnext']) {
+  test(`builder links keep the full ref boundary for ${ref}`, () => {
     const setting = { repo: 'public-example/docs', ref };
     const builderRef = builderPublicRef(setting);
+    // The upstream createLinkGate interpolates repoRef literally, not via encodeURIComponent.
+    const normalizedRef = new URL(`https://github.com/${builderRef}/`).pathname.slice(1, -1);
+    const encodedRef = builderRef.split('/').map(encodeURIComponent).join('/');
     for (const file of ['packages/core/src/index.ts', 'v1/packages/core/src/index.ts', 'docs/a file.md']) {
       const encodedFile = file.split('/').map(encodeURIComponent).join('/');
       const expected = `https://github.com/${setting.repo}/blob/${encodeURIComponent(ref)}/${encodedFile}#L1`;
-      for (const upstreamRef of [builderRef, encodeURIComponent(builderRef)]) {
+      for (const upstreamRef of new Set([builderRef, normalizedRef, encodedRef, encodeURIComponent(builderRef)])) {
         for (const kind of ['blob', 'tree']) {
           const source = `https://github.com/future-agi/omega/${kind}/${upstreamRef}/${encodedFile}#L1`;
           assert.equal(rewriteRepositoryLinks(`[source](${source})`, setting), `[source](${expected})`);
@@ -60,8 +63,8 @@ test('builder links keep the full slash-bearing ref boundary when rewritten', ()
     }
     const copied = `https://github.com/future-agi/omega/blob/${'a'.repeat(40)}/packages/core/src/index.ts#L1`;
     assert.equal(rewriteRepositoryLinks(copied, setting), `https://github.com/${setting.repo}/blob/${encodeURIComponent(ref)}/packages/core/src/index.ts#L1`);
-  }
-});
+  });
+}
 
 test('repository cards are plain paths without dangling relative hrefs', () => {
   const url = 'https://github.com/future-agi/omega/blob/main/examples/demo/README.md';
