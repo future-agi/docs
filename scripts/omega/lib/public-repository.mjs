@@ -35,9 +35,15 @@ const INTERNAL = String.raw`https?:\/\/github\.com\/future-agi\/omega(?:\.git)?(
 function repositoryTarget(url, setting) {
   const parsed = new URL(url);
   const parts = parsed.pathname.replace(/^\/future-agi\/omega(?:\.git)?\/?/, '');
-  const match = /^(blob|tree)\/[^/]+\/(.+)$/.exec(parts);
+  const match = /^(blob|tree)\/([^/]+\/.+)$/.exec(parts);
   if (match) {
-    let file = match[2];
+    // The builder writes the configured ref literally, including any slashes. Strip
+    // that full boundary before falling back to copied links with a single ref segment.
+    const builderPrefix = `${encodePath(builderPublicRef(setting))}/`;
+    const filePath = match[2].startsWith(builderPrefix)
+      ? match[2].slice(builderPrefix.length)
+      : match[2].slice(match[2].indexOf('/') + 1);
+    let file = filePath;
     try { file = decodeURIComponent(file); } catch {}
     return { text: file + parsed.hash, href: publicBlob(file, parsed.hash, setting) };
   }
