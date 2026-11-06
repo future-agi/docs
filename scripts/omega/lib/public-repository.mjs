@@ -1,3 +1,11 @@
+import { spawnSync } from 'node:child_process';
+
+// Configuration is rechecked for each link, but each allowed ref needs only one Git check.
+const checkedRefs = new Set();
+const REF_ERROR = 'OMEGA_DOCS_PUBLIC_REF must be a branch or release tag, never a commit SHA; ' +
+  'allowed characters: [A-Za-z0-9._/-], no "..", no leading/trailing "/", no "@{"; ' +
+  'must pass git check-ref-format --allow-onelevel';
+
 /** Public source links are opt-in build inputs, independent of the recorded source pin. */
 export function validatePublicRepository(value) {
   if (value == null) return null;
@@ -5,8 +13,14 @@ export function validatePublicRepository(value) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo ?? '') || /(?:^|\/)\.{1,2}(?:\/|$)/.test(repo)) {
     throw new Error('OMEGA_DOCS_PUBLIC_REPO must be an owner/repository name');
   }
-  if (!ref || /^[0-9a-f]{7,40}$/i.test(ref) || /[\s~^:?*\[\\\x00-\x1f]/.test(ref) || /\.\.|@\{|\/\/|(?:^|\/)\.|\.lock(?:\/|$)|[/.]$/.test(ref) || ref.startsWith('-') || ref.startsWith('/')) {
-    throw new Error('OMEGA_DOCS_PUBLIC_REF must be a branch or release tag, never a commit SHA');
+  if (typeof ref !== 'string' || !ref || /[^A-Za-z0-9._/-]/.test(ref) || /^[0-9a-f]{7,40}$/i.test(ref) ||
+      ref.includes('..') || ref.startsWith('/') || ref.endsWith('/') || ref.startsWith('-')) {
+    throw new Error(REF_ERROR);
+  }
+  if (!checkedRefs.has(ref)) {
+    const result = spawnSync('git', ['check-ref-format', '--allow-onelevel', ref], { stdio: 'ignore' });
+    if (result.status !== 0) throw new Error(REF_ERROR);
+    checkedRefs.add(ref);
   }
   return { repo, ref };
 }
@@ -37,9 +51,9 @@ function repositoryTarget(url, setting) {
   const parts = parsed.pathname.replace(/^\/future-agi\/omega(?:\.git)?\/?/, '');
   const match = /^(blob|tree)\/([^/]+\/.+)$/.exec(parts);
   if (match) {
-    // The builder writes the configured ref literally, including any slashes. Strip
-    // that full boundary before falling back to copied links with a single ref segment.
-    const builderPrefix = `${encodePath(builderPublicRef(setting))}/`;
+    // Allowed refs serialize identically in the builder and URL.pathname. Preserve
+    // their full slash-bearing boundary; copied whole-ref-encoded links have one segment.
+    const builderPrefix = `${builderPublicRef(setting)}/`;
     const filePath = match[2].startsWith(builderPrefix)
       ? match[2].slice(builderPrefix.length)
       : match[2].slice(match[2].indexOf('/') + 1);
