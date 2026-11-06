@@ -147,12 +147,19 @@ The recall gate is `matchesScopedIdentity` (`packages/memory/src/stores/memory.t
 The direction matters: a **missing** identifier on the query excludes the scoped
 record. It does not widen the result set. That is the whole design — a dropped
 tenant id can only ever cause a false empty, never a leak. `global` is
-deliberately shared and is the only scope ingestion refuses to *default* to
-(`packages/memory/src/ingest/pipeline.ts:103-104`).
+deliberately shared and is the only scope ingestion refuses to *default* to.
+
+<details>
+<summary>Source</summary>
+
+Ingestion's binding check is `requireDocumentBinding` (`packages/memory/src/ingest/pipeline.ts:117`), and the
+comment above it states the `global` rule.
+
+</details>
 
 **Two of these rows used to read the other way, and the comments that record it
 are load-bearing.** `org` fell through to `return true`, which returned every
-org's memory to every other org (`packages/memory/src/stores/memory.ts:10604-10609`). `agent` read
+org's memory to every other org. `agent` read
 `query.agentId === undefined || record.agentId === undefined || …`, so a record
 with no `agentId` — or *any* record when the query dropped its own — was admitted
 to every caller; the same hole was reachable through the D4 fix's record shape,
@@ -162,6 +169,13 @@ comments are kept in place because a reader needs to know the gate was wrong onc
 and in which direction. There is now no permissive tenant dimension: `global` is
 the only fail-open scope, and it is fail-open by declaration rather than by
 omission.
+
+<details>
+<summary>Source</summary>
+
+The `org` clause and the note on what it used to do: `packages/memory/src/stores/memory.ts:10604-10609`.
+
+</details>
 
 ### The ACL layer above it
 
@@ -256,15 +270,21 @@ retracted(e) = e.invalidatedAt !== undefined && e.supersededBy === undefined
 Two parts of that are the whole design.
 
 **`knownValidTo`, not `validTo`.** The textbook model (SQL:2011 system-versioned
-plus application-time period tables) stores one row version per belief epoch, so
-"what did we believe on March 3rd?" selects the version that still said
-`validTo = ∞`. Storing a second row per supersession would double the store and
-change the write path. It is unnecessary here because `planSupersession` writes
-`validTo` and `invalidatedAt` **atomically**: the world-time bound becomes known
-at exactly the instant the belief changed and never before, so the earlier
-version is *derivable*. Without this rule, replaying March 3rd applies a bound
-nobody held on March 3rd — hindsight dressed as evidence
-(`packages/memory/src/temporal/visibility.ts:18-35`).
+plus application-time period tables) stores one row version per belief epoch. For
+an OPEN held interval, `planSupersession` sets `validTo = incoming.validFrom` and
+`invalidatedAt = incoming.recordedAt` together in the returned envelope. Its
+earlier open state is derivable: belief replay before that recording ignores
+the new bound. A held fact with its own stated `validTo` instead keeps that end
+and any gap before the successor. Its own `invalidatedAt` is retained, or its
+`recordedAt` is used if absent, so the bound is not delayed to the successor.
+That avoids applying a newly learned bound to an earlier belief state.
+
+<details>
+<summary>Source</summary>
+
+(`packages/memory/src/temporal/visibility.ts:18-35`, `packages/memory/src/temporal/supersede.ts:169-184`, `packages/memory/src/temporal/supersede.ts:238-250`)
+
+</details>
 
 **Supersession is not retraction.** `invalidatedAt` means two different things,
 and which axis does the work depends on which:
@@ -284,19 +304,46 @@ worth the extra field.
 
 **This is a design rule, not a competitive claim.** An earlier version of this
 section implied the collapsed single-`invalid_at` shape was what Zep/Graphiti
-does. It is not. Graphiti's `EntityEdge` carries **four** temporal fields —
-`created_at` and `expired_at` on the transaction axis, `valid_at` and
-`invalid_at` on the valid axis (`graphiti_core/edges.py:54, :271, :274, :277` at
-commit `00b0130`) — and exposes all four as query filters
-(`search_filters.py:62-65`). They keep the two axes apart just as we do. On this
-axis we **match** them rather than beat them; the surviving differences are
+does.
+
+It is not.
+
+At the pinned Graphiti revision, `EntityEdge` includes `created_at`, `expired_at`,
+`valid_at`, and `invalid_at`; it also has `reference_time`
+([Source](#source-graphiti-temporal-fields)). `SearchFilters` exposes the four
+named fields, and the inspected query builder constructs predicates for each.
+The inspected creation and expiry paths use `utc_now()` for creation or new
+expiry values separately from fact-validity timestamps; an existing non-null
+expiry is retained in the relevant branch. These source checks do not establish
+identical behavior across every temporal query or backend.
+
+\<a id="source-graphiti-temporal-fields">\</a>
+
+<details>
+<summary>Source</summary>
+
+- [Inherited creation field](https://github.com/getzep/graphiti/blob/00b0130bab4544574deb4ea8b1d30ceb82de9c5c/graphiti_core/edges.py#L49-L54).
+- [EntityEdge temporal declarations, including reference_time](https://github.com/getzep/graphiti/blob/00b0130bab4544574deb4ea8b1d30ceb82de9c5c/graphiti_core/edges.py#L263-L281).
+- [Four SearchFilters fields](https://github.com/getzep/graphiti/blob/00b0130bab4544574deb4ea8b1d30ceb82de9c5c/graphiti_core/search/search_filters.py#L55-L65); [their query-builder branches](https://github.com/getzep/graphiti/blob/00b0130bab4544574deb4ea8b1d30ceb82de9c5c/graphiti_core/search/search_filters.py#L149-L271).
+- [Inspected entity-edge creation](https://github.com/getzep/graphiti/blob/00b0130bab4544574deb4ea8b1d30ceb82de9c5c/graphiti_core/utils/maintenance/edge_operations.py#L299-L308); [existing-expiry/new-expiry branch](https://github.com/getzep/graphiti/blob/00b0130bab4544574deb4ea8b1d30ceb82de9c5c/graphiti_core/utils/maintenance/edge_operations.py#L563-L571); [conditional expiry assignments](https://github.com/getzep/graphiti/blob/00b0130bab4544574deb4ea8b1d30ceb82de9c5c/graphiti_core/utils/maintenance/edge_operations.py#L820-L838).
+
+</details>
+
+On this design point we claim parity with Graphiti,
+not an advantage; the surviving differences are
 narrow and are set out in
 [Memory compared: Zep and Graphiti](/docs/omega/help/background/memory-comparison#zep-and-graphiti).
 
-Intervals are **half-open** on purpose: a succession chain sets
-`held.validTo = incoming.validFrom`, so at that exact instant exactly one fact is
-in view. Closed intervals return both; open-open return neither
-(`packages/memory/src/temporal/visibility.ts:53-57`).
+Intervals are **half-open** `[from, to)`. For an OPEN held interval, succession sets
+`held.validTo = incoming.validFrom`, so the pair's valid-time intervals meet without a gap or overlap.
+A held interval with a stated end keeps it: if the successor starts later, neither interval covers the gap.
+
+<details>
+<summary>Source</summary>
+
+(`packages/memory/src/temporal/visibility.ts:53-57`, `packages/memory/src/temporal/supersede.ts:169-184`)
+
+</details>
 
 **`coverage`** records honesty about the timestamps themselves —
 `asserted` (a human or authoritative source stated the interval), `observed` (we
@@ -305,12 +352,11 @@ stamped `validFrom` when we saw it; the world may have changed earlier), or
 so "untimed" always means *nobody made a claim* rather than *somebody claimed
 ignorance*) (`packages/memory/src/temporal/types.ts:126-134`).
 
-**The gate is separate from `expired`.** `memoryAdmissionVerdict` has both
-`expired` and `temporal_out_of_view` as distinct gates, and the comment plus the
-gate it guards (`packages/memory/src/stores/memory.ts:10291-10300`) say why: `expired` is deletion-shaped (a
-TTL elapsed, the
-record is junk), `temporal_out_of_view` is replay-shaped (the record is intact
-and authoritative, it is simply not in view at the instant being asked about).
+**The gate is separate from `expired`.** `memoryAdmissionVerdict` distinguishes `expired` from `temporal_out_of_view`
+(`packages/memory/src/stores/memory.ts:10291-10300`). The comment and gate explain
+the distinction: `expired` is deletion-shaped (a TTL elapsed; the record is junk).
+`temporal_out_of_view` is replay-shaped: the record is intact and authoritative,
+but not in view at the instant being asked about.
 Collapsing a superseded fact into "expired" is exactly the loss the module exists
 to prevent, because a superseded fact is the only evidence of what we used to
 believe.
@@ -398,7 +444,7 @@ append, blocks promotion, and routes both sides into a cluster. Nothing is
 dropped at detection.
 
 **Resolution** — `packages/memory/src/temporal/decision.ts`. A contradiction
-becomes a durable, adjudicable object with a status, a required authority and a
+becomes a stored, adjudicable object with a status, a required authority and a
 verdict that cannot exist without an author and a rationale.
 
 The invariant: **while a decision is open, nothing changes.** Both facts stay
@@ -466,8 +512,9 @@ difference structural:
 - **importance demoted into a band strictly below taught policy**, while
   preserving the distiller's own failure-over-success ordering rather than
   flattening it (`packages/memory/src/memory-operational-lessons.ts:45-61`);
-- **fingerprint dedupe** that refreshes one record instead of appending, so 30
-  occurrences of the same lesson are one record carrying
+- **fingerprint dedupe** within one tenancy (the agent and its owner, org,
+  workspace and session ids) that refreshes one record instead of appending, so
+  30 occurrences of the same lesson are one record carrying
   `operationalLessonOccurrences: 30`;
 - **a TTL** (14 days by default, `packages/memory/src/memory-operational-lessons.ts:56`) that the existing recall admission path
   already enforces through the `expired` gate.
@@ -495,4 +542,4 @@ Next: [The mechanisms](/docs/omega/reference/memory/02-mechanisms).
 
 ---
 
-*Generated from `docs/memory/01-model.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/memory/01-model.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

@@ -54,7 +54,7 @@ Output (checked in CI):
 ```text
 before: the assistant stored 1 message from alice
 erased session record: sha256 44f20b74682f…, links cascaded 0, audit entries redacted 1, verified true
-erased user record: sha256 242f5df93984…, links cascaded 1, audit entries redacted 1, verified true
+erased user record: sha256 242f5df93984…, links cascaded 1, audit entries redacted 3, verified true
 erased user record: sha256 ef4cbff7846d…, links cascaded 0, audit entries redacted 1, verified true
 for review (workspace record, not hers): Alice Martins reported the invoice bug on 12 September.
 cli: erased workspace record, found true, verified true
@@ -128,9 +128,9 @@ Source: `examples/cookbook/30-gdpr-erasure/index.mjs#L17-L24` · Tested by: `exa
 <CodeBlock title={"examples/cookbook/30-gdpr-erasure/index.mjs"} language="js">
 
 ```js title="examples/cookbook/30-gdpr-erasure/index.mjs#L29-L55"
-// 1. The assistant keeps what customers tell it. With writeUserMessages on, every user message is
-//    stored as a session-scoped record owned by the run's userId; recall covers that session and
-//    the user's own records. The store is the JSON file the CLI also reads (.omega/memory.json).
+// 1. The assistant keeps the contact details customers give it, so its store and runs keep personal data as
+//    written (redactPii: false; by default memory writes mask it). Every user message is stored as a session
+//    record owned by the run's userId; recall covers that session and the user's own records, in .omega/memory.json.
 export const ASSISTANT = {
   name: "Shop assistant",
   instructions: "Help the customer with their orders. Use what you remember about them.",
@@ -139,7 +139,7 @@ export const ASSISTANT = {
 
 export function openStore(dir) {
   mkdirSync(join(dir, ".omega"), { recursive: true });
-  return new FileMemoryStore(join(dir, ".omega", "memory.json"));
+  return new FileMemoryStore(join(dir, ".omega", "memory.json"), { writeGate: { redactPii: false } });
 }
 
 function answerFromMemory(request) {
@@ -153,7 +153,7 @@ export function createModel() {
 }
 
 export async function chat(store, model, input, { userId = "alice", sessionId = "chat-1" } = {}) {
-  return runAgent({ ...ASSISTANT, model: model.id }, input, { providers: [model], memory: store, run: { userId, sessionId } });
+  return runAgent({ ...ASSISTANT, model: model.id }, input, { providers: [model], memory: store, memoryWriteGate: { redactPii: false }, run: { userId, sessionId } });
 }
 ```
 
@@ -165,14 +165,14 @@ Source: `examples/cookbook/30-gdpr-erasure/index.mjs#L29-L55` · Tested by: `exa
 
 </div>
 
-After each run, the runtime stores the user's message as a `session`-scoped record whose `ownerId` is the run's `userId`. Recall reads that session plus the user's own `user`-scoped records.
+After each run, the runtime stores the user's message as a `session`-scoped record whose `ownerId` is the run's `userId`. Recall reads that session plus the user's own `user`-scoped records. By default a memory write masks personal data, both in the runtime and in the store's `put`. This shop keeps its customers' contact details, so the store and the run pass `redactPii: false`. A detected secret pattern is still refused.
 
 The check after the erasure asks again in the same session, `chat-1`. In a new session the message record would not be recalled anyway, so the check would prove nothing. The test's control case asks in the same session without erasing, and the model is shown the phone number.
 
 <details>
 <summary>Source</summary>
 
-The automatic write of the user's message: `packages/core/src/runtime.ts:5097-5113`. A session-scoped record is recalled only in its own session: `packages/memory/src/stores/memory.ts:10619-10620`.
+The automatic write of the user's message: `packages/core/src/runtime.ts:5323-5339`. A session-scoped record is recalled only in its own session: `packages/memory/src/stores/memory.ts:10619-10620`.
 
 </details>
 
@@ -211,7 +211,7 @@ Alice owns three records: her chat message and two profile notes, joined by a `c
 <CodeBlock title={"examples/cookbook/30-gdpr-erasure/index.mjs"} language="js">
 
 ```js title="examples/cookbook/30-gdpr-erasure/index.mjs#L71-L79"
-// 3. Find her data. `list()` with no scope is an admin read across every tenant, which is what an
+// 3. Find her data. `list()` with no scope or identity is an admin read across every tenant, which is what an
 //    erasure needs. Records she owns are erased. A record owned by someone else that names her is
 //    returned for review: deleting it would also delete other people's information.
 export async function findSubjectData(store, { ownerId, names }) {
@@ -230,14 +230,14 @@ Source: `examples/cookbook/30-gdpr-erasure/index.mjs#L71-L79` · Tested by: `exa
 
 </div>
 
-`list()` with no scope returns every record of every tenant, with no tenant rule. That is wrong for a screen a tenant sees, and right for an erasure job, which must see everything.
+`list()` with no scope and no identity returns every record of every tenant, with no tenant rule. That is wrong for a screen a tenant sees, and right for an erasure job, which must see everything.
 
 Records whose `ownerId` is hers are erased. A record owned by someone else that contains her name is only reported. The support note also records a bug report, so whether to delete, edit or keep it is a decision for a person. Matching by name is a floor, not a guarantee: it misses a nickname, an email address written elsewhere, or a misspelling.
 
 <details>
 <summary>Source</summary>
 
-`list()` and `delete()` apply no tenant rule: `packages/memory/src/stores/memory.ts:217-226`.
+`list()` and `delete()` apply no tenant rule without an `identity`, and a `"multi-tenant"` store refuses them: `packages/memory/src/stores/memory.ts:217-226`.
 
 </details>
 
@@ -276,23 +276,25 @@ Source: `examples/cookbook/30-gdpr-erasure/index.mjs#L81-L95` · Tested by: `exa
 1. It reads the record and keeps the SHA-256 of its content.
 2. It removes every link to or from the record, when the store keeps links.
 3. It deletes the record, with the delete's operation-log entry redacted.
-4. It scrubs the content from the record's earlier operation-log entries, such as the original `record.put`, leaving a short fingerprint.
-5. It re-reads the store and sets `verified` only when the record and every link to or from it are gone.
+4. It scrubs associated audit payloads, including the original `record.put` and both entries of each cascaded link, retaining only structural fields and SHA-256 digests.
+5. It re-reads the store and sets `verified` only when the record and every link to or from it are gone, with no audit residue or reported physical residue.
 
 `memoryDeletionReceiptToJson` turns the receipt into one JSON object, and `eraseSubject` appends it to the erasure log. The profile note's line reads:
 
 Example output (yours will differ: ids and times are new on every run):
 
 ```text
-{"protocol":"omega-memory-deletion/v0","recordId":"mem_8268ec00-d62d-4471-91ad-7dea6b46daff","deletedAt":"2026-09-26T23:31:52.519Z","found":true,"deleted":true,"contentSha256":"242f5df939845e340393364086a49889306aeb441526ec9c98af6d28a40ae622","scope":"user","tags":["profile"],"cascadedLinkIds":["memlink_34b074ca-c240-4109-85aa-371c4914b8d2"],"danglingLinkIds":[],"auditEntriesRedacted":1,"auditContentResidual":false,"verified":true,"reason":"GDPR Art. 17 request REQ-88","requestedBy":"dpo@shop.test"}
+{"protocol":"omega-memory-deletion/v0","recordId":"mem_8268ec00-d62d-4471-91ad-7dea6b46daff","deletedAt":"2026-09-26T23:31:52.519Z","found":true,"deleted":true,"contentSha256":"242f5df939845e340393364086a49889306aeb441526ec9c98af6d28a40ae622","scope":"user","tags":["profile"],"cascadedLinkIds":["memlink_34b074ca-c240-4109-85aa-371c4914b8d2"],"danglingLinkIds":[],"auditEntriesRedacted":3,"auditContentResidual":false,"physicalResidual":false,"verified":true,"reason":"GDPR Art. 17 request REQ-88","requestedBy":"dpo@shop.test"}
 ```
 
-Check `found`, not only `verified`. For an id that does not exist, the receipt reads `found: false` and `verified: true`, because absence verifies. The function `eraseSubject` refuses a receipt that is not found, not verified, or reports content left in the log, so a mistake stops the job instead of being logged as done.
+Check `found`, not only `verified`. For an id that does not exist, the receipt reads `found: false`; it can still read `verified: true` if the record and its links are absent, with no retained or unverifiable audit content and no reported physical residue.
+
+The file store here supports operation-log scrubbing. A store without `redactMemoryOperations` never reads `verified: true`, and a tenant view over this file store does not verify an id it may not delete. The function `eraseSubject` refuses a receipt that is not found, not verified, or reports content left in the log, so a mistake stops the job instead of being logged as done.
 
 <details>
 <summary>Source</summary>
 
-The five steps: `packages/memory/src/memory-deletion.ts:122-214`, with the content hash at `packages/memory/src/memory-deletion.ts:109-111`. A missing record returns `found: false` and `verified: true`: `packages/memory/src/memory-deletion.ts:116-121`. The operation-log scrub keeps a fingerprint: `packages/memory/src/stores/memory.ts:2338-2349`, in the file store at `packages/memory/src/stores/memory.ts:3298-3309`. The JSON form: `packages/memory/src/memory-deletion.ts:216-236`.
+The deletion flow: `packages/memory/src/memory-deletion.ts:122-214`, with the content hash at `packages/memory/src/memory-deletion.ts:109-114` and `packages/memory/src/memory-deletion.ts:201-203`. A missing record sets `found: false`; `verified` still requires the record and its links to be absent, with no retained or unverifiable audit content and no reported physical residue. A store without `redactMemoryOperations` never verifies: `packages/memory/src/memory-deletion.ts:166-203`. A tenant view over the file store does not verify an id it may not delete: `packages/memory/src/internal/tenant-erasure-check.ts:16`, `packages/memory/src/internal/tenant-erasure-check.ts:34-55` and `packages/memory/src/memory-tenant-scoped-store.ts:303-307`. The operation-log scrub keeps SHA-256 digests: `packages/memory/src/stores/memory.ts:2369-2393`, in the file store at `packages/memory/src/stores/memory.ts:3298-3309`. The JSON form: `packages/memory/src/memory-deletion.ts:216-236`.
 
 </details>
 
@@ -348,7 +350,7 @@ The recipe clears the Google credential variables: a delete never embeds, and an
 <details>
 <summary>Source</summary>
 
-The command, its flags and its JSON output: `packages/cli/src/memory-command.ts:496-541`. The default store path and `--store`: `packages/cli/src/memory-command.ts:1897-1903`.
+The command, its flags and its JSON output: `packages/cli/src/memory-command.ts:510-555`. The default store path and `--store`: `packages/cli/src/memory-command.ts:1911-1917`.
 
 </details>
 
@@ -370,18 +372,18 @@ The command, its flags and its JSON output: `packages/cli/src/memory-command.ts:
 
 - Backups, exports and snapshots taken before an erasure still hold the data, and restoring one brings it back ([known issue](/docs/omega/help/known-issues#erasure-stops-at-the-store)).
 - Erasure covers the memory store only. Trace sinks record each recall's query, which is the user's own words. Your logs, stored `result.messages`, a separate learning store and anything sent to a model provider are outside it too.
-- `verified` covers the record and its links. Content left in the operation log is reported separately, as `auditContentResidual: true`, so check all three of `found`, `verified` and `auditContentResidual`.
+- `verified` covers the record, its links, audit residue and reported physical residue. Content left in the operation log produces both `auditContentResidual: true` and `verified: false`. Check all three of `found`, `verified` and `auditContentResidual`.
 - A plain `delete(id)`, even with `redactContent: true`, leaves the content in the file's operation log ([known issue](/docs/omega/help/known-issues#the-file-store-keeps-clear-text-and-redaction-is-not-erasure)).
 - The receipt's `contentSha256` is a SHA-256. The operation log's `beforeSha256` and `afterSha256` are SHA-256 digests of the logged record's canonical JSON, a different input, so the two do not match.
 - The governed memory event log is append-only: a delete or redact event hides content from views and exports, but the original line stays in its file ([known issue](/docs/omega/help/known-issues#the-memory-event-log-cannot-be-erased)).
-- Anyone holding an id can erase any tenant's record, so put your own authorization in front of the call ([known issue](/docs/omega/help/known-issues#list-and-delete-are-not-tenant-aware)).
+- Anyone holding an id can erase any tenant's record, so put your own authorization in front of the call ([known issue](/docs/omega/help/known-issues#list-and-delete-act-for-every-tenant-unless-you-pass-an-identity)).
 
 </Warning>
 
 <details>
 <summary>Source</summary>
 
-The `memory.recalled` trace event carries the query: `packages/core/src/runtime.ts:5561-5566`, `packages/memory/src/stores/memory.ts:4416`. A separate learning store is not reached: `packages/memory/src/memory-deletion.ts:15-17`. The residual flag: `packages/memory/src/memory-deletion.ts:161-174`. A plain delete's redaction and the fingerprint: `packages/memory/src/stores/memory.ts:175-184`. The event log keeps redacted bytes: `packages/memory/src/mgmt/export.ts:6-8`.
+The `memory.recalled` trace event carries the query: `packages/core/src/runtime.ts:5810-5815`, `packages/memory/src/stores/memory.ts:4416`. A separate learning store is not reached: `packages/memory/src/memory-deletion.ts:15-17`. The residual flag: `packages/memory/src/memory-deletion.ts:161-174`. A plain delete's redaction and the fingerprint: `packages/memory/src/stores/memory.ts:175-184`. The event log keeps redacted bytes: `packages/memory/src/mgmt/export.ts:6-8`.
 
 </details>
 
@@ -415,4 +417,4 @@ exports and snapshots, which an erasure does not reach.
 
 ---
 
-*Generated from `examples/cookbook/30-gdpr-erasure/README.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `examples/cookbook/30-gdpr-erasure/README.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

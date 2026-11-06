@@ -24,7 +24,7 @@ A portable memory bundle is a sealed export of a memory store: its records, its 
 ## When to use
 
 - **Move memory to another backend.** Export a sealed bundle and import it ([Export and verify](#export-and-verify), [Move memory between backends](/docs/omega/how-to/memory/move-memory-between-backends)).
-- **Prove an export was not changed.** Anyone can verify the seal offline ([Verification and violation codes](#verification-and-violation-codes)).
+- **Check an export for changes.** Verify offline with a separately held `sealKey`, or compare with a `bundleHash` kept out of band at export time ([Verification and violation codes](#verification-and-violation-codes)).
 - **A new store must recall like the old one.** Run recall probes ([Recall probes](#recall-probes)).
 
 ## When not to use
@@ -140,7 +140,7 @@ The export seals both records and the store's two `record.put` operations. Chang
 | `sealKey` | `string` \| `Uint8Array` | No | — | Secret for a keyed seal (HMAC-SHA256 over the bundle hash). A verifier given the same key then refuses an edited bundle even when every unkeyed hash was recomputed. When omitted, the seal is unkeyed, as before. |
 | `sealKeyId` | `string` | No | — | Label recorded with the keyed seal so a verifier can pick its key. Ignored without `sealKey`. |
 
-`exporterId` is the only required field. Every field but the key is sealed: the manifest is part of the bundle hash, so an edit to any of them after export fails verification with `bundle_hash_mismatch`.
+`exporterId` is the only required field. The manifest is part of the unkeyed bundle hash, so an edit to it after export fails verification with `bundle_hash_mismatch` unless that hash is recomputed.
 
 #### A keyed seal: `sealKey`, `sealKeyId`
 
@@ -308,7 +308,7 @@ The check compares record contents in rank order, not ids, because an import min
 | --- | --- | --- | --- | --- |
 | `name` | `string` | Yes | — | Name of the store, used in the kit's report. |
 | `legs` | `"options"` \| `"none"` | Yes | — | `"options"` when the store accepts the retrieval options (embedder, graph, BM25, selector), so the kit compares every leg, the gist leg and answer-time selection included; `"none"` when it has no way to accept them, so the kit checks base retrieval only and reports `PASS-BASE-ONLY`. |
-| `create` | `(legs, bundle) => …` | Yes | — | Build a fresh store configured with `legs` and holding exactly `bundle.records`, with the same ids and timestamps. |
+| `create` | `(legs, bundle) => …` | Yes | — | Build a fresh store configured with `legs` (its `tenancy` included, which the kit always sets) and holding exactly `bundle.records`, with the same ids and timestamps. |
 | `perturbStoredVector` | `(store: MemoryStore, recordId: string) => Promise<boolean>` | No | — | Corrupt one stored vector outside the store's API (for example with SQL or REST), to prove scores come from what the backend stores rather than from a copy the process kept. Optional, and meaningful only for a backend that persists vectors. Resolve `false` to decline; that check is then reported as skipped. |
 | `dispose` | `(store: MemoryStore) => Promise<void> \| void` | No | — | Clean up a store the kit created, for example by dropping its tables. Called for every store after the run. |
 
@@ -391,11 +391,11 @@ The export functions and the verifier are in `packages/memory/src/memory-portabi
 
 ## Bundle format
 
-A bundle is one JSON object with five top-level fields:
+A bundle is one JSON object with these five fields; v2 also carries `blocks` and `links`:
 
 | Field | What it holds |
 | --- | --- |
-| `protocol` | Always `omega-portable-memory/v1` (`OMEGA_PORTABLE_MEMORY_PROTOCOL`). |
+| `protocol` | `omega-portable-memory/v1` (`OMEGA_PORTABLE_MEMORY_PROTOCOL`), or `omega-portable-memory/v2` (`OMEGA_PORTABLE_MEMORY_PROTOCOL_V2`) when blocks or links are included. |
 | `manifest` | `exportedAt`, `exporterId`, `recordCount`, `operationCount`, the sorted distinct `scopes`, `provenanceStampedCount`, `recallProbes` and the optional `note`. |
 | `entries` | One entry per record, in export order: `seq`, `recordId`, the full `record`, `provenanceStamped`, `contentHash`, `prevHash` and `entryHash`. |
 | `operations` | The operation-log entries sealed with the records. |
@@ -432,7 +432,7 @@ The bundle types and the chain are defined in `packages/memory/src/memory-portab
 | `non_contiguous_seq` | An entry's `seq` is not its position: entries were reordered or removed. |
 | `record_shape_invalid` | An entry does not hold a valid memory record. |
 | `record_id_mismatch` | An entry's `recordId` differs from its record's id. |
-| `content_hash_mismatch` | A record was changed after export. |
+| `content_hash_mismatch` | A record no longer matches its stored `contentHash`. |
 | `prev_hash_mismatch` | A chain link is broken: an entry was inserted, removed or reordered. |
 | `entry_hash_mismatch` | An entry's hash does not cover its own contents. |
 | `provenance_stripped` | A record sealed with a provenance header no longer has one. |
@@ -525,7 +525,7 @@ Source test: `packages/cli/src/memory-portable-command.test.ts`
 
 ## Recall probes
 
-A bundle that verifies proves the bytes travelled. It does not prove the destination recalls them the same way: a store that ranks the imported records differently has lost what made the memory useful. Recall probes check that:
+Bundle verification checks internal consistency. To check whether its canonical hash-covered payload is unchanged since export, export and verify with a separately held `sealKey`, or compare with a `bundleHash` kept out of band at export time. These checks do not prove that the JSON file is byte-identical. It does not prove the destination recalls them the same way: a store that ranks the imported records differently has lost what made the memory useful. Recall probes check that:
 
 1. Before the export, `captureMemoryRecallProbes(store, queries)` runs each query and records the returned ids in rank order.
 2. The probes go into the bundle's manifest through [`recallProbes`](#proving-recall-survived-recallprobes), and are sealed with it.
@@ -580,7 +580,7 @@ Source: `examples/docs/memory/portability/plain-json-versus-bundle.ts#L11-L26` �
 | --- | --- | --- | --- |
 | Made by | `JSON.stringify` | `store.exportSnapshot()` | `exportPortableMemoryBundleFromStore` |
 | Carries | Records | Records, blocks, links and operations | Records and operations, plus blocks and links when the store has any |
-| Detects an edit | No | On restore, the in-memory and file stores refuse a bundle whose content no longer matches its `fingerprint`, unless `allowFingerprintMismatch` is set. The fingerprint is unkeyed, so whoever edits the bundle can recompute it, and the core `SqliteMemoryStore` does not check it | Yes, offline, and import refuses the bundle |
+| Detects an edit | No | On restore, the in-memory, file and core SQLite stores refuse a bundle whose content no longer matches its `fingerprint`, unless `allowFingerprintMismatch` is set. The fingerprint is unkeyed, so whoever edits the bundle can recompute it | Offline verification detects an edit unless the unkeyed hashes are recomputed; use a separately held `sealKey` or out-of-band `bundleHash` to detect re-sealing. Import refuses a bundle that fails verification |
 | Keeps record ids | Only through your own code | Yes | With `preserveIds`; by default import mints new ids |
 | Checks recall after a move | No | No | Yes, with recall probes |
 
@@ -659,6 +659,10 @@ in-memory: PASS (full)
   arm selector: identical, ok=true
   arm F-seed-perturb: different, ok=true
   arm F-embed-perturb-1e-9: different, ok=true
+  arm identity-alive-list: different, ok=true
+  arm identity-alive-delete: different, ok=true
+  arm identity-list: identical, ok=true
+  arm identity-delete: identical, ok=true
   world REAL: leaks=0
   world CANARY: leaks=24
   world CLAMP: leaks=0
@@ -676,13 +680,26 @@ The kit runs these checks, and the verdict is `PASS` only when every one holds:
 - **Base**: the subject's results must equal the reference's, compared as JSON, records included. When they differ but the scores match, the report says the difference is in how the store serializes records. In full mode the `gist` and `selector` arms repeat the comparison with the gist leg on, and with answer-time selection on and the kit's selector passed as the `selector` option, so a full-mode subject must pass `legs.selector` to its store.
 - **Falsifiers**: changing one record's importance by 1e-9, and in full mode one document vector by 1e-9, must change the results. This proves the comparison reads the subject's output. `perturbStoredVector` adds a third falsifier.
 - **Tenancy**: the `REAL` world sweeps two tenants' queries and must find no leak. The `CANARY` world binds one tenant's records to the other's identity and must find leaks, which proves the sweep can see one. In full mode, the `CLAMP` world serves every vector through a hostile source and must admit none from outside the query's tenant.
+- **Identity**: `list` and `delete`, called on the `REAL` world's store with each tenant's `{ identity }` and with an empty one, must answer as the reference does: the same records listed, the same deletes refused, the same records left. Each tenant names an owner, org, workspace, agent and session. The `identity-alive` arms prove the identity changes the reference's answers. A connector whose `describe()` reports `metadata.readOnly: true` is only asked to list.
+
+The `REAL` world also holds 46 records no caller of the kit may delete, and the delete arm tries each:
+
+| Records | Filed under |
+| --- | --- |
+| 32 `global` records | Each set of tenant A's five ids, from none to all five, one record per set |
+| 9 owner-less `session` notes | Their session: two name it alone (owner `null`, and no owner), and seven name it with A's org, workspace or agent in each combination |
+| 5 of another tenant's records | A's ids for the record's scope: `user`, `workspace`, `agent` and `session` records of another org, and an `org` record of another workspace |
+
+These are checks, not a proof: a store passes when it answers as the reference does on the kit's calls, in the kit's one tenancy, `legs.tenancy` (`single-org` by default).
+
+One other delete rule per tenancy is known to pass, sparing `global` records and owner-less `session` notes. In `single-org`, take any other record the caller sees that names no `orgId` or the caller's. In `multi-tenant`, refuse a caller naming no `orgId`, as the reference does, and else take any other seen record naming its `orgId`. They differ from the reference only where both binding ids are `null`, a record that `put` refuses and `restoreSnapshot` accepts.
 
 The verdict is `PASS` or `FAIL`. A store declared with `legs: "none"` that meets every check it can take gets `PASS-BASE-ONLY` instead of `PASS`. The report's `reasons` names each failed check. The helper `seedMemoryStoreExact(store, bundle)` uses `putExact` when the store has it, then `restoreSnapshot`, and throws when the store has neither.
 
 <details>
 <summary>Source</summary>
 
-`runMemoryStoreConformance`, its arms and worlds and the verdict are in `packages/memory/src/memory-store-conformance.ts:375-625`. `seedMemoryStoreExact` is at `packages/memory/src/memory-store-conformance.ts:133-152`. The kit is run against the in-process stores, and against a store that skips admission, in `packages/core/src/memory-store-conformance.test.ts`.
+`runMemoryStoreConformance`, its arms and worlds and the verdict are in `packages/memory/src/memory-store-conformance.ts:375-630`, and the identity arms in `packages/memory/src/memory-store-conformance-identity.ts:37-304`. `seedMemoryStoreExact` is at `packages/memory/src/memory-store-conformance.ts:133-152`. The kit is run against the in-process stores, and against a store that skips admission, in `packages/core/src/memory-store-conformance.test.ts`.
 
 </details>
 
@@ -723,8 +740,8 @@ The conformance kit is also its own subpath, `@future-agi/omega-memory/conforman
 <Warning title={"Limits"}>
 
 - Without `sealKey`, a bundle that is edited and fully re-sealed verifies. Only a keyed seal or a `bundleHash` recorded out of band at export time detects that.
-- A bundle is a copy. One exported before an erasure still holds the erased content, and importing it writes that content back (under a new id, or its old one with `preserveIds`). After a plain `delete`, the deleted text is also in the operation log the bundle carries. See [Known issues](/docs/omega/help/known-issues#erasure-stops-at-the-store).
-- Only `InMemoryMemoryStore` and `FileMemoryStore` take a whole bundle. Any other store gets records only, through `put`, with new ids and timestamps: its blocks, links and operation log stay in the bundle (`notCarried`), and `preserveIds` is refused.
+- A bundle is a copy. One exported before an erasure still holds the erased content, and importing it writes that content back (under a new id, or its old one with `preserveIds`). An export that captured a record before erasure can also write a new file containing it after erasure; the final file write is not fenced. After a plain `delete`, the deleted text is also in the operation log the bundle carries. See [Known issues](/docs/omega/help/known-issues#erasure-stops-at-the-store).
+- A store with `importPortableState`, including `InMemoryMemoryStore` and `FileMemoryStore`, takes a whole bundle. Any other store gets records only, through `put`, with new ids and timestamps: its blocks, links and operation log stay in the bundle (`notCarried`), and `preserveIds` is refused.
 - Through `put`, only the bi-temporal `supersedes` and `supersededBy` pointers are rewritten to the new ids; other ids in metadata keep the source store's ids, so use `idMap` for them. A pointer to a record outside the bundle keeps its old id in either path.
 - The id rewrite replaces any string that is exactly an old id, outside `content`. An unrelated string that equals an id would be rewritten too; ids are random, so this takes a deliberate copy.
 
@@ -768,4 +785,4 @@ shared memory with grants and review.
 
 ---
 
-*Generated from `docs/public-docs/memory/portability.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/public-docs/memory/portability.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

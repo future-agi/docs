@@ -26,15 +26,12 @@ Consolidation is the rest cycle that tidies memory: it merges repeats into summa
 - **A log fills with repeats.** Merge them into summaries and evict stale ones ([Consolidation cycles](#consolidation-cycles)).
 - **Back up an event log and restore it.** Use scope bundles ([Scope bundles](#scope-bundles-back-up-and-restore-the-event-log)).
 - **Compare or restore versions of a record store.** Take snapshots ([Snapshots of a record store](#snapshots-of-a-record-store)).
-- **Changes need review before they apply, on demand or on a schedule.** Use governed consolidation, or `runMemoryConsolidationCycle` for a scheduled pass that writes a receipt ([Governed consolidation](#governed-consolidation-of-a-record-store)).
-- **A long-lived service should tidy its own memory while it is quiet.** Call `MemoryRestCycleRunner.tick` from a worker ([Run the rest cycle from a worker](#run-the-rest-cycle-from-a-worker)).
+- **Changes need review before they apply.** Use governed consolidation ([Governed consolidation](#governed-consolidation-of-a-record-store)).
 
 ## When not to use
 
 - **Moving memory to another system with a seal.** Use [portable bundles](/docs/omega/memory/portability).
 - **Removing one person's data.** Use [erasure](/docs/omega/memory/erasure-and-retention).
-- **One consolidation pass from the shell.** Use `omega memory rest-cycle` or `omega memory consolidation` ([Memory CLI](/docs/omega/memory/cli#consolidation)).
-- **Keeping what one agent run learned.** That is the run's distiller, not a rest cycle ([Memory and the dynamic context](/docs/omega/memory/context-lifecycle#keep-what-a-run-learned)).
 
 ## Smallest working example
 
@@ -193,7 +190,7 @@ Source: `examples/docs/memory/consolidation-and-snapshots/semantic.ts#L11-L34` �
 <details>
 <summary>Source</summary>
 
-The cycle is `runConsolidationCycle` (`packages/memory/src/mgmt/consolidation.ts:122-215`), the semantic variant `runSemanticConsolidationCycle` (`packages/memory/src/mgmt/consolidation.ts:222-245`), the threshold `DEFAULT_CONSOLIDATION_SIMILARITY` (`packages/memory/src/mgmt/consolidation.ts:71`), and contradiction detection `detectContradictions` (`packages/memory/src/mgmt/consolidation.ts:328-369`). Scope matching compares every tenancy field (`packages/memory/src/mgmt/types.ts:109-129`).
+The cycle is `runConsolidationCycle` (`packages/memory/src/mgmt/consolidation.ts:122-215`), the semantic variant `runSemanticConsolidationCycle` (`packages/memory/src/mgmt/consolidation.ts:222-245`), the threshold `DEFAULT_CONSOLIDATION_SIMILARITY` (`packages/memory/src/mgmt/consolidation.ts:71`), and contradiction detection `detectContradictions` (`packages/memory/src/mgmt/consolidation.ts:328-369`). Scope matching compares every tenancy field, each read only as the scope's own property (`packages/memory/src/mgmt/types.ts:112-129`).
 
 </details>
 
@@ -255,7 +252,7 @@ Each eviction is a `delete` event from the producer `memory-mgmt/compaction`, so
 `exportScope(log, scope, options)` writes one scope to a versioned bundle; `importBundle(sink, bundle, { as: "restore" })` writes it back through `append`.
 
 - **Export** leaves out deleted events, and never includes redacted content. It lists every `delete` and `redact` as a tombstone, and embeds the source chain's verification and a SHA-256 over the rest.
-- **Import** checks the mode, the shape, the format version, the hash and the source chain before it writes anything. Each event re-enters as a new, `unverified` event from the producer `memory-mgmt/import`, with `importedFrom` pointing back at the original. Tiers never travel: a promoted memory must be promoted again.
+- **Import** checks the mode, the shape, the format version, the hash and the source chain before it writes anything. Each event re-enters as a new, `unverified` event from the producer `memory-mgmt/import`, with `importedFrom` pointing back at the original. Tiers never travel: a promoted memory must be promoted again. Each event keeps the scope it names, which import does not compare with the bundle's `scope`, so restore a bundle into a shared log only when you trust every scope it names ([Erasure and retention](/docs/omega/memory/erasure-and-retention#retention-policy)).
 
 <CodeBlock title={"examples/docs/memory/consolidation-and-snapshots/scope-bundle.ts"} language="ts">
 
@@ -304,13 +301,13 @@ Source: `examples/docs/memory/consolidation-and-snapshots/scope-bundle.ts#L11-L4
 
 1. Redacted events included as content-free records.
 2. The only import mode.
-3. Any edit breaks the hash: `MMG_BUNDLE_TAMPERED`, and nothing is written.
+3. An edit that keeps the old hash fails with `MMG_BUNDLE_TAMPERED`, and nothing is written. The hash is unkeyed, so it catches an accidental edit, not one whose author recomputes it.
 4. One event re-entered; the redacted one was skipped and the deleted one was never exported.
 
 <details>
 <summary>Source</summary>
 
-`exportScope` and `importBundle` are `packages/memory/src/mgmt/export.ts:59-189`, and the bundle format is `MemoryExportBundle` (`packages/memory/src/mgmt/types.ts:314-326`).
+`exportScope` and `importBundle` are `packages/memory/src/mgmt/export.ts:59-189`, and the bundle format is `MemoryExportBundle` (`packages/memory/src/mgmt/types.ts:325-337`).
 
 </details>
 
@@ -320,7 +317,8 @@ A record store with blocks, links and an operation log (`InMemoryMemoryStore`, `
 
 - `snapshot()` returns a versioned list of references with a fingerprint.
 - `exportSnapshot()` returns a bundle with the records, blocks, links and operation log.
-- `restoreSnapshot(bundle)` puts the store back in that state, with the same record ids. `InMemoryMemoryStore` and `FileMemoryStore` first check the bundle against its fingerprint, a SHA-256 over every record, block, link and operation, and refuse a bundle edited after export. The core `SqliteMemoryStore` does not check it.
+- `restoreSnapshot(bundle)` puts the store back in that state, with the same record ids. Each of the three stores first checks the bundle against its fingerprint, a SHA-256 over every record, block, link and operation, and, unless `allowFingerprintMismatch` is set, refuses a bundle whose content no longer matches that fingerprint.
+- A record keeps its `orgId` in the bundle and in its JSON, and the fingerprint covers it. A restore never moves a record the store holds to another organization unless the platform administrator sets `allowOrgRehome`. A bundle an earlier version created (`sha256-v2`) does not cover `orgId`, so it restores a record naming an organization only into the caller's own, `orgId` ([options](/docs/omega/memory/consolidation-and-snapshots-options#memorysnapshotrestoreoptions)).
 - `diffMemorySnapshotBundles(from, to)` lists what was added, removed and changed.
 
 <CodeBlock title={"examples/docs/memory/consolidation-and-snapshots/snapshots.ts"} language="ts">
@@ -377,7 +375,7 @@ A snapshot keeps its ids, so use it to return one store to an earlier state. To 
 <details>
 <summary>Source</summary>
 
-`exportSnapshot` and `restoreSnapshot` for the in-memory store are `packages/memory/src/stores/memory.ts:2886-2930`; the fingerprint and its check are `packages/memory/src/stores/memory.ts:4637-4677`; restore replaces records, blocks and links and records a `snapshot.restore` operation (`packages/memory/src/stores/memory.ts:2910-2929`). The diff and review are `diffMemorySnapshotBundles` and `createMemorySnapshotMigrationReview` (`packages/memory/src/stores/memory.ts:4699-4822`).
+`exportSnapshot` and `restoreSnapshot` for the in-memory store are `packages/memory/src/stores/memory.ts:2886-2930`; the fingerprint and its check are `packages/memory/src/stores/memory.ts:4637-4677`; restore replaces records, blocks and links and records a `snapshot.restore` operation (`packages/memory/src/stores/memory.ts:2910-2929`). A record's `orgId` in the bundle JSON is `packages/memory/src/stores/memory.ts:12762-12764`, and the organization check `packages/memory/src/stores/memory.ts:12897-12967`. The diff and review are `diffMemorySnapshotBundles` and `createMemorySnapshotMigrationReview` (`packages/memory/src/stores/memory.ts:4699-4822`).
 
 </details>
 
@@ -544,181 +542,17 @@ Output checked in CI
 
 A scheduled receipt is `held` until eval evidence is attached, because the cycle requires it by default. [Memory CLI](/docs/omega/memory/cli#consolidation) runs the same steps from the command line.
 
-### Run the rest cycle from a worker
-
-`MemoryRestCycleRunner` (from `@future-agi/omega-core`) is the loop body for a worker that tidies memory while it is quiet. Each `tick(lastTickAt, busy)` reads the store's pressure, asks `decideRestCycle` whether a pass is due, and hands a due plan to the apply step. It is a dry run unless you set `applyEnabled` and give it a store port. Here a store holds three stale working drafts:
-
-<CodeBlock title={"examples/docs/memory/consolidation-and-snapshots/rest-cycle-runner.ts"} language="ts">
-
-```ts title="examples/docs/memory/consolidation-and-snapshots/rest-cycle-runner.ts#L3-L56"
-import { MemoryRestCycleRunner, type RestCycleRunnerConfig } from "@future-agi/omega-core";
-import {
-  InMemoryMemoryStore,
-  createMemoryRestCyclePressureFromBundle,
-  type ConsolidationApplyPort,
-  type MemoryConsolidationPlan
-} from "@future-agi/omega-memory";
-
-export async function main() {
-  const memory = new InMemoryMemoryStore();
-  const note = { scope: "workspace" as const, workspaceId: "acme", tags: [], importance: 0.3 };
-  for (const ticket of [41, 42, 43]) {
-    await memory.put({ ...note, kind: "working", content: `Draft reply for ticket ${ticket}.` });
-  }
-  await memory.put({ ...note, kind: "semantic", content: "Refunds need a receipt." });
-
-  const port: ConsolidationApplyPort = {
-    takePriorBundle: (label) => memory.exportSnapshot({ label }),
-    restoreFromBundle: async (bundle) => { await memory.restoreSnapshot(bundle); },
-    putRecord: (record) => memory.applyConsolidationWrite(record),
-    deleteRecord: (id) => memory.delete(id),
-    listRecords: (filter) => memory.list(filter)
-  };
-  const now = new Date(Date.now() + 3 * 86_400_000).toISOString();
-  const pressure = async () =>
-    createMemoryRestCyclePressureFromBundle(await memory.exportSnapshot(), { now });
-  const approvePlan = (plan: MemoryConsolidationPlan): MemoryConsolidationPlan => {
-    const gates = plan.gates.map((gate) =>
-      gate.name === "operator_review_required" ? { ...gate, status: "passed" as const } : gate);
-    const ready = gates.every((gate) => gate.status === "passed");
-    return { ...plan, gates, status: ready ? "ready" : plan.status, reviewerId: "ops-lead" };
-  };
-  const config: RestCycleRunnerConfig = { minIntervalMs: 3_600_000, approvePlan };
-
-  const dryRunner = new MemoryRestCycleRunner(pressure, () => now, config);
-  const dry = await dryRunner.tick(undefined, false);
-  const tooSoon = await dryRunner.tick(now, false);
-  const busy = await dryRunner.tick(undefined, true);
-  const runner = new MemoryRestCycleRunner(pressure, () => now, {
-    ...config,
-    applyEnabled: true,
-    store: port
-  });
-  const applied = await runner.tick(undefined, false);
-  const kinds = (await memory.list()).map((record) => record.kind ?? "working");
-
-  console.log(`dry run: ${dry.schedulerDecision?.verdict}, ${dry.consolidationReceipt?.outcome}`);
-  console.log(`same hour: skipped, ${tooSoon.skipReason}`);
-  console.log(`second argument true: skipped, ${busy.skipReason}`);
-  const kept = applied.rollbackRef !== undefined;
-  console.log(`apply: ${applied.consolidationReceipt?.outcome}, rollback kept: ${kept}`);
-  console.log(`kinds now: ${kinds.join(", ")}`);
-  return { dry, tooSoon, busy, applied, kinds };
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/memory/consolidation-and-snapshots/rest-cycle-runner.ts#L3-L56` · Tested by: `examples/docs/memory/consolidation-and-snapshots/rest-cycle-runner.test.ts`
-
-</div>
-
-1. The store port the apply step writes through. `applyConsolidationWrite` keeps each record's id, so the plan's references and the rollback bundle stay valid.
-2. Three days on, so the drafts count as stale working memory.
-3. The person-in-the-loop step: a reviewer attests the pending `operator_review_required` gate. The runner never passes a gate itself.
-4. No `applyEnabled`: the plan is checked and diffed, and nothing is written.
-5. A tick within `minIntervalMs` of the last one is skipped before any pressure is read.
-6. A second argument of `true` skips the tick: pass it while a user is active.
-7. With `applyEnabled` and the port, the plan is applied after a snapshot is taken for rollback.
-
-```bash
-node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/memory/consolidation-and-snapshots/rest-cycle-runner.ts
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source test: `examples/docs/memory/consolidation-and-snapshots/rest-cycle-runner.test.ts`
-
-</div>
-
-Output (checked in CI):
-
-```text
-dry run: due, dry_run
-same hour: skipped, interval_not_elapsed
-second argument true: skipped, not_idle
-apply: applied, rollback kept: true
-kinds now: episodic, episodic, episodic, semantic
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-The apply archived the three drafts, which are now `episodic`; the semantic fact was not touched.
-
-- **Use it** for a long-lived service that should consolidate on its own between requests, with a person's attestation and a rollback bundle on every apply.
-- **Do not use it** for one pass from the shell: `omega memory rest-cycle` runs one tick through the same runner ([Memory CLI](/docs/omega/memory/cli#rest-cycle)). For a pass that only writes a receipt, use `runMemoryConsolidationCycle` above.
-- **What it does not do.** It never schedules itself: your worker calls `tick`. It never lifts a failed gate, and a plan whose status is not `ready` is `blocked` at apply.
-
-<details>
-<summary>Source</summary>
-
-The runner, its defaults and the skip reasons are `packages/core/src/memory-rest-cycle-runner.ts:202-258` and `packages/core/src/memory-rest-cycle-runner.ts:287-481`; the scheduler's gates and default thresholds are `decideRestCycle` (`packages/core/src/memory-rest-cycle-scheduler.ts:86-93`, `packages/core/src/memory-rest-cycle-scheduler.ts:194-324`). The apply step blocks a plan that is not `ready` (`packages/memory/src/memory-consolidation-apply.ts:317-326`). `examples/docs/memory/consolidation-and-snapshots/rest-cycle-runner.test.ts` pins the dry run, both skips, the apply, the blocked plan, the not-due case and the mismatch.
-
-</details>
-
-#### `RestCycleRunnerConfig`
-
-| Name | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `minIntervalMs` | `number` | No | — | Minimum milliseconds between consecutive ticks. `shouldTick` returns false if `now - lastTickAt < minIntervalMs`. Default: 60_000 (1 minute). |
-| `applyEnabled` | `boolean` | No | `false` | When `true`, the runner calls `applyConsolidation` with `apply: true` and a real store port, materializing mutations. Default: `false` (dry-run only). |
-| `store` | `ConsolidationApplyPort` | No | — | Injected store port, required when `applyEnabled: true`. If `applyEnabled` is true and this is absent, the apply step is fail-closed (consolidation-apply's own gate blocks it). |
-| `schedulerThresholds` | `RestCycleSchedulerThresholds` | No | — | Scheduler thresholds forwarded verbatim to `decideRestCycle`. |
-| `sleepDaemonSchedule` | `RestCycleSleepDaemonSchedule` | No | — | Optional sleep-daemon cadence. Default-OFF: when omitted, the runner never constructs or calls the sleep daemon. |
-| `actorId` | `string` | No | — | Optional actor id written into the apply receipt. |
-| `metadata` | `JsonObject` | No | — | Optional metadata written into the tick receipt. |
-| `approvePlan` | `(plan: MemoryConsolidationPlan) => MemoryConsolidationPlan` | No | — | Optional person-in-the-loop step: receives the scheduler's proposed plan and returns the plan to apply (for example with a reviewer's attestation recorded). The runner never lifts a failed gate itself. |
-| `verifyPlan` | `(plan) => …` | No | — | Optional pre-apply check, run only when `applyEnabled`: returns the reasons the plan does not match the store it is about to change (a plan names records by id). Any reason makes the tick throw a `RestCyclePlanMismatchError` before anything is written. |
-
-- `minIntervalMs` (default `60_000`): a tick sooner than this after `lastTickAt` is skipped with `interval_not_elapsed`, before any pressure is read.
-- `applyEnabled` (default `false`) and `store`: an apply writes through the `ConsolidationApplyPort` in `store`. Without `applyEnabled`, every due tick is a dry run; with it and no `store`, the apply is blocked.
-- `schedulerThresholds`: when a pass is due. By default that takes at least 3 stale working records (or 5 procedural promotions), 1 action, and the whole interval elapsed.
-- `approvePlan`: receives the proposed plan and returns the one to apply, for example with a reviewer's attestation.
-- `verifyPlan`: before an apply, returns the reasons the plan does not match the store; any reason throws `RestCyclePlanMismatchError` and nothing is written.
-- `sleepDaemonSchedule`: the cadence `runScheduledSleepCheck` uses (below).
-- `actorId` and `metadata`: written into the receipts.
-
-#### `RestCycleScheduledSleepCheckOptions`
-
-`runner.runScheduledSleepCheck(state, options)` runs one sleep-daemon check with the runner's pressure provider, clock, thresholds, `applyEnabled`, `store`, `actorId` and `metadata`. `state` comes from `createDaemonState()` and counts checks and sleeps across calls. The result is `slept: true` with a sleep receipt, or `slept: false` with an `awakeReason`.
-
-| Name | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `schedule` | `RestCycleSleepDaemonSchedule` | No | — | Per-call schedule override. When omitted, the runner config's `sleepDaemonSchedule` is used. When neither exists, the call is no-op. |
-| `idle` | `boolean` | No | — | Per-check idle override. Wins over `schedule.idle`. |
-| `clock` | `RunnerClock` | No | — | Per-check deterministic clock override. |
-| `memories` | [`MemoryRecord[]`](/docs/omega/memory/concepts#the-memory-record) | No | — | Optional memory population forwarded to the sleep daemon's reconciliation step when a sleep actually fires. |
-
-- `schedule` replaces `sleepDaemonSchedule` for one call. With neither, the call returns `undefined`, reads no pressure and leaves `state` as it was.
-- `idle: true` suppresses the check, like `true` as the second argument of `tick`, and the result's `awakeReason` is `idle_suppressed`. It wins over `schedule.idle`.
-- `clock` replaces the runner's clock for one check.
-- `memories` goes to the daemon's reconciliation step when a sleep fires.
-- **Do not use it** to apply a reviewed plan. It does not pass `approvePlan` or `verifyPlan` to the daemon, so a plan that needs a reviewer is blocked, and the check reports `pressure_not_due` even when pressure is due. A plan that archives, writes, promotes, prunes or replays a record, or holds a conflict to review, always needs one, so use `tick` for any pass that should change the store.
-
-<details>
-<summary>Source</summary>
-
-`runScheduledSleepCheck` returns early without a schedule and builds the daemon from the runner's config (`packages/core/src/memory-rest-cycle-runner.ts:442-479`). The daemon's own runner gets no `approvePlan` or `verifyPlan` (`packages/core/src/sleep-daemon.ts:335-342`), and a blocked consolidation is reported as `pressure_not_due` (`packages/core/src/sleep-daemon.ts:407-420`). `memories` reaches `reconcileMemory` only after a sleep fires (`packages/core/src/sleep-daemon.ts:435-445`). The review gate is pending whenever a plan has a mutating action (`packages/memory/src/stores/memory.ts:8310-8316`). `examples/docs/memory/consolidation-and-snapshots/rest-cycle-runner.test.ts` pins the call without a schedule, `idle`, and a due plan that the check does not sleep on while `tick` does.
-
-</details>
-
 ### Other entry points
 
 - `createMemoryConsolidationPlanForRecordWrite(bundle, record)` plans one record write, so a governed write goes through the same receipt and apply steps.
-- `applyConsolidation({ plan, store })` applies a `ready` plan through a small store port and returns a bundle that `rollbackConsolidation` restores. It checks only the plan's own status, not receipts or rehearsals.
+- `applyConsolidation({ plan, store, apply: true })` writes through the supplied port; omitting `apply: true` is a dry run. It checks the plan's `ready` status, rollback reference, store presence and mutable actions, but does not itself validate receipts or rehearsals. With the built-in batch-capable file-store port, it also checks the plan against the current records under the lock and captures the prior bundle there. A successful receipt supports an explicit `rollbackConsolidation` call; a stale-plan refusal writes nothing and carries no rollback bundle.
 - `FileMemoryConsolidationRollbackApplyStore` and `InMemoryMemoryConsolidationRollbackApplyStore` keep rollback results, and `createMemoryConsolidationRollbackApplyProofReceipt(result)` turns one into a proof receipt for release evidence.
 - `MemorySnapshotBundleStore` serves a bundle as a read-only store, for inspecting a snapshot with the ordinary read calls.
 
 <details>
 <summary>Source</summary>
 
-The pipeline is `packages/memory/src/stores/memory.ts:4891-6139`, the scheduled cycle `runMemoryConsolidationCycle` (`packages/memory/src/stores/memory.ts:6338-6459`), and the port-based apply `applyConsolidation` and `rollbackConsolidation` (`packages/memory/src/memory-consolidation-apply.ts:300-498`). The bundle store and the receipt and result stores are `packages/memory/src/stores/memory.ts:3855-4246`.
+The pipeline is `packages/memory/src/stores/memory.ts:4891-6139`, the scheduled cycle `runMemoryConsolidationCycle` (`packages/memory/src/stores/memory.ts:6338-6459`), and the port-based apply `applyConsolidation` and `rollbackConsolidation` (`packages/memory/src/memory-consolidation-apply.ts:300-498`). The atomic port's receipt/error path is `packages/memory/src/memory-consolidation-apply.ts:937-1009`; its locked guard and prior-bundle capture are `packages/memory/src/stores/memory.ts:13459-13518`. The bundle store and the receipt and result stores are `packages/memory/src/stores/memory.ts:3855-4246`.
 
 </details>
 
@@ -728,7 +562,7 @@ The pipeline is `packages/memory/src/stores/memory.ts:4891-6139`, the scheduled 
 | --- | --- | --- |
 | `MemoryMgmtError` | `MMG_INVALID_SCOPE` | A cycle or export without a scope id |
 | `MemoryMgmtError` | `MMG_INVALID_POLICY` | A negative or non-integer compaction setting, or a clock that is not an ISO time |
-| `MemoryMgmtError` | `MMG_UNSUPPORTED_IMPORT_MODE`, `MMG_INVALID_BUNDLE`, `MMG_UNSUPPORTED_FORMAT`, `MMG_BUNDLE_TAMPERED`, `MMG_SOURCE_CHAIN_BROKEN` | An import that is not `restore`, a malformed or unknown bundle, an edited bundle, or one exported from a broken chain |
+| `MemoryMgmtError` | `MMG_UNSUPPORTED_IMPORT_MODE`, `MMG_INVALID_BUNDLE`, `MMG_UNSUPPORTED_FORMAT`, `MMG_BUNDLE_TAMPERED`, `MMG_SOURCE_CHAIN_BROKEN` | An import that is not `restore`, a malformed or unknown bundle, a bundle whose content does not match its unkeyed hash, or one whose embedded source-chain result reports a break |
 | `RangeError` | none | A record-store option out of range: an unparseable `now`, a negative age, a threshold outside 0 to 1, an empty `scheduleId`, an unknown `mode` |
 
 The event-log functions decide on one snapshot of the log, then write through `append`, so a refused call writes nothing. The record-store steps do not throw on a missing review or piece of evidence: they return `held` or `blocked` with the check that failed, and write nothing. Nothing is retried.
@@ -746,14 +580,16 @@ The codes are `MemoryMgmtErrorCode` (`packages/memory/src/mgmt/types.ts:49-56`),
 
 - `restoreSnapshot` refuses a bundle whose content does not match its fingerprint, but the fingerprint is unkeyed: someone who edits a bundle can recompute it. Keep a hash of each backup outside the bundle.
 - A restore replaces the whole store, and it copies the restored bundle, content included, into the operation log. Snapshots and backups keep erased content. See [known issues](/docs/omega/help/known-issues#erasure-stops-at-the-store).
+- `applyMemoryConsolidationReceipt` and `applyMemoryConsolidationRollback` condition their candidate restore on the state checked under the store's lock or transaction. A conflict reruns those checks; after three conflicts they return a failed `store_unchanged_during_apply` check instead of applying the candidate restore. A custom connector must enforce `expectedStateFingerprint` for this protection. This is a different API from the port-based `applyConsolidation` and its explicit `rollbackConsolidation`: the built-in batch path does not automatically restore on a generic error, while explicit rollback can overwrite later unrelated writes. See [known issues](/docs/omega/help/known-issues#consolidation-applies-through-a-custom-memory-connector-can-lose-a-concurrent-write).
+- A consolidation receipt or a snapshot bundle saved by an earlier version names no organization for its records. See [known issues](/docs/omega/help/known-issues#a-receipt-or-snapshot-bundle-saved-by-an-earlier-version-names-no-organization).
 - `runConsolidationCycle` matches a scope on every tenancy field, but `compactLowValueMemories` and `exportScope` match its `id` only.
 - A cycle summarises only byte-identical content unless you supply embeddings, and a summary takes the first member's text rather than writing a new one.
 - `SqliteVectorMemoryStore` and the external backends have no snapshots.
-- Nothing runs a cycle, compaction or export on a schedule by itself; you call it. `MemoryRestCycleRunner` is a loop body, not a scheduler.
-- The runner's `tick(lastTickAt, busy)` skips when its second argument is `true` and reports the skip as `not_idle`: pass `true` while a user is active, not when the system is idle.
-- `runScheduledSleepCheck` ignores the runner's `approvePlan` and `verifyPlan`, so it never sleeps on a plan that needs a reviewer, and it reports that plan as `pressure_not_due`.
+- Nothing runs a cycle, compaction or export on a schedule by itself; you call it.
 
 </Warning>
+
+Known limitation: Earlier memory bundles and snapshots can retain content that was later removed from the live store. A subsequent import or snapshot restore can reintroduce that content. Do not treat bundle verification as proof of an across-surface privacy-erasure guarantee.
 
 ## Related
 
@@ -793,4 +629,4 @@ snapshots and consolidation from the command line.
 
 ---
 
-*Generated from `docs/public-docs/memory/consolidation-and-snapshots.md` in the Omega repository (future-agi/omega) at commit `69d5fd458d63`.*
+*Generated from `docs/public-docs/memory/consolidation-and-snapshots.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

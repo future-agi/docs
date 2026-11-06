@@ -39,34 +39,55 @@ Read this page to look up an option. The use cases, each with a tested example, 
 
 ## RuntimeToolForgeOptions
 
-`new RuntimeToolForge(options)` builds the forge. Pass it as the `toolForgeEngine` run option and the model gets `forge_tool` and `improve_tool`, or call its methods from your own code.
+`new RuntimeToolForge(options)` builds the forge. Pass it as the `toolForgeEngine` run option and the model gets `forge_tool`, and `improve_tool` when the forge can repair (`selfHeal` with `health` and a `store`), or call its methods from your own code.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `codegen` | `IterativeCodegenPort` | Yes | — | Writes the code, self-tests and input schema of a tool for a capability gap. Required: it is the only part of the forge that calls a model. |
 | `diagnose` | `DiagnosePort` | No | — | Explains why a round's tests failed and patches the code before the next round. When absent, the same code is re-emitted, so a forge that never passes stops at `maxIterations`. |
 | `maxIterations` | `number` | No | `4` | The most write-and-test rounds one `forge()` call makes before it gives up. |
-| `maxForgesPerRun` | `number` | No | `3` | The most `forge()` calls that actually try to build a tool in one run, to cap cost. |
-| `store` | `ForgedToolStore` | No | — | A durable store for forged tools. When set, tools adopted in earlier runs are compiled and registered at construction (callable from the first turn), and each newly adopted or refined tool is saved. When absent, forged tools live in memory only and are lost when the process exits. |
+| `maxForgesPerRun` | `number` | No | `3` | The most `forge()` calls that try to build a tool in one run, to cap cost. A run begins at `beginRun()`, which the runtime calls before each run's first model request (not when the run resumes a suspended tool-call turn); a refused forge says the run's budget is spent and asks no writer. |
+| `store` | `ForgedToolStore` | No | — | A configured store for forged tools. When set, tools adopted in earlier runs are compiled and registered at construction; each run offers them from its first model request (an explicit tool list is extended with them), unless another tool holds the name. Adopted or refined tools are saved; without a store they are lost at exit. |
 | `now` | `() => string` | No | — | Injected clock for the persisted record timestamp. Defaults to wall-clock. |
-| `health` | `ToolHealthLedger` | No | — | Records the outcome (ok, empty or error) of every call to an adopted tool, so self-healing can see which tools fail in use. When absent, tool health is not tracked. |
-| `selfHeal` | `boolean` | No | `false` | Makes `forge()` also repair tools that `health` shows failing, and retire a tool after `maxRepairAttempts` failed repairs. It needs both `health` and `store`. |
+| `health` | `ToolHealthLedger` | No | — | Records the outcome (ok, empty or error) of every call to a tool this forge attaches, so self-healing can see which tools fail in use and the runtime's offer can say how often a tool failed. A throw, or a returned `{ ok: false }` or set `error`, is an error. When absent, tool health is not tracked. |
+| `selfHeal` | `boolean` | No | `false` | Makes `forge()` also repair tools that `health` shows failing, and retire a tool after `maxRepairAttempts` failed repairs. It needs both `health` and `store`; with all three, `canRepair()` is true and the runtime offers `improve_tool`. |
 | `unhealthyThreshold` | `number` | No | `0.5` | The share of empty or failed calls above which a tool counts as unhealthy and is repaired. |
-| `unhealthyMinCalls` | `number` | No | `5` | The fewest recorded calls before a tool's health is acted on, so a few early failures do not trigger a repair. |
+| `unhealthyMinCalls` | `number` | No | `5` | The fewest observations (recorded calls plus `empty_result_consumed` trips) before a tool's health is acted on, so a few early failures do not trigger a repair. The offer's failure note (`(N of M recorded calls failed)`) does not wait for it. |
 | `maxRepairAttempts` | `number` | No | `2` | How many repairs a still-unhealthy tool gets before it is retired. |
 | `embedder` | `MemoryEmbedder` | No | — | The embedder for the forge's skill library, which finds earlier forged tools similar to a new gap to prime the code writer. When absent, a deterministic character-based stand-in (`createForgeEmbedder()`). |
 | `sandbox` | `Sandbox` | No | — | A real `Sandbox` (such as a `LocalSandbox` or `DockerSandbox`) in which tools that declare `runtime: "sandbox"` are tested and run as subprocesses, so they can use installed packages, files and the network. When absent, such a forge is rejected and saved sandbox tools are not registered. |
-| `pureBodiesInSandbox` | `boolean` | No | `false` | Test and run "pure" JavaScript bodies (the default codegen output, otherwise compiled with `new Function` in this process) as `node` subprocesses in `sandbox`, the same way a `runtime: "sandbox"`, `language: "node"` tool runs. Persisted pure tools are restored the same way. A forged body then cannot read this process's environment or globals. Requires `sandbox` (the constructor throws without one) and a `node` on the sandbox's PATH. The eval-shim check and the non-empty probe on a schema-built input still run, in the sandbox, and an adopted tool is saved as a plain record, so a forge without a sandbox restores it in process. Cannot be combined with `governedAdmission`, whose probe runs the body in this process (the constructor throws). |
-| `governedAdmission` | `ForgeGovernedAdmission` | No | — | Sends each newly forged tool through the promotion engine before it is adopted. When set, the engine measures the tool, `decidePromotion` decides, the decision is recorded in the durable ledger, and the tool is saved to `store` only on a receipt-backed promote. It requires `store`. |
+| `pureBodiesInSandbox` | `boolean` | No | `false` | Test and run "pure" JavaScript bodies (the default codegen output, otherwise compiled in this process in a `node:vm` context where code generation from strings is off) as `node` subprocesses in `sandbox`, the same way a `runtime: "sandbox"`, `language: "node"` tool runs. Persisted pure tools are restored the same way. A forged body then cannot read this process's environment, and its node runs with `--disallow-code-generation-from-strings` and without `WebAssembly` (`--no-expose-wasm`; `--jitless` on node 24+). Requires `sandbox` (the constructor throws without one) and a `node` on the sandbox's PATH. The eval-shim check and the admission probe still run, the probe in the sandbox, and an adopted tool is saved as a plain record, so a forge without a sandbox restores it in process. Cannot be combined with `governedAdmission`, whose probe runs the body in this process (the constructor throws). |
+| `governedAdmission` | `ForgeGovernedAdmission` | No | — | Sends each newly forged tool through the promotion engine before it is adopted. When set, the engine measures the tool, `decidePromotion` decides, the decision is recorded in the promotion ledger, and the tool is saved to `store` only on a receipt-backed promote. It requires `store`. |
+| `forgedToolApproval` | [`ToolApprovalPolicy`](/docs/omega/components/approvals-and-hitl#toolapprovalpolicy) | No | `always` | The approval policy of every tool this forge attaches: the tools it restores from `store` (with a shared store, teammates' code), the tools it adopts, and a tool a failed repair puts back. Each gets the forged annotations of `attachedToolAnnotations` with this policy, a stored record that runs in this process is compiled only at its first approved call, and the forge's registry refuses a tool with no annotations (`UnannotatedToolRefusedError`). `{ mode: "never", reason }` lets them run unasked. With `governedAdmission` it defaults to `always`. Without either, the tools carry no annotations, so they run unasked unless the runtime's `unannotatedTools` is `"ask"`. |
 
 - **`codegen`** (required) writes a tool for a gap: its code, a description, tests and an input schema. The forge calls `codegen.generate` once per `forge()` call. It passes the gap, the adopted tools most similar to it, and, when it repairs a tool, the measured health issue. It is the only part of the forge that calls a model. `createIterativeCodegenFromProvider` builds one from any provider; [The code writer's contract](#the-code-writers-contract) has the shapes.
 - **`diagnose`** runs after each failed round except the last. Its patched code, and its patched tests when it gives them, are what the next round tests; the writer is not asked again. Without it the same code and tests run again, so a tool that fails its first round never passes. `createDiagnoseFromProvider` builds one from a provider.
 - **`maxIterations`** (default 4) is the number of test rounds in one `forge()` call.
-- **`maxForgesPerRun`** (default 3) counts the `forge()` calls that try to build a tool. After that, `forge()` returns `forge-budget-exhausted` without calling the writer. An empty capability and a repair do not count. The count lives on the forge object and a runtime keeps the forge it was given, so build a new forge to start a new count.
-- **`store`** saves each adopted tool. A forge built on a store compiles and registers the saved tools when it is constructed, except retired ones. **`now`** stamps `updatedAt` on each saved record; the default is the wall clock. See [Stores and records](#stores-and-records).
-- **`health`**, a `ToolHealthLedger`, counts every call of an adopted tool as ok, empty or an error.
+- **`maxForgesPerRun`** (default 3) counts the `forge()` calls that try to build a tool in one run.
+
+  After that, `forge()` returns `forge-budget-exhausted` without calling the writer, and its reason is `this run's forge budget is spent, so the code writer was not asked (3)`.
+
+  An empty capability, a repair, and a `forge_tool` call for a name already in use (answered before `forge()` runs) do not count; a direct `forge()` call for a name the forge holds does, and asks the writer.
+
+  The runtime calls `beginRun()` before each run's first model request, which sets the count back to 0, so every run of a runtime (each turn of a chat session, each request an app serves) has the whole budget.
+
+  A run that resumes a tool-call turn an approval suspended (`pendingToolTurn`) keeps its count.
+
+  Runs that share one forge at once, nested ones included, share one count, and each one's start resets it.
+
+  Without a runtime, call `beginRun()` yourself.
+- **`store`** saves each adopted tool. A forge built on a store compiles and registers the saved tools when it is constructed. It skips retired ones, and the untested stub an earlier version saved ([Stores and records](#stores-and-records)). **`now`** stamps `updatedAt` on each saved record; the default is the wall clock. See [Stores and records](#stores-and-records).
+- **`health`**, a `ToolHealthLedger`, counts every call of a tool the forge attaches as ok, empty or an error. A call whose body throws, or returns `{ ok: false }` or a set `error`, is an error, and it fails: `execute` rejects with `ForgedToolCallError`, so the runtime's `ToolResult` is `ok: false` and `toolSkill` records a failure. Before each run the runtime reads the ledger, and a tool with failed calls is offered with `(N of M recorded calls failed)` after its description.
 - **`selfHeal`** (default `false`) makes each `forge()` call, and `runHealthPass()`, first repair the tools the ledger shows failing. A repair asks the writer again under the same name, with the health issue as its first prior failure. The new code must pass the same checks and the tests the writer returns this time. The original tests are not kept, because a `ForgedToolRecord` has no tests. A repair also skips `governedAdmission`: the new version is saved with no ledger decision.
-- **`unhealthyMinCalls`** (default 5) and **`unhealthyThreshold`** (default 0.5) define failing: at least that many observations, and more than that share of them empty or errors. After **`maxRepairAttempts`** (default 2) repairs, a tool that is still failing is retired: unregistered, and kept in the store marked `retired`. `selfHeal` needs both `health` and `store`; without them the pass does nothing and `improve_tool` only reports the failing tools.
+- **`unhealthyMinCalls`** (default 5) and **`unhealthyThreshold`** (default 0.5) define failing: at least `unhealthyMinCalls` observations (recorded calls plus `empty_result_consumed` trips), and more than `unhealthyThreshold` of them empty calls, failed calls or such trips.
+
+  The offer's failure note does not wait for `unhealthyMinCalls`.
+
+  After **`maxRepairAttempts`** (default 2) repairs, a tool that is still failing is retired: unregistered, and kept in the store marked `retired`.
+
+  `selfHeal` needs both `health` and `store`; without them the pass does nothing, `canRepair()` is false, and the runtime does not offer `improve_tool`.
+
+  An `improve_tool` you build yourself with `createImproveTool` then only reports the failing tools.
 
 <CodeBlock title={"examples/docs/components/tool-forge/options/runtime-tool-forge-options/self-heal.ts"} language="ts">
 
@@ -169,7 +190,7 @@ Output checked in CI
 
 The ledger never resets its counts, so after the repair the three empty calls still count, and the second pass retires the tool with its one repair spent. The repair wrote the same code, so the saved version stays 1.
 
-- **`embedder`** indexes the tools this forge adopted, and the saved ones, in its skill library. Before each `generate` call the forge retrieves the five entries most similar to the gap's capability and reason and passes them to the writer, which lists them in its prompt. The default embedder compares character codes, so it ranks by spelling; an embedder that understands the words ranks by meaning:
+- **`embedder`** indexes the tools this forge adopted, and the saved ones, in its skill library. Before each `generate` call the forge retrieves the five entries most similar to the gap's capability and reason and passes them to the writer, which lists them in its prompt. The default embedder compares character codes, so it ranks by spelling, and the CLI's forges keep it unless `OMEGA_SEMANTIC_RECALL=1` is set ([In the terminal](#in-the-terminal)); an embedder that understands the words ranks by meaning:
 
 <CodeBlock title={"examples/docs/components/tool-forge/peer-priming.ts"} language="ts">
 
@@ -238,23 +259,37 @@ Output checked in CI
 </div>
 
 - **`sandbox`** tests and runs a tool whose writer set `runtime: "sandbox"` as a subprocess in that sandbox. For such a tool the in-process checks below are skipped, except that a `node` body is still refused when it is an eval shim; every test must pass in the sandbox. Without a sandbox it is refused, and a saved one is not registered. Build the sandbox with `inheritEnv: false`. [Tools that run in a sandbox](/docs/omega/components/tool-forge#tools-that-run-in-a-sandbox) has the example.
-- **`pureBodiesInSandbox`** (default `false`) moves plain JavaScript tools into that sandbox too: their tests, the eval-shim check, the non-empty probe on a schema-built input, and their calls run as `node` subprocesses, so a forged body cannot read your process's environment. An adopted tool is still saved as a plain record: a forge with this option restores it into the sandbox, and a forge without a sandbox restores it in process. It needs `sandbox`, and it cannot be combined with `governedAdmission`, whose probe runs the body in your process; the constructor throws in both cases.
+- **`pureBodiesInSandbox`** (default `false`) moves plain JavaScript tools into that sandbox too: their tests, the eval-shim check, the admission probe, and their calls run as `node` subprocesses, so a forged body cannot read your process's environment. An adopted tool is still saved as a plain record: a forge with this option restores it into the sandbox, and a forge without a sandbox restores it in process. It needs `sandbox`, and it cannot be combined with `governedAdmission`, whose probe runs the body in your process; the constructor throws in both cases.
 - **`governedAdmission`** sends each newly forged tool that passed its tests through measured admission, which records each decision in the promotion ledger and saves the tool only on a promote. It needs `store`; without one every tool is refused and unregistered. A repair by `selfHeal` does not pass through it: the repaired code is saved with no ledger decision. See [Admission](#admission).
+- **`forgedToolApproval`** is the approval policy of every tool the forge attaches. That covers the tools it restores from `store` when it is built, which with a shared store are teammates' code, the tools it adopts, and a tool a failed repair puts back. With `governedAdmission` it defaults to `always`, a restored record that runs in your process compiles only at its first approved call, and the forge's registry refuses a tool with no annotations. Without either option the tools run unasked unless the runtime's `unannotatedTools` is `"ask"`.
+- **`annotations.metadata.codeSha256`**: with a policy, each tool the forge attaches carries the SHA-256 of the code it runs, so an approval handler can show which code it approves. `omega code-worker --forge-governed` shows it on its prompt.
 
 The forge's methods:
 
 - `forge(input)` builds one tool.
-- `registeredTools()` and `getRegisteredTool(name)` return the adopted tools as callable `ToolDefinition` objects.
-- `forgesUsed` is the budget count.
+- `registeredTools()` and `getRegisteredTool(name)` return the tools the forge holds (restored from its store, and adopted since) as callable `ToolDefinition` objects.
+- `forgesUsed` is the budget count since `beginRun()`, which starts a run's budget; the runtime calls it before each run.
+- `canRepair()` is true with `selfHeal`, `health` and a `store`; the runtime offers `improve_tool` only then.
+- `toolHealth(name)` is the ledger's record of one tool, or undefined without `health`.
 - `unhealthyTools()` lists the tools the ledger shows failing.
-- `runHealthPass()` repairs and retires, and returns the names it `repaired`, `retired` and `skipped`.
+- `runHealthPass()` repairs and retires, and returns the names it `repaired`, `retired` and `skipped`, and `failed`: each repair that adopted nothing, with its `reason` (its name is in `skipped` too). A tool whose repair failed keeps its previous version.
 
-The runtime registers two tools built from the forge. The one made by `createForgeTool({ forge })` is `forge_tool`, which takes `capability` and `reason`. The one made by `createImproveTool({ forge })` is `improve_tool`, which takes an optional `reason` that nothing reads. Their one option is on [Self-improvement](/docs/omega/production/self-improvement#the-tool-forge).
+The runtime registers the tools built from the forge.
+
+The tool made by `createForgeTool({ forge })` is `forge_tool`, taking `capability` and `reason`. Before the forge runs, a capability whose tool name is in use receives `adopted: false` without a writer call. The answer is: `already available: <name>; call it` when the forge holds that tool, `name taken by another tool, "<name>"; forge it under another capability name` when another tool holds the name.
+
+The name is `toToolName(capability)`.
+
+The one made by `createImproveTool({ forge })` is `improve_tool`, registered only when `canRepair()` is true, which takes an optional `reason` that nothing reads.
+
+Its message names each failed repair and why, and each unhealthy tool no repair ran for because it is retired or has no saved record.
+
+Their one option is on [Self-improvement](/docs/omega/production/self-improvement#the-tool-forge).
 
 <details>
 <summary>Source</summary>
 
-The options and defaults (`packages/core/src/runtime-tool-forge.ts:99-204`, `packages/core/src/runtime-tool-forge.ts:237-238`); construction, which registers saved tools that are not retired (`packages/core/src/runtime-tool-forge.ts:954-995`); `forge()`, with the health pass, the budget and the loop configuration (`packages/core/src/runtime-tool-forge.ts:1061-1203`); the health pass, repair and retirement (`packages/core/src/runtime-tool-forge.ts:1283-1432`); a repair asks the writer again, runs the loop on the tests of the new reply and saves without the governed path (`packages/core/src/runtime-tool-forge.ts:1334-1416`); a saved record has no tests (`packages/core/src/forged-tool-persistence.ts:27-60`). The writer is asked only in round 1; later rounds test the diagnosis's patch (`packages/core/src/tool-forge-loop.ts:455-467`, `packages/core/src/tool-forge-loop.ts:639-648`), and the library retrieval takes five entries by default (`packages/core/src/tool-forge-loop.ts:429`). The two tools (`packages/core/src/forge-tool.ts:95-222`).
+The options and defaults (`packages/core/src/runtime-tool-forge.ts:100-205`, `packages/core/src/runtime-tool-forge.ts:256-257`); `forgedToolApproval`, its default with `governedAdmission` and the governed registry (`packages/core/src/runtime-tool-forge.ts:208-224`, `packages/core/src/runtime-tool-forge.ts:1006-1007`), each tool's annotations, with its code's SHA-256 (`packages/core/src/runtime-tool-forge.ts:882`, `packages/core/src/attached-tool-annotations.ts:55-63`), and a restored tool's deferred compile (`packages/core/src/runtime-tool-forge.ts:1035-1038`, `packages/core/src/forged-tool-restore.ts:29-55`); construction, which registers saved tools that are not retired (`packages/core/src/runtime-tool-forge.ts:981-1027`); `forge()`, with the health pass, the budget and the loop configuration (`packages/core/src/runtime-tool-forge.ts:1102-1245`); the health pass, repair and retirement (`packages/core/src/runtime-tool-forge.ts:1325-1475`); a repair asks the writer again, runs the loop on the tests of the new reply and saves without the governed path (`packages/core/src/runtime-tool-forge.ts:1376-1459`); the forge saves its records without tests (`packages/core/src/runtime-tool-forge.ts:1156-1167`, `packages/core/src/runtime-tool-forge.ts:1407-1418`). The writer is asked only in round 1; later rounds test the diagnosis's patch (`packages/core/src/tool-forge-loop.ts:455-467`, `packages/core/src/tool-forge-loop.ts:639-648`), and the library retrieval takes five entries by default (`packages/core/src/tool-forge-loop.ts:429`). The two tools (`packages/core/src/forge-tool.ts:95-222`), and the tools no repair ran for (`packages/core/src/forge-tool.ts:252-261`).
 
 </details>
 
@@ -268,19 +303,34 @@ The options and defaults (`packages/core/src/runtime-tool-forge.ts:99-204`, `pac
 | `reason` | `string` | Yes | — | Why the capability is needed, passed to the code writer with the gap. |
 | `turn` | `number` | Yes | — | The current turn number; it is part of the forged tool's id. |
 
-- **`capability`** names what the agent lacks, and becomes the tool's name: each character other than a letter, a digit or `_` becomes `_`, leading and trailing `_` are dropped, and the name is lowercased and cut to 64 characters. A capability that is empty after trimming forges nothing, reports `empty-capability` and costs no budget.
+- **`capability`** names what the agent lacks, and becomes the tool's name: each character other than a letter, a digit or `_` becomes `_`, leading and trailing `_` are dropped, and the name is lowercased and cut to 64 characters. A capability that is empty after trimming forges nothing, reports `empty-capability` and costs no budget. A capability whose name is one of Omega's own tools' (`reservedBuiltInToolNameReason`) forges nothing either, reports `reserved-name` and costs no budget.
 - **`reason`** reaches the code writer with the capability.
 - **`turn`** is part of the forge's internal ids. `forge_tool` always passes 0.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `adopted` | `boolean` | Yes | — | `true` when a tool passed its tests and checks and was registered in this call, and, with `governedAdmission`, promoted. |
+| `adopted` | `boolean` | Yes | — | `true` when a tool had at least one test, passed its tests and checks and was registered in this call, and, with `governedAdmission`, promoted. |
 | `forgesUsed` | `number` | Yes | — | The forge's budget count after this call. |
 | `hint` | `string` | No | — | After an adoption, the `[TOOL-FORGE]` line that tells the model the tool exists. |
 | `result` | `unknown` | Yes | — | The loop's record: each round's code, tests, failed tests and diagnosis, or `{ abandonedReason }`. |
 | `admission` | `ForgeGovernedAdmissionOutcome` | No | — | With `governedAdmission`: `admitted` and `reason`, plus the `decision` and `receipt` when a probe plan was built. |
+| `reason` | `string` | No | — | When `adopted` is `false`: why, in one sentence built from what ran (`forgeNotAdoptedReason`). |
+| `error` | `Error` | No | — | When the forge failed: `ForgeCodegenUnparseableError` or `ForgeNoTestsError`, or the error a step threw (`forge-error`). |
 
-`abandonedReason` is `empty-capability`, `forge-budget-exhausted` or `forge-error` from the forge, or `max-rounds`, `no-codegen`, `signature` or `registration` from the loop.
+`abandonedReason` is `empty-capability`, `reserved-name`, `forge-budget-exhausted` or `forge-error` from the forge, or `max-rounds`, `no-codegen`, `codegen-unparseable`, `no-tests`, `signature` or `registration` from the loop.
+
+A forge with nothing to test fails with a named error, and adopts, saves and attaches nothing:
+
+- `ForgeCodegenUnparseableError` (`code` `forge_codegen_unparseable`): the writer's reply could not be used. Its `detail` is `no-reply` (the provider threw; that error is its `cause`), `empty`, `not-json` or `no-code`.
+- `ForgeNoTestsError` (`code` `forge_no_tests`): there was no test to run, or none that could fail, and its `round` says when (except for `smoke-test`). Its `source` is one of:
+  - `reply`: no well-formed test;
+  - `diagnosis`: a diagnosis patched the tests to none;
+  - `cannot-fail`: every test is a `matches` with an empty `expected`, or every test is a `throws` and the input schema is empty;
+  - `smoke-test`: a toolkit `forge_tool` call whose `smokeTest` lacks an `input` or an `expected`.
+
+Both carry the `capability`, and `isForgeFailureError(value)` is true for either. `forge_tool` then returns `ok: false`, the error's name as `error`, and the `reason` in its message. When the forge ran and adopted nothing for another reason, it returns `ok: true` and the `reason`.
+
+The `reason` names failed tests only when the tests ran and failed. When another check refused the code (it did not compile, it only evaluates its input, it returned nothing for the made-up inputs, or the sandbox refused it), it says `a check refused it in round N` with that check's reason, and names no test.
 
 <CodeBlock title={"examples/docs/components/tool-forge/options/tool-forge-input/naming.ts"} language="ts">
 
@@ -361,7 +411,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`packages/core/src/runtime-tool-forge.ts:208-231`; the empty-capability and budget checks (`packages/core/src/runtime-tool-forge.ts:1085-1095`); the name (`packages/core/src/tool-forge.ts:292-294`, cut to 64 characters at `packages/core/src/runtime-tool-forge.ts:853`); `forge_tool` passes turn 0 (`packages/core/src/forge-tool.ts:131`).
+`packages/core/src/runtime-tool-forge.ts:227-250`; the empty-capability, reserved-name and budget checks (`packages/core/src/runtime-tool-forge.ts:1126-1136`, the names at `packages/core/src/built-in-tool-identity.ts:48-76`); the name (`packages/core/src/tool-forge.ts:292-294`, cut to 64 characters at `packages/core/src/runtime-tool-forge.ts:872`); `forge_tool` passes turn 0 (`packages/core/src/forge-tool.ts:131`).
 
 </details>
 
@@ -381,13 +431,13 @@ That is the `ToolCapabilityGap`. `RuntimeToolForge` passes `capability` and `rea
 | --- | --- | --- | --- | --- |
 | `code` | `string` | Yes | — | One function that takes one object, such as `function p95(input) { ... }`. |
 | `description` | `string` | Yes | — | What the tool does. The model reads it, and the forge's library embeds it. |
-| `tests` | `ForgedTest[]` | Yes | — | The writer's tests. The forge runs them; the code cannot report its own result. |
+| `tests` | `ForgedTest[]` | Yes | — | The writer's tests. The forge runs them; the code cannot report its own result. With none, the forge fails (`ForgeNoTestsError`). |
 | `inputSchema` | `JsonObject` | Yes | — | The `properties` of the tool's input, such as `{ samples: { type: "array" } }`. |
 | `runtime` | `"pure"` \| `"sandbox"` | No | `"pure"` | `"sandbox"` runs the tool as a subprocess in the forge's `sandbox`. |
 | `language` | `"python"` \| `"node"` | No | — | Required with `runtime: "sandbox"`: the interpreter the code is written for. |
 | `deps` | `string[]` | No | — | Packages the sandbox installs before a sandbox tool runs. |
 
-That is the `IterativeCodegenOutput`. A pure tool's code is compiled in your process with `new Function` and called with one object. A sandbox tool defines `function tool(input)` in Node.js or `def tool(input):` in Python, and prints JSON. The input schema is the properties map, not a whole schema: the tool offers `{ type: "object", properties: inputSchema }` to the model, with no `required` list. The writer may return a promise.
+That is the `IterativeCodegenOutput`. A pure tool's code is compiled in your process, in a `node:vm` context of its own where code generation from strings is off ([where forged code runs](#where-forged-code-runs)), and called with one object. A sandbox tool defines `function tool(input)` in Node.js or `def tool(input):` in Python, and prints JSON. The input schema is the properties map, not a whole schema: the tool offers `{ type: "object", properties: inputSchema }` to the model, with no `required` list. The writer may return a promise.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -410,18 +460,23 @@ That is the `DiagnoseOutput`. Both kinds are handled the same way: the next roun
 For a pure tool, the forge adds two checks that the writer's own tests cannot satisfy for it:
 
 - Before the tests, it refuses a body that only evaluates its input.
-- After the tests pass, it calls the tool with two inputs made from the input schema: strings `"a"` and `"ab"`, numbers 1 and 2, booleans, `[1]` and `[1, 2]`, `{ k: 1 }` and `{ k: 1, j: 2 }`. At least one call must return something that is not empty. The check is skipped when the schema has no properties, and a tool that returns a promise passes it.
+- After tests pass, the admission probe calls the tool with passing-test inputs, schema-declared values and two made-up inputs. These include strings `"a"` and `"ab"`, numbers 1 and 2, booleans, `[1]` and `[1, 2]`, `{ k: 1 }` and `{ k: 1, j: 2 }`. It needs a nonempty result; rules follow the example below.
 
-Before any test, the loop abandons a body with no function that takes a parameter (`no-codegen`).
+  A further probe then checks that the tool does not evaluate its string inputs as code, and refuses a tool that does.
+
+  The checks are skipped when the schema has no properties, and a tool that returns a promise in your process passes them.
+
+Before any test, the loop abandons a body with no function that takes a parameter (`no-codegen`), and fails a round with no tests (`no-tests`, `ForgeNoTestsError`): an empty suite would pass without running the code.
 
 <CodeBlock title={"examples/docs/components/tool-forge/options/code-writer-contract/tests-and-diagnosis.ts"} language="ts">
 
-```ts title="examples/docs/components/tool-forge/options/code-writer-contract/tests-and-diagnosis.ts#L4-L77"
+```ts title="examples/docs/components/tool-forge/options/code-writer-contract/tests-and-diagnosis.ts#L4-L81"
 import {
   RuntimeToolForge,
   type DiagnosePort,
   type ForgedTest,
-  type IterativeCodegenPort
+  type IterativeCodegenPort,
+  type JsonObject
 } from "@future-agi/omega-core";
 
 const SLUGIFY = "function slugify(input) { if (typeof input.text !== 'string') " +
@@ -461,15 +516,15 @@ const diagnose: DiagnosePort = (attempt) => {
 const STRICT = "function parse_semver(input) { const m = /^(\\d+)\\.(\\d+)\\.(\\d+)$/" +
   ".exec(input.version); if (!m) throw new Error('not a version'); " +
   "return { major: +m[1], minor: +m[2], patch: +m[3] }; }";
-const strictWriter: IterativeCodegenPort = {
+const strictWriter = (version: JsonObject): IterativeCodegenPort => ({
   generate: () => ({
     code: STRICT,
     description: "Parse a semantic version.",
     tests: [{ name: "1.4.2", input: { version: "1.4.2" }, assertion: "equals",
       expected: { major: 1, minor: 4, patch: 2 } }],
-    inputSchema: { version: { type: "string" } }
+    inputSchema: { version }
   })
-};
+});
 
 type Round = { verdict: string; failedTests: string[]; diagnosis?: { kind: string };
   sandboxResult: { reason?: string } };
@@ -484,10 +539,13 @@ export async function main() {
   lines.push(`adopted=${outcome.adopted}; writer called ${calls.generate}x, ` +
     `diagnosis called ${calls.diagnose}x`);
 
-  const strict = await new RuntimeToolForge({ codegen: strictWriter, maxIterations: 1 })
+  const strict = await new RuntimeToolForge({ codegen: strictWriter({ type: "string" }), maxIterations: 1 })
     .forge({ capability: "parse_semver", reason: "No version parser.", turn: 1 });
-  const reason = (strict.result as { rounds: Round[] }).rounds[0]!.sandboxResult.reason ?? "";
-  lines.push(`strict parser: adopted=${strict.adopted}; ${reason.split(" — ")[0]}`);
+  lines.push(`strict parser: adopted=${strict.adopted}`);
+  const example = await new RuntimeToolForge({ codegen: strictWriter({ type: "string", examples: ["1.4"] }),
+    maxIterations: 1 }).forge({ capability: "parse_semver", reason: "No version parser.", turn: 1 });
+  const reason = (example.result as { rounds: Round[] }).rounds[0]!.sandboxResult.reason ?? "";
+  lines.push(`strict parser, schema example "1.4": adopted=${example.adopted}; ${reason.split(",")[0]}`);
   for (const line of lines) console.log(line);
   return { lines, forge };
 }
@@ -497,7 +555,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/docs/components/tool-forge/options/code-writer-contract/tests-and-diagnosis.ts#L4-L77` · Tested by: `examples/docs/components/tool-forge/options/code-writer-contract/tests-and-diagnosis.test.ts`
+Source: `examples/docs/components/tool-forge/options/code-writer-contract/tests-and-diagnosis.ts#L4-L81` · Tested by: `examples/docs/components/tool-forge/options/code-writer-contract/tests-and-diagnosis.test.ts`
 
 </div>
 
@@ -508,6 +566,7 @@ Source: `examples/docs/components/tool-forge/options/code-writer-contract/tests-
 5. A `fix-call` diagnosis keeps the code and corrects the test.
 6. The writer is asked once; the diagnosis once per failed round.
 7. A strict parser: its test passes, and it throws on the made-up input `{ version: "a" }`.
+8. The same parser with a schema that declares the example `"1.4"`, on which it throws.
 
 Output (checked in CI):
 
@@ -515,7 +574,8 @@ Output (checked in CI):
 round 1: fail failed=[wrong expectation] diagnosis=fix-call
 round 2: pass
 adopted=true; writer called 1x, diagnosis called 1x
-strict parser: adopted=false; admission: forged tool produced empty/undefined output on every realistic probe derived from its inputSchema
+strict parser: adopted=true
+strict parser, schema example "1.4": adopted=false; admission probe: the tool returned an empty or undefined result
 ```
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
@@ -524,38 +584,144 @@ Output checked in CI
 
 </div>
 
-The strict parser is right to throw on `"a"`, and it is still refused: the made-up inputs cannot tell a strict tool from a broken one. Give such a tool a schema with no properties, or admit it with your own probes ([Admission](#admission)).
+The strict parser is right to throw on `"a"`, and it is adopted: once an `equals` test passed, a call that fails on a made-up input is inconclusive, and the probe goes by the tool's result on its tests' inputs. A value the schema declares is not made up, so the second parser, which throws on its own example, is refused. A probe refusal names no test as failed: the round's `failedTests` is empty and `sandboxResult.detail.probeReason` holds the reason.
 
-The made-up inputs follow the schema where they can. An `enum` gives one of its values. A type list such as `["number", "array"]`, or an `anyOf` or `oneOf`, uses its first branch that is not `null`. An array uses its `items` node, and an object uses its `properties`. A `pattern`, a format or a number range is not followed, so a tool that checks one can still be refused.
+The probe runs, in order, the inputs of the passing `equals` and `matches` tests, one input from the values the schema declares (`const`, `default`, the first of `examples`, the first of `enum`), and then the made-up inputs.
+
+The made-up inputs follow the schema where they can.
+
+An `enum` gives one of its values.
+
+A type list such as `["number", "array"]`, or an `anyOf` or `oneOf`, uses its first branch that is not `null`.
+
+An array uses its `items` node, and an object uses its `properties`.
+
+A `pattern`, a format or a number range is not followed; a tool that checks one throws on a made-up input, which counts against it only when no `equals` test passed.
+
+With its tests, the probe also refuses a tool whose distinct inputs, one untested, all return the same value (`admission probe: output does not depend on input`). Exceptions: two `equals` tests expect different values for different inputs, or a `throws` test passes beside an `equals` or `matches` test.
+
+When those inputs pass, a further probe checks that the tool does not evaluate its string inputs as code, and a tool that does is refused (`admission probe: the tool evaluates its input as code`).
+
+This probe and the eval-shim check are early messages.
+
+JavaScript enforcement happens where the body runs. Code generation from strings is off in your process; node's flag blocks `eval` and `new Function` in a sandbox. A body passing its input to them fails its tests before the probe sees it.
+
+A calculator that parses its arithmetic itself is adopted.
+
+In the sandbox (`pureBodiesInSandbox`) the probe runs the same way.
+
+A Python body can `eval`.
+
+Neither this probe nor the eval-shim check runs on a Python body, the toolkit's `forgeSandbox` body or a team-written tool of the full-screen terminal (`FORGED_TOOL:`).
+
+The probe is a check, not a proof; a tool that must evaluate code is one you write and register yourself, not one the forge adopts.
+
+### Where forged code runs
+
+In your process, a forged tool's JavaScript runs in a `node:vm` context made for it with code generation from strings and WebAssembly turned off. A body has no files and none of Node's other globals, including the following.
+
+- `process`, `require`, `module`, `exports`, `__filename`, `__dirname`, `global`, `fetch`, timers (`setTimeout`, `setInterval`, `setImmediate`, `clearTimeout`, `clearInterval`, `clearImmediate`);
+- `URL`, `URLSearchParams`, `Buffer`, `TextEncoder`, `TextDecoder`;
+- `TextEncoderStream`, `TextDecoderStream`, `atob`, `btoa`, `structuredClone`, `queueMicrotask`;
+- `crypto`, `Crypto`, `CryptoKey`, `SubtleCrypto`;
+- `performance`, `Performance`, `PerformanceEntry`, `PerformanceMark`, `PerformanceMeasure`, `PerformanceObserver`, `PerformanceObserverEntryList`, `PerformanceResourceTiming`;
+- `AbortController`, `AbortSignal`, `Blob`, `File`, `FormData`, `Headers`, `Request`, `Response`;
+- `WebSocket`, `EventTarget`, `Event`, `CustomEvent`, `MessageChannel`, `MessagePort`, `MessageEvent`, `BroadcastChannel`;
+- `DOMException`;
+- The web streams (`ReadableStream`, `WritableStream`, `TransformStream`, `CompressionStream`, `DecompressionStream`, `ReadableByteStreamController`, `ReadableStreamBYOBReader`, `ReadableStreamBYOBRequest`, `ReadableStreamDefaultController`, `ReadableStreamDefaultReader`, `TransformStreamDefaultController`, `WritableStreamDefaultController`, `WritableStreamDefaultWriter`, `ByteLengthQueuingStrategy`, `CountQueuingStrategy`);
+- `navigator` and `Navigator`.
+
+A `node:vm` context is not an isolation boundary: forged code running there shares your process's thread and heap, and a body that loops forever blocks it. To run `RuntimeToolForge`'s plain JavaScript bodies as `node` subprocesses, set `pureBodiesInSandbox: true` with a `sandbox`; the toolkit's `forge_tool` uses `forgeSandbox` instead. When their forge is on, `omega chat` and `omega code-worker` default to subprocesses with `inheritEnv: false`, which is not an empty environment. Plain bodies instead run in process with `--forge-tools-in-process` or enabled governed admission; omit the former and pass `--no-forge-governed` to use the subprocess path.
+
+In the forged context, `eval` and `new Function` throw and `import()` is refused, so a forged tool in your process cannot be a general evaluator.
+
+Before the body loads, the forged context reports its code-generation setting, and the forge refuses a context that reports it on.
+
+The context holds only JavaScript's built-ins and its own global object; its `console` prints nothing. The forge puts nothing of your process in it.
+
+The input crosses in as JSON text and the result comes back as JSON text. The body gets a copy of its input, so changing it changes nothing of the caller's. A result that JSON cannot carry (a BigInt, a function or symbol anywhere in it, a cycle) fails the call: `the forged tool's result is not JSON-serialisable`. An `undefined` field is dropped and `NaN` becomes `null`, as in JSON. An `async` body still answers with a promise, and what a body throws is thrown again by name and message.
+
+The forge's tests, its adopted and repaired tools, the tools it restores, the toolkit's in-process `forge_tool` and the default probe plan all compile through this context.
+
+A tool you write and register runs as you wrote it.
+
+A forged `node` body in a sandbox and a team-written tool of the full-screen terminal (`FORGED_TOOL:`, `.omega/forged-tools.json`, its calls and its tests) start with `--disallow-code-generation-from-strings`, so `eval` and `new Function` throw there. A dependency that builds code from strings fails. They still have node's modules (such as `vm`), and a Python body runs as before and can `eval`.
+
+In a sandbox, the forge's eval-shim check runs on a `node` body it tests there, and its admission probe only on a pure body that `pureBodiesInSandbox` moved there (checks, not proofs). A Python body, the toolkit's `forgeSandbox` body and a team-written tool get neither, so the tests they carry and the sandbox's own policy bound them, not this context.
+
+Forged JavaScript starts without WebAssembly in both places the forge runs it. In your process the context keeps the `WebAssembly` built-in, but compiling a module throws (`CompileError: WebAssembly.Module(): Wasm code generation disallowed by embedder`). A forged `node` body in a sandbox also starts with `--no-expose-wasm`, so `WebAssembly` is not defined when the body starts, and compiling WebAssembly from bytes there throws `ReferenceError: WebAssembly is not defined`, as does a dependency that uses WebAssembly. Both node 22 and node 23 accept the flag (the engines field requires 22.13 or later).
+
+On Node 24 and later, forged node bodies run with `--jitless` (interpreter only, slower). Those nodes reject `--no-expose-wasm`. The forge asks the sandbox once whether `--jitless` leaves `WebAssembly` undefined in the main context and in a new `vm` context. When it does, a forged `node` body starts with `--disallow-code-generation-from-strings --jitless`.
+
+These are start flags, not a boundary. A sandboxed `node` body still has node's modules, and `node:v8`, `vm` and `child_process` can bring WebAssembly back (`child_process` by starting a node without the flag). Node does not deny `child_process` to such a body: the forge starts its node without Node's permission model. No shipped sandbox (`LocalSandbox`, `DockerSandbox`, remote) adds it. Only the sandbox's own filesystem, network and process limits bound what the body starts.
+
+A team-written tool of the full-screen terminal does not start with `--no-expose-wasm`, so it can still compile WebAssembly. Node's permission model denies `child_process`. The stable model is available on 22.13 or later, 23.5 or later, or 24 and later. With it, a team-written tool starts with `--permission` and without `--allow-child-process`, so a call or a test that starts a process fails with `ERR_ACCESS_DENIED`. Nothing starts.
+
+**Known limit.** On node 22 and 23, `--no-expose-wasm` breaks node's `fetch` and `WebSocket` in a sandboxed `node` body, because undici's HTTP parser is WebAssembly. A sandboxed `node` body reaches the network with `node:http` or `node:https`.
+
+A sandbox whose node rejects `--no-expose-wasm` and keeps `WebAssembly` with `--jitless` runs no forged `node` body. A call fails with `forge-sandbox: refused: the sandbox's node rejects --no-expose-wasm and does not show WebAssembly turned off with --jitless`, every test fails (a `throws` test too), and the process gets that message once per sandbox as a warning (`OMEGA_FORGE_SANDBOX_NO_WASM`).
+
+The start-flag limitation holds for every forged `node` body in a sandbox: `runtime: "sandbox"`, `pureBodiesInSandbox`, the toolkit's `forgeSandbox`, `omega chat --forge-tools` and `omega code-worker`.
+
+On an older node, or one that does not report its version, a team-written tool's call runs without the permission model. Node does not deny it `child_process`, and its tests do not run.
+
+This is not isolation: a forged body shares your process's thread and memory, and one that never returns blocks it. A tool that needs files, the network or a module belongs in the sandbox (`runtime: "sandbox"`), or is one you write and register yourself.
+
+<details>
+<summary>Source</summary>
+
+The context, its options, its report and the JSON envelope (`packages/core/src/forged-context.ts:1-44`, `packages/core/src/forged-context.ts:164-240`), the one compile behind every in-process path (`packages/core/src/forge-compile.ts:28-58`), node's flags in the sandbox (`packages/core/src/forge-sandbox-runtime.ts:50`, `packages/core/src/forge-sandbox-runtime.ts:144`, `packages/core/src/forge-sandbox-runtime.ts:246-249`; for a team-written tool, `packages/cli/src/chat/forged-tools.ts:227`), and what a node that rejects `--no-expose-wasm` gets: the `--jitless` check, or the refusal (`packages/core/src/forge-sandbox-runtime.ts:348-410`). A team-written tool's permission model, without `--allow-child-process`, or none on an older node: `packages/cli/src/chat/forged-tools.ts:114-120`, `packages/cli/src/chat/forged-tools.ts:146-159` and, for a test, `packages/cli/src/chat/forged-tools.ts:219`. `packages/core/src/forged-tool-context.test.ts` runs a forged body through each path, and checks that a forged body lacks each name this section lists; `packages/cli/src/chat/forged-tools-confinement.test.ts` checks that a team-written tool cannot start a process.
+
+</details>
 
 ### The model-backed writer
 
-`createIterativeCodegenFromProvider(provider, agentSpec)` sends one request with one user message and no tools. The message holds the gap, the similar tools the forge retrieved, the prior failures, the calling convention and a worked example, and asks for the JSON above. The reply may be bare JSON or a fenced block; malformed tests are dropped. Models often send a whole JSON Schema object (`{ type: "object", properties, required }`) where the prompt asks for a property map; the writer keeps only its `properties`, so the forge does not take `type` and `required` for the tool's inputs. A reply that is not JSON, or has no `code`, becomes `function forgedTool(input) { return input; }` with no tests and no input schema.
+`createIterativeCodegenFromProvider(provider, agentSpec)` sends one request with one user message and no tools. The message holds the gap, the similar tools the forge retrieved, the prior failures, the calling convention and a worked example, and asks for the JSON above. The reply may be bare JSON or a fenced block; malformed tests are dropped. Models often send a whole JSON Schema object (`{ type: "object", properties, required }`) where the prompt asks for a property map; the writer keeps only its `properties`, so the forge does not take `type` and `required` for the tool's inputs.
 
-`createDiagnoseFromProvider(provider, agentSpec)` sends the round's code, failed tests and reason, and asks for a `DiagnoseOutput`. A reply it cannot parse repeats the same code.
+A reply that is empty, is not a JSON object, or has no `code` throws `ForgeCodegenUnparseableError` (`empty`, `not-json`, `no-code`), and so does a provider error (`no-reply`). Nothing is made up in its place, and the forge fails with that error. A reply with code but no well-formed test, or with tests that cannot fail, is returned as it is, and the forge fails it with `ForgeNoTestsError`.
+
+`createDiagnoseFromProvider(provider, agentSpec)` sends the round's code, failed tests and reason, and asks for a `DiagnoseOutput`. After a probe refusal it says the self-tests passed, lists no failed test, and sends the probe's reason. A reply it cannot parse repeats the same code.
 
 The `agentSpec` becomes the request's `agent`; set its `model` to the provider's id. Its `instructions` are not sent, because the request carries no system message. The prompt allows `runtime: "sandbox"` only when the model's system instructions say a sandbox exists, so to offer one, wrap the provider and add a system message.
 
 <details>
 <summary>Source</summary>
 
-The contract types (`packages/core/src/tool-forge-loop.ts:67-72`, `packages/core/src/tool-forge-loop.ts:145-200`, `packages/core/src/tool-forge.ts:50-57`). The test runner (`packages/core/src/runtime-tool-forge.ts:314-336`) and its `equals` comparison (`packages/core/src/forge-compile.ts:67-84`); the passthrough check and the probe (`packages/core/src/runtime-tool-forge.ts:407-424`, `packages/core/src/runtime-tool-forge.ts:426-560`); the order of checks (`packages/core/src/runtime-tool-forge.ts:580-635`); sandbox tools (`packages/core/src/runtime-tool-forge.ts:657-724`); the parameter lint (`packages/core/src/tool-forge-loop.ts:241-304`). The diagnosis patch (`packages/core/src/tool-forge-loop.ts:618-648`). The model-backed writer, its prompt and its fallback (`packages/core/src/iterative-codegen-from-provider.ts:144-294`); how it unwraps a whole JSON Schema object (`packages/core/src/iterative-codegen-from-provider.ts:69-86`); the diagnosis (`packages/core/src/iterative-codegen-from-provider.ts:306-392`). `examples/docs/components/tool-forge/options/code-writer-contract/provider-writer.test.ts` checks the request and the fallback.
+The contract types (`packages/core/src/tool-forge-loop.ts:67-72`, `packages/core/src/tool-forge-loop.ts:145-200`, `packages/core/src/tool-forge.ts:50-57`). The test runner (`packages/core/src/runtime-tool-forge.ts:333-355`) and its `equals` comparison (`packages/core/src/forge-compile.ts:67-84`); the passthrough check and the probe (`packages/core/src/runtime-tool-forge.ts:426-443`, `packages/core/src/runtime-tool-forge.ts:443-577`), its inputs and verdict (`packages/core/src/forge-admission-probe.ts:99-289`); the order of checks (`packages/core/src/runtime-tool-forge.ts:597-652`); sandbox tools (`packages/core/src/runtime-tool-forge.ts:674-741`); the parameter lint (`packages/core/src/tool-forge-loop.ts:241-304`). The diagnosis patch (`packages/core/src/tool-forge-loop.ts:618-648`); a round with no tests, or tests that cannot fail (`packages/core/src/tool-forge-loop.ts:473-479`, `packages/core/src/tool-forge-loop.ts:658-667`). The model-backed writer, its prompt and the reply it cannot use (`packages/core/src/iterative-codegen-from-provider.ts:137-286`); how it unwraps a whole JSON Schema object (`packages/core/src/iterative-codegen-from-provider.ts:69-86`); the diagnosis (`packages/core/src/iterative-codegen-from-provider.ts:298-384`). The two errors (`packages/core/src/forge-failure.ts:22-111`). `examples/docs/components/tool-forge/options/code-writer-contract/provider-writer.test.ts` checks the request and that an unparseable reply fails the forge.
 
 </details>
 
 ## Stores and records
 
-A forged tool is saved as a `ForgedToolRecord`: its tested code and what the forge needs to compile it again. Three stores keep records behind one interface, `load()` and `save(records)`:
+A forged tool is saved as a `ForgedToolRecord`: its tested code, the SHA-256 of that code, and what the forge needs to compile it again. Three stores keep records behind one interface, `load()` and `save(records)`:
 
 - `InMemoryForgedToolStore` keeps them for the life of the process.
 - `FileForgedToolStore(path)` writes one JSON array and keeps the latest record of each tool.
-- `VersionedFileForgedToolStore(path)` keeps every version and which one is current. It adds `versionsOf(name)`, `currentOf(name)`, `rollback(name, version)` and `loadCurrent()`, and it re-reads the file before each load and save, so agents that share a file see each other's tools.
+- `VersionedFileForgedToolStore(path)` keeps every version and which one is current. It adds `versionsOf(name)`, `currentOf(name)`, `rollback(name, version)` and `loadCurrent()`. It re-reads the file before each load, save and rollback, so agents that share a file see each other's tools.
 
-Three functions work on records:
+The versioned store's `save` makes a new version only for a record whose code differs from the current version's. Any other change, such as `retired` or the counters, is merged into the current version in place. So a tool the health pass retired stays retired on the next load. `saveRecord(record)` applies that rule to one record, and `saveVersion(record)` always makes a new version. Like `save`, both re-read the file first and write it.
 
-- `makeForgedToolRecord(fields)` fills the defaults: version 1, counters 0.
-- `upsertForgedToolRecord(records, record)` replaces a record of the same name, raises the version only when the code changed, and carries the counters.
-- `compileForgedToolDefinition(record, healthSink?, sandbox?)` turns a record into a callable tool. It returns `null` when the code does not compile, or when the record is a sandbox tool and no sandbox is given. A call that throws returns `{ ok: false, error }`, and the health sink records it as an error.
+`rollback(name, version)` first runs the target version's stored `tests` in this process. It uses `runForgedTestInProcess`, which gives the same verdict as the forge's own test run. It returns a `ForgedToolRollback`, or `undefined` for a version that was never saved:
+
+- **A stored test fails:** nothing changes. `rolledBack` is `false`, `tested` is `true`, and `failedTests` names the failing tests.
+- **The tests pass:** the version is current, and `rolledBack` and `tested` are `true`.
+- **Nothing to run:** a version with no stored tests, a composite, or a `runtime: "sandbox"` tool rolls back with `tested: false`. A sandbox tool's tests need the sandbox, so its code is not run here. `RuntimeToolForge` and the toolkit save no tests yet, so a rollback of a tool they saved reports `tested: false`.
+
+To run the tests, `rollback` compiles a pure version's code in your process. A forge's `forgedToolApproval` and `pureBodiesInSandbox` do not apply to it, so roll back only to code you trust. A forge that is already running keeps the tools it registered. A new forge on the file loads the version that is current.
+
+Four functions work on records:
+
+- `makeForgedToolRecord(fields)` fills the defaults: version 1, counters 0. It computes `codeSha256` from the code and ignores a value you pass.
+- `mergeForgedToolRecord(stored, incoming, version?)` merges a record into the stored record of the same tool, field by field. Each field follows one of these rules:
+  - The incoming name, description, input schema and code always win.
+  - Its capability, counters and `updatedAt` win when it has them; a counter of 0 keeps the stored one.
+  - Its tests, `retired` and composite steps win when it has them. With new code, only its own are kept.
+  - Its `runtime`, `language` and `deps` move together with the code. With new code they win, so a sandbox repair stays in the sandbox and a pure repair is saved as the pure tool the forge registered. With the same code the stored ones stay unless it names a runtime, so a re-save that leaves them out never moves a sandbox tool into your process; one that names `runtime: "pure"` does.
+  - The version is the one you pass. Without one, it is the larger of the two versions, raised by 1 when the code changed.
+- `upsertForgedToolRecord(records, record)` replaces a record of the same name with that merge.
+- `compileForgedToolDefinition(record, healthSink?, sandbox?, annotations?)` turns a record into a callable tool, with `annotations` as its annotations when you pass them. It returns `null` when the code does not compile, when the record is a sandbox tool and no sandbox is given, or when the record is a composite, which the toolkit's sync builds again from its steps. A composite stub that an earlier `compose_tool` saved (`capability` `composite:...`) returns `null` too: its code only returned a note. So does the untested stub an earlier version saved. `isUntestedForgeStub(record)` finds that stub. Its code is `UNTESTED_FORGE_STUB_CODE` (`function forgedTool(input) { return input; }`), and it has no input schema. No forge or toolkit attaches it again; it stays in the store, and `sync_tools` lists it under `skipped`. A call that throws returns `{ ok: false, error }`, and the health sink records it as an error.
+
+The toolkit's `forge_tool` also refuses that exact code, with no input schema, by name before its smoke test runs (`packages/core/src/agent-toolkit.ts:168-169`).
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -563,15 +729,18 @@ Three functions work on records:
 | `description` | `string` | Yes | — | The description the model reads. |
 | `inputSchemaProperties` | `JsonObject` | Yes | `{}` | The input's properties, as the writer gave them. |
 | `code` | `string` | Yes | — | The tested code. |
-| `runtime` | `"pure"` \| `"sandbox"` | No | — | `"sandbox"` for a tool that runs in the sandbox. |
+| `runtime` | `"pure"` \| `"sandbox"` | No | — | `"sandbox"` for a tool that runs in the sandbox. A save of the same code that leaves it out keeps a stored `"sandbox"`; new code takes the runtime its record names. |
 | `language` | `"python"` \| `"node"` | No | — | A sandbox tool's interpreter. |
 | `deps` | `string[]` | No | — | Packages a sandbox tool needs. |
 | `capability` | `string` | No | — | The capability the tool was forged for. A repair puts it in the writer's prompt. |
-| `version` | `number` | Yes | `1` | Raised when a save or repair changes the code. |
-| `successes` | `number` | Yes | `0` | A counter for your own use. The forge carries it across versions and never changes it. |
+| `version` | `number` | Yes | `1` | Raised when a save or repair changes the code; a save with the same code keeps it. |
+| `successes` | `number` | Yes | `0` | A counter for your own use. The forge never changes it, and a merge keeps the stored value when the new one is 0. The health ledger counts calls. |
 | `failures` | `number` | Yes | `0` | The same, for failures. |
 | `retired` | `boolean` | No | — | `true` for a tool the health pass retired: kept, and not registered on load. |
 | `updatedAt` | `string` | No | — | When the record was last written, from the forge's `now`. |
+| `composite` | `ForgedCompositeSpec` | No | — | Set by the toolkit's `compose_tool`: the composite's `steps`, each a `tool` and where its input comes from (`argsFrom`). Such a record has no code to compile. |
+| `codeSha256` | `string` | No | from `code` | The SHA-256 (hex) of `code`. Every record that is made, merged or read from JSON has it, computed from the code. It is the `metadata.codeSha256` a forged tool's annotations carry. |
+| `tests` | `ForgedTest[]` | No | — | The tests the code passed, as you save them; `rollback` runs them again. A malformed entry is dropped on load. `RuntimeToolForge` and the toolkit save none yet. |
 
 A tool's health is a `ToolHealthRecord` in a `ToolHealthLedger`. The ledger takes an optional store, `FileToolHealthStore(path)` or `InMemoryToolHealthStore`, and writes to it on every change. It has `recordCall(name, outcome)`, `recordEmptyConsumed(name)`, `recordRepairAttempt(name)`, `get(name)`, `list()` and `unhealthy(threshold, minCalls)`.
 
@@ -596,7 +765,7 @@ Three rules read a record:
 
 <CodeBlock title={"examples/docs/components/tool-forge/options/stores-and-records/records.ts"} language="ts">
 
-```ts title="examples/docs/components/tool-forge/options/stores-and-records/records.ts#L3-L73"
+```ts title="examples/docs/components/tool-forge/options/stores-and-records/records.ts#L4-L83"
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -656,12 +825,21 @@ export async function main() {
     health.recordEmptyConsumed("ratio");
     lines.push(rules());
 
+    const quarter = { name: "1 of 4", input: { part: 1, whole: 4 }, assertion: "equals", expected: { ratio: 0.25 } } as const;
+    const zero = { name: "whole 0 throws", input: { part: 1, whole: 0 }, assertion: "throws", expected: null } as const;
     const versioned = new VersionedFileForgedToolStore(join(dir, "versioned.json"));
+    versioned.save([{ ...v1, tests: [quarter] }]);
     versioned.save([v1]);
-    versioned.save([v1]);
-    versioned.save([{ ...v1, code: V2 }]);
-    lines.push(`versioned: kept ${versioned.versionsOf("ratio").map((r) => `v${r.version}`)}, ` +
-      `current v${versioned.currentOf("ratio")!.version}`);
+    versioned.save([{ ...v1, code: V2, tests: [quarter, zero] }]);
+    versioned.save([{ ...versioned.currentOf("ratio")!, retired: true }]);
+    const kept = versioned.versionsOf("ratio");
+    lines.push(`versioned: kept ${kept.map((r) => `v${r.version}`)}, current v${versioned.currentOf("ratio")!.version}, ` +
+      `retired=${versioned.currentOf("ratio")!.retired}`);
+    lines.push(`v1 tests [${kept[0]!.tests!.map((t) => t.name)}], v2 tests [${kept[1]!.tests!.map((t) => t.name)}]`);
+    lines.push(`v1 codeSha256 ${kept[0]!.codeSha256?.slice(0, 12)}..., v2 ${kept[1]!.codeSha256?.slice(0, 12)}...`);
+    const back = versioned.rollback("ratio", 1)!;
+    lines.push(`rollback to v1: rolledBack=${back.rolledBack} tested=${back.tested} ` +
+      `failedTests=[${back.failedTests}], current v${versioned.currentOf("ratio")!.version}`);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -674,7 +852,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/docs/components/tool-forge/options/stores-and-records/records.ts#L3-L73` · Tested by: `examples/docs/components/tool-forge/options/stores-and-records/records.test.ts`
+Source: `examples/docs/components/tool-forge/options/stores-and-records/records.ts#L4-L83` · Tested by: `examples/docs/components/tool-forge/options/stores-and-records/records.test.ts`
 
 </div>
 
@@ -684,20 +862,25 @@ Source: `examples/docs/components/tool-forge/options/stores-and-records/records.
 4. The saved record as a callable tool again, reporting to the ledger.
 5. A fourth call, an error.
 6. An empty result the model went on to use, which you report yourself.
-7. A new version only when the code changes.
+7. A new version only when the code changes. Each version keeps the tests it was saved with; v1's second save has none, so it keeps its own.
+8. Same code: the current version is retired in place, with no new version.
+9. Rolling back to v1 runs v1's stored test first; it passes, so v1 is current.
 
 Output (checked in CI):
 
 ```text
 same code again: v1, successes 5
 new code: v2, successes 5
-on disk: protocol, name, description, inputSchemaProperties, code, capability, version, successes, failures
+on disk: protocol, name, description, inputSchemaProperties, code, codeSha256, capability, version, successes, failures
 ratio({"part":1,"whole":4}) = {"ratio":0.25}
 ratio({"part":1,"whole":0}) = {"ok":false,"error":"whole must not be 0"}
 ratio({"part":2,"whole":0}) = {"ok":false,"error":"whole must not be 0"}
 4 calls, 3 errors, 0 empty consumed: emptyRate=0 unhealthy=false quarantined=true
 4 calls, 3 errors, 1 empty consumed: emptyRate=0 unhealthy=true quarantined=true
-versioned: kept v1,v2, current v2
+versioned: kept v1,v2, current v2, retired=true
+v1 tests [1 of 4], v2 tests [1 of 4,whole 0 throws]
+v1 codeSha256 597ecaeca634..., v2 53fc91c54aa2...
+rollback to v1: rolledBack=true tested=true failedTests=[], current v1
 ```
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
@@ -706,12 +889,12 @@ Output checked in CI
 
 </div>
 
-With three errors in four calls the tool is quarantined, and it is not yet failing by the self-heal rule, which waits for five observations.
+With three errors in four calls the tool is quarantined, and it is not yet failing by the self-heal rule, which waits for five observations. The example's test also checks a refused rollback: a target whose stored test fails stays behind the current version.
 
 <details>
 <summary>Source</summary>
 
-The record and its defaults (`packages/core/src/forged-tool-persistence.ts:27-92`); recompiling a record (`packages/core/src/forged-tool-persistence.ts:165-211`); the stores (`packages/core/src/forged-tool-persistence.ts:242-274`, `packages/core/src/forged-tool-versioning.ts:131-180`); the version rule (`packages/core/src/forged-tool-persistence.ts:281-306`). The health record, the rules and the ledger (`packages/core/src/forged-tool-persistence.ts:319-500`).
+The record, its digest and its defaults (`packages/core/src/forged-tool-persistence.ts:30-132`), and its JSON form, which drops a malformed test (`packages/core/src/forged-tool-persistence.ts:134-194`); recompiling a record (`packages/core/src/forged-tool-persistence.ts:234-283`, with an earlier composite stub detected by `packages/core/src/forged-composite-stub.ts:12-14`), which refuses the untested stub (`packages/core/src/forged-tool-persistence.ts:620-638`); the stores (`packages/core/src/forged-tool-persistence.ts:316-348`, `packages/core/src/forged-tool-versioning.ts:169-236`); the merge, its rules and the version rule (`packages/core/src/forged-tool-persistence.ts:350-424`). The versioned store's new versions and in-place saves (`packages/core/src/forged-tool-versioning.ts:99-125`, `packages/core/src/forged-tool-versioning.ts:238-248`); its rollback, which runs the stored tests (`packages/core/src/forged-tool-versioning.ts:64-86`, `packages/core/src/forged-tool-versioning.ts:140-156`) with the in-process runner (`packages/core/src/forge-compile.ts:86-130`). The health record, the rules and the ledger (`packages/core/src/forged-tool-persistence.ts:437-618`). `packages/core/src/forged-tool-merge.test.ts` checks the merge against every field of the record, and `packages/core/src/forged-tool-version-evidence.test.ts` the digest, the tests and the rollback.
 
 </details>
 
@@ -834,7 +1017,7 @@ What an instance learns stays in memory: pass the same instance to every run tha
 <details>
 <summary>Source</summary>
 
-The options (`packages/core/src/runtime-tool-skill.ts:64-133`); outcomes, recall and the summary (`packages/core/src/runtime-tool-skill.ts:317-527`); hints from a failure and a success, and the learned values (`packages/core/src/runtime-tool-skill.ts:577-635`, `packages/core/src/runtime-tool-skill.ts:715-742`); the hint text (`packages/core/src/runtime-tool-skill.ts:800-828`). The clock and id ports (`packages/core/src/runtime-tool-skill.ts:352-353`); only the id is called (`packages/core/src/tool-skill.ts:348`, `packages/core/src/runtime-tool-skill.ts:706`). The runtime asks with the agent's `tools` list and reports each call (`packages/core/src/runtime.ts:2471-2486`, `packages/core/src/runtime.ts:5017-5028`), with the arguments as sorted `name=value` pairs (`packages/core/src/runtime.ts:5738-5747`). The repeat check (`packages/core/src/tool-skill.ts:259-373`).
+The options (`packages/core/src/runtime-tool-skill.ts:64-133`); outcomes, recall and the summary (`packages/core/src/runtime-tool-skill.ts:317-527`); hints from a failure and a success, and the learned values (`packages/core/src/runtime-tool-skill.ts:577-635`, `packages/core/src/runtime-tool-skill.ts:715-742`); the hint text (`packages/core/src/runtime-tool-skill.ts:800-828`). The clock and id ports (`packages/core/src/runtime-tool-skill.ts:352-353`); only the id is called (`packages/core/src/tool-skill.ts:348`, `packages/core/src/runtime-tool-skill.ts:706`). The runtime asks with the agent's `tools` list and reports each call (`packages/core/src/runtime.ts:2530-2545`, `packages/core/src/runtime.ts:5233-5244`), with the arguments as sorted `name=value` pairs (`packages/core/src/runtime.ts:5987-5996`). The repeat check (`packages/core/src/tool-skill.ts:259-373`).
 
 </details>
 
@@ -1168,7 +1351,7 @@ The flaky tool reaches each case in two of three runs: refused when every run mu
 <details>
 <summary>Source</summary>
 
-`admitToolByEmpowerment` (`packages/core/src/capability-admission.ts:20-76`); the measurement (`packages/core/src/capability-empowerment.ts:30-137`); the governed gate, its receipt and its ledger write (`packages/core/src/harness-os/promotion/tool-admission.ts:62-392`); the forge's use of it (`packages/core/src/forge-governed-admission.ts:38-131`, `packages/core/src/runtime-tool-forge.ts:1217-1265`); the default plan (`packages/core/src/forge-probe-plan-default.ts:83-123`); the ledger (`packages/core/src/harness-os/runtime/promotion-ledger.ts:90-196`).
+`admitToolByEmpowerment` (`packages/core/src/capability-admission.ts:20-76`); the measurement (`packages/core/src/capability-empowerment.ts:30-137`); the governed gate, its receipt and its ledger write (`packages/core/src/harness-os/promotion/tool-admission.ts:62-392`); the forge's use of it (`packages/core/src/forge-governed-admission.ts:38-131`, `packages/core/src/runtime-tool-forge.ts:1259-1307`); the default plan (`packages/core/src/forge-probe-plan-default.ts:83-123`); the ledger (`packages/core/src/harness-os/runtime/promotion-ledger.ts:90-196`).
 
 </details>
 
@@ -1296,7 +1479,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`packages/core/src/tool-self-extension.ts:158-377`; the artifact check (`packages/core/src/skill-artifact.ts:71-148`).
+`packages/core/src/tool-self-extension.ts:158-377`; the artifact check (`packages/core/src/skill-artifact.ts:63-127`).
 
 </details>
 
@@ -1327,7 +1510,7 @@ Output checked in CI
 | `injectedClock` | `() => number` | No | `Date.now` | The time recorded on the library entry. |
 | `injectedId` | `() => string` | No | a counter | The id in each library key, `<tool>:<id>`. |
 
-- **`sandboxValidator`** runs each round's tests with **`sandbox`**. `makeTestExecutingValidator()` is the forge's own, with the passthrough check and the made-up-input probe.
+- **`sandboxValidator`** runs each round's tests with **`sandbox`**. `makeTestExecutingValidator()` is the forge's own, with the passthrough check and the admission probe.
 - **`registry`**, **`toolFactory`**, **`artifact`**, **`verification`** and **`forgeCodegenPort`** go to `extendToolsetForGap` once a round passes.
 - **`skillLibrary`** is searched with the gap's capability and reason for **`config.retrievalTopK`** entries, and receives the adopted tool. `createSkillLibrary(embedder)` builds one; its options are on [Society options](/docs/omega/orchestration/society-options). With **`lineageParentKey`** the new entry is the child of that key, and `library.lineageOf(key)` returns the chain, oldest first.
 - **`codegenPort`**, **`diagnosePort`** and **`config.maxRounds`** work as in the forge. **`config.requireSignedArtifact`** sets the signature requirement unless `verification` sets its own. **`config.injectedClock`** and **`config.injectedId`** make the library entries the same on every run.
@@ -1431,7 +1614,7 @@ Source: `examples/docs/components/tool-forge/options/forge-loop/run-forge-loop.t
 
 1. The keys of the library entries the loop showed the writer.
 2. Your factory: here the forge's own record compiler.
-3. The forge's validator: tests, the passthrough check and the probe.
+3. The forge's validator: tests, the passthrough check and the admission probe.
 4. Two rounds, three similar tools, no signature needed, and fixed ids.
 5. Unregister the first version before registering the second under the same name.
 6. The second version is the child of the first in the library.
@@ -1456,7 +1639,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`packages/core/src/tool-forge-loop.ts:206-217` (the configuration), `packages/core/src/tool-forge-loop.ts:241-304` (the lint), `packages/core/src/tool-forge-loop.ts:358-656` (the options and the loop); the library's lineage (`packages/core/src/skill-library.ts:340-358`).
+`packages/core/src/tool-forge-loop.ts:206-217` (the configuration), `packages/core/src/tool-forge-loop.ts:241-304` (the lint), `packages/core/src/tool-forge-loop.ts:358-656` (the options and the loop), `packages/core/src/tool-forge-loop.ts:103-136` (the result: `error` with `codegen-unparseable` and `no-tests`); the library's lineage (`packages/core/src/skill-library.ts:340-358`).
 
 </details>
 
@@ -1513,8 +1696,12 @@ That is the `ToolUsageEvent`.
 That is `ComposeToolOptions`. Three more functions work on the library:
 
 - `composeTool(tools, need, options)` proposes a chain directly. It returns `null` when one tool covers the need or no chain does.
-- `createComposedToolFromProposal(proposal, registry)` turns a proposal into a tool that runs the chain.
+- `createComposedToolFromProposal(proposal, registry)` turns a proposal into a tool running the chain. The tool asks wherever one of its tools would. It carries the strictest approval policy of the tools its registry holds when built. In a run, each step passes these checks under its tool's name: `toolCallLimits`, middleware, the input schema, approval, the `preActionAuthorizer`, the syscall table and the timeout. The agent's tool allowlist, `maxToolCalls` and `toolCallBudget` apply to the composite call only, and a step is not recorded in the durable journal. It throws when `registry` has no `get`.
 - `recommendToolOrComposition(library, need, options)` picks by learned success rate. Its options are on [Runtime options](/docs/omega/components/runtime-and-context-options#the-tool-library-recommendoptions-proposetoolforgapoptions-and-proposetoolimprovementoptions), with those of `proposeToolForGap` and `proposeToolImprovement`.
+
+A tool from `createComposedToolFromProposal` also carries the permissions of the tools it runs, and it is `openWorld` or `destructive` when one of them is, so a rule keyed to those treats it as it treats the tool.
+
+`createComposedToolFromProposal` throws when the proposal's `composedName` is the name of one of Omega's own tools, such as `file_write`, `shell`, `fetch_url` or a `browser` name, which a composite may not take. The full list is on [the built-in toolkit](/docs/omega/integrations/tools/built-in-toolkit#fullaccess-enableforge-enablecompose-enabletoolsearch-extratools-and-forgedtoolstore).
 
 <CodeBlock title={"examples/docs/components/tool-forge/options/build-loop/decide-then-build.ts"} language="ts">
 
@@ -1634,7 +1821,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`packages/core/src/build-loop.ts:96-291`; the library and chaining (`packages/core/src/tool-composition.ts:65-103`, `packages/core/src/tool-composition.ts:200-314`, `packages/core/src/tool-composition.ts:439-682`, `packages/core/src/tool-composition.ts:738-780`).
+`packages/core/src/build-loop.ts:96-291`; the library and chaining (`packages/core/src/tool-composition.ts:67-105`, `packages/core/src/tool-composition.ts:202-316`, `packages/core/src/tool-composition.ts:441-684`, `packages/core/src/tool-composition.ts:755-814`); a composed tool's annotations and the checks each step goes through (`packages/core/src/attached-tool-annotations.ts:52-101`, `packages/core/src/nested-tool-call.ts:60-77`, `packages/core/src/nested-tool-call.ts:146-213`).
 
 </details>
 
@@ -1707,7 +1894,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`packages/core/src/build-loop.ts:220-291`; `packages/core/src/tool-composition.ts:627-682`, `packages/core/src/tool-composition.ts:738-780`; the suggestion is `packages/core/src/runtime.ts:4613-4641`.
+`packages/core/src/build-loop.ts:220-291`; `packages/core/src/tool-composition.ts:629-684`, `packages/core/src/tool-composition.ts:755-814`; the suggestion is `packages/core/src/runtime.ts:4825-4853`.
 
 </details>
 
@@ -1796,13 +1983,21 @@ The library keeps tools. To turn a verified run into a signed, reusable skill, u
 <details>
 <summary>Source</summary>
 
-`packages/core/src/skill-library.ts:200-453`; the forge's own library (`packages/core/src/runtime-tool-forge.ts:978`).
+`packages/core/src/skill-library.ts:200-453`; the forge's own library (`packages/core/src/runtime-tool-forge.ts:1010`).
 
 </details>
 
 ## Tool search
 
-The function `searchTools(tools, query, options)` ranks tools by a query: each query word counts twice in a tool's name and once in its description. The function `createToolSearchTool(tools, options)` wraps it as a `tool_search` tool the model can call. A host can then keep rarely used tools out of the tool list until the model finds them. The full-access toolkit includes it ([The built-in toolkit](/docs/omega/integrations/tools/built-in-toolkit)).
+`searchTools(tools, query, options)` ranks tools by query words matching their names, descriptions or argument names. Words of at least 4 letters also match word beginnings. Each match adds its rarity among tools (BM25's idf): twice in names, once elsewhere. Filler words such as "the" therefore weigh little.
+
+A query word does not match inside a word: `git` does not find `github_create_issue`, `fetch` does not find `webfetch`, `entities` does not find `createEntities`, and text written without spaces, such as Chinese, counts as one word.
+
+The function `createToolSearchTool(tools, options)` wraps it as a `tool_search` tool the model can call.
+
+A host can then keep rarely used tools out of the tool list until the model finds them.
+
+The full-access toolkit includes it ([The built-in toolkit](/docs/omega/integrations/tools/built-in-toolkit)).
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1862,7 +2057,7 @@ Source: `examples/docs/components/tool-forge/options/tool-search/tool-search.ts#
 </div>
 
 1. The tools to search, with a schema for the one the model will call.
-2. Both tools score 3: `log` in a name counts twice.
+2. `count_errors` ranks first: only its name has `errors`, so that word weighs more than `log`, which two tools have, and a word in a name counts twice.
 3. The model-facing tool, with its own description and two results by default.
 4. Added after the tool was created.
 5. Loaded by exact name.
@@ -1870,9 +2065,9 @@ Source: `examples/docs/components/tool-forge/options/tool-search/tool-search.ts#
 Output (checked in CI):
 
 ```text
-searchTools("log errors"): [{"name":"fetch_log","score":3},{"name":"count_errors","score":3}]
-limit 1: [{"name":"fetch_log","score":3}]
-tool_search({ query: "page on-call" }): {"ok":true,"query":"page on-call","count":1,"results":[{"name":"page_oncall","score":9,"description":"Page the on-call engineer.","inputSchema":{"type":"object","properties":{"message":{"type":"string"}}}}]}
+searchTools("log errors"): [{"name":"count_errors","score":2.432},{"name":"fetch_log","score":1.41}]
+limit 1: [{"name":"count_errors","score":2.432}]
+tool_search({ query: "page on-call" }): {"ok":true,"query":"page on-call","count":1,"results":[{"name":"page_oncall","score":6.02,"description":"Page the on-call engineer.","inputSchema":{"type":"object","properties":{"message":{"type":"string"}}}}]}
 tool_search({ names: ["open_incident"] }): {"ok":true,"query":"","count":1,"results":[{"name":"open_incident","score":9007199254740991,"description":"Open an incident for an outage."}]}
 ```
 
@@ -1885,7 +2080,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`packages/core/src/tool-search.ts:17-214`.
+`packages/core/src/tool-search.ts:17-231`.
 
 </details>
 
@@ -1893,20 +2088,22 @@ Output checked in CI
 
 | Flag or variable | Where | What it does |
 | --- | --- | --- |
-| `--forge-tools` | `omega chat` | Builds a forge for the session with a model-backed writer and diagnosis. Off by default; the tools run as `node` subprocesses without the chat's environment, and are not saved. `--forge-tools-in-process` compiles plain JavaScript tools in the chat process instead. |
-| `--no-forge-tools` | `omega chat`, `omega code-worker` | Keeps the forge off. `omega code-worker` builds the forge unless you pass it or `--minimal`. |
-| `--forge-tools-in-process` | `omega chat`, `omega code-worker` | Compiles plain JavaScript tools inside the process, with its environment, instead of running them as `node` subprocesses without it. A governed `omega code-worker` forge already keeps them in process. |
-| `/forge` | `omega chat` | Shows the forge's status and how to turn it on. |
+| `--no-forge-tools` | `omega chat`, `omega code-worker` | Keeps the forge off. `omega code-worker` builds the forge unless you pass it or `--minimal`, or the directory runs with [reduced trust](/docs/omega/chat/approvals-and-safety#directory-trust). |
+| `--forge-tools-in-process` | `omega chat`, `omega code-worker` | Compiles plain JavaScript tools inside the process, in a `node:vm` context with code generation from strings off ([where forged code runs](#where-forged-code-runs)), instead of running them as `node` subprocesses. A governed `omega code-worker` forge already keeps them in process. |
+| `--forge-tools` | `omega chat` | Builds a forge with a model-backed writer and diagnosis, a store (`<project>/.omega/forged-tools.json`), a call-health ledger beside it and self-heal (`improve_tool` acts once a tool has 3 recorded calls, more than half failed or empty). Off by default. Every forged tool asks before each call (`forgedToolApproval` on-risk) except in full-access mode, `forge_tool` and `improve_tool` ask before writing, testing or replacing code in every directory, including trusted ones, and `tool_search` finds the forge's tools. The tools run as `node` subprocesses without the chat's environment. `--forge-tools-in-process` compiles plain JavaScript tools in the chat process instead. |
+| `/forge` | `omega chat` | Shows the forge's store, each forged or restored tool with its version and call health, and the directory's rule; with the flag off, `forge_tool: off; N saved tools loaded`, and how to turn it on. |
+| `--forged-tool-store <path>`, `--forge-governed` | `omega chat` | The store's file, relative to the project (a versioned store file is opened as one); governed admission with its ledger, `promotions.jsonl`, beside the store, and plain tools compiled in the chat process. |
+| `OMEGA_SEMANTIC_RECALL=1` | `omega chat`, `omega code-worker` | Lets the forge's skill library embed tool descriptions and gaps with the provider memory recall uses ([Semantic recall in the CLI](/docs/omega/memory/embeddings#semantic-recall-in-the-cli)), so the writer sees earlier tools ranked by meaning. That text goes to the provider, which bills the account behind the key, and stderr names it once. A key alone does not turn it on: without the variable, or with `OMEGA_OFFLINE=1`, the forge ranks by spelling with its built-in character embedder and sends nothing. Set with no usable provider, the forge writes `omega: OMEGA_SEMANTIC_RECALL=1 is set, but no embedding provider's keys are set and usable, so the tool forge finds earlier forged tools by spelling with its built-in character embedder and sends no text.` to stderr and goes on with that embedder. |
 | `OMEGA_CODE_WORKER_MIND_DIR` | `omega code-worker` | Saves forged tools in `<dir>/forged-tools.json`. With `--no-memory` the directory is ignored, so tools are saved only to a `--forged-tool-store`. |
 | `--forged-tool-store <path>`, `OMEGA_FORGED_TOOL_STORE` | `omega code-worker` | One versioned store every member shares. |
-| `--forge-governed`, `OMEGA_FORGE_GOVERNED=1` | `omega code-worker` | Governed admission with the default probe plan; decisions go to `promotions.jsonl` beside the store, or in the mind directory. Without a store it warns and runs ungoverned. |
+| `--forge-governed`, `OMEGA_FORGE_GOVERNED=1` | `omega code-worker` | Governed admission with the default probe plan; decisions go to `promotions.jsonl` beside the store, or in the mind directory. Every tool the forge attaches, a teammate's from `--forged-tool-store` included, then needs approval before each call, and so does every `forge_tool` call, whatever `approvalRiskThreshold` says. The forge keeps no health ledger, so `improve_tool` is not offered. With a terminal (stdin and stdout are TTYs), the worker shows the tool, the call's arguments and, for a forged tool, the SHA-256 of its code, and only `o` or `once` runs the call; any other answer, end of input, Ctrl-C or five minutes without an answer refuse it. With no terminal the call is refused, and nothing is queued: a grant in a permission file is not read, because the worker's own tools could write one. A `--profile` whose `commandApprovalPolicy.forgedToolCalls` is `deny` refuses every such call, at a terminal too. Without a store or a mind directory it warns and runs ungoverned, and the forge's tools run unasked. |
 | `--no-forge-governed` | `omega code-worker` | Keeps governed admission off, even when `OMEGA_FORGE_GOVERNED` is set. |
-| `/skills`, `/forged` | full-screen terminal | Lists the tools society members wrote and saved in `.omega/forged-tools.json`; each runs as a `node` subprocess with a scrubbed environment that may read only the workspace when that `node` is 22.13 or later (or 23.5 or later), and is refused, with the link named, while any symbolic link under the workspace leads outside it, `node_modules` and `.git` included (a link into the workspace's own pnpm store is allowed); its network is not confined. |
+| `/skills`, `/forged` | full-screen terminal | Lists the tools society members wrote, saved in `.omega/forged-tools.json` only after their own tests passed in the sandbox with the network denied, and attached only while their saved test-result digest matches; each runs as a `node` subprocess with a scrubbed environment that may read only the workspace when that `node` is 22.13 or later (or 23.5 or later), and is refused, with the link named, while any symbolic link under the workspace leads outside it, `node_modules` and `.git` included (a link into the workspace's own pnpm store is allowed); Omega does not confine a call's network. |
 
 <details>
 <summary>Source</summary>
 
-`packages/cli/src/chat/help-text.ts:59-62`, `packages/cli/src/chat/omega-runtime.ts:439-441`, `packages/cli/src/chat/omega-runtime.ts:1036-1063`, `packages/cli/src/chat/forge-surface.ts:81-90`, `packages/cli/src/code-worker-chat-runtime.ts:275-296`, `packages/cli/src/code-worker-chat-runtime.ts:445-494`, `packages/cli/src/chat/forge-sandbox.ts:7-66`, `packages/cli/src/chat/forge-governed-wiring.ts:30-105`, `packages/cli/src/chat/tui/slash.ts:137`, `packages/cli/src/chat/forged-tools.ts:1-27`, `packages/cli/src/chat/forged-tools-store.ts:1-13`.
+`packages/cli/src/chat/help-text.ts:46-49`, `packages/cli/src/chat/omega-runtime.ts:439-441`, `packages/cli/src/chat/omega-runtime.ts:1036-1082`, `packages/cli/src/chat/chat-forge-wiring.ts:271-391`, `packages/cli/src/chat/forge-surface.ts:81-90`, `packages/cli/src/code-worker-chat-runtime.ts:274-295`, `packages/cli/src/code-worker-chat-runtime.ts:439-443`, `packages/cli/src/code-worker-chat-runtime.ts:519-542`, `packages/cli/src/code-worker-tool-forge.ts:77-127`, `packages/cli/src/forge-embedder-consent.ts:53-66`, `packages/cli/src/code-worker-forged-tool-approval.ts:61-211`, `packages/cli/src/code-worker-chat-runtime.ts:1700-1704`, `packages/cli/src/code-worker-chat-runtime.ts:1716-1727`, `packages/cli/src/chat/forge-sandbox.ts:79-93`, `packages/cli/src/chat/forge-sandbox.ts:7-66`, `packages/cli/src/chat/forge-governed-wiring.ts:30-105`, `packages/cli/src/chat/tui/slash.ts:139`, `packages/cli/src/chat/forged-tools.ts:1-28`, `packages/cli/src/chat/forged-tools-store.ts:1-16`, `packages/cli/src/chat/forged-tools-store.ts:54-94`, `packages/cli/src/chat/forged-tool-tests.ts:1-123` (the budget refusal at `:147-153`).
 
 </details>
 
@@ -1934,4 +2131,4 @@ what a promotion decision rests on.
 
 ---
 
-*Generated from `docs/public-docs/components/tool-forge-options.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/public-docs/components/tool-forge-options.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

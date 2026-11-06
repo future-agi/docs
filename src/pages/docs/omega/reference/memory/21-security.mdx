@@ -24,7 +24,7 @@ covers six attack classes, each with a named mechanism:
 | --- | --- | --- | --- |
 | T1 | **Cross-tenant data leak** | Tenant A's query returns tenant B's data | Fail-closed recall gate (`packages/memory/src/stores/memory.ts:10133`), per-tenant BM25 corpus (§21.3) |
 | T2 | **Cross-tenant influence leak** | Tenant B's data changes tenant A's ranking without appearing in results | Per-tenant BM25 stats, admission-gated graph traversal (§21.3) |
-| T3 | **Credential exfiltration via memory** | A secret stored today resurfaces in a future context window | Write-path secret scan, write blocked, content never persisted — on the event log, and on record-store writes **you** screen (§21.4) |
+| T3 | **Credential exfiltration via memory** | A secret stored today resurfaces in a future context window | A configured write gate blocks detected secret patterns. Unrecognised credentials and unscreened paths can still store secrets (§21.4). |
 | T4 | **Temporal memory poisoning** | An instruction planted in memory today executes in a future session | Write-path poison heuristics, quarantine routing (§21.5) |
 | T5 | **Self-elevation** | Content that claims its own promotion status, bypassing the human gate | Write-path poison heuristics + promotion gate (§21.5, §21.7) |
 | T6 | **Confused deputy on shared agents** | A per-caller agent falls back to an operator bucket, mixing tenants | Managed task tenancy law (`task-tenancy.ts`), fail-closed on missing caller (§21.3) |
@@ -125,8 +125,8 @@ carries `origin: "caller" | "agent"` provenance.
 ## 21.4 Write-path secret & PII scanning
 
 `packages/memory/src/guards/secret-scan.ts` runs on every content write to the event log
-(`harness.os.memory`), and on any write you screen with `createMemoryWriteGate`, before
-persistence. It is pure — no network, no model, no
+(`harness.os.memory`), by default on every record-store `put`, and on any write you screen with
+`createMemoryWriteGate`, before persistence. It is pure — no network, no model, no
 database. Detection is shape-based: high-signal provider key prefixes, PEM
 armor, JWT structure, credentials in URLs, and basic PII.
 
@@ -135,14 +135,14 @@ armor, JWT structure, credentials in URLs, and basic PII.
 | Write path | Screened? |
 | --- | --- |
 | `harness.os.memory.append` (the governed event log, and `ctx.memory` in an agent process) | **Yes** — every `observe`, `claim`, `lesson` and `consolidate` event; a blocked write throws `MEV_WRITE_GUARD_BLOCKED` (`packages/core/src/harness-os/runtime/guarded-memory.ts:43`) |
-| `MemoryStore.put()` on any record store | **No** — stored as given |
-| `omega memory put` | **No** — the receipt says `gateStatus: "ungated"` |
-| An agent's automatic writes (`writeUserMessages`, `writeAssistantMessages`) | **No** — only the optional contradiction policy runs before `put()` |
-| A tool's `context.remember(...)`, and ingestion | **No** |
+| `MemoryStore.put()` on any record store | **Yes**, by default — the store option `writeGate`; a detected secret pattern throws `MemoryWriteBlockedError`, and `false` stores content as given |
+| `omega memory put` | **Yes** — the receipt says `gateStatus: "admitted"`; `--no-write-gate` stores the content as given and says `"ungated"` |
+| An agent's automatic writes (`writeUserMessages`, `writeAssistantMessages`) | **Yes**, by default — the runtime option `memoryWriteGate`, then the store's own `put` screen; `false` turns the runtime's off |
+| A tool's `context.remember(...)`, and ingestion | **Yes**, by default — `memoryWriteGate`, and ingestion's `writeGate` |
 
-To screen a record-store write, call `createMemoryWriteGate().screen(...)` yourself, refuse a
-blocked candidate, and `put()` the redacted copy. Until you do, a credential a user types into a
-conversation with `writeUserMessages` on is stored verbatim.
+For a policy of your own, pass a gate or its options to these options, or call
+`createMemoryWriteGate().screen(...)` yourself and `put()` the redacted copy. By default, a credential
+a user types into a conversation with `writeUserMessages` on is refused, and the run goes on.
 
 ### Built-in detectors
 
@@ -162,12 +162,15 @@ conversation with `writeUserMessages` on is stored verbatim.
 
 ### Behaviour on detection
 
-- **Secrets BLOCK** the write. The candidate is refused outright; the content is
-  never persisted in any queue, log, or backup surface.
+- **The default write gate blocks recognised secret shapes on screened writes.**
+  Unrecognised credentials can pass.
 - **PII is MASKED** — the content is redacted before persistence. Downstream
   surfaces (refusal events, quarantine records) contain zero PII bytes.
-- Findings carry only a truncated preview (`redactedPreviewOf`): the first 4
-  characters plus the length, never the full value.
+- Built-in secret detectors return shortened previews or length markers.
+  Poison previews and detector-error messages can retain unrecognized credentials. What a write stores of a
+  secret or PII finding (`metadata.memoryGuard`) is less: its kind and location
+  (detector, class, field, path, and where its label starts in the stored
+  text), no preview, span, length or hash of it.
 - Overlapping spans are merged; the first detector wins the label, so nested
   matches (an email inside a basic-auth URL) cannot resurrect any byte.
 
@@ -227,7 +230,7 @@ plus the promotion gate.
 
 `packages/memory/src/guards/gate.ts` composes all three screening mechanisms
 (secrets, poison, contradiction) into one `screen(candidate)` call. It holds no
-state and is deterministic; all durable state lives in the event log.
+state but its in-memory fingerprint key; all durable state lives in the event log.
 
 | Hazard class | Default policy | Rationale |
 | --- | --- | --- |
@@ -242,7 +245,7 @@ that requires strict poison blocking can set `blockOn: { poison: true }`.
 
 The gate returns a `MemoryWriteScreenResult` containing: the verdict, the
 findings (previews only), the contradiction candidates, a redacted copy of the
-content (safe to persist — zero secret bytes), and a guard-metadata block to
+content with detected spans masked, and a guard-metadata block to
 stamp on the event.
 
 ---
@@ -263,7 +266,7 @@ never rewritten and the chain verifies after either.
 Every `put`, `delete` and `record.temporal` mutation appends a
 `MemoryOperation` carrying the actor, the before and the after. `delete` with
 `redactContent: true` logs the delete op with `beforeSha256` instead of the
-content: the SHA-256 of the record's canonical JSON. The operation log is not hash-chained as written; `memoryOperationChain` computes a SHA-256 chain over it to check against a head kept elsewhere, and redaction does not change that chain. The earlier `put` op still
+content: the SHA-256 of the record's canonical JSON. The operation log is not hash-chained as written; `memoryOperationChain` computes a SHA-256 chain over it to check against a head kept elsewhere, and redaction does not change the link of an entry it scrubs (scrubbing a record copy inside a `snapshot.*` entry in place does change that link). The earlier `put` op still
 holds the content until it is redacted too (§21.8).
 
 ### The review receipt chain
@@ -337,17 +340,17 @@ console.log(`email still in the file: ${readFileSync(file, "utf8").includes("ali
 found true | verified true | audit entries redacted 1 | residual false
 sha256 64 hex chars | phone still in the file: false
 wrong id -> found false | verified true
-redactAuditContent false -> verified true | audit entries redacted 0 | residual true
+redactAuditContent false -> verified false | audit entries redacted 0 | residual true
 email still in the file: true
 ```
 
 The receipt's `contentSha256` is a real SHA-256 of the erased content. Check
 `found` as well as `verified`: an id that never existed also reads verified.
-With `redactAuditContent: false` the receipt still reads `verified: true`, because
-`verified` re-reads the records and links, not the op log. It reports
-`auditEntriesRedacted: 0` and `auditContentResidual: true`: declining redaction
-sets the residual flag (`packages/memory/src/memory-deletion.ts:153-154`), and the
-op log keeps the content. The flag also reads `true` when the store cannot redact.
+With `redactAuditContent: false` the receipt reads `verified: false`, with
+`auditEntriesRedacted: 0` and `auditContentResidual: true`: the operation log
+keeps the content. Verification requires the record and its links to be gone,
+with no detected audit-content or reported physical residual
+(`packages/memory/src/memory-deletion.ts:158-194`).
 Treat an erasure as complete only when `found` and `verified` are `true` and
 `auditContentResidual` is `false`.
 
@@ -373,8 +376,8 @@ inherited rather than reimplemented per projection.
   log's hash chain; for a record store, the delete op and the receipt.
 - What the deleted content hashed to: the receipt's SHA-256 `contentSha256`, if
   you keep the receipt. The op log itself keeps the same kind of SHA-256 digest.
-- That no byte of the content survives **in that store**: all operation-log
-  entries are redacted, all derived projections are gone.
+- That a `verified: true` receipt reports the record and its links gone, with no
+  detected audit-content or reported physical residual in that store.
 - That the event log's chain still verifies: delete and redact are events, not
   history rewrites.
 
@@ -393,7 +396,7 @@ Keep personal data you may have to erase out of the event log.
 ## 21.9 Data portability — sealed export bundles
 
 `packages/memory/src/memory-portability.ts` produces a sealed, offline-verifiable export of the
-store (`omega-portable-memory/v1`).
+store (`omega-portable-memory/v1`, or `/v2` when blocks or links are included).
 
 A hosted vendor's "export" is typically a JSON dump: it is unverifiable, so it
 is not evidence, so leaving is an act of faith. This bundle is evidence.
@@ -401,12 +404,12 @@ is not evidence, so leaving is an act of faith. This bundle is evidence.
 ### Bundle structure
 
 ```
-bundle.protocol    ← "omega-portable-memory/v1"
+bundle.protocol    ← "omega-portable-memory/v1", or "omega-portable-memory/v2" with blocks/links
 bundle.manifest    ← exportedAt, exporterId, recordCount, operationCount, scopes,
                      provenanceStampedCount, recallProbes, note
 bundle.entries[]   ← per-entry hash chain (same canonical hasher as the event log)
 bundle.operations  ← the store's whole operation log (redacted content stays redacted)
-bundle.seal        ← chainHead + bundleHash = H(manifest + entries + operations + chainHead)
+bundle.seal        ← chainHead + bundleHash = H(manifest + entries + operations + chainHead + v2 blocks/links); optional keyed seal
 ```
 
 ### Integrity guarantees
@@ -416,13 +419,13 @@ code (`PortableMemoryViolationCode`, `packages/memory/src/memory-portability.ts:
 
 | Violation | What it means |
 | --- | --- |
-| `unknown_protocol` | The bundle is not `omega-portable-memory/v1` |
+| `unknown_protocol` | The bundle is neither `omega-portable-memory/v1` nor `omega-portable-memory/v2` |
 | `malformed_bundle` | Not JSON, not an object, or the manifest, entries, operations or seal is missing |
 | `manifest_count_mismatch` | The manifest's record or operation count differs from what the bundle carries |
 | `non_contiguous_seq` | An entry's `seq` is not its position (entries were reordered or removed) |
 | `record_shape_invalid` | An entry does not hold a valid `MemoryRecord` |
 | `record_id_mismatch` | An entry's `recordId` differs from its record's id |
-| `content_hash_mismatch` | A record was altered after export |
+| `content_hash_mismatch` | A record no longer matches its stored `contentHash` |
 | `prev_hash_mismatch` | The chain link is broken: an entry was inserted, removed or reordered |
 | `entry_hash_mismatch` | An entry's seal does not cover its own contents |
 | `provenance_stripped` | A record sealed with a provenance header no longer has one |
@@ -433,29 +436,30 @@ code (`PortableMemoryViolationCode`, `packages/memory/src/memory-portability.ts:
 A store that has deleted records exports cleanly. The deleted record's `record.put`
 and `record.delete` travel in `bundle.operations` without the record, and the
 verifier accepts them because that record's last operation in the log is the delete
-(`packages/memory/src/memory-portability.ts:305-307`). After `verifiablyDeleteMemory`
-those operations hold fingerprints, not content; after a plain `delete` or
-`redactAuditContent: false` they hold the content, in the store and in every bundle
-exported from it. `packages/memory/src/memory-portability.test.ts` asserts both the
+(`packages/memory/src/memory-portability.ts:305-307`). After a verified erasure with audit redaction, those operations hold fingerprints,
+not content, when read after the erasure completes. An export that already captured
+the record can still write it after erasure. A plain `delete` or
+`redactAuditContent: false` can leave content in the log that the export carries. `packages/memory/src/memory-portability.test.ts` asserts both the
 `verifiablyDeleteMemory` and the plain-`delete` case.
 
-The seal is unkeyed. A bundle that was edited and then re-sealed verifies; only a
-`bundleHash` recorded out of band at export time catches that
-(`packages/memory/src/memory-portability.ts:9-13`).
+The default seal is unkeyed. A bundle that was edited and then fully re-sealed
+verifies unless checked against a `bundleHash` kept out of band at export time,
+or exported and verified with a separately held `sealKey`
+(`packages/memory/src/memory-portability.ts:32-36`).
 
 ### Recall probes
 
 The exporter may record `PortableMemoryRecallProbe`s — a query plus the ordered
-record ids the exporting store returned. The importer re-runs them
-(`verifyPortableMemoryRecall`). A bundle that imports every record but ranks
+record ids the exporting store returned. `verifyPortableMemoryRecall` re-runs them after import; the CLI import calls it
+when probes are present. A bundle that imports every record but ranks
 them differently has silently taken the value away; probes detect that.
 
 ### Import is fail-closed
 
-A tampered bundle is refused outright — never partially applied.
+A bundle that fails verification is refused outright — never partially applied.
 
 A bundle is a copy: one exported before an erasure still holds the erased content,
-and importing it restores the record under a new id. Treat bundles like backups
+and importing it restores the record under a new id by default, or its source id with `preserveIds`. Treat bundles like backups
 in an erasure procedure.
 
 ---
@@ -484,19 +488,19 @@ decrypt after retrieval, accepting the retrieval tradeoff.
 
 ### What the layer does provide
 
-- **On screened paths, secret content never reaches the backend.** The write
+- **On screened paths, the default gate blocks recognised secret shapes.** The write
   gate blocks credential-shaped content before persistence on the event log and
   on any record-store write you screen; other record-store writes are stored as
   given (§21.4).
 - **On screened paths, PII is redacted before persistence.** The write gate
   replaces PII spans with `[REDACTED:<detector>]` markers (§21.4).
-- **Exports reflect erasures made before them.** A portable bundle exported
-  after `verifiablyDeleteMemory` carries neither the record nor its content in
-  the operation log. A bundle exported before the erasure still holds it
-  (§21.8, §21.9). `exportScope` on the event log leaves out deleted and redacted
-  content.
-- **No secret bytes in findings.** Detector findings carry truncated previews,
-  never full values.
+- **Export reads and erasure must not overlap.** A portable export that starts
+  reading this store after a verified erasure with audit redaction omits that record
+  and its content from the record's operation-log entries. An export that captured
+  it earlier can still write it after erasure; the final file write is not fenced.
+  Earlier bundles keep their copies (§21.8, §21.9). `exportScope` leaves out deleted
+  events and redacted content fields.
+- **Finding metadata.** Built-in detectors return truncated previews. Stored secret and PII findings omit preview values; unrecognised content and custom detector outputs require separate review.
 
 ---
 
@@ -531,7 +535,7 @@ decrypt after retrieval, accepting the retrieval tradeoff.
 | CC6.3 — Restriction of access | Per-tenant BM25 and graph isolation (§21.3) |
 | CC7.2 — Monitoring of system components | Hash chain verification, operation log with actor attribution (§21.7) |
 | CC8.1 — Change management | Hash-chained event log; every mutation is an event (§21.7) |
-| PI1.3 — Integrity of processing | Portable bundles with recall probes verify ranking integrity on import (§21.9) |
+| PI1.3 — Integrity of processing | `verifyPortableMemoryRecall` checks the bundle's recall probes after import; the CLI import calls it when probes are present (§21.9) |
 
 ### HIPAA (Health Insurance Portability and Accountability Act)
 
@@ -539,7 +543,7 @@ decrypt after retrieval, accepting the retrieval tradeoff.
 | --- | --- | --- |
 | Access controls (§164.312(a)) | ACLs + tenant gate | Shipped |
 | Audit controls (§164.312(b)) | Three hash chains + operation log | Shipped; no SIEM export |
-| Integrity controls (§164.312(c)) | Hash-chained event log; write gate blocks credential injection | Shipped |
+| Integrity controls (§164.312(c)) | Hash-chained event log; write gate blocks detected secret patterns | Shipped |
 | Transmission security (§164.312(e)) | Backend-dependent TLS | Operator responsibility |
 | Encryption at rest | Not implemented at application level | Backend responsibility (§21.10) |
 
@@ -551,7 +555,7 @@ decrypt after retrieval, accepting the retrieval tradeoff.
 | --- | --- | --- | --- |
 | **Tenant isolation model** | Fail-closed recall gate; 5 scope types; per-tenant BM25 + graph | `user_id` filter on queries; no corpus isolation | Dataset scoping; no corpus isolation |
 | **ACLs** | Filesystem-style over a scope tree, per-node, fail-closed | None | None |
-| **Write-path secret scan** | 11 deterministic detectors; blocks secrets, redacts PII — on the event log, and on record-store writes you screen | None | None |
+| **Write-path secret scan** | 11 deterministic detectors; blocks detected secret patterns, redacts PII — on the event log, and on record-store writes you screen | None | None |
 | **Memory poisoning defence** | 3 attack-class heuristics; quarantine routing | None | None |
 | **Verifiable erasure** | Content redaction + operation-log redaction + hash proof | `delete_all(user_id=…)` — no proof, no redaction of history | `cognee.prune.prune_data` — no proof |
 | **Hash-chained audit log** | 2 hash chains (event log, review receipts) plus an unchained operation log | None | None |
@@ -574,9 +578,13 @@ which memory layer can be deployed.
 `packages/memory/src/mgmt/retention.ts` provides automated data lifecycle
 management:
 
-- **`applyRetentionPolicy`** sweeps past-retention content events per scope kind
-  through the log's own `delete` tombstone verb. Deleted events are real events;
-  the hash chain extends rather than rewrites.
+- **`applyRetentionPolicy`** sweeps past-retention content events, with one rule
+  per scope kind, through the log's own `delete` tombstone verb. Deleted events are
+  real events; the hash chain extends rather than rewrites. Its `maxEvents` limit
+  counts each scope on its own, keyed by the scope ref each event was written with
+  (protocol, id, kind and tenancy fields), so one scope's new events never push
+  another scope's events out. The explicit `maxEventsPerKind` limit counts every
+  scope of a kind together, for a log that holds one tenant.
 - **`compactLowValueMemories`** evicts at most N low-value events per run —
   decayed, never-validated memories that no consolidation summary cites
   (`packages/memory/src/mgmt/compaction.ts:5-8`). This is growth management,
@@ -584,6 +592,27 @@ management:
 
 Both operate through the same event-log append path, so retention enforcement
 produces the same audit trail as manual deletion.
+
+**Scopes are taken as written.** The log does not check that a writer may write
+in the scope it names, by id or by tenancy fields. The managed memory service
+checks a write against a node of its scope tree and writes that node's own scope
+ref.
+
+The managed memory gate checks a write against the scope's id only, and stores
+the scope ref the caller passed. So a writer the gate allows on one tenant's
+scope id can write events with another tenant's tenancy fields under that id,
+and `maxEvents` counts them in the other tenant's scope.
+
+A direct `append` and an `importBundle` restore are not checked: they write each
+event in whatever scope it names, id included. A restore does not compare an
+event's scope with the bundle's `scope`, and the bundle hash is unkeyed, so
+whoever edits a bundle can recompute it. Compaction's `scope` filter also
+matches events by scope id alone.
+
+So tenants that share one log should write through the service, or through the
+gate with distinct scope ids, and restore a bundle into that log only when they
+trust every scope it names. The code is cited in
+[Erasure and retention](/docs/omega/memory/erasure-and-retention#retention-policy).
 
 ---
 
@@ -594,16 +623,17 @@ These are the security properties this layer does **not** provide:
 | Limit | Why |
 | --- | --- |
 | **No application-level encryption at rest** | Would disable BM25 and embedding indexing (§21.10) |
-| **Record-store writes are not screened** | `put()`, `omega memory put`, automatic conversation writes, `context.remember` and ingestion store content as given; only the event log screens by itself (§21.4) |
+| **Some memory writes are not screened** | `putExact`, snapshot restores, consolidation writes and temporal envelopes store records as given, and so does a write with every screen off: a store built with `writeGate: false`, `--no-write-gate`, and `memoryWriteGate: false` or ingestion's `writeGate: false` only with such a store (§21.4) |
 | **Erasure stops at the store** | Snapshots, exported bundles and backups keep erased content, and restoring one brings it back (§21.8, §21.9) |
-| **`list()` and `delete(id)` are not tenant-aware** | Only `search()` applies the tenant gate (§21.3); wrap a store with `createTenantScopedMemoryStore` to apply it to every call |
+| **`list()` and `delete(id)` act for every tenant unless passed an identity** | `search()` always applies the tenant gate (§21.3); `list` and `delete` apply it only with `{ identity }`; wrap a store with `createTenantScopedMemoryStore` to apply it to every call |
 | **Shape-based secret detection only** | Cannot catch entropy-only secrets (a random hex blob with no prefix). A clean scan is never a trust grant. |
 | **Poison heuristics are English-only** | Pattern matching cannot catch novel phrasings, paraphrase, or non-English payloads |
 | **No read access logging** | The layer proves what a query *could* reach; it does not keep a per-principal log of what was returned |
 | **No SIEM integration** | Audit chains are library-level; export to Splunk/Datadog/etc. is not built |
 | **Recall is not reproducible** | `memoryRecencyScore` reads the wall clock, so an explanation is a faithful account of *this* recall, not a replay of a previous one |
-| **Most audit surfaces are library-only** | Explain, chain verification and the review chain have no CLI and no dashboard; the CLI covers erasure (`omega memory delete --verify`) and the operation log (`omega memory operations`) |
+| **Some audit APIs remain library APIs** | Explain and the review chain remain library APIs. The CLI exposes event-log chain verification (`omega memory event-log verify`), portable export/import, erasure (`omega memory delete --verify`) and the operation log (`omega memory operations`) |
 | **The event log cannot be erased** | `delete` and `redact` are appended events; the original line keeps the content on disk (§21.8) |
+| **Event scopes are not bound to the writer** | The log stores each event's scope ref as given, id and tenancy fields alike, and retention counts the event there. The managed service writes its node's own scope ref; the managed gate checks a write by scope id only; a direct `append` or an `importBundle` restore is not checked. Tenants that share one log should write through the service, or the gate with distinct scope ids, and restore a bundle there only when they trust every scope it names (§21.13) |
 | **No certificate pinning** | TLS configuration is backend-dependent and operator-managed |
 
 These are real gaps, and they are stated here rather than discovered by an
@@ -617,4 +647,4 @@ Next: [Integrations](/docs/omega/reference/memory/20-integrations) | Back to [RE
 
 ---
 
-*Generated from `docs/memory/21-security.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/memory/21-security.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

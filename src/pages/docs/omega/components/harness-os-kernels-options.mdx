@@ -38,7 +38,7 @@ Read this page to look up an option. The use cases, each with a tested example, 
 <details>
 <summary>Source</summary>
 
-`packages/core/src/harness-os/process/types.ts:280-288`, `packages/core/src/harness-os/process/kernel.ts:118-125`, `packages/core/src/harness-os/process/budget.ts:80-90`, `packages/core/src/harness-os/process/budget.ts:111-114`.
+`packages/core/src/harness-os/process/types.ts:280-288`, `packages/core/src/harness-os/process/kernel.ts:120-127`, `packages/core/src/harness-os/process/budget.ts:80-90`, `packages/core/src/harness-os/process/budget.ts:111-114`.
 
 </details>
 
@@ -137,7 +137,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`packages/core/src/harness-os/process/types.ts:53-91`, `packages/core/src/harness-os/process/types.ts:170-206`, `packages/core/src/harness-os/process/kernel.ts:148-201`, `packages/core/src/harness-os/process/budget.ts:43-68`, `packages/core/src/harness-os/process/kernel.ts:301-313`, `packages/core/src/harness-os/process/tree.ts:13-18`.
+`packages/core/src/harness-os/process/types.ts:53-91`, `packages/core/src/harness-os/process/types.ts:170-206`, `packages/core/src/harness-os/process/kernel.ts:150-203`, `packages/core/src/harness-os/process/budget.ts:43-68`, `packages/core/src/harness-os/process/kernel.ts:303-315`, `packages/core/src/harness-os/process/tree.ts:13-18`.
 
 </details>
 
@@ -227,6 +227,10 @@ Source: `examples/docs/gaps/gap-os/options/spend-and-lifecycle.ts#L10-L54`
 
 The other calls: `pause`, `resume`, `hibernate`, `wake`, `requestStop`, `stop` and `heartbeat` take `reason` and `metadata`; `fail(id, reason)` takes the reason as an argument. `listProcesses(filter)` takes `status` and `kind`, and returns rows in creation order. The read calls, snapshots and preemption are in [the next section](#tree-reads-snapshots-and-preemption).
 
+A subscriber passes a listener to `onTransition(listener)`, which calls it with `{ processId, from, to, event, record }` after each status move the table commits. That includes the kill of a budget breach and the failures of `markStale` and `markOrphans`. It returns the function that unsubscribes the listener. A listener that throws is reported as a process warning and changes nothing. This is how a harness stops the `main` of a process it runs.
+
+`onTransition` is optional on `AgentProcessKernel`, so a kernel you implement need not have it; every kernel Omega builds has it. Because the type marks it optional, call it as `kernel.onTransition?.(listener)` in TypeScript, on `harness.os.processes` too. On a kernel without it, `createProcessStopSignals` reads each watched process's events at every `stopped()` call and every 100 ms, so a stop reaches `main` up to 100 ms later.
+
 Every call moves a process only along this table. Any other move throws `illegal_transition` and changes nothing:
 
 | Call | From | To |
@@ -245,7 +249,7 @@ Every call moves a process only along this table. Any other move throws `illegal
 <details>
 <summary>Source</summary>
 
-`packages/core/src/harness-os/process/types.ts:208-278`, `packages/core/src/harness-os/process/kernel.ts:211-230`, `packages/core/src/harness-os/process/kernel.ts:256-299`, `packages/core/src/harness-os/process/kernel.ts:356-437`, `packages/core/src/harness-os/process/lifecycle.ts:26-36`, `packages/core/src/harness-os/process/tree.ts:49-58`, `packages/core/src/harness-os/process/tree.ts:177-212`.
+`packages/core/src/harness-os/process/types.ts:208-278`, `packages/core/src/harness-os/process/types.ts:355-362`, `packages/core/src/harness-os/sdk/process-stop.ts:143-153`, `packages/core/src/harness-os/sdk/process-stop.ts:171-182`, `packages/core/src/harness-os/process/kernel.ts:213-232`, `packages/core/src/harness-os/process/kernel.ts:258-301`, `packages/core/src/harness-os/process/kernel.ts:358-439`, `packages/core/src/harness-os/process/lifecycle.ts:26-36`, `packages/core/src/harness-os/process/tree.ts:49-58`, `packages/core/src/harness-os/process/tree.ts:177-212`.
 
 </details>
 
@@ -366,12 +370,91 @@ Output checked in CI
 
 - **`listOrphans()`** returns the processes that have not ended and whose parent has ended or is unknown. It only reads; `markOrphans` flags them.
 - **`summarizeAgentProcess(record)`** is a compact JSON view of one row: id, kind, status, role, duty, permissions, spend, budget, timestamps and the number of events.
-- **`preemptProcess(kernel, id, reason)`** works on any kernel. It is `pause` from `running`, with the reason prefixed `Preempted:` and `{ preempted: true, preemptReason }` on the event, so `resume` continues the process. From any other status it throws `illegal_transition`. A durable kernel writes the pause to its snapshot, so the process is still paused after a reboot.
+- **`preemptProcess(kernel, id, reason)`** works on any kernel. It is `pause` from `running`, with the reason prefixed `Preempted:` and `{ preempted: true, preemptReason }` on the event, so `resume` continues the process. From any other status it throws `illegal_transition`. A kernel configured with a snapshot path writes the pause to that snapshot; boot reads the recorded process state. On a process a harness runs through `defineAgentProcess`, the preemption also resolves `start()` with `error.code` `preempted`, aborts `ctx.signal` and cuts short a running `ctx.exec` or `ctx.verify`; `resume` then returns the row to `running` but does not run `main` again.
+
+`createPreemptionController({ processes, queue, thresholds })` acts on the preemption law. Each `tick()` asks `selectPreemption` which running slot a starving item should reclaim, preempts that slot's process, and defers its work item back to the queue without spending a retry:
+
+<CodeBlock title={"examples/docs/gaps/gap-os/options/preemption-controller.ts"} language="ts">
+
+```ts title="examples/docs/gaps/gap-os/options/preemption-controller.ts#L6-L29"
+export async function main() {
+  const processes = createAgentProcessKernel();
+  const queue = createWorkQueue();
+  processes.spawn({ id: "reindex-worker", identity: { role: "indexer" } });
+  processes.start("reindex-worker");
+  const job = { kind: "job", payload: {} };
+  queue.enqueue({ ...job, idempotencyKey: "nightly-reindex", priority: "low", processId: "reindex-worker" }, { now: 1_000 });
+  queue.lease("pool-1", { now: 1_000 });
+  queue.enqueue({ ...job, idempotencyKey: "page-oncall", priority: "critical" }, { now: 2_000 });
+
+  const controller = createPreemptionController({
+    processes,
+    queue,
+    thresholds: { starvationMs: 500 },
+    capacity: 1,
+    now: () => 3_000
+  });
+  const outcome = controller.tick();
+  console.log(`preempted: ${outcome?.decision.preemptProcessId}, now ${outcome?.process.status}`);
+  console.log(`its work: ${outcome?.deferred?.state}, attempts ${outcome?.deferred?.attempts}`);
+  console.log(`next lease: ${queue.lease("pool-1", { now: 3_000 })?.item.idempotencyKey}`);
+  console.log(`tick with a free slot: ${controller.tick()}`);
+  return { outcome, processes };
+}
+```
+
+</CodeBlock>
+
+<div class="omega-code-caption text-xs -mt-3 mb-4">
+
+Source: `examples/docs/gaps/gap-os/options/preemption-controller.ts#L6-L29`
+
+</div>
+
+1. A leased item that names its `processId` is a running slot. Pass `runningSlots` to describe slots another way.
+2. The critical item has waited 1,000 ms, past the 500 ms the law asks for.
+3. One tick: the law, the preemption and the deferral, with nothing in between. A stale slot (its process no longer `running`, or its lease no longer current) throws and changes nothing.
+4. The deferred item went back to `queued` with no attempt spent, and the critical item is leased first.
+
+Output (checked in CI):
+
+```text
+preempted: reindex-worker, now paused
+its work: queued, attempts 0
+next lease: page-oncall
+tick with a free slot: null
+```
+
+<div class="omega-code-caption text-xs -mt-3 mb-4">
+
+Output checked in CI
+
+</div>
+
+A preemption reaches running code only through the process table. A `defineAgentProcess` `main` hears it as a `preempted` stop. A managed agent's drive reads no process status, so managed drives are not preempted in this release, and the decision's `preemptTaskId` is a receipt that nothing reads.
+
+### PreemptionControllerOptions
+
+| Name | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `processes` | `AgentProcessKernel` | Yes | — | The process table that owns the running slots; the victim is preempted through it. |
+| `queue` | `WorkQueue` | Yes | — | The queue holding the starving challengers and the victim's lease. |
+| `thresholds` | `PreemptionThresholds` | Yes | — | The preemption law's thresholds. `starvationMs` is required; see `selectPreemption`. |
+| `runningSlots` | `() => PreemptibleRunningSlot[]` | No | — | The running slots to consider. Default: every `leased` queue item that names a `processId` whose process is `running`, with the item's priority, lease and tenant, and the process's `startedAt`. |
+| `capacity` | `number` | No | — | The pool's slot count. When fewer slots are running, `tick()` preempts nothing: the challenger can take the free slot. Default: no check (call `tick()` only when the pool is full). |
+| `now` | `() => number` | No | `Date.now` | Epoch-ms clock for the law and the queue. Default `Date.now`. |
+| `retryInMs` | `number` | No | — | Backoff for the deferred victim item: it is not leasable before `now + retryInMs`. Default none. |
+
+- **`processes`** and **`queue`** are the table that owns the running slots and the queue that holds the waiting items and the victim's lease. On a harness, pass `harness.os.processes` and `harness.os.workQueue`.
+- **`thresholds`** is the law's input: `starvationMs` (required), `minBandGap` and `ageUpMs`, as `selectPreemption` reads them.
+- **`runningSlots`** replaces the default slot source, the leased items that name a running process. Return one slot per running item, with its `processId`, `workItemId`, `leaseId`, `priority` and `startedAt`.
+- **`capacity`** is the pool's slot count: with fewer slots running, `tick()` preempts nothing, because the waiting item can take the free slot. Without it, call `tick()` only when the pool is full.
+- **`retryInMs`** keeps the deferred item off the queue for that long. **`now`** is the clock the law and the queue read.
 
 <details>
 <summary>Source</summary>
 
-`packages/core/src/harness-os/process/tree.ts:61-100`, `packages/core/src/harness-os/process/tree.ts:241-308`, `packages/core/src/harness-os/process/kernel.ts:392-394`, `packages/core/src/harness-os/process/kernel.ts:443-450`, `packages/core/src/harness-os/process/snapshot.ts:41-69`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:54-84`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:120-140`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:160-186`.
+`packages/core/src/harness-os/process/tree.ts:61-100`, `packages/core/src/harness-os/process/tree.ts:241-308`, `packages/core/src/harness-os/process/kernel.ts:394-396`, `packages/core/src/harness-os/process/kernel.ts:455-462`, `packages/core/src/harness-os/process/snapshot.ts:41-69`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:54-84`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:120-140`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:160-186`. The controller pauses the process and defers its item: `packages/core/src/harness-os/runtime/preemption-controller.ts:112-121`; the task id is a receipt: `packages/core/src/harness-os/process-queue/scheduler.ts:181-184`.
 
 </details>
 
@@ -402,7 +485,7 @@ With neither store, `loadProcessKernel` returns an in-memory kernel. The two bui
 <details>
 <summary>Source</summary>
 
-`packages/core/src/harness-os/runtime/durable-process-kernel.ts:47-52`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:86-108`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:115-207`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:224-243`, `packages/core/src/harness-os/process/kernel.ts:83-109`.
+`packages/core/src/harness-os/runtime/durable-process-kernel.ts:47-52`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:86-108`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:115-207`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:224-243`, `packages/core/src/harness-os/process/kernel.ts:84-110`.
 
 </details>
 
@@ -522,7 +605,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`packages/core/src/harness-os/device/failover.ts:75-112`, `packages/core/src/harness-os/device/failover.ts:150-241`, `packages/core/src/harness-os/device/failover.ts:308-359`, `packages/core/src/model-retry.ts:188-205`.
+`packages/core/src/harness-os/device/failover.ts:75-112`, `packages/core/src/harness-os/device/failover.ts:150-241`, `packages/core/src/harness-os/device/failover.ts:308-359`, `packages/core/src/model-retry.ts:196-214`.
 
 </details>
 
@@ -778,7 +861,7 @@ Output checked in CI
 | `artifacts` | `ArtifactFS` | required | Holds hibernation snapshots. |
 | `tenantId` | `string` | `"local"` | The namespace of every record, meter entry and snapshot. |
 | `secretBroker` | `SecretBroker` | none | Resolves `secretKeys` on `exec` and `startService`. Without it, a request for a secret is refused. |
-| `stateStore` | `ManagedSandboxStateStore` | none | A durable registry and meter, such as `createManagedSandboxSqliteStateStore`, in place of the JSONL files. |
+| `stateStore` | `ManagedSandboxStateStore` | none | A configured registry and meter, such as `createManagedSandboxSqliteStateStore`, in place of the JSONL files. |
 | `rootDir` | `string` | none | The directory for the registry and meter files. Without it, and without `stateStore`, state is in memory. |
 | `nowIso` | `() => string` | the current time | Stamps records. |
 | `nowMs` | `() => number` | `Date.now` | Measures service wall time. |
@@ -860,7 +943,7 @@ Output checked in CI
 </div>
 
 - **`tenantId`** is the isolation line between tenants that share a directory or a state store: a runtime for `globex` does not see `acme`'s sandbox.
-- **`rootDir` or `stateStore`** makes the registry and meter durable. A sandbox is carried across a restart by hibernation: its files are in the artifact store, and `resume` rebuilds a fresh workspace from them.
+- **`rootDir` or `stateStore`** configures where registry and meter records are written. A sandbox is carried across a restart by hibernation: its files are in the artifact store, and `resume` rebuilds a fresh workspace from them.
 - **`secretBroker`** is required for any `secretKeys`. [SecretBrokerOptions](#secretbrokeroptions) covers the grants.
 - **The meter.** Without a `stateStore`, the sandbox keeps its meter with `createManagedSandboxMeterStore({ rootDir, tenantId })`. It appends one line per charge to `meter.jsonl` under `rootDir`, or keeps it in memory without one, and adds the lines back up on the next start. A malformed line other than a torn last one stops it from opening with `corrupt_state`. `report(id)` returns `execCount`, `wallMs`, `outputBytes`, `serviceWallMs` and `serviceCount`.
 - **Host readings.** Once a reading has been charged with `meterResources(id, { cpuSeconds, memoryGiBSeconds, eventId })`, `report(id)` also returns `cpuSeconds`, `memoryGiBSeconds`, `resourceSampleCount` and `resourceUpdatedAt`. Whoever owns the container takes the reading from the host (the cgroup's `cpu.stat` and memory). An `eventId` is scoped to its sandbox: a repeated one is charged once, even across a restart, and other sandboxes may reuse it. A reading that would overflow the meter throws `invalid_options`. A reading is not activity, so it never keeps a sandbox from going idle.
@@ -876,7 +959,7 @@ Output checked in CI
 
 ## SecretBrokerOptions
 
-`createSecretBroker(options)` decides which secrets a workspace may receive. `broker.grant(grant)` records a permission; the broker never stores a value.
+`createSecretBroker(options)` decides which secrets a workspace may receive. The `broker.grant(grant)` method records a permission. Resolved values are returned in the injection result.
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -1171,7 +1254,7 @@ Output checked in CI
 
 </div>
 
-- **`rootDir`** makes the runtime durable: each part writes as it changes and reads back on the next boot. A blank string throws. While the runtime is open, `harness.lock` in the root names the process that holds it, and a second runtime on that root throws `invalid_options` until `close()`. A lock left by a dead process, or by an earlier process with the same pid, is taken over; `rootLock: { takeOver: true }` also takes over one from another host, and `rootLock: false` takes no lock.
+- **`rootDir`** configures file-backed runtime state: components write under that directory and read the recorded state on boot. A blank string throws. While the runtime is open, `harness.lock` in the root names the process that holds it, and a second runtime on that root throws `invalid_options` until `close()`. A lock left by a dead process, or by an earlier process with the same pid, is taken over; `rootLock: { takeOver: true }` also takes over one from another host, and `rootLock: false` takes no lock.
 - **`now` and `newId`** make a runtime repeatable. The process kernel generates its own process ids.
 - **`promotionPolicy` and `releaseContractTrustTier`** govern the runtime's release gate and its verified promotions. `promotion.decide` applies the policy in its own input.
 - **`planes`**: `artifacts` and `realtime` can be turned off. Disabled realtime reports an unavailable snapshot and rejects room operations with `plane_disabled`; processes, memory and promotions reject `false` with `invalid_options`.
@@ -1183,7 +1266,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`packages/core/src/harness-os/runtime/types.ts:93-109`, `packages/core/src/harness-os/runtime/types.ts:329-397`, `packages/core/src/harness-os/runtime/create-harness-os.ts:133-204`, `packages/core/src/harness-os/runtime/create-harness-os.ts:309-383`, `packages/core/src/harness-os/runtime/create-harness-os.ts:462-464`, `packages/core/src/harness-os/runtime/create-harness-os.ts:486-495`, `packages/core/src/harness-os/runtime/create-harness-os.ts:501-521`, `packages/core/src/harness-os/runtime/types.ts:112-139`, `packages/core/src/harness-os/runtime/create-harness-os.ts:722-746`.
+`packages/core/src/harness-os/runtime/types.ts:93-109`, `packages/core/src/harness-os/runtime/types.ts:329-397`, `packages/core/src/harness-os/runtime/create-harness-os.ts:134-205`, `packages/core/src/harness-os/runtime/create-harness-os.ts:291-365`, `packages/core/src/harness-os/runtime/create-harness-os.ts:444-446`, `packages/core/src/harness-os/runtime/create-harness-os.ts:468-477`, `packages/core/src/harness-os/runtime/create-harness-os.ts:483-503`, `packages/core/src/harness-os/runtime/types.ts:112-139`, `packages/core/src/harness-os/runtime/create-harness-os.ts:703-727`.
 
 </details>
 
@@ -1211,4 +1294,4 @@ the promotion policy and the oracle inputs.
 
 ---
 
-*Generated from `docs/public-docs/components/harness-os-kernels-options.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/public-docs/components/harness-os-kernels-options.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

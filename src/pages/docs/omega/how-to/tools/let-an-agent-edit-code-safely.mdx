@@ -16,7 +16,7 @@ sourcePath: "docs/public-docs/how-to/tools/let-an-agent-edit-code-safely.md"
 <details>
 <summary>Source</summary>
 
-The live test runs this page's code on a real model: `OMEGA_DOCS_LIVE=1 OMEGA_VERTEX_CREDS=<key file> node --import tsx --test examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.live.test.ts`. CI does not run it. On Gemini 3.5 Flash through Vertex AI: `edit_file src/math.mjs: approved`, then `node test.mjs: exit 0, PASS add(2, 3) = 5`, with `test.mjs` unchanged.
+The opt-in live test is `OMEGA_DOCS_LIVE=1 OMEGA_VERTEX_CREDS=<key file> node --import tsx --test examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.live.test.ts`; CI does not run it. The recorded Gemini 3.5 Flash result predates this revision's src-only sandbox. The symlink refusal checks below are deterministic fixtures, not a new live-model result.
 
 </details>
 
@@ -38,12 +38,14 @@ The live test runs this page's code on a real model: `OMEGA_DOCS_LIVE=1 OMEGA_VE
 
 ### Confine the file tools to the project
 
-The built-in file tools read and write through the run's sandbox. A `LocalSandbox` rooted at the project keeps them inside it:
+The built-in tools read through a project-rooted `LocalSandbox`. Writes use a second sandbox rooted at `project/src`, so an in-project symlink cannot redirect an approved write outside `src`. Start with an existing, non-symlink `src` directory:
 
 <CodeBlock title={"examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts"} language="ts">
 
-```ts title="examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L3-L14"
-import { posix } from "node:path";
+```ts title="examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L3-L33"
+import { realpathSync } from "node:fs";
+import { lstat } from "node:fs/promises";
+import { join, posix, relative, resolve, sep } from "node:path";
 import {
   createCoreAgentToolkit,
   LocalSandbox,
@@ -51,9 +53,26 @@ import {
   type ToolApprovalHandler
 } from "@future-agi/omega-core";
 
-// Step 1: confine the file tools to the project.
-export function projectSandbox(project: string) {
-  return new LocalSandbox({ mode: "local", root: project, inheritEnv: false });
+// Step 1: read the project, but write only inside its real src directory.
+export function projectSandbox(project: string): LocalSandbox {
+  const root = realpathSync(project);
+  const src = join(root, "src");
+  const antiLeak = { readOnlyPaths: ["test.mjs", "test", "tests"].map((path) => join(root, path)) };
+  const writer = new LocalSandbox({ mode: "local", root: src, inheritEnv: false, antiLeak });
+  const writablePath = async (path: string) => {
+    const target = resolve(root, path);
+    if (!target.startsWith(`${root}${sep}`)) throw new Error(`Sandbox path escapes root: ${path}`);
+    if ((await lstat(src)).isSymbolicLink()) throw new Error("The src directory must not be a symlink.");
+    return relative(src, target);
+  };
+  return new class extends LocalSandbox {
+    override async writeFile(path: string, content: string) {
+      await writer.writeFile(await writablePath(path), content);
+    }
+    override async writeFileBytes(path: string, content: Uint8Array) {
+      await writer.writeFileBytes(await writablePath(path), content);
+    }
+  }({ mode: "local", root, inheritEnv: false, antiLeak });
 }
 ```
 
@@ -61,11 +80,11 @@ export function projectSandbox(project: string) {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L3-L14` · Tested by: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.test.ts`
+Source: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L3-L33` · Tested by: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.test.ts`
 
 </div>
 
-1. Every path resolves inside `project`. A path that leads out, through `..` or a symlink, is refused.
+1. Reads stay inside `project`; writes stay inside its real `src` directory, including through symlinked parents. The read-only paths protect this example's `test.mjs` and the `test/` and `tests/` directories; add your own test locations. The agent receives no shell tool or way to replace the `src` root.
 
 </div>
 
@@ -77,7 +96,7 @@ Source: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L3-L14`
 
 <CodeBlock title={"examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts"} language="ts">
 
-```ts title="examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L16-L19"
+```ts title="examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L35-L38"
 // Step 2: give the agent only the tools it needs.
 const EDIT_TOOLS = ["file_read", "edit_file", "file_write"];
 export const editTools = createCoreAgentToolkit()
@@ -88,7 +107,7 @@ export const editTools = createCoreAgentToolkit()
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L16-L19` · Tested by: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.test.ts`
+Source: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L35-L38` · Tested by: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.test.ts`
 
 </div>
 
@@ -100,11 +119,11 @@ Source: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L16-L19
 
 ### Decide which writes may run
 
-The approval handler sees each write's arguments before it runs. This one allows paths under `src/` and refuses the rest:
+The approval handler allows lexical `src/` paths. That decision alone is not a write boundary: the sandbox also checks the real destination, so an approved alias into tests or configuration is still refused:
 
 <CodeBlock title={"examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts"} language="ts">
 
-```ts title="examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L21-L29"
+```ts title="examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L40-L48"
 // Step 3: decide which writes may run.
 export const onlyUnderSrc: ToolApprovalHandler = (request) => {
   const path = posix.normalize(String(request.arguments.path ?? ""));
@@ -120,7 +139,7 @@ export const onlyUnderSrc: ToolApprovalHandler = (request) => {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L21-L29` · Tested by: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.test.ts`
+Source: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L40-L48` · Tested by: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.test.ts`
 
 </div>
 
@@ -136,7 +155,7 @@ The run's result is what the model says. The test command is what you trust:
 
 <CodeBlock title={"examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts"} language="ts">
 
-```ts title="examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L31-L48"
+```ts title="examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L50-L67"
 // Step 4: run the agent, then run the tests.
 export async function main(project = process.cwd()) {
   const result = await runAgent(
@@ -161,7 +180,7 @@ export async function main(project = process.cwd()) {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L31-L48` · Tested by: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.test.ts`
+Source: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L50-L67` · Tested by: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.test.ts`
 
 </div>
 
@@ -174,7 +193,7 @@ Source: `examples/docs/how-to/tools/ht2/let-an-agent-edit-code-safely.ts#L31-L48
 <details>
 <summary>Source</summary>
 
-`LocalSandbox` refuses a path outside the root, lexically and through symlinks (`packages/core/src/sandbox.ts:1049-1065`). The runtime builds the run's sandbox with `sandboxFactory` (`packages/core/src/runtime.ts:1702`). `createCoreAgentToolkit` joins the file tools and the shell tools (`packages/core/src/baseline-bash-tools.ts:521-529`), and `file_write` and `edit_file` default to an `on-risk` policy (`packages/core/src/personal-tools.ts:931`, `packages/core/src/baseline-bash-tools.ts:417`).
+`LocalSandbox` refuses a path outside the root, lexically and through symlinks (`packages/core/src/sandbox.ts:1271-1287`). The runtime builds the run's sandbox with `sandboxFactory` (`packages/core/src/runtime.ts:1740`). `createCoreAgentToolkit` joins the file tools and the shell tools (`packages/core/src/baseline-bash-tools.ts:533-541`), and `file_write` and `edit_file` default to an `on-risk` policy (`packages/core/src/personal-tools.ts:964`, `packages/core/src/baseline-bash-tools.ts:474`).
 
 </details>
 
@@ -208,7 +227,7 @@ Output checked in CI
 
 </div>
 
-The fix ran. The edit to `test.mjs` was refused before `edit_file` touched it, the model was told why, and the unchanged test now passes.
+The fix ran; the test edit was refused before writing. The regression tests also exercise `file_write` and `edit_file` through file and parent symlinks from `src` into tests and configuration, and check that the target bytes stay unchanged.
 
 ## Variations
 
@@ -219,7 +238,7 @@ The fix ran. The edit to `test.mjs` was refused before `edit_file` touched it, t
 <Warning title={"Limits"}>
 
 - `file_read` never asks, so the agent can read any file inside the root. Keep secrets out of it, or list them in [`antiLeak.forbiddenPaths`](/docs/omega/components/sandbox-options#sandboxantileakpolicy).
-- The sandbox confines the built-in tools because they act through `context.sandbox`. A tool of your own that writes with `node:fs` is outside it.
+- The sandbox confines the offered tools because they act through `context.sandbox`. A custom `node:fs` callback or a process concurrently replacing directories is outside this recipe's boundary.
 - Nothing undoes an approved edit that breaks the tests. Keep the project under version control and review the change.
 - The handler here approves or refuses a whole call. A handler can return edited `arguments`, but they replace the model's in full, so trimming an edit means rebuilding it. See [Edit a call before it runs](/docs/omega/components/approvals-and-hitl#edit-a-call-before-it-runs).
 
@@ -234,7 +253,7 @@ The fix ran. The edit to `test.mjs` was refused before `edit_file` touched it, t
 <details>
 <summary>Source</summary>
 
-With no handler, the gate refuses with that reason (`packages/core/src/runtime.ts:5468-5477`). Without `sandboxFactory` or a `sandbox` policy, the run gets a `NoopSandbox` (`packages/core/src/runtime.ts:1466`), whose writes throw (`packages/core/src/sandbox.ts:411-414`).
+With no handler, the gate refuses with that reason (`packages/core/src/runtime.ts:5717-5726`). Without `sandboxFactory` or a `sandbox` policy, the run gets a `NoopSandbox` (`packages/core/src/runtime.ts:1501`), whose writes throw (`packages/core/src/sandbox.ts:465-468`).
 
 </details>
 
@@ -258,4 +277,4 @@ every file and shell tool, and its approval options.
 
 ---
 
-*Generated from `docs/public-docs/how-to/tools/let-an-agent-edit-code-safely.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/public-docs/how-to/tools/let-an-agent-edit-code-safely.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

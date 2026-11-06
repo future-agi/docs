@@ -31,12 +31,14 @@ Read this page to look up an option. The use cases, each with a tested example, 
 | `id` | `string` | No | `"chat-completions"` | The provider id that agents name in `model`. |
 | `baseUrl` | `string` | No | `"https://models.example/v1"` | The API base URL; requests go to `<baseUrl>/chat/completions`. Always set it: the default is a placeholder that does not answer. |
 | `reasoningEffort` | `string` | No | — | The reasoning effort for reasoning-capable models, sent as the `reasoning_effort` body field (for example `"low"`, `"medium"` or `"high"`). When absent, the field is not sent and the model uses its default. A request's own `reasoningEffort` wins. |
-| `timeoutMs` | `number` | No | `300000` | How long one HTTP request may take, in milliseconds, before it is aborted so a hung response cannot block the call forever. A value of 0 or less sets no deadline. |
+| `limits` | [`ModelLimits`](#createvertexgeministreamingprovider) | No | — | The route's token limits. When absent, they come from the built-in catalog for `model`: a `<vendor>/<model>` id (as OpenRouter names models) reads `<vendor>`'s own `<model>` entry, and `createProviderFromModel` passes the registry route's limits. A model the catalog does not know declares none. |
+| `timeoutMs` | `number` | No | `300000` | The idle limit of one call, in milliseconds: the call is aborted when nothing has arrived for this long (no response headers yet, or no new part of the answer), so a hung response cannot block it forever, and an answer that keeps streaming is never cut. A value of 0 or less turns it off. |
 | `apiKey` | `string` | No | — | The API key, sent as `Authorization: Bearer <apiKey>`. `token` wins when both are set. |
+| `totalTimeoutMs` | `number` | No | — | The wall-clock limit of one call, in milliseconds, its answer included: the call is aborted once it has run this long. When absent, or 0 or less, there is none. |
 | `model` | `string` | Yes | — | The model name sent as the request's `model` field, such as `"gpt-4o-mini"`. |
 | `token` | `() => string \| Promise<string>` | No | — | Returns the bearer token, called before every request; it takes precedence over `apiKey`. |
 | `defaultHeaders` | `Record<string, string>` | No | — | Extra HTTP headers sent on every request. They override the provider's own headers of the same name. |
-| `fetch` | `typeof fetch` | No | — | The `fetch` implementation to call the API with. When absent, the global `fetch`. |
+| `fetch` | `typeof fetch` | No | — | The `fetch` implementation to call the API with. When absent, `globalModelFetch()`: the global `fetch` as it is when the provider is built, sent through the undici global dispatcher with no 300 s limit on a silent response. |
 | `streamOptions` | `JsonObject` \| `null` | No | — | The `stream_options` body field on streaming requests. When absent, `{ include_usage: true }` is sent so token usage comes back; an object is sent as it is; `null` leaves the field out. |
 | `extraBody` | `JsonObject` | No | — | Vendor-specific fields sent as the `extra_body` body field on every request. When absent, the field is not sent. |
 | `requestThinkingDisableExtraBody` | `JsonObject` | No | — | The `extra_body` fragment that turns native thinking off, merged into `extraBody` only for a request that sets `reasoningEffort: ""`. When absent, an empty `reasoningEffort` only leaves the `reasoning_effort` field out. |
@@ -155,8 +157,9 @@ Source: `examples/docs/components/models-and-providers/options/ChatCompletionsCo
 
 ### Deadline and transport
 
-- **`timeoutMs`** is the deadline of one request in milliseconds, 300,000 (five minutes) by default. A request that runs past it is aborted, and the run rejects with a `TimeoutError`. A value of 0 or less turns the deadline off. The run's own `signal` still aborts the request.
-- **`fetch`** sends every request. It is captured when the provider is built. Use it for a proxy, custom TLS or a test. For a model that is silent for minutes, pass `createModelHttpFetch()` ([Long silent calls](#long-silent-calls-createmodelhttpfetch)); for a deadline on the whole call, streaming included, wrap the provider ([withModelProviderOperationDeadline](#withmodelprovideroperationdeadline)).
+- **`timeoutMs`** is the idle limit of one call in milliseconds, 300,000 (five minutes) by default. The call is aborted when the vendor has sent nothing for that long (no response headers yet, or no new part of the answer), and the run rejects with a `TimeoutError`. Its message names `timeoutMs`, its value and how to raise it. An answer that keeps arriving is never cut by it, however long it takes. A value of 0 or less turns it off. The run's own `signal` still aborts the request.
+- **`totalTimeoutMs`** is the wall clock of one call, its answer included: the call is aborted once it has run that long. It has no default. Set it for a server that keeps a call open with keep-alive bytes and no answer.
+- **`fetch`** sends every request. It is captured when the provider is built. Use it for a proxy only this provider uses, custom TLS or a test. When absent, the provider calls the global `fetch` as it is when built, with undici's `dispatcher` option (`globalModelFetch()`). The request goes through the global dispatcher of the moment ([Proxies and the global dispatcher](#proxies-and-the-global-dispatcher)), with its header and body limits replaced by 15 minutes; `timeoutMs` still applies. A `fetch` you pass gets no dispatcher, so the dispatcher's own limits apply; `withModelDispatcher` gives it one.
 
 <CodeBlock title={"examples/docs/components/models-and-providers/options/ChatCompletionsCompatibleOptions/transport.ts"} language="ts">
 
@@ -189,6 +192,36 @@ Source: `examples/docs/components/models-and-providers/options/ChatCompletionsCo
 
 1. The test passes 50 ms and a server that never answers: the run rejects with a `TimeoutError`.
 2. Every request goes through this function.
+
+### Proxies and the global dispatcher
+
+A built-in provider built with no `fetch` sends each model call through the process's undici global dispatcher. It reads the dispatcher at the moment of the call, as Node's own `fetch` does:
+
+- **A dispatcher you set.** A `ProxyAgent` from the `undici` package, set as the global dispatcher, carries every model call, `vertex:` included. So does any other dispatcher set there.
+- **The proxy variables, through Node.** Started with `NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, Node reads `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, and sets undici's `EnvHttpProxyAgent` as the global dispatcher. Model calls follow it. Your Node must have the flag: `node --help` lists it. Node 22's changelog lists it from 22.21.0; the tests ran on 22.23 and 26.4; which 23 or 24 release has it is not verified.
+- **Which variable.** An `https:` call goes through `HTTPS_PROXY`, or `HTTP_PROXY` when only that one is set. An `http:` call goes through `HTTP_PROXY`. A host in `NO_PROXY` is called directly. A lower-case variable (`https_proxy`) wins over its upper-case form. A dispatcher you set replaces this one.
+- **Credentials.** A user and password in the proxy URL reach the proxy as `Proxy-Authorization`. They appear in no error, `TimeoutError` or trace event.
+- **Neither.** Omega does not apply the proxy variables itself. For the warning below, it only checks whether `HTTPS_PROXY` or `HTTP_PROXY` (or a lower-case form) is set. Without `NODE_USE_ENV_PROXY` (Node releases from 22.21 on) or a dispatcher of yours, calls go direct, as Node's `fetch` sends them. On older Node, set a `ProxyAgent` from the `undici` package with its `setGlobalDispatcher`.
+- **The warning.** When `HTTPS_PROXY`, `HTTP_PROXY` or a lower-case form is set and the global dispatcher is a plain undici `Agent`, which connects directly, the first model call prints one Node warning per process, code `OMEGA_MODEL_PROXY_VARIABLES_IGNORED` (`PROXY_VARIABLES_IGNORED_WARNING_CODE`). It names the variables that are set and `NODE_USE_ENV_PROXY`, and never a proxy URL or credential. A plain `Agent` you set looks the same as Node's default and connects directly too, so it gets the warning as well. A `ProxyAgent`, Node's `EnvHttpProxyAgent` and any other dispatcher class get none.
+- **A `fetch` wrapper.** A wrapper on `globalThis.fetch` when the provider is built, for tracing or logging, is called, as it always was. The provider passes undici's `dispatcher` option in `init`. A wrapper that passes `init.dispatcher` on keeps the global dispatcher and Omega's limits. One that rebuilds `init` without it gets the dispatcher's own limits, 300 s on Node's default, and `withModelDispatcher` cannot help it: the wrapper drops what it adds.
+- **`vertex:` and `vertex-maas:`** skip such a wrapper and use Omega's transport, as before. It sends through the global dispatcher too. With no `timeoutMs` they set no idle limit of their own, so what ends a silent call is Omega's 15 minutes, not Node's 300 s, unless a `totalTimeoutMs` ends it sooner. That holds before the first chunk and between two chunks. Connecting has the dispatcher's own limit: on Node's default `Agent`, a TLS handshake unfinished after 10 s fails with `UND_ERR_CONNECT_TIMEOUT`.
+
+For each model request, Omega sets undici's `headersTimeout` and `bodyTimeout` to 15 minutes. They replace the dispatcher's own for that request: Node's default 300 s, and any limit your dispatcher sets, stricter or none. Omega replaces them because a model that thinks for minutes sends nothing before its first token, and undici has no public way to read a dispatcher's limits so as to raise them only.
+
+Only Omega's model calls get them: your application's own `fetch` calls through the same dispatcher keep its limits. The limits are checked about every half second. The rest is the dispatcher's: its proxy, TLS options and connect timeout (10 s on Node's default `Agent`). Three ways to set a limit of your own:
+
+- **`timeoutMs`** is the provider's own idle limit, and it still applies: with default options, 300,000 ms on every built-in provider but `vertex:` and `vertex-maas:`. A call silent that long fails with a `TimeoutError` that names `timeoutMs`, its value and how to raise it. Set it lower to fail sooner, or higher to wait longer: with `timeoutMs: 600_000`, a call silent for 310 s completes.
+- **`fetch: fetch`** keeps your dispatcher's own limits.
+- **`fetch: withModelDispatcher(fetch, { idleTimeoutMs })`** sets the limit you choose, and `idleTimeoutMs: 0` sets none.
+
+A `fetch` you pass gets no dispatcher; `withModelDispatcher(yourFetch)` gives it one when that `fetch` passes `init` on. A failed call's status is `modelErrorHttpStatus(error)`. It is read from the error's fields, and a `TimeoutError`, an abort or a cut stream has none, whatever numbers its message holds.
+
+<details>
+<summary>Source</summary>
+
+The default `fetch`, the dispatcher and the warning: `packages/core/src/model-http-fetch.ts:42-172`. Omega's transport, which `vertex:` uses: `packages/core/src/model-http-fetch.ts:174-306`. The status reader: `packages/core/src/model-retry.ts:216-233`. The tests: `packages/core/src/model-transport-proxy.test.ts` (the proxies, the warning, an application's limits), `packages/core/src/model-http-fetch.test.ts` (the limits, `vertex:`), `packages/core/src/model-retry-typed-classifier.test.ts`.
+
+</details>
 
 ### Images
 
@@ -307,7 +340,7 @@ Source: `examples/docs/components/models-and-providers/options/ChatCompletionsCo
 <details>
 <summary>Source</summary>
 
-The options: `packages/core/src/models.ts:508-622`. Headers, the endpoint and errors: `packages/core/src/models.ts:763-820`. The request body: `packages/core/src/models.ts:948-1014`. The deadline: `packages/core/src/models.ts:202`, `packages/core/src/models.ts:630-638`. Images and the bridge: `packages/core/src/models.ts:3223-3377`. The defaults of `chatCompletionsModel`: `packages/core/src/framework.ts:3456-3462`.
+The options: `packages/core/src/models.ts:520-643`. Headers, the endpoint and errors: `packages/core/src/models.ts:763-821`. The request body: `packages/core/src/models.ts:956-1022`. The idle limit and the wall clock: `packages/core/src/models.ts:214`, `packages/core/src/model-call-deadline.ts:57-199`. Images and the bridge: `packages/core/src/models.ts:3297-3451`. The defaults of `chatCompletionsModel`: `packages/core/src/framework.ts:3469-3475`.
 
 </details>
 
@@ -323,12 +356,13 @@ The options: `packages/core/src/models.ts:508-622`. Headers, the endpoint and er
 | `reasoningEffort` | `string` | No | — | The reasoning effort for reasoning models, sent as `reasoning: { effort }` (for example `"low"`, `"medium"` or `"high"`). When absent, the model uses its default. A request's own `reasoningEffort` wins. |
 | `honorsMaxOutputTokens` | `boolean` | No | `true` | Whether the endpoint accepts and enforces `max_output_tokens`. Set it to `false` for an endpoint that rejects the field; a request with an output cap then fails before it is sent. |
 | `metadata` | `JsonObject` | No | — | Sent as the request's `metadata` field on every request. When absent, the field is not sent. |
-| `timeoutMs` | `number` | No | `300000` | How long one HTTP request may take, in milliseconds, before it is aborted so a hung response cannot block the call forever. A value of 0 or less sets no deadline. |
+| `timeoutMs` | `number` | No | `300000` | The idle limit of one call, in milliseconds: the call is aborted when nothing has arrived for this long (no response headers yet, or no new part of the answer), so a hung response cannot block it forever, and an answer that keeps streaming is never cut. A value of 0 or less turns it off. |
 | `apiKey` | `string` | No | — | The API key, sent as `Authorization: Bearer <apiKey>`. `token` wins when both are set. It is kept out of `JSON.stringify` and `util.inspect` output of the provider. |
+| `totalTimeoutMs` | `number` | No | — | The wall-clock limit of one call, in milliseconds, its answer included: the call is aborted once it has run this long. When absent, or 0 or less, there is none. |
 | `model` | `string` | Yes | — | The model name sent as the request's `model` field. |
 | `token` | `() => string \| Promise<string>` | No | — | Returns the bearer token, called before every request; it takes precedence over `apiKey`. |
 | `defaultHeaders` | `Record<string, string>` | No | — | Extra HTTP headers sent on every request. |
-| `fetch` | `typeof fetch` | No | — | The `fetch` implementation to call the API with. When absent, the global `fetch`. |
+| `fetch` | `typeof fetch` | No | — | The `fetch` implementation to call the API with. When absent, `globalModelFetch()`: the global `fetch` as it is when the provider is built, sent through the undici global dispatcher with no 300 s limit on a silent response. |
 | `nativeStructuredOutput` | `boolean` | No | — | Sends the agent's output schema as the vendor's own structured-output field when a request carries one (an agent with `output`, or `runJson`): `text.format` on the Responses API, `response_format` on Chat Completions, `output_config.format` on Anthropic. A schema the vendor cannot express is not sent, and the contract in the instructions and `runJson`'s check apply either way. When absent, it is on for a Responses provider on `https://api.openai.com/v1` with a model that takes OpenAI's JSON-schema format (what `openai:` builds; not GPT-3.5, GPT-4, GPT-4 Turbo, `gpt-4o-2024-05-13`, `chatgpt-4o-latest`, `o1-preview` or `o1-mini`), and for an Anthropic provider on `https://api.anthropic.com` with an API key and a Claude model from 4.5 on (what `anthropic:` and `claude:` build), and off otherwise. When the vendor refuses a format turned on this way with a 400 that names it, the request is sent once more without it; once that is accepted, the provider drops it. |
 | `store` | `boolean` | No | — | Sent as the request's `store` field, which asks the API to keep (or not keep) the response. When absent, the field is not sent. |
 | `supportsToolChoiceNone` | `boolean` | No | `true` | Whether the endpoint accepts `tool_choice: "none"`. When `false`, the field is left out; tool schemas stay in the request for replaying earlier calls, and the runtime's final-answer instruction and tool-call guard stop new calls instead. |
@@ -344,7 +378,7 @@ The options: `packages/core/src/models.ts:508-622`. Headers, the endpoint and er
 
 - **`id`** defaults to `structured-responses`.
 - **`baseUrl`** defaults to the placeholder `https://models.example/v1`, and the provider posts to `<baseUrl>/responses`.
-- **`model`**, **`apiKey`**, **`token`**, **`defaultHeaders`**, **`timeoutMs`** and **`fetch`** work as they do for [`chatCompletionsModel`](#endpoint-and-credentials). `token` wins over `apiKey`, and the deadline is 300,000 ms by default.
+- **`model`**, **`apiKey`**, **`token`**, **`defaultHeaders`**, **`timeoutMs`** and **`fetch`** work as they do for [`chatCompletionsModel`](#endpoint-and-credentials). `token` wins over `apiKey`, and the idle limit is 300,000 ms by default.
 
 ### Request fields
 
@@ -457,7 +491,7 @@ Source: `examples/docs/components/models-and-providers/options/StructuredRespons
 <details>
 <summary>Source</summary>
 
-The options: `packages/core/src/models.ts:1026-1143`. The provider, its headers and `requireStream`: `packages/core/src/models.ts:1152-1337`. The request body: `packages/core/src/models.ts:1339-1414`. The `openai:` route: `packages/core/src/models.ts:2725-2737`. The defaults of `structuredResponsesModel`: `packages/core/src/framework.ts:3638-3644`.
+The options: `packages/core/src/models.ts:1034-1160`. The provider, its headers and `requireStream`: `packages/core/src/models.ts:1169-1362`. The request body: `packages/core/src/models.ts:1364-1439`. The `openai:` route: `packages/core/src/models.ts:2797-2810`. The defaults of `structuredResponsesModel`: `packages/core/src/framework.ts:3651-3657`.
 
 </details>
 
@@ -468,27 +502,28 @@ The options: `packages/core/src/models.ts:1026-1143`. The provider, its headers 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `id` | `string` | Yes | — | The provider id that agents name in `model`. |
-| `timeoutMs` | `number` | No | `300000` | How long one HTTP request may take, in milliseconds, before it is aborted so a hung response cannot block the call forever. A value of 0 or less sets no deadline. |
+| `timeoutMs` | `number` | No | `300000` | The idle limit of one call, in milliseconds: the call is aborted when nothing has arrived for this long (no response headers yet, or no new part of the answer), so a hung response cannot block it forever, and an answer that keeps streaming is never cut. A value of 0 or less turns it off. |
+| `totalTimeoutMs` | `number` | No | — | The wall-clock limit of one call, in milliseconds, its answer included: the call is aborted once it has run this long. When absent, or 0 or less, there is none. |
 | `model` | `string` | Yes | — | The Claude model name sent as the request's `model` field. |
-| `baseUrl` | `string` | No | `"https://api.anthropic.com"` | The API base URL; requests go to `<baseUrl>/v1/messages`. In `oauth` mode keep the default, because gateways reject the OAuth beta header. |
-| `authMode` | `"apiKey"` \| `"oauth"` | Yes | — | How `token` is sent: `"apiKey"` as the `x-api-key` header, or `"oauth"` as a bearer token with the OAuth beta and client headers. |
-| `token` | `AnthropicTokenResolver` | Yes | — | Resolves the secret at egress (api key or oauth access token). |
+| `baseUrl` | `string` | No | `"https://api.anthropic.com"` | The API base URL; requests go to `<baseUrl>/v1/messages`. A gateway that takes a bearer token works with `oauth` mode. |
+| `authMode` | `"apiKey"` \| `"oauth"` | Yes | — | How `token` is sent: `"apiKey"` as the `x-api-key` header, or `"oauth"` as `Authorization: Bearer` for a gateway that takes a bearer token. Neither adds another header or system text. |
+| `token` | `AnthropicTokenResolver` | Yes | — | Resolves the secret at egress (the API key or the bearer token). |
 | `onUnauthorized` | `() => Promise<void> \| void` | No | — | Called on a 401 to force a token refresh + re-resolve; provider retries the request once. |
-| `clientVersion` | `string` | No | `"2.1.170"` | The client version in the `User-Agent: claude-code/<version>` header, sent only in `oauth` mode. |
+| `clientVersion` | `string` | No | — | Deprecated: The provider no longer presents itself as Claude Code, so there is no version to set. Ignored: the provider sends no `claude-code/<version>` user-agent and no client identity header. |
 | `maxTokens` | `number` | No | `4096` | The `max_tokens` sent on each request when the request sets no smaller cap. With thinking on, the provider raises it to leave room for the answer. |
 | `thinkingBudget` | `number` | No | — | The extended-thinking budget in tokens, for Claude models that take `thinking: { type: "enabled", budget_tokens }`; values below 1024 are ignored. When absent, there is no budgeted thinking. Newer models reject it; use `thinkingEffort` for those. |
 | `thinkingEffort` | `string` | No | — | The thinking effort for newer Claude models, such as `"low"`, `"medium"` or `"high"`; it sends `thinking: { type: "adaptive" }` with `output_config: { effort }` and wins over `thinkingBudget`. |
 | `defaultHeaders` | `Record<string, string>` | No | — | Extra HTTP headers sent on every request. They override the provider's own headers of the same name. |
-| `fetch` | `typeof fetch` | No | — | The `fetch` implementation to call the API with. When absent, the global `fetch`. |
+| `fetch` | `typeof fetch` | No | — | The `fetch` implementation to call the API with. When absent, `globalModelFetch()`: the global `fetch` as it is when the provider is built, sent through the undici global dispatcher with no 300 s limit on a silent response. |
 | `promptCaching` | `boolean` | No | `false` | Turns on Anthropic prompt caching: marks the last system block and the last tool with `cache_control: { type: "ephemeral" }`, so the system prompt and tool schemas are cached across turns. Repeated calls with the same system prompt and tools then cost less and answer faster. |
 | `nativeStructuredOutput` | `boolean` | No | — | Sends the agent's output schema as the vendor's own structured-output field when a request carries one (an agent with `output`, or `runJson`): `text.format` on the Responses API, `response_format` on Chat Completions, `output_config.format` on Anthropic. A schema the vendor cannot express is not sent, and the contract in the instructions and `runJson`'s check apply either way. When absent, it is on for a Responses provider on `https://api.openai.com/v1` with a model that takes OpenAI's JSON-schema format (what `openai:` builds; not GPT-3.5, GPT-4, GPT-4 Turbo, `gpt-4o-2024-05-13`, `chatgpt-4o-latest`, `o1-preview` or `o1-mini`), and for an Anthropic provider on `https://api.anthropic.com` with an API key and a Claude model from 4.5 on (what `anthropic:` and `claude:` build), and off otherwise. When the vendor refuses a format turned on this way with a 400 that names it, the request is sent once more without it; once that is accepted, the provider drops it. |
 
 ### Credentials
 
-- **`authMode`** chooses how the key is sent. `"apiKey"` sends it as `x-api-key`. `"oauth"` is for an access token from a Claude subscription login. It sends the token as `Authorization: Bearer`, with the `anthropic-beta: oauth-2025-04-20` and `user-agent: claude-code/<clientVersion>` headers. It also puts `You are Claude Code, Anthropic's official CLI for Claude.` first in the system prompt of every request.
+- **`authMode`** chooses how the key is sent. `"apiKey"` sends it as `x-api-key`. `"oauth"` sends the token as `Authorization: Bearer`, for a gateway or proxy in front of the Messages API that takes a bearer token. Neither mode sends another auth or identity header (no `anthropic-beta`, no `user-agent`) or adds text to the system prompt, so the provider never presents itself as Claude Code. A Claude subscription works through Claude Code itself: see [Your Claude subscription through Claude Code](/docs/omega/chat/setup-and-login#your-claude-subscription-through-claude-code).
 - **`token`** is a function called before every request for the key or access token.
 - **`onUnauthorized`** runs when a request gets `401`. The provider then calls `token()` again and sends the request once more. A second `401` fails the call. Omitted, the first `401` fails it.
-- **`clientVersion`** is the version in the `user-agent` header of `oauth` mode, `2.1.170` by default. `apiKey` mode sends no such header.
+- **`clientVersion`** is ignored. It used to set the version in a `user-agent: claude-code/<version>` header in `oauth` mode; the provider no longer sends that header.
 
 <CodeBlock title={"examples/docs/components/models-and-providers/options/AnthropicMessagesOptions/auth.ts"} language="ts">
 
@@ -525,28 +560,28 @@ Source: `examples/docs/components/models-and-providers/options/AnthropicMessages
 3. The key goes in `x-api-key`.
 4. Called for every request, including the one sent again after a refresh.
 5. The test answers the first request with `401`: `onUnauthorized` runs once, and the second request carries the new key.
-6. See the deadline below.
+6. The idle limit of each call, described below.
 
-In `oauth` mode the same provider takes an access token instead of a key:
+In `oauth` mode the same provider takes a bearer token instead of a key, here for a gateway:
 
-<Callout type="error" title={"Caution"}>
+<Note>
 
-`oauth` mode uses a Claude subscription's access token, not a metered API key, and every request identifies itself as Claude Code. Check that the subscription's terms allow your use before you turn it on.
+`oauth` mode is not a Claude subscription login. Anthropic does not permit third-party applications to route requests through Claude plan credentials, so Omega never sends one; a Claude subscription works through Claude Code itself.
 
-</Callout>
+</Note>
 
 <CodeBlock title={"examples/docs/components/models-and-providers/options/AnthropicMessagesOptions/oauth.ts"} language="ts">
 
 ```ts title="examples/docs/components/models-and-providers/options/AnthropicMessagesOptions/oauth.ts#L3-L18"
 import { AnthropicMessagesProvider, runAgent } from "@future-agi/omega-core";
 
-export async function main(readAccessToken: () => Promise<string>, clientVersion = "2.1.170") {
+export async function main(readToken: () => Promise<string>, baseUrl = "https://llm-gateway.example.com") {
   const claude = new AnthropicMessagesProvider({
-    id: "claude-subscription",
+    id: "claude-gateway",
     model: "claude-sonnet-4-6",
     authMode: "oauth",
-    token: readAccessToken,
-    clientVersion
+    token: readToken,
+    baseUrl
   });
   return runAgent(
     { name: "Helper", instructions: "Answer in one sentence.", model: claude.id },
@@ -564,16 +599,16 @@ Source: `examples/docs/components/models-and-providers/options/AnthropicMessages
 
 </div>
 
-1. The token goes in `Authorization: Bearer`, with `anthropic-beta: oauth-2025-04-20`, and the system prompt starts with the fixed line quoted above.
-2. Called for every request. Return a current access token.
-3. Sent as `user-agent: claude-code/<clientVersion>`. The test passes `9.9.9` and sees `claude-code/9.9.9`; omitted, it is `2.1.170`. `apiKey` mode sends no such header.
+1. The token goes in `Authorization: Bearer`. No `x-api-key`, `anthropic-beta` or `user-agent` header is sent, and the system prompt is the agent's own.
+2. Called for every request. Return a current token.
+3. Requests go to `<baseUrl>/v1/messages`. The test points it at a stand-in gateway address and replays a recorded reply; nothing is sent.
 
 ### Endpoint
 
 - **`id`** and **`model`** are required: the name agents use, and the model name sent to Anthropic.
-- **`baseUrl`** defaults to `https://api.anthropic.com`, and the provider posts to `<baseUrl>/v1/messages`. In `oauth` mode keep the default: gateways reject the oauth beta header.
+- **`baseUrl`** defaults to `https://api.anthropic.com`, and the provider posts to `<baseUrl>/v1/messages`.
 - **`defaultHeaders`** go on every request after the headers Omega sets.
-- **`timeoutMs`** is the deadline of one request, 300,000 ms by default, and **`fetch`** sends every request. Both work as they do for `chatCompletionsModel`.
+- **`timeoutMs`** is the idle limit of one call, 300,000 ms by default, **`totalTimeoutMs`** its wall clock, and **`fetch`** sends every request. They work as they do for `chatCompletionsModel`.
 
 <CodeBlock title={"examples/docs/components/models-and-providers/options/AnthropicMessagesOptions/endpoint.ts"} language="ts">
 
@@ -615,7 +650,7 @@ Source: `examples/docs/components/models-and-providers/options/AnthropicMessages
 - **`maxTokens`** is the `max_tokens` Anthropic requires on every request, 4,096 by default. A request that carries a smaller cap, such as one under a spend budget, sends that instead.
 - **`thinkingBudget`** turns on extended thinking with a token budget: `thinking: { type: "enabled", budget_tokens }`. It takes effect from 1,024 tokens. `max_tokens` is raised to at least the budget plus 8,192, so the answer has room.
 - **`thinkingEffort`** turns on adaptive thinking at an effort level: `thinking: { type: "adaptive" }` and `output_config: { effort }`. It wins over `thinkingBudget`. `max_tokens` is raised to at least 32,000, or to `OMEGA_ANTHROPIC_ADAPTIVE_MAX_TOKENS` when that variable is set.
-- **`nativeStructuredOutput`** sends an agent's output schema as `output_config.format` (`json_schema`), next to the thinking `effort`. Omitted, it is on for Claude 4.5 and later at `https://api.anthropic.com` with an API key; off for Claude 3, the 4.0 models, Opus 4.1, a subscription login or another base URL. Omitted, a 400 naming the format is retried once without it, and the provider then stops sending it; with `true`, the 400 is the call's error. A schema with an open object, `oneOf`, `not` or a recursive `$ref` is never sent ([Native structured output](/docs/omega/components/structured-output#native-structured-output)).
+- **`nativeStructuredOutput`** sends an agent's output schema as `output_config.format` (`json_schema`), next to the thinking `effort`. Omitted, it is on for Claude 4.5 and later at `https://api.anthropic.com` with an API key; off for Claude 3, the 4.0 models, Opus 4.1, bearer-token mode (`authMode: "oauth"`) or another base URL. Omitted, a 400 naming the format is retried once without it, and the provider then stops sending it; with `true`, the 400 is the call's error. A schema with an open object, `oneOf`, `not` or a recursive `$ref` is never sent ([Native structured output](/docs/omega/components/structured-output#native-structured-output)).
 
 Thinking changes other fields too:
 
@@ -738,7 +773,7 @@ Source: `examples/docs/components/models-and-providers/options/AnthropicMessages
 <details>
 <summary>Source</summary>
 
-The options: `packages/core/src/models.ts:1419-1513`. Headers, the `401` refresh and errors: `packages/core/src/models.ts:1529-1717`. The request body, thinking and caching: `packages/core/src/models.ts:1719-1828`. The prefix route: `packages/core/src/models.ts:2693-2704`. Usage adds the cache counts to the input, and the stream's `raw` keeps the vendor's usage: `packages/core/src/models.ts:3815-3869`. A spend budget prices cached tokens at their own rates when set: `packages/core/src/spend-budget.ts:40-85`, `packages/core/src/spend-budget.ts:541-558`.
+The options: `packages/core/src/models.ts:1444-1547`. Headers, the `401` refresh and errors: `packages/core/src/models.ts:1563-1761`. The request body, thinking and caching: `packages/core/src/models.ts:1763-1872`. The prefix route: `packages/core/src/models.ts:2763-2776`. Usage adds the cache counts to the input: `packages/core/src/models.ts:3877-3943`. The stream's `raw` keeps the vendor's usage: `packages/core/src/models.ts:2276-2285`. A spend budget prices cached tokens at their own rates when set: `packages/core/src/spend-budget.ts:40-85`, `packages/core/src/spend-budget.ts:541-558`.
 
 </details>
 
@@ -754,7 +789,9 @@ The options: `packages/core/src/models.ts:1419-1513`. Headers, the `401` refresh
 | `apiVersion` | `string` | No | `"v1"` | The Vertex AI API version in the endpoint URL. Gemini 3 models need `"v1"`. |
 | `reasoningEffort` | `string` | No | `"high"` | How hard Gemini thinks, sent as `reasoning_effort` (for example `"low"`, `"medium"` or `"high"`). Pass `""` to turn thinking off. |
 | `toolResultImageBridge` | `"user-message"` | No | `"user-message"` | How images a tool returns (a screenshot, a rendered page) reach the model. The OpenAI-style endpoint has no image slot in a `tool` message, so each tool response is sent as text, followed by one `user` message holding the images. Every Gemini model on Vertex reads images, so this is the default and the provider reports `toolResultMedia: ["image"]`. |
-| `fetch` | `typeof fetch` | No | — | The `fetch` implementation for model calls and token exchange. When absent, the global `fetch`. |
+| `timeoutMs` | `number` | No | `300000` | The idle limit of one call, in milliseconds: the call is aborted when Vertex has sent nothing for this long (no response headers yet, or no new part of the answer); an answer that keeps arriving is never cut. A value of 0 or less turns it off. |
+| `totalTimeoutMs` | `number` | No | — | The wall-clock limit of one call, in milliseconds, its answer included: the call is aborted once it has run this long. When absent, or 0 or less, there is none. |
+| `fetch` | `typeof fetch` | No | — | The `fetch` implementation for model calls and token exchange. When absent, model calls use the global `fetch` as it is when the provider is built, sent through the undici global dispatcher with no 300 s limit (`globalModelFetch()`), and the token exchange uses the global `fetch`. |
 | `serviceAccount` | `ServiceAccount` | No | — | A service-account key (`client_email`, `private_key`) that access tokens are minted from and cached until they expire. |
 | `tokenSource` | `() => Promise<string>` | No | — | Returns a bearer token for each request. When set, it is used and `serviceAccount` is not needed. |
 
@@ -764,6 +801,7 @@ The options: `packages/core/src/models.ts:1419-1513`. Headers, the `401` refresh
 - **`reasoningEffort`** is Gemini's thinking level, `"high"` by default. `""` turns thinking off by sending `extra_body: { google: { thinking_config: { thinking_budget: 0 } } }`: on this endpoint, leaving `reasoning_effort` out leaves thinking on.
 - **`serviceAccount`** is the parsed key file: `client_email`, `private_key` and an optional `token_uri`. The provider signs a JWT with the key, exchanges it for an access token and keeps the token until 60 seconds before it expires.
 - **`tokenSource`** is a function that returns an access token. It is used instead of `serviceAccount` when both are set. With neither, the call throws `createVertexGeminiProvider needs a serviceAccount or a tokenSource to authenticate with Vertex.`
+- **`timeoutMs`** is the idle limit of one call, 300,000 ms by default, and **`totalTimeoutMs`** its wall clock, which has no default. They work as they do for [`chatCompletionsModel`](#deadline-and-transport).
 - **`fetch`** sends the token exchange and the model requests.
 
 The provider also fills in missing Gemini thought signatures (`thoughtSignatureFallback`), and turns thinking off for a request that carries `reasoningEffort: ""`.
@@ -809,7 +847,7 @@ Source: `examples/docs/components/models-and-providers/options/VertexGeminiProvi
 <details>
 <summary>Source</summary>
 
-`packages/core/src/vertex-auth.ts:17-212`.
+`packages/core/src/vertex-auth.ts:18-231`.
 
 </details>
 
@@ -881,7 +919,7 @@ Source: `examples/docs/components/models-and-providers/options/TokenSourceOption
 <details>
 <summary>Source</summary>
 
-`packages/core/src/vertex-auth.ts:45-106`, `packages/core/src/vertex-auth.ts:171-177`.
+`packages/core/src/vertex-auth.ts:46-107`, `packages/core/src/vertex-auth.ts:189-195`.
 
 </details>
 
@@ -897,8 +935,9 @@ Source: `examples/docs/components/models-and-providers/options/TokenSourceOption
 | `apiVersion` | `string` | No | `"v1"` | The Vertex AI API version in the endpoint URL. |
 | `reasoningEffort` | `string` | No | `"high"` | The thinking level, such as `"low"` or `"high"`, sent upper-cased as `thinkingConfig.thinkingLevel`. |
 | `id` | `string` | No | `vertex:${model}` | Provider alias. Global defaults to `vertex:${model}`; regional ids (including aliases) end in `@location` so durable spend and circuit breakers retain the physical route. A conflicting suffix is refused. |
-| `timeoutMs` | `number` | No | — | How long one request may take, in milliseconds, before it is aborted. When absent, there is no deadline. |
-| `fetch` | `typeof fetch` | No | — | The `fetch` implementation for model calls and token exchange. When absent, model calls use Omega's own HTTP transport, which waits up to 15 minutes on a silent response where Node's global `fetch` fails after 300 s, and the token exchange uses the global `fetch`. A `globalThis.fetch` that `@future-agi/omega-core/testing` installed, or that its `markTestFetch` marked, is used instead when the provider is built; any other replacement (a tracing wrapper) is not. |
+| `timeoutMs` | `number` | No | — | The idle limit of one call, in milliseconds: the call is aborted when Vertex has sent nothing for this long (no response headers yet, or no new part of the answer); an answer that keeps arriving is never cut. When absent, or 0 or less, the provider sets none, and with no `fetch` only Omega's transport ends a call silent for 15 minutes. |
+| `totalTimeoutMs` | `number` | No | — | The wall-clock limit of one call, in milliseconds, its answer included: the call is aborted once it has run this long. When absent, or 0 or less, there is none. |
+| `fetch` | `typeof fetch` | No | — | The `fetch` implementation for model calls and token exchange. When absent, model calls use Omega's transport (`createModelHttpFetch()`) through the undici global dispatcher: a silent response fails after 15 minutes, not Node's 300 s, and connecting has the dispatcher's limit (10 s on Node's default). The token exchange uses the global `fetch`. A `globalThis.fetch` that `@future-agi/omega-core/testing` installed or `markTestFetch` marked is used instead when the provider is built; any other replacement (a tracing wrapper) is not. |
 | `thoughtSignatureFallback` | `boolean` | No | `true` | Gives each replayed function call that has no captured signature Google's placeholder signature, so Gemini thinking models accept the turn. Real captured signatures are always replayed unchanged. |
 | `limits` | [`ModelLimits`](#createvertexgeministreamingprovider) | No | — | Overrides the route's token limits. When absent, they come from the built-in catalog for `model`; a model the catalog does not know declares none. |
 | `serviceAccount` | `ServiceAccount` | No | — | A service-account key (`client_email`, `private_key`) that access tokens are minted from and cached until they expire. |
@@ -907,8 +946,8 @@ Source: `examples/docs/components/models-and-providers/options/TokenSourceOption
 - **`project`**, **`location`**, **`model`** and **`apiVersion`** choose the route as they do for `createVertexGeminiProvider`. A streamed call posts to `…/publishers/google/models/<model>:streamGenerateContent?alt=sse`. With `streaming: "off"`, or when you call `generate()` yourself, the request goes to `…:generateContent` and the answer arrives whole.
 - **`id`** replaces the default id, `vertex:<model>`. On a regional location, `@<location>` is added.
 - **`reasoningEffort`** is sent as `thinkingLevel`, upper-cased, `HIGH` by default. `""` turns thinking off for every request, with `thinkingBudget: 0`, as on `createVertexGeminiProvider`. A request's own `reasoningEffort` wins over it: a named level thinks at that level, and `""` turns thinking off for that request only.
-- **`timeoutMs`** is the deadline of one request. Unlike the other providers, it has no default: omitted, a request has no deadline of its own.
-- **`limits`** declares the route's token limits. Omitted, they come from the built-in model catalog (65,536 output tokens for `gemini-3.5-flash`). A spend budget sizes each call's output cap from the declared output limit, up to 8,192, when you set no `reserveOutputTokens`.
+- **`timeoutMs`** is the idle limit of one call, and **`totalTimeoutMs`** its wall clock, as for `chatCompletionsModel`. Unlike the other providers, `timeoutMs` has no default here: omitted, a call has no limit of its own, because a long think sends nothing for minutes.
+- **`limits`** declares the route's token limits. Omitted, they come from the built-in model catalog (65,536 output tokens for `gemini-3.5-flash`). A spend budget sizes each call's output cap from the declared output limit, up to 8,192, when neither the request's `maxOutputTokens` nor `reserveOutputTokens` is set.
 - **`thoughtSignatureFallback`** is on by default here, as described for `chatCompletionsModel`.
 - **`serviceAccount`**, **`tokenSource`** and **`fetch`** work as for `createVertexGeminiProvider`.
 
@@ -955,7 +994,7 @@ Source: `examples/docs/components/models-and-providers/options/VertexGeminiStrea
 
 1. The id agents name. On `global` no suffix is added.
 2. Sent as `thinkingConfig: { thinkingLevel: "LOW" }`.
-3. The deadline of each request.
+3. The idle limit of each call.
 4. Narrows the route's output limit from the catalog's 65,536 tokens.
 5. The default.
 
@@ -972,7 +1011,7 @@ A declared limit has this shape:
 <details>
 <summary>Source</summary>
 
-The options and the defaults: `packages/core/src/vertex-gemini-stream.ts:68-142`, `packages/core/src/vertex-gemini-stream.ts:183-206`. The requests and the thinking settings: `packages/core/src/vertex-gemini-stream.ts:208-331`. The runtime calls `generate()` when `streaming` is `"off"`: `packages/core/src/runtime.ts:5524-5558`. The derived output cap: `packages/core/src/model-output-reserve.ts:68-83`, `packages/core/src/spend-budget.ts:1320-1338`. The limit shape: `packages/core/src/model-registry/capabilities.ts:228-246`.
+The options and the defaults: `packages/core/src/vertex-gemini-stream.ts:70-153`, `packages/core/src/vertex-gemini-stream.ts:194-217`. The requests and the thinking settings: `packages/core/src/vertex-gemini-stream.ts:220-352`. The runtime calls `generate()` when `streaming` is `"off"`: `packages/core/src/runtime.ts:5560-5598`. The derived output cap: `packages/core/src/model-output-reserve.ts:72-78`, `packages/core/src/spend-budget.ts:1226-1245`. The limit shape: `packages/core/src/model-registry/capabilities.ts:228-246`.
 
 </details>
 
@@ -988,10 +1027,12 @@ The options and the defaults: `packages/core/src/vertex-gemini-stream.ts:68-142`
 | `apiKey` | `string` | No | — | The API key sent as a bearer token. When absent, `OMEGA_MODEL_API_KEY`, else none. |
 | `env` | `OmegaGatewayModelEnvironment` | No | — | Where the `OMEGA_MODEL_*` variables are read from. When absent, `process.env`. |
 | `reasoningEffort` | `string` | No | — | The reasoning effort for reasoning-capable models, sent as the `reasoning_effort` body field (for example `"low"`, `"medium"` or `"high"`). When absent, the field is not sent and the model uses its default. A request's own `reasoningEffort` wins. |
-| `timeoutMs` | `number` | No | `300000` | How long one HTTP request may take, in milliseconds, before it is aborted so a hung response cannot block the call forever. A value of 0 or less sets no deadline. |
+| `limits` | [`ModelLimits`](#createvertexgeministreamingprovider) | No | — | The route's token limits. When absent, they come from the built-in catalog for `model`: a `<vendor>/<model>` id (as OpenRouter names models) reads `<vendor>`'s own `<model>` entry, and `createProviderFromModel` passes the registry route's limits. A model the catalog does not know declares none. |
+| `timeoutMs` | `number` | No | `300000` | The idle limit of one call, in milliseconds: the call is aborted when nothing has arrived for this long (no response headers yet, or no new part of the answer), so a hung response cannot block it forever, and an answer that keeps streaming is never cut. A value of 0 or less turns it off. |
+| `totalTimeoutMs` | `number` | No | — | The wall-clock limit of one call, in milliseconds, its answer included: the call is aborted once it has run this long. When absent, or 0 or less, there is none. |
 | `token` | `() => string \| Promise<string>` | No | — | Returns the bearer token, called before every request; it takes precedence over `apiKey`. |
 | `defaultHeaders` | `Record<string, string>` | No | — | Extra HTTP headers sent on every request. They override the provider's own headers of the same name. |
-| `fetch` | `typeof fetch` | No | — | The `fetch` implementation to call the API with. When absent, the global `fetch`. |
+| `fetch` | `typeof fetch` | No | — | The `fetch` implementation to call the API with. When absent, `globalModelFetch()`: the global `fetch` as it is when the provider is built, sent through the undici global dispatcher with no 300 s limit on a silent response. |
 | `streamOptions` | `JsonObject` \| `null` | No | — | The `stream_options` body field on streaming requests. When absent, `{ include_usage: true }` is sent so token usage comes back; an object is sent as it is; `null` leaves the field out. |
 | `extraBody` | `JsonObject` | No | — | Vendor-specific fields sent as the `extra_body` body field on every request. When absent, the field is not sent. |
 | `requestThinkingDisableExtraBody` | `JsonObject` | No | — | The `extra_body` fragment that turns native thinking off, merged into `extraBody` only for a request that sets `reasoningEffort: ""`. When absent, an empty `reasoningEffort` only leaves the `reasoning_effort` field out. |
@@ -1039,465 +1080,7 @@ Source: `examples/docs/components/models-and-providers/options/OmegaGatewayModel
 <details>
 <summary>Source</summary>
 
-`packages/core/src/framework.ts:1244-1266`, `packages/core/src/framework.ts:3464-3482`.
-
-</details>
-
-## withModelProviderOperationDeadline
-
-Three settings decide how long one model call may run, on any provider. `timeoutMs` is a provider's own per-request deadline. `withModelProviderOperationDeadline` wraps any provider in a wall-clock deadline for each call, streaming included. The provider's `fetch` decides how long a silent connection is waited on.
-
-A nightly report runs on a self-hosted model that sometimes stalls. Each call gets a deadline, and a call past it fails with an error that says so:
-
-<CodeBlock title={"examples/docs/components/models-and-providers/options/withModelProviderOperationDeadline/deadline.ts"} language="ts">
-
-```ts title="examples/docs/components/models-and-providers/options/withModelProviderOperationDeadline/deadline.ts#L3-L25"
-import {
-  chatCompletionsModel,
-  ModelProviderOperationDeadlineError,
-  runAgent,
-  withModelProviderOperationDeadline
-} from "@future-agi/omega-core";
-
-export async function main(baseUrl = "http://localhost:8000/v1", deadlineMs = 60_000) {
-  const local = chatCompletionsModel({ id: "local-llm", baseUrl, model: "qwen2.5-7b-instruct" });
-  const bounded = withModelProviderOperationDeadline(local, deadlineMs);
-  try {
-    const result = await runAgent(
-      { name: "Reporter", instructions: "Summarise in one sentence.", model: bounded.id },
-      "Summarise last night's deploys.",
-      { providers: [bounded] }
-    );
-    return `answer: ${result.content}`;
-  } catch (error) {
-    if (!(error instanceof ModelProviderOperationDeadlineError)) throw error;
-    const { code, providerId, operation, timeoutMs, replaySafe } = error;
-    return `${code}: ${providerId} ${operation} after ${timeoutMs} ms, replaySafe ${replaySafe}`;
-  }
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/models-and-providers/options/withModelProviderOperationDeadline/deadline.ts#L3-L25` · Tested by: `examples/docs/components/models-and-providers/options/withModelProviderOperationDeadline/deadline.test.ts`
-
-</div>
-
-1. The deadline for each `generate` or `stream` call, in milliseconds, from 1 to 2,147,483,647. Any other value throws a `RangeError` when you wrap the provider.
-2. The wrapper keeps the provider's id, so the agent names it as before.
-3. A `ModelProviderOperationDeadlineError` names the call that ran out of time. `replaySafe` and `retryable` are always `false`.
-
-Against a local server that stalls for 2 seconds, with a 300 ms deadline and then a 5-second one, it prints:
-
-Output (checked in CI):
-
-```text
-deadline 300 ms:  MODEL_PROVIDER_OPERATION_DEADLINE_EXCEEDED: local-llm stream after 300 ms, replaySafe false
-deadline 5000 ms: answer: All 14 deploys succeeded.
-requests sent: 2
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-- **Use it when** a call must end by a known time: a nightly job with a window, a request a user is waiting on, or a self-hosted model that sometimes stops answering.
-- **Not when** you want to stop the whole run: pass the run's `signal` ([Cancel a run](/docs/omega/components/runtime-and-context#cancel-a-run)), which wins over the deadline. Not as a retry either: the deadline never sends a call again, so put a retry inside it when the endpoint is safe to call twice.
-- **Defaults:** no deadline until you wrap the provider. Under it, `chatCompletionsModel` and the other HTTP providers still abort a request after their own `timeoutMs`, 300,000 ms by default. `createVertexGeminiStreamingProvider` has none unless you set it.
-- **Failure:** `ModelProviderOperationDeadlineError`, `code` `MODEL_PROVIDER_OPERATION_DEADLINE_EXCEEDED`. A retry wrapper around it does not send the call again.
-
-### Long silent calls: createModelHttpFetch
-
-A reasoning model can also think for minutes before it sends its first byte. Node's own `fetch` gives up on a response that is silent for 300 seconds, whatever the deadline says. `createModelHttpFetch` is Omega's model transport. It fails a call only when the socket has been silent for its idle limit, 15 minutes by default:
-
-<CodeBlock title={"examples/docs/components/models-and-providers/options/createModelHttpFetch/long-silence.ts"} language="ts">
-
-```ts title="examples/docs/components/models-and-providers/options/createModelHttpFetch/long-silence.ts#L4-L36"
-import {
-  chatCompletionsModel,
-  createModelHttpFetch,
-  runAgent,
-  withModelProviderOperationDeadline
-} from "@future-agi/omega-core";
-
-export async function main(
-  baseUrl = "http://localhost:8000/v1",
-  idleTimeoutMs = 15 * 60_000,
-  deadlineMs = 30 * 60_000
-) {
-  const thinker = chatCompletionsModel({
-    id: "local-reasoner",
-    baseUrl,
-    model: "qwen3-32b",
-    fetch: createModelHttpFetch({ idleTimeoutMs }),
-    timeoutMs: 0
-  });
-  const bounded = withModelProviderOperationDeadline(thinker, deadlineMs);
-  try {
-    const result = await runAgent(
-      { name: "Planner", instructions: "Plan the migration in five steps.", model: bounded.id },
-      "Plan moving the billing database to the new cluster.",
-      { providers: [bounded] }
-    );
-    return `answer: ${result.content}`;
-  } catch (error) {
-    if (!(error instanceof Error)) throw error;
-    const cause = error.cause instanceof Error ? `; cause: ${error.cause.message}` : "";
-    return `failed: ${error.message}${cause}`;
-  }
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/models-and-providers/options/createModelHttpFetch/long-silence.ts#L4-L36` · Tested by: `examples/docs/components/models-and-providers/options/createModelHttpFetch/long-silence.test.ts`
-
-</div>
-
-1. Omega's transport, on `node:http` and `node:https`, with a 15-minute idle limit unless you pass `idleTimeoutMs`.
-2. `0` turns the provider's own 300-second deadline off, so the operation deadline is the only clock.
-3. The whole call, thinking included, must end within 30 minutes.
-4. A socket silent before the answer starts fails the way `fetch` fails: `TypeError("fetch failed")`, with the socket error as its `cause`. Silent after the answer started, the call fails with that socket error itself, an `Error` whose `code` is `ETIMEDOUT`.
-
-Against a local server that is silent for 600 ms before it answers, then one that goes silent after the first piece of its answer, it prints:
-
-Output (checked in CI):
-
-```text
-idle limit 200 ms:  failed: fetch failed; cause: Model request socket idle for 200 ms.
-idle limit 2000 ms: answer: 1. Snapshot the billing database.
-deadline 300 ms:    failed: Model provider local-reasoner stream exceeded its 300ms operation deadline.
-silent mid-answer:  failed: Model request socket idle for 200 ms.
-requests sent: 4
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-- **Use it when** a model is silent for minutes before or while it writes: a reasoning model at high effort, or one long function call.
-- **Not when** the endpoint answers within seconds: Node's own `fetch` serves it as well.
-- **Defaults:** `createVertexGeminiStreamingProvider` sends its calls through `createModelHttpFetch` and has no default `timeoutMs`, and a `vertex:` string sets none. Unless you set one, only the 15-minute idle limit and the run's `signal` end a call. Every other built-in provider uses Node's own `fetch` unless you pass one. A `fetch` you wrap yourself, for tracing, keeps the long limit only if it calls `createModelHttpFetch` rather than `globalThis.fetch`.
-- **Failure:** a socket silent for the idle limit before the answer starts rejects with `TypeError("fetch failed")`, the network failure Node's `fetch` reports. After the answer started, it rejects with the socket error itself, `code` `ETIMEDOUT` ([Tell how a run ended](/docs/omega/components/runtime-and-context#tell-how-a-run-ended)). The default retry sends neither again. It sends string bodies to `http:` and `https:` URLs only, and refuses anything else before it sends.
-
-#### ModelHttpFetchOptions
-
-| Name | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `idleTimeoutMs` | `number` | No | `900_000 (15 minutes)` | How long the socket may be silent before the request fails: while it connects (DNS lookup, TCP and TLS), waiting for the response headers, or between two body chunks. |
-
-- **`idleTimeoutMs`** is how long the socket may be silent before the call fails: while it connects, while it waits for the response headers, and between two chunks of the body. A model that streams nothing while it thinks counts as silent. 900,000 ms (15 minutes) by default.
-
-<details>
-<summary>Source</summary>
-
-The error and its fields: `packages/core/src/models.ts:62-89`. The wrapper and its range check: `packages/core/src/models.ts:248-312`. The deadline races the call and lets the caller's abort win: `packages/core/src/models.ts:357-432`. The default per-request deadline: `packages/core/src/models.ts:195-202`. The transport, its idle limit and its error shape: `packages/core/src/model-http-fetch.ts:7-35`, `packages/core/src/model-http-fetch.ts:67-127`. The native Gemini provider's default transport: `packages/core/src/vertex-gemini-stream.ts:183-188`, `packages/core/src/model-http-fetch.ts:43-65`. Its `timeoutMs` has no default: `packages/core/src/vertex-gemini-stream.ts:96-97`, and the `vertex:` string sets none: `packages/core/src/model-spec-routes.ts:81-87`.
-
-</details>
-
-## createRunCappedModelProvider
-
-A run's `spendBudget` ([Spend budgets](/docs/omega/components/models-and-providers#spend-budgets)) caps one run. A ledger caps many: `createSpendBudgetLedger` holds a running total, and `createSpendBudgetedModelProvider` charges every call of a provider to it. `createRunCappedModelProvider` adds a second, smaller ledger, and a call must fit both.
-
-A support desk has one budget for the day and a smaller one per customer:
-
-<CodeBlock title={"examples/docs/components/models-and-providers/options/createRunCappedModelProvider/per-customer.ts"} language="ts">
-
-```ts title="examples/docs/components/models-and-providers/options/createRunCappedModelProvider/per-customer.ts#L3-L56"
-import {
-  OmegaSpendBudgetExceededError,
-  createProviderFromModel,
-  createRunCappedModelProvider,
-  createSpendBudgetLedger,
-  createSpendBudgetedModelProvider,
-  runAgent,
-  type ModelProvider
-} from "@future-agi/omega-core";
-
-const PRICE = { inputPerMillionUsd: 5, outputPerMillionUsd: 20 }; // placeholder rates
-const prices = { "openai:gpt-4o-mini": PRICE };
-const usd = (amount = 0) => amount.toFixed(6);
-
-export async function main(tickets: readonly (readonly [customer: string, question: string])[]) {
-  const day = createSpendBudgetLedger({
-    id: "desk-day",
-    policy: { maxRunUsd: 0.01, priceTable: prices }
-  });
-  const openai = createProviderFromModel("openai:gpt-4o-mini");
-  const desk = createSpendBudgetedModelProvider(openai, day);
-  const perCustomer = new Map<string, ModelProvider>();
-  const providerFor = (customer: string) => {
-    let provider = perCustomer.get(customer);
-    if (provider === undefined) {
-      const ledger = createSpendBudgetLedger({
-        id: `customer-${customer}`,
-        policy: { maxRunUsd: 0.0015, priceTable: prices }
-      });
-      provider = createRunCappedModelProvider(desk, ledger);
-      perCustomer.set(customer, provider);
-    }
-    return provider;
-  };
-  const rows: string[] = [];
-  for (const [customer, question] of tickets) {
-    const model = providerFor(customer);
-    try {
-      const result = await runAgent(
-        { name: "Support desk", instructions: "Answer in one sentence.", model: model.id },
-        question,
-        { providers: [model] }
-      );
-      const charged = usd(result.usage?.costUsd);
-      rows.push(`${customer}  charged $${charged}  day spent $${usd(day.snapshot().usd)}`);
-    } catch (error) {
-      if (!(error instanceof OmegaSpendBudgetExceededError)) throw error;
-      const cap = error.limit;
-      rows.push(`${customer}  refused: its $${cap} cap  day spent $${usd(day.snapshot().usd)}`);
-    }
-  }
-  return rows;
-}
-
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/models-and-providers/options/createRunCappedModelProvider/per-customer.ts#L3-L56` · Tested by: `examples/docs/components/models-and-providers/options/createRunCappedModelProvider/per-customer.test.ts`
-
-</div>
-
-1. Every call through `desk` is charged to the day's ledger.
-2. Each customer gets a ledger of their own, with a smaller cap.
-3. A call through the capped provider is charged to both ledgers, once each. It keeps `desk`'s id.
-4. A call either ledger would refuse is refused before it is sent. The error's `limit` is the cap it would have passed.
-
-Against recorded OpenAI replies, three tickets print:
-
-Output (checked in CI):
-
-```text
-acme  charged $0.000540  day spent $0.000540
-acme  refused: its $0.0015 cap  day spent $0.000540
-globex  charged $0.000540  day spent $0.001080
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-Acme's second question would pass acme's cap, so it was never sent and the day's total did not move. Globex still had its whole cap.
-
-- **Use it when** one budget is shared by many callers, each with a limit of their own: customers of a support desk, the users of a hosted agent, or the runs of one nightly batch.
-- **Not when** each run has its own budget and nothing is shared. Pass `spendBudget` to the run instead.
-- **Defaults:** none. A ledger counts only the calls of providers bound to it, and keeps its total in memory, so a restart starts it at zero. To carry a day's total across restarts, store it from the `onSettle` hook and pass it back as `initialSpend`.
-- **Failure:** `OmegaSpendBudgetExceededError` before the request is sent. A refused call costs neither ledger anything. `spendBudgetLedgerForProvider(capped)` still returns the shared ledger, so wrappers and the runtime charge the right one.
-
-<details>
-<summary>Source</summary>
-
-The ledger's options and hooks: `packages/core/src/spend-budget.ts:783-794`. The ledger and the provider bound to it: `packages/core/src/spend-budget.ts:1093-1152`. The second cap, which keeps the shared binding: `packages/core/src/spend-budget.ts:1154-1193`. The error and its `limit`: `packages/core/src/spend-budget.ts:1427-1445`.
-
-</details>
-
-## Model registry
-
-The model registry describes the providers and models Omega knows. For each model it records what the model can do, as `yes`, `no` or `unknown` with where that claim came from, and its token limits. `planExecution` reads that description before a call. It answers proceed, proceed without an optional parameter the route cannot prove, or refuse with the reason.
-
-A screenshot-triage job needs a model that reads images and calls tools. Before the job starts, the registry says which candidate is proven to do both:
-
-<CodeBlock title={"examples/docs/components/models-and-providers/options/ModelRegistry/preflight.ts"} language="ts">
-
-```ts title="examples/docs/components/models-and-providers/options/ModelRegistry/preflight.ts#L3-L55"
-import {
-  builtinModelRegistry,
-  parseModelRef,
-  planExecution,
-  renderCapabilityRefusal,
-  type ModelDescriptor,
-  type ModelRequest
-} from "@future-agi/omega-core";
-
-const triage = (model: string): ModelRequest => ({
-  agent: { id: "triage", name: "Triage", instructions: "Classify the screenshot.", model },
-  messages: [{ role: "user", content: "Which service is failing in this screenshot?" }],
-  tools: [],
-  modalities: ["text", "image"]
-});
-
-export function main(
-  candidates: readonly string[] = ["google/gemini-3.5-flash", "openai/gpt-4o-mini"],
-  yourCatalog: readonly ModelDescriptor[] = []
-) {
-  const registry = builtinModelRegistry().withModels(yourCatalog);
-  const lines: string[] = [];
-  for (const candidate of candidates) {
-    const parsed = parseModelRef(candidate, {
-      providerIds: (id) => registry.providerId(id),
-      endpointIds: (provider) => registry.endpointIds(provider)
-    });
-    if (parsed.kind !== "ref") {
-      const why = parsed.kind === "error" ? parsed.message : "not a provider/model reference";
-      lines.push(`${candidate}: ${why}`);
-      continue;
-    }
-    const resolved = registry.resolveRoute({ ref: parsed.ref });
-    if (!resolved.ok) {
-      lines.push(`${candidate}: ${resolved.code}: ${resolved.message}`);
-      continue;
-    }
-    const { capabilities, limits } = resolved.route;
-    const vision = capabilities.visionInput;
-    const context = limits.contextTokens?.value ?? "unknown";
-    lines.push(`${candidate}: visionInput ${vision.value} (${vision.source}), context ${context}`);
-    const plan = planExecution({
-      ref: parsed.ref,
-      request: triage(candidate),
-      capabilities,
-      limits,
-      needs: { visionInput: true, toolCalling: true }
-    });
-    if (plan.kind === "refuse") lines.push(renderCapabilityRefusal(plan.refusal));
-    else lines.push(`  plan: ${plan.kind}`);
-  }
-  return lines;
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/models-and-providers/options/ModelRegistry/preflight.ts#L3-L55` · Tested by: `examples/docs/components/models-and-providers/options/ModelRegistry/preflight.test.ts`
-
-</div>
-
-1. Omega's built-in descriptors. `withModels` returns a registry that adds your own descriptors to them.
-2. A `provider/model` reference, read against the registry's providers. A string that is not one is reported, not guessed.
-3. The route's capabilities and limits.
-4. What the job cannot run without. A need that is `no` or `unknown` refuses the plan.
-5. The refusal as text: what was needed, why it failed, and the fixes.
-
-Run directly, it prints:
-
-Output (checked in CI):
-
-```text
-google/gemini-3.5-flash: visionInput yes (builtin), context 1048576
-  plan: proceed
-openai/gpt-4o-mini: visionInput unknown (inferred), context unknown
-the task requires visionInput. openai/gpt-4o-mini cannot satisfy it.
-  why:  unknown (inferred)
-  fix:  pick a model whose visionInput is proven
-  fix:  run the task without requiring visionInput
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-Nothing built in says `gpt-4o-mini` reads images, so the job is refused rather than sent. What you have checked yourself goes in a descriptor, and the same job then proceeds with `visionInput yes (catalog), context 128000`:
-
-<CodeBlock title={"examples/docs/components/models-and-providers/options/ModelRegistry/preflight.ts"} language="ts">
-
-```ts title="examples/docs/components/models-and-providers/options/ModelRegistry/preflight.ts#L57-L67"
-/** What you have checked yourself about a model, layered over the built-in descriptors. */
-export const CHECKED_GPT_4O_MINI: ModelDescriptor = {
-  id: "gpt-4o-mini",
-  providerId: "openai",
-  capabilities: {
-    visionInput: { value: "yes", source: "catalog", note: "tested on our screenshots, 2026-10" },
-    toolCalling: { value: "yes", source: "catalog", note: "tested on our tools, 2026-10" }
-  },
-  limits: { contextTokens: { value: 128_000, source: "catalog" } },
-  source: "catalog"
-};
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/models-and-providers/options/ModelRegistry/preflight.ts#L57-L67` · Tested by: `examples/docs/components/models-and-providers/options/ModelRegistry/preflight.test.ts`
-
-</div>
-
-- **Use it when** the model is chosen at run time, from a list, a user's setting or a catalog. Check it when the job needs what not every model does: image input, tool calls, structured output, or a known context window.
-- **Not when** the model is fixed in your code and your tests already run on it. The registry records what a route can do, not how well it does it: to pick among routes on cost, latency or quality, use [`modelRouter` policies](/docs/omega/components/models-and-providers#fall-back-between-providers).
-- **Defaults:** `unknown` counts as no for a need, so the plan refuses with `capability_unproven` (`capability_unsupported` for `no`). With `hasFallback: true` it answers `reroute` instead, unless `degrade` is `"never"`, which `metered: true` sets. An optional parameter the route cannot prove, such as `temperature`, is dropped and recorded as a `parameter_omitted` adjustment, and the plan is `degraded`. `metered: true` also refuses a route whose limits are guessed.
-- **Failure:** a refusal carries `code`, `capability`, `ref`, the `resolved` value with its source, `need` and `remedies`. `resolveRoute` answers `{ ok: false, code, message }` for an unknown provider or endpoint, and for a model an endpoint does not allow.
-- **Limits:** the runtime does not run this check for you. Call it before the run, as above. A model with no descriptor resolves as `unknown` on every capability. A descriptor you add can prove an `unknown`, but a `no` from any layer stays `no`.
-
-<details>
-<summary>Source</summary>
-
-The registry's layers: `packages/core/src/model-registry/index.ts:1-26`. Capability values and their sources: `packages/core/src/model-registry/capabilities.ts:84-120`. `withModels` and `resolveRoute`: `packages/core/src/model-registry/registry.ts:176-241`. The built-in registry: `packages/core/src/model-registry/registry.ts:325`. The reference parser: `packages/core/src/model-registry/model-ref.ts:40-60`. The plan, its hard gates and its optional-parameter rules: `packages/core/src/model-registry/plan-execution.ts:68-98`, `packages/core/src/model-registry/plan-execution.ts:134-211`. The refusal text: `packages/core/src/model-registry/plan-execution.ts:322-328`.
-
-</details>
-
-### ParseModelRefOptions
-
-| Name | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `providerIds` | `(candidate: string) => string \| undefined` | Yes | — | Known provider ids and aliases → canonical provider id. |
-| `endpointIds` | `(providerId: string) => string[]` | Yes | — | Known endpoint ids for a provider. |
-
-- **`providerIds`** maps what a user typed before the first `/` to a provider id, aliases included: pass `registry.providerId(id)`. A string whose first segment it does not know is a bare model id, not an error.
-- **`endpointIds`** lists a provider's endpoints, so `openai/<endpoint>/<model>` is read as an endpoint and a model: pass `registry.endpointIds(provider)`.
-
-### ResolveRouteOptions
-
-| Name | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `ref` | `ModelRef` | Yes | — | The provider, endpoint and model to resolve, as `parseModelRef` returns it. Without an endpoint, the provider's default one is used. |
-| `userOverrides` | `Partial<Readonly<Record<ModelCapabilityKey, "no">>>` | No | — | Narrowing-only user overrides. A `"yes"` here cannot widen; the meet forbids it. |
-| `allowDeprecated` | `boolean` | No | — | Allow a route to a `deprecated` model (an explicit user decision, never the default). |
-| `allowUnlistedModel` | `boolean` | No | — | Resolve even when the endpoint's `modelAllowlist` does not list the model. Used by paths that must preserve today's "an explicit `/model <id>` is attempted and the provider's own 400 explains it" behaviour: the capability set still resolves, conservatively, from the endpoint and transport layers with every model-level claim `unknown`. |
-
-- **`ref`** is the provider, endpoint and model to resolve, as `parseModelRef` returns it. Without an endpoint, the provider's default one is used.
-- **`userOverrides`** turns capabilities off for this route, such as `{ visionInput: "no" }`. It can only narrow: a `yes` here would widen, and the type allows only `no`.
-- **`allowDeprecated: true`** resolves a model the catalog marks deprecated. Without it, `resolveRoute` answers `model_retired`.
-- **`allowUnlistedModel: true`** resolves a model an endpoint's allowlist does not name, with every model-level capability `unknown`. Without it, the answer is `model_not_allowed`.
-
-### ExecutionPlanInput
-
-| Name | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `ref` | `ModelRef` | Yes | — | The route the plan is for: the provider, endpoint and model the request goes to. |
-| `request` | [`ModelRequest`](#modelrequest) | Yes | — | The model request about to be sent. A degraded plan returns a copy without what it dropped. |
-| `capabilities` | `ModelCapabilitySet` | Yes | — | What the route is known to do: the resolved route's `capabilities`. |
-| `limits` | [`ModelLimits`](#createvertexgeministreamingprovider) | Yes | — | The route's token limits: the resolved route's `limits`. |
-| `needs` | `TaskNeeds` | No | — | The capabilities the task cannot run without, such as `{ visionInput: true }`. A need the route cannot prove refuses the plan, or reroutes it. |
-| `degrade` | `"allow"` \| `"notify"` \| `"never"` | No | `"notify"` | How far a plan may change what the task means. Defaults to `"notify"`, or `"never"` when `metered` is true. |
-| `metered` | `boolean` | No | — | Metered/managed routes refuse assumed limits outright — no authoritative limits, no meter. |
-| `mode` | `"stream"` \| `"generate"` | No | `"generate"` | The transport call the caller made. |
-| `hasFallback` | `boolean` | No | — | A declared fallback exists, so a hard-gate failure can reroute instead of refusing. |
-
-- **`ref`**, **`capabilities`** and **`limits`** say which route the plan is for and what it is known to do: pass the resolved route's `capabilities` and `limits`.
-- **`request`** is the model request you are about to send. A degraded plan returns a copy with the parameters it dropped.
-- **`needs`** names the capabilities the task cannot run without, such as `{ visionInput: true }`. A need that is not `yes` refuses the plan.
-- **`degrade`** decides whether a plan may change what the task means, such as dropping the tools of a route that cannot call them. `"allow"` drops them, `"notify"` refuses or reroutes, `"never"` refuses. It is `"notify"` by default. With `metered` set, it is `"never"`.
-- **`metered: true`** marks a route that is billed: a plan for it is refused when its token limits are guessed, and `degrade` defaults to `"never"`.
-- **`mode`** is the call you will make, `"generate"` (the default) or `"stream"`. A route that takes only the other one is switched to it, and a route that takes neither is refused.
-- **`hasFallback: true`** says a fallback route exists, so a need the route cannot prove answers `reroute` instead of `refuse`, unless `degrade` is `"never"`.
-
-<details>
-<summary>Source</summary>
-
-`packages/core/src/model-registry/model-ref.ts:20-25`, `packages/core/src/model-registry/registry.ts:60-74`, `packages/core/src/model-registry/registry.ts:241-253`, `packages/core/src/model-registry/plan-execution.ts:24-26`, `packages/core/src/model-registry/plan-execution.ts:68-87`, `packages/core/src/model-registry/plan-execution.ts:235-315`.
+`packages/core/src/framework.ts:1254-1276`, `packages/core/src/framework.ts:3477-3495`.
 
 </details>
 
@@ -1532,7 +1115,7 @@ A spend budget in its default `block` mode calls a provider only when it declare
 - **`honorsMaxOutputTokens: true`** promises that the provider enforces the `maxOutputTokens` a request carries.
 - **`hardBudget.estimateInputTokens(request)`** returns an upper bound on the call's input tokens. `estimateSerializedInputTokensUpperBound(body, framingTokens)` computes one from the request body you send.
 - **`billing`** is `"free"` or `"paid"`. Omitted, the provider counts as paid, and a budget needs a price for its id.
-- **`limits`** declares the route's token limits. With no `reserveOutputTokens`, a budget caps each call at the declared output limit, between 1,024 and 8,192 tokens.
+- **`limits`** declares the route's token limits. With neither the request's `maxOutputTokens` nor `reserveOutputTokens` set, a budget derives each call's output allowance from a valid declared output limit, clamped between 1,024 and 8,192 tokens.
 
 <CodeBlock title={"examples/docs/components/models-and-providers/options/ModelProvider/declarations.ts"} language="ts">
 
@@ -1599,7 +1182,7 @@ These fields describe a provider to other parts of Omega, and a provider you wri
 <details>
 <summary>Source</summary>
 
-The interface: `packages/core/src/types.ts:521-581`. The symbol-keyed members and the wrappers that set them: `packages/core/src/types.ts:491-504`, `packages/core/src/model-retry.ts:270`, `packages/core/src/framework.ts:3507`, `packages/core/src/spend-budget.ts:1121`. The budget's checks: `packages/core/src/spend-budget.ts:850-897`, `packages/core/src/spend-budget.ts:1052-1072`. A `warn` budget plans and settles without the provider: `packages/core/src/spend-budget.ts:431-445`, `packages/core/src/runtime.ts:2592-2600`, `packages/core/src/runtime.ts:6043-6050`. The input estimator: `packages/core/src/spend-budget.ts:251-274`. The derived output cap: `packages/core/src/model-output-reserve.ts:68-83`. Tools annotated with `resultMedia`: `packages/core/src/model-provider-media.ts:10-23`, `packages/core/src/runtime.ts:2290-2293`.
+The interface: `packages/core/src/types.ts:521-581`. The symbol-keyed members and the wrappers that set them: `packages/core/src/types.ts:491-504`, `packages/core/src/model-retry.ts:298`, `packages/core/src/framework.ts:3520`, `packages/core/src/spend-budget.ts:1121`. The budget's checks: `packages/core/src/spend-budget.ts:850-897`, `packages/core/src/spend-budget.ts:1052-1072`. A `warn` budget plans and settles without the provider: `packages/core/src/spend-budget.ts:431-445`, `packages/core/src/runtime.ts:2592-2600`, `packages/core/src/runtime.ts:2834-2843`. The input estimator: `packages/core/src/spend-budget.ts:251-274`. The derived output cap: `packages/core/src/model-output-reserve.ts:72-78`. Tools annotated with `resultMedia`: `packages/core/src/model-provider-media.ts:10-23`, `packages/core/src/runtime.ts:2290-2293`.
 
 </details>
 
@@ -1751,7 +1334,7 @@ Source: `examples/docs/components/models-and-providers/options/ModelToolSchema/t
 <details>
 <summary>Source</summary>
 
-The request type: `packages/core/src/types.ts:257-312`. How the runtime builds each request: `packages/core/src/runtime.ts:2607-2627`; the transcript array it passes: `packages/core/src/runtime.ts:2379`; the metadata it strips: `packages/core/src/runtime.ts:371-389`, `packages/core/src/runtime.ts:1635`. The finalization call and the blank-answer retry: `packages/core/src/runtime.ts:2266-2268`, `packages/core/src/runtime.ts:2969-2980`; a blank answer to it whose stop reads as a rejected tool call, retried once: `packages/core/src/runtime.ts:2987-3013`, `packages/core/src/model-finish-reason.ts:30`, `packages/core/src/model-finish-reason.ts:76-79`. The first request's `initialToolChoice` and `initialReasoningEffort`: `packages/core/src/runtime.ts:816-827`, `packages/core/src/runtime.ts:2601-2623`; the refusal of `"required"`: `packages/core/src/models.ts:958-960`, `packages/core/src/models.ts:1362-1364`, `packages/core/src/models.ts:1745-1747`, `packages/core/src/models.ts:1800-1804`, `packages/core/src/vertex-gemini-stream.ts:615-621`. Tool schemas: `packages/core/src/tools.ts:505-521`. Tool names are not checked when a tool is registered: `packages/core/src/types.ts:51`, `packages/core/src/tools.ts:442-456`. The renaming and the map back: `packages/core/src/models.ts:987-990`, `packages/core/src/models.ts:3478-3519`, `packages/core/src/models.ts:3521-3540`, `packages/core/src/models.ts:1720-1723`, `packages/core/src/models.ts:1578`, `packages/core/src/models.ts:1593-1609`, `packages/core/src/models.ts:837-843`. The native Gemini provider's names: `packages/core/src/vertex-gemini-stream.ts:661-671`, `packages/core/src/vertex-gemini-stream.ts:377-384`.
+The request type: `packages/core/src/types.ts:257-312`. How the runtime builds each request: `packages/core/src/runtime.ts:2607-2627`; the transcript array it passes: `packages/core/src/runtime.ts:2379`; the metadata it strips: `packages/core/src/runtime.ts:371-389`, `packages/core/src/runtime.ts:1635`. The finalization call and the blank-answer retry: `packages/core/src/runtime.ts:2266-2268`, `packages/core/src/runtime.ts:3000-3010`. The first request's `initialToolChoice` and `initialReasoningEffort`: `packages/core/src/runtime.ts:816-827`, `packages/core/src/runtime.ts:2601-2623`; the refusal of `"required"`: `packages/core/src/models.ts:966-968`, `packages/core/src/models.ts:1387-1389`, `packages/core/src/models.ts:1789-1791`, `packages/core/src/models.ts:1844-1848`, `packages/core/src/vertex-gemini-stream.ts:645-651`. Tool schemas: `packages/core/src/tools.ts:505-521`. Tool names are not checked when a tool is registered: `packages/core/src/types.ts:51`, `packages/core/src/tools.ts:442-456`. The renaming and the map back: `packages/core/src/models.ts:995-998`, `packages/core/src/models.ts:3552-3593`, `packages/core/src/models.ts:3595-3614`, `packages/core/src/models.ts:1764-1767`, `packages/core/src/models.ts:1612`, `packages/core/src/models.ts:1628-1653`, `packages/core/src/models.ts:838-844`. The native Gemini provider's names: `packages/core/src/vertex-gemini-stream.ts:691-701`, `packages/core/src/vertex-gemini-stream.ts:407-414`.
 
 </details>
 
@@ -1762,21 +1345,22 @@ The request type: `packages/core/src/types.ts:257-312`. How the runtime builds e
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `content` | `string` \| `ContentPart[]` | Yes | — | The model's answer: a string, or content parts for a multimodal answer. Empty when the turn only calls tools. |
-| `toolCalls` | [`ToolCall[]`](/docs/omega/components/messages-and-multimodal#message) | No | — | The tool calls the model asked for in this turn. The runtime runs them and calls the model again. |
+| `toolCalls` | [`ToolCall[]`](/docs/omega/components/messages-and-multimodal#message) | No | — | The tool calls the model asked for in this turn. The runtime runs them and calls the model again, unless the provider declined the turn or stopped it at its output limit: then none of them runs. |
 | `handoff` | `HandoffRequest` | No | — | Set when the model asked to hand the conversation to another agent. |
 | `learningSignals` | `LearningSignal[]` | No | — | Lessons the model reported; the runtime passes each one to the learning engine as a candidate. |
 | `usage` | [`ModelUsage`](#modelresponse) | No | — | Token counts for the call, when the provider reports them. |
-| `decline` | [`ModelDecline`](#modelresponse) | No | — | Present only when the provider's own stop signal reported a decline. See `ModelDecline`. |
+| `decline` | [`ModelDecline`](#modelresponse) | No | — | Present only when the provider's own stop signal reported a decline. See `ModelDecline`. The run ends with this response, and none of its `toolCalls` runs. |
 | `raw` | `unknown` | No | — | The provider's unparsed response, kept for debugging and tracing. |
 
 - **`content`** is the answer, as a string or content parts. When the response has no tool calls, it becomes the run's `content`, unless it is blank.
-- A blank answer, with no visible text or media and no tool calls, decline or handoff, gets one retry with `toolChoice: "none"` and `reasoningEffort: ""`, the final-response call. A blank answer to a final-response call throws `OmegaFinalResponseRequiredError`, whose `reason` is `empty_response`, unless its stop in `raw` is `MALFORMED_FUNCTION_CALL`, in any letter case, and that call has had no retry yet, such as one for a tool call. Then the runtime adds a system message that the tool call was rejected, calls once more, and throws at the next blank answer.
-- **`toolCalls`** asks for tools. The runtime checks and runs each call, adds the results to the transcript, and calls the model again. Give each call a unique `id`: the result is paired with it.
+- A blank answer, with no visible text or media and no tool calls, decline or handoff, gets one retry with `toolChoice: "none"` and `reasoningEffort: ""`. A second blank answer throws `OmegaFinalResponseRequiredError`, whose `reason` is `empty_response`.
+- **`toolCalls`** asks for tools. The runtime checks and runs each call, adds the results to the transcript, and calls the model again, except on a declined or cut turn (below). Give each call a unique `id`: the result is paired with it.
 - **`usage`** is this call's token count. The run's `usage` sums each field over every call, and a field no call reports stays absent.
-- **`decline`** reports the vendor's own refusal. On a response with no `toolCalls`, the run ends at once with it, even when `content` is blank, and `result.decline` carries it. Beside `toolCalls` it is not read: the tools run and the model is called again, as the case `decline beside toolCalls` below shows. Set it only from the vendor's stop signal, never by reading the text.
+- **`decline`** reports the vendor's own refusal. The run ends at once with this response, on any turn, even when `content` is blank, and `result.decline` carries it. Its `toolCalls` do not run: each is in `result.toolResults` with `ok: false` and the error `not run: the provider declined this turn`, and the model is not called again. Set it only from the vendor's stop signal, never by reading the text.
 - **`handoff`** asks to hand the conversation to another agent: `{ toAgentId, reason, payload }`. It counts as an answer, and `result.handoff` carries it ([Handoffs and teams](/docs/omega/orchestration/handoffs-and-teams)).
 - **`learningSignals`** are observations for the learning engine, such as a preference the user stated. Each becomes a learning item under the agent's learning policy ([Self-improvement](/docs/omega/production/self-improvement)).
-- **`raw`** is the vendor's reply, kept for debugging. The runtime reads two things from it: the vendor's stop reason, as `raw.finishReason`, `raw.stopReason` or a `raw.finishReasons` list, which an `OmegaFinalResponseRequiredError` names; and `raw.modelRouter`, the routing record a `modelRouter` adds. Put your vendor's stop reason there.
+- **`raw`** is the vendor's reply, kept for debugging. The runtime reads two things from it: the vendor's stop reason, as `raw.finishReason`, `raw.stopReason` or a `raw.finishReasons` list, which an `OmegaFinalResponseRequiredError` names; and `raw.modelRouter`, the routing record a `modelRouter` adds. Put your vendor's stop reason there. For the output-limit rule below, the runtime also reads the stop fields of a vendor body kept whole as `raw`: `stop_reason`, `finish_reason`, `done_reason`, `doneReason`, `incomplete_details.reason`, and `finish_reason` or `finishReason` in each entry of `choices` or `candidates`.
+- A turn with `toolCalls` that the vendor stopped at its output limit (`length`, `max_tokens`, `MAX_TOKENS` or `max_output_tokens`) runs none of them, since the stop may have cut any call short. Each gets the error `not run: the provider stopped this turn at its output limit (<reason>), so its tool calls may be cut short; send them again, fewer or smaller`, and the model is called again. The calls still count toward `maxToolCalls`, `toolCallLimits` and a `toolCallBudget`. On the final-response turn, the denial any tool call gets there applies instead.
 
 <CodeBlock title={"examples/docs/components/models-and-providers/options/ModelResponse/what-the-runtime-does.ts"} language="ts">
 
@@ -1819,7 +1403,7 @@ Source: `examples/docs/components/models-and-providers/options/ModelResponse/wha
 
 <CodeBlock title={"examples/docs/components/models-and-providers/options/ModelResponse/what-the-runtime-does.ts"} language="ts">
 
-```ts title="examples/docs/components/models-and-providers/options/ModelResponse/what-the-runtime-does.ts#L48-L90"
+```ts title="examples/docs/components/models-and-providers/options/ModelResponse/what-the-runtime-does.ts#L48-L86"
 const lisbon = { content: "Lisbon.", usage: { inputTokens: 40, outputTokens: 3 } };
 const call = { id: "call_1", name: "capital_of", arguments: { country: "Portugal" } };
 
@@ -1831,10 +1415,6 @@ export const CASES: readonly (readonly [string, ModelResponse[]])[] = [
   ],
   ["blank, then an answer", [{ content: "" }, lisbon]],
   ["blank twice", [{ content: "" }, { content: " " }]],
-  [
-    "blank, then blank with a rejected-call stop",
-    [{ content: "" }, { content: "", raw: { finishReason: "MALFORMED_FUNCTION_CALL" } }, lisbon]
-  ],
   [
     "decline: classifier_refusal",
     [{
@@ -1848,11 +1428,11 @@ export const CASES: readonly (readonly [string, ModelResponse[]])[] = [
   ],
   [
     "decline beside toolCalls",
-    [{
-      content: "",
-      toolCalls: [call],
-      decline: { kind: "content_blocked", providerReason: "SAFETY" }
-    }, lisbon]
+    [{ content: "", toolCalls: [call], decline: { kind: "content_blocked", providerReason: "SAFETY" } }, lisbon]
+  ],
+  [
+    "toolCalls at the output limit, then an answer",
+    [{ content: "", toolCalls: [call], raw: { finishReason: "length" } }, lisbon]
   ],
   ["handoff", [{ content: "", handoff: { toAgentId: "billing", reason: "A refund question." } }]],
   [
@@ -1869,7 +1449,7 @@ export const CASES: readonly (readonly [string, ModelResponse[]])[] = [
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/docs/components/models-and-providers/options/ModelResponse/what-the-runtime-does.ts#L48-L90` · Tested by: `examples/docs/components/models-and-providers/options/ModelResponse/what-the-runtime-does.test.ts`
+Source: `examples/docs/components/models-and-providers/options/ModelResponse/what-the-runtime-does.ts#L48-L86` · Tested by: `examples/docs/components/models-and-providers/options/ModelResponse/what-the-runtime-does.test.ts`
 
 </div>
 
@@ -1898,9 +1478,6 @@ blank, then an answer
 blank twice
   calls: 2 (call 2: toolChoice none, reasoningEffort "")
   threw OmegaFinalResponseRequiredError (OMEGA_FINAL_RESPONSE_REQUIRED)
-blank, then blank with a rejected-call stop
-  calls: 3 (call 2: toolChoice none, reasoningEffort "")
-  content "Lisbon.", usage {"inputTokens":40,"outputTokens":3,"totalTokens":43}
 decline: classifier_refusal
   calls: 1
   content "I can't help with that.", decline classifier_refusal/refusal
@@ -1908,8 +1485,11 @@ decline: content_blocked
   calls: 1
   content "", decline content_blocked/SAFETY
 decline beside toolCalls
+  calls: 1
+  content "", decline content_blocked/SAFETY, capital_of "not run: the provider declined this turn", learning item "Tool capital_of failed with error: not run: the provider declined this turn."
+toolCalls at the output limit, then an answer
   calls: 2
-  content "Lisbon.", usage {"inputTokens":40,"outputTokens":3,"totalTokens":43}, learning item "Tool capital_of succeeded for arguments linked to call call_1."
+  content "Lisbon.", usage {"inputTokens":40,"outputTokens":3,"totalTokens":43}, capital_of "not run: the provider stopped this turn at its output limit (length), so its tool calls may be cut short; send them again, fewer or smaller", learning item "Tool capital_of failed with error: not run: the provider stopped this turn at its output limit (length), so its tool calls may be cut short; send them again, fewer or smaller."
 handoff
   calls: 1
   content "", handoff to billing
@@ -1934,7 +1514,7 @@ A usage report has these fields:
 | `outputTokens` | `number` | No | — | Visible generated tokens only. Internal reasoning is reported separately as `reasoningTokens`. |
 | `reasoningTokens` | `number` | No | — | Reasoning ("thinking") tokens the model generated but did not return as answer content, such as Gemini's `thoughtsTokenCount`. They are not part of `outputTokens` but are part of `totalTokens`, so a complete report adds up as `inputTokens + outputTokens + reasoningTokens === totalTokens`. |
 | `totalTokens` | `number` | No | — | All tokens of the call as the provider reports them: input, output and reasoning. |
-| `cacheReadInputTokens` | `number` | No | — | Prompt tokens served from the provider's prompt cache: Anthropic `cache_read_input_tokens`, OpenAI-compatible `prompt_tokens_details.cached_tokens` (Chat Completions) or `input_tokens_details.cached_tokens` (Responses), and Vertex AI Gemini `cachedContentTokenCount`. Already counted inside `inputTokens`; this is a breakdown, not an extra component. |
+| `cacheReadInputTokens` | `number` | No | — | Prompt tokens served from the vendor's prompt cache: Anthropic `cache_read_input_tokens`, Chat Completions `prompt_tokens_details.cached_tokens`, Responses `input_tokens_details.cached_tokens`, Gemini `cachedContentTokenCount`. Already inside `inputTokens`: a breakdown, not an extra component. |
 | `cacheWriteInputTokens` | `number` | No | — | Prompt tokens written to the provider's prompt cache (Anthropic `cache_creation_input_tokens`). Already counted inside `inputTokens`; this is a breakdown, not an extra component. |
 | `costUsd` | `number` | No | — | Priced USD charged for this call/run when a budget ledger has authoritative pricing. |
 
@@ -1943,7 +1523,15 @@ A usage report has these fields:
 - **`totalTokens`** is the vendor's total, reasoning included. When a provider reports none (Anthropic, a provider of your own), the run's usage adds up the parts it did report.
 - **`costUsd`** is set by a spend budget that prices the call. A provider leaves it out.
 
-The built-in HTTP providers fill `inputTokens`, `outputTokens` and `totalTokens` from the vendor's counts and never set `reasoningTokens`. On those routes a reasoning model's thinking is inside `outputTokens`, where the vendor counts it. `createVertexGeminiStreamingProvider` sets `reasoningTokens` from Gemini's `thoughtsTokenCount`, which Gemini counts outside the output. Anthropic's cache counts are added to `inputTokens` and also reported as `cacheReadInputTokens` and `cacheWriteInputTokens` ([Prompt caching](#prompt-caching)). The Chat Completions and Responses providers report the vendor's cached prompt tokens (`prompt_tokens_details.cached_tokens`, `input_tokens_details.cached_tokens`) as `cacheReadInputTokens`, already inside `inputTokens`, and `createVertexGeminiStreamingProvider` does the same with Gemini's `cachedContentTokenCount`.
+The built-in HTTP providers fill `inputTokens`, `outputTokens` and `totalTokens` from the vendor's counts and never set `reasoningTokens`.
+
+On those routes a reasoning model's thinking is inside `outputTokens`, where the vendor counts it.
+
+`createVertexGeminiStreamingProvider` sets `reasoningTokens` from Gemini's `thoughtsTokenCount`, which Gemini counts outside the output.
+
+Anthropic's cache counts are added to `inputTokens` and also reported as `cacheReadInputTokens` and `cacheWriteInputTokens` ([Prompt caching](#prompt-caching)).
+
+The cached part of a Chat Completions or Responses prompt (`prompt_tokens_details.cached_tokens`, `input_tokens_details.cached_tokens`), and Gemini's `cachedContentTokenCount` through `createVertexGeminiStreamingProvider`, is already inside the prompt count: it is reported as `cacheReadInputTokens` only, capped at the prompt count.
 
 A decline has these fields:
 
@@ -1961,7 +1549,7 @@ A decline has these fields:
 <details>
 <summary>Source</summary>
 
-The types: `packages/core/src/types.ts:315-403`. How each provider reads usage: `packages/core/src/models.ts:3803-3869`, `packages/core/src/vertex-gemini-stream.ts:559-587`. What the runtime does with a response: `packages/core/src/runtime.ts:2953-3014`; blank content: `packages/core/src/runtime.ts:567-575`; the summed usage: `packages/core/src/runtime.ts:2066-2093`; the decline, read only on a response with no tool calls: `packages/core/src/runtime.ts:2964-2969`, and otherwise passed over while the tools run: `packages/core/src/runtime.ts:3387-3392`; the decline on the result, from the last response: `packages/core/src/runtime.ts:2875`, `packages/core/src/runtime.ts:5349`. The finish reasons read from `raw`: `packages/core/src/model-finish-reason.ts:40-68`; the routing record: `packages/core/src/runtime.ts:6195-6204`. The error: `packages/core/src/runtime.ts:537-560`.
+The types: `packages/core/src/types.ts:315-403`. How each provider reads usage: `packages/core/src/models.ts:3877-3943`, `packages/core/src/vertex-gemini-stream.ts:589-617`. What the runtime does with a response: `packages/core/src/runtime.ts:2953-3014`; blank content: `packages/core/src/runtime.ts:567-575`; the summed usage: `packages/core/src/runtime.ts:2066-2093`; the decline on the result: `packages/core/src/runtime.ts:5389`. The finish reasons read from `raw`: `packages/core/src/model-finish-reason.ts:40-68`; the routing record: `packages/core/src/runtime.ts:6235-6279`. The error: `packages/core/src/runtime.ts:537-560`.
 
 </details>
 
@@ -1989,4 +1577,4 @@ spend budgets and price tables.
 
 ---
 
-*Generated from `docs/public-docs/components/models-and-providers-options.md` in the Omega repository (future-agi/omega) at commit `edbffbf37d58`.*
+*Generated from `docs/public-docs/components/models-and-providers-options.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

@@ -43,150 +43,6 @@ It records `context.assembled`, `context.reviewed`, `context.admitted`, `context
 
 In a profile the switch takes `metacognition`, `engageMinTokens`, `windowMax` and `admitToolResults`. Then `buildOrgans` fills the thresholds with 0.7, 1,000,000, 4, 6 and 3. With `admitToolResults`, its admission gate keeps a result of up to 4,000 characters whole, and cuts a longer one to 1,600 from the head and 400 from the tail.
 
-The built-in profiles that turn the context manager on (`fullProfile()`, `alphaParityProfile()` and `societyProfile()`) set `metacognition: true`, `engageMinTokens` 8,000 and `windowMax` 180,000, and leave `admitToolResults` off, so a benchmark arm reads every tool result whole. Here a profile's context manager runs alone, with `admitToolResults` on, over a 6,800-character role audit whose one admin grant is in the middle:
-
-<CodeBlock title={"examples/docs/components/organs/admission.ts"} language="ts">
-
-```ts title="examples/docs/components/organs/admission.ts#L4-L38"
-import { createProviderFromModel, runAgent, tool } from "@future-agi/omega-core";
-import { buildOrgans, fullProfile, leanProfile } from "@future-agi/omega-agent-harness";
-
-export const GRANT = "2026-10-21 acct-0061 role viewer -> admin by svc-deploy";
-
-export function auditRows(): string {
-  const row = (n: number) =>
-    `2026-10-2${n % 2} acct-${String(n).padStart(4, "0")} role viewer -> viewer by sso-sync`;
-  const rows = Array.from({ length: 121 }, (_, n) => (n === 60 ? GRANT : row(n + 1)));
-  return rows.join("\n");
-}
-
-export async function main(admitToolResults = true, model = "openai:gpt-4o-mini") {
-  const profile = fullProfile().organs.contextManager;
-  const contextManager = profile && { ...profile, admitToolResults };
-  const organs = buildOrgans({
-    organs: { ...leanProfile().organs, contextManager },
-    provider: createProviderFromModel(model)
-  });
-  const roleAudit = tool({
-    name: "role_audit",
-    description: "Export last week's account role changes.",
-    inputSchema: {},
-    annotations: { readOnly: true },
-    execute: () => auditRows()
-  });
-  const result = await runAgent(
-    { name: "Auditor", instructions: "Answer from the audit export.", model, tools: [roleAudit] },
-    "Which account was granted admin last week, and by whom?",
-    organs
-  );
-  console.log(`answer: ${result.content}`);
-  return result;
-}
-if (process.argv[1] === import.meta.filename) await main();
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/organs/admission.ts#L4-L38` · Tested by: `examples/docs/components/organs/admission.test.ts`
-
-</div>
-
-1. The full profile's context manager switch: metacognition on, `engageMinTokens` 8,000, `windowMax` 180,000.
-2. The same switch with `admitToolResults` on. Every other organ stays off, from `leanProfile()`.
-3. The built organs are ordinary runtime options.
-
-Output (checked in CI):
-
-```text
-answer: acct-0061 was granted admin on 21 October, by svc-deploy.
-the model saw: [STORED OUTPUT x1 — 6777 chars total; showing first 1600 + last 400. If (and only if) the elided middle is truly needed, call omega_expand {"id":"x1"}.]
-requests: 3, tools offered: omega_expand, role_audit
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-The model read the excerpt, expanded `x1` and answered from the grant. No metacognition call was made: the transcript stayed under `engageMinTokens`. With `admitToolResults` off, the test beside the example shows the model reading the whole export in two requests, and no `omega_expand` offered.
-
-- **Use the context manager when** a run is long or tool-heavy enough to repeat itself or outgrow its window: it restarts a stuck attempt and compacts at 70% of `windowMax`.
-- **Use metacognition when** a run should notice it is lost before it runs out of turns; it costs at most one bounded model call on a turn that shows trouble.
-- **Use `admitToolResults` when** tools can return tens of kilobytes, such as a cloud command dump, and a request that size would fail to send.
-- **Not when** you measure the agent itself on a benchmark: a fresh start or an excerpt changes what the model sees, so compare a `~no-contextManager` arm, and keep `admitToolResults` off where the scorer reads tool output.
-
-The metacognition monitor in the same switch engages once the transcript passes `engageMinTokens`. A trouble signal then gets one model call with no tools, which sees the goal and the last action and rates the agent's confidence. The signals are the same call twice in a row, three turns without progress, and a prompt at 60% of the window. Here `engageMinTokens: 0` engages it from the first turn, and a release agent polls a rollout that stays pending:
-
-<CodeBlock title={"examples/docs/components/organs/metacognition.ts"} language="ts">
-
-```ts title="examples/docs/components/organs/metacognition.ts#L5-L37"
-import { createProviderFromModel, InMemoryTraceSink, runAgent, tool } from "@future-agi/omega-core";
-import { buildOrgans, fullProfile, leanProfile } from "@future-agi/omega-agent-harness";
-
-export async function main(engageMinTokens = 0, model = "openai:gpt-4o-mini") {
-  const profile = fullProfile().organs.contextManager;
-  const contextManager = profile && { ...profile, engageMinTokens };
-  const organs = buildOrgans({
-    organs: { ...leanProfile().organs, contextManager },
-    provider: createProviderFromModel(model)
-  });
-  const rolloutStatus = tool({
-    name: "rollout_status",
-    description: "Read the state of a rollout.",
-    inputSchema: { rollout: "string" },
-    annotations: { readOnly: true },
-    execute: ({ rollout }: { rollout: string }) => ({ rollout, state: "pending" })
-  });
-  const trace = new InMemoryTraceSink();
-  const result = await runAgent(
-    { name: "Release", instructions: "Report the rollout's state.", model, tools: [rolloutStatus] },
-    "Is rollout checkout-42 live yet?",
-    { ...organs, trace }
-  );
-  const reviews = trace.events.filter((event) => event.kind === "context.reviewed");
-  for (const review of reviews) {
-    const { fokSource, metacognitionTrigger } = review.data as Record<string, unknown>;
-    console.log(`review: ${fokSource}${metacognitionTrigger ? ` (${metacognitionTrigger})` : ""}`);
-  }
-  console.log(`answer: ${result.content}`);
-  return { result, reviews };
-}
-
-if (process.argv[1] === import.meta.filename) await main();
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/organs/metacognition.ts#L5-L37` · Tested by: `examples/docs/components/organs/metacognition.test.ts`
-
-</div>
-
-1. The full profile's switch: metacognition on, `engageMinTokens` 8,000.
-2. Engaged from the first turn, for the example; a short run at 8,000 makes no monitor call, as the test beside it shows.
-3. Each context review records whether the confidence came from the model or from the estimate, and why the monitor was asked.
-
-Output (checked in CI):
-
-```text
-review: proxy
-review: model (repeat: 'rollout_status:rollout="checkout-42"' x2)
-answer: Rollout checkout-42 is still pending.
-monitor request: tools [], system "Assess the agent's calibrated confidence (feelin..."
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-The second review asked the model because the same call repeated. The monitor's request carries no tools and not the agent's instructions. Its rating is recorded on the review, and the profile's thresholds set no confidence floor, so it never restarts or stops a run by itself: a fresh start still waits for four repeats or six stalled turns. A monitor call that fails or passes its 6-second limit falls back to the estimate.
-
 ### Curiosity: `curiosity`
 
 `new RuntimeCuriosity({ baseSeed })` tracks which kinds of tool call make progress. After a turn that repeats itself without progress, it adds a `[CURIOSITY]` hint to the next request. `baseSeed` makes its choices repeatable; `learnabilityBand`, `minRewardForHint` and `hypotheses` are in [RuntimeCuriosityOptions](/docs/omega/components/runtime-and-context-options#runtimecuriosityoptions). It records `curiosity.observed`, makes no model call, and runs the intrinsic curiosity engine inside it. Example: [How organs run in a turn](/docs/omega/components/organs#how-organs-run-in-a-turn).
@@ -213,11 +69,21 @@ What it learned stays on the instance: pass the same `RuntimeToolSkill` to every
 
 ### Forge engine: `toolForgeEngine`
 
-`new RuntimeToolForge(options)` adds `forge_tool` and `improve_tool` to the registry. When the model calls one, the engine writes the tool and its tests, runs the tests, and adopts the tool only if they pass. The runtime offers the tool from the next turn and records `tool_forge.adopted`. Unless the code writer marks a tool `runtime: "sandbox"`, its tests and the adopted tool run in your process, compiled with `new Function`. The `forge_tool` control is `risk: "medium"`, below the default approval threshold, so it asks for no approval unless you gate it with `approvalRequired`.
+`new RuntimeToolForge(options)` adds `forge_tool` to the registry, and `improve_tool` when it can repair (`selfHeal` with `health` and a store).
+
+When the model calls `forge_tool`, the engine writes the tool and its tests, runs the tests, and adopts the tool only if they pass.
+
+The runtime offers the tool from the next turn, and every tool the forge holds from the first request of each later run, and records `tool_forge.adopted`. A forged name another tool holds is not offered and records `tool_forge.name_conflict`. A tool the registry refuses (its `register` throws) is not offered and records `tool_forge.offer_refused`.
+
+What the registry holds is a stand-in that runs the forge's current version, so a repaired tool runs its new body from its next call.
+
+Unless the code writer marks a tool `runtime: "sandbox"`, its tests and the adopted tool run in your process, in a `node:vm` context where code generation from strings is off.
+
+The `forge_tool` control is `risk: "medium"`, below the default approval threshold, so it asks for no approval unless you gate it with `approvalRequired`.
 
 - `codegen` writes the tool with one model call per forge.
 - `diagnose`, when you pass one such as `createDiagnoseFromProvider`, explains a failed round and patches the code with one more call. Without it, the same code is tested again.
-- `maxIterations` (4) bounds the rounds of one forge, and `maxForgesPerRun` (3) counts per instance.
+- `maxIterations` (4) bounds the rounds of one forge, and `maxForgesPerRun` (3) counts the forges of one run (the runtime calls `beginRun()` before each).
 
 In a profile the switch takes `maxForgesPerRun`, and `buildOrgans` passes a model-backed `codegen` and `diagnose`. [RuntimeToolForgeOptions](/docs/omega/components/tool-forge-options#runtimetoolforgeoptions) has every field, and [Tool forge and tool memory](/docs/omega/components/tool-forge) covers saving, versioning and repairing forged tools. Example: [Smallest working example](/docs/omega/components/tool-forge#smallest-working-example).
 
@@ -277,7 +143,7 @@ Use them for a draft or an unattended pass that shares an app with an interactiv
 <details>
 <summary>Source</summary>
 
-The options (`packages/core/src/runtime.ts:1094-1250`) and the context manager's ports (`packages/core/src/runtime-context-manager.ts:132-262`). The profile's thresholds, admission gate sizes and foraging threshold (`packages/agent-harness/src/agent/profiles.ts:17-23`, `packages/agent-harness/src/agent/organs.ts:121-184`). The pressure hints (`packages/core/src/war-pressure.ts:42-47`, `packages/core/src/runtime.ts:5787-5798`). Foraging's estimate and query (`packages/core/src/runtime.ts:4931-4946`, `packages/core/src/runtime-foraging.ts:156`), its defaults (`packages/core/src/runtime-foraging.ts:144-152`), the engine's order without a judge and the page reads (`packages/core/src/runtime-foraging.ts:246-251`, `packages/core/src/runtime-foraging.ts:186-194`), its per-turn confidence call and per-result judge (`packages/core/src/runtime-foraging.ts:211-229`, `packages/core/src/runtime-foraging.ts:253-259`) and the search engine choice (`packages/core/src/web-search-providers.ts:610`, `packages/core/src/web-search-providers.ts:680-733`). The forge engine's defaults (`packages/core/src/runtime-tool-forge.ts:99-122`, `packages/core/src/runtime-tool-forge.ts:237-238`) and its rounds (`packages/core/src/tool-forge-loop.ts:452-468`, `packages/core/src/tool-forge-loop.ts:607-619`). Forged code runs in process unless it is marked for a sandbox (`packages/core/src/tool-forge-loop.ts:154-161`, `packages/core/src/forge-compile.ts:34-44`), and `forge_tool`'s risk and the default threshold (`packages/core/src/forge-tool.ts:105-111`, `packages/core/src/runtime.ts:981-988`). Tool skill's defaults (`packages/core/src/runtime-tool-skill.ts:64-86`). The rot detector's kinds and dispositions (`packages/core/src/context-rot.ts:31-130`), and the profile's (`packages/agent-harness/src/agent/organs.ts:200-205`). What the embodiment profile composes (`packages/core/src/embodiment-profile.ts:408-445`). The executed checks' one or two writing calls, kept per run once complete (`packages/core/src/spec-grounded-verify.ts:2309-2331`, `packages/core/src/spec-grounded-verify.ts:2909-2930`), with the verifier built once per run (`packages/core/src/runtime.ts:1948-1960`). The eligibility gate (`packages/core/src/runtime.ts:1148-1158`). The per-run opt-outs (`packages/core/src/runtime.ts:836-861`, `packages/core/src/runtime.ts:4894`, `packages/core/src/runtime.ts:5017`).
+The options (`packages/core/src/runtime.ts:1127-1283`) and the context manager's ports (`packages/core/src/runtime-context-manager.ts:144-285`). The profile's thresholds, admission gate sizes and foraging threshold (`packages/agent-harness/src/agent/profiles.ts:17-23`, `packages/agent-harness/src/agent/organs.ts:121-185`). The pressure hints (`packages/core/src/war-pressure.ts:42-47`, `packages/core/src/runtime.ts:6010-6021`). Foraging's estimate and query (`packages/core/src/runtime.ts:5113-5128`, `packages/core/src/runtime-foraging.ts:156`), its defaults (`packages/core/src/runtime-foraging.ts:144-152`), the engine's order without a judge and the page reads (`packages/core/src/runtime-foraging.ts:246-251`, `packages/core/src/runtime-foraging.ts:186-194`), its per-turn confidence call and per-result judge (`packages/core/src/runtime-foraging.ts:211-229`, `packages/core/src/runtime-foraging.ts:253-259`) and the search engine choice (`packages/core/src/web-search-providers.ts:610`, `packages/core/src/web-search-providers.ts:680-733`). The forge engine's defaults (`packages/core/src/runtime-tool-forge.ts:100-123`, `packages/core/src/runtime-tool-forge.ts:256-257`) and its rounds (`packages/core/src/tool-forge-loop.ts:452-469`, `packages/core/src/tool-forge-loop.ts:607-619`). Forged code runs in process unless it is marked for a sandbox (`packages/core/src/tool-forge-loop.ts:154-161`, `packages/core/src/forge-compile.ts:51-58`), and `forge_tool`'s risk and the default threshold (`packages/core/src/forge-tool.ts:105-111`, `packages/core/src/runtime.ts:1014-1021`). Tool skill's defaults (`packages/core/src/runtime-tool-skill.ts:64-86`). The rot detector's kinds and dispositions (`packages/core/src/context-rot.ts:31-130`), and the profile's (`packages/agent-harness/src/agent/organs.ts:201-206`). What the embodiment profile composes (`packages/core/src/embodiment-profile.ts:408-445`). The executed checks' one or two writing calls, kept per run once complete (`packages/core/src/spec-grounded-verify.ts:2309-2331`, `packages/core/src/spec-grounded-verify.ts:2909-2930`), with the verifier built once per run (`packages/core/src/runtime.ts:1990-2002`). The eligibility gate (`packages/core/src/runtime.ts:1181-1191`). The per-run opt-outs (`packages/core/src/runtime.ts:857-882`, `packages/core/src/runtime.ts:5076`, `packages/core/src/runtime.ts:5199`).
 
 </details>
 
@@ -295,23 +161,6 @@ The options (`packages/core/src/runtime.ts:1094-1250`) and the context manager's
 | `societyProfile()` | as `fullProfile()`, and a flat society with one peer round; every member runs with a fresh full set | model skeptic, one repair |
 
 `ablate(profile, organ)` returns the profile with one organ off and the id `<id>~no-<organ>`. `resolveProfile(id)` builds a profile from `full`, `lean`, `society` or `alpha-parity-v1` with any number of `~no-<organ>` suffixes, and throws on an unknown base or organ. [HarnessProfile](/docs/omega/production/benchmarking#harnessprofile) has every field.
-
-- **`leanProfile()`** is the baseline: use it to measure what the organs add, or for a task where extra model calls are not worth it.
-- **`fullProfile()`** is the default of `createHarnessAgent`. It reaches the web with no setup (foraging falls back to DuckDuckGo), so do not use it where a task's text must stay on the machine. Its model skeptic, and `societyProfile()`'s, returns an answer that is still refuted after the last repair with a `refuted` receipt (`exhaustion: "deliver_refuted"`), unless the switch sets `exhaustion: "fail_closed"`.
-- **`alphaParityProfile()`** is the terminal agent's set. Its completion check refuses an answer when it cannot run the task's checks in an isolated attempt, so use it only with a sandbox that can make one.
-- **`societyProfile()`** runs a task as a team. Use it for a task that splits into parts, not for one that a single agent finishes in a few turns: every member pays for its own full set.
-- **An ablation id** such as `full~no-foraging` is for comparing arms, not for production configuration: build the profile you want with overrides instead.
-
-### Society settings
-
-A profile's `society` field, `false` in every profile but `societyProfile()`, runs the task as a team through the same composed runner:
-
-- **Flat** (the default `mode`): the researcher, implementer and critic roles, each member with its own session id, a shared inbox and the context of the members it depends on. `maxPeerRounds` (1 in `societyProfile()`) bounds the peer rounds of a wave. Turns, tool calls and usage are summed over members, and the run is `completed` only when the society produced a merged answer.
-- **Clocks.** `maxWallClockMs` bounds the whole society, 30 minutes by default, and `perSubtaskMs` one member, by default the same 30 minutes. A shorter member clock marks a late member abandoned while it may still be writing, and the next member can start in the same work directory. A canceled task signal stops the society sooner.
-- **Survival pressure.** `survivalPressure: { carryingCapacity }` removes at-risk members and adds offspring of the ones that did well, once per wave. It is off unless set, and turns on no other society learning.
-- **Verified** (`mode: "verified"`): a proof-gated task tree, `verifiedMaxDepth` 2 by default, whose nodes run one at a time and advance only on a passing `metadata.verifyCommand`. A task without one is abandoned, never reported as done, so use it only for tasks that carry a shell check.
-
-[Society](/docs/omega/orchestration/society) covers the core runtime's societies, which these modes run on.
 
 ### `buildOrgans`
 
@@ -349,43 +198,6 @@ A profile's `society` field, `false` in every profile but `societyProfile()`, ru
 
 `knownSurfaceFact(value)` states a fact, and `unknownSurfaceFact(reason)` records one the surface cannot supply, with its reason. `declaredDivergences` lists differences from other surfaces that are decisions, each with a `rationale` of at least 20 characters. A managed agent loop hands its attestation to `onSurfaceParityAttestation`.
 
-### The harness agent: `createHarnessAgent`
-
-`createHarnessAgent({ profile, model })` composes a profile, a model and the built-in toolkit into one agent whose `runTask(task)` returns a result in one shape for every profile and society mode. The `agent-harness run` command runs one goal with it:
-
-```bash
-node packages/agent-harness/dist/cli.js run "Say pong." --model echo --profile lean --workdir ./wd
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source test: `examples/docs/components/organs/harness-cli-output.test.ts`
-
-</div>
-
-Output (checked in CI):
-
-```text
-[agent-harness] profile=lean model=echo
-Echo: Say pong.
-[agent-harness] status=completed turns=1 toolCalls=0
-exit 0
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-- **The model.** A spec string: `echo` offline, any `vendor:model`, or `vertex-maas:<publisher>/<model>[@region]`. With no model it uses `vertex:gemini-3.5-flash`, which bills your Google Cloud project. `agent-harness models` lists each vendor, its key variable and whether the key is set. An unknown vendor throws before any model call.
-- **The tools.** A fresh toolkit per task: the file tools, `terminal_exec`, `shell`, `grep`, `find_files`, `edit_file`, `fetch_url`, `tool_search` and, with the profile's `webSearch` switch (on in every built-in profile), `web_search` with a keyless fallback. A task's `allowedTools` narrows them, and a name the toolkit lacks fails the task.
-- **Governance.** Every built-in profile uses `auto-approve`, which approves every tool call, and the default sandbox runs commands in the work directory with the host's environment. The other approval mode, `deny-high`, refuses risk-gated tools. A `spendBudget` (`maxRunTokens`, `maxRunUsd`) refuses a call before it is sent, and needs a `modelPriceTable` entry for a paid provider. With `preActionDeny` every tool not annotated read-only is refused, and with `syscallAudit` a hash-chained ledger is written to `<workdir>.audit/syscall-audit.json`.
-- **Memory.** Each task gets a fresh store unless `memory.persistDir` names a directory, which then carries memory and learning across tasks.
-- **Traces.** `JsonlFileTraceSink(path)` appends every event to a JSON-lines file created `0600`.
-
-Use the harness agent to run tasks unattended and compare profiles. Do not point it at a machine or a directory you would not hand to a script: the built-in profiles approve every command and pass the host's environment to the shell. Give it `sandboxFor` with a Docker sandbox, or `deny-high`, for untrusted tasks. For work inside one folder with an approval on every write, use [Omega Agents](/docs/omega/components/omega-agents). [CreateHarnessAgentOptions](/docs/omega/production/benchmarking#createharnessagentoptions) and [GovernanceConfig](/docs/omega/production/benchmarking#governanceconfig) have every field, and [The benchmark agent](/docs/omega/production/benchmarking#the-benchmark-agent) runs it on benchmarks.
-
 ### Managed agent loops
 
 A managed agent loop takes an `organs(provider)` factory, an `organProfile` that names the set, and a `resolvedRuntimeManifest` that records it in each controller receipt. [Runtime components and attestations](/docs/omega/components/events-and-hooks#runtime-components-and-attestations) covers them, with an example.
@@ -393,7 +205,7 @@ A managed agent loop takes an `organs(provider)` factory, an `organProfile` that
 <details>
 <summary>Source</summary>
 
-The profiles, `ablate` and `resolveProfile` (`packages/agent-harness/src/agent/profiles.ts:233-380`); society members run through the same runner, which builds a fresh set per call (`packages/agent-harness/src/agent/create-harness-agent.ts:469-495`, `packages/agent-harness/src/agent/society.ts:1-9`). The context manager's profile switch and its admission gate (`packages/agent-harness/src/agent/profiles.ts:16-43`, `packages/agent-harness/src/agent/organs.ts:121-140`), the monitor's default triggers (`packages/core/src/metacognition-gate.ts:48-52`) and the confidence floor the decision needs (`packages/core/src/context-manager-monitor.ts:486-489`); the skeptic's exhaustion default (`packages/agent-harness/src/agent/organs.ts:236`). The society settings and clocks (`packages/agent-harness/src/agent/profiles.ts:153-185`, `packages/agent-harness/src/agent/society.ts:35-36`). The harness agent's default model, sandbox and toolkit (`packages/agent-harness/src/agent/provider.ts:37`, `packages/agent-harness/src/agent/create-harness-agent.ts:196-198`, `packages/agent-harness/src/agent/toolkit.ts:43-77`), its governance (`packages/agent-harness/src/agent/governance.ts:59-110`), the trace sink (`packages/agent-harness/src/agent/trace.ts:12-23`) and the `run` command (`packages/agent-harness/src/cli.ts:76-104`). The chat's verifier (`packages/cli/src/chat/omega-runtime.ts:363-381`) and its interactive policy (`packages/cli/src/chat/interactive-verification.ts:11-19`, `packages/cli/src/chat/interactive-verification.ts:34-38`). `buildOrgans` and its options (`packages/agent-harness/src/agent/organs.ts:53-80`, `packages/agent-harness/src/agent/organs.ts:113-241`). The posture rule and the values it reads (`packages/core/src/surface-organ-posture.ts:96-135`, `packages/core/src/surface-organ-posture.ts:152-169`, `packages/core/src/surface-organ-posture.ts:226-251`). The compared facts and the attestation (`packages/core/src/surface-parity-attestation.ts:72-78`, `packages/core/src/surface-parity-attestation.ts:147-160`, `packages/core/src/surface-parity-attestation.ts:241-262`), and the reason rule (`packages/core/src/surface-parity-attestation.ts:263-300`).
+The profiles, `ablate` and `resolveProfile` (`packages/agent-harness/src/agent/profiles.ts:246-393`); society members run through the same runner, which builds a fresh set per call (`packages/agent-harness/src/agent/create-harness-agent.ts:487-517`, `packages/agent-harness/src/agent/society.ts:1-9`). The chat's verifier (`packages/cli/src/chat/omega-runtime.ts:363-381`) and its interactive policy (`packages/cli/src/chat/interactive-verification.ts:11-19`, `packages/cli/src/chat/interactive-verification.ts:34-38`). `buildOrgans` and its options (`packages/agent-harness/src/agent/organs.ts:53-80`, `packages/agent-harness/src/agent/organs.ts:113-242`). The posture rule and the values it reads (`packages/core/src/surface-organ-posture.ts:96-135`, `packages/core/src/surface-organ-posture.ts:152-169`, `packages/core/src/surface-organ-posture.ts:226-251`). The compared facts and the attestation (`packages/core/src/surface-parity-attestation.ts:72-78`, `packages/core/src/surface-parity-attestation.ts:147-160`, `packages/core/src/surface-parity-attestation.ts:241-262`), and the reason rule (`packages/core/src/surface-parity-attestation.ts:263-300`).
 
 </details>
 
@@ -534,7 +346,9 @@ Every proposal has `status: "proposal"` and its source, and is never adopted on 
 
 ### Collective knowledge
 
-`createCollectiveKnowledgeLedger({ evidenceGate, biasGuard })` keeps one ledger of lessons for a team. `contribute(input)` adds an insight or a mistake with its provenance and the lessons it cites; the same claim twice is kept once. Without an `evidenceGate` every lesson stays a proposal. A lesson whose `biasReasoning` the `biasGuard` flags is held as one. Reading is ranked: `learnFromShared(query, options)` returns endorsed lessons, and `includeProposals`, `limit`, `tenantId` and `retriever` change that. The method `citationGraph()` reports how deep lessons build on each other. Example: [Organs outside the loop](/docs/omega/components/organs#organs-outside-the-loop).
+`createCollectiveKnowledgeLedger({ evidenceGate, biasGuard })` keeps one ledger of lessons for a team. `contribute(input)` adds an insight or a mistake with its provenance and the lessons it cites. The same claim twice in one tenant is kept once, and a lesson with a `provenance.tenantId` keeps only citations of that tenant's lessons. Without an `evidenceGate` every lesson stays a proposal. A lesson whose `biasReasoning` the `biasGuard` flags is held as one.
+
+Reading is ranked: `learnFromShared(query, options)` returns endorsed lessons, and `includeProposals`, `limit`, `tenantId` and `retriever` change that. `tenantId` keeps only that tenant's lessons; it is trimmed as `contribute` stores it, and a blank one matches none. The method `citationGraph()` reports how deep lessons build on each other. Example: [Organs outside the loop](/docs/omega/components/organs#organs-outside-the-loop).
 
 ### Lifetimes
 
@@ -743,7 +557,7 @@ The code calls three other kinds of component organs:
 <details>
 <summary>Source</summary>
 
-The terminal agent's status organs (`packages/cli/src/chat/status-organ-catalog.ts:1-11`, `packages/cli/src/chat/status-organ-catalog.ts:44-46`). The team and tool components the code calls organs (`packages/core/src/runtime-society.ts:34-35`, `packages/core/src/society-evolution.ts:4`, `packages/core/src/shared-memory-plane.ts:6`, `packages/core/src/compose-tool.ts:4`). The speech option (`packages/core/src/runtime.ts:1053-1057`).
+The terminal agent's status organs (`packages/cli/src/chat/status-organ-catalog.ts:1-11`, `packages/cli/src/chat/status-organ-catalog.ts:44-46`). The team and tool components the code calls organs (`packages/core/src/runtime-society.ts:34-35`, `packages/core/src/society-evolution.ts:4`, `packages/core/src/shared-memory-plane.ts:6`, `packages/core/src/compose-tool.ts:4`). The speech option (`packages/core/src/runtime.ts:1085-1089`).
 
 </details>
 
@@ -767,4 +581,4 @@ the profiles as benchmark arms, and ablation.
 
 ---
 
-*Generated from `docs/public-docs/components/organs-options.md` in the Omega repository (future-agi/omega) at commit `23ede60f69db`.*
+*Generated from `docs/public-docs/components/organs-options.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

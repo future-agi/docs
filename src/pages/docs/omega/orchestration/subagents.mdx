@@ -31,8 +31,8 @@ Omega starts the program in a sandbox, records the run, and lets you cancel, rep
 
 | Layer | What it gives you | Surface |
 | --- | --- | --- |
-| Runs and sessions | Run a command with the task on stdin; supervise durable sessions; replay and compare them | `CommandSubagentRunner`, `SubagentSupervisor`, `omega subagent` |
-| Agent mailbox | A durable bus between a lead and its workers: deliveries, claim leases, acknowledgements with evidence | `omega agent-mailbox` |
+| Runs and sessions | Run a command with the task on stdin; supervise sessions in a configured store; replay and compare them | `CommandSubagentRunner`, `SubagentSupervisor`, `omega subagent` |
+| Agent mailbox | A message bus with a configurable store between a lead and its workers: deliveries, claim leases, acknowledgements with evidence | `omega agent-mailbox` |
 | Worker recovery | A read-only plan for workers that went quiet, and a single re-delivery of their unacknowledged work | `omega workers` |
 | Delegated work | Records of a worker's run, its patch, and the review, merge and rest cycle; admission of a coding CLI | `omega delegated-work` |
 
@@ -159,7 +159,7 @@ The limit of a run (`packages/core/src/subagents.ts:862-880`) and of a session (
 
 `CommandSubagentRunner.run` returns when the program ends: `succeeded` on exit 0, `failed` on another exit code, `timed_out` or `cancelled`. A program that cannot start is a `failed` result, not a thrown error.
 
-A `SubagentSupervisor` makes runs durable sessions in a store:
+A `SubagentSupervisor` records runs as sessions in its configured store; without a store option it uses memory:
 
 - `start()` records a `running` session and returns at once, and `wait(id)` resolves when the session ends.
 - `cancel(id, reason)` stops the program.
@@ -331,7 +331,7 @@ The model asked for two spawns: one through the reviewer profile, and one with a
 <details>
 <summary>Source</summary>
 
-The tool, its annotations and its default approval policy (`packages/core/src/subagents.ts:1109-1180`); how a call becomes a profile (`packages/core/src/subagents.ts:2221-2247`).
+The tool, its annotations and its default approval policy (`packages/core/src/subagents.ts:1109-1180`); how a call becomes a profile (`packages/core/src/subagents.ts:2235-2272`).
 
 </details>
 
@@ -352,9 +352,9 @@ Every flag is in the [CLI reference](/docs/omega/reference/cli#omega-subagent).
 
 | Command | What it does |
 | --- | --- |
-| `omega agent-mailbox open --objective "…" --participant <name>:<agent-id> …` | Opens a session. |
+| `omega agent-mailbox open --objective "…" --participant <name>:<agent-id> …` | Opens a session. Its policy flags are enforced: `--max-pending N` refuses a send past N queued deliveries, `--allowed-intent` (repeatable) refuses any other intent, `--claim-lease-ms` is a claim's lease when it sets no `--lease-ms`, `--max-attempts N` dead-letters a delivery after N claims, and `--require-ack` refuses `close` and `archive` while a delivery owes its acknowledgement. |
 | `omega agent-mailbox send <sessionId> --from <id> --to <id> --intent <intent> --content "…"` | Queues a delivery. A lead delegates with `--intent delegation`; a worker reports with `--intent status`. |
-| `omega agent-mailbox claim <sessionId> --to <id> [--claimer <id>] [--lease-ms N]` | Hands the next delivery to a worker under a lease, 300,000 ms unless set. |
+| `omega agent-mailbox claim <sessionId> --to <id> [--claimer <id>] [--lease-ms N]` | Hands the next delivery to a worker under a lease: `--lease-ms`, else the session's `--claim-lease-ms`, else 300,000 ms. |
 | `omega agent-mailbox ack <deliveryId> --by <id> [--status …] [--evidence-ref …]` | Closes a delivery: `received`, `handled`, `declined`, `blocked` or `failed`. |
 | `omega agent-mailbox deliveries`, `omega agent-mailbox delivery`, `omega agent-mailbox list`, `omega agent-mailbox get`, `omega agent-mailbox close` | Read and close. |
 
@@ -363,7 +363,7 @@ From code, `FileAgentMailboxStore` reads and writes the same file, and `InMemory
 <details>
 <summary>Source</summary>
 
-The default store (`packages/cli/src/agent-mailbox-command.ts:407`) and lease (`packages/core/src/agent-mailbox.ts:823`).
+The default store (`packages/cli/src/agent-mailbox-command.ts:407`), the lease (`packages/core/src/agent-mailbox.ts:816`) and the session policy's default lease (`packages/core/src/agent-mailbox-policy.ts:98-104`).
 
 </details>
 
@@ -589,14 +589,13 @@ Admission is evidence, not a lock: `delegated-work run` runs whatever command it
 
 <Warning title={"Limits"}>
 
-- For workers run from the CLI, the worker starts from a minimal environment (`PATH`, `HOME`, temp, locale and terminal variables, plus `--env` values). `--pass-env NAME` copies one more host variable and `--inherit-env` passes them all; secret values that reached the worker are redacted from the saved session however short they are. A short value can also hide matching text that is not secret: with `--inherit-env` and `AUTH_DISABLED=1` on the host, every `1` in the saved output becomes `[redacted]`.
+- For workers run from the CLI, the worker starts from a minimal environment (`PATH`, `HOME`, temp, locale and terminal variables, plus `--env` values). The `--pass-env NAME` option copies one host variable, and `--inherit-env` passes them all. Session redaction selects values using environment-name rules. Saved free-text fields mask selected values; command-line fields require at least eight characters. Other fields are unchanged. A short value can also hide matching text that is not secret: with `--inherit-env` and `AUTH_DISABLED=1` on the host, every `1` in the saved output becomes `[redacted]`.
 - A literal secret in an adapter manifest that has neither a secret name nor a recognizable shape is caught only when you pass it as `--redaction-secret`. [Known issue](/docs/omega/help/known-issues#a-literal-secret-with-no-secret-name-or-shape-can-reach-the-adapter-store).
 - Review and merge commands are recorded, not run. [Known issue](/docs/omega/help/known-issues#review-and-merge-commands-are-recorded-not-run).
 - A spawn tool built without profiles runs any command a call names. Pass `allowInlineCommands: false`, or a list of commands, to restrict it. [Options](/docs/omega/orchestration/subagents-options#subagentspawntooloptions)
 - `replay-compare` counts a rerun slower than its tolerance, by default the larger of 250 ms and 10% of the baseline, as `regressed`. Gate on `passed` to ignore timing.
 - A kit result's fingerprint is an unkeyed hash: reading it back refuses an edited `kit.json`, not one whose writer also recomputed the hash. Keep kit results where the worker cannot write.
 - CI runs the subagent tests on a Windows runner, but that job does not gate merges yet, and recipes that call `/bin/sh` or `git` need those tools on Windows. [Known issue](/docs/omega/help/known-issues#subagents-are-untested-on-windows).
-- A mailbox session's policy (`--max-pending`, `--claim-lease-ms`, `--max-attempts`, `--allowed-intent`) is recorded, not enforced. [Details](/docs/omega/orchestration/agent-mailbox-options#agentmailboxsessionpolicy)
 
 </Warning>
 
@@ -646,4 +645,4 @@ every field of mailbox sessions, deliveries, claims and acknowledgements.
 
 ---
 
-*Generated from `docs/public-docs/orchestration/subagents.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/public-docs/orchestration/subagents.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

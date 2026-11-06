@@ -45,6 +45,8 @@ Before the first model call, the runtime searches memory with the run's identity
 
 A `global` record has no tenant gate of its own: every run that recalls the `global` scope can see it, unless the record names a different owner, workspace, agent or session.
 
+A run's configured `journal` keys each tool call by `userId`, `orgId`, `workspaceId` and `sessionId` too (a generated session id does not count), so runs with different ids never replay each other's calls. See [crash recovery](/docs/omega/components/runtime-and-context-options#crash-recovery-journal). A workflow's agent steps run under the workflow run's ids, `orgId` included, so this holds for their recall and their journaled calls as well ([OmegaWorkflowRunOptions](/docs/omega/orchestration/workflows-options#omegaworkflowrunoptions)).
+
 The run below stores one fact for Alice, then asks the same question as Alice, as Bob and with no user:
 
 <CodeBlock title={"examples/docs/concepts/b/tenancy-and-identity.ts"} language="ts">
@@ -113,7 +115,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-The fields on a run: `packages/core/src/types.ts:999-1030`. The recall query: `packages/core/src/contexts.ts:105-119`. The automatic writes: `packages/core/src/runtime.ts:5097-5113`. The query fields and their fail-closed rule: `packages/memory/src/types.ts:532-557`. The tenant gate: `packages/memory/src/stores/memory.ts:10361-10371`, `packages/memory/src/stores/memory.ts:10594-10633`.
+The fields on a run: `packages/core/src/types.ts:1026-1057`. The recall query: `packages/core/src/contexts.ts:105-119`. The automatic writes: `packages/core/src/runtime.ts:5323-5339`. The query fields and their fail-closed rule: `packages/memory/src/types.ts:532-557`. The tenant gate: `packages/memory/src/stores/memory.ts:10361-10371`, `packages/memory/src/stores/memory.ts:10594-10633`.
 
 </details>
 
@@ -126,11 +128,12 @@ The fields on a run: `packages/core/src/types.ts:999-1030`. The recall query: `p
 | Gateway | The platform and the platform user id | An unknown sender never reaches the agent. The gateway issues a one-time pairing code; when the owner approves it, the user is linked to an account, and later messages resolve to that account |
 | Gateway sessions | The chat, and the user in a group | A direct chat is one session; in a group or channel, each user gets a session of their own |
 | Tenant leases | A tenant id and a fencing token | One server node owns a tenant at a time. Every acquisition gets a larger token, and the store refuses a write made under an older one |
+| Durable task journal | A `memory_write` step's record tenancy, and an epoch's `tenancy` | A `memory_write` step's default key covers its record's tenancy, and an `activity` or `compute` step's covers the epoch's `tenancy` when the epoch names one. Without it, tenants that run the same task, epoch and step ids on one journal share those steps' entries: a second tenant's `activity` step is handed the first one's result, and its `compute` step runs again and the journal refuses its result with a transition conflict when it differs. Replay, recovery planning and compensation of an epoch read all of its entries, and refuse with `OmegaDurableTaskEpochTenancyError` when the entries name more than one organization (no organization counts as one), two owners or two workspaces, or when an entry's tenancy cannot be read. The runtime tool journal throws the same error, with `operation: "tool_replay"`, when the entry under a tool call's key records other ids than the run's. A `memory_write` step's undo restores the whole memory store as it was before that step, so one tenant's compensation of its own epoch can remove another tenant's record written after it. No call yet handles one tenant's part of a shared epoch, so give each tenant its own journal or `epochId`, and its own memory store when it compensates ([known issues](/docs/omega/help/known-issues#a-journal-shared-by-tenants-keeps-their-steps-apart-only-by-key)) |
 
 <details>
 <summary>Source</summary>
 
-`packages/core/src/harness-os/process-queue/queue.ts:4-12`, `packages/core/src/harness-os/process-queue/scheduler.ts:6-14`, `packages/core/src/harness-os/process-queue/scheduler.ts:38-39`, `packages/core/src/operation-authorization.ts:54-67`, `packages/core/src/harness-os/syscall/table.ts:244-254`, `packages/core/src/runtime.ts:3999-4006`, `packages/gateway/src/pairing.ts:1-11`, `packages/gateway/src/identity-store.ts:1-6`, `packages/gateway/src/session-key.ts:1-25`, `packages/gateway/src/runner.ts:82-85`, `packages/core/src/harness-os/tenant-lease/types.ts:1-24`. The work-queue case is pinned by `examples/docs/concepts/b/tenancy-and-identity.test.ts`.
+`packages/core/src/harness-os/process-queue/queue.ts:4-12`, `packages/core/src/harness-os/process-queue/scheduler.ts:6-14`, `packages/core/src/harness-os/process-queue/scheduler.ts:38-39`, `packages/core/src/operation-authorization.ts:54-67`, `packages/core/src/harness-os/syscall/table.ts:244-254`, `packages/core/src/runtime.ts:4207-4214`, `packages/gateway/src/pairing.ts:1-11`, `packages/gateway/src/identity-store.ts:1-6`, `packages/gateway/src/session-key.ts:1-25`, `packages/gateway/src/runner.ts:82-85`, `packages/core/src/harness-os/tenant-lease/types.ts:1-24`. The work-queue case is pinned by `examples/docs/concepts/b/tenancy-and-identity.test.ts`. The durable journal's default keys: `packages/core/src/durable-task.ts:2873-2905`. Its epoch-level replay, recovery planning and compensation list the task and epoch and check the entries' tenancy first: `packages/core/src/durable-task.ts:996-1002`, `packages/core/src/durable-task.ts:1279-1284`, `packages/core/src/durable-task.ts:2024-2032`, `packages/core/src/durable-task-epoch-tenancy.ts:145-207`. The journal cases are pinned by `examples/docs/help/known-issues/durable-runs.test.ts`.
 
 </details>
 
@@ -140,7 +143,7 @@ The fields on a run: `packages/core/src/types.ts:999-1030`. The recall query: `p
 
 - The runtime does not authenticate these fields. It isolates by the ids the caller passes, so authenticate the user before you set `userId`. A gateway sender's id is only as trustworthy as the webhook's signature check.
 - `orgId` scopes recall only. The runtime's automatic writes are `session` records owned by `userId`; it never writes an `org` record by itself.
-- `MemoryStore.list()` takes a scope, not an identity, and returns every tenant's records in it. Filter the result with `filterMemoryRecordsForScopeIdentity`.
+- `MemoryStore.list()` returns every tenant's records in a scope unless the call passes `{ identity }`; a `"multi-tenant"` store refuses the call without one. Pass it, or filter the result with `filterMemoryRecordsForScopeIdentity` ([details](/docs/omega/help/known-issues#list-and-delete-act-for-every-tenant-unless-you-pass-an-identity)).
 - Learning items promoted by the learning engine go only to the `agent` or `global` scope, because the engine knows no user, workspace, org or session.
 
 </Warning>
@@ -148,7 +151,7 @@ The fields on a run: `packages/core/src/types.ts:999-1030`. The recall query: `p
 <details>
 <summary>Source</summary>
 
-`packages/core/src/types.ts:1013-1030`, `packages/gateway/src/runner.ts:84-85`, `packages/core/src/runtime.ts:5097-5113`, `packages/memory/src/stores/memory.ts:206-221`, `packages/memory/src/stores/memory.ts:10564-10570`, `packages/core/src/learning.ts:1481-1484`, `packages/core/src/learning.ts:7067-7068`.
+`packages/core/src/types.ts:1040-1057`, `packages/gateway/src/runner.ts:84-85`, `packages/core/src/runtime.ts:5323-5339`, `packages/memory/src/stores/memory.ts:206-221`, `packages/memory/src/stores/memory.ts:10564-10570`, `packages/core/src/learning.ts:1481-1484`, `packages/core/src/learning.ts:7067-7068`.
 
 </details>
 
@@ -187,4 +190,4 @@ the audit ledger and the work queue in context.
 
 ---
 
-*Generated from `docs/public-docs/concepts/tenancy-and-identity.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/public-docs/concepts/tenancy-and-identity.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

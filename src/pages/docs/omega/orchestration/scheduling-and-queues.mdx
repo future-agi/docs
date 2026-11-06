@@ -33,7 +33,7 @@ A schedule decides when a recurring task is due and queues one [durable run](/do
 - **You need one agent run later, not a recurring one:** submit a [durable run](/docs/omega/orchestration/durable-runs).
 - **The jobs are the steps of one run:** use a [workflow](/docs/omega/orchestration/workflows).
 - **You need a clock that fires by itself:** nothing in the open-source packages runs schedules on a clock. Call `omega durable-task due-run` from cron, as [the schedule section](#schedules-omega-durable-task-from-cron) shows.
-- **You need exactly-once delivery:** the queue delivers at least once. Make the job [idempotent](/docs/omega/how-to/workflows/make-side-effects-idempotent).
+- **You need exactly-once delivery:** a lease can expire and the job can be offered again. Make the job [idempotent](/docs/omega/how-to/workflows/make-side-effects-idempotent). The default file-backed queue appends events without `fsync`, so a power loss can also lose recent queue events.
 
 ## Smallest working example
 
@@ -200,7 +200,7 @@ Source: `examples/docs/orchestration/scheduling-and-queues/options/omega-durable
 | `ageUpMs` | `number` | No | `300000` | Anti-starvation age-up interval (ms) - see the AGE-UP LAW in `scheduler.ts`. Default 300_000. |
 | `tenantWeights` | `Readonly<Record<string, number>>` | No | — | Fairness weights per tenantId (default 1 each) - see `scheduler.ts`. |
 | `fairnessWindowMs` | `number` | No | — | Sliding fairness window (ms). When set, a tenant's fairness score counts only the leases granted within this many milliseconds before the lease being decided, so a tenant that was busy long ago is not made to wait for the others to catch up. Absent = every lease since the log began counts. |
-| `durable` | `boolean` | No | `false` | fsync the JSONL log (`filePath`) after every appended event, and its directory when the log is created, so an acknowledged mutation survives a power loss. Lowers append throughput. Has no effect with `eventStore` or without persistence. |
+| `durable` | `boolean` | No | `false` | With `filePath`, requests `fsync` after each JSONL event append and synchronizes the parent directory when the log is created. This describes the write mechanism, not an exactly-once or portable power-loss guarantee. It does not configure an `eventStore`. |
 | `defaultThrottleRetryMs` | `number` | No | `1000` | Backoff (ms) when the pressure port throttles without a `retryInMs`. Default 1_000. |
 | `mintItemId` | `() => string` | No | `work-<uuid>` | Id mints; injected for deterministic tests. Defaults to `work-<uuid>`. |
 | `mintLeaseId` | `() => string` | No | `lease-<uuid>` | Lease-id mint; injected for deterministic tests. Defaults to `lease-<uuid>`. |
@@ -257,7 +257,7 @@ Source: `examples/docs/orchestration/scheduling-and-queues/options/work-queue-op
 2. The same events in SQLite, through `node:sqlite`.
 3. Neither: the queue lives in memory and is gone when the process ends.
 
-Set `durable: true` with `filePath` to fsync the log after every event (and its directory when the log is created), so a power cut or kernel panic cannot lose an event the queue has acknowledged. It slows every change, so it is off by default; without it a killed process still loses nothing it wrote. A queue opened on an existing log replays it, so a restarted process sees every job as it was. A JSONL line that does not parse, such as one cut short by a crash, is skipped; a line that parses but is not a queue event stops the queue from opening. `filePath` and `eventStore` exclude each other. Open one queue object per `filePath` log: that log is read only when the queue opens, so a second object on the same file does not see the first one's changes. A SQLite or PostgreSQL log can be shared by queue objects in several processes: each event has a sequence number the database enforces, `lease` first reads what the others wrote, and a write that loses a race reads the winner's events and runs again, so two workers never get one job and a duplicate key still dedupes. A write that keeps losing throws `append_conflict` after 50 tries. `refresh()` reads the others' events on demand, for `get`, `list` and `size`.
+Set `durable: true` with `filePath` to fsync the log after every event (and its directory when the log is created). It slows every change, so it is off by default, and the harness queue (`queue/work.jsonl` under `rootDir`) does not set it; without it, a power cut or kernel panic can lose the last events the queue acknowledged. A queue opened on an existing log replays the events it holds. A JSONL line that does not parse, such as one cut short by a crash, is skipped; a line that parses but is not a queue event stops the queue from opening. `filePath` and `eventStore` exclude each other. JSONL queues opened on the same `filePath` refresh from the log before reads. Mutations acquire `<filePath>.lock`, refresh, and then update the queue. This applies across queue objects and processes using that path. Hard-link aliases for one log can use different lock files; do not use them for concurrent writers. A SQLite or PostgreSQL log can be shared by queue objects in several processes: each event has a sequence number the database enforces, `lease` first reads what the others wrote, and a write that loses a race reads the winner's events before retrying. A duplicate live key returns its existing item. Lease expiry can still let another worker receive the same job, without stopping the previous worker. A write that keeps losing throws `append_conflict` after 50 tries. `refresh()` reads the others' events on demand, for `get`, `list` and `size`.
 
 #### Leases: `leaseVisibilityMs` and `now`
 
@@ -399,7 +399,7 @@ A throttled job is never dropped and loses no attempt: it gets a later `notBefor
 <details>
 <summary>Source</summary>
 
-The schedule and its defaults: `packages/core/src/durable-task.ts:345-369`, `packages/core/src/durable-task.ts:2297-2328`, `packages/core/src/durable-task.ts:2352-2367`, `packages/core/src/durable-task.ts:2417-2433`. The queue's options and defaults: `packages/core/src/harness-os/process-queue/types.ts:192-241`, `packages/core/src/harness-os/process-queue/queue.ts:56-93`. Replay on open: `packages/core/src/harness-os/process-queue/queue.ts:136-166`, `packages/core/src/harness-os/runtime/persistence.ts:223-241`. Leases, pressure and the sweep: `packages/core/src/harness-os/process-queue/queue.ts:236-259`, `packages/core/src/harness-os/process-queue/queue.ts:318-354`. Priority, aging and fairness: `packages/core/src/harness-os/process-queue/scheduler.ts:1-24`, `packages/core/src/harness-os/process-queue/scheduler.ts:79-134`.
+The schedule and its defaults: `packages/core/src/durable-task.ts:345-369`, `packages/core/src/durable-task.ts:2297-2328`, `packages/core/src/durable-task.ts:2352-2367`, `packages/core/src/durable-task.ts:2417-2433`. The queue's options and defaults: `packages/core/src/harness-os/process-queue/types.ts:204-253`, `packages/core/src/harness-os/process-queue/queue.ts:57-94`. Replay on open: `packages/core/src/harness-os/process-queue/queue.ts:137-167`, `packages/core/src/harness-os/runtime/persistence.ts:228-246`. Leases, pressure and the sweep: `packages/core/src/harness-os/process-queue/queue.ts:238-261`, `packages/core/src/harness-os/process-queue/queue.ts:320-356`. Priority, aging and fairness: `packages/core/src/harness-os/process-queue/scheduler.ts:1-24`, `packages/core/src/harness-os/process-queue/scheduler.ts:79-134`.
 
 </details>
 
@@ -506,12 +506,10 @@ To decide yourself when a night counts as done, keep `lastRunAt` in the schedule
 */15 * * * * cd /path/to/omega && node examples/cookbook/41-nightly-scheduled-agent/index.mjs tick /srv/digest
 ```
 
-`omega.schedules` in `@future-agi/omega-sdk` manages scheduled tasks on an Omega server, which the hosted Future AGI product runs on a clock; it is not part of this page.
-
 <details>
 <summary>Source</summary>
 
-The commands: `packages/cli/src/durable-task-command.ts:156-198`, `packages/cli/src/durable-task-command.ts:258-294`. Queued runs carry the due state: `packages/core/src/runs.ts:1455-1482`. The SDK resource: `packages/sdk/src/schedules.ts:1-6`.
+The commands: `packages/cli/src/durable-task-command.ts:156-198`, `packages/cli/src/durable-task-command.ts:258-294`. Queued runs carry the due state: `packages/core/src/runs.ts:1455-1482`.
 
 </details>
 
@@ -604,7 +602,7 @@ Source: `examples/docs/orchestration/scheduling-and-queues/work-queue.ts#L6-L35`
 
 </div>
 
-1. Durable: every change is appended to this file first.
+1. File-backed: queue events are appended to this JSONL file without `fsync` by default.
 2. `maxAttempts` counts retries, so 1 allows two runs in all. The second `enqueue` of the same key returns the first job with `deduped: true`.
 3. `lease` returns the next job and a lease id, or `undefined` when nothing is ready.
 4. A failure puts the job back with a `notBefore` 5 seconds out, until its retries are used up.
@@ -685,7 +683,7 @@ The log lives in a JSONL file (`filePath`), in SQLite (`createWorkQueueSqliteEve
 <details>
 <summary>Source</summary>
 
-The queue's operations and their laws: `packages/core/src/harness-os/process-queue/queue.ts:1-26`, `packages/core/src/harness-os/process-queue/queue.ts:492-552`, `packages/core/src/harness-os/process-queue/types.ts:243-304`. Lease errors: `packages/core/src/harness-os/process-queue/errors.ts:40-88`. Fairness: `packages/core/src/harness-os/process-queue/scheduler.ts:92-133`. The stores: `packages/core/src/harness-os/process-queue/sqlite-store.ts:16-22`, `packages/core/src/harness-os/process-queue/postgres-store.ts:16-66`. `examples/docs/orchestration/scheduling-and-queues/work-queue.docker.test.ts` runs [the work queue example](#work-queue) with its log in a real PostgreSQL 16 server, and reopens the queue from a second process; its header gives the `docker run` and test commands, with `OMEGA_DOCS_PG_CONTAINER` naming the container. On 6 October 2026 it passed on PostgreSQL 16.15: the table held `enqueued,leased,failed,leased,dead_lettered`, and the second process reopened 1 job, dead-lettered `invoice-42`, the same as the file-backed run above. The harness's queue: `packages/core/src/harness-os/runtime/create-harness-os.ts:682-701`.
+The queue's operations and their laws: `packages/core/src/harness-os/process-queue/queue.ts:1-26`, `packages/core/src/harness-os/process-queue/queue.ts:498-558`, `packages/core/src/harness-os/process-queue/types.ts:255-319`. Lease errors: `packages/core/src/harness-os/process-queue/errors.ts:40-88`. Fairness: `packages/core/src/harness-os/process-queue/scheduler.ts:92-133`. The stores: `packages/core/src/harness-os/process-queue/sqlite-store.ts:16-22`, `packages/core/src/harness-os/process-queue/postgres-store.ts:16-66`. `examples/docs/orchestration/scheduling-and-queues/work-queue.docker.test.ts` runs [the work queue example](#work-queue) with its log in a real PostgreSQL 16 server, and reopens the queue from a second process; its header gives the `docker run` and test commands, with `OMEGA_DOCS_PG_CONTAINER` naming the container. On 6 October 2026 it passed on PostgreSQL 16.15: the table held `enqueued,leased,failed,leased,dead_lettered`, and the second process reopened 1 job, dead-lettered `invoice-42`, the same as the file-backed run above. The harness's queue: `packages/core/src/harness-os/runtime/create-harness-os.ts:663-682`.
 
 </details>
 
@@ -695,7 +693,7 @@ The queue's operations and their laws: `packages/core/src/harness-os/process-que
 | --- | --- | --- |
 | The run or job throws | the night's run is `failed`; the next due check queues the epoch again, until `maxAttempts` runs for it (default 3) have failed | `fail` retries after the backoff, then dead-letters; `retryable: false` ends it at once |
 | The process is killed | a queued run waits in the store for a worker | a leased job returns to the queue when its lease expires, and runs again |
-| Two callers race | the check and the submit are one step on the store, so two `due-run` processes queue an epoch once | one queue object per log; two objects on one file do not see each other |
+| Two callers race | the check and the submit are one step on the store, so two `due-run` processes queue an epoch once | JSONL queues on the same path refresh before reads and refresh under `<filePath>.lock` before mutations; hard-link aliases can use different lock files |
 | The input is invalid | `planOmegaDurableTaskSchedule` throws on a missing `taskId`, an unknown cadence, a bad timestamp, or an `interval` schedule with no `intervalMs` | `enqueue` throws `WorkQueueError` with code `invalid_work_item` and changes nothing |
 | The store is corrupt | | a line that is not a queue event stops the queue from opening (`corrupt_event_log`) |
 
@@ -704,7 +702,7 @@ The queue's operations and their laws: `packages/core/src/harness-os/process-que
 <details>
 <summary>Source</summary>
 
-`packages/core/src/runs.ts:1200-1235`, `packages/core/src/durable-task.ts:1060-1067`, `packages/core/src/durable-task.ts:2297-2342`, `packages/core/src/harness-os/process-queue/queue.ts:136-166`, `packages/core/src/harness-os/process-queue/queue.ts:565-596`.
+`packages/core/src/runs.ts:1200-1235`, `packages/core/src/durable-task.ts:1060-1067`, `packages/core/src/durable-task.ts:2297-2342`, `packages/core/src/harness-os/process-queue/queue.ts:137-167`, `packages/core/src/harness-os/process-queue/queue.ts:571-602`.
 
 </details>
 
@@ -719,7 +717,7 @@ The queue's operations and their laws: `packages/core/src/harness-os/process-que
 - The work queue delivers at least once: a worker that dies before `complete` leaves its job to run again when the lease expires.
 - Expired leases return to the queue only inside `lease()` or `expireLeases()`; no timer sweeps them.
 - Unless you set `fairnessWindowMs`, fair shares count every lease since the log began, so a tenant that was busy earlier waits behind one that was idle.
-- Unless you set `durable: true`, the JSONL log is not fsynced: a killed process loses nothing it wrote, but a power cut can lose the last events.
+- Unless you set `durable: true`, the JSONL log is not fsynced: a power cut can lose the last events.
 
 </Warning>
 
@@ -765,4 +763,4 @@ the work queue a harness owns.
 
 ---
 
-*Generated from `docs/public-docs/orchestration/scheduling-and-queues.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/public-docs/orchestration/scheduling-and-queues.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

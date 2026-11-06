@@ -47,9 +47,9 @@ Output (checked in CI):
 
 ```text
 provider turtlebot4: protocols ros2, dds; runtime ros2-node
-read-only kit: warning, ready false; robot received: read /odom, call /battery_state
-simulator kit: passed, ready true; robot received: read /odom, call /battery_state, goal /navigate_to_pose, estop /emergency_stop
-release on read-only evidence: kit exit 1 (warning); release blocked (robotics_provider failed); promote exit 1
+read-only kit: unverified, ready false; robot received: read /odom, call /battery_state, read /odom, call /battery_state, read /odom
+simulator kit: passed, ready true; robot received: read /odom, call /battery_state, goal /navigate_to_pose, estop /emergency_stop, read /odom, call /battery_state, goal /navigate_to_pose, estop /emergency_stop, read /odom
+release on read-only evidence: kit exit 1 (unverified); release blocked (robotics_provider failed); promote exit 1
 release on simulator evidence: kit exit 0 (passed); release ready (robotics_provider passed); promote exit 0
 status agent: tb4-01 is at x=1.5 m, y=0.2 m with 87% battery, not charging.
   tools called: read_odometry, battery_level; robot received: read /odom, call /battery_state
@@ -123,7 +123,7 @@ Source: `examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L17-L27` · 
 
 <CodeBlock title={"examples/cookbook/68-ros2-robot-safe-conformance/index.mjs"} language="js">
 
-```js title="examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L32-L62"
+```js title="examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L32-L109"
 // 1. The robot's ROS2 clients. In a real deployment each one is a thin wrapper around an rclnodejs
 //    subscription, service client or action client. These fakes answer like a TurtleBot 4 and log
 //    every command, so you can see exactly what a conformance run did to the robot. With `logFile`
@@ -154,14 +154,61 @@ export function createRobotClients({ log = [], logFile } = {}) {
   };
 }
 
-export const ROBOT = { id: "turtlebot4", robotId: "tb4-01", namespace: "/tb4", domainId: 7 };
+// The robot declares only what the kit can exercise through these clients: every flag left true needs
+// a probe. The four clients give sensorStream, serviceCall, actionGoal and emergencyStop a probe each
+// (below), and the kit's own receipt backs proofReceipt. The rest are declared false: actuatorCommand
+// too, because the robot takes navigation goals and exposes no direct actuator command to this provider.
+// So the kit's default requirements lose binary_frame and sandbox too.
+export const ROBOT = {
+  id: "turtlebot4",
+  robotId: "tb4-01",
+  namespace: "/tb4",
+  domainId: 7,
+  capabilities: {
+    actuatorCommand: false, telemetry: false, binaryFrames: false, multimodalInput: false, multimodalOutput: false, duplex: false,
+    interrupt: false, orderedDelivery: false, auth: false, sandbox: false, safetyEnvelope: false, traceExport: false
+  },
+  requiredCapabilities: ["agent_message", "agent_task", "tool_call", "streaming", "multimodal_input", "multimodal_output", "interrupt", "auth_binding", "proof_receipt"]
+};
+
+// The ros2 and dds protocols need a transport probe: one /odom read through the robot's sensor client.
+// Here that client is the fake above, so it proves the wiring; on a robot it is your ROS 2 client. It is
+// read-only, and one read stands for both protocols.
+export function transportProbes(clients) {
+  let read;
+  const odom = () => (read ??= Promise.resolve(clients.sensorSubscriptions[0].read()).then((sample) => ({
+    ok: sample?.payload !== undefined,
+    summary: "one /odom sample arrived through the sensor client"
+  })));
+  return { protocolProbes: { ros2: odom, dds: odom } };
+}
+
+// Each declared flag needs a probe of its own: the smoke step calls the same clients but passes any
+// call that returns, while a probe judges the answer. The goal and the stop move the robot, so the kit
+// runs those two probes only with `motion: true`.
+export function capabilityProbes(clients) {
+  const [odom] = clients.sensorSubscriptions;
+  const [battery] = clients.serviceClients;
+  const [navigate] = clients.actionClients;
+  return {
+    capabilityProbes: {
+      sensorStream: async () => {
+        const { payload } = await odom.read();
+        return { ok: Number.isFinite(payload?.x) && Number.isFinite(payload?.y), summary: "an /odom sample with a position" };
+      },
+      serviceCall: async () => ({ ok: Number.isFinite((await battery.call()).percent), summary: "/battery_state answered a percentage" }),
+      actionGoal: async () => ({ ok: (await navigate.sendGoal(navigate.goal)).accepted === true, summary: "/navigate_to_pose accepted the goal" }),
+      emergencyStop: async () => ({ ok: (await clients.emergencyStop.stop("omega-conformance-probe"))?.stopped === true, summary: "/emergency_stop confirmed the stop" })
+    }
+  };
+}
 ```
 
 </CodeBlock>
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L32-L62` · Tested by: `examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs`
+Source: `examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L32-L109` · Tested by: `examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs`
 
 </div>
 
@@ -176,10 +223,16 @@ The ROS 2 provider takes four kinds of client and turns each into a probe the co
 
 `createOmegaRos2RoboticsProvider(ROBOT)` describes the robot with the protocols `ros2` and `dds` and the runtime `ros2-node`. It adds `ROS_DOMAIN_ID` to the descriptor's `requiredEnv`, and records the namespace and domain id as metadata. The package opens no ROS 2 connection of its own: your wrappers do, and nothing checks that the variable is set.
 
+By default the provider declares every capability flag. A declared flag is a claim the kit has to see work. So `ROBOT` declares only what these four clients can show: `sensorStream`, `serviceCall`, `actionGoal` and `emergencyStop`. It also declares `proofReceipt`, which the kit's own receipt backs. `actuatorCommand` is declared `false`, because the robot takes navigation goals and exposes no direct actuator command to this provider. The other flags are `false` too, which drops `binary_frame` and `sandbox` from the kit's requirements.
+
+`capabilityProbes` gives each declared flag its evidence. The smoke step in step 2 calls the same clients, but it passes any call that returns, so it is evidence for no flag. Each probe calls its client once more and judges the answer: a position from `/odom`, a percentage from `/battery_state`, `accepted: true` from the goal and `stopped: true` from the stop. The goal and stop probes move the robot, so the kit runs them only with `motion: true`.
+
+`transportProbes` reads `/odom` once through the sensor client as the probe for `ros2` and `dds`. Here that client is a fake, so the probe proves the wiring; on a robot it is your ROS 2 client.
+
 <details>
 <summary>Source</summary>
 
-The provider and its defaults (`packages/robotics-ros2-provider/src/index.ts:117-118`, `packages/robotics-ros2-provider/src/index.ts:149-202`); clients become probes (`packages/robotics-ros2-provider/src/index.ts:204-235`).
+The provider and its defaults (`packages/robotics-ros2-provider/src/index.ts:122-123`, `packages/robotics-ros2-provider/src/index.ts:154-207`); clients become probes (`packages/robotics-ros2-provider/src/index.ts:209-240`).
 
 </details>
 
@@ -187,7 +240,7 @@ The provider and its defaults (`packages/robotics-ros2-provider/src/index.ts:117
 
 <CodeBlock title={"examples/cookbook/68-ros2-robot-safe-conformance/index.mjs"} language="js">
 
-```js title="examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L64-L77"
+```js title="examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L111-L126"
 // 2. Two ways to run the kit. READ_ONLY runs only the sensor and service probes and stops requiring
 //    action and e-stop probes; SIMULATOR adds `motion: true`, which executes every probe.
 export const READ_ONLY = {
@@ -199,7 +252,9 @@ export const SIMULATOR = { smoke: { motion: true } };
 
 export async function checkRobot({ mode = READ_ONLY, clients = createRobotClients() } = {}) {
   const { log, ...bindingOptions } = clients;
-  const kit = await runOmegaRos2RoboticsProviderConformanceKit({ ...ROBOT, bindingOptions, ...mode });
+  const kit = await runOmegaRos2RoboticsProviderConformanceKit({
+    ...ROBOT, bindingOptions, ...transportProbes(bindingOptions), ...capabilityProbes(bindingOptions), ...mode
+  });
   return { kit, commands: log };
 }
 ```
@@ -208,7 +263,7 @@ export async function checkRobot({ mode = READ_ONLY, clients = createRobotClient
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L64-L77` · Tested by: `examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs`
+Source: `examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L111-L126` · Tested by: `examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs`
 
 </div>
 
@@ -220,17 +275,21 @@ The smoke step is where the robot moves. The `smoke` option picks what it runs:
 | --- | --- |
 | Omitted (the default) | Sensor reads and service calls only; the action and e-stop smoke gates are skipped |
 | `{ actionProbeIds: [], emergencyStopProbeIds: [] }` (`READ_ONLY` here) | Sensor reads and service calls only |
-| `{ motion: true }` (`SIMULATOR` here) | Every probe: every read, every service call, every navigation goal and every emergency stop |
+| `{ motion: true }` (`SIMULATOR` here) | Every probe: every read, every service call, every navigation goal and every emergency stop; then every capability probe, the goal and stop probes included |
 | `false` | No probe at all |
 
 Each list in `smoke` (`sensorProbeIds`, `serviceProbeIds`, `actionProbeIds`, `emergencyStopProbeIds`) is an allowlist of probe ids; empty, none runs. A sensor or service list left out runs every probe of that kind; an action or e-stop list left out runs none, unless `motion` is true.
 
-The ROS 2 kit requires one probe of each kind by default, so `READ_ONLY`, which empties the action and e-stop lists by name, also lowers `requiredActionProbes` and `requiredEmergencyStopProbes` to 0. Otherwise the skipped action and e-stop smoke gates fail, and the run reports `failed`. Done right, the skipped gates make the run `warning`. `ready` is true only when the report `passed`, so a read-only check is never ready: it proved nothing about whether the robot accepts a goal or stops on command.
+The ROS 2 kit requires one probe of each kind by default, so `READ_ONLY`, which empties the action and e-stop lists by name, also lowers `requiredActionProbes` and `requiredEmergencyStopProbes` to 0. Otherwise the skipped action and e-stop smoke gates fail, and the run reports `failed`. Done right, the run is `unverified`: no goal was sent and no stop triggered, so the goal and stop probes were held back, and the declared `actionGoal` and `emergencyStop` have no evidence.
+
+The sensor and service probes ran, so the robot received each read and call twice, once from the smoke step and once from a probe, and `/odom` a third time from the transport probe.
+
+`ready` is true only when the report `passed`, so a read-only check is never ready: it proved nothing about whether the robot accepts a goal or stops on command. With `smoke: false` no probe runs, the transport probe included.
 
 <details>
 <summary>Source</summary>
 
-The required probe counts (`packages/robotics-ros2-provider/src/index.ts:263-266`); the smoke step (`packages/robotics-adapter/src/index.ts:419-449`) and its allowlists (`packages/robotics-adapter/src/index.ts:629-663`); `failed`, `warning` and `passed` (`packages/robotics-adapter/src/index.ts:879-889`); `ready` (`packages/robotics-adapter/src/index.ts:592`).
+The required probe counts (`packages/robotics-ros2-provider/src/index.ts:268-271`); the smoke step (`packages/robotics-adapter/src/index.ts:468-498`) and its allowlists (`packages/robotics-adapter/src/index.ts:711-745`); `failed`, `warning` and `passed` (`packages/robotics-adapter/src/index.ts:961-974`); `ready` (`packages/robotics-adapter/src/index.ts:672`).
 
 </details>
 
@@ -238,10 +297,12 @@ The required probe counts (`packages/robotics-ros2-provider/src/index.ts:263-266
 
 <CodeBlock title={"examples/cookbook/68-ros2-robot-safe-conformance/kit.mjs"} language="js">
 
-```js title="examples/cookbook/68-ros2-robot-safe-conformance/kit.mjs#L17-L28"
+```js title="examples/cookbook/68-ros2-robot-safe-conformance/kit.mjs#L17-L30"
 function kitOptions(mode, env) {
   const { log, ...bindingOptions } = createRobotClients({ logFile: env.ROBOT_COMMAND_LOG });
-  return createOmegaRos2RoboticsProviderConformanceKitOptions({ ...ROBOT, bindingOptions, ...mode });
+  return createOmegaRos2RoboticsProviderConformanceKitOptions({
+    ...ROBOT, bindingOptions, ...transportProbes(bindingOptions), ...capabilityProbes(bindingOptions), ...mode
+  });
 }
 
 export default function readOnly({ env }) {
@@ -257,7 +318,7 @@ export function simulator({ env }) {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/cookbook/68-ros2-robot-safe-conformance/kit.mjs#L17-L28` · Tested by: `examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs`
+Source: `examples/cookbook/68-ros2-robot-safe-conformance/kit.mjs#L17-L30` · Tested by: `examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs`
 
 </div>
 
@@ -268,7 +329,7 @@ The CLI writes the files you ask for (`--release-evidence-out`, `--report-out`, 
 <details>
 <summary>Source</summary>
 
-The export and the exit code (`packages/robotics-adapter/src/cli.ts:61-65`).
+The export and the exit code (`packages/robotics-adapter/src/cli.ts:62-66`).
 
 </details>
 
@@ -276,7 +337,7 @@ The export and the exit code (`packages/robotics-adapter/src/cli.ts:61-65`).
 
 <CodeBlock title={"examples/cookbook/68-ros2-robot-safe-conformance/index.mjs"} language="js">
 
-```js title="examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L96-L121"
+```js title="examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L145-L170"
 export function gateRelease({ kitExport, dir = tempDir("omega-cookbook-68-release-") }) {
   copyFileSync(join(HERE, "omega.agent.json"), join(dir, "omega.agent.json"));
   const env = cliEnv({ ROBOT_COMMAND_LOG: join(dir, "robot-commands.jsonl") });
@@ -309,7 +370,7 @@ export function gateRelease({ kitExport, dir = tempDir("omega-cookbook-68-releas
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L96-L121` · Tested by: `examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs`
+Source: `examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L145-L170` · Tested by: `examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs`
 
 </div>
 
@@ -326,7 +387,7 @@ Source: `examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L96-L121` ·
 
 <CodeBlock title={"examples/cookbook/68-ros2-robot-safe-conformance/index.mjs"} language="js">
 
-```js title="examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L123-L142"
+```js title="examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L172-L191"
 // 4. A status agent that can look but not touch: its tools wrap the read-only clients only. There is
 //    no tool for the navigation action or the e-stop, so no model output can reach them.
 export function statusTools(clients) {
@@ -353,13 +414,13 @@ export function statusTools(clients) {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L123-L142` · Tested by: `examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs`
+Source: `examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L172-L191` · Tested by: `examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs`
 
 </div>
 
 <CodeBlock title={"examples/cookbook/68-ros2-robot-safe-conformance/index.mjs"} language="js">
 
-```js title="examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L162-L176"
+```js title="examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L211-L225"
 export async function askRobotStatus({ model = createModel(), clients = createRobotClients() } = {}) {
   const result = await runAgent(
     {
@@ -381,7 +442,7 @@ export async function askRobotStatus({ model = createModel(), clients = createRo
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L162-L176` · Tested by: `examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs`
+Source: `examples/cookbook/68-ros2-robot-safe-conformance/index.mjs#L211-L225` · Tested by: `examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs`
 
 </div>
 
@@ -390,7 +451,7 @@ The robotics packages do not create agent tools. These are ordinary `tool()`s ov
 <details>
 <summary>Source</summary>
 
-The runtime refuses a tool the agent was not given (`packages/core/src/runtime.ts:3516-3526`); the recipe's test sends that call and checks that the robot received nothing (`examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs:143-154`).
+The runtime refuses a tool the agent was not given (`packages/core/src/runtime.ts:3684-3694`); the recipe's test sends that call and checks that the robot received nothing (`examples/cookbook/68-ros2-robot-safe-conformance/index.test.mjs:160-171`).
 
 </details>
 
@@ -410,6 +471,7 @@ The runtime refuses a tool the agent was not given (`packages/core/src/runtime.t
 ## Try this
 
 - Remove `requiredActionProbes: 0` and `requiredEmergencyStopProbes: 0` from `READ_ONLY`. Nothing moves, but the skipped motion gates now fail: `read-only kit: failed, ready false`, and the read-only kit exits 1 with `(failed)`.
+- Set `traceExport: true` in `ROBOT.capabilities`. Nothing here exercises trace export, so `capability_probe:traceExport` is `unverified`: `simulator kit: unverified, ready false`, and the release on simulator evidence is `blocked` too.
 - Add `"--allow-failed"` to the kit command in `gateRelease`. The read-only kit exits 0, yet the release stays `blocked` and `promote` still exits 1: the evidence decides, not the kit's exit code.
 - Run the read-only check with `mode: { ...READ_ONLY, forbiddenSubstrings: ["87"] }`. The battery reading is in the report, so `no_secret_values` fails and the line reads `read-only kit: failed, ready false`.
 
@@ -422,4 +484,4 @@ The runtime refuses a tool the agent was not given (`packages/core/src/runtime.t
 
 ---
 
-*Generated from `examples/cookbook/68-ros2-robot-safe-conformance/README.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `examples/cookbook/68-ros2-robot-safe-conformance/README.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

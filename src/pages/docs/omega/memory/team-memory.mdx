@@ -141,9 +141,9 @@ Output checked in CI
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `eventLog` | `MemoryEventLog` | Yes | — | The memory event log that holds memory content. Use a file-backed log for content that must survive a restart. |
+| `eventLog` | `MemoryEventLog` | Yes | — | The memory event log that holds memory content. A file-backed log writes content as JSONL events. |
 | `tree` | `MemoryScopeTree` | Yes | — | The scope tree the service owns and populates from the store (normally freshly constructed/empty). |
-| `rootDir` | `string` | No | — | Directory for the durable control-plane logs: scope-node changes and grant changes. When omitted, that state lives in memory and is lost on restart. |
+| `rootDir` | `string` | No | — | Directory for the file-backed control-plane logs: scope-node changes and grant changes. When omitted, that state lives in memory and is lost on restart. |
 | `now` | `() => string` | No | — | A clock returning an ISO-8601 timestamp, used for grants and tombstones. Defaults to the system clock. |
 | `superAdminIds` | `string[]` | No | `[]` | Principal ids permitted to run admin operations (add node, grant, revoke, inspect). Fail-closed when empty. |
 | `translatorId` | `string` | No | `"omega-managed-memory"` | Translator id stamped on read views. |
@@ -203,7 +203,7 @@ Keep the list short and name service accounts or people, not agents. Any princip
 
 #### Surviving a restart: `rootDir`
 
-`rootDir` is the directory where the service appends its admin operations: `memory-service/tree.jsonl` for added nodes and `memory-service/grants.jsonl` for grants and revokes. A new service over the same `rootDir` replays both files, so the tree and the grants come back. With no `rootDir`, the tree and grants last only as long as the process. The memory content is durable only if the event log is: give the log a `filePath`, or another store.
+`rootDir` is the directory where the service appends its admin operations: `memory-service/tree.jsonl` for added nodes and `memory-service/grants.jsonl` for grants and revokes. A new service over the same `rootDir` replays both files, so the tree and the grants come back. With no `rootDir`, the tree and grants last only as long as the process. Memory content uses the separately configured event log: `filePath` selects JSONL; another event store can be supplied.
 
 <CodeBlock title={"examples/docs/memory/team-memory/options/managed-memory-service-options/root-dir.ts"} language="ts">
 
@@ -1167,12 +1167,13 @@ Source: `examples/docs/memory/team-memory/options/memory-promotion-decision-inpu
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `tenancy` | `InstitutionalMemoryTenancy` | No | `{}` | Tenant ids stamped on the written record. The id that matches the candidate's scope is required (`orgId`, `workspaceId`, `ownerId` or `sessionId` for an `org`, `workspace`, `user` or `session` candidate); a `global` or `agent` candidate needs none. A missing id throws `MemoryPromotionTenancyError`. |
+| `tenancy` | `InstitutionalMemoryTenancy` | No | `{}` | Tenant ids stamped on the written record, exactly as given. The id that matches the candidate's scope is required and must not be blank (`orgId`, `workspaceId`, `ownerId`, `agentId` or `sessionId` for an `org`, `workspace`, `user`, `agent` or `session` candidate); a `global` candidate needs none. A missing id throws `MemoryPromotionTenancyError`. The same approval written again with the same ids returns the record it wrote; other ids get a record of their own. |
 | `importance` | `number` | No | `0.95` | Importance of the written record (`INSTITUTIONAL_IMPORTANCE`). |
 | `extraTags` | `string[]` | No | `[]` | Tags added to the candidate's proposed tags and `institutional`. Duplicates are removed. |
 | `queue` | `Pick<MemoryPromotionQueue, "receipts" \| "verify" \| "get">` | No | — | The queue that produced the decision. When given, the receipt must be the one in this queue's verified chain and the candidate must still be approved there, so an approval from another queue (or one the queue no longer stands behind) is refused. Without it the approval is checked against its own receipt only, and the receipt hash is unkeyed, so a caller who can build a whole self-consistent decision can forge one: pass the queue wherever the decision object crosses a trust boundary. |
 
-- `tenancy` holds the tenant ids stamped on the stored record. The id that matches the candidate's scope is required: `orgId` for `org` (the default scope of a proposal), `workspaceId` for `workspace`, `ownerId` for `user` and `sessionId` for `session`. A missing one throws `MemoryPromotionTenancyError`, because a tenant-scoped record without its tenant id could never be recalled. `global` and `agent` candidates need none.
+- `tenancy` holds the tenant ids stamped on the stored record. The id that matches the candidate's scope is required: `orgId` for `org` (the default scope of a proposal), `workspaceId` for `workspace`, `ownerId` for `user`, `agentId` for `agent` and `sessionId` for `session`. A missing or blank one throws `MemoryPromotionTenancyError`, because a tenant-scoped record without its tenant id could never be recalled. A `global` candidate needs none. Written again with the same ids, an approval returns its earlier record; other ids get their own.
+- Only tenant ids that `tenancy` holds as its own properties count. An id inherited from a prototype, such as one on a polluted `Object.prototype`, is ignored.
 - `importance` defaults to `0.95`, `INSTITUTIONAL_IMPORTANCE`, above what machine-written records usually carry. Lower it only if approved knowledge should not outrank everything else.
 - `extraTags` are added to the candidate's proposed tags and the `institutional` tag, without duplicates.
 
@@ -1637,7 +1638,7 @@ The admin plane of the service:
 <details>
 <summary>Source</summary>
 
-The service methods are in `packages/memory/src/service/service.ts:159-250` and `packages/memory/src/service/service.ts:331-426`.
+The service methods are in `packages/memory/src/service/service.ts:159-250` and `packages/memory/src/service/service.ts:331-427`.
 
 </details>
 
@@ -1697,12 +1698,22 @@ Source: `examples/docs/memory/team-memory/gate.ts#L4-L37` · Tested by: `example
 3. The producer id you pass is replaced by the checked principal; its name and source are kept.
 4. After the revoke, the next recall is refused.
 
-A scope id that is not a path is its own root, with no parent to inherit from. A gate recall reads only the scope it names, not the nodes below it. `recordValidatedUse(eventId)` marks a recalled entry as used and confirmed, which moves it up in later recalls; bare retrieval never does.
+A scope id that is not a path is its own root, with no parent to inherit from. A gate recall reads only the scope it names, not the nodes below it.
+
+The gate binds each node to the identity fields (`tenantId` to `lineageId`) of the first scope reference that `ensureScope`, `grant` or `revoke` passes for it, or that a `write` or `recall` the grants allow uses:
+
+- A later reference with the same `id` and other identity fields is refused with `MMS_SCOPE_MISMATCH`, and `evaluate` returns `allowed: false` for it. Two tenants that reuse a scope id therefore cannot share its node and its grants without noticing.
+- A `write` or `recall` the grants deny binds nothing, so a caller without a grant cannot claim a node before the tenant it belongs to.
+- A recall returns only events whose every set identity field has the same value in the reference. An event another writer appended under the same `id` with another tenant's fields is not returned.
+- A bare id string passed to `grant` or `revoke` registers the node without binding it.
+- The bindings live as long as the gate: a new gate binds each node again on its first call.
+
+`recordValidatedUse(eventId)` marks a recalled entry as used and confirmed, which moves it up in later recalls; bare retrieval never does.
 
 <details>
 <summary>Source</summary>
 
-The gate's options and defaults are set in `packages/memory/src/service/gate.ts:242-257`. Writes and recalls are `packages/memory/src/service/gate.ts:317-380`, and the mapping of an opaque scope id into the service's tree is `packages/memory/src/service/gate.ts:429-444`.
+The gate's options and defaults are set in `packages/memory/src/service/gate.ts:242-257`. Writes and recalls are `packages/memory/src/service/gate.ts:317-383`, the binding is `packages/memory/src/service/gate-scope-tree.ts:240-326`, and the mapping of an opaque scope id into the service's tree is `packages/memory/src/service/gate.ts:437-452`.
 
 </details>
 
@@ -1986,6 +1997,7 @@ Every refusal of the service, the scope tree, the ACL and the gate throws `Manag
 | `MMS_INVALID_GRANT` | A grant with no valid right |
 | `MMS_INVALID_PRINCIPAL` | An empty principal id |
 | `MMS_ACCESS_DENIED` | A write, read, recall, delete or redact without the right |
+| `MMS_SCOPE_MISMATCH` | A gate call with a scope reference whose identity fields differ from the reference its node is bound to |
 | `MMS_NOT_ADMIN` | An admin operation by a principal that is not a super-admin |
 
 `evaluateAccess` never throws for a missing grant: it returns `allowed: false` with the reason. The review queues throw their own errors: `MemoryReviewAuthorityError` (`memory_review_requires_human`) for a decision that is not a person's, `MemoryReviewIdentityError` for a reviewer with no id, `MemoryPromotionStateError` for an unknown or already decided candidate, and `MemoryPromotionTenancyError` for a missing tenant id.
@@ -1993,7 +2005,7 @@ Every refusal of the service, the scope tree, the ACL and the gate throws `Manag
 <details>
 <summary>Source</summary>
 
-The error codes are `packages/memory/src/service/errors.ts:11-22`. The review errors are in `packages/memory/src/memory-review-authority.ts:47-70`, and the promotion errors in `packages/memory/src/memory-promotion-queue.ts:145-162`.
+The error codes are `packages/memory/src/service/errors.ts:11-23`. The review errors are in `packages/memory/src/memory-review-authority.ts:47-70`, and the promotion errors in `packages/memory/src/memory-promotion-queue.ts:145-162`.
 
 </details>
 
@@ -2048,4 +2060,4 @@ move memory between stores and check it arrived.
 
 ---
 
-*Generated from `docs/public-docs/memory/team-memory.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/public-docs/memory/team-memory.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

@@ -12,7 +12,7 @@ sourcePath: "examples/cookbook/70-external-runtime-adapter/README.md"
 
 Demonstrates: [Runtime adapters](/docs/omega/integrations/protocols/runtime-adapters) · [Runtime adapter options](/docs/omega/integrations/protocols/runtime-adapters-options) · [Workflow runtime providers](/docs/omega/integrations/protocols/workflow-runtime-providers) · [Pause for human approval](/docs/omega/how-to/workflows/pause-for-human-approval) · [`omega runtime-adapter`](/docs/omega/reference/cli#omega-runtime-adapter)
 
-You put two runtimes behind Omega's runtime-adapter bridge: your own HTTP service, and an Omega graph workflow that waits for a person's approval. The `omega runtime-adapter` CLI governs the first one, and the second survives a restart of the server that runs it.
+You put two runtimes behind Omega's runtime-adapter bridge: your own HTTP service, and an Omega graph workflow that waits for a person's approval. The `omega runtime-adapter` CLI governs the first one, and the second records workflow state in a file-backed run store.
 
 The first runtime is a small incident summarizer that wants a bearer token. The CLI saves its manifest, checks it is ready, promotes it, invokes it with a credential read from the environment, polls the job, and refuses to call it once it is retired. The second is a release-notes workflow served by `@future-agi/omega-workflow-graph-provider`: a writer agent drafts, a person approves, and the approval resumes the run on a new provider process without drafting again.
 
@@ -20,7 +20,7 @@ The first runtime is a small incident summarizer that wants a bearer token. The 
 
 - **You operate another agent runtime and want Omega to govern it.** See [2. The manifest](#2-the-manifest) and [3. The operator flow](#3-the-operator-flow).
 - **An Omega workflow must run behind the same bridge.** See [4. An Omega workflow as the runtime](#4-an-omega-workflow-as-the-runtime).
-- **The provider must survive a restart and resume once.** See [5. The provider, and a restart](#5-the-provider-and-a-restart) and [6. Resume once](#6-resume-once).
+- **The provider needs recorded workflow state and resume checks.** See [5. The provider, and a restart](#5-the-provider-and-a-restart) and [6. Resume once](#6-resume-once).
 
 ## When not to use
 
@@ -349,7 +349,7 @@ An edge with no condition always fires, unless its `kind` is `"fallback"`. Witho
 <details>
 <summary>Source</summary>
 
-The approval node (`packages/core/src/workflow.ts:1856-1904`) and its decisions (`packages/core/src/workflow.ts:1917-1936`); edges without a condition (`packages/core/src/workflow.ts:1669-1673`); `tools: []` on an agent step (`packages/core/src/workflow.ts:1067-1073`).
+The approval node (`packages/core/src/workflow.ts:1863-1911`) and its decisions (`packages/core/src/workflow.ts:1924-1943`); edges without a condition (`packages/core/src/workflow-scheduling.ts:85-89`); `tools: []` on an agent step (`packages/core/src/workflow.ts:1136-1144`).
 
 </details>
 
@@ -357,7 +357,7 @@ The approval node (`packages/core/src/workflow.ts:1856-1904`) and its decisions 
 
 <CodeBlock title={"examples/cookbook/70-external-runtime-adapter/index.mjs"} language="js">
 
-```js title="examples/cookbook/70-external-runtime-adapter/index.mjs#L176-L213"
+```js title="examples/cookbook/70-external-runtime-adapter/index.mjs#L176-L214"
 // 6. The provider: an HTTP server on 127.0.0.1 with the same /invoke and /status routes. Its workflow
 //    runs are written to a FileWorkflowRunStore, so restarting it means starting a new one on that file.
 export function startReleaseNotesProvider({ storePath, model }) {
@@ -369,10 +369,11 @@ export function startReleaseNotesProvider({ storePath, model }) {
   });
 }
 
-// 7. Run to the approval, stop the provider, start a new one, answer the approval. The resume names the
-//    invocation and checkpoint the first run returned, and it is sent only while the approval is still
-//    pending in the store, so a second resume is never sent (the provider would refuse it anyway).
-export async function runApprovalAcrossRestart({ dir, model = createModel(), decision = { approved: true, reason: "Reviewed" } }) {
+// 7. Run to the approval, stop the provider, start a new one, answer the approval. Every call sends the
+//    provider's bearer token (`provider.headers`). The approval is recorded with its approver, and the
+//    resume names the invocation and checkpoint the first run returned. Both are sent only while the
+//    approval is still pending in the store, so a second resume is never sent (the provider would refuse it anyway).
+export async function runApprovalAcrossRestart({ dir, model = createModel(), decision = { approved: true, approver: "ana@example.com", reason: "Reviewed" } }) {
   const storePath = join(dir, "workflow-runs.json");
   const first = await startReleaseNotesProvider({ storePath, model });
   const started = await dispatchOmegaRuntimeAdapterBridge(first.manifest, {
@@ -380,7 +381,7 @@ export async function runApprovalAcrossRestart({ dir, model = createModel(), dec
     objective: "Draft the 2.4 release notes",
     input: CHANGES,
     conversationId: "release-2.4"
-  });
+  }, { headers: first.headers });
   await first.close();
 
   const pendingWhileDown = workflowApprovalQueue(await new FileWorkflowRunStore(storePath).list());
@@ -402,18 +403,20 @@ export async function runApprovalAcrossRestart({ dir, model = createModel(), dec
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/cookbook/70-external-runtime-adapter/index.mjs#L176-L213` · Tested by: `examples/cookbook/70-external-runtime-adapter/index.test.mjs`
+Source: `examples/cookbook/70-external-runtime-adapter/index.mjs#L176-L214` · Tested by: `examples/cookbook/70-external-runtime-adapter/index.test.mjs`
 
 </div>
 
-`startOmegaGraphWorkflowRuntimeProvider` starts an HTTP server on a random local port and returns its manifest. The server has the same `/invoke` and `/status/{invocationId}` routes as the summarizer, plus `GET /manifest`. `dispatchOmegaRuntimeAdapterBridge` is the function the CLI's `invoke` calls; here the recipe calls it directly. `runtimeFactory` gives the workflow's agent step a runtime that knows the model.
+`startOmegaGraphWorkflowRuntimeProvider` starts an HTTP server on a random local port and returns its manifest. The server has the same `/invoke` and `/status/{invocationId}` routes as the summarizer, plus `GET /manifest` and `POST /approvals`. Like the summarizer, it answers `401` to a call without its bearer token. Each provider mints one at start, and `provider.headers` carries it.
+
+`dispatchOmegaRuntimeAdapterBridge` is the function the CLI's `invoke` calls; here the recipe calls it directly. `runtimeFactory` gives the workflow's agent step a runtime that knows the model.
 
 The first dispatch comes back `waiting`. Its `metadata.responseMetadata` carries the workflow run id and the `terminalCheckpointId` to resume from. The run itself is in the store file, so after the provider is gone `workflowApprovalQueue` still lists the approval, and so does `omega workflow approvals --run-store <file>`.
 
 <details>
 <summary>Source</summary>
 
-The provider (`packages/workflow-graph-provider/src/index.ts:132-143`); its server and routes (`packages/workflow-local-provider/src/index.ts:121-141`, `packages/workflow-local-provider/src/index.ts:302-373`); the approval queue (`packages/core/src/workflow-runs.ts:395-414`).
+The provider (`packages/workflow-graph-provider/src/index.ts:178-193`); its server and routes (`packages/workflow-local-provider/src/index.ts:167-226`, `packages/workflow-local-provider/src/index.ts:383-437`); the token check (`packages/workflow-local-provider/src/request-boundary.ts:61-203`); the approval queue (`packages/core/src/workflow-runs.ts:395-414`).
 
 </details>
 
@@ -421,21 +424,23 @@ The provider (`packages/workflow-graph-provider/src/index.ts:132-143`); its serv
 
 <CodeBlock title={"examples/cookbook/70-external-runtime-adapter/index.mjs"} language="js">
 
-```js title="examples/cookbook/70-external-runtime-adapter/index.mjs#L215-L230"
+```js title="examples/cookbook/70-external-runtime-adapter/index.mjs#L216-L233"
 export async function resumeIfPending({ provider, storePath, waiting, decision }) {
   const { workflowRunId, terminalCheckpointId } = waiting.metadata.responseMetadata;
   const queue = workflowApprovalQueue(await new FileWorkflowRunStore(storePath).list());
   if (!queue.some((item) => item.runId === workflowRunId && item.approvalId === APPROVAL_ID)) return undefined;
+  await provider.approve({
+    invocationId: waiting.id,
+    checkpointId: terminalCheckpointId,
+    approvalId: APPROVAL_ID,
+    ...decision
+  });
   const { invocation } = await dispatchOmegaRuntimeAdapterBridge(provider.manifest, {
     operation: "workflow_resume",
     objective: "Resume after review",
     conversationId: waiting.conversationId,
-    metadata: {
-      previousInvocationId: waiting.id,
-      checkpointId: terminalCheckpointId,
-      workflowApprovals: { [APPROVAL_ID]: decision }
-    }
-  });
+    metadata: { previousInvocationId: waiting.id, checkpointId: terminalCheckpointId }
+  }, { headers: provider.headers });
   return invocation;
 }
 ```
@@ -444,18 +449,20 @@ export async function resumeIfPending({ provider, storePath, waiting, decision }
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/cookbook/70-external-runtime-adapter/index.mjs#L215-L230` · Tested by: `examples/cookbook/70-external-runtime-adapter/index.test.mjs`
+Source: `examples/cookbook/70-external-runtime-adapter/index.mjs#L216-L233` · Tested by: `examples/cookbook/70-external-runtime-adapter/index.test.mjs`
 
 </div>
 
-The new provider has never seen the first invocation. It finds the run in the store by `previousInvocationId`, restores the checkpoint, and runs only what comes after the approval, so the writer is not called again. It stores the resumed run as a new record whose `metadata.resumedFromRunId` names the original. That is how `workflowApprovalQueue` and `omega workflow approvals` know the approval is answered. The original record stays `waiting`, so the store holds two records.
+`provider.approve` records the decision with its approver: it finds the waiting run and checks that `publish` waits at that checkpoint. The provider never reads an approval from a job's metadata; a resume that carries `workflowApprovals` is refused.
+
+The new provider has never seen the first invocation. It finds the run in the store by `previousInvocationId`, restores the checkpoint, applies the recorded decision, and runs only what comes after the approval, so the writer is not called again. It stores the resumed run as a new record whose `metadata.resumedFromRunId` names the original. That is how `workflowApprovalQueue` and `omega workflow approvals` know the approval is answered. The original record stays `waiting`, so the store holds two records.
 
 The provider resumes a checkpoint at most once, and it reads the answered checkpoints back from the store, so the rule holds after a restart. A second `workflow_resume` of the same checkpoint comes back `failed` with `… was already resumed by run <run> (invocation <id>). A checkpoint is resumed once; resume the run that continued it instead.`, and runs and stores nothing. `resumeIfPending` checks the queue first, so the second call in step 5 sends nothing.
 
 <details>
 <summary>Source</summary>
 
-Finding the previous run (`packages/workflow-graph-provider/src/index.ts:853-866`); the resume, the once-only check and the stored metadata (`packages/workflow-graph-provider/src/index.ts:216-256`); answered checkpoints read from the store (`packages/workflow-graph-provider/src/index.ts:917-931`) and the refusal message (`packages/workflow-graph-provider/src/index.ts:934-939`).
+The approval call (`packages/workflow-graph-provider/src/index.ts:262-301`); finding the previous run (`packages/workflow-graph-provider/src/index.ts:1054-1070`); the resume, the once-only check and the stored metadata (`packages/workflow-graph-provider/src/index.ts:326-385`); answered checkpoints read from the store (`packages/workflow-graph-provider/src/index.ts:1114-1129`) and the refusal message (`packages/workflow-graph-provider/src/index.ts:1131-1137`).
 
 </details>
 
@@ -466,7 +473,7 @@ Finding the previous run (`packages/workflow-graph-provider/src/index.ts:853-866
 - A checkpoint is resumed once even when the resumed run ends `failed`; retry by resuming the run that continued it. The guard is per provider process and per store: two providers sharing one store file can both resume a checkpoint if their requests arrive at the same moment.
 - `check` proves declarations, not connectivity. It never calls the runtime and never resolves a credential; `--resolved-credential-ref` and `--resolved-evidence-ref` are claims you make.
 - Only the CLI enforces the lifecycle. `promote` is a record, and only `retired` and `rejected` block `invoke`. Code that calls `dispatchOmegaRuntimeAdapterBridge` directly skips the lifecycle check, and a dispatch or poll whose credential does not resolve returns a synthetic `failed` invocation instead of refusing.
-- The workflow provider's HTTP server checks no credentials and listens on 127.0.0.1 only. Put your own authentication in front of it before you expose it.
+- The workflow provider's HTTP server listens on 127.0.0.1 only, and its bearer token travels as plain HTTP. Put a TLS proxy of your own in front of it before you expose it. The proxy must send `Host: 127.0.0.1:<port>` or `localhost:<port>`, or every request gets `421`. A web page that calls it needs its origin in `allowedOrigins`, or it gets `403`. `approver` is recorded as given, not authenticated: anyone with the provider's token can record a decision under any name.
 - The provider keeps its answers for `GET /status/{invocationId}` in memory. After a restart, polling an invocation from the previous process gets a 404, which reads as `failed`. Resume through the run store, as here.
 
 </Warning>
@@ -474,7 +481,7 @@ Finding the previous run (`packages/workflow-graph-provider/src/index.ts:853-866
 <details>
 <summary>Source</summary>
 
-The synthetic `failed` invocation of a blocked dispatch and poll (`packages/core/src/runtime-adapters.ts:997-1037`, `packages/core/src/runtime-adapters.ts:1174-1198`); the provider's in-memory status map and its open handler (`packages/workflow-local-provider/src/index.ts:121`, `packages/workflow-local-provider/src/index.ts:361-370`).
+The synthetic `failed` invocation of a blocked dispatch and poll (`packages/core/src/runtime-adapters.ts:997-1037`, `packages/core/src/runtime-adapters.ts:1174-1198`); the provider's in-memory status map and its status route (`packages/workflow-local-provider/src/index.ts:172`, `packages/workflow-local-provider/src/index.ts:414-423`).
 
 </details>
 
@@ -497,7 +504,7 @@ serve Omega workflows behind the bridge.
 </Card>
 
 <Card title={"Crash-safe workflow"} href={"/docs/omega/cookbook/39-crash-safe-workflow"}>
-resume a workflow in-process after a crash, with no provider in between.
+read a recorded workflow checkpoint in-process, with no provider in between.
 </Card>
 
 <Card title={"A2A client"} href={"/docs/omega/cookbook/69-a2a-client"}>
@@ -508,4 +515,4 @@ call a peer's agent over A2A instead.
 
 ---
 
-*Generated from `examples/cookbook/70-external-runtime-adapter/README.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `examples/cookbook/70-external-runtime-adapter/README.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

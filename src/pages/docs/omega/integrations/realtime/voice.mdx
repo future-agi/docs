@@ -17,8 +17,8 @@ sourcePath: "docs/public-docs/integrations/realtime/voice.md"
 | Speech-to-text and text-to-speech | yes | `createOmegaOpenAISpeechProvider`, for any OpenAI-compatible audio API. Tested live against a local [speaches](/docs/omega/integrations/realtime/speaches) server |
 | Your own speech service | yes | Any object with `transcribe` and `synthesize` |
 | One turn: audio in, agent, audio out | yes | `runOmegaVoiceTurn` |
-| The same turn as a stream of stage events | yes | `streamOmegaVoiceTurn`, with the model's text while it is written |
-| Speaking while the model writes | yes | `synthesisSegmentation: "sentence"` on `streamOmegaVoiceTurn` speaks each sentence as soon as it is written |
+| The same turn as a stream of stage events | yes | `streamOmegaVoiceTurn` carries runtime callback text when released: live without an output-stage check or active final-answer verifier, otherwise after checks |
+| Speaking while the model writes | conditional | `synthesisSegmentation: "sentence"` can speak early without an output-stage check or active final-answer verifier. With an output check, it speaks checked text only after checks |
 | Audio arriving in chunks | yes | `createOmegaBufferedStreamingSpeechProvider` transcribes chunk by chunk, joins raw PCM chunks with `minChunkBytes`, or transcribes once per utterance with `utterance` |
 | 20 ms microphone frames, transcribed once per utterance | yes | `createOmegaUtteranceBuffer` and `segmentOmegaUtterances` cut at pauses; the runtime joins a message's audio frames with `audioPartTranscription` |
 | A latency budget per stage and per turn | yes | `latencySlo` on `runOmegaVoiceTurn` and `streamOmegaVoiceTurn`; `createRealtimeLatencyGovernor` |
@@ -45,7 +45,7 @@ The provider interface is `packages/core/src/speech.ts:126-145` and the OpenAI-c
 - **An agent that hears one question and speaks one answer**, on a phone line or a kiosk: [Minimal example](#minimal-example) and the [voice agent tutorial](/docs/omega/tutorials/voice-agent).
 - **Speech that must stay on your machines**: a self-hosted server such as [speaches](/docs/omega/integrations/realtime/speaches).
 - **A speech vendor without an OpenAI-compatible API**: [Write your own speech provider](#write-your-own-speech-provider).
-- **Playing audio before the turn ends**, or each sentence while the model writes the next: [Stream a voice turn](#stream-a-voice-turn).
+- **Streaming audio:** [Stream a voice turn](#stream-a-voice-turn).
 - **20 ms microphone frames**: [Transcribe small frames once per utterance](#transcribe-small-frames-once-per-utterance).
 - **A turn with a time budget**: [`RealtimeLatencySlo`](#realtimelatencyslo).
 
@@ -241,7 +241,7 @@ Source: `examples/docs/integrations/realtime/custom-speech.ts#L3-L42` · Tested 
 <details>
 <summary>Source</summary>
 
-The turn's events carry the id at `packages/core/src/speech.ts:830-833`, and the session snapshot at `packages/core/src/speech.ts:442-444`. A run calls only `transcribe` (`packages/core/src/runtime.ts:5472-5498`). The CLI's check is `packages/cli/src/serve-speech-provider.ts:89-97`.
+The turn's events carry the id at `packages/core/src/speech.ts:830-833`, and the session snapshot at `packages/core/src/speech.ts:442-444`. A run calls only `transcribe` (`packages/core/src/runtime.ts:5512-5538`). The CLI's check is `packages/cli/src/serve-speech-provider.ts:89-97`.
 
 </details>
 
@@ -300,7 +300,7 @@ Source: `examples/docs/integrations/realtime/stream-turn.ts#L3-L37` · Tested by
 1. Adds chunk-by-chunk transcription to a provider that has none, by transcribing each chunk on its own.
 2. The audio, as it arrives.
 3. `onModelStreamEvent` forwards the model's stream into the turn's events. Pass it to the run.
-4. The answer's text, while the model is still writing it.
+4. Text arrives live without an output-stage check or active final-answer verifier; otherwise, after [checks](/docs/omega/components/streaming#publication-after-checks).
 
 The events, in order:
 
@@ -318,7 +318,7 @@ The events, in order:
 | `voice.turn.completed` | With the same result `runOmegaVoiceTurn` returns |
 | `voice.turn.failed` | Before the iterator throws the error |
 
-In sentence mode the synthesis events interleave with `voice.response.delta`.
+Sentence synthesis can interleave with live text, without an output-stage check or active final-answer verifier ([publication rules](/docs/omega/components/streaming#publication-after-checks)).
 
 <details>
 <summary>Source</summary>
@@ -329,7 +329,7 @@ In sentence mode the synthesis events interleave with `voice.response.delta`.
 
 ### Speak sentence by sentence
 
-`synthesisSegmentation: "sentence"` sends each sentence to text-to-speech as soon as the model writes it, not the whole answer at the end. [Tutorial step 5](/docs/omega/tutorials/voice-agent#5-stream-the-turn) shows its output:
+Use `synthesisSegmentation: "sentence"` for segmented speech, live only without an output-stage check or active final-answer verifier ([publication rules](/docs/omega/components/streaming#publication-after-checks)). [Tutorial step 5](/docs/omega/tutorials/voice-agent#5-stream-the-turn) shows its output:
 
 <CodeBlock title={"examples/docs/tutorials/voice-agent/stream.ts"} language="ts">
 
@@ -669,6 +669,8 @@ Source: `examples/docs/integrations/realtime/options/omega-voice-turn-input/late
 
 `streamOmegaVoiceTurn(input)` takes the same fields, with two differences in what it reads.
 
+The table's early-speech behavior assumes the runtime has no output-stage check or active final-answer verifier. With an output check, sentence and clause synthesis use only checked text released after checks ([Publication after checks](/docs/omega/components/streaming#publication-after-checks)).
+
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `audio` | `Uint8Array` \| `ArrayBuffer` \| `Blob` | No | — | — |
@@ -699,13 +701,13 @@ The [streaming example](#stream-a-voice-turn) sets `audioStream` and `run`; its 
 - **`synthesisConcurrency`**, 2 by default, is how many segments synthesize at once: the one whose audio is going out and the ones after it. The audio still goes out in order.
 - **Barge-in**: abort the turn's `signal` (or the `signal` in `synthesize`) when the caller speaks. The segment being synthesized is aborted, no later segment starts, and the iterator throws the signal's reason. Leaving the `for await` loop early does the same.
 - **Formats**: each segment is its own request, so its audio is its own file. `pcm` and `mp3` deltas can be played back to back; every `wav` or `flac` segment starts with its own header. Play those per `voice.synthesis.segment.completed`, or play the joined file in `voice.synthesis.completed`, where WAV segments of one format are joined into one WAV file and other formats are concatenated.
-- **Guardrails**: every cut but `response` speaks streamed text before output guardrails run, so a redaction or block changes `responseText`, not `responseAudio`; compare each `voice.synthesis.segment.completed` `text` with it.
-- **What it gains** depends on the answer. With a model writing a few words at a time, the first sentence is heard while the rest is written. A fast model can finish a short answer before the first sentence's audio is ready, and then sentence mode is no faster than `response`.
+- **Guardrails**: with an output-stage check, `sentence`, `clause` and custom cuts speak checked text released after checks, including a redaction or refusal. An active final-answer verifier also holds callback text ([Publication after checks](/docs/omega/components/streaming#publication-after-checks)). A custom `run` callback must enforce its own publication policy, including rejecting an explicitly returned refuted answer before voice synthesis can use it.
+- **Timing:** with an output-stage check or active final-answer verifier, text waits for checks. Otherwise, playback depends on model output and speech synthesis; sentence mode does not guarantee early audio.
 
 <details>
 <summary>Source</summary>
 
-The options are `packages/core/src/speech.ts:589-610` and their defaults `packages/core/src/speech.ts:985-992`. The turn runs the model and cuts its text at `packages/core/src/voice-turn-sentences.ts:93-152`; an abort of either signal aborts the synthesis (`packages/core/src/voice-turn-sentences.ts:63-70`), and leaving the loop aborts it too (`packages/core/src/voice-turn-sentences.ts:175-182`). Segments synthesize in order at `packages/core/src/speech-segment-synthesis.ts:56-176`. The segmenter and its defaults are `packages/core/src/speech-text-segmenter.ts:11-43`, and the joined audio is `packages/core/src/speech-wav.ts:124-136`. The live test `packages/core/src/speech-streaming.docker.test.ts` times both modes against a speaches server, with a scripted model and with gemini-3.5-flash.
+The options are `packages/core/src/speech.ts:589-610`, and their defaults are at `packages/core/src/speech.ts:985-992` (`synthesisSegmentation`) and `packages/core/src/speech.ts:826-829` (`synthesisConcurrency`). The turn runs the model and cuts its text at `packages/core/src/voice-turn-sentences.ts:93-152`; an abort of either signal aborts the synthesis (`packages/core/src/voice-turn-sentences.ts:63-70`), and leaving the loop aborts it too (`packages/core/src/voice-turn-sentences.ts:175-182`). Segments synthesize in order at `packages/core/src/speech-segment-synthesis.ts:56-176`. The segmenter and its defaults are `packages/core/src/speech-text-segmenter.ts:11-43`, and the joined audio is `packages/core/src/speech-wav.ts:124-136`. The live test `packages/core/src/speech-streaming.docker.test.ts` times both modes against a speaches server, with a scripted model and with gemini-3.5-flash.
 
 </details>
 
@@ -808,7 +810,7 @@ Output checked in CI
 - `id` is the wrapper's id, `<provider id>-buffered-stream` by default.
 - `separator` joins the chunk transcripts, a space by default.
 - `skipEmpty`, true by default, drops a chunk whose transcript is empty after trimming, so silence adds no separator.
-- `minChunkBytes`, unset by default, joins consecutive chunks until they hold at least that many bytes and sends them as one request; what is left at the end of the stream goes as a last, shorter request. Joining concatenates bytes, so use it for raw PCM and other headerless audio, not for chunks that each carry a WAV, MP3 or WebM header. For 16 kHz 16-bit mono PCM, 32,000 bytes is one second.
+- `minChunkBytes`, unset by default, joins consecutive chunks until they hold at least that many bytes and sends them as one request; what is left at the end of the stream goes as a last, shorter request. Joining concatenates bytes, so use it for raw PCM and other headerless audio, not for chunks that each carry a WAV, MP3 or WebM header. For 16 kHz 16-bit mono PCM, 32,000 bytes is one second. `omega serve` takes it as `--speech-min-chunk-bytes`.
 
 - `utterance` buffers chunks until a pause and sends each utterance as one request: [Transcribe small frames once per utterance](#transcribe-small-frames-once-per-utterance). It cannot be combined with `minChunkBytes`.
 
@@ -1045,17 +1047,10 @@ The input (`packages/core/src/speech.ts:84-87`) and the buffered wrapper's use o
 - The only built-in speech provider speaks the OpenAI-compatible audio API. See [Known issues](/docs/omega/help/known-issues#only-openai-compatible-speech-is-built-in).
 - A `voice.latency.governed` event carries `traceId` and `runId` `voice-turn` unless you pass the run's ids.
 - Only three stages are timed; caps on `capture` and `playback` apply only to samples you pass the governor yourself.
-- Outside `response` segmentation, a guardrail's redaction or block is not heard. See [Known issues](/docs/omega/help/known-issues#guardrails-without-a-check-are-not-enforced).
-- `omega serve` has no speech flags: set `minChunkBytes` and `utterance` in code, on the buffered streaming provider.
+- Segmented speech follows [publication rules](/docs/omega/components/streaming#publication-after-checks); output-stage checks or an active final-answer verifier delay speech.
+- `omega serve` has no flag for `utterance`, so it transcribes live audio chunk by chunk. See [Known issues](/docs/omega/help/known-issues#omega-serve-transcribes-live-audio-chunk-by-chunk).
 
 </Warning>
-
-<details>
-<summary>Source</summary>
-
-`omega serve`'s flags: `packages/cli/src/serve-command.ts:39-51`.
-
-</details>
 
 ## Related
 
@@ -1089,4 +1084,4 @@ a voice turn with a tool, latency verdicts and barge-in.
 
 ---
 
-*Generated from `docs/public-docs/integrations/realtime/voice.md` in the Omega repository (future-agi/omega) at commit `8cb65486cebf`.*
+*Generated from `docs/public-docs/integrations/realtime/voice.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

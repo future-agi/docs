@@ -219,7 +219,7 @@ The type parameter is a promise you make, not a check: `runJson` validates the r
 | `output` | `JsonObject` \| [`OmegaStructuredOutputSpec<TOutput>`](#omegastructuredoutputspec) \| `OmegaStandardSchemaV1<unknown, TOutput>` | No | — | Call-level output contract (or a Standard Schema that gives its JSON Schema, such as Zod 4.5's); replaces the agent's own for this call, in the contract the model is shown and in validation. Validation enforces `type`, `properties`, `required`, `additionalProperties: false`, `const`, `enum`, `items`, `minimum`/`maximum`, `minLength`/`maxLength`, `minItems`/`maxItems`, `pattern`, `anyOf`, `oneOf`, `allOf`, `not` and a local `$ref` such as `#/$defs/Item`; other keywords (`format`, a remote `$ref`, ...) are not enforced. |
 | `maxRepairs` | `number` | No | `1` | Repair turns after a reply that is not JSON or fails the schema: each continues the conversation with a user turn quoting the errors. When the last reply still fails, `runJson` throws an `OmegaStructuredOutputError`. `0` turns them off; a value that is not a non-negative integer throws a `RangeError`. |
 | `agentId` | `string` | No | — | Agent to run. When absent, the session's agent or the app's default agent runs. An unknown id throws `Unknown agent: <id>`. |
-| `onModelStreamEvent` | `RuntimeModelStreamEventHandler` | No | — | Called with each event of a streamed model call as it arrives, such as text deltas, so a UI can show the answer while it is written. It also follows a routed handoff to the next agent. |
+| `onModelStreamEvent` | `RuntimeModelStreamEventHandler` | No | — | Awaited model presentation callback, also forwarded through routed handoffs. Without an active final-answer verifier or output-stage check, events arrive live. With either check, calls are presented before dispatch and terminal content only after checks, as described by `RuntimeModelStreamEventHandler`. `streaming: "off"` emits nothing. |
 | `maxHandoffs` | `number` | No | `0` | Maximum number of agent-to-agent handoffs to auto-route within a single `run` call. Default `0` ⇒ no routing (a requested handoff is surfaced on `RunOutput.handoff` but not acted on). When > 0, the app re-runs the handoff target (carrying the transcript, `signal`, identity ids, `metadata` and `onModelStreamEvent`) up to this many hops, routing only to agents allowed by the source agent's `handoffs` allowlist. A route is not auto-routed when the source agent's `handoffPolicies` entry sets `requireApproval: true` and `approveHandoff` does not approve it, when the target is outside the `handoffs` allowlist, or when the target is not registered on the app: the handoff stays surfaced and `RunOutput.metadata.handoffBlocked` (`{ toAgentId, reason }`) says which. Reaching the `maxHandoffs` limit is not a block: the last handoff stays surfaced with no reason. |
 | `orgId` | `string` | No | — | The organization (tenant) the run belongs to. It limits org-level memory recall to this org, and is stamped on the automatic memory writes. |
 | `workspaceId` | `string` | No | — | Workspace the run belongs to. It scopes workspace-level memory and appears on the tool context and in traces. |
@@ -228,15 +228,20 @@ The type parameter is a promise you make, not a check: `runJson` validates the r
 | `userId` | `string` | No | — | User the run acts for. It scopes user-level memory and appears on the tool context and in traces. |
 | `history` | [`Message[]`](/docs/omega/components/messages-and-multimodal#message) | No | — | Earlier conversation turns to start the run with, placed between the system message and the new `input` turn. When it is absent, the run starts from the system message and `input` only. |
 | `signal` | `AbortSignal` | No | — | Aborts the run. The run rejects with the signal's reason when it is an `Error` (an `AbortError` from `abort()`, a `TimeoutError` from `AbortSignal.timeout`), otherwise with `Error("Runtime run aborted.")`. A signal that is already aborted rejects the run before any model call. A tool call in flight is awaited first: pass `context.signal` on to the tool's work so it stops. |
+| `journal` | [`RuntimeJournalOptions`](/docs/omega/components/runtime-and-context-options#crash-recovery-journal) | No | — | Per-invocation tool-call journal. Overrides the constructor-level journal when provided. |
 | `onModelResponse` | `RuntimeModelResponseHandler` | No | — | Called once after each completed model response, streamed or not. A handler that throws aborts the run. See `RuntimeModelResponseHandler`. |
 | `onToolPlan` | `RuntimeToolPlanHandler` | No | — | Called with a model response's tool calls right before any of them is authorized or run. See `RuntimeToolPlanHandler`. |
 | `onToolExecutionStarted` | `RuntimeToolExecutionStartedHandler` | No | — | Called when each tool call actually starts running, even while sibling calls still wait. Errors it throws are traced and do not change tool execution. |
 | `onToolExecutionSettled` | `RuntimeToolExecutionSettledHandler` | No | — | Called when each tool call finishes, with its result, before the turn's results are applied to the transcript. Errors it throws are traced and do not change tool execution. |
 | `onToolResult` | `RuntimeToolResultHandler` | No | — | Called with each tool result, in call order. It may return messages to append after the turn's tool messages, or `{ action: "finalize" }` to make the next model turn the final, tool-free one. |
 | `onTurnCommitted` | `RuntimeTurnCommittedHandler` | No | — | Called once per model turn with the whole transcript after the turn's tool results are applied. See `RuntimeTurnCommittedHandler`. |
-| `maxToolCalls` | `number` | No | — | The most tool calls this invocation may run. Calls past the limit get a failed result without being approved or run, and the runtime then makes one final model turn with tools disabled. When it is absent, there is no limit. |
-| `toolCallBudget` | [`RuntimeToolCallBudget`](/docs/omega/components/runtime-and-context-options#maxtoolcalls-and-toolcallbudget) | No | — | Optional aggregate budget shared across root and nested runtime invocations. Each provider plan claims synchronously before dispatch; unclaimed calls receive the same paired failure settlement as `maxToolCalls`. A malformed or throwing host budget fails closed for that plan. |
+| `maxToolCalls` | `number` | No | — | The most tool calls this invocation may ask for, counting those of a turn cut at its output limit, which do not run; a declined turn ends the run uncounted. Calls past the limit get a failed result without being approved or run, then one final model turn has tools disabled. No limit when absent. |
+| `toolCallBudget` | [`RuntimeToolCallBudget`](/docs/omega/components/runtime-and-context-options#maxtoolcalls-and-toolcallbudget) | No | — | Optional aggregate budget shared across root and nested runtime invocations. Each provider plan claims synchronously before dispatch (a declined turn's plan claims nothing); unclaimed calls receive the same paired failure settlement as `maxToolCalls`. A malformed or throwing host budget fails closed for that plan. |
+| `completionContract` | `OmegaCompletionContract` | No | — | Files this invocation must leave in its sandbox before a text-only turn may end it. While a required output is missing, or a file the answer names does not exist, the runtime sends the model back to work up to `maxContinuations` times, then keeps the answer. The outcome is on `RunOutput.metadata.completionContract`. When it is absent, nothing is checked. |
+| `pendingToolTurn` | `RuntimePendingToolTurn` | No | — | Resume one previously persisted tool-call turn without another model dispatch. |
+| `onToolApprovalPending` | `RuntimeTurnCommittedHandler` | No | — | Persist an assistant tool-call turn before an approval handler suspends it. |
 | `approveHandoff` | `HandoffApprovalHandler` | No | — | Decides a routed handoff whose route sets `requireApproval: true`. The run waits: `approved: true` routes the handoff; any other answer leaves it surfaced with `metadata.handoffBlocked` carrying the refusal's reason. `metadata.handoffApprovals` lists each decision and is its only record: no trace event has it. A handler that throws rejects the run. Without it, a gated route is never routed. |
+| `preserveHandoffHistory` | `boolean` | No | — | Keep carried user turns byte-for-byte across hops (for append-only durable transcripts). Default false. |
 
 <CodeBlock title={"examples/docs/components/structured-output/options/omega-app-structured-run-options/call-output.ts"} language="ts">
 
@@ -268,9 +273,13 @@ The fields `output` and `maxRepairs` are the ones `runJson` adds; [Repair turns]
 - `agentId` picks the agent;
 - `sessionId`, `userId`, `orgId` and `workspaceId` identify the run, and `metadata` goes to the tools;
 - `history` carries earlier turns, and `signal` aborts the run;
-- `onModelStreamEvent` receives the reply while the model writes it;
+- `onModelStreamEvent` receives live events without a verifier/output-check hold; with a hold, it receives tool presentation before dispatch and terminal content after the runtime checks ([Publication after checks](/docs/omega/components/streaming#publication-after-checks)). These runtime checks do not wait for `runJson`'s later JSON/schema validation;
+- `journal` journals the tool calls under its own `runId`, in place of the app's `journal`, so a retry of the same task with the same run ids replays the ones that succeeded;
 - `maxToolCalls` and `toolCallBudget` cap the tool calls, and `onModelResponse`, `onToolPlan`, `onToolExecutionStarted`, `onToolExecutionSettled`, `onToolResult` and `onTurnCommitted` are the run hooks, passed to the one agent run;
-- `maxHandoffs` and `approveHandoff` are accepted but do nothing: `runJson` runs one agent and never routes a handoff.
+- `completionContract` names files the run must leave in its sandbox: a reply that ends the run while one is missing is sent back, once by default, before its JSON is checked, and each repair turn is held to it again ([completionContract](/docs/omega/components/runtime-and-context-options#completioncontract));
+- `maxHandoffs`, `approveHandoff` and `preserveHandoffHistory` are accepted but do nothing: `runJson` runs one agent and never routes a handoff. `preserveHandoffHistory` defaults to false and matters only on a routed `app.run` with an append-only transcript store;
+- `pendingToolTurn` is absent by default. `runJson` rejects a supplied turn with a `TypeError` before model dispatch, so automatic JSON repairs cannot replay restored effects. Use `app.run` with the original guards and journal for durable approval recovery;
+- `onToolApprovalPending` is absent by default. A durable host may set it to persist the exact turn before an approval handler suspends execution; it grants no approval. The hook is awaited, and a hook failure rejects the run. Resume that persisted turn through `app.run`, not `runJson`.
 
 `OmegaSession` has `runJson` too, with the session's identity applied.
 
@@ -377,7 +386,7 @@ The last rule decides between a property map and a schema. It applies to the sho
 <details>
 <summary>Source</summary>
 
-A plain JSON Schema object is taken as the schema by `normalizeOutputSpec` (`packages/core/src/framework.ts:4375-4397`). A call's `output` wins over the agent's (`packages/core/src/framework.ts:4129-4141`). `runJson` runs the agent with the contract, checks each reply with `structuredRunResult` and makes the repair turns (`packages/core/src/framework.ts:1666-1680`, `packages/core/src/framework.ts:4143-4164`). The builders are at `packages/core/src/framework.ts:2604-2685`, and the shorthand rules are `schemaFromShorthand` and `isJsonSchemaObject` (`packages/core/src/framework.ts:4323-4365`).
+A plain JSON Schema object is taken as the schema by `normalizeOutputSpec` (`packages/core/src/framework.ts:4393-4415`). A call's `output` wins over the agent's (`packages/core/src/framework.ts:4147-4159`). `runJson` runs the agent with the contract, checks each reply with `structuredRunResult` and makes the repair turns (`packages/core/src/framework.ts:1682-1696`, `packages/core/src/framework.ts:4161-4182`). The builders are at `packages/core/src/framework.ts:2622-2703`, and the shorthand rules are `schemaFromShorthand` and `isJsonSchemaObject` (`packages/core/src/framework.ts:4341-4383`).
 
 </details>
 
@@ -388,7 +397,7 @@ The `format:` line in [What the model sees](#what-the-model-sees) is the request
 | Provider | Request field | On when `nativeStructuredOutput` is absent |
 | --- | --- | --- |
 | `StructuredResponsesProvider` | `text.format` (`type: "json_schema"`) | its `baseUrl` is `https://api.openai.com/v1` and the model takes the format, as on `openai:<model>`; not the models OpenAI serves JSON mode only: GPT-3.5, GPT-4 and GPT-4 Turbo (every `gpt-4-...` id), `gpt-4o-2024-05-13`, `chatgpt-4o-latest`, `o1-preview` and `o1-mini` |
-| `AnthropicMessagesProvider` | `output_config.format` (`type: "json_schema"`) | its `baseUrl` is `https://api.anthropic.com`, it uses an API key, and the model is a Claude model from 4.5 on, as on `anthropic:` and `claude:`; not Claude 3, the 4.0 models or Claude Opus 4.1, and not a subscription login (`authMode: "oauth"`) |
+| `AnthropicMessagesProvider` | `output_config.format` (`type: "json_schema"`) | its `baseUrl` is `https://api.anthropic.com`, it uses an API key, and the model is a Claude model from 4.5 on, as on `anthropic:` and `claude:`; not Claude 3, the 4.0 models or Claude Opus 4.1, and not bearer-token mode (`authMode: "oauth"`) |
 | `ChatCompletionsCompatibleProvider` | `response_format` (`type: "json_schema"`) | never: pass `nativeStructuredOutput: true` to `chatCompletionsModel` for a server that takes it |
 
 `nativeStructuredOutput: false` turns it off, and `true` turns it on for any endpoint and model.
@@ -410,7 +419,7 @@ Whatever the copy leaves out, the model still reads it in the contract, and `run
 <details>
 <summary>Source</summary>
 
-The runtime puts the agent's schema on every model request (`packages/core/src/runtime.ts:2540`, `packages/core/src/structured-output-native.ts:17-35`). The shaping rules are `openAiJsonSchemaFormat`, `anthropicOutputFormat` and `shapeSchema` (`packages/core/src/structured-output-native.ts:72-101`, `packages/core/src/structured-output-native.ts:201-257`), and Anthropic's limits are `exceedsAnthropicSchemaLimits` (`packages/core/src/structured-output-native.ts:314-346`). The providers send them as `response_format`, `text.format` and `output_config.format` (`packages/core/src/models.ts:997`, `packages/core/src/models.ts:1403`, `packages/core/src/models.ts:1819`). The option's default follows the endpoint, the model and the login (`packages/core/src/structured-output-native.ts:37-55`, `packages/core/src/structured-output-native.ts:103-155`, `packages/core/src/structured-output-native.ts:300-312`). The retry without the format is `nativeFormatFallbackFetch` (`packages/core/src/structured-output-native-fallback.ts:11-57`), the fetch both providers send with (`packages/core/src/models.ts:1176`, `packages/core/src/models.ts:1547`).
+The runtime puts the agent's schema on every model request (`packages/core/src/runtime.ts:2618`, `packages/core/src/structured-output-native.ts:17-35`). The shaping rules are `openAiJsonSchemaFormat`, `anthropicOutputFormat` and `shapeSchema` (`packages/core/src/structured-output-native.ts:72-101`, `packages/core/src/structured-output-native.ts:201-257`), and Anthropic's limits are `exceedsAnthropicSchemaLimits` (`packages/core/src/structured-output-native.ts:314-346`). The providers send them as `response_format`, `text.format` and `output_config.format` (`packages/core/src/models.ts:1005`, `packages/core/src/models.ts:1428`, `packages/core/src/models.ts:1863`). The option's default follows the endpoint, the model and the login (`packages/core/src/structured-output-native.ts:37-55`, `packages/core/src/structured-output-native.ts:103-155`, `packages/core/src/structured-output-native.ts:300-312`). The retry without the format is `nativeFormatFallbackFetch` (`packages/core/src/structured-output-native-fallback.ts:11-57`), the fetch both providers send with (`packages/core/src/models.ts:1193`, `packages/core/src/models.ts:1581`).
 
 </details>
 
@@ -449,7 +458,7 @@ An `openai:` or `anthropic:` provider also sends the schema in the vendor's own 
 <details>
 <summary>Source</summary>
 
-`appendOutputContract` builds and replaces the block (`packages/core/src/framework.ts:4459-4477`).
+`appendOutputContract` builds and replaces the block (`packages/core/src/framework.ts:4477-4495`).
 
 </details>
 
@@ -629,7 +638,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`parseRunOutputJson` hands the reply to `extractJsonFromReply` (`packages/core/src/json-reply.ts`), which tries the whole reply, then each fenced block, then each balanced span, keeping the first the schema accepts (`packages/core/src/framework.ts:4166-4177`). A blocked run throws before parsing (`packages/core/src/framework.ts:4147-4150`). Only a parse or schema failure is repaired (`packages/core/src/structured-output-repair.ts:80-83`). A reply with no visible content sends the run to one more call for the answer (`packages/core/src/runtime.ts:2834-2845`), and a second empty reply throws `OmegaFinalResponseRequiredError` with the reason `empty_response` (`packages/core/src/runtime.ts:2879`, `packages/core/src/runtime.ts:528-556`).
+`parseRunOutputJson` hands the reply to `extractJsonFromReply` (`packages/core/src/json-reply.ts`), which tries the whole reply, then each fenced block, then each balanced span, keeping the first the schema accepts (`packages/core/src/framework.ts:4184-4195`). A blocked run throws before parsing (`packages/core/src/framework.ts:4165-4168`). Only a parse or schema failure is repaired (`packages/core/src/structured-output-repair.ts:80-83`). A reply with no visible content sends the run to one more call for the answer (`packages/core/src/runtime.ts:3000-3011`), and a second empty reply throws `OmegaFinalResponseRequiredError` with the reason `empty_response` (`packages/core/src/runtime.ts:3045`, `packages/core/src/runtime.ts:537-565`).
 
 </details>
 
@@ -694,7 +703,7 @@ The answer is the text of the last reply, not a tool call, so a tool turn is nev
 <details>
 <summary>Source</summary>
 
-`runJson` appends the contract to the agent's instructions and runs it through the app's controller with its tools, then parses and checks the run's final content (`packages/core/src/framework.ts:1666-1680`, `packages/core/src/framework.ts:4143-4164`, `packages/core/src/framework.ts:4479-4489`).
+`runJson` appends the contract to the agent's instructions and runs it through the app's controller with its tools, then parses and checks the run's final content (`packages/core/src/framework.ts:1682-1696`, `packages/core/src/framework.ts:4161-4182`, `packages/core/src/framework.ts:4497-4507`).
 
 </details>
 
@@ -750,7 +759,7 @@ Output checked in CI
 
 </div>
 
-- The repair run keeps the agent, its instructions with the contract, its tools, the native format, and the call's options: identity, `metadata`, `signal` and the run hooks. Its session id is the first run's.
+- The repair run keeps the agent, its instructions with the contract, its tools, the native format, and the call's options: identity, `metadata`, `signal` and the run hooks. Its session id is the first run's. A `journal` keys its tool calls by the call's own ids, not by a session id generated for the first run, so a retry replays them too.
 - `result.run` is the run whose reply passed, so its `messages` hold the whole conversation, the refused reply included. Its `usage` covers that run only; `result.usage` adds up every run of the call, the refused ones included, and so does `usage` on an `OmegaStructuredOutputError`. Use it for cost reports.
 - The repair run's `metadata` carries `omega.structuredOutputRepair`, the repair turn's number (`1` for the first), so your tools and provider can tell the repair turn apart. When the agent writes user messages to memory, the repair turn's user message is left out; the corrected reply is written as usual.
 - An empty reply (a handoff, or a stop by a rot detector or a `fail_fast` policy) and a `parse` that throws are not repaired.
@@ -758,7 +767,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-The loop is in `runJson` and `runStructuredWithRepairs`, and `structuredRunAgent` keeps the repair turn's user message out of memory (`packages/core/src/framework.ts:1666-1680`, `packages/core/src/framework.ts:6742-6771`). The repair turn's input, text and metadata tag are `structuredOutputRepairInput`, `structuredOutputRepairInstruction` and `isStructuredOutputRepairInput` (`packages/core/src/structured-output-repair.ts:85-116`), the summed usage is `sumRunUsage` (`packages/core/src/structured-output-repair.ts:118-127`), and the error is `OmegaStructuredOutputError` (`packages/core/src/structured-output-repair.ts:19-69`). `maxRepairs` is checked by `normalizeMaxRepairs` (`packages/core/src/structured-output-repair.ts:71-78`).
+The loop is in `runJson` and `runStructuredWithRepairs`, and `structuredRunAgent` keeps the repair turn's user message out of memory (`packages/core/src/framework.ts:1682-1696`, `packages/core/src/framework.ts:6760-6789`). The repair turn's input, text and metadata tag are `structuredOutputRepairInput`, `structuredOutputRepairInstruction` and `isStructuredOutputRepairInput` (`packages/core/src/structured-output-repair.ts:85-116`), and a journal keys its calls by the call's ids (`packages/core/src/runtime-tool-journal-tenancy.ts:63-66`). The summed usage is `sumRunUsage` (`packages/core/src/structured-output-repair.ts:118-127`), and the error is `OmegaStructuredOutputError` (`packages/core/src/structured-output-repair.ts:19-69`). `maxRepairs` is checked by `normalizeMaxRepairs` (`packages/core/src/structured-output-repair.ts:71-78`).
 
 </details>
 
@@ -890,7 +899,7 @@ Zod's input side leaves out `additionalProperties: false`, so the native format 
 <details>
 <summary>Source</summary>
 
-`structuredOutput` and `normalizeOutputSpec` take a Standard Schema first, since a Zod schema has its own `parse` method (`packages/core/src/framework.ts:2649-2662`, `packages/core/src/framework.ts:4375-4397`, `packages/core/src/framework.ts:6788-6799`). The JSON Schema sources and the error are in `jsonSchemaForStandardSchema`, and the output side, then the input side, in `standardJsonSchema` (`packages/core/src/standard-schema.ts:53-77`, `packages/core/src/standard-schema.ts:104-117`). The schema's `validate` runs after the JSON Schema check, and its issues become `$.path: message` errors (`packages/core/src/framework.ts:4143-4164`, `packages/core/src/standard-schema.ts:79-102`). A schema given straight to `output` is tested with stand-ins that carry Standard JSON Schema, Zod 4's shape included (`packages/core/src/standard-schema.test.ts:92-121`, `packages/core/src/standard-schema.test.ts:133-153`), not with Zod 4 itself: the repository pins Zod 3.25.76, whose refusal is tested (`packages/core/src/standard-schema.test.ts:123-131`, `examples/docs/components/structured-output/zod.test.ts:33-60`).
+`structuredOutput` and `normalizeOutputSpec` take a Standard Schema first, since a Zod schema has its own `parse` method (`packages/core/src/framework.ts:2667-2680`, `packages/core/src/framework.ts:4393-4415`, `packages/core/src/framework.ts:6806-6817`). The JSON Schema sources and the error are in `jsonSchemaForStandardSchema`, and the output side, then the input side, in `standardJsonSchema` (`packages/core/src/standard-schema.ts:53-77`, `packages/core/src/standard-schema.ts:104-117`). The schema's `validate` runs after the JSON Schema check, and its issues become `$.path: message` errors (`packages/core/src/framework.ts:4161-4182`, `packages/core/src/standard-schema.ts:79-102`). A schema given straight to `output` is tested with stand-ins that carry Standard JSON Schema, Zod 4's shape included (`packages/core/src/standard-schema.test.ts:92-121`, `packages/core/src/standard-schema.test.ts:133-153`), not with Zod 4 itself: the repository pins Zod 3.25.76, whose refusal is tested (`packages/core/src/standard-schema.test.ts:123-131`, `examples/docs/components/structured-output/zod.test.ts:33-60`).
 
 </details>
 
@@ -1017,7 +1026,7 @@ Give the agents that `runJson` calls no `handoffs`. To route a request first, re
 <details>
 <summary>Source</summary>
 
-`parseRunOutputJson` returns the parse and empty-content errors (`packages/core/src/framework.ts:4166-4177`). A rot detector or `fail_fast` policy ends the run on the tool-calling turn (`packages/core/src/runtime.ts:4708-4714`). `runJson` runs one agent, repairs only parse and schema failures, and routes no handoff (`packages/core/src/framework.ts:1666-1680`).
+`parseRunOutputJson` returns the parse and empty-content errors (`packages/core/src/framework.ts:4184-4195`). A rot detector or `fail_fast` policy ends the run on the tool-calling turn (`packages/core/src/runtime.ts:4920-4926`). `runJson` runs one agent, repairs only parse and schema failures, and routes no handoff (`packages/core/src/framework.ts:1682-1696`).
 
 </details>
 
@@ -1025,7 +1034,7 @@ Give the agents that `runJson` calls no `handoffs`. To route a request first, re
 
 <Warning title={"Limits"}>
 
-- Only OpenAI's and Anthropic's own APIs get the schema as the vendor's native format by default: `openai:` with a model that takes it (not GPT-3.5, GPT-4, GPT-4 Turbo, `gpt-4o-2024-05-13`, `chatgpt-4o-latest`, `o1-preview` or `o1-mini`), and `anthropic:`/`claude:` with Claude 4.5 and later and an API key. Every other prefix, and a subscription login, uses the prompt contract alone unless you pass `nativeStructuredOutput: true`, so how often a first reply complies depends on the model. A contract whose root is not an object is never sent natively, and on Anthropic neither is one with an open object, `oneOf`, `not`, a recursive `$ref` or more than Anthropic's limits allow. A `400` naming a format the provider turned on by itself costs one more request per schema and provider. See [known issues](/docs/omega/help/known-issues#native-structured-output-only-on-the-openai-and-anthropic-prefixes).
+- Only OpenAI's and Anthropic's own APIs get the schema as the vendor's native format by default: `openai:` with a model that takes it (not GPT-3.5, GPT-4, GPT-4 Turbo, `gpt-4o-2024-05-13`, `chatgpt-4o-latest`, `o1-preview` or `o1-mini`), and `anthropic:`/`claude:` with Claude 4.5 and later and an API key. Every other prefix, the ChatGPT login and Anthropic's bearer-token mode (`authMode: "oauth"`) use the prompt contract alone unless you pass `nativeStructuredOutput: true`, so how often a first reply complies depends on the model. A contract whose root is not an object is never sent natively, and on Anthropic neither is one with an open object, `oneOf`, `not`, a recursive `$ref` or more than Anthropic's limits allow. A `400` naming a format the provider turned on by itself costs one more request per schema and provider. See [known issues](/docs/omega/help/known-issues#native-structured-output-only-on-the-openai-and-anthropic-prefixes).
 - A repair turn is one more model call, made by default. `maxRepairs: 0` turns it off.
 - A Standard Schema needs a JSON Schema for the model: give `jsonSchema` when the library has no Standard JSON Schema support or `toJSONSchema()` method. A schema with a `.transform()` is shown from its input side, which goes to OpenAI without strict mode and not to Anthropic. A Standard Schema is not accepted as a tool's `inputSchema`.
 - Only `runJson` validates. `runAgent`, `app.run` and `session.run` return the reply unchecked. See [known issues](/docs/omega/help/known-issues#only-runjson-validates-structured-output).
@@ -1039,7 +1048,7 @@ Give the agents that `runJson` calls no `handoffs`. To route a request first, re
 <details>
 <summary>Source</summary>
 
-A contract's `schema` is a JSON object, `parse` runs on the reply after validation, and a `standardSchema` checks it after `schema` does (`packages/core/src/framework.ts:153-168`).
+A contract's `schema` is a JSON object, `parse` runs on the reply after validation, and a `standardSchema` checks it after `schema` does (`packages/core/src/framework.ts:155-170`).
 
 </details>
 
@@ -1074,11 +1083,11 @@ version the instructions the contract is appended to.
 </Card>
 
 <Card title={"Streaming"} href={"/docs/omega/components/streaming"}>
-watch the JSON while the model writes it.
+live JSON text and publication after runtime checks.
 </Card>
 
 </CardGroup>
 
 ---
 
-*Generated from `docs/public-docs/components/structured-output.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/public-docs/components/structured-output.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

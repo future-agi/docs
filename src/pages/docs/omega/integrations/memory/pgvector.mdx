@@ -22,7 +22,7 @@ sourcePath: "docs/public-docs/integrations/memory/pgvector.md"
 - **One machine, no server:** use [SQLite + vector](/docs/omega/integrations/memory/sqlite-vector).
 - **A Supabase project:** use [Supabase](/docs/omega/integrations/memory/supabase), the same store with its connection helpers.
 - **A test or short script:** use `InMemoryMemoryStore` ([Memory stores](/docs/omega/memory/stores#inmemorymemorystore)).
-- **Too many records to read on every search:** every search reads the records under the prefix, in ANN mode too. Use one `tablePrefix` per tenant and check [Sizing](/docs/omega/deploy/memory-operations#sizing).
+- **Too many records to read on every search:** an exact-mode search reads every record of the query's scopes and tenant; see [ANN mode](#ann-mode). Check [Sizing](/docs/omega/deploy/memory-operations#sizing).
 
 ## At a glance
 
@@ -128,7 +128,7 @@ Source: `examples/docs/integrations/memory/m06/pgvector.ts#L2-L20` · Tested by:
 
 1. Creates the extension, `omega_memory_records` and `omega_memory_vectors` when they are missing.
 2. Each `put` is one `INSERT ... ON CONFLICT DO UPDATE` of the record's JSON.
-3. The store reads every record in one statement and ranks them in your process: the NDA rule comes first.
+3. The store reads the tenant's records in one statement and ranks them in your process: the NDA rule comes first.
 
 Run it from the repository root, with your password in `DATABASE_URL`:
 
@@ -169,15 +169,15 @@ The NDA rule matched three keyword tokens of the question. The Lisbon note match
 
 | Table | Columns |
 | --- | --- |
-| `<prefix>_records` | `seq bigserial`, `id text PRIMARY KEY`, `scope text`, `record json`; an index on `scope` |
+| `<prefix>_records` | `seq bigserial`, `id text PRIMARY KEY`, `scope text`, `record json`, `terms text[]`; an index on `scope`, and a GIN index on `terms` when you set `vectorDimensions` |
 | `<prefix>_vectors` | `id text PRIMARY KEY`, `embedder_id text`, `exact double precision[]`; `approx vector(n)` and an HNSW index only when you set `vectorDimensions` |
 
-`search` reads every record in one statement and keeps what the query's scope and tenant ids admit. It then reads, in one statement, the vectors of admitted ids written by the current embedder. `delete` removes the record and its vector in one statement.
+In exact mode, `search` reads only the query's scope and tenant records in one statement, then the vectors of admitted ids written by the current embedder in another. `delete` removes the record and its vector in one statement.
 
 <details>
 <summary>Source</summary>
 
-The schema is `packages/memory/src/backends/memory-pgvector.ts:209-238`. `delete` is `packages/memory/src/backends/memory-pgvector.ts:313-321`, `search` is `packages/memory/src/backends/memory-pgvector.ts:331-358`, and the vector read is `packages/memory/src/backends/memory-pgvector.ts:454-503`.
+The schema is `packages/memory/src/backends/memory-pgvector.ts:243-281`. `delete` is `packages/memory/src/backends/memory-pgvector.ts:356-364`, `search` is `packages/memory/src/backends/memory-pgvector.ts:374-405`, and the vector read is `packages/memory/src/backends/memory-pgvector.ts:505-561`. In ANN mode the read is `packages/memory/src/backends/memory-pgvector-candidates.ts:104-180`; the terms are written by `packages/memory/src/backends/memory-pgvector-candidates.ts:191-215`.
 
 </details>
 
@@ -191,12 +191,14 @@ In exact mode, a search returns what `InMemoryMemoryStore` returns for the same 
 - **Records are `json`, not `jsonb`.** `jsonb` reorders object keys, so the bytes would change.
 - **`seq` keeps insertion order.** The scorer breaks ties by arrival order.
 
-The conformance kit also corrupts one stored vector with raw SQL and checks that results move, so the scores provably come from the table.
+The conformance kit corrupts one stored vector with raw SQL and checks that results move: scores come from the table.
+
+On a shared table, the graph leg learns entity names from the records its searches read, so earlier searches shape later associations.
 
 <details>
 <summary>Source</summary>
 
-The two choices and why are stated at `packages/memory/src/backends/memory-pgvector.ts:40-59` and `packages/memory/src/backends/memory-pgvector.ts:213-217`. The stored-vector arm is `packages/memory/src/memory-store-conformance.ts:501-516`, and this store's SQL for it `packages/memory/src/backends/memory-pgvector.docker.test.ts:80-88`.
+The two choices and why are stated at `packages/memory/src/backends/memory-pgvector.ts:48-70` and `packages/memory/src/backends/memory-pgvector.ts:247-251`. The stored-vector arm is `packages/memory/src/memory-store-conformance.ts:501-516`, and this store's SQL for it `packages/memory/src/backends/memory-pgvector.docker.test.ts:80-88`.
 
 </details>
 
@@ -207,7 +209,7 @@ The two choices and why are stated at `packages/memory/src/backends/memory-pgvec
 <details>
 <summary>Source</summary>
 
-The embedder id filter on both reads is `packages/memory/src/backends/memory-pgvector.ts:61-85`, `packages/memory/src/backends/memory-pgvector.ts:435-441` and `packages/memory/src/backends/memory-pgvector.ts:468-471`; the replacing upsert is `packages/memory/src/backends/memory-pgvector.ts:405-424`.
+The embedder id filter on both reads is `packages/memory/src/backends/memory-pgvector.ts:72-96`, `packages/memory/src/backends/memory-pgvector.ts:486-492` and `packages/memory/src/backends/memory-pgvector.ts:522-525`; the replacing upsert is `packages/memory/src/backends/memory-pgvector.ts:456-475`.
 
 </details>
 
@@ -218,7 +220,7 @@ The vector read selects only the ids the query admits, and the embedding helper 
 <details>
 <summary>Source</summary>
 
-The pushed-down id filter is `packages/memory/src/backends/memory-pgvector.ts:465-485`, the clamp `packages/memory/src/memory-vector-capability.ts:250-260`, and the kit's worlds `packages/memory/src/memory-store-conformance.ts:519-576`.
+The pushed-down id filter is `packages/memory/src/backends/memory-pgvector.ts:516-542`, the clamp `packages/memory/src/memory-vector-capability.ts:250-260`, and the kit's worlds `packages/memory/src/memory-store-conformance.ts:519-576`.
 
 </details>
 
@@ -233,7 +235,7 @@ You bring the server and its tenancy; the store creates and owns its two tables,
 <details>
 <summary>Source</summary>
 
-`indexVectors` embeds with `embedTextsBatched` and writes `VECTOR_WRITE_CHUNK` (200) vectors per statement at `packages/memory/src/backends/memory-pgvector.ts:150` and `packages/memory/src/backends/memory-pgvector.ts:369-426`. The bridge is `packages/memory/src/backends/memory-pgvector-client.ts:120-177`, dollar quoting `packages/memory/src/backends/memory-pgvector-client.ts:84-118`, and the error text `packages/memory/src/backends/memory-pgvector-client.ts:223-225`.
+`indexVectors` embeds with `embedTextsBatched` and writes `VECTOR_WRITE_CHUNK` (200) vectors per statement at `packages/memory/src/backends/memory-pgvector.ts:179` and `packages/memory/src/backends/memory-pgvector.ts:416-477`. The bridge is `packages/memory/src/backends/memory-pgvector-client.ts:120-177`, dollar quoting `packages/memory/src/backends/memory-pgvector-client.ts:84-118`, and the error text `packages/memory/src/backends/memory-pgvector-client.ts:223-225`.
 
 </details>
 
@@ -287,7 +289,7 @@ Source: `examples/docs/integrations/memory/m06/in-an-agent.ts#L3-L24` · Tested 
 <details>
 <summary>Source</summary>
 
-Recall searches the store with the run's tenant ids at `packages/core/src/contexts.ts:92-119`, and the result goes into the system prompt at `packages/core/src/runtime.ts:5574-5576`, under the heading written at `packages/memory/src/stores/memory.ts:4383-4409`. The user turn is written as a `session` record at `packages/core/src/runtime.ts:5099-5113`. This store's `search` loads, admits and ranks the records in your process at `packages/memory/src/backends/memory-pgvector.ts:331-351`; `tags` admits a record that carries any of the given tags at `packages/memory/src/types.ts:558-562`.
+Recall searches the store with the run's tenant ids at `packages/core/src/contexts.ts:92-119`, and the result goes into the system prompt at `packages/core/src/runtime.ts:5820-5825`, under the heading written at `packages/memory/src/stores/memory.ts:4383-4409`. The user turn is written as a `session` record at `packages/core/src/runtime.ts:5326-5339`. This store's `search` loads the query's rows at `packages/memory/src/backends/memory-pgvector.ts:563-580`, then admits and ranks them at `packages/memory/src/backends/memory-pgvector.ts:374-398`; `tags` admits a record that carries any of the given tags at `packages/memory/src/types.ts:558-562`.
 
 </details>
 
@@ -343,12 +345,12 @@ Source: `examples/docs/integrations/memory/m06/manage-records.ts#L3-L32` · Test
 3. Records carrying any of these tags.
 4. Only these kinds: the `episodic` note is left out.
 5. `true` if a record was removed, `false` if none had that id.
-6. Every record in the scope, with no tenant rule: an administrator's read.
+6. Without an identity: every record in the scope, an administrator's read.
 
 <details>
 <summary>Source</summary>
 
-`put` gives the record its id and timestamps and writes it with the same upsert on `id` as `putExact`: `packages/memory/src/backends/memory-pgvector.ts:260-273` and `packages/memory/src/backends/memory-pgvector.ts:292-301`. New ids and timestamps come from `packages/memory/src/stores/memory.ts:8974-8982`. The `kinds` and `tags` filters are `packages/memory/src/types.ts:517-521` and `packages/memory/src/types.ts:558-562`, and `list` and `delete` apply no tenant rule (`packages/memory/src/stores/memory.ts:217-226`).
+`put` gives the record its id and timestamps and writes it with the same upsert on `id` as `putExact`: `packages/memory/src/backends/memory-pgvector.ts:303-316` and `packages/memory/src/backends/memory-pgvector.ts:335-344`. New ids and timestamps come from `packages/memory/src/stores/memory.ts:8974-8982`. The `kinds` and `tags` filters are `packages/memory/src/types.ts:517-521` and `packages/memory/src/types.ts:558-562`, and `list` and `delete` apply no tenant rule without an `identity`, which a `"multi-tenant"` store refuses (`packages/memory/src/stores/memory.ts:217-226`).
 
 </details>
 
@@ -362,14 +364,22 @@ Source: `examples/docs/integrations/memory/m06/manage-records.ts#L3-L32` · Test
 | `psql` | [`PsqlBridgeOptions`](#psql) | No | — | Options for the `psql` command-line bridge that runs SQL when no `client` is supplied. Ignored when `client` is supplied. |
 | `tablePrefix` | `string` | No | `"omega_memory"` | Table prefix: the store uses `<prefix>_records` and `<prefix>_vectors`, so two tenants can share a database without sharing tables. The prefix is written into SQL as given and is not validated, so pass only a trusted identifier. |
 | `vectorDimensions` | `number` | No | — | Embedding width. When set, `open` adds a fixed-width `vector` column and an HNSW index, which `ann` mode needs. Without it, `ann` mode runs exact queries while `describe()` still reports `ann`. Set it before the vectors table is first created: `open` creates tables only when they are missing. |
-| `retrievalMode` | `"exact"` \| `"ann"` | No | `"exact"` | How the embedding leg picks candidates. `exact` reads the stored vector of every record the query may see and scores them all, so results match `InMemoryMemoryStore`. `ann` lets pgvector's HNSW index pick the `annLimit` nearest candidates instead; records outside them get no embedding score, so rankings can differ from `exact`. `ann` needs `vectorDimensions`. |
-| `annLimit` | `number` | No | `64` | How many candidates the HNSW index returns in `ann` mode. Ignored in `exact` mode. |
+| `retrievalMode` | `"exact"` \| `"ann"` | No | `"exact"` | Which records a search reads and scores. `exact` reads and scores every record the query may see, so results match `InMemoryMemoryStore`. `ann` reads candidates only: the `annLimit` nearest (by pgvector's HNSW index above `annMaxScanTuples` admitted rows), scored with their vectors, the `annLimit` that share the most words with the query, and records `indexVectors` has not indexed yet. Rankings can differ from `exact`. `ann` needs `vectorDimensions`. |
+| `annLimit` | `number` | No | `64` | How many nearest candidates, and how many keyword candidates, an `ann`-mode search reads. Ignored in `exact` mode. |
+| `annMaxScanTuples` | `number` | No | `20000` | The most rows an `ann`-mode search compares with the query vector. A query that admits at most this many rows gets its `annLimit` nearest by comparing every one of them, on any pgvector version. Above it the HNSW index serves them, and on pgvector 0.8 or later this is also `hnsw.max_scan_tuples` for that statement's iterative scan (`SET LOCAL`): the scan stops after visiting this many index tuples. Ignored in `exact` mode. |
+| `annEfSearch` | `number` | No | `400` | `hnsw.ef_search` for an `ann`-mode search through the HNSW index on pgvector before 0.8 (`SET LOCAL`, from 1 to 1000): the index yields this many nearest rows of the whole table before the query's tenant filter, so a search can get fewer than `annLimit` nearest candidates. When unset, it is 400, or `annLimit` up to 1000 when that is larger; a value you set is used as given. Ignored on 0.8 or later and in `exact` mode. |
 | `embedder` | `MemoryEmbedder` \| `null` | No | — | Text embedder for the embedding leg. When one is in effect, search adds its weighted cosine similarity to the lexical score. |
 | `embeddingWeight` | `number` | No | `120` | Weight on the cosine similarity before it is added to the other scores. Ignored when no embedder is in effect. |
 | `graph` | `boolean` \| [`MemoryGraphRecallOptions`](/docs/omega/memory/retrieval-options#memorygraphrecalloptions) | No | `false` | Turns on the graph leg: records are projected into an entity and relation graph, so recall can reach a record that answers the query only together with another record. `true` uses the built-in extractor, which calls no model; an options object can supply an extractor or tune weight and depth. |
 | `lexical` | `boolean` \| [`MemoryLexicalRecallOptions`](/docs/omega/memory/retrieval-options#memorylexicalrecalloptions) \| `null` | No | `false` | Turns on the BM25 leg, which ranks by term rarity and document length instead of flat token overlap. `true` uses the standard Okapi parameters; an options object can tune `k1`, `b` and the leg's weight. `false` and `null` turn it off. |
 | `vectorSource` | `MemoryVectorSource` \| `null` | No | — | A vector backend that serves the embedding leg's candidates and vectors instead of this process. Only `InMemoryMemoryStore` and `FileMemoryStore` read this option; the backend stores accept it and ignore it. |
 | `selector` | `MemorySelector` \| `null` | No | — | The answer-time selector: a model call that reads a deep candidate pool and picks the results the caller receives. Every store that takes these options reads it, the backend stores included, as does `SqliteMemoryStore` (`SqliteMemoryStoreOptions`). |
+| `tenancy` | `"single-org"` \| `"multi-tenant"` | No | `"single-org"` | How `put`, `list`, `search` and `delete` treat organizations, read once when the store is created. `"single-org"` (the default) is for a store that serves one organization, as an open-source install does: a call without an `identity` is the administrator's and reaches every record; a record that names no `orgId` belongs to its owner, and an identity that names no `orgId` is accepted and owns only records that name none; a record that names an `orgId` is the identity's own only when the identity names that same `orgId`. `"multi-tenant"` is for a store that several organizations share: unless it passes `allTenants: true`, a call that names no tenant (no `identity`, or one whose ids, or a query's, are all absent, `null` or `""`) throws `MemoryIdentityRequiredError`, and one naming an owner, workspace, agent or session but no `orgId` throws `MemoryScopeError`, both before the store is read; a `put` whose record is `global` or names no `orgId` throws `MemoryScopeError` before it writes, and such a record, restored or written single-org, is no identity's own: only the administrator deletes it. In both modes one organization's identity never deletes another's. Another value throws a `TypeError`; reopening changes no record. |
+| `writeGate` | `false` \| `MemoryWriteGate` \| [`MemoryWriteGateOptions`](/docs/omega/memory/write-guards#creatememorywritegate-options) | No | — | The screen `put` runs on a record's content before storing it. By default the gate from `createMemoryWriteGate()`: a value matching a configured secret detector refuses the write with `MemoryWriteBlockedError`, personal data (email addresses, phone numbers, card numbers) is stored as `[REDACTED:<detector>]`, and the gate's findings are kept under `metadata.memoryGuard`. Pass `MemoryWriteGateOptions` or your own gate to change that, or `false` to store content as given. `putExact`, snapshot restores and consolidation writes are not screened. |
+
+#### `writeGate`
+
+The `put` method screens content with the default write gate. A detected secret pattern makes it throw `MemoryWriteBlockedError`, and detected personal data is masked. `writeGate: false` writes content as given ([Write guards](/docs/omega/memory/write-guards#which-write-paths-are-screened)).
 
 ### `psql`
 
@@ -511,7 +521,7 @@ export function fromPool(pool: PgPool): PgVectorQueryClient {
   return {
     async query(sql, payload) {
       const result = await pool.query(bindPayload(sql, payload));
-      const last = Array.isArray(result) ? result[result.length - 1] : result;
+      const last = (Array.isArray(result) ? result : [result]).filter((entry) => entry.rows.length > 0).at(-1);
       const out = last?.rows[0]?.out;
       return typeof out === "string" ? JSON.parse(out) : out;
     },
@@ -540,10 +550,16 @@ Source: `examples/docs/integrations/memory/m06/options/pg-vector-store-options/p
 </div>
 
 1. `bindPayload` writes the payload into the statement as one dollar-quoted JSON literal, uncast, because each statement casts it itself. The pool receives plain text with no bind parameters.
-2. The schema that `open` creates is one text of several statements, answered with one result per statement.
+2. A text can hold several statements, answered with one result per statement: the schema `open` creates, the check an `ann`-mode read sends first, and the read itself, which runs as `BEGIN; SET LOCAL ...; SELECT ...; COMMIT;`. The value is the last result that has rows.
 3. Each statement that reads selects one `json` column named `out`. The others select nothing, which reads as `undefined`.
 4. A pool that returns `json` columns as text gets them parsed here.
 5. Closing the store ends the pool.
+
+An `ann`-mode read runs its own transaction, and the read's `COMMIT` would commit a transaction your client's session had open, or a failed read's `ROLLBACK;` would end it. So before its `BEGIN` the store sends a check (`txid_current_if_assigned()`, and whether the transaction began before this statement) and refuses the read when the session has a transaction open, with an error that says so.
+
+Nothing more is sent, and your transaction stays open: its writes commit or roll back when you say so. Give the store a pool, or a client with no transaction open. The check and the read reach the server as two messages, so do not send statements of your own through that client while a search runs: a `BEGIN` that lands between them would be committed by the read.
+
+When a read fails after its `BEGIN`, the store sends `ROLLBACK;` through the same client before it throws, so a connection you reuse, such as one `pg.Client`, is not left in an aborted transaction. The store's own `psql` transport opens a new session for each statement, so it skips the check.
 
 ### `tablePrefix`
 
@@ -582,9 +598,25 @@ Source: `examples/docs/integrations/memory/m06/options/pg-vector-store-options/t
 
 ### ANN mode
 
-`retrievalMode` is `"exact"` by default: every admitted record's exact vector is read. `"ann"` lets pgvector's HNSW index pick the `annLimit` nearest admitted records, 64 by default, and only those are scored with their exact vectors. Every other record gets no semantic term, so results can differ from `exact`.
+`retrievalMode` is `"exact"` by default: a search reads every admitted record and its exact vector. `"ann"` reads only these admitted records:
 
-`vectorDimensions` must be set for ANN to run: it adds the `approx vector(n)` column and its HNSW index when the table is created, and it must equal your embedder's output size. Without it, a store in `"ann"` mode runs the exact query. Raise `annLimit` to bring results closer to exact mode.
+- the `annLimit` nearest (64 by default), the only ones with a semantic term;
+- the `annLimit` sharing the most words with the question;
+- records `indexVectors()` has not indexed yet.
+
+BM25 and graph statistics come from these candidates, so results can differ from `exact`.
+
+pgvector filters HNSW rows after its scan, so on a shared table the store reads the nearest rows one of three ways:
+
+- **At most `annMaxScanTuples` admitted rows (20,000 by default):** it compares all of them without the index, so the result is complete.
+- **More, on pgvector 0.8 or later:** an approximate iterative scan (`relaxed_order`, at most `annMaxScanTuples` tuples) skips other tenants' rows.
+- **More, before 0.8:** `hnsw.ef_search` rises to `annEfSearch` (400), but the index still yields only that many rows before the filter, so a search can miss nearest rows.
+
+Each setting is a `SET LOCAL` in the read's own transaction, so pooled connections keep theirs.
+
+A tenant with more than `annMaxScanTuples` admitted rows is read through the index, and such a search can return fewer than `annLimit` of that tenant's nearest rows on any pgvector version, 0.8 and later included: both scans are approximate.
+
+`vectorDimensions` must be set for ANN to run: it adds the `approx vector(n)` column and its HNSW index when the table is created, and it must equal your embedder's output size. Without it, a store in `"ann"` mode runs the exact query. `indexVectors()` also writes each record's keyword `terms`. Raise `annLimit` to bring results closer to exact mode.
 
 <CodeBlock title={"examples/docs/integrations/memory/m06/options/pg-vector-store-options/ann.ts"} language="ts">
 
@@ -617,7 +649,7 @@ Source: `examples/docs/integrations/memory/m06/options/pg-vector-store-options/a
 
 </div>
 
-1. The vector read orders by `approx <=> query` and stops at `annLimit`.
+1. The candidate read orders by `approx <=> query` and stops at `annLimit`.
 2. Adds `approx vector(3)` and an HNSW index with `vector_cosine_ops`.
 3. Only the nearest record is scored; the second invoice record gets no semantic term.
 
@@ -627,7 +659,7 @@ These turn on the retrieval legs, as on every store. [Retrieval](/docs/omega/mem
 
 - `embedder` embeds text for the semantic leg. Omitted, the store uses the process default embedder, which is none unless your program installs one ([the process default](/docs/omega/memory/embeddings#the-process-default-embedder)); `null` turns the leg off. For production, [`createVertexEmbedder`](/docs/omega/memory/embeddings#the-vertex-ai-embedder) from `@future-agi/omega-core` embeds with Vertex AI, and any object with an `embed` method works ([Embeddings](/docs/omega/memory/embeddings)).
 - `embeddingWeight` multiplies the cosine before it is added to the score, 120 by default.
-- `graph: true` links records through the entities they share; `lexical: true` adds the BM25 leg, which is off by default.
+- `graph: true` links records through the entities they share; `lexical: true` adds the BM25 leg, which is off by default. Each search builds its BM25 index from the rows it read, so on a shared table another tenant's search never changes it.
 
 `put` does not embed. `indexVectors()` embeds every record without a vector from the current embedder, writes the vectors in statements of at most 200, and returns how many it embedded. A degraded vector is never stored.
 
@@ -686,7 +718,7 @@ Both come with the shared store options. This store serves its own vectors, so i
 <details>
 <summary>Source</summary>
 
-The options are `packages/memory/src/backends/memory-pgvector.ts:110-147`, read by the constructor at `packages/memory/src/backends/memory-pgvector.ts:168-199`. The bridge options and defaults are `packages/memory/src/backends/memory-pgvector-client.ts:54-82` and `packages/memory/src/backends/memory-pgvector-client.ts:136-149`, and the transport contract `packages/memory/src/backends/memory-pgvector-client.ts:31-48`. `bindPayload` is `packages/memory/src/backends/memory-pgvector-client.ts:112-118`; the schema is one multi-statement text at `packages/memory/src/backends/memory-pgvector.ts:218-232`, and each read selects `out`, for example `packages/memory/src/backends/memory-pgvector.ts:303-310`. `indexVectors` is `packages/memory/src/backends/memory-pgvector.ts:369-426`.
+The options are `packages/memory/src/backends/memory-pgvector.ts:121-176`, read by the constructor at `packages/memory/src/backends/memory-pgvector.ts:199-233`. The bridge options and defaults are `packages/memory/src/backends/memory-pgvector-client.ts:54-82` and `packages/memory/src/backends/memory-pgvector-client.ts:136-149`, and the transport contract `packages/memory/src/backends/memory-pgvector-client.ts:31-48`. `bindPayload` is `packages/memory/src/backends/memory-pgvector-client.ts:112-118`; the schema is one multi-statement text at `packages/memory/src/backends/memory-pgvector.ts:252-267`, and each read selects `out`, for example `packages/memory/src/backends/memory-pgvector.ts:346-353`. `indexVectors` is `packages/memory/src/backends/memory-pgvector.ts:416-477`.
 
 </details>
 
@@ -694,8 +726,8 @@ The options are `packages/memory/src/backends/memory-pgvector.ts:110-147`, read 
 
 <Warning title={"Limits"}>
 
-- `search` reads the whole records table and every admitted vector on each call, so its cost grows with the table, not with the query's scope.
-- ANN mode is not score-identical to the in-memory store, and without `vectorDimensions` it runs exact queries.
+- Each `exact`-mode search reads all of its tenant's records in the queried scopes and every admitted vector.
+- ANN mode is not score-identical to the in-memory store, can miss nearest rows, especially before 0.8, and without `vectorDimensions` runs exact queries.
 - The default transport needs the `psql` binary and starts one process per statement.
 - The store cannot read tables you already have; it creates and owns its own two.
 - One vector per record: switching embedders replaces the stored vectors.
@@ -732,4 +764,4 @@ memory policies, run identity, and choosing a store.
 
 ---
 
-*Generated from `docs/public-docs/integrations/memory/pgvector.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/public-docs/integrations/memory/pgvector.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

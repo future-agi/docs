@@ -12,7 +12,7 @@ sourcePath: "examples/cookbook/43-fair-work-queue/README.md"
 
 Demonstrates: [Scheduling and queues](/docs/omega/orchestration/scheduling-and-queues) · [Share a queue fairly](/docs/omega/how-to/workflows/share-a-queue-fairly) · [Scale out workers](/docs/omega/how-to/workflows/scale-out-workers) · [Durability](/docs/omega/concepts/durability)
 
-You build the job queue behind a multi-tenant support desk with `createWorkQueue`, where three tenants share one durable queue and one of them pays for a double share. A worker dies holding the critical incident, a second worker reopens the event log and drains it (priority, then weighted fairness, then oldest first), a failing job is dead-lettered, and replaying the log rebuilds the same state.
+You build the job queue behind a multi-tenant support desk with `createWorkQueue`, where three tenants share one JSONL-backed queue and one of them pays for a double share. A worker dies holding the critical incident, a second worker reopens the event log and drains it (priority, then weighted fairness, then oldest first), a failing job is dead-lettered, and replaying the log rebuilds the same state.
 
 ## When to use
 
@@ -155,7 +155,7 @@ Source: `examples/cookbook/43-fair-work-queue/index.mjs#L25-L41` · Tested by: `
 <details>
 <summary>Source</summary>
 
-Log before memory, and one reducer for replay: `packages/core/src/harness-os/process-queue/queue.ts:75-208`. Torn JSONL lines are skipped: `packages/core/src/harness-os/runtime/persistence.ts:218-241`. The SQLite store: `packages/core/src/harness-os/process-queue/sqlite-store.ts:20-23`, `packages/core/src/harness-os/process-queue/sqlite-store.ts:199`. The defaults: `packages/core/src/harness-os/process-queue/queue.ts:56-60`.
+Log before memory, and one reducer for replay: `packages/core/src/harness-os/process-queue/queue.ts:76-210`. Torn JSONL lines are skipped: `packages/core/src/harness-os/runtime/persistence.ts:223-246`. The SQLite store: `packages/core/src/harness-os/process-queue/sqlite-store.ts:20-23`, `packages/core/src/harness-os/process-queue/sqlite-store.ts:199`. The defaults: `packages/core/src/harness-os/process-queue/queue.ts:57-61`.
 
 </details>
 
@@ -195,14 +195,14 @@ Source: `examples/cookbook/43-fair-work-queue/index.mjs#L43-L61` · Tested by: `
 
 The queue keeps at most one live job, meaning `queued`, `leased` or `done`, per tenant and key. A repeat submission returns that job with `deduped: true`, ignores the new payload and writes nothing to the log. The recipe submits `ticket-101` twice, the way a client retries after a timeout, and gets one job.
 
-Two tenants can use the same key for different jobs. A `done` job keeps its key, so a late duplicate still dedups. A `dead` or `failed` job releases it, because its effect never happened: the same key then makes a new job with zero attempts.
+Keys are tenant-scoped; `done` retains its key. `dead`/`failed` means no recorded successful completion, not that no external effect happened. Redrive releases submission deduplication only, creating a new job with zero attempts. Reconcile uncertain effects or use externally idempotent handlers before redriving.
 
 `priority` is `critical`, `high`, `normal` (the default) or `low`. `maxAttempts` defaults to 3, and `notBefore` delays a job until a given time.
 
 <details>
 <summary>Source</summary>
 
-Live states and the per-tenant key: `packages/core/src/harness-os/process-queue/queue.ts:67`, `packages/core/src/harness-os/process-queue/queue.ts:553-562`. A dedup is a read: `packages/core/src/harness-os/process-queue/queue.ts:286-316`.
+Live states and the per-tenant key: `packages/core/src/harness-os/process-queue/queue.ts:68`, `packages/core/src/harness-os/process-queue/queue.ts:559-568`. A dedup is a read: `packages/core/src/harness-os/process-queue/queue.ts:288-318`.
 
 </details>
 
@@ -288,7 +288,7 @@ When `lease` returns nothing, a real worker sleeps and polls. This loop jumps th
 <details>
 <summary>Source</summary>
 
-Lease, renew, complete and fail: `packages/core/src/harness-os/process-queue/queue.ts:318-405`. The scheduling order and age-up: `packages/core/src/harness-os/process-queue/scheduler.ts:6-22`, `packages/core/src/harness-os/process-queue/scheduler.ts:35-36`. Leases feed the fairness ledger: `packages/core/src/harness-os/process-queue/queue.ts:127-133`.
+Lease, renew, complete and fail: `packages/core/src/harness-os/process-queue/queue.ts:320-411`. The scheduling order and age-up: `packages/core/src/harness-os/process-queue/scheduler.ts:6-22`, `packages/core/src/harness-os/process-queue/scheduler.ts:35-36`. Leases feed the fairness ledger: `packages/core/src/harness-os/process-queue/queue.ts:128-134`.
 
 </details>
 
@@ -355,7 +355,7 @@ When the parent reopens the log, `incident-900` is still `leased` to the dead wo
 <details>
 <summary>Source</summary>
 
-The expiry sweep: `packages/core/src/harness-os/process-queue/queue.ts:264-283`.
+The expiry sweep: `packages/core/src/harness-os/process-queue/queue.ts:266-285`.
 
 </details>
 
@@ -395,7 +395,7 @@ Settling a job needs its current lease id. The dead worker's lease id was replac
 <details>
 <summary>Source</summary>
 
-Resolving a lease, and its errors: `packages/core/src/harness-os/process-queue/queue.ts:241-262`, `packages/core/src/harness-os/process-queue/errors.ts:26-89`.
+Resolving a lease, and its errors: `packages/core/src/harness-os/process-queue/queue.ts:243-264`, `packages/core/src/harness-os/process-queue/errors.ts:26-89`.
 
 </details>
 
@@ -412,18 +412,18 @@ Resolving a lease, and its errors: `packages/core/src/harness-os/process-queue/q
 - with `{ acme: 2 }` eight jobs run `a1 g1 a2 g2 a3 a4 g3 g4`, and with equal weights they alternate;
 - dedup is per tenant, `done` keeps the key and `dead` releases it, and `maxAttempts: 1` gives two leases before the dead-letter list;
 - unknown, stale and expired lease ids each throw their own error, and a refused ack leaves the job as it was;
-- two queue objects on one log do not see each other's writes.
+- two queue objects on one JSONL log see each other's jobs and dedupe the same key; on SQLite the second object's write dedupes, and its reads catch up after `refresh()`.
 
 ## Limits
 
 <Warning title={"Limits"}>
 
-- Use one queue object per log. The log is read once, when the queue opens, so a second queue object on the same JSONL file does not see the first one's writes, and both can queue the same key. On SQLite the second writer's append fails instead, because both number events from the same `event_seq`, the table's primary key.
+- Several queue objects, in one process or several, can share one log. On JSONL every read catches up with the file and every write runs under a lock on `<file>.lock`, so the same key dedupes across them. On SQLite a write that loses the race replays the other writer's events and runs again, so the key still dedupes. A read (`size`, `list`, `get`) shows only what that object has seen until it writes, leases or calls `refresh()`.
 - Execution is at-least-once. Dedup stops a second submission, not a second run: if a worker does the work and dies before `complete`, the job runs again after its lease expires. Make the handler safe to repeat.
 - `maxAttempts` counts retries. A job is dead-lettered when its attempts exceed `maxAttempts`, so `maxAttempts: 1` means two runs, and the default of 3 means four.
 - The lease timeout is the recovery time: here the critical incident waited 30 seconds while `low` work ran. A long job calls `renewLease(leaseId)` before its deadline, or `complete` throws `lease_expired` and the job runs again.
 - Nothing runs on a timer. Expired leases are swept only inside `lease()` and `expireLeases()`, no CLI command drains this queue, and you write the loop.
-- By default the JSONL log is appended without `fsync`. A killed process loses nothing it wrote; a power cut can lose the last events. `durable: true` on `createWorkQueue` fsyncs every append, at a cost in throughput.
+- By default the JSONL log is appended without `fsync`; a power cut can lose the last events. `durable: true` on `createWorkQueue` fsyncs every append, at a cost in throughput.
 - Fairness counts leases, not work. A tenant's slow jobs cost it the same share as quick ones, and a lease that expired still counted as a turn.
 - A harness from `createHarnessOs` already has a `workQueue`, logged to `<rootDir>/queue/work.jsonl` when it has a `rootDir`. Use that object inside a harness rather than opening the same file again.
 
@@ -432,7 +432,7 @@ Resolving a lease, and its errors: `packages/core/src/harness-os/process-queue/q
 <details>
 <summary>Source</summary>
 
-The log is read at open: `packages/core/src/harness-os/process-queue/queue.ts:154-166`. SQLite's `event_seq` key: `packages/core/src/harness-os/process-queue/sqlite-store.ts:168`. Attempts versus `maxAttempts`: `packages/core/src/harness-os/process-queue/types.ts:57-60`. Renewal: `packages/core/src/harness-os/process-queue/queue.ts:356-362`. The sweep entry points: `packages/core/src/harness-os/process-queue/queue.ts:324`, `packages/core/src/harness-os/process-queue/queue.ts:427-429`. The plain append: `packages/core/src/harness-os/process-queue/queue.ts:200-204`, `packages/core/src/harness-os/runtime/persistence.ts:138-151`. The harness's own queue: `packages/core/src/harness-os/runtime/create-harness-os.ts:681-707`, `packages/core/src/harness-os/runtime/types.ts:533`.
+The log is read at open: `packages/core/src/harness-os/process-queue/queue.ts:155-167`. SQLite's `event_seq` key: `packages/core/src/harness-os/process-queue/sqlite-store.ts:168`. Attempts versus `maxAttempts`: `packages/core/src/harness-os/process-queue/types.ts:57-60`. Renewal: `packages/core/src/harness-os/process-queue/queue.ts:358-364`. The sweep entry points: `packages/core/src/harness-os/process-queue/queue.ts:326`, `packages/core/src/harness-os/process-queue/queue.ts:433-435`. The plain append: `packages/core/src/harness-os/process-queue/queue.ts:201-206`, `packages/core/src/harness-os/runtime/persistence.ts:142-156`. The harness's own queue: `packages/core/src/harness-os/runtime/create-harness-os.ts:662-688`, `packages/core/src/harness-os/runtime/types.ts:533`.
 
 </details>
 
@@ -466,4 +466,4 @@ every `WorkQueueOptions` field, back-pressure and the event stores.
 
 ---
 
-*Generated from `examples/cookbook/43-fair-work-queue/README.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `examples/cookbook/43-fair-work-queue/README.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

@@ -24,7 +24,7 @@ The memory event log is an append-only, hash-chained record of what agents learn
 ## When to use
 
 - **What agents learned must be auditable.** Every change is an event in a hash chain ([The hash chain](#the-hash-chain)).
-- **Memory must survive a crash mid-write.** A torn tail is cut on open ([Torn-tail recovery](#torn-tail-recovery)).
+- **Inspect how an incomplete final event is handled.** A torn tail is cut on open ([Torn-tail recovery](#torn-tail-recovery)).
 - **Events on Postgres or SQLite.** Pass an event store ([`createMemoryEventLog`](#creatememoryeventlog)).
 - **Facts need trust levels.** Promote events with receipts ([Truth and promotion](/docs/omega/memory/truth-and-promotion)).
 
@@ -84,7 +84,7 @@ Source: `examples/docs/memory/event-log/quickstart.ts#L2-L28` · Tested by: `exa
 
 </div>
 
-1. `filePath` makes the log durable. Each append writes one JSON line and flushes it to disk before `append` returns.
+1. `filePath` selects a JSONL event log. Each append writes one JSON line; `fsync` defaults to `true` and synchronizes the file, not its parent directories, before `append` returns.
 2. Opening the same file replays every event, in order.
 3. `verifyChain()` recomputes every hash and reports the first break, if any.
 4. The truth tier is derived when you ask. A new event is `unverified` until a promotion names it.
@@ -126,7 +126,7 @@ The first log wrote two lines and stamped each event with a `seq`, a timestamp a
 | `now` | `() => string` | No | — | A clock returning an ISO-8601 timestamp, used as each event's recorded time. Defaults to the system clock. |
 | `filePath` | `string` | No | — | JSONL file to persist events to and reload them from. When omitted (and no `eventStore` is given), the log lives in memory only. |
 | `eventStore` | `MemoryEventStore` | No | — | A storage backend for events, such as a database, used instead of `filePath`. Passing both throws `MEV_INVALID_PERSISTENCE`. |
-| `fsync` | `boolean` | No | `true` | Flush to disk after each append, so a crash cannot lose an acknowledged write. Turn it off only for speed where losing the last writes is acceptable, such as a large test log. |
+| `fsync` | `boolean` | No | `true` | Requests synchronization of the event-log file after each append. This does not synchronize parent directories and is not a portable crash-safety guarantee. |
 | `strictLoad` | `boolean` | No | `false` | Throw a `MemoryEventLogError` with code `MEV_CORRUPT_PERSISTENCE` when any line is quarantined during load. By default a corrupt line is quarantined and loading continues. |
 | `readOnly` | `boolean` | No | `false` | Open a `filePath` log without ever writing it: a torn trailing line is reported in the load report but not truncated, and `append` throws `MEV_INVALID_PERSISTENCE`. For inspecting or verifying a log. |
 | `isPromotionDecisionEffective` | `(decision: PromotionDecision) => boolean` | No | — | Decides whether a promotion decision is still in effect in your promotion ledger. When supplied, a decision you later roll back stops counting, so the memory it promoted is demoted, also after a restart. When omitted, the log judges promotions from its own events alone. |
@@ -185,9 +185,9 @@ Source: `examples/docs/memory/event-log/options/memory-event-log-options/storage
 
 #### Durability: `fsync` and `strictLoad`
 
-`fsync` applies to a JSONL log. It is `true` by default: each append is flushed to disk before `append` returns, so a crash cannot lose an acknowledged event. It is also the largest cost in the log ([fsync and write cost](#fsync-and-write-cost)). Set `fsync: false` only for a log you can rebuild, such as a test fixture or a bulk import you will verify afterwards.
+JSONL `fsync` defaults to `true`, flushing the file before `append` returns, but not parent directories. A power loss can lose newly created pathnames on filesystems requiring directory synchronization; this is not a portable power-cut guarantee. It is the log's largest cost ([fsync and write cost](#fsync-and-write-cost)). Use `fsync: false` only for rebuildable logs.
 
-`strictLoad` decides what happens when a line does not load. By default (`false`) the log skips the line, lists it in `loadReport().quarantined` and opens with every other event. With `strictLoad: true` it throws `MEV_CORRUPT_PERSISTENCE` instead. Turn it on where a damaged file must stop the process rather than be read around. It checks structure only: an edited line that is still a well-formed event loads, and only `verifyChain()` finds it ([The hash chain](#the-hash-chain)).
+`strictLoad` decides what happens when a line does not load. By default (`false`) the log skips the line, lists it in `loadReport().quarantined` and opens with every other event. With `strictLoad: true` it throws `MEV_CORRUPT_PERSISTENCE` instead. Turn it on where a damaged file must stop the process rather than be read around. It checks structure only: an edited line that is still a well-formed event loads; `verifyChain()` detects hash or sequence mismatches, not a fully recomputed unkeyed chain ([The hash chain](#the-hash-chain)).
 
 <CodeBlock title={"examples/docs/memory/event-log/options/memory-event-log-options/durability.ts"} language="ts">
 
@@ -232,7 +232,7 @@ Source: `examples/docs/memory/event-log/options/memory-event-log-options/durabil
 <details>
 <summary>Source</summary>
 
-The defaults are read at `packages/memory/src/event-log/event-log.ts:160-186`: `fsync ?? true`, `strictLoad ?? false`, and both persistences refused. A JSONL append opens the file in append mode and flushes it when `fsync` is on (`packages/memory/src/event-log/persistence.ts:38-50`).
+The defaults are read at `packages/memory/src/event-log/event-log.ts:160-186`: `fsync ?? true`, `strictLoad ?? false`, and both persistences refused. A JSONL append opens the file in append mode and flushes it when `fsync` is on (`packages/memory/src/event-log/persistence.ts:38-50`, `packages/memory/src/event-log/persistence.ts:189-199`).
 
 </details>
 
@@ -442,7 +442,7 @@ Source: `examples/docs/memory/event-log/options/memory-sqlite-event-store-option
 1. A write waits at most 250 ms for a lock.
 2. Another connection takes the write lock.
 3. The append gives up after 250 ms with `database is locked`.
-4. Close and reopen after a failed append. The open log still holds the refused event ([How it behaves under failure](#how-it-behaves-under-failure)); the reopened one holds only what the database stored.
+4. Close and reopen to read what the database stored. The refused event is absent from both the open log and the reopened one ([How it behaves under failure](#how-it-behaves-under-failure)).
 
 <details>
 <summary>Source</summary>
@@ -635,13 +635,13 @@ Source: `examples/docs/memory/event-log/options/memory-vector-jsonl-store-option
 | `id` | `string` | Yes | — | Stable translator id (identifies the projection, appears in the view header). |
 | `version` | `string` | Yes | — | Translator version; same version + same log = identical output. |
 | `scope` | `OmegaMemoryScopeRef` | Yes | — | The primary scope this view is built for. |
-| `parentScopes` | `OmegaMemoryScopeRef[]` | No | `[]` | Additional broader "view roots". In `hierarchy` mode each is treated as an extra ancestor set; in `exact` mode each contributes its `scope.id` to the visible-id set. |
-| `scopeInheritance` | `"hierarchy"` \| `"exact"` | No | `"hierarchy"` | How a view decides which scopes it sees. `hierarchy` shows events whose scope contains the primary scope or a parent scope. A broader scope counts as an ancestor when it has a subset of the identity fields, all matching, so a narrow view inherits broader organization, workspace and agent memory while sibling scopes stay hidden. `exact` shows only events whose `scope.id` equals the primary or a parent id. |
+| `parentScopes` | `OmegaMemoryScopeRef[]` | No | `[]` | Additional broader "view roots". In `hierarchy` mode each is treated as an extra ancestor set; in `exact` mode each is one more scope an event's `scope.id` and identity fields may match. |
+| `scopeInheritance` | `"hierarchy"` \| `"exact"` | No | `"hierarchy"` | How a view decides which scopes it sees. `hierarchy` shows events whose scope contains the primary scope or a parent scope. A broader scope counts as an ancestor when it has a subset of the identity fields, all matching, so a narrow view inherits broader organization, workspace and agent memory while sibling scopes stay hidden. `exact` shows only events whose `scope.id` equals the primary or a parent id, and whose set identity fields all match that scope's. |
 | `includeUnverified` | `boolean` | No | `false` | Include `claim` events that are not yet verified, labelled `unverified`. |
 
 - `id` and `version` name the view and appear in its header. Change `version` whenever you change the config, so a stored view says which projection made it. A blank `id` or `version` throws `MEV_INVALID_TRANSLATOR_CONFIG`.
-- `scope` is the scope the view is for. With the default `scopeInheritance: "hierarchy"`, an event is visible when its scope contains the view's scope: every identity field the event's scope sets matches. A user view inside an org therefore sees the org's events, and not a sibling user's. With `"exact"`, only events whose scope `id` equals the view's are visible.
-- `parentScopes` adds scopes to look through: in `hierarchy` mode each is another scope to inherit from, and in `exact` mode each adds its `id`. It is empty by default.
+- `scope` is the scope the view is for. With the default `scopeInheritance: "hierarchy"`, an event is visible when its scope contains the view's scope: every identity field the event's scope sets matches. A user view inside an org therefore sees the org's events, and not a sibling user's. With `"exact"`, only events whose scope `id` equals the view's are visible, and only when every identity field the event's scope sets matches the view's scope too.
+- `parentScopes` adds scopes to look through: in `hierarchy` mode each is another scope to inherit from, and in `exact` mode each is one more scope whose `id` and identity fields an event may match. It is empty by default.
 - `includeUnverified` shows `claim` events that are not `durable` yet, labelled `unverified`. It is `false` by default, so a view shows only claims that were promoted. `observe`, `lesson` and `consolidate` events show at any tier.
 
 <CodeBlock title={"examples/docs/memory/event-log/options/memory-translator-config/views.ts"} language="ts">
@@ -839,7 +839,7 @@ Source: `examples/docs/memory/event-log/options-rem/memory-event-input/identity.
 <details>
 <summary>Source</summary>
 
-The input is declared at `packages/memory/src/event-log/types.ts:111-138`. `buildEvent` checks and normalises it (`packages/memory/src/event-log/event-log.ts:300-373`): the stored `protocol` is always the constant, and only the fields of the event's kind are kept. The target checks are `requireContentTarget` (`packages/memory/src/event-log/event-log.ts:384-397`), and a repeated id is refused in `commit` (`packages/memory/src/event-log/event-log.ts:399-402`). Scope, content, trimming and tag helpers are in `packages/memory/src/event-log/validation.ts:38-89`. The hash sorts object keys and hashes the result as JSON (`packages/memory/src/event-log/hash-chain.ts:58-79`).
+The input is declared at `packages/memory/src/event-log/types.ts:111-138`. `buildEvent` checks and normalises it (`packages/memory/src/event-log/event-log.ts:300-373`): the stored `protocol` is always the constant, and only the fields of the event's kind are kept. The target checks are `requireContentTarget` (`packages/memory/src/event-log/event-log.ts:384-397`), and a repeated id is refused before writing by `requireUnusedId` (`packages/memory/src/event-log/event-log.ts:421-426`) and on load by `commit` (`packages/memory/src/event-log/event-log.ts:399-402`). Scope, content, trimming and tag helpers are in `packages/memory/src/event-log/validation.ts:38-89`. The hash sorts object keys and hashes the result as JSON (`packages/memory/src/event-log/hash-chain.ts:58-79`).
 
 </details>
 
@@ -861,7 +861,7 @@ The `producer` of every event: who wrote it and from which part of the system. M
 - `name`, `agentId` and `processId` are optional labels. Each is trimmed, and a blank one is dropped. Set `agentId` when the writer is not itself the agent, such as a tool acting for one. The SQLite and Postgres stores keep `agentId` and `processId` in columns of their own.
 - `metadata` is optional JSON, stored as given.
 
-All the fields are stored on the event and covered by its hash, so a producer edited in the file afterwards breaks `verifyChain()`.
+All the fields are stored on the event and covered by its hash, so a producer edit breaks `verifyChain()` unless the unkeyed chain is recomputed.
 
 <CodeBlock title={"examples/docs/memory/event-log/options-rem/memory-event-producer-input/producer.ts"} language="ts">
 
@@ -1002,7 +1002,7 @@ Source: `examples/docs/memory/event-log/append.ts#L8-L32` · Tested by: `example
 <details>
 <summary>Source</summary>
 
-`append` builds, commits and then persists the event (`packages/memory/src/event-log/event-log.ts:188-200`); validation and sealing are in `buildEvent` and `seal` (`packages/memory/src/event-log/event-log.ts:300-373`). Views skip deleted events and withhold redacted content (`packages/memory/src/event-log/translator.ts:135-164`).
+`append` builds the event, writes it to the configured `eventStore` or `filePath` if either is set, then adds it to the open log (`packages/memory/src/event-log/event-log.ts:188-200`); validation and sealing are in `buildEvent` and `seal` (`packages/memory/src/event-log/event-log.ts:300-373`). Views skip deleted events and withhold redacted content (`packages/memory/src/event-log/translator.ts:135-164`).
 
 </details>
 
@@ -1286,7 +1286,7 @@ With `fsync` on, each append waits for the disk, which makes it the largest cost
 <details>
 <summary>Source</summary>
 
-The measurements are in `docs/memory/12-operations.md:1191-1214`. The store interface is `MemoryEventStore` (`packages/memory/src/event-log/event-log.ts:77-88`). The SQLite and Postgres schemas are in `packages/memory/src/event-log/sqlite-store.ts:189-228` and `packages/memory/src/event-log/postgres-store.ts:201-243`. The cache key and its rules are in `packages/memory/src/event-log/vector-store.ts:26-80`, and the default sidecar is resolved at `packages/memory/src/event-log/vector-store.ts:311-322`.
+The measurements are in `docs/memory/12-operations.md:1238-1267`. The store interface is `MemoryEventStore` (`packages/memory/src/event-log/event-log.ts:77-88`). The SQLite and Postgres schemas are in `packages/memory/src/event-log/sqlite-store.ts:189-228` and `packages/memory/src/event-log/postgres-store.ts:201-243`. The cache key and its rules are in `packages/memory/src/event-log/vector-store.ts:26-80`, and the default sidecar is resolved at `packages/memory/src/event-log/vector-store.ts:311-322`.
 
 </details>
 
@@ -1356,7 +1356,7 @@ The packer does not import the log. It asks a `MemoryReadLogPort`: `isDeleted`, 
 <details>
 <summary>Source</summary>
 
-The packer's order of checks and its score are in `packages/memory/src/read/packer.ts:68-131`, and the port is `MemoryReadLogPort` (`packages/memory/src/read/types.ts:62-80`). `packContextWithRecall` and its options are in `packages/memory/src/read/recall.ts:36-93`.
+The packer's order of checks and its score are in `packages/memory/src/read/packer.ts:68-131`, and the port is `MemoryReadLogPort` (`packages/memory/src/read/types.ts:62-80`). The function `packContextWithRecall` is in `packages/memory/src/read/recall.ts:134-214`; its options are in `packages/memory/src/read/recall.ts:40-94`.
 
 </details>
 
@@ -1367,7 +1367,7 @@ The packer's order of checks and its score are in `packages/memory/src/read/pack
 <details>
 <summary>Source</summary>
 
-The runtime builds the store and the log at `packages/core/src/harness-os/runtime/create-harness-os.ts:471-496`, and wraps it in the write gate at `packages/core/src/harness-os/runtime/guarded-memory.ts:26-49`.
+The runtime builds the store and the log at `packages/core/src/harness-os/runtime/create-harness-os.ts:453-478`, and wraps it in the write gate at `packages/core/src/harness-os/runtime/guarded-memory.ts:26-49`.
 
 </details>
 
@@ -1383,16 +1383,16 @@ Every rule the log enforces throws a `MemoryEventLogError` with a stable `code` 
 | `MEV_MISSING_REASON` | A `delete` or `redact` with no `reason` |
 | `MEV_MISSING_DECISION`, `MEV_PROMOTION_SUBJECT_MISMATCH`, `MEV_DECISION_NOT_PROMOTING`, `MEV_DECISION_NOT_EFFECTIVE` | A `promote` with no decision, one about another event, one that does not allow promotion, or one no longer effective |
 | `MEV_DUPLICATE_ID` | An `id` already in the log, on append or on load |
-| `MEV_INVALID_PERSISTENCE` | Both `filePath` and `eventStore`, an invalid store option, a missing `node:sqlite`, or a failed `psql` call |
+| `MEV_INVALID_PERSISTENCE` | Both `filePath` and `eventStore`, an invalid store option, a missing `node:sqlite`, a failed `psql` call, or an append after an unconfirmed or failed JSONL rollback. The open log refuses further appends. Reopening reloads complete events; with `strictLoad`, any quarantined line blocks reopening. Recover a torn tail by removing its fragment or reopening once with `strictLoad: false` and `readOnly: false`. |
 | `MEV_CORRUPT_PERSISTENCE` | A line or row that does not load, under `strictLoad` |
 | `MEV_INVALID_TRANSLATOR_CONFIG`, `MEV_INVALID_SCOPE_LIST` | A view without `id` or `version`; a `listScope` limit below 0 |
 
-A failure in the store itself is different. The log adds the event to its memory before it writes it, so when the write throws (a full disk, or `database is locked` from SQLite) the event is still in the open log. The next append gets the following `seq`, and after a restart `verifyChain()` reports `non_contiguous_seq` at the gap. After a failed append, close the log and open it again from its store before you append more.
+If a store write throws (a full disk, or `database is locked` from SQLite), the error reaches the caller and the open log is unchanged. Its next `seq` is not advanced, so a retry or the next append uses the same pending sequence number. For a JSONL file, the append helper records the file length, calls `writeSync`, flushes when `fsync` is enabled, and closes the descriptor. If the write, flush or close throws after the length is recorded, it attempts to truncate back to that length. This assumes one writer per file. Rollback errors are swallowed and the original error is rethrown; the file is not guaranteed to have been restored. If that rollback fails or cannot be confirmed, the open log refuses every later append with `MEV_INVALID_PERSISTENCE`. Reopening reloads complete events; with `strictLoad`, any quarantined line blocks reopening. Recover a torn tail by removing its fragment or reopening once with `strictLoad: false` and `readOnly: false`. If `writeSync` writes fewer bytes than the line holds without throwing, the helper keeps writing the rest from the byte where it stopped; if one of those continuing writes makes no progress, it throws and the append is rolled back as above.
 
 <details>
 <summary>Source</summary>
 
-The codes are declared in `packages/memory/src/event-log/errors.ts:8-27`. `append` commits before it persists (`packages/memory/src/event-log/event-log.ts:188-200`).
+The codes are declared in `packages/memory/src/event-log/errors.ts:8-27`. `append` builds the event, writes it to the configured `eventStore` or `filePath` if either is set, then adds it to the open log (`packages/memory/src/event-log/event-log.ts:188-200`). JSONL writes and rollback are in `packages/memory/src/event-log/persistence.ts:189-228`.
 
 </details>
 
@@ -1404,7 +1404,7 @@ The codes are declared in `packages/memory/src/event-log/errors.ts:8-27`. `appen
 - The hash chain has no external anchor: a cut tail or a fully recomputed chain verifies. See [known issues](/docs/omega/help/known-issues#the-event-logs-hash-chain-has-no-external-anchor).
 - Opening a log without `strictLoad` or `readOnly` truncates a torn tail.
 - Opening a log does not run `verifyChain()`. Call it, or run `omega memory event-log verify <file>`.
-- A failed store write leaves the event in the open log and a `seq` gap on disk after the next append.
+- Failed store writes are not retried automatically. The open log is unchanged, so a retry or the next append uses the same pending `seq`. A failed JSONL append may leave uncommitted bytes. If rollback fails or cannot be confirmed, the open log refuses further appends. Reopening reloads complete events; with `strictLoad`, any quarantined line blocks reopening. Recover a torn tail by removing its fragment or reopening once with `strictLoad: false` and `readOnly: false`.
 - The Postgres store runs one `psql` process per statement. CI runs it against a real Postgres 16 server.
 - Recall from the event log has no keyword leg, and a promotion here is separate from the record store's review queue.
 
@@ -1448,4 +1448,4 @@ pack recalled memory into a prompt.
 
 ---
 
-*Generated from `docs/public-docs/memory/event-log.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `docs/public-docs/memory/event-log.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

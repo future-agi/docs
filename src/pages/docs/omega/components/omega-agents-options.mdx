@@ -28,10 +28,14 @@ Read this page to look up an option. The use cases, each with an example, are on
 | `model` | `string` | No | — | Required unless provider is injected. Never falls back to a paid model. |
 | `provider` | [`ModelProvider`](/docs/omega/components/models-and-providers-options#modelprovider) | No | — | A model provider object, in place of `model`; its `id` becomes the model id. |
 | `workspaceRoot` | `string` | Yes | — | Absolute existing directory, explicitly chosen by the caller. |
+| `persistence` | `"local"` \| `"ephemeral"` | No | `"local"` | Generate a session id per handle and persist on the first run. Ephemeral opts out of session/battery storage; workspace tools still require their usual permissions. |
 | `instructions` | `string` | No | — | The main agent's instructions, in place of the default ones (work inside the workspace, plan with omega_todo, writes need approval). Skill guidance and, in a named session, a session note follow them. |
-| `approval` | `OmegaAgentApprovalHandler` | No | — | Decides each write, one exact call at a time. Without it every write is denied. |
+| `approval` | `OmegaAgentApprovalHandler` | No | — | Decides each write, one exact call at a time. Without it, new write requests are denied unless `durableApprovals` is true for a named session: a main-agent request then suspends the session for a decision; a request from a delegated specialist or a handoff target is still denied. |
 | `maxTurns` | `number` | No | — | Tool-bearing turns; core may request a final answer afterwards. Default 12. |
 | `maxModelCalls` | `number` | No | — | Hard cap, including core's finalization calls. Default 14. |
+| `maxTokens` | `number` | No | — | Aggregate input + output (including reasoning) ceiling across parent, specialists and summaries. Named sessions retain spent totals across tasks/restarts; independent runs start at zero. Requires a provider-owned hard estimator and output cap. |
+| `maxUsd` | `number` | No | — | Aggregate USD ceiling using core pricing. Unpriced paid routes are refused before dispatch. Same lifetime as maxTokens; no default ceiling. |
+| `priceTable` | `Readonly<Record<string, OmegaModelPrice>>` | No | — | Authoritative exact physical-model prices per million tokens; absent uses core's built-in table. Requires maxTokens or maxUsd. Missing entries never fall back. |
 | `maxToolCalls` | `number` | No | — | Hard cap on planned tool calls, including rejected calls. Default 40. |
 | `maxDurationMs` | `number` | No | — | Per-run deadline including approvals. Default 120000 ms. |
 | `toolTimeoutMs` | `number` | No | — | Longest one tool call may run, from when its body starts (after approval). Default: the lower of 10000 ms and `maxDurationMs`; at most `maxDurationMs`. A `memory_remember` it gives up on, even one only waiting for another writer's lock, is an unknown outcome: the run never completes and the session is marked interrupted. The memory scope lock's 10 s and store lock's 30 s "busy, nothing was written" refusals need a longer limit. |
@@ -42,12 +46,13 @@ Read this page to look up an option. The use cases, each with an example, are on
 | `maxSessionMessages` | `number` | No | — | Named sessions: hard cap on stored messages. A run that would exceed it is refused before dispatch; configure `context.compaction` to summarize well below it. Default 400. |
 | `maxSessionBytes` | `number` | No | — | Named sessions: most bytes of stored session state, checked before parsing and before every write. Default 2000000. |
 | `context` | [`OmegaAgentContextOptions`](#omegaagentcontextoptions) | No | — | Opt-in context batteries. Absent: transcripts are neither summarized nor offloaded. |
-| `memory` | [`OmegaAgentMemoryOptions`](#omegaagentmemoryoptions) | No | — | Opt-in long-term memory. Absent: no memory tools and nothing stored. |
+| `memory` | [`OmegaAgentMemoryOptions`](#omegaagentmemoryoptions) \| `false` | No | — | Local persistence defaults to automatic memory in scope "default". false disables it; ephemeral has no default memory. |
+| `handoffs` | [`OmegaAgentHandoffOptions`](#omegaagenthandoffoptions) | No | — | Opt-in native control-transfer targets, sharing this invocation's restrictions, budgets and cancellation. |
 | `delegation` | [`OmegaAgentDelegationOptions`](#omegaagentdelegationoptions) | No | — | Opt-in declared specialists and the `omega_delegate` tool. Absent: no delegation. |
 | `skills` | [`OmegaAgentSkillsOptions`](#omegaagentskillsoptions) | No | — | Opt-in local skills (instructions only). Absent: no skills are loaded. |
 | `mcp` | [`OmegaAgentMcpOptions`](#omegaagentmcpoptions) | No | — | Opt-in local MCP servers, mounted per run. Absent: no MCP tools. |
 | `sandbox` | [`OmegaAgentSandboxOptions`](#omegaagentsandboxoptions) | No | — | Opt-in `sandbox_shell` through an isolation backend. Absent: no shell of any kind. |
-| `durableApprovals` | `boolean` | No | — | Opt-in durable approvals for named sessions. A write the main agent asks for, with no `approval` callback or one that returns `"suspend"`, suspends the session: the run returns `suspended` with `pendingApproval`, and any process with the same configuration resumes it with `run({ sessionId, resume })`. Part of the session's identity. Independent runs and delegated specialists never suspend. |
+| `durableApprovals` | `boolean` | No | — | Opt-in approvals recorded with the session for named sessions. A write the main agent asks for, with no `approval` callback or one that returns `"suspend"`, suspends the session: the run returns `suspended` with `pendingApproval`, and any process with the same configuration resumes it with `run({ sessionId, resume })`. Part of the session's identity. Independent runs and delegated specialists never suspend. |
 
 ### The model and the workspace
 
@@ -55,6 +60,7 @@ Read this page to look up an option. The use cases, each with an example, are on
 - `provider` is a model provider object you pass in place of `model`.
 - `env` is where the provider's credentials are read, and nothing else reads it.
 - `workspaceRoot` is the folder the file tools work in.
+- `persistence` defaults to `"local"`: a generated session for this handle, opened on its first run. Use `"ephemeral"` for independent invocations without session state. See [sessions and migration](/docs/omega/components/omega-agents#sessions).
 - `instructions` replaces the default instructions of the main agent.
 
 ### Writes and approvals
@@ -65,23 +71,60 @@ Read this page to look up an option. The use cases, each with an example, are on
 ### Limits
 
 - `maxTurns`, `maxModelCalls`, `maxToolCalls` and `maxDurationMs` bound each run. A run that reaches one stops with what it stored.
+- `maxTokens` optionally caps aggregate input, output and reasoning tokens across the parent, native handoff targets, delegated specialists and summaries. It has no default ceiling. Set it to bound provider work; a call that cannot fit is refused before dispatch. Local sessions retain spend across tasks and restarts; ephemeral runs start at zero.
+- `maxUsd` optionally caps the same shared ledger in USD, with no default ceiling. Set it when spending must be bounded. Unknown paid-model pricing or missing hard-budget provider capabilities refuse dispatch; approval resume keeps the original ceiling rather than a larger value on the new handle.
+- `priceTable` supplies authoritative exact physical-model rates per million tokens when either spend ceiling is set. Without it core's built-in table applies. Use it for your contracted rates; missing entries never fall back, and invalid input/output or optional cache rates are rejected before any provider call. See [token and USD budgets](/docs/omega/components/omega-agents#token-and-usd-budgets) for reservation and partial-usage accounting.
 - `toolTimeoutMs` bounds one tool call, and `toolConcurrency` how many calls of a turn run at once.
 - `maxTodoItems` caps the open todos.
 - `maxSessionMessages` and `maxSessionBytes` cap what a named session may store.
 
-A run that reaches a limit returns `result.budget`; [Read a budget stop](/docs/omega/components/omega-agents-context#read-a-budget-stop) lists its fields, and [Session caps](/docs/omega/components/omega-agents-context#session-caps) what a full session does.
+### Aggregate spend accounting
+
+Tokens include input, visible output and reasoning; cached input is not counted twice. Core reserves before each physical call, caps provider output, then settles usage. Parent turns, handoff targets, delegated specialists, nested delegation, summaries and declared provider retries/fallbacks share one ledger; a child never receives a fresh allowance.
+
+A provider must declare a hard input estimator and enforce `maxOutputTokens`. Paid routes need known prices even for token-only budgets. `priceTable` gives exact physical-model rates per million tokens: `inputPerMillionUsd`, `outputPerMillionUsd`, optional `cacheReadPerMillionUsd` and `cacheWritePerMillionUsd`. Input/output rates must be finite and positive; optional cache rates finite and non-negative. Invalid rates are rejected at factory creation. Missing entries never fall back. Without a custom table core uses its built-in table. Unknown pricing or missing capabilities refuse dispatch. Only a provider object you implement may declare itself free.
+
+Before dispatch, every estimated input token is reserved at the highest input/cache tariff. The remaining allowance determines the output cap, and concurrent calls see the same hold. Complete reports settle at actual rates and release unused reservations. Partial reports retain reported cache components at their own rates; unclassified tokens use the highest applicable tariff. Missing usage, failed calls and unsettled reservations are charged conservatively, never as zero, so accounting can exceed the eventual provider bill.
+
+`result.spend` reports charged totals. A provider violating its declared bound may already have overspent: the runtime records the actual charge, refuses further calls and does not execute tools from that response. These are provider-contract ceilings, not protection against a dishonest injected provider.
+
+Automatic and explicitly named local sessions persist reservations before dispatch and settlements before accepting responses. Totals are stored with the session. A new session or an ephemeral invocation starts at zero; budgeted sessions cannot reopen without the feature. A new task may raise its ceiling, but approval resume retains the original ceilings and prices. Reconciliation does not erase spend. These options are library-only; CLI call/time limits are unchanged.
+
+An output-cap stop records `reason: "output_limit"` and the provider's stop reason in `result.outputTruncation`. Results, final events and observation summaries retain it. The CLI warns on stderr and retains the field in JSON/NDJSON; it never inserts a synthetic warning into model-bound history.
 
 ### Batteries
 
 Each of these is off until you set it:
 
 - `context`: context compaction and output offload.
-- `memory`: long-term memory.
 - `delegation`: declared specialists.
 - `skills`: local skill instructions.
 - `mcp`: local MCP servers.
 - `sandbox`: the sandboxed shell.
 - `trace`: a trace sink. Nothing is traced to a file or a service unless you pass one.
+
+Memory is the exception: a handle with local persistence and no `memory` option gets automatic memory in scope `"default"` of the workspace. `memory: false` or `persistence: "ephemeral"` turns it off, and `memory: { scope, gate }` sets an explicit scope. See [long-term memory](/docs/omega/components/omega-agents#long-term-memory).
+
+## OmegaAgentHandoffOptions
+
+The `handoffs` field configures native control transfer, separate from delegation. See [native handoffs](/docs/omega/components/omega-agents#native-handoffs).
+
+| Name | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `specialists` | [`OmegaAgentHandoffSpecialist[]`](#omegaagenthandoffspecialist) | Yes | — | The 1-16 registered targets available to the main agent and subsequent targets. |
+| `maxDepth` | `number` | No | — | Total transfers per invocation, 1-8. Default 2. No automatic return to the main agent. |
+
+## OmegaAgentHandoffSpecialist
+
+A declared target can only retain or narrow the active agent's permissions. It cannot override model credentials or network configuration.
+
+| Name | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `string` | Yes | — | 1-48 lowercase letters, digits, '_' or '-', starting with a letter. |
+| `description` | `string` | Yes | — | Short description shown in the target's registered name. |
+| `instructions` | `string` | Yes | — | Added after the parent's instructions; never grants authority. |
+| `tools` | `string[]` | No | — | Subset of the parent's tools. Default: file_list, file_read, workspace_search. |
+| `skills` | `string[]` | No | — | Subset of the skills the main agent uses. Default: none. |
 
 ## OmegaAgentContextOptions
 
@@ -92,7 +135,7 @@ The `context` field. `true` for either battery uses its defaults.
 | `compaction` | `true` \| [`OmegaAgentCompactionOptions`](#omegaagentcompactionoptions) | No | — | `true` uses the defaults. Off when absent: no summary model calls. |
 | `offload` | `true` \| [`OmegaAgentOffloadOptions`](#omegaagentoffloadoptions) | No | — | `true` uses the defaults. Named sessions store full outputs under the session; independent runs keep them in memory. |
 
-`compaction` summarizes older turns once the transcript is long, with the same model and within the same budget. `offload` replaces a long tool result in the transcript with an excerpt and an id that `omega_expand` retrieves. [Omega Agents context and limits](/docs/omega/components/omega-agents-context) has an example of each, with the events, the stats and what happens at each cap.
+`compaction` summarizes older turns once the transcript is long, with the same model and within the same budget. `offload` replaces a long tool result in the transcript with an excerpt and an id that `omega_expand` retrieves.
 
 ### OmegaAgentCompactionOptions
 
@@ -102,8 +145,14 @@ The `context` field. `true` for either battery uses its defaults.
 | `atMessages` | `number` | No | — | Transcript messages at which older turns are summarized. Default and upper bound: half of `maxSessionMessages`. |
 | `keepRecentMessages` | `number` | No | — | Most recent messages kept verbatim after the summary. Default 8. |
 | `maxSummaryChars` | `number` | No | — | Cap on one model-written summary, in characters. Default 6000. |
+| `maxSummaryCalls` | `number` | No | — | Optional additional ceiling on helper requests per invocation, successful or not; range 1..32. When absent, helpers share `maxModelCalls` with primary requests, without a separate success cap. |
+| `maxConsecutiveFailures` | `number` | No | — | Stop after this many consecutive paid attempts fail to shrink history. Default 2; range 1..8. |
 
-Compaction starts at `atTokens` estimated prompt tokens or `atMessages` messages, whichever comes first. It keeps the last `keepRecentMessages` messages verbatim and caps the summary at `maxSummaryChars`.
+With `context.compaction` enabled (CLI: `--compact`), compaction can start at `atTokens` estimated prompt tokens or `atMessages` non-system/developer messages. After an adopted summary, those normal triggers wait for `keepRecentMessages` more such messages. A separate safety trigger bypasses that cooldown: it requires an older span and fires when the rendered older-plus-recent history, including the prior summary, reaches `floor(0.75 * helperInputAllowance)`, or when the estimated prompt reaches `floor(0.75 * (modelWindow - helperOutputReserve))`. Compaction retains the recent block, extending its boundary when needed to keep tool-result units together, and caps the model-written part of the summary at `maxSummaryChars`; the current todo state is appended separately. The assembly window comes from the selected provider/model, not `atTokens`. Below helper engagement, a repaired request that fits the selected window passes through; overflow may use a derived request view without deleting the saved transcript.
+
+By default (`maxConsecutiveFailures`: 2), two consecutive dispatched summary attempts that are not adopted as smaller transcripts trigger `OMEGA_COMPACTION_REFUSED`; an adopted summary resets the failure streak. The refusal is exposed as `result.context.refusal`, normally with `status: "failed"` (cancellation, timeout or an exhausted enclosing budget can take precedence). Summary requests share `maxModelCalls` with primary requests, and a helper is skipped when the shared ledger cannot reserve a further primary request. `maxSummaryCalls` is an optional additional ceiling on all dispatched summary attempts, including successful ones; there is no separate default eight-summary cap.
+
+The helper receives the complete rendered older span, including any prior summary. Its input allowance is at most 64,000 JavaScript string code units and can be smaller because of `maxSummaryChars`, the selected model window, output reserve, goal and instructions; an additional estimated-token fit check applies. Oversized input is refused before a helper request is dispatched, without replacing committed history. Raising `atTokens` does not enlarge that allowance. For large tool reads, start with both `--compact --offload` (SDK: `context.compaction` and `context.offload`). A named session cannot be resumed with a different battery set, although numeric thresholds and caps are run policy. Keep an oversized existing session for inspection and start a new one with a concise task and both options. Offload handles tool outputs, not arbitrary user/assistant dialogue; retrying does not automatically repair an oversized saved span. To leave summarization off, omit `--compact` or `context.compaction` when configuring a new session.
 
 ### OmegaAgentOffloadOptions
 
@@ -122,16 +171,34 @@ The `memory` field: one named scope of this workspace.
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `scope` | `string` | Yes | — | 1-64 of A-Z, a-z, 0-9, '_' or '-'. Stored under `<workspace>/.omega/agents/memory/`. |
-| `gate` | `OmegaAgentMemoryGate` | Yes | — | Decides on every memory call whether the session may read or write the scope. `createOmegaAgentMemoryGate` builds one. |
+| `gate` | `OmegaAgentMemoryGate` | No | — | Decides on every memory call whether the session may read or write the scope. `createOmegaAgentMemoryGate` builds one. |
+| `auto` | `boolean` | No | — | Automatic first-run recall for background context and exposure metadata on stored notes. Metadata describes prior exposure in the run, not trust. Absent/false keeps explicit opt-in behavior and requires a gate. |
 | `maxRecords` | `number` | No | — | Most records in the scope. Default 500. |
 | `maxRecordChars` | `number` | No | — | Longest record, in characters. Default 2000. |
 | `maxRecallResults` | `number` | No | — | Most records one recall returns. Default 5, at most 10. |
 | `maxBytes` | `number` | No | — | Size cap of the scope's memory file, in bytes. Default 4000000. Checked on every write (a note that could take the file past it is refused before anything is written) and at open (a scope already above it, e.g. after lowering the cap, is refused until the cap is raised). Run policy, not session identity. |
+| `redactPii` | `boolean` | No | — | Mask personal data (email addresses, phone numbers, card numbers) in a `memory_remember` note before it is stored. Default true: the note is stored as `[REDACTED:<detector>]` and the tool result's `masked` names the kinds masked (never the values), so the agent can tell the user. The `false` setting (CLI `--memory-no-redact-pii`) keeps personal data as written; a note matching a configured secret detector is refused either way. Run policy, not session identity. |
+| `retrieval` | [`OmegaAgentMemoryRetrievalOptions`](#omegaagentmemoryretrievaloptions) | No | — | Opt-in semantic recall. Absent: lexical recall exactly as before, even with a process-default embedder. |
 
 - `scope` names the store.
 - `gate` decides on every call which named session may read or write it.
+- `auto` turns on automatic memory for the scope: a new session recalls up to 3 matching notes once, at its first run, as background, and notes saved by an approved remember call carry exposure metadata. Without it the scope is explicit opt-in and needs a `gate`. A handle with local persistence and no `memory` option gets `auto` in scope `"default"`.
 - `maxRecords`, `maxRecordChars` and `maxBytes` bound what the scope holds. A note that would pass one is refused before anything is written.
 - `maxRecallResults` caps one recall.
+- `redactPii` decides whether personal data in a note is masked. A masked note's tool result says what was masked and names this setting, so the agent can tell the user; `false` keeps the data as written.
+- `retrieval` turns on semantic ranking for this scope's recall. Without it, recall is lexical, even when the process has a default embedder.
+
+### OmegaAgentMemoryRetrievalOptions
+
+The `memory.retrieval` field: semantic ranking for this scope's recall, used only when it is set.
+
+| Name | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `embedder` | `MemoryEmbedder` | Yes | — | Host-supplied embedder: core's `MemoryEmbedder`, also type-exported by this entry. Its non-empty id names the vector space and is pinned by a named session. JSON-escaped identity plus all battery features must fit 4096 characters. Auto-loaded skills reserve 32 names of 64 characters before reading disk. Change id when changing model, dimensions or document/query convention. The host implementation may use network; no provider is selected here. A fail-soft embedder must implement embedMany and mark degraded results. |
+| `embeddingWeight` | `number` | No | — | Cosine weight added to the lexical score. Default 120; finite and greater than zero. |
+
+- `embedder` is an embedder the host supplies. Its `id` names the vector space and a named session pins it, so change the `id` when you change the model, its dimensions or its document and query convention. The embedder may call a network service; Omega Agents selects no provider ([Embeddings](/docs/omega/memory/embeddings) lists the embedders and their factories).
+- `embeddingWeight` is the weight on the cosine similarity added to the lexical score.
 
 ## OmegaAgentDelegationOptions
 
@@ -240,4 +307,4 @@ What `reconcile` takes, to clear an interrupted session after you checked the ef
 
 ---
 
-*Generated from `docs/public-docs/components/omega-agents-options.md` in the Omega repository (future-agi/omega) at commit `23ede60f69db`.*
+*Generated from `docs/public-docs/components/omega-agents-options.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*

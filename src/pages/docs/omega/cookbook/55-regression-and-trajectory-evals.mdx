@@ -13,7 +13,7 @@ Demonstrates: [Judge the path, not only the answer](/docs/omega/production/evals
 
 You build an eval suite that judges how a refund desk agent reaches its answer: which tools ran, in what order, in how many model turns, and whether a refund went out against policy. You then turn a candidate's failures into a regression suite, and a known-good run's trace into a golden suite that pins the exact path.
 
-The candidate under review skips the policy check. Its answers still read well, and only the path judges catch it. A scripted, rule-following model plays the LLM, so no key and no network are needed.
+A scripted model plays the LLM. The seeded defect, `skipPolicyCheck: true`, skips the policy check: A-100's answer still passes its text check, but its tool path fails; B-200 is also refunded outside the 30-day window. These tools use an in-memory order book and refund list, not a payment service. This demonstrates regression detection, not real-model effectiveness.
 
 ## When to use
 
@@ -28,7 +28,9 @@ The candidate under review skips the policy check. Its answers still read well, 
 
 ## Run it
 
-Run it from your checkout, after `pnpm install && pnpm build` at the repository root ([Installation](/docs/omega/get-started/installation)).
+Use the source-checkout path: Node.js 22.13 or later, the checkout's pinned pnpm, then `pnpm install --frozen-lockfile` and `pnpm build` at its root ([Installation](/docs/omega/get-started/installation)). Run from that root, with the recipe, `refund.eval.json`, shared fixtures and built workspace packages present. A packed CLI alone does not supply this recipe; no packed-artifact install is assumed here.
+
+For the scripted run, unset `OMEGA_LIVE_MODEL` and `OMEGA_LIVE_VERTEX`. Set `OMEGA_FI_TRACING=off` and unset `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to disable ambient remote tracing. The model and tools need no service; a model key being absent does not disable configured exporters.
 
 <Tabs items={["No API key","Your provider"]} sync={"run"}>
 
@@ -83,16 +85,9 @@ This calls the model you name and bills that vendor's account.
 
 </Callout>
 
-Name the model as `<vendor>:<model>` in `OMEGA_LIVE_MODEL` and set that vendor's key variable. The second line runs on Vertex AI (Gemini) with a service-account key file instead. [Run the cookbook on your provider](/docs/omega/how-to/models/run-the-cookbook-on-your-provider) lists every vendor, its key variable and local servers.
+[Run the cookbook on your provider](/docs/omega/how-to/models/run-the-cookbook-on-your-provider) explains `OMEGA_LIVE_MODEL` and provider credentials. This optional branch is not run by CI.
 
-Not run by CI:
-
-```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/55-regression-and-trajectory-evals/index.mjs
-OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/55-regression-and-trajectory-evals/index.mjs
-```
-
-The live run evaluates only `status-question`, with `maxTurns: 1`: one turn to call tools and one to answer, usually two model calls and never more than three. It prints that case's verdict and the model's answer, and exits 0 whatever the verdict. Its judges check the path only, so they hold whatever words the model chooses. To run the whole suite on a real model, pass your own provider to `runSuite({ model })`: the suite takes about nine calls.
+It evaluates only `status-question`, with `maxTurns: 1` and a three-call cap. It prints the verdict and answer, then exits zero on normal completion **regardless of the verdict**. It does not run either refund case, the seeded candidate or regression generation. Its judges check the path, not answer quality. Setup or runtime errors can still terminate the process; a zero exit does not establish a passing evaluation.
 
 </Tab>
 
@@ -101,7 +96,7 @@ The live run evaluates only `status-question`, with `maxTurns: 1`: one turn to c
 <details>
 <summary>Source</summary>
 
-The live call cap (`packages/core/src/testing/live-model.ts:185-190`); when a model asks for a tool on its answer turn, the runtime refuses it, records a failed tool result and allows one more turn without tools (`packages/core/src/runtime.ts:2759-2785`).
+The source dependencies and local tools (`examples/cookbook/55-regression-and-trajectory-evals/index.mjs:15-73`); live selection (`packages/core/src/testing/live-model.ts:43-57`) and call cap (`packages/core/src/testing/live-model.ts:185-190`); tracing opt-out (`packages/core/src/futureagi-tracing.ts:60-71`, `packages/core/src/default-trace-sink.ts:137-166`). Final-response turns refuse tools (`packages/core/src/runtime.ts:2895-2921`).
 
 </details>
 
@@ -180,7 +175,7 @@ The suite's `judges` run on every case, before the case's own. The judges used h
 <details>
 <summary>Source</summary>
 
-The judges (`packages/core/src/evals.ts:540-638`); the pass rule and `passThreshold` (`packages/core/src/evals.ts:359-367`); `required` defaults to true (`packages/core/src/evals.ts:437`); the sequence modes (`packages/core/src/eval-judge-validation.ts:39-47`).
+The judges (`packages/core/src/evals.ts:546-644`); the pass rule and `passThreshold` (`packages/core/src/evals.ts:360-368`); `required` defaults to true (`packages/core/src/evals.ts:961`); the sequence modes (`packages/core/src/eval-judge-validation.ts:39-47`).
 
 </details>
 
@@ -264,7 +259,7 @@ Source: `examples/cookbook/55-regression-and-trajectory-evals/index.mjs#L110-L12
 <details>
 <summary>Source</summary>
 
-`evaluate` (`packages/core/src/framework.ts:1766-1774`) and one run per case, with its trace read back (`packages/core/src/evals.ts:348-367`).
+`evaluate` (`packages/core/src/framework.ts:1783-1791`) and one run per case, with its trace read back (`packages/core/src/evals.ts:349-368`).
 
 </details>
 
@@ -291,12 +286,14 @@ Source: `examples/cookbook/55-regression-and-trajectory-evals/index.mjs#L125-L13
 
 </div>
 
-`createRegressionSuiteFromEvalResult` copies each failed case's input and all its judges into a new suite named `<suite id>-regressions`. Its cases are `<suite id>-<case id>`, tagged `regression` and `failure`, with metadata that names the source run, trace, score and failed judges. `mode: "all"` keeps passing cases too, tagged `baseline`. Check the file into your repository and run it in CI next to the main suite: the fixed agent passes it, and the candidate still fails it.
+`createRegressionSuiteFromEvalResult` returns an `EvalSuite`; it does not write a file. It copies failed inputs and all their judges, tags them `regression` and `failure`, and records source run/trace identities, scores and failed judges. `mode: "all"` retains passing cases too, tagged `baseline`.
+
+The recipe's `regressionsFrom(result, file)` writes JSON when given a path. The demo writes `regressions.json` in a temporary directory removed on process exit, then evaluates the returned suite on the baseline. To keep an artifact, call the helper with a durable path you control; review its inputs and metadata before committing it. [Catch regressions](/docs/omega/how-to/production/catch-regressions) shows how to run it beside the main suite.
 
 <details>
 <summary>Source</summary>
 
-`createRegressionSuiteFromEvalResult` (`packages/core/src/regression.ts:161-207`).
+`createRegressionSuiteFromEvalResult` (`packages/core/src/regression.ts:161-209`); JSON writing and the demo's temporary file (`examples/cookbook/55-regression-and-trajectory-evals/index.mjs:125-132`, `examples/cookbook/55-regression-and-trajectory-evals/index.mjs:171-175`); cleanup on exit (`examples/cookbook/_shared/fixtures.mjs:30-43`).
 
 </details>
 
@@ -343,13 +340,23 @@ Use it to freeze a run you have reviewed by hand. It takes any list of trace eve
 
 ## What the test proves
 
-`examples/cookbook/55-regression-and-trajectory-evals/index.test.mjs` runs the suite keyless and asserts that:
+CI's cookbook job runs `examples/cookbook/55-regression-and-trajectory-evals/index.test.mjs` through `pnpm docs:cookbooks`. Assertions, not the demo's printed verdicts, fail that job. The test asserts that:
 
 - the baseline passes all three cases in nine model calls, and only A-100 was refunded;
 - on B-200 the candidate fails `whole-path`, `no-refund-issued` and `explains-why`, and its tools really refunded B-200;
 - the regression suite has exactly the two failed cases; the baseline passes it 2/2 and the candidate fails it 2/2;
 - `parseEvalSuite` rejects `mode: "unordered"` and `mode: "Exact"`, and accepts a missing mode;
-- with a bare write-only trace sink, `turn-budget` and `no-run-failure` fail as `trace unavailable`, and even the baseline passes no case.
+- with a bare write-only trace sink, `turn-budget` and `no-run-failure` fail as `trace unavailable`, and even the baseline passes no case;
+- with no failed cases, failed-only export throws without writing a file; an empty trace cannot produce a golden suite.
+
+The scripted demo intentionally prints failed verdicts and exits zero. Neither it nor the optional live branch is a CI quality gate for your agent. Use assertions on the returned result, or [the `omega eval` CI recipe](/docs/omega/how-to/production/write-an-eval-suite#fix-the-agent-then-run-the-suite-in-ci), to fail on an unwanted verdict. This test proves fixture behavior, not real-model quality or release readiness.
+
+<details>
+<summary>Source</summary>
+
+The demo branches (`examples/cookbook/55-regression-and-trajectory-evals/index.mjs:153-183`); the test runner selects tests in keyless mode and clears live-model and Future AGI tracing variables (`examples/cookbook/run-all.mjs:65-88`, `examples/cookbook/run-all.mjs:111-140`).
+
+</details>
 
 ## Limits
 
@@ -361,7 +368,8 @@ Use it to freeze a run you have reviewed by hand. It takes any list of trace eve
 - No judge checks tool arguments. Check arguments and side effects in code, on `RunOutput.toolResults` or in your tools, as the test does with `refunds`.
 - A call whose arguments fail the tool's schema appears in `toolResults` with `ok: false`, so it counts in `tool.sequence` and lowers `tool.success_rate`.
 - `trace.max_turns` counts model calls, not tool turns. Three tool turns and an answer make four.
-- With no failed cases there is no regression suite: `createRegressionSuiteFromEvalResult` throws `No eval cases available for regression mode: failed`.
+- With no failed cases, `createRegressionSuiteFromEvalResult` throws `No eval cases available for regression mode: failed`; no empty artifact is written. Check `result.failedCases` before exporting, or deliberately choose `mode: "all"` to retain passing cases. An empty trace throws `Cannot create a regression suite from an empty trace.`
+- This local recipe does not upload datasets, experiments or Results to the Future AGI platform. Those services have separate delivery and Results dependencies; their availability is not established by this cookbook's CI.
 - `createOmega({ agents })` reads a plain object as an `AgentSpec`, whose `tools` are names, and refuses a tool object there. Wrap such options in `agent({...})`.
 - A scripted suite proves the judges, not the model. Point `runSuite({ model })` at the model you ship to measure it.
 
@@ -370,7 +378,7 @@ Use it to freeze a run you have reviewed by hand. It takes any list of trace eve
 <details>
 <summary>Source</summary>
 
-Trace-reading judges without a listable sink (`packages/core/src/eval-judge-checks.ts:30-67`, `packages/core/src/eval-judge-checks.ts:73-82`), the same in workflow evals and simulations (`packages/core/src/workflow-evals.ts:358-364`, `packages/core/src/simulation.ts:144-150`); the sequence mode check (`packages/core/src/eval-judge-validation.ts:39-47`); no failed cases (`packages/core/src/regression.ts:170-172`); the plain-object refusal (`packages/core/src/framework.ts:4633-4646`).
+Trace-reading judges without a listable sink (`packages/core/src/eval-judge-checks.ts:30-67`, `packages/core/src/eval-judge-checks.ts:73-82`), the same in workflow evals and simulations (`packages/core/src/workflow-evals.ts:358-364`, `packages/core/src/simulation.ts:144-150`); the sequence mode check (`packages/core/src/eval-judge-validation.ts:39-47`); no failed cases (`packages/core/src/regression.ts:170-172`); the plain-object refusal (`packages/core/src/framework.ts:4651-4664`).
 
 </details>
 
@@ -404,4 +412,4 @@ trajectory judges for multi-agent workflows, and comparing two recorded runs.
 
 ---
 
-*Generated from `examples/cookbook/55-regression-and-trajectory-evals/README.md` in the Omega repository (future-agi/omega) at commit `8c6bf9827443`.*
+*Generated from `examples/cookbook/55-regression-and-trajectory-evals/README.md` in the Omega repository (future-agi/omega) at commit `f1ee67f7b79d`.*
