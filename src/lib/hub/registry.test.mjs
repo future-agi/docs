@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { appEntryUrl, avatarHref, entryPagePlan, loadRegistry, parseRef, publisherIndex } from './registry.mjs';
 import { LEGACY_IDS, legacyRedirects } from './legacy.mjs';
+import { catalogueRef, unlistedEntries } from './catalogue.mjs';
 import { fixtureDataDir } from './test-fixture.mjs';
 
 const quiet = { warn: () => {} };
@@ -129,10 +130,24 @@ test('publishers carry their listed entries', async () => {
   assert.deepEqual(index.get('future-agi').entries.map((e) => e.ref), ['future-agi/first-agent']);
 });
 
-test('the 27 old /hub/<id> URLs redirect to future-agi/<id>, or to /hub when the registry lacks it', () => {
+test('the 27 old /hub/<id> URLs redirect to future-agi/<id>, else to the entry\'s card on /hub, else to /hub', () => {
   assert.equal(LEGACY_IDS.length, 27);
   const map = Object.fromEntries(legacyRedirects(new Set(['future-agi/first-agent'])).map((r) => [r.id, r.to]));
   assert.equal(map['first-agent'], '/hub/future-agi/first-agent');
   assert.equal(map['notes-plugin'], '/hub');
   assert.ok(!LEGACY_IDS.some((id) => ['submit', 'publishers', 'makers'].includes(id)));
+  const listed = Object.fromEntries(legacyRedirects(new Set(['future-agi/first-agent']), new Set(['notes-plugin', 'first-agent'])).map((r) => [r.id, r.to]));
+  assert.equal(listed['first-agent'], '/hub/future-agi/first-agent', 'the registry page wins over the card');
+  assert.equal(listed['notes-plugin'], '/hub#notes-plugin');
+  assert.equal(listed['web-chat-app'], '/hub');
+});
+
+test('with no registry every old /hub/<id> lands on its card on /hub; with one, unlisted ids still do', () => {
+  const none = legacyRedirects(new Set(), new Set(unlistedEntries(null).map((e) => e.id)));
+  assert.deepEqual(none.map((r) => r.to), LEGACY_IDS.map((id) => `/hub#${id}`));
+  const registry = { entries: [{ ref: 'future-agi/first-agent' }], tombstones: [{ ref: 'future-agi/payment-saga' }], redirects: [{ from: 'future-agi/sql-analyst', to: 'future-agi/first-agent' }] };
+  const unlisted = unlistedEntries(registry).map((e) => e.id);
+  assert.equal(unlisted.length, 24);
+  for (const id of ['first-agent', 'payment-saga', 'sql-analyst']) assert.ok(!unlisted.includes(id), id);
+  assert.equal(catalogueRef('first-agent'), 'future-agi/first-agent');
 });

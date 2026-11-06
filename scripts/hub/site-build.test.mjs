@@ -73,6 +73,7 @@ test('the fixture build: entry, tombstone, redirect, legacy and publisher pages'
   const { dist, done } = await build('fixture', JSON.parse(readFileSync(FIXTURE, 'utf8')));
   try {
     const first = page(dist, 'hub/future-agi/first-agent');
+    const browse = page(dist, 'hub');
     for (const text of ['Confirmed in review', 'Reviewed by Future AGI', 'omega hub add hub:future-agi/first-agent@1.0.0', 'Discuss on Discord',
       'https://discord.com/invite/n2tCUKBkAw', 'Like on Future AGI', 'https://app.example.com/dashboard/hub/future-agi/first-agent?report=1',
       'Maintainer pick', 'Checked live with', 'Remixes (1)', 'from commit']) assert.ok(first.includes(text), `first-agent: ${text}`);
@@ -86,9 +87,9 @@ test('the fixture build: entry, tombstone, redirect, legacy and publisher pages'
     assert.ok(page(dist, 'hub/someone/thing').includes('Removed by Future AGI: security issue'));
     assert.equal(refreshTo(page(dist, 'hub/acme-labs/old-csv')), '/hub/acme-labs/csv-answers');
     assert.equal(refreshTo(page(dist, 'hub/first-agent')), '/hub/future-agi/first-agent');
-    assert.equal(refreshTo(page(dist, 'hub/notes-plugin')), '/hub');
+    assert.equal(refreshTo(page(dist, 'hub/notes-plugin')), '/hub#notes-plugin');
+    assert.ok(browse.includes('id="notes-plugin" data-catalogue'), 'the legacy anchor exists on /hub');
     assert.equal(refreshTo(page(dist, 'hub/makers')), '/hub/publishers');
-    const browse = page(dist, 'hub');
     assert.ok(browse.includes('Maintainer picks'));
     assert.match(browse, /<li class="hub-card" data-card data-ref="sam-dev\/notes-tools" hidden/);
     for (const handle of ['acme-labs', 'future-agi', 'sam-dev']) assert.ok(existsSync(path.join(dist, 'hub', 'publishers', handle, 'index.html')), handle);
@@ -103,12 +104,16 @@ test('the fixture build: entry, tombstone, redirect, legacy and publisher pages'
   } finally { await done(); }
 });
 
-test('a build with no registry data succeeds and says the registry is not connected', { skip }, async () => {
+test('a build with no registry data succeeds, lists the omega hub/ entries on /hub and says the registry is Coming soon', { skip }, async () => {
   const { dist, done } = await build('empty', null);
   try {
-    assert.ok(page(dist, 'hub').includes('The Hub registry is not connected to this build'));
-    assert.ok(page(dist, 'hub/submit').includes('The Hub registry is not connected to this build'));
-    assert.equal(refreshTo(page(dist, 'hub/first-agent')), '/hub');
+    const browse = page(dist, 'hub');
+    assert.equal((browse.match(/data-catalogue="/g) ?? []).length, 27);
+    assert.ok(browse.includes('id="first-agent" data-catalogue'));
+    assert.doesNotMatch(browse, /not connected/i);
+    assert.ok(page(dist, 'hub/submit').includes('Coming soon'));
+    assert.doesNotMatch(page(dist, 'hub/submit'), /not connected/i);
+    assert.equal(refreshTo(page(dist, 'hub/first-agent')), '/hub#first-agent');
     assert.ok(!existsSync(path.join(dist, 'hub', 'future-agi')));
     assert.ok(!page(dist, 'hub').includes('data-hub-sample'), 'no data is not sample data');
   } finally { await done(); }
@@ -153,13 +158,12 @@ test('text nobody reviews (a publisher name and bio) cannot leave the JSON-LD el
   } finally { await done(); }
 });
 
-test('a production build fails on any Hub data but a live read of a public registry: fixture, local demo, saved file, none', { skip }, async () => {
+test('a production build fails on any Hub data but a live read of a public registry: fixture, local demo, saved file', { skip }, async () => {
   const demo = { registry: 'http://127.0.0.1:8740/omega-hub/v1', app: 'http://127.0.0.1:8742/dashboard/hub' };
   const cases = [
     ['fixture', JSON.parse(readFileSync(FIXTURE, 'utf8')), { kind: 'fixture' }, /the data is the test fixture/],
     ['demo', liveSnapshot(demo), { kind: 'registry', url: demo.registry }, /registry that is not public/],
-    ['file', liveSnapshot(), { kind: 'file' }, /not read from a registry \(source: file\)/],
-    ['none', null, undefined, /there is no registry data/]
+    ['file', liveSnapshot(), { kind: 'file' }, /not read from a registry \(source: file\)/]
   ];
   for (const [name, snapshot, source, why] of cases) {
     const { result, output, work } = await astroBuild(`prod-${name}`, snapshot, { source, production: true });
@@ -170,6 +174,17 @@ test('a production build fails on any Hub data but a live read of a public regis
       assert.ok(!existsSync(path.join(work, 'dist', 'hub', 'index.html')), `${name}: a Hub page was written`);
     } finally { await rm(work, { recursive: true, force: true }); }
   }
+});
+
+test('a production build with no registry configured and no data succeeds: the omega hub/ entries and Coming soon', { skip }, async () => {
+  const { dist, done } = await build('prodnone', null, { production: true });
+  try {
+    const browse = page(dist, 'hub');
+    assert.equal((browse.match(/data-catalogue="/g) ?? []).length, 27);
+    assert.ok(browse.includes('The Omega Hub registry is Coming soon.'));
+    assert.ok(page(dist, 'hub/submit').includes('Coming soon'));
+    assert.ok(!browse.includes('data-hub-sample'));
+  } finally { await done(); }
 });
 
 test('a production build of a live public registry read renders the Hub with no sample notice', { skip }, async () => {

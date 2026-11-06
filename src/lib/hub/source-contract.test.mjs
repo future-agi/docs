@@ -7,7 +7,7 @@ import ts from 'typescript';
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
 test('changed Astro templates and their processed scripts parse without a site build', async () => {
-  const paths = ['../../pages/hub/index.astro', '../../pages/hub/submit.astro', '../../pages/hub/[publisher]/[name].astro', '../../pages/404.astro', '../../layouts/HubLayout.astro', ...['EntryView', 'UseThis', 'KeysNeeded', 'DisclosurePanel', 'Evidence', 'CastPlayer', 'HubCard'].map((n) => `../../components/hub/${n}.astro`)];
+  const paths = ['../../pages/hub/index.astro', '../../pages/hub/submit.astro', '../../pages/hub/[publisher]/[name].astro', '../../pages/404.astro', '../../layouts/HubLayout.astro', ...['EntryView', 'UseThis', 'KeysNeeded', 'DisclosurePanel', 'Evidence', 'CastPlayer', 'HubCard', 'CatalogueCard', 'NotConnected'].map((n) => `../../components/hub/${n}.astro`)];
   for (const path of paths) {
     const source = read(path);
     const result = await transform(source, { filename: path });

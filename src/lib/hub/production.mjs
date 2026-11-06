@@ -8,6 +8,11 @@
  *   - scripts/hub/fetch-registry.mjs fails (exit 1) instead of keeping what is there;
  *   - src/lib/hub/data.ts throws while the build loads the data, so `astro build` fails too.
  * Local builds are not production builds and keep working as before (OMEGA_HUB_FIXTURE=1 for sample data).
+ *
+ * One state is not refused: no registry configured (OMEGA_HUB_REGISTRY empty) and no data loaded. The Omega Hub
+ * registry is then Coming soon, and /hub lists the omega repository's hub/ entries (catalogue.mjs) with a visible
+ * label, so the deploy does not stop for want of a registry. A registry that is configured is held to every check
+ * here, and so is any data that is loaded.
  */
 
 const ON = /^(1|true|yes|on)$/i;
@@ -15,6 +20,8 @@ const flag = (value) => ON.test(String(value ?? '').trim());
 
 /** True when this is a production build: OMEGA_HUB_PRODUCTION is 1, true, yes or on. */
 export const productionBuild = (env = process.env) => flag(env?.OMEGA_HUB_PRODUCTION);
+/** True when no registry is configured: OMEGA_HUB_REGISTRY is missing or blank. */
+export const registryUnset = (env = process.env) => !String(env?.OMEGA_HUB_REGISTRY ?? '').trim();
 /** True when a local build asks for the test fixture: OMEGA_HUB_FIXTURE is 1, true, yes or on. */
 export const fixtureBuild = (env = process.env) => flag(env?.OMEGA_HUB_FIXTURE);
 
@@ -91,6 +98,8 @@ export function productionDataProblem(loaded) {
 /** Throws when this is a production build and `loaded` cannot be shown; returns `loaded` otherwise. */
 export function assertProductionData(loaded, env = process.env) {
   if (!productionBuild(env)) return loaded;
+  // No registry configured and no data: Coming soon plus the repository entries, not a failed build (see the header).
+  if (!loaded?.connected && !loaded?.fixture && registryUnset(env)) return loaded;
   const problem = productionDataProblem(loaded);
   if (problem) {
     throw new Error(`hub: OMEGA_HUB_PRODUCTION is set and ${problem}. A production build renders only an export fetched from the `

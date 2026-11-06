@@ -1,10 +1,12 @@
 /**
  * The Hub data a build renders: the registry export (`omega-hub-registry/v1`) and the per-entry reads,
  * from OMEGA_HUB_DATA_DIR (default src/data/omega-hub). See registry.mjs for the layout.
- * With no data, `hub.connected` is false and every Hub page shows the "not connected" state. Data from the
- * test fixture has `hub.fixture` true, and every Hub page says it shows sample data.
+ * With no data, `hub.connected` is false: /hub lists the omega repository's hub/ entries (catalogue.mjs) and
+ * the registry-only pages say the registry is Coming soon. Data from the test fixture has `hub.fixture` true,
+ * and every Hub page says its registry rows are sample data.
  * A production build (OMEGA_HUB_PRODUCTION=1) fails here unless the data is a live read of a public
- * registry (production.mjs): it never ships the fixture, a saved or local snapshot, or "not connected".
+ * registry (production.mjs): it never ships the fixture or a saved or local snapshot. With no registry
+ * configured and no data it builds the Coming-soon state (the repository entries on /hub) instead of failing.
  */
 import { assertProductionData } from './production.mjs';
 import { dataDirOf, loadRegistry } from './registry.mjs';

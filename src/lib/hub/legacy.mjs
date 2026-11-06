@@ -17,11 +17,13 @@ export const LEGACY_PUBLISHER = 'future-agi';
 
 /**
  * Where each old /hub/<id> goes: the entry page when the registry lists `future-agi/<id>` (or a tombstone
- * or a redirect stands at that reference), else the browse page, so an old link never lands on a 404.
+ * or a redirect stands at that reference); else the entry's card on /hub (`/hub#<id>`) when /hub lists it
+ * from the omega repository (`catalogueIds`, see catalogue.mjs); else the browse page. An old link never
+ * lands on a 404, and never loses the entry while /hub shows it.
  */
-export function legacyRedirects(knownRefs = new Set()) {
+export function legacyRedirects(knownRefs = new Set(), catalogueIds = new Set()) {
   return LEGACY_IDS.map((id) => {
     const ref = `${LEGACY_PUBLISHER}/${id}`;
-    return { id, to: knownRefs.has(ref) ? `/hub/${ref}` : '/hub' };
+    return { id, to: knownRefs.has(ref) ? `/hub/${ref}` : catalogueIds.has(id) ? `/hub#${id}` : '/hub' };
   });
 }

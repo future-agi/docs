@@ -1,10 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { applySiteNotes } from './site-notes.mjs';
+import { sitePolicy } from './site-policy.mjs';
+import { restoreHubCapture } from './hub-site.mjs';
 
 const newStats = () => ({ siteNotes: { applied: [], missing: [] } });
 const siteText = 'The whole site, the Omega pages and the Future AGI platform pages together, is available to coding agents as ' +
   '[/llms.txt](/llms.txt) (an index of every page) and [/llms-full.txt](/llms-full.txt) (the full text).';
+const SLUG = 'how-to/tools/use-the-omega-hub';
+const PAGE = new URL('../../../src/pages/docs/omega/how-to/tools/use-the-omega-hub.mdx', import.meta.url);
+
+// The source wording as the converter hands it over, before the site's Hub notes.
+const SOURCE = [
+  "While the Hub is in its staged rollout, [sign in first](#if-something-goes-wrong). Your token goes only to the registry you chose.",
+  "| `The Omega Hub at ... is not open to everyone yet` | The Hub is in its staged rollout and the request carried no Hub token | Create a token in the app's Hub settings, run `omega hub login --registry <url> --token-stdin`, then run the command again |",
+  "| `... has not admitted your organisation yet` | Your token's organisation is not in the Hub's current rollout stage | Ask your Future AGI contact for early access |"
+].join('\n');
+const HUB_CAPTURE = ['```text', '$ omega hub add cafe-chat-page', 'It imports packages/core.', '```', '',
+  '- ' + sitePolicy.texts['spot3.hub-npm-limit'].replace('../../get-started/installation.md', '/docs/omega/get-started/installation'), '',
+  sitePolicy.texts['spot3.row211']].join('\n');
 
 test('index note replaces the current Omega Markdown claim with the whole-site endpoints', () => {
   const stats = newStats();
@@ -39,24 +54,22 @@ test('site notes leave unrelated pages unchanged', () => {
   assert.deepEqual(stats.siteNotes, { applied: [], missing: [] });
 });
 
-import { sitePolicy } from './site-policy.mjs';
-
 test('Hub capture normalization, disclosure and final troubleshooting row are explicit', () => {
   const input = ['## Check that it works', '', '```text', '$ omega hub add cafe-chat-page',
     'It imports @future-agi/omega-core. Run from your checkout.', '```', '', '## Limits', '',
     '- The CLI and shipped libraries are available on npm, but these checkout-backed Hub entries use workspace imports.', '',
-    '| `It imports @future-agi/omega-core, which ... cannot resolve` | Missing packages | Use the checkout |'].join('\n');
+    '| `It imports @future-agi/omega-core, which ... cannot resolve` | Missing packages | Use the checkout |', '', SOURCE].join('\n');
   const options = { workspaceDirs: new Map([['@omega/core', 'packages/core']]) };
-  const out = applySiteNotes('how-to/tools/use-the-omega-hub', input, newStats(), options);
+  const stats = newStats();
+  const out = applySiteNotes(SLUG, input, stats, options);
+  assert.deepEqual(stats.siteNotes, { applied: [SLUG, SLUG, SLUG, SLUG], missing: [] });
   assert.ok(out.includes(sitePolicy.texts['spot3.served-notice'] + '\n\n```text'));
   assert.match(out, /It imports packages\/core/);
-  assert.doesNotMatch(out, /@omega\/|It imports @future-agi/);
+  assert.doesNotMatch(out, /@omega\/|It imports @future-agi|staged rollout|early access/);
   assert.ok(out.includes(sitePolicy.texts['spot3.row211']));
   assert.ok(out.includes(sitePolicy.texts['spot3.hub-npm-limit'].replace('../../get-started/installation.md', '/docs/omega/get-started/installation')));
-  assert.equal(applySiteNotes('how-to/tools/use-the-omega-hub', out, newStats(), options), out);
+  assert.equal(applySiteNotes(SLUG, out, newStats(), options), out);
 });
-
-import { restoreHubCapture } from './hub-site.mjs';
 
 test('a shortened pinned Hub excerpt is restored from the actual pinned capture', () => {
   const short = '```text\n$ omega hub add cafe-chat-page\nNext: run it\n```';
@@ -68,9 +81,43 @@ test('a shortened pinned Hub excerpt is restored from the actual pinned capture'
 test('Hub current prepublication limit is replaced without inventing a new capture', () => {
   const input = ['```text', '$ omega hub add cafe-chat-page', 'It imports @omega/core.', '```', '',
     '- The CLI and shipped libraries are not on npm in this release (**Coming soon**), but these checkout-backed Hub entries use workspace imports.', '',
-    sitePolicy.texts['spot3.row211']].join('\n');
+    sitePolicy.texts['spot3.row211'], '', SOURCE].join('\n');
   const stats = newStats();
-  const out = applySiteNotes('how-to/tools/use-the-omega-hub', input, stats, { workspaceDirs: new Map([['@omega/core', 'packages/core']]) });
+  const out = applySiteNotes(SLUG, input, stats, { workspaceDirs: new Map([['@omega/core', 'packages/core']]) });
   assert.deepEqual(stats.siteNotes.missing, []);
   assert.ok(out.includes(sitePolicy.texts['spot3.hub-npm-limit'].replace('../../get-started/installation.md', '/docs/omega/get-started/installation')));
+});
+
+test('the Hub guide notes drop the staged-rollout and early-access wording and keep the CLI messages', () => {
+  const stats = newStats();
+  const out = applySiteNotes(SLUG, SOURCE + '\n\n' + HUB_CAPTURE, stats);
+  assert.deepEqual(stats.siteNotes, { applied: [SLUG, SLUG, SLUG, SLUG], missing: [] });
+  assert.doesNotMatch(out, /staged rollout|early access|rollout stage/i);
+  assert.ok(out.includes('`The Omega Hub at ... is not open to everyone yet`'));
+  assert.ok(out.includes('`... has not admitted your organisation yet`'));
+  assert.ok(out.includes('[sign in first](#if-something-goes-wrong). Your token goes only to the registry you chose.'));
+  assert.ok(out.includes("Create a token in the app's Hub settings (Coming soon in Future AGI), run `omega hub login"));
+});
+
+test('a Hub guide whose source changed fails loudly: each note reports the missing text', () => {
+  const stats = newStats();
+  applySiteNotes(SLUG, 'The Omega page was rewritten.', stats);
+  assert.deepEqual(stats.siteNotes, { applied: [], missing: [SLUG + ': capture, row211, npm-limit', SLUG, SLUG, SLUG] });
+});
+
+test('the notes touch only the Hub guide', () => {
+  const stats = newStats();
+  assert.equal(applySiteNotes('how-to/tools/other', SOURCE, stats), SOURCE);
+  assert.deepEqual(stats.siteNotes, { applied: [], missing: [] });
+});
+
+test('the checked-in Hub guide is the sync output: every note already applied, none of the old wording left', () => {
+  const page = readFileSync(PAGE, 'utf8');
+  assert.doesNotMatch(page, /staged rollout|early access|rollout stage/i);
+  const stats = newStats();
+  assert.equal(applySiteNotes(SLUG, page, stats), page, 'applying the notes again changes nothing');
+  assert.deepEqual(stats.siteNotes.applied, [SLUG], 'capture normalization still verifies the approved bytes');
+  assert.deepEqual(stats.siteNotes.missing, [SLUG, SLUG, SLUG], 'the old text is gone: the page was already rewritten');
+  assert.ok(page.includes('Until the Hub is open to everyone, it answers only the organisations it has admitted, signed in with a Hub token, so [sign in first](#if-something-goes-wrong).'));
+  assert.ok(page.includes('| Ask your Future AGI contact to have it admitted |'));
 });
