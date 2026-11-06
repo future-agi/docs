@@ -1,56 +1,36 @@
 /**
- * @module omega/lib/npm-names
- *
- * Omega's workspace packages are called `@omega/<name>` inside the Omega repository, but the npm
- * scope `@omega` belongs to a third party. What Omega publishes under is recorded in its
- * `release/distribution.json` (snapshot: ./npm-distribution.json): the CLI is `@future-agi/omega`
- * and every shipped library is `@future-agi/omega-<name>`. The docs must show the published names.
- *
- * `mapPackageNames` rewrites every occurrence of a RECORDED package name in a piece of generated
- * text: module specifiers (imports, re-exports, `require`, dynamic and type imports), install
- * commands, inline code, headings, tables, link text, frontmatter and reference metadata. Only the
- * `@omega/<name>` prefix changes; an export subpath, a version tag or a `#symbol` suffix is kept.
- *
- * Nothing is invented. A package with no recorded publish name (it is not in `ship`) stays as it is
- * and is reported as UNMAPPED, and so do scope mentions that are not a package name (`@omega/*`,
- * `@omega/...`), which are reported separately. The served npm-name guard is not relaxed: those
- * tokens remain visible to it, so their source owner has to reword or hold them.
+ * Recorded npm coordinates for published consumers, manifest-derived paths for checkout examples,
+ * and explicit release wording for packages absent from ship. No publication names are invented.
+ * The distribution pin is independent of the docs source pin; future ship additions map normally.
  */
 import { readFileSync } from 'node:fs';
+import { mapCheckoutNames } from './npm-checkout.mjs';
+export { readWorkspaceDirs } from './npm-checkout.mjs';
 
-// This naming decision is newer than some pinned docs sources. Keep the source pin
-// independent of the naming pin; do not silently use a developer's live checkout.
 export const distribution = JSON.parse(readFileSync(new URL('./npm-distribution.json', import.meta.url), 'utf8'));
-
-/** `@omega/<name>` -> published name, for the CLI and each shipped library. */
-export const npmNames = new Map([
-  [distribution.ship.cli, distribution.names.npm],
-  ...distribution.ship.libraries.map((name) => [name, `${distribution.names.npm}-${name.slice('@omega/'.length)}`])
+const namesFor = (d) => new Map([
+  [d.ship.cli, d.names.npm],
+  ...d.ship.libraries.map((name) => [name, `${d.names.npm}-${name.slice('@omega/'.length)}`])
 ]);
-
+export const npmNames = namesFor(distribution);
 const NAME = '[a-z0-9]+(?:-[a-z0-9]+)*';
-// A token starts where no identifier character precedes it. The escape clause lets `\n@omega/core`
-// match inside JSON or JS string source, where the character before the `@` is the `n` of `\n`.
 const BEFORE = String.raw`(?:(?<![A-Za-z0-9_@])|(?<=\\[nrt]))`;
-// The name must end the package name: `@omega/core-*`, `@omega/core_x` and `@omega/core-` are not `@omega/core`.
 const PACKAGE = new RegExp(`${BEFORE}@omega/(${NAME})(?![A-Za-z0-9_*-])`, 'g');
-// What the served npm-name guard looks for (scripts/tools/served-npm-names-check.mjs).
 const GUARD_TOKEN = /@omega\/[^\s<>"'`\\]*/gi;
+const bare = (name) => name.replace(/-provider$/, ' provider');
+const unpublished = (name) => `the ${bare(name)} package, which is not published to npm in this release`;
+const comment = (name) => `// the ${bare(name)} package is not published to npm in this release and is built from the omega repo`;
 
-/** A fresh report: how many names were mapped, and which tokens are left, with the places they occur. */
 export function newNameReport() {
   return { mapped: 0, unmapped: new Map(), scope: new Map(), other: new Map() };
 }
-
 const note = (table, key, where) => {
   if (!table.has(key)) table.set(key, new Set());
   table.get(key).add(where);
 };
 
-/** Classify a token the guard would flag that `mapPackageNames` left alone. */
 export function classifyRemaining(token) {
   const match = new RegExp(`^@omega/(${NAME})(?![A-Za-z0-9_*-])`).exec(token);
-  // A recorded name that is still here is glued to a word (`x@omega/core`): not a package of its own.
   if (match) return { kind: npmNames.has(`@omega/${match[1]}`) ? 'other' : 'unmapped', key: `@omega/${match[1]}` };
   if (/^@omega\/(?:$|[*.,:;)\]}$])/.test(token)) {
     const interpolated = /^@omega\/\$\{[^}]*\}?/.exec(token);
@@ -60,17 +40,41 @@ export function classifyRemaining(token) {
   return { kind: 'other', key: token };
 }
 
-/**
- * Map the recorded package names in `text`. With a `report`, count what was mapped and list what
- * remains (`where` names the page or file for that list). Idempotent: published names contain no `@omega/`.
- */
-export function mapPackageNames(text, { report = null, where = '' } = {}) {
-  if (typeof text !== 'string' || !/@omega\//i.test(text)) return text;
-  const out = text.replace(PACKAGE, (whole, name) => {
-    const mapped = npmNames.get(`@omega/${name}`);
-    if (mapped === undefined) return whole;
-    if (report) report.mapped += 1;
-    return mapped;
+/** Text mapper; context is prose (default), sidebar, or shard. Checkout rules take precedence. */
+export function mapPackageNames(text, options = {}) {
+  if (typeof text !== 'string' || !/@(?:omega\/|future-agi\/omega)/i.test(text)) return text;
+  const { report = null, where = '', context = 'prose' } = options;
+  const names = options.distribution ? namesFor(options.distribution) : npmNames;
+  const recordUnpublished = (name) => { if (report) note(report.unmapped, `@omega/${name}`, where); };
+  let out = mapCheckoutNames(text, { ...options, names });
+  if (context === 'prose') {
+    // Replace the entire declaration, including multiline imports, never a partial import statement.
+    out = out.replace(/^[ \t]*(?:import|export)\s+(?:(?!\n\s*```)[\s\S])*?['"]@omega\/([a-z0-9-]+)(?:\/[^'"\n]*)?['"][ \t]*;?[ \t]*(?=\n|$)/gm,
+      (whole, name) => {
+        if (names.has(`@omega/${name}`)) return whole;
+        recordUnpublished(name);
+        return comment(name);
+      });
+    out = out.replace(/^.*(?:require|import)\(['"`]@omega\/([a-z0-9-]+)(?:\/[^'"`\n]*)?['"`]\).*$/gm,
+      (whole, name) => {
+        if (names.has(`@omega/${name}`)) return whole;
+        recordUnpublished(name);
+        return comment(name);
+      });
+  }
+  // A scope wildcard describes a set of checkout packages, not an installable npm name.
+  out = out.replace(new RegExp(`${BEFORE}@omega/(?:\\*|\\.{3}|\\$\\{[^}]+\\}|(?=[\\s\x60"'.,;)\\]]|$))`, 'g'), (token) => {
+    if (report) note(report.scope, token, where);
+    return 'Omega workspace packages';
+  });
+  out = out.replace(PACKAGE, (whole, name) => {
+    const mapped = names.get(`@omega/${name}`);
+    if (mapped !== undefined) {
+      if (report) report.mapped += 1;
+      return mapped;
+    }
+    recordUnpublished(name);
+    return context === 'prose' ? unpublished(name) : name;
   });
   if (report) {
     for (const token of out.match(GUARD_TOKEN) ?? []) {
@@ -81,7 +85,7 @@ export function mapPackageNames(text, { report = null, where = '' } = {}) {
   return out;
 }
 
-/** A copy of a JSON-like value with every string value mapped (object keys are not touched). */
+/** Map string values, not object keys. Headings' ids and source/provenance paths remain untouched. */
 export function mapPackageNamesDeep(value, options = {}) {
   if (typeof value === 'string') return mapPackageNames(value, options);
   if (Array.isArray(value)) return value.map((item) => mapPackageNamesDeep(item, options));
@@ -91,7 +95,6 @@ export function mapPackageNamesDeep(value, options = {}) {
   return value;
 }
 
-/** Report lines for a sync: counts, then each remaining token with up to `limit` places. */
 export function describeNameReport(report, limit = 6) {
   const places = (set) => {
     const list = [...set].sort();
@@ -99,8 +102,8 @@ export function describeNameReport(report, limit = 6) {
   };
   const lines = [`${report.mapped} package-name occurrence(s) mapped to the recorded publish names`];
   const sections = [
-    ['unmapped', 'UNMAPPED (no recorded publish name; left as written)'],
-    ['scope', 'scope mention(s) that are not a package name (left as written)'],
+    ['unmapped', 'UNPUBLISHED (absent from ship; release wording or bare name)'],
+    ['scope', 'scope mention(s) described as Omega workspace packages'],
     ['other', 'other @omega/ token(s) (left as written)']
   ];
   for (const [kind, label] of sections) {

@@ -38,7 +38,7 @@ import { escapeMdxText, plainText } from './lib/inline.mjs';
 import { applyExclusions, excludedLinks, excludedSlugs, isExcluded } from './lib/excluded.mjs';
 import { createLinkRewriter, newLinkReport } from './lib/links.mjs';
 import { buildNavigation, navigationModule } from './lib/nav.mjs';
-import { describeNameReport, mapPackageNamesDeep, newNameReport } from './lib/npm-names.mjs';
+import { describeNameReport, mapPackageNamesDeep, newNameReport, readWorkspaceDirs } from './lib/npm-names.mjs';
 import { buildOmegaSite, omegaCommit, readOmegaSite } from './lib/omega-site.mjs';
 import { applyOutput, compareOutput, writeStaged } from './lib/output.mjs';
 import { badgeFields, describe, endsWithColon, firstProse, loadBadgeWording, metaDescription } from './lib/page-meta.mjs';
@@ -217,7 +217,8 @@ async function main() {
     // anything is derived from them, so the lead still matches the body, a heading's id follows
     // its text and the sidebar, the frontmatter and every anchor agree. See lib/npm-names.mjs.
     const nameReport = newNameReport();
-    const pages = omegaPages.map((page) => mapPackageNamesDeep(page, { report: nameReport, where: page.slug }));
+    const workspaceDirs = readWorkspaceDirs(omegaDir);
+    const pages = omegaPages.map((page) => mapPackageNamesDeep(page, { workspaceDirs, report: nameReport, where: page.slug }));
     const routes = planRoutes(pages);
     // Cookbook recipes are titled and referred to by name on this site, not by list number.
     for (const page of pages) if (isRecipeSlug(page.slug)) page.title = recipeTitle(page.title);
@@ -319,9 +320,11 @@ async function main() {
       await copyFile(path.join(siteDir, ...asset.split('/')), target);
     }
 
-    const navigation = await buildNavigation({ omegaDir, pages, hrefOf: (slug) => routes.get(slug).href, emptySlugs, excludedSlugs: excludedSlugs() });
+    const navPages = omegaPages.map((page) => ({ ...page, title: mapPackageNamesDeep(page.title, { workspaceDirs, context: 'sidebar' }) }));
+    for (const page of navPages) if (isRecipeSlug(page.slug)) page.title = recipeTitle(page.title);
+    const navigation = await buildNavigation({ omegaDir, pages: navPages, hrefOf: (slug) => routes.get(slug).href, emptySlugs, excludedSlugs: excludedSlugs() });
     // The sidebar labels come from Omega's own NAV as well as from page titles.
-    const sections = mapPackageNamesDeep(navigation.sections, { report: nameReport, where: 'sidebar' });
+    const sections = mapPackageNamesDeep(navigation.sections, { workspaceDirs, context: 'sidebar', report: nameReport, where: 'sidebar' });
     await writeStaged(stage, NAV_FILE, navigationModule({ sections, repo: REPO, commit: info.commit }));
 
     const excluded = pages.filter((page) => isExcluded(page.slug)).map((page) => page.slug);

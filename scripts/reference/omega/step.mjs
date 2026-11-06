@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { LANGS } from '../../../src/lib/reference/load.mjs';
-import { describeNameReport, mapPackageNames, mapPackageNamesDeep, newNameReport } from '../../omega/lib/npm-names.mjs';
+import { describeNameReport, mapPackageNames, mapPackageNamesDeep, newNameReport, readWorkspaceDirs } from '../../omega/lib/npm-names.mjs';
 import { sha256 } from '../lib/model.mjs';
 import { OMEGA_INDEX, OMEGA_REPO, isOmegaShard, readOmegaIndex, readOmegaShards, short } from './drift.mjs';
 
@@ -64,13 +64,27 @@ export function runExtractor({ omegaDir, outDir, surfaceDir, env = process.env }
  * `registry.name`, module and symbol import paths, signatures, readme and doc text, diagnostics. The text is
  * edited, not re-serialized, so the extractor's one-element-per-line layout is kept byte for byte; the result
  * must parse to exactly the original's string values mapped (a package name in an object KEY, or any other
- * change, throws). Packages with no recorded name (`@omega/hub`) stay as they are and are reported UNMAPPED.
- * Provenance (`source`, `hashes`) holds no package names and is untouched.
+ * change, throws). Packages absent from ship use bare names; checkout contexts use manifest-derived paths.
+ * JSON strings are decoded before mapping so escaped Markdown/code retains its context. Provenance
+ * (`source`, `hashes`) holds no package names and is untouched.
  */
-export function mapShardText(text, { report = null, where = '' } = {}) {
-  if (!/@omega\//i.test(text)) return text;
-  const mapped = mapPackageNames(text);
-  const expected = mapPackageNamesDeep(JSON.parse(text), { report, where });
+export function mapShardText(text, options = {}) {
+  const { report = null, where = '' } = options;
+  if (!/@(?:omega\/|future-agi\/omega)/i.test(text)) return text;
+  const policy = { ...options, context: 'shard' };
+  // Rewrite decoded JSON string tokens, keeping every byte outside changed strings (and escaping).
+  // Context such as a multiline package.json example is only visible after JSON decoding.
+  const mapped = text.replace(/"(?:[^"\\]|\\.)*"/g, (raw, offset) => {
+    if (!/@(?:omega\/|future-agi\/omega)/i.test(raw)) return raw;
+    const value = JSON.parse(raw);
+    const next = mapPackageNames(value, { ...policy, report: null });
+    if (next === value) return raw;
+    if (/^\s*:/.test(text.slice(offset + raw.length, offset + raw.length + 100))) {
+      throw new Error(`${where || 'shard'}: mapping the package names changed more than string values (a name in an object key?); refusing to write it`);
+    }
+    return JSON.stringify(next);
+  });
+  const expected = mapPackageNamesDeep(JSON.parse(text), { ...policy, report, where });
   if (!isDeepStrictEqual(JSON.parse(mapped), expected)) {
     throw new Error(`${where || 'shard'}: mapping the package names changed more than string values (a name in an object key?); refusing to write it`);
   }
@@ -83,7 +97,7 @@ export function mapShardText(text, { report = null, where = '' } = {}) {
  * under http/) is listed in `notRendered` and not copied. Each shard's text has its package names mapped
  * (mapShardText); `report` collects what was mapped and what has no recorded name.
  */
-export function collectExtracted(outDir, langs = LANGS, report = null) {
+export function collectExtracted(outDir, langs = LANGS, report = null, options = {}) {
   const files = new Map();
   const notRendered = [];
   const walk = (dir) => {
@@ -98,7 +112,7 @@ export function collectExtracted(outDir, langs = LANGS, report = null) {
       }
       if (!isOmegaShard(shard) || !shard.package?.id || shard.package.language !== parts[0]) { notRendered.push(file); continue; }
       const original = readFileSync(p, 'utf8');
-      const text = mapShardText(original, { report, where: file });
+      const text = mapShardText(original, { ...options, report, where: file });
       files.set(file, { text, shard: text === original ? shard : JSON.parse(text) });
     }
   };
@@ -181,7 +195,7 @@ export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, check 
     const t0 = Date.now();
     const { skipped } = runExtractor({ omegaDir, outDir: join(tmp, 'out'), surfaceDir: join(tmp, 'api-surface'), env });
     const names = newNameReport();
-    const extracted = collectExtracted(join(tmp, 'out'), LANGS, names);
+    const extracted = collectExtracted(join(tmp, 'out'), LANGS, names, { workspaceDirs: readWorkspaceDirs(omegaDir) });
     for (const [f, { shard }] of extracted.files) {
       if (shard.source.commit !== info.commit) throw new Error(`${f} records commit ${short(shard.source.commit)}, but the checkout is at ${short(info.commit)}`);
     }

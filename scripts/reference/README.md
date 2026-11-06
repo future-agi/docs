@@ -13,7 +13,9 @@ package), from two sources:
   workspace package name (`@omega/<name>`, a scope that belongs to a third party)
   is written as its publish name (`@future-agi/omega`, `@future-agi/omega-<name>`),
   by the same mapping the docs sync uses (`scripts/omega/lib/npm-names.mjs`). A
-  package with no recorded name stays as written and is printed as `UNMAPPED`.
+  package absent from ship uses its bare name and is reported as `UNPUBLISHED`.
+  Checkout examples use directories derived from the synced workspace manifests;
+  JSON strings are decoded before mapping and the extractor layout is retained.
 
 The Omega shards must come from the commit in `omega.lock.json`, the commit the
 Omega docs pages come from; `check:reference` fails otherwise. The automated
