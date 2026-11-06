@@ -27,7 +27,7 @@ const SITE_LLMS =
 const NOTES = [
   {
     slug: 'index',
-    replace: 'Every page is also served as Markdown, with `llms.txt`.',
+    replace: 'Every page is served as Markdown, with `llms.txt`.',
     with: SITE_LLMS
   },
   {
