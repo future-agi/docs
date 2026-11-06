@@ -270,7 +270,7 @@ async function main() {
     }
 
     for (const page of retained) {
-      const headings = await readHeadings(page.content, page.slug);
+      const headings = await readHeadings(page.content.replace(/^---\n[\s\S]*?\n---\n/, ''), page.slug);
       anchorMaps.set(page.slug, { map: new Map(), siteIds: new Set(headings.map((h) => h.slug)) });
       await writeStaged(stage, `${PAGES_DIR}/${page.slug}.mdx`, page.content);
     }

@@ -19,7 +19,8 @@ if (source.dirty || source.commit !== lock.commit) throw new Error('Presentation
 const pagesDir = path.join(root, 'src/pages/docs/omega');
 const workspaceDirs = readWorkspaceDirs(path.resolve(omegaArg));
 const setting = publicRepositorySetting();
-const readHeadings = await createHeadingReader();
+const compileHeadings = await createHeadingReader();
+const readHeadings = (text, slug) => compileHeadings(text.replace(/^---\n[\s\S]*?\n---\n/, ''), slug).catch((error) => { throw new Error(`${slug}: ${error.message}`); });
 const files = await listFiles(pagesDir);
 const staged = new Map();
 const anchors = new Map();
