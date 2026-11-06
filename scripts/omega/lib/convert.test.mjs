@@ -229,6 +229,7 @@ test('anchor preservation leaves examples and arbitrary HTML escaped or in code'
   const { out } = convert([
     '```html', '<a id="fenced-alias"></a>', '```', '',
     '`<a id="inline-alias"></a>`', '',
+    '`multiline code', '<a id="multiline-alias"></a>', 'ends here`', '',
     '<a id="event-alias" onclick="run()"></a>', '',
     '<a id="link-alias" href="/somewhere"></a>', '',
     '<a id="content-alias">visible text</a>', '',
@@ -238,6 +239,7 @@ test('anchor preservation leaves examples and arbitrary HTML escaped or in code'
   assert.match(out, /```html\n<a id="fenced-alias"><\/a>\n```/);
   assert.match(out, /`<a id="inline-alias"><\/a>`/);
   assert.match(out, /\\<a id="event-alias"/);
+  assert.match(out, /^  <a id="valid-alias"><\/a>$/m, 'list indentation is retained');
   const readPage = await createPageReader();
   const { ids } = await readPage(out, 'anchor-examples');
   assert.deepEqual([...ids], ['valid-alias']);

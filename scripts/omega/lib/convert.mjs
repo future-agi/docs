@@ -139,10 +139,10 @@ export function convertLines(lines, ctx) {
       continue;
     }
 
-    if (ANCHOR_ALIAS.test(line)) {
+    if (block.length === 0 && ANCHOR_ALIAS.test(line)) {
       flush();
       blankLine(out);
-      out.push(line.trim(), '');
+      out.push(line.trimEnd(), '');
       index += 1;
       continue;
     }
