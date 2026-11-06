@@ -16,6 +16,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { LANGS } from '../../../src/lib/reference/load.mjs';
 import { describeNameReport, mapPackageNames, mapPackageNamesDeep, newNameReport, readWorkspaceDirs } from '../../omega/lib/npm-names.mjs';
+import { packageNameContext } from '../../omega/lib/npm-context.mjs';
 import { sha256 } from '../lib/model.mjs';
 import { OMEGA_INDEX, OMEGA_REPO, isOmegaShard, readOmegaIndex, readOmegaShards, short } from './drift.mjs';
 
@@ -64,25 +65,39 @@ export function runExtractor({ omegaDir, outDir, surfaceDir, env = process.env }
  * `registry.name`, module and symbol import paths, signatures, readme and doc text, diagnostics. The text is
  * edited, not re-serialized, so the extractor's one-element-per-line layout is kept byte for byte; the result
  * must parse to exactly the original's string values mapped (a package name in an object KEY, or any other
- * change, throws). Packages absent from ship use bare names; checkout contexts use manifest-derived paths.
- * JSON strings are decoded before mapping so escaped Markdown/code retains its context. Provenance
+ * change, throws). Packages absent from ship use bare metadata names and context-aware Markdown in
+ * prose fields; checkout contexts use manifest-derived paths. JSON strings are decoded before mapping.
+ * Provenance
  * (`source`, `hashes`) holds no package names and is untouched.
  */
 export function mapShardText(text, options = {}) {
   const { report = null, where = '' } = options;
-  if (!/@(?:omega\/|future-agi\/omega)/i.test(text)) return text;
   const policy = { ...options, context: 'shard' };
-  // Rewrite decoded JSON string tokens, keeping every byte outside changed strings (and escaping).
-  // Context such as a multiline package.json example is only visible after JSON decoding.
-  const mapped = text.replace(/"(?:[^"\\]|\\.)*"/g, (raw, offset) => {
-    if (!/@(?:omega\/|future-agi\/omega)/i.test(raw)) return raw;
+  // Track only JSON containers/keys: prose fields use Markdown policy, type/specifier fields
+  // stay bare. Decode individual string values without reserializing the extractor's layout.
+  const stack = [];
+  const valueContext = () => {
+    const parent = stack.at(-1);
+    return parent?.kind === '{' ? packageNameContext(parent.key, parent.context) : parent?.context ?? 'shard';
+  };
+  const mapped = text.replace(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]/g, (raw) => {
+    const parent = stack.at(-1);
+    if (raw === '{' || raw === '[') {
+      stack.push({ kind: raw, context: valueContext(), key: '', wantsKey: raw === '{' });
+    } else if (raw === '}' || raw === ']') stack.pop();
+    else if (raw === ',' && parent?.kind === '{') parent.wantsKey = true;
+    if (!raw.startsWith('"')) return raw;
     const value = JSON.parse(raw);
-    const next = mapPackageNames(value, { ...policy, report: null });
-    if (next === value) return raw;
-    if (/^\s*:/.test(text.slice(offset + raw.length, offset + raw.length + 100))) {
-      throw new Error(`${where || 'shard'}: mapping the package names changed more than string values (a name in an object key?); refusing to write it`);
+    if (parent?.wantsKey) {
+      parent.key = value;
+      parent.wantsKey = false;
+      if (mapPackageNames(value, { ...policy, report: null }) !== value) {
+        throw new Error(`${where || 'shard'}: mapping the package names changed more than string values (a name in an object key?); refusing to write it`);
+      }
+      return raw;
     }
-    return JSON.stringify(next);
+    const next = mapPackageNames(value, { ...policy, context: valueContext(), report: null });
+    return next === value ? raw : JSON.stringify(next);
   });
   const expected = mapPackageNamesDeep(JSON.parse(text), { ...policy, report, where });
   if (!isDeepStrictEqual(JSON.parse(mapped), expected)) {

@@ -171,7 +171,7 @@ test('UNMAPPED: packages absent from ship get release wording and are reported w
   const report = newNameReport();
   const out = mapPackageNames(text, { report, where: 'integrations/tools/computer-use' });
   assert.match(out, /^\/\/ the computer-use provider package is not published to npm in this release and is built from the omega repo/m);
-  for (const name of ['hub', 'studio', 'agent-server', 'core-extra']) assert.ok(out.includes(`the ${name} package, which is not published to npm in this release`));
+  for (const name of ['hub', 'studio', 'agent-server', 'core-extra']) assert.ok(out.includes('`' + name + '`'));
   assert.match(out, /`@future-agi\/omega-studio-protocol` ships/);
   assert.doesNotMatch(out, /@omega\//);
   assert.deepEqual([...report.unmapped.keys()].sort(), ['@omega/agent-server', '@omega/computer-use-provider', '@omega/core-extra', '@omega/hub', '@omega/studio']);
@@ -274,7 +274,7 @@ test('unpublished rule follows ship, including future additions, and sidebar sta
     const full = `@omega/${name}`;
     assert.equal(npmNames.has(full), false);
     const display = name.replace(/-provider$/, ' provider');
-    assert.equal(mapPackageNames(full), `the ${display} package, which is not published to npm in this release`);
+    assert.equal(mapPackageNames(full), `the ${name} package, which is not published to npm in this release`);
     assert.equal(mapPackageNames(full, { context: 'sidebar' }), name);
     assert.equal(mapPackageNames(`import { x } from '${full}';`), `// the ${display} package is not published to npm in this release and is built from the omega repo`);
     assert.equal(mapPackageNames(`- **Import:** \x60import { x } from "${full}"\x60.`), `- **Import:** \x60// the ${display} package is not published to npm in this release and is built from the omega repo\x60.`);
@@ -298,4 +298,64 @@ test('an unpublished import never consumes an adjacent published declaration', (
 
 test('unpublished multiline imports are replaced by one comment, not a partial declaration', () => {
   assert.equal(mapPackageNames('import {\n  a,\n  b\n} from "@omega/hub";\nconst n = 1;'), '// the hub package is not published to npm in this release and is built from the omega repo\nconst n = 1;');
+});
+
+const phrase = (name) => `the ${name} package, which is not published to npm in this release`;
+const contextCases = [
+  ['title', '---\ntitle: "@omega/studio"\n---', '---\ntitle: "studio"\n---'],
+  ['heading', '## `@omega/studio` exports\n\n@omega/studio runs.', '## `studio` exports\n\n' + phrase('studio') + ' runs.'],
+  ['setext heading', '@omega/hub\n===\n\nUse @omega/hub.', 'hub\n===\n\nUse ' + phrase('hub') + '.'],
+  ['code span', 'Use `@omega/studio` and ``@omega/hub``.', 'Use `studio` and ``hub``.'],
+  ['table cell', '| @omega/studio | `@omega/hub` |\n\nUse @omega/studio.', '| studio | `hub` |\n\nUse ' + phrase('studio') + '.'],
+  ['table without edge pipes', 'Package | Notes\n--- | ---\n@omega/studio | @omega/hub', 'Package | Notes\n--- | ---\nstudio | hub'],
+  ['link text', 'See [@omega/studio](/studio) and [`@omega/hub`](/hub).', 'See [studio](/studio) and [`hub`](/hub).'],
+  ['reference link text', 'See [@omega/studio][studio].', 'See [studio][studio].'],
+  ['type reference', 'type Server = import("@omega/studio").Server;', 'type Server = import("studio").Server;'],
+  ['specifier reference', 'See `@omega/studio/client` and `@omega/computer-use-provider#Options`.', 'See `studio/client` and `computer-use-provider#Options`.'],
+  ['first prose mention', 'Use @omega/computer-use-provider.', 'Use ' + phrase('computer-use-provider') + '.'],
+  ['later prose mention', 'Use @omega/studio. Then @omega/studio runs.\n\nUse @omega/hub; @omega/hub validates.', 'Use ' + phrase('studio') + '. Then studio runs.\n\nUse ' + phrase('hub') + '; hub validates.'],
+  ['private sentence', '@omega/studio is `private: true`. Then @omega/studio runs.', 'studio is `private: true`. Then studio runs.'],
+  ['not-published sentence', '@omega/hub is not\npublished to npm. Then @omega/hub validates.', 'hub is not\npublished to npm. Then hub validates.'],
+  ['separate sentence is not a disclosure', 'Other code is private. Use @omega/hub.', 'Other code is private. Use ' + phrase('hub') + '.'],
+  ['import line', 'import { server } from "@omega/studio";', '// the studio package is not published to npm in this release and is built from the omega repo'],
+  ['fenced code', '~~~ts\nconst name = "@omega/studio";\n~~~\n\nUse @omega/studio.', '~~~ts\nconst name = "studio";\n~~~\n\nUse ' + phrase('studio') + '.']
+];
+for (const [context, before, after] of contextCases) {
+  test(`unpublished context rule: ${context}`, () => {
+    assert.equal(mapPackageNames(before), after);
+    assert.equal(mapPackageNames(after), after, 'idempotent');
+  });
+}
+
+test('unpublished context rule: sidebar labels are bare and retain code formatting', () => {
+  assert.equal(mapPackageNames('`@omega/computer-use-provider`', { context: 'sidebar' }), '`computer-use-provider`');
+});
+
+test('unpublished context rule: structured page titles and headings are not running prose', () => {
+  const lead = 'Use @omega/studio.';
+  const page = { title: '@omega/studio', lead, headings: [{ depth: 1, id: 'omegastudio', text: '@omega/studio' }], twin: '# @omega/studio\n\n' + lead + '\n\nThen @omega/studio runs.' };
+  const out = mapPackageNamesDeep(page);
+  assert.equal(out.title, 'studio');
+  assert.equal(out.headings[0].text, 'studio');
+  assert.equal(out.headings[0].id, 'omegastudio');
+  assert.equal(out.lead, 'Use ' + phrase('studio') + '.');
+  assert.equal(out.twin, '# studio\n\n' + out.lead + '\n\nThen studio runs.');
+  assert.equal(mapPackageNamesDeep(page).lead, out.lead, 'each page starts a fresh prose state');
+});
+
+test('unpublished context rule: legacy generated wording is reclassified without touching import comments', () => {
+  const input = ['---', 'title: "' + phrase('studio') + '"', '---', '',
+    'Use `' + phrase('studio') + '`.', '', phrase('studio') + ' runs. Then ' + phrase('studio') + ' stops.', '',
+    '`the computer-use provider package, which is not published to npm in this release`',
+    '// the computer-use provider package is not published to npm in this release and is built from the omega repo'].join('\n');
+  const expected = ['---', 'title: "studio"', '---', '', 'Use `studio`.', '',
+    phrase('studio') + ' runs. Then studio stops.', '', '`computer-use-provider`',
+    '// the computer-use provider package is not published to npm in this release and is built from the omega repo'].join('\n');
+  assert.equal(mapPackageNames(input), expected);
+  assert.equal(mapPackageNames(expected), expected);
+});
+
+test('unpublished context rule: direct type/specifier fields never become comments or prose', () => {
+  const out = mapPackageNamesDeep({ importPath: '@omega/studio/tools', importPaths: ['@omega/hub'], type: { text: 'import("@omega/studio").Server' } });
+  assert.deepEqual(out, { importPath: 'studio/tools', importPaths: ['hub'], type: { text: 'import("studio").Server' } });
 });
