@@ -31,13 +31,14 @@ export function mapCheckoutNames(text, { workspaceDirs = new Map(), names }) {
     return dir;
   };
   const asPaths = (line) => line.replace(token(), directory);
+  // A Markdown soft wrap can separate --filter from its argument. Map the complete text
+  // before line-specific rules, retaining whitespace, quoting, ellipses and negation.
+  const selectors = text.replace(new RegExp(`(--filter(?:=|\\s+)["']?(?:!?\\.\\.\\.)?!?)(${NAME})(?![A-Za-z0-9_*-])`, 'g'),
+    (_, prefix, name) => `${prefix}./${directory(name)}`);
   let fence = '';
-  return text.split('\n').map((original) => {
+  return selectors.split('\n').map((original) => {
     let line = original;
     if (/^\s*```/.test(line)) fence = fence ? '' : line;
-    // Preserve pnpm's dependency/dependent ellipses and negation, and shell quoting.
-    line = line.replace(new RegExp(`(--filter(?:=|\\s+)["']?(?:!?\\.\\.\\.)?!?)(${NAME})(?![A-Za-z0-9_*-])`, 'g'),
-      (_, prefix, name) => `${prefix}./${directory(name)}`);
     line = line.replace(new RegExp(`packages/(${NAME})`, 'g'), (_, name) => directory(name));
     if (/package\.json|pnpm-workspace/.test(fence) || /workspace:[*~^]|["'](?:name|dependencies|devDependencies|peerDependencies)["']\s*:/.test(line)) {
       line = asPaths(line);
