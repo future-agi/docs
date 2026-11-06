@@ -17,6 +17,8 @@ export const npmNames = namesFor(distribution);
 const NAME = '[a-z0-9]+(?:-[a-z0-9]+)*';
 const BEFORE = String.raw`(?:(?<![A-Za-z0-9_@])|(?<=\\[nrt]))`;
 const PACKAGE = new RegExp(`${BEFORE}@omega/(${NAME})(?![A-Za-z0-9_*-])`, 'g');
+// Include surrounding noun-phrase words so previews can extend them rather than duplicate them.
+const PACKAGE_PHRASE = new RegExp(`((?<![\\w])(?:[Tt]he|[Aa]n?|[Tt]his|[Tt]hat|[Ee]ach|[Ee]very|[Oo]ur|[Yy]our|[Ii]ts|[Mm]y|[Tt]heir)[ \\t]+)?${PACKAGE.source}([ \\t]+package\\b)?`, 'g');
 const GUARD_TOKEN = /@omega\/[^\s<>"'`\\]*/gi;
 const bare = (name) => name.replace(/-provider$/, ' provider');
 const unpublished = (name) => `the ${name} package, which is not published to npm in this release`;
@@ -107,23 +109,28 @@ export function mapPackageNames(text, options = {}) {
   const prose = context === 'prose' ? proseContext(out) : null;
   const seen = new Set();
   const previewSeen = new Set();
-  out = out.replace(PACKAGE, (whole, name, offset) => {
+  out = out.replace(PACKAGE_PHRASE, (whole, determiner = '', name, noun = '', offset) => {
+    const packageOffset = offset + determiner.length;
+    const tokenEnd = packageOffset + '@omega/'.length + name.length;
+    const surround = (value) => determiner + value + noun;
     const mapped = names.get(`@omega/${name}`);
     if (mapped !== undefined) {
       if (report) report.mapped += 1;
-      return mapped;
+      return surround(mapped);
     }
     recordUnpublished(name);
-    if (!prose || prose.isBare(offset) || /^[/#]/.test(out.slice(offset + whole.length))) return name;
-    const field = prose.descriptionAt(offset);
+    if (!prose || prose.isBare(packageOffset) || /^[/#]/.test(out.slice(tokenEnd))) return surround(name);
+    const field = prose.descriptionAt(packageOffset);
     // description is the page's lead; metaDescription is a separately displayed preview.
     const mentions = field?.key === 'metaDescription' ? previewSeen : seen;
     const first = !mentions.has(name);
     mentions.add(name);
-    if (!first || prose.disclosed(offset, name)) return name;
-    let wording = unpublished(name);
-    if (field && /^\s+[\w`*]/.test(out.slice(offset + whole.length))) wording += ',';
-    return field && prose.startsSentence(offset) ? 'T' + wording.slice(1) : wording;
+    if (!first || prose.disclosed(packageOffset, name)) return surround(name);
+    if (!field) return surround(unpublished(name));
+    // Preserve an existing determiner and package noun, adding only the missing words.
+    let wording = `${determiner || (prose.startsSentence(offset) ? 'The ' : 'the ')}${name}${noun || ' package'}, which is not published to npm in this release`;
+    if (/^\s+[\w`*]/.test(out.slice(offset + whole.length))) wording += ',';
+    return wording;
   });
   if (report) {
     for (const token of out.match(GUARD_TOKEN) ?? []) {
