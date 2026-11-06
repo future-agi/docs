@@ -210,6 +210,50 @@ test('registry-only pages say the registry is Coming soon and point to /hub when
 const SOON = /<span class="hub-pill is-warn">Coming soon<\/span>/g;
 const soonCount = (html) => (html.match(SOON) ?? []).length;
 
+test('Hub hero publishing and publisher actions are Coming soon without a registry, and links with one', async () => {
+  const hero = (html) => html.match(/<section class="hub-hero">([\s\S]*?)<\/section>/)[1];
+  const absent = hero(await renderHub('../../pages/hub/index.astro', {}, absentData));
+  for (const label of ['Publish yours', 'Publishers']) {
+    assert.ok(absent.includes(`<span class="hub-soon">${label} <span class="hub-pill is-warn">Coming soon</span></span>`), label);
+  }
+  assert.equal(soonCount(absent), 2);
+  assert.doesNotMatch(absent, /href="\/hub\/(?:submit|publishers)"/);
+  assert.match(absent, /href="https:\/\/discord\.example\/invite"[^>]*>Discuss on Discord<\/a>/);
+  // An empty but connected registry still supports publishing and publisher profiles.
+  for (const registry of [snapshot, { ...snapshot, entries: [], publishers: [], tombstones: [], redirects: [] }]) {
+    const connected = hero(await renderHub('../../pages/hub/index.astro', {}, data(registry)));
+    assert.ok(connected.includes('<a class="hub-btn is-primary" href="/hub/submit">Publish yours</a>'));
+    assert.ok(connected.includes('<a class="hub-btn" href="/hub/publishers">Publishers</a>'));
+    assert.equal(soonCount(connected), 0);
+  }
+});
+
+test('publishers lead describes approved listings only with a connected registry', async () => {
+  const absent = await renderHub('../../pages/hub/publishers/index.astro', {}, absentData);
+  assert.ok(absent.includes('<p class="hub-lead">Publisher profiles need the Omega Hub registry, which is Coming soon.</p>'));
+  assert.doesNotMatch(absent, /Everyone with an entry on the Hub|Every version they list was approved/);
+  const connected = await renderHub('../../pages/hub/publishers/index.astro', {}, data());
+  assert.ok(connected.includes('<p class="hub-lead">Everyone with an entry on the Hub, most installed first. Every version they list was approved by a Future AGI maintainer.</p>'));
+  assert.doesNotMatch(connected, /Coming soon/);
+});
+
+test('submit description and lead say publishing is Coming soon until rules are available', async () => {
+  const description = (html) => html.match(/data-description="([^"]*)"/)[1];
+  const lead = (html) => html.match(/<p class="hub-lead">([\s\S]*?)<\/p>/)[1];
+  for (const d of [absentData, { ...data(), rules: null }]) {
+    const html = await renderHub('../../pages/hub/submit.astro', {}, d);
+    for (const text of [description(html), lead(html)]) {
+      assert.match(text, /^Publishing to the Omega Hub is Coming soon\. When it opens, every upload goes through automated checks and a Future AGI maintainer/);
+    }
+    assert.doesNotMatch(html, /How publishing to the Omega Hub works|Nothing is listed until a person approves it|class="hub-pipeline"/);
+  }
+  const connected = await renderHub('../../pages/hub/submit.astro', {}, data());
+  assert.match(description(connected), /^How publishing to the Omega Hub works: automated checks, then a Future AGI maintainer/);
+  assert.match(lead(connected), /^Nothing is listed until a person approves it\. Every upload, and every new version, goes through automated checks and then a Future AGI maintainer/);
+  assert.doesNotMatch(description(connected), /Coming soon/);
+  assert.doesNotMatch(lead(connected), /Coming soon/);
+});
+
 test('app actions link when the registry names its Future AGI app, and say Coming soon when it does not', async () => {
   const withApp = await component('EntryView', { entry: entry(), detail: null, registry: snapshot, rules: rulesView(snapshot.rules), discord: 'https://discord.example' });
   assert.match(withApp, /href="https:\/\/app\.example\.com\/dashboard\/hub\/future-agi\/first-agent"[^>]*>Like on Future AGI</);

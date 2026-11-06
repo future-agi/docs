@@ -11,7 +11,7 @@ export async function renderHub(relative, props = {}, data = null) {
     if (cache.has(url.href)) return cache.get(url.href);
     let source = await readFile(url, 'utf8');
     // Site chrome is outside this isolated component test. All Hub components remain real.
-    if (url.pathname.endsWith('/HubLayout.astro')) source = '<main><slot /></main>';
+    if (url.pathname.endsWith('/HubLayout.astro')) source = '<main data-description={Astro.props.description}><slot /></main>';
     // Processed browser scripts are tested as interactions separately; inline JSON remains real.
     source = source.replace(/<script>([\s\S]*?)<\/script>/g, '');
     const compiled = await transform(source, { filename: url.pathname });
