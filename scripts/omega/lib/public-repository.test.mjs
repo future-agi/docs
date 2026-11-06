@@ -42,6 +42,27 @@ test('builder ref and upstream/copy links follow the same public policy', () => 
   assert.equal(rewriteRepositoryLinks('git clone https://github.com/future-agi/omega.git', setting), 'git clone https://github.com/public-example/docs.git');
 });
 
+test('builder links keep the full slash-bearing ref boundary when rewritten', () => {
+  for (const ref of ['release/v1', 'releases/stable/v1']) {
+    const setting = { repo: 'public-example/docs', ref };
+    const builderRef = builderPublicRef(setting);
+    for (const file of ['packages/core/src/index.ts', 'v1/packages/core/src/index.ts', 'docs/a file.md']) {
+      const encodedFile = file.split('/').map(encodeURIComponent).join('/');
+      const expected = `https://github.com/${setting.repo}/blob/${encodeURIComponent(ref)}/${encodedFile}#L1`;
+      for (const upstreamRef of [builderRef, encodeURIComponent(builderRef)]) {
+        for (const kind of ['blob', 'tree']) {
+          const source = `https://github.com/future-agi/omega/${kind}/${upstreamRef}/${encodedFile}#L1`;
+          assert.equal(rewriteRepositoryLinks(`[source](${source})`, setting), `[source](${expected})`);
+          assert.equal(rewriteRepositoryLinks(source, setting), expected);
+          assert.equal(rewriteRepositoryLinks(`<Card title={"Source"} href={"${source}"}>`, setting), `<Card title={"Source"} href={"${expected}"}>`);
+        }
+      }
+    }
+    const copied = `https://github.com/future-agi/omega/blob/${'a'.repeat(40)}/packages/core/src/index.ts#L1`;
+    assert.equal(rewriteRepositoryLinks(copied, setting), `https://github.com/${setting.repo}/blob/${encodeURIComponent(ref)}/packages/core/src/index.ts#L1`);
+  }
+});
+
 test('repository cards are plain paths without dangling relative hrefs', () => {
   const url = 'https://github.com/future-agi/omega/blob/main/examples/demo/README.md';
   const card = `<Card title={"Example"} href={"${url}"}>\nBody.\n</Card>`;
