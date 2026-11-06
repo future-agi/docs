@@ -38,7 +38,7 @@ import { escapeMdxText, plainText } from './lib/inline.mjs';
 import { applyExclusions, excludedLinks, excludedSlugs, isExcluded } from './lib/excluded.mjs';
 import { createLinkRewriter, newLinkReport } from './lib/links.mjs';
 import { buildNavigation, navigationModule } from './lib/nav.mjs';
-import { describeNameReport, mapPackageNamesDeep, newNameReport, readWorkspaceDirs } from './lib/npm-names.mjs';
+import { describeNameReport, mapPackageNames, mapPackageNamesDeep, newNameReport, readWorkspaceDirs } from './lib/npm-names.mjs';
 import { buildOmegaSite, omegaCommit, readOmegaSite } from './lib/omega-site.mjs';
 import { applyOutput, compareOutput, writeStaged } from './lib/output.mjs';
 import { badgeFields, describe, endsWithColon, firstProse, loadBadgeWording, metaDescription } from './lib/page-meta.mjs';
@@ -306,7 +306,10 @@ async function main() {
       if (isEmptyBody(body)) emptySlugs.add(page.slug);
       const unlisted = emptySlugs.has(page.slug) || page.status === 'retired';
       const shown = emptySlugs.has(page.slug) ? stubNote(page, (slug) => routes.get(slug)?.href) : body;
-      await writeStaged(stage, `${PAGES_DIR}/${routes.get(page.slug).file}`, rewriteRepositoryLinks(pageFile(page, shown, info.commit, { unlisted, wording }), publicRepository));
+      // Descriptions are now plain text: code/link labels that were bare in the twin
+      // become first prose mentions here. Reclassify the assembled page as refresh does.
+      const content = mapPackageNames(pageFile(page, shown, info.commit, { unlisted, wording }), { workspaceDirs });
+      await writeStaged(stage, `${PAGES_DIR}/${routes.get(page.slug).file}`, rewriteRepositoryLinks(content, publicRepository));
     }
     if (structureFailures.length > 0) {
       throw new Error(

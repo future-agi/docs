@@ -6,8 +6,18 @@ export function packageNameContext(key, parent = 'prose') {
   return parent;
 }
 
+/** Generated YAML descriptions are plain text, even when derived from Markdown code or links. */
+export function descriptionFields(text) {
+  const frontmatter = /^---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/.exec(text)?.[0];
+  if (!frontmatter) return [];
+  return [...frontmatter.matchAll(/^(description|metaDescription)[ \t]*:[ \t]*([^\n]*(?:\n[ \t]+[^\n]*)*)/gm)]
+    .map((match) => ({ key: match[1], start: match.index + match[0].length - match[2].length, end: match.index + match[0].length }));
+}
+
 /** Offsets are computed on the complete Markdown string, before replacements change its length. */
 export function proseContext(text) {
+  const descriptions = descriptionFields(text);
+  const descriptionAt = (index) => descriptions.find(({ start, end }) => start <= index && index < end);
   const ranges = [];
   const add = (start, end) => ranges.push([start, end]);
   const lines = text.split('\n');
@@ -16,7 +26,6 @@ export function proseContext(text) {
   for (const line of lines) { starts.push(offset); offset += line.length + 1; }
   let fence = null;
   let frontmatter = lines[0]?.trim() === '---';
-  let titleBlock = false;
   const tableDivider = (line) => /^\s*\|?\s*:?-{3,}:?\s*\|(?:\s*:?-{3,}:?\s*\|?)+\s*$/.test(line ?? '');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -30,9 +39,8 @@ export function proseContext(text) {
     if (mark) { fence = mark; add(start, start + line.length); continue; }
     if (frontmatter) {
       if (i > 0 && /^(?:---|\.\.\.)\s*$/.test(line)) frontmatter = false;
-      else if (/^title\s*:/.test(line)) { titleBlock = true; add(start, start + line.length); }
-      else if (titleBlock && /^\s+\S/.test(line)) add(start, start + line.length);
-      else titleBlock = false;
+      // Only description fields are prose; provenance, titles and other metadata stay bare.
+      add(start, start + line.length);
       continue;
     }
     if (/^\s{0,3}#{1,6}(?:\s|$)/.test(line) || (/^\s*(?:=+|-+)\s*$/.test(lines[i + 1] ?? '') && line.trim())) {
@@ -63,6 +71,7 @@ export function proseContext(text) {
     else merged.push([...range]);
   }
   const isBare = (index) => {
+    if (descriptionAt(index)) return false;
     let lo = 0, hi = merged.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
@@ -74,19 +83,26 @@ export function proseContext(text) {
   // Blank lines and sentence punctuation delimit disclosures, not a soft-wrapped line break.
   const boundaries = [0];
   for (const match of text.matchAll(/[.!?](?=\s|$)|\n[ \t]*\n/g)) boundaries.push(match.index + match[0].length);
+  // A preview's disclosure belongs to that field, never its neighboring YAML value.
+  for (const { start, end } of descriptions) boundaries.push(start, end);
   boundaries.push(text.length);
-  const disclosed = (index, name) => {
+  boundaries.sort((a, b) => a - b);
+  const sentenceBounds = (index) => {
     let lo = 0, hi = boundaries.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
       if (boundaries[mid] <= index) lo = mid + 1;
       else hi = mid;
     }
-    const sentence = text.slice(boundaries[lo - 1], boundaries[lo]);
+    return [boundaries[lo - 1], boundaries[lo]];
+  };
+  const startsSentence = (index) => /^[\s"'|>+-]*$/.test(text.slice(sentenceBounds(index)[0], index));
+  const disclosed = (index, name) => {
+    const sentence = text.slice(...sentenceBounds(index));
     // The disclosure must have this package as its subject, not a catalog/draft
     // elsewhere in the sentence. Package names contain only letters, digits and hyphens.
     const subject = `(?<![\\w/-])(?:@omega/)?${name}(?![\\w/-])(?:\\s+package)?[\x60*_]*`;
     return new RegExp(`${subject}(?:\\s*,\\s*which)?\\s+is\\s+[\x60*_]*(?:private\\b|not\\s+published\\b)`, 'i').test(sentence);
   };
-  return { isBare, disclosed };
+  return { isBare, disclosed, descriptionAt, startsSentence };
 }

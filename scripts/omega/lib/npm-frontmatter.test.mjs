@@ -66,9 +66,9 @@ test('the generated plain-text preview discloses an inline-code package at its f
   const description = firstProse(mapped.twin);
   const input = page(description, metaDescription(description), mapped.twin);
   const out = mapPackageNames(input, { workspaceDirs });
-  const expected = description.replace(name, 'The ' + phrase(name).slice(4));
+  const expected = description.replace(name, 'The ' + phrase(name).slice(4) + ',');
   assert.ok(out.includes(`description: ${JSON.stringify(expected)}`));
-  assert.ok(out.includes(`metaDescription: ${JSON.stringify(metaDescription(description).replace(name, 'The ' + phrase(name).slice(4)))}`));
+  assert.ok(out.includes(`metaDescription: ${JSON.stringify(metaDescription(description).replace(name, 'The ' + phrase(name).slice(4) + ','))}`));
   assert.ok(out.endsWith(mapped.twin), 'inline-code body remains a bare reference');
   assert.equal(mapPackageNames(out, { workspaceDirs }), out);
 });
@@ -81,7 +81,7 @@ test('folded description prose shares page state but not metaDescription state',
 
 test('bare preview matching preserves paths, compound names, and published coordinates', () => {
   const workspaceDirs = new Map([['@omega/hub', 'packages/catalog'], ['@omega/studio', 'packages/ui'], ['@omega/core', 'packages/engine']]);
-  const description = 'See packages/studio, omega-hub/v1, https://example.com/hub and @future-agi/omega-core. Use hub.';
+  const description = 'See packages/studio, omega-hub/v1, https://example.com/hub and @future-agi/omega-core. Run omega hub list or omega studio. Do not change github or studio-ui. Use hub.';
   const out = mapPackageNames(page(description, null, ''), { workspaceDirs });
   assert.ok(out.includes(`description: ${JSON.stringify(description.replace('Use hub.', `Use ${phrase('hub')}.`))}`));
 });
