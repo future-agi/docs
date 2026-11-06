@@ -237,6 +237,17 @@ for (const [context, before, after] of checkoutCases) {
   });
 }
 
+test('checkout error headings preserve incoming anchors when workspace names are omitted', () => {
+  const oldId = 'error-err_module_not_found-cannot-find-package-future-agiomega-sdk';
+  const text = "Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@future-agi/omega-sdk'";
+  const expected = 'Error [ERR_MODULE_NOT_FOUND]: Cannot find package [workspace name omitted; see packages/client]';
+  const headings = mapPackageNamesDeep([{ depth: 2, id: oldId, text }], { workspaceDirs });
+  assert.equal(headings[0].id, oldId);
+  assert.equal(headings[0].text, expected);
+  const newId = 'error-err_module_not_found-cannot-find-package-workspace-name-omitted-see-packagesclient';
+  assert.equal(anchorMapFor(headings, [{ depth: 2, slug: newId, text: expected }]).map.get(oldId), newId);
+});
+
 test('a checkout selector without a matching manifest fails instead of guessing a directory', () => {
   assert.throws(() => mapPackageNames('pnpm --filter @omega/new-package build', { workspaceDirs }), /workspace.*new-package|new-package.*workspace/i);
 });
