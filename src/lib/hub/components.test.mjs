@@ -161,25 +161,70 @@ test('connected-empty registry has its own initial state, distinct from missing 
 const catalogueCards = (html) => [...html.matchAll(/<li class="hub-card hub-cat-card" id="([a-z0-9-]+)" data-catalogue="\1"/g)].map((m) => m[1]);
 const absentData = { hub: { connected: false, registry: null }, rules: null };
 
-test('with no registry data /hub lists all 27 omega hub/ entries with their manifest words, source links and a Coming soon label', async () => {
+function setPublicRepoUrl(t, value) {
+  const previous = process.env.PUBLIC_OMEGA_REPO_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PUBLIC_OMEGA_REPO_URL;
+    else process.env.PUBLIC_OMEGA_REPO_URL = previous;
+  });
+  if (value === undefined) delete process.env.PUBLIC_OMEGA_REPO_URL;
+  else process.env.PUBLIC_OMEGA_REPO_URL = value;
+}
+
+test('with no public repository /hub lists all 27 entries with their manifest words and plain Source: Coming soon', async (t) => {
+  setPublicRepoUrl(t, undefined);
   const html = await renderHub('../../pages/hub/index.astro', {}, absentData);
   assert.equal(catalogue.entries.length, 27);
   assert.deepEqual(catalogueCards(html), catalogue.entries.map((e) => e.id));
   for (const entry of catalogue.entries) {
     const card = html.slice(html.indexOf(`id="${entry.id}" data-catalogue`), html.indexOf('</li>', html.indexOf(`id="${entry.id}" data-catalogue`)));
-    assert.ok(card.includes(`href="${entry.url}"`), `${entry.id}: source link`);
+    assert.match(card, /<span>Source: Coming soon<\/span>/, `${entry.id}: source placeholder`);
+    assert.doesNotMatch(card, /<a\b|href=|target=|rel=|opens in a new tab/, `${entry.id}: no source link`);
+    assert.ok(card.includes('<div class="hub-card-link">'), `${entry.id}: non-interactive card`);
     assert.ok(card.includes(escapeHtml(entry.title)), `${entry.id}: title`);
     assert.ok(card.includes(escapeHtml(entry.tagline)), `${entry.id}: tagline`);
     assert.match(card, /Open in Future AGI<span class="sr-only">:<\/span><\/span> <span class="hub-pill is-warn">Coming soon<\/span>/, `${entry.id}: Coming soon`);
     assert.doesNotMatch(card, /class="hub-num"|hub-tier|installs in the last|> likes</, `${entry.id}: no registry facts`);
   }
   assert.ok(html.includes('In the omega repository'));
-  assert.ok(html.includes(`<code>${catalogue.commit.slice(0, 8)}</code>`));
+  assert.ok(html.includes('<code>hub/</code> folder of the omega repository (<span>Source: Coming soon</span>)'));
+  assert.equal(html.split('Source: Coming soon').length - 1, catalogue.entries.length + 1);
+  assert.doesNotMatch(html, /github\.com\/future-agi\/omega|\/tree\/|and links to its source/);
+  assert.ok(!html.includes(catalogue.commit.slice(0, 8)));
   assert.ok(html.includes('The Omega Hub registry is Coming soon.'));
   // The review sentence describes registry listings, so a page with none does not say it.
   assert.ok(!html.includes('approved by a Future AGI maintainer before it is listed'));
   for (const hiding of [/not connected/i, /sample data/i, /staged rollout/i, /early access/i]) assert.doesNotMatch(html, hiding);
   assert.ok(!html.includes('id="hub-index"'), 'no registry browse script data without a registry');
+});
+
+test('a configured public repository links every catalogue card and the hub folder to main', async (t) => {
+  const base = 'https://github.com/example/public-omega';
+  setPublicRepoUrl(t, `${base}/`);
+  for (const d of [absentData, data()]) {
+    const html = await renderHub('../../pages/hub/index.astro', {}, d);
+    const section = html.match(/<section class="hub-catalogue"[\s\S]*?<\/section>/)[0];
+    const ids = catalogueCards(section);
+    const expected = [`${base}/tree/main/${catalogue.path}`, ...catalogue.entries.filter((entry) => ids.includes(entry.id)).map((entry) => `${base}/tree/main/${entry.source}`)];
+    assert.deepEqual([...section.matchAll(/href="([^"]+)"/g)].map((match) => match[1]), expected);
+    assert.ok(section.includes(`<a href="${base}/tree/main/hub" target="_blank" rel="noopener noreferrer"><code>hub/</code> folder</a>`));
+    for (const entry of catalogue.entries.filter((entry) => ids.includes(entry.id))) {
+      assert.ok(section.includes(`<a class="hub-card-link" href="${base}/tree/main/${entry.source}" target="_blank" rel="noopener noreferrer">`));
+      assert.ok(section.includes(escapeHtml(entry.title)));
+      assert.ok(section.includes(escapeHtml(entry.tagline)));
+    }
+    assert.match(section, /View source<span class="sr-only"> \(opens in a new tab\)<\/span>/);
+    assert.doesNotMatch(section, /Source: Coming soon|github\.com\/future-agi\/omega|\/tree\/[a-f0-9]{7,40}\//);
+    assert.ok(!section.includes(catalogue.commit.slice(0, 8)));
+  }
+});
+
+test('an unset repository also keeps source links out of a connected catalogue', async (t) => {
+  setPublicRepoUrl(t, undefined);
+  const html = await renderHub('../../pages/hub/index.astro', {}, data());
+  const section = html.match(/<section class="hub-catalogue"[\s\S]*?<\/section>/)[0];
+  assert.equal(section.split('Source: Coming soon').length - 1, catalogueCards(section).length + 1);
+  assert.doesNotMatch(section, /<a\b|href=|opens in a new tab/);
 });
 
 test('with registry data /hub keeps the registry listing and adds only the repository entries the registry has no page for', async () => {
@@ -293,6 +338,8 @@ test('tag overflow, zero no-key facet, vendors and historical picks are represen
 
 test('docs token contrast and focus contracts, copy status region and menu return wiring', () => {
   const css = read('../../styles/hub.css'); assert.ok(!css.includes('--hub-accent'));
+  assert.match(css, /\.hub a\.hub-card-link, \.hub div\.hub-card-link \{ display: flex;/);
+  assert.match(css, /\.hub \.hub-cat-card \.hub-card-link \{ height: auto; flex: 1; \}/);
   assert.match(css, /focus-visible \{ outline: 2px solid var\(--color-text-muted\)/);
   assert.match(css, /\.hub-chip small \{ color: var\(--color-text-muted\)/);
   assert.match(css, /\.hub-tabs \[role=tab\] small \{[^}]*color: var\(--color-text-muted\)/);
