@@ -24,13 +24,13 @@ const PROP = ['property', 'field', 'attribute', 'index-signature'];
  * its own subpaths, then other packages that re-export it (shortest first in each group). A @omega/memory
  * symbol is imported from @omega/memory even though @omega/core re-exports it.
  */
-export function importLines(sym, pkg) {
+export function importLines(sym, pkg, notices = {}) {
   const own = (p) => (pkg.language === 'python' ? 0 : p === pkg.name ? 0 : p.startsWith(`${pkg.name}/`) ? 1 : 2);
   const paths = [...(sym.importPaths || [])].sort((a, b) => own(a) - own(b) || a.length - b.length || (a < b ? -1 : 1));
   if (!paths.length) return [];
   if (pkg.language === 'typescript') {
     const typeOnly = sym.kind === 'interface' || sym.kind === 'type';
-    return paths.map((p) => `import ${typeOnly ? 'type ' : ''}{ ${sym.name} } from "${p}";`);
+    return paths.map((p) => Object.hasOwn(notices, p) ? notices[p] : `import ${typeOnly ? 'type ' : ''}{ ${sym.name} } from "${p}";`);
   }
   // Python importPaths are full statements ('from fi.datasets import Dataset'): printed as they are.
   if (pkg.language === 'python') return paths.map((p) => (/^(from|import)\s/.test(p) ? p : `from ${p} import ${sym.name}`));
@@ -146,7 +146,7 @@ export function symbolView(model, id) {
   const examples = split.examples.map((x) => codeCard(x.code, x.lang || (pkg.language === 'python' ? 'python' : 'ts'), /^(Examples?|Usage)$/i.test(x.title) ? '' : x.title));
 
   // Import, declaration, signatures
-  const imports = importLines(s, pkg);
+  const imports = importLines(s, pkg, model.npmImportNotices?.get(pkg.id));
   let declHtml = s.kind === 'operation' || s.kind === 'tool' || s.kind === 'schema' ? '' : declarationHtml(s, model, pkg.language);
   // A declaration that only says 'class X' or 'interface X' tells nothing the badge does not (plan SP1-8).
   if (declHtml && bareDeclaration(s, pkg.language)) declHtml = '';

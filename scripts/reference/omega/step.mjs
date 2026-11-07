@@ -19,6 +19,7 @@ import { describeNameReport, mapPackageNames, mapPackageNamesDeep, newNameReport
 import { packageNameContext } from '../../omega/lib/npm-context.mjs';
 import { sha256 } from '../lib/model.mjs';
 import { npmHeadingAliases } from './npm-headings.mjs';
+import { unpublishedImportNotices } from './npm-imports.mjs';
 import { OMEGA_INDEX, OMEGA_REPO, isOmegaShard, readOmegaIndex, readOmegaShards, short } from './drift.mjs';
 
 /** Omega's extraction driver, relative to the checkout. */
@@ -131,7 +132,8 @@ export function collectExtracted(outDir, langs = LANGS, report = null, options =
       const text = mapShardText(original, { ...options, report, where: file });
       const mappedShard = text === original ? shard : JSON.parse(text);
       const headingAliases = npmHeadingAliases(shard.package.readme?.markdown, mappedShard.package.readme?.markdown);
-      files.set(file, { text, shard: mappedShard, headingAliases });
+      const importNotices = unpublishedImportNotices(shard, options);
+      files.set(file, { text, shard: mappedShard, headingAliases, importNotices });
     }
   };
   if (existsSync(outDir)) walk(outDir);
@@ -160,12 +162,16 @@ export function planOmega({ dataDir, extracted, skipped = new Map(), info }) {
   for (const f of next.keys()) {
     if (!owned.has(f) && existsSync(join(dataDir, f))) throw new Error(`${f} exists and is not an Omega shard; refusing to overwrite it`);
   }
-  const priorAliases = new Map((readOmegaIndex(dataDir)?.packages ?? []).map((row) => [row.file, row.headingAliases ?? {}]));
+  const priorRows = new Map((readOmegaIndex(dataDir)?.packages ?? []).map((row) => [row.file, row]));
   const packages = [...next].sort(([a], [b]) => byName(a, b)).map(([file, text]) => {
     const sh = JSON.parse(text);
-    const headingAliases = { ...priorAliases.get(file), ...extracted.files.get(file)?.headingAliases };
+    const headingAliases = { ...priorRows.get(file)?.headingAliases, ...extracted.files.get(file)?.headingAliases };
+    // Recompute for fresh output (so a distribution addition removes its notice).
+    // Only a skipped language retains its earlier producer metadata.
+    const importNotices = (extracted.files.has(file) ? extracted.files.get(file).importNotices : priorRows.get(file)?.importNotices) ?? {};
     return { id: sh.package.id, language: sh.package.language, file, commit: sh.source.commit, symbols: sh.symbols.length, bytes: Buffer.byteLength(text), sha256: sha256(text),
-      ...(Object.keys(headingAliases).length ? { headingAliases } : {}) };
+      ...(Object.keys(headingAliases).length ? { headingAliases } : {}),
+      ...(Object.keys(importNotices).length ? { importNotices } : {}) };
   });
   const index = {
     schemaVersion: 1,

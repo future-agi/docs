@@ -173,7 +173,10 @@ function commandsOf(model, e) {
 function importOf(e, model) {
   const { pkg } = e;
   if ((model?.config.publish?.commandPackages || []).includes(pkg.id)) return null;
-  if (pkg.language === 'typescript') return `import { … } from "${pkg.name}";`;
+  if (pkg.language === 'typescript') {
+    const notices = model.npmImportNotices?.get(pkg.id) ?? {};
+    return Object.hasOwn(notices, pkg.name) ? notices[pkg.name] : `import { … } from "${pkg.name}";`;
+  }
   if (pkg.language === 'python') { const p = e.rootModule?.mod.importPath || e.modules[0]?.mod.importPath; return p ? `import ${p}` : null; }
   return null;
 }
