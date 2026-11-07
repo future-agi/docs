@@ -61,6 +61,9 @@ export function getModel(opts = {}) {
   if (!opts.fresh && g[KEY]) return g[KEY];
   const { dir, fixtures } = opts.dir ? { dir: opts.dir, fixtures: !!opts.fixtures } : resolveDataDir();
   const model = buildModel(readShards(dir), { fixtures });
+  const omegaIndex = path.join(dir, 'omega-index.json');
+  const index = fs.existsSync(omegaIndex) ? JSON.parse(fs.readFileSync(omegaIndex, 'utf8')) : {};
+  model.npmHeadingAliases = new Map((index.packages || []).map((row) => [row.id, row.headingAliases || {}]));
   model.usages = readUsages(dir);
   for (const e of model.packages.values()) e.usageScore += e.symbolIds.reduce((n, id) => n + (model.usages.has(id) ? 1 : 0), 0);
   if (!opts.fresh) g[KEY] = model;

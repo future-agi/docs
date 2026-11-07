@@ -338,9 +338,9 @@ export function docHtml(doc, ctx = {}, level = 4) {
  * a repeat gets -1, -2), so a README's own '#local-studio' link lands on the site as it does on GitHub.
  * Only README pages call it: symbol docs share a page, and their headings would collide.
  */
-export function withHeadingIds(html) {
+export function withHeadingIds(html, aliases = {}) {
   const seen = new Map();
-  return String(html || '').replace(/<h([1-6])>([\s\S]*?)<\/h\1>/g, (_, n, inner) => {
+  const rendered = String(html || '').replace(/<h([1-6])>([\s\S]*?)<\/h\1>/g, (_, n, inner) => {
     const text = unesc(inner.replace(/<[^>]+>/g, '')).trim().toLowerCase();
     const base = text.replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
     const count = seen.get(base) ?? 0;
@@ -348,6 +348,14 @@ export function withHeadingIds(html) {
     const id = count ? `${base}-${count}` : base;
     return id ? `<h${n} id="${esc(id)}">${inner}</h${n}>` : `<h${n}>${inner}</h${n}>`;
   });
+  const reserved = new Set([...rendered.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+  const byTarget = new Map();
+  for (const [from, to] of Object.entries(aliases)) {
+    if (!/^[\p{L}\p{N}_-]+$/u.test(from) || reserved.has(from) || !reserved.has(to)) continue;
+    reserved.add(from);
+    byTarget.set(to, (byTarget.get(to) || '') + `<span id="${esc(from)}" aria-hidden="true"></span>`);
+  }
+  return rendered.replace(/<h[1-6] id="([^"]+)"/g, (heading, id) => (byTarget.get(id) || '') + heading);
 }
 /** Inline HTML of a one-line text (a summary): code and links, no blocks. */
 export function inlineHtml(text, ctx = {}) {

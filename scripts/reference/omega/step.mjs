@@ -18,6 +18,7 @@ import { LANGS } from '../../../src/lib/reference/load.mjs';
 import { describeNameReport, mapPackageNames, mapPackageNamesDeep, newNameReport, readWorkspaceDirs } from '../../omega/lib/npm-names.mjs';
 import { packageNameContext } from '../../omega/lib/npm-context.mjs';
 import { sha256 } from '../lib/model.mjs';
+import { npmHeadingAliases } from './npm-headings.mjs';
 import { OMEGA_INDEX, OMEGA_REPO, isOmegaShard, readOmegaIndex, readOmegaShards, short } from './drift.mjs';
 
 /** Omega's extraction driver, relative to the checkout. */
@@ -128,7 +129,9 @@ export function collectExtracted(outDir, langs = LANGS, report = null, options =
       if (!isOmegaShard(shard) || !shard.package?.id || shard.package.language !== parts[0]) { notRendered.push(file); continue; }
       const original = readFileSync(p, 'utf8');
       const text = mapShardText(original, { ...options, report, where: file });
-      files.set(file, { text, shard: text === original ? shard : JSON.parse(text) });
+      const mappedShard = text === original ? shard : JSON.parse(text);
+      const headingAliases = npmHeadingAliases(shard.package.readme?.markdown, mappedShard.package.readme?.markdown);
+      files.set(file, { text, shard: mappedShard, headingAliases });
     }
   };
   if (existsSync(outDir)) walk(outDir);
@@ -157,9 +160,12 @@ export function planOmega({ dataDir, extracted, skipped = new Map(), info }) {
   for (const f of next.keys()) {
     if (!owned.has(f) && existsSync(join(dataDir, f))) throw new Error(`${f} exists and is not an Omega shard; refusing to overwrite it`);
   }
+  const priorAliases = new Map((readOmegaIndex(dataDir)?.packages ?? []).map((row) => [row.file, row.headingAliases ?? {}]));
   const packages = [...next].sort(([a], [b]) => byName(a, b)).map(([file, text]) => {
     const sh = JSON.parse(text);
-    return { id: sh.package.id, language: sh.package.language, file, commit: sh.source.commit, symbols: sh.symbols.length, bytes: Buffer.byteLength(text), sha256: sha256(text) };
+    const headingAliases = { ...priorAliases.get(file), ...extracted.files.get(file)?.headingAliases };
+    return { id: sh.package.id, language: sh.package.language, file, commit: sh.source.commit, symbols: sh.symbols.length, bytes: Buffer.byteLength(text), sha256: sha256(text),
+      ...(Object.keys(headingAliases).length ? { headingAliases } : {}) };
   });
   const index = {
     schemaVersion: 1,
