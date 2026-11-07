@@ -2586,6 +2586,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/reference/cli/code-worker"
           },
           {
+            "title": "omega serve",
+            "href": "/docs/omega/reference/cli/serve"
+          },
+          {
             "title": "omega society",
             "href": "/docs/omega/reference/cli/society"
           },
