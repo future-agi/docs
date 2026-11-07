@@ -28,8 +28,8 @@ test('reference llms, package llms, search and root llms package inputs are scop
   const model = getModel({ dir: data, fresh: true });
   assert.ok(model.packages.size > 0, 'real reference data must be present');
   clean(llmsTxt(model), 'reference/llms.txt');
-  for (const [id, entry] of model.packages) {
-    clean(packageLlmsTxt(model, id), `${entry.route}/llms.txt`);
+  for (const entry of model.packages.values()) {
+    clean(packageLlmsTxt(model, entry), `${entry.route}/llms.txt`);
     // The root /llms.txt producer renders these fields from this same model.
     clean(JSON.stringify([entry.pkg.name, entry.pkg.summary, entry.route]), 'llms.txt reference entry');
   }
