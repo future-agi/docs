@@ -211,8 +211,7 @@ exporters:
     headers:
       X-Api-Key: ${env:FI_API_KEY}
       X-Secret-Key: ${env:FI_SECRET_KEY}
-    # fi-collector reads the request body as sent and does not decode
-    # Content-Encoding, so turn the exporter's default gzip off.
+    # Optional: send uncompressed HTTP. The receiver also accepts gzip.
     compression: none
 
 service:
@@ -231,16 +230,17 @@ export FI_API_KEY="your-api-key"
 export FI_SECRET_KEY="your-secret-key"
 ```
 
-This file was run with `otelcol-contrib` 0.162.0: it passed `otelcol-contrib validate`, and a span sent to the Collector's HTTP receiver reached a local receiver at `/tracer/v1/traces` carrying both key headers and no `Content-Encoding`. With the `compression: none` line removed, the same run sent a gzip body, which a receiver that does not decode gzip cannot parse.
+This file was run with `otelcol-contrib` 0.162.0: it passed `otelcol-contrib validate`, and a span sent to the Collector's HTTP receiver reached a local receiver at `/tracer/v1/traces` carrying both key headers and no `Content-Encoding`. With the `compression: none` line removed, the same run sent a gzip body. Future AGI's HTTP receiver supports both uncompressed and gzip bodies; disabling HTTP compression is optional.
 
 ### Collector to a self-hosted install over gRPC
 
-A self-hosted install receives gRPC on port 4317. Use the `otlp` (gRPC) exporter and send the keys as headers:
+A self-hosted install receives gRPC on port 4317. Use the `otlp` (gRPC) exporter and send the keys as headers. Unlike HTTP, gRPC requires uncompressed messages; set `compression: none`:
 
 ```yaml
 exporters:
   otlp/futureagi:
     endpoint: ${env:FI_COLLECTOR_HOST}:4317
+    compression: none
     tls:
       insecure: true # plain text inside your own network; use TLS across the internet
     headers:
@@ -248,7 +248,7 @@ exporters:
       x-secret-key: ${env:FI_SECRET_KEY}
 ```
 
-Add `otlp/futureagi` to the `exporters` list of your pipeline in place of `otlphttp/futureagi`. The `resource/futureagi` processor above is still needed. This snippet validated with `otelcol-contrib validate` as part of a complete pipeline.
+Add `otlp/futureagi` to the `exporters` list of your pipeline in place of `otlphttp/futureagi`. The `resource/futureagi` processor above is still needed.
 
 ### Send to Future AGI and another backend
 
@@ -275,13 +275,14 @@ service:
 |---|---|
 | HTTP methods | `POST` only. Anything else returns `405` |
 | HTTP content types | `application/x-protobuf` and `application/json`. Anything else returns `415` |
-| Compression on HTTP | Not decoded by the receiver. Send uncompressed (`OTEL_EXPORTER_OTLP_COMPRESSION` unset or `none`) |
-| Largest HTTP body | 16 MiB. Larger returns `413` |
+| Compression on HTTP | Uncompressed (`identity` or no `Content-Encoding`) and a single `gzip` or `x-gzip` layer are supported |
+| Compression on gRPC | Not supported; send uncompressed. A gzip call returns `UNIMPLEMENTED` |
+| Largest HTTP body | 16 MiB by default, applied separately to the wire body and the decompressed body. Exceeding either cap returns `413`; self-hosted configuration and the collector's memory budget can change the effective cap |
 | Largest gRPC message | 16 MiB by default; self-hosted installs can change it with `FI_GRPC_MAX_RECV_MIB` |
 | Response | `200` with an empty OTLP response, in the same content type as the request |
 | Delivery | At least once. A batch the receiver cannot write to storage is kept in a dead-letter file rather than dropped |
 
-For a long-lived exporter, the OpenTelemetry batch size and timeout settings (`OTEL_BSP_*`) decide how many spans go in each request. Keep requests well under the 16 MiB limit: very large prompts and outputs are the usual cause of an oversized request. See [Cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size).
+For a long-lived exporter, the OpenTelemetry batch size and timeout settings (`OTEL_BSP_*`) decide how many spans go in each request. Keep both the wire body and the decompressed body well under the effective HTTP cap (16 MiB by default): gzip does not bypass the decompressed-size limit. Very large prompts and outputs are the usual cause of an oversized request. See [Cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size).
 
 ## Attributes Future AGI reads
 
@@ -314,9 +315,9 @@ How a few of them behave:
 | `401` with `missing credentials` | `X-Api-Key` or `X-Secret-Key` is missing, or a proxy removes custom headers | Set both headers. Check that a gateway or Collector in between forwards them |
 | `401` with `authentication failed` | The keys are wrong, revoked, or belong to another deployment | Create a new key pair in the workspace settings and use the matching base URL |
 | `400` mentioning `no project_name` | `project_name` is not on the resource of every `ResourceSpans` in the request | Put it in `Resource.create(...)`, `OTEL_RESOURCE_ATTRIBUTES` or a Collector `resource` processor |
-| `400` mentioning `decode protobuf` | The body is not a valid OTLP protobuf message: compressed, truncated, or not OTLP | Turn compression off; check the content type matches the body |
-| `413` | Request body over 16 MiB | Reduce the batch size (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`) or cap attribute size |
-| `415` | Content type other than `application/x-protobuf` or `application/json` | Use the OTLP/HTTP exporter, not a custom client |
+| `400` mentioning `decode protobuf` | The decoded body is not valid OTLP protobuf: truncated, not OTLP, or gzip sent without a matching `Content-Encoding` header | Check the content type matches the decoded body; gzip bodies must declare `Content-Encoding: gzip` (or `x-gzip`) |
+| `413` | Wire or decompressed body exceeds the effective HTTP cap (16 MiB by default) | Reduce the batch size (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`) or cap attribute size; gzip alone does not reduce the decompressed size |
+| `415` | Unsupported content type or content encoding | Use `application/x-protobuf` or `application/json` with no compression, `identity`, or a single `gzip`/`x-gzip` layer; do not stack compression layers |
 | `429` (gRPC `ResourceExhausted`) | The organization's tracing usage quota is used up | Read the response body; it names the reason. Check the plan and usage of the organization that owns the key |
 | `503` | The platform could not reach its authentication store | Retry with backoff; on a self-hosted install check the collector's database connection |
 | `404` | The request reached the Django API instead of the collector | Route `/tracer/v1/traces` to `fi-collector` in your ingress; the Django API does not serve it |
