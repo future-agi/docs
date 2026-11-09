@@ -93,7 +93,7 @@ The Python SDK keeps a process-local cache of fetched templates.
 | Setting | The 300 seconds is the `DEFAULT_TTL_SEC` constant in `fi.prompt.cache`. `get_template_by_name()` has no per-call TTL argument |
 
 <Warning>
-Moving a label does not reach running processes immediately. A process that fetched `Production` less than 5 minutes ago keeps serving the old version until its entry expires. Budget up to 5 minutes for a rollback to reach every instance, or restart the processes (or invalidate the entry, below) if it cannot wait.
+Moving a label does not reach running processes immediately. When you call `get_template_by_name()` for each logical use, a fresh cache entry can delay the change for up to 5 minutes; the next call after expiry attempts a refetch. To refetch sooner, invalidate the entry below and call `get_template_by_name()` again. Neither expiry nor invalidation refreshes a `Prompt` object you already hold, and a failed refetch can still return stale content.
 </Warning>
 
 ### Cached templates are shared
@@ -130,7 +130,7 @@ Know the limits before you rely on it:
 
 ### Starting safely
 
-Fetch what you need at startup, and keep a last-resort copy in your own code for a cold start with the API down.
+Warm the SDK cache at startup, then call `get_template_by_name()` for each logical use so its TTL check can run. Keep a last-resort copy in your own code for a cold start with the API down.
 
 ```python
 from typing import Optional
@@ -145,17 +145,17 @@ def load_support_prompt() -> Optional[Prompt]:
     try:
         return Prompt.get_template_by_name("support-agent", label="Production")
     except Exception as exc:  # TemplateNotFound, network errors, auth errors
-        print(f"support-agent unavailable at startup: {exc}")
+        print(f"support-agent unavailable: {exc}")
         return None
 
-SUPPORT_PROMPT = load_support_prompt()
+load_support_prompt()  # Warm the SDK cache; don't retain this Prompt forever.
 
 def support_messages(**variables):
-    prompt = SUPPORT_PROMPT or load_support_prompt()
+    prompt = load_support_prompt()  # Check the SDK cache on every logical use.
     return prompt.compile(**variables) if prompt else FALLBACK_MESSAGES
 ```
 
-The startup fetch also fills the cache, so later calls in the same process hit it and, if the API goes down, fall back to it.
+A successful startup fetch fills the cache. Later uses return the cached template while it is fresh and attempt a refetch after it expires, with the SDK's stale fallback if the API is down. `compile()` does not refresh a held `Prompt`; keeping the startup object in a global would bypass both TTL checks and cache invalidation.
 
 ## Compile
 
@@ -204,7 +204,7 @@ export async function getPrompt(name: string, label = "Production"): Promise<Pro
 |---|---|---|
 | `TemplateNotFound` for a label | No version of that template carries the label (labels are per template) | Assign it: see [Versions & Labels](/docs/prompt/concepts/versions-and-labels). Commit first: a draft cannot carry a label |
 | A label assigned at commit does not appear | `commit_current_version(label=...)` logs `Failed to assign label` and still returns `True` when the label does not exist | Create the label first, or use the system labels Production, Staging and Development, then assign again |
-| Still serving the old version after moving a label | The entry in that process is younger than 5 minutes | Wait, restart, or call `prompt_cache.invalidate("<name>")` in that process |
+| Still serving the old version after moving a label | A fresh cache entry, a held `Prompt` object, or a failed refetch returning stale content | Fetch on every logical use; to refetch sooner, call `prompt_cache.invalidate("<name>")` and fetch again. Check for fetch failures |
 | The first call after startup is slow | No `Production` label, so the lookup was retried before falling back | Assign `Production` to a committed version |
 | Fetch fails at startup while the API is down | A cold process has no cached copy | Retry with backoff, or ship a fallback as shown above |
 | Output contains `{{customer_question}}` | You did not pass that keyword to `compile()` | Pass every variable the template uses |
