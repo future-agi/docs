@@ -107,19 +107,53 @@ Two rules that follow from how the processors work:
 
 ### What the Python SDK does for you at exit
 
-Python `register()` installs an `atexit` hook and handlers for `SIGINT` and `SIGTERM`. Both call `shutdown()`, which flushes the queue (waiting up to 5 seconds) before the provider closes.
+Python `register()` installs an `atexit` hook for normal interpreter exit. It does **not** install or replace `SIGINT` or `SIGTERM` handlers. The hook calls `shutdown()`, which first attempts a flush with a 5-second timeout, then shuts down the provider. That flush timeout is not a total shutdown deadline.
 
 | How the process ends | Python SDK | TypeScript SDK |
 |---|---|---|
 | Script reaches the end and exits | Flushed by the `atexit` hook | Exports still in flight can be cut off: call `forceFlush()` or `shutdown()` |
-| `SIGTERM` (deploy, `kubectl delete pod`, `docker stop`) | Flushed, then the process exits with code 0 | Not handled: add your own handler that calls `shutdown()` |
-| `SIGINT` (Ctrl+C) | Flushed, then the process exits with code 0 | Not handled: add your own handler that calls `shutdown()` |
+| `SIGTERM` (deploy, `kubectl delete pod`, `docker stop`) | No SDK handler; default termination does not run `atexit`. Flush or shut down in application-owned cleanup | Not handled: add your own handler that calls `shutdown()` |
+| `SIGINT` (Ctrl+C) | No SDK handler; Python normally raises `KeyboardInterrupt`. Use application cleanup rather than relying on an SDK signal flush | Not handled: add your own handler that calls `shutdown()` |
 | `SIGKILL`, out-of-memory kill, container freeze (Lambda between invocations) | **Lost** | **Lost** |
 
-That table was reproduced locally: a Python child that created one span and then ended normally delivered it, a `SIGTERM` delivered it, and a `SIGKILL` delivered nothing. No hook can run after `SIGKILL`, so for cron jobs and workers that might overrun, flush at the end of each unit of work rather than relying on exit.
+No hook can run after `SIGKILL`, so for cron jobs and workers that might overrun, flush at the end of each unit of work rather than relying on exit.
+
+### Flush in Python on application-owned shutdown
+
+For a standalone process that owns its signal policy, request a graceful stop on `SIGTERM` or `SIGINT`, finish the active work and end its spans, then shut down the provider:
+
+```python
+import signal
+import threading
+
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+
+trace_provider = register(
+    project_name="my-worker",
+    project_type=ProjectType.OBSERVE,
+)
+stop_requested = threading.Event()
+
+
+def request_stop(signum, frame):
+    stop_requested.set()
+
+
+# Install from the main thread, only when this application owns these signals.
+signal.signal(signal.SIGTERM, request_stop)
+signal.signal(signal.SIGINT, request_stop)
+
+try:
+    # Replace this wait with your worker loop. Stop accepting work when the
+    # event is set, and finish active spans before leaving the loop.
+    stop_requested.wait()
+finally:
+    trace_provider.shutdown()
+```
 
 <Note>
-  Python `register()` replaces any existing `SIGINT` and `SIGTERM` handler in the process, and its handler calls `sys.exit(0)`. If your worker framework installs its own handlers, install yours after calling `register()` and flush from it with `trace_provider.shutdown()`. If `register()` runs outside the main thread, Python refuses to set signal handlers and the SDK logs a warning instead: the `atexit` hook still applies, but graceful `SIGTERM` flushing does not.
+  If a worker framework owns termination, keep its handlers and exit policy. Call `trace_provider.shutdown()` from its graceful-shutdown hook after active spans end, rather than installing the standalone handlers above. Flush at task boundaries too, because cleanup must finish within the process's termination grace period.
 </Note>
 
 ### Flush in TypeScript on `SIGTERM`
@@ -348,7 +382,7 @@ The five spans sit in the queue until `force_flush` runs, then arrive in one req
 | The first invocation traces, later invocations do not | `shutdown()` was called after the first invocation | Create the provider once at module load, flush per invocation, and call `shutdown()` only at real process exit |
 | Last few spans of a script are missing (TypeScript) | The process exited while export requests were in flight, and TypeScript installs no exit hook | `await provider.forceFlush()` or `await provider.shutdown()` before the process ends |
 | `batch: true` in TypeScript changes nothing | `register()` keeps the simple processor in `@traceai/fi-core` 1.0.0 | Build the provider with `BatchSpanProcessor` as shown in the TypeScript tab above |
-| Spans lost when a worker is stopped | `SIGKILL` after the grace period, or a worker framework replaced the SDK's `SIGTERM` handler | Flush at the end of each task; install your own `SIGTERM` handler after `register()` and call `shutdown()` in it |
+| Spans lost when a worker is stopped | `SIGKILL` after the grace period, or termination without application-owned trace cleanup | Flush at the end of each task; call `shutdown()` from the application's or framework's graceful-shutdown path |
 | `Queue full` warning in the logs | Spans are created faster than they are exported | Raise `max_queue_size` / `OTEL_BSP_MAX_QUEUE_SIZE`, lower `schedule_delay_millis`, or sample (see [Sampling](/docs/sdk/tracing/register#sampling)) |
 | `force_flush` returns `False` | The export took longer than the timeout: slow network, wrong endpoint, or the collector rejected the batch | Check `FI_BASE_URL` and the keys; raise `timeout_millis` if the network is slow |
 | `ValueError: max_export_batch_size must be less than or equal to max_queue_size.` | Batch size set above queue size | Lower `max_export_batch_size` or raise `max_queue_size` |
