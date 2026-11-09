@@ -5,11 +5,11 @@ description: "Flush traces before an AWS Lambda, cron job or worker exits: batch
 
 ## About
 
-`register()` sends spans in the background. The Python SDK queues finished spans and a worker thread exports them on a timer. That is efficient for a server that runs for days. It is a trap for a process that lives for a few seconds: if the process is frozen or killed before the timer fires, the queued spans never leave the machine, and the trace is silently missing. The TypeScript `register()` exports each span as it ends, so there is nothing to wait for, but you still have to wait for the requests that are in flight.
+`register()` sends spans in the background. The Python SDK queues finished spans and a worker thread exports them on a timer. That is efficient for a server that runs for days. It is a trap for a process that lives for a few seconds: if the process is frozen or killed before the timer fires, the queued spans never leave the machine, and the trace is silently missing. TypeScript `register()` uses the simple processor by default (`batch: false`), starting an export as each span ends. Pass `batch: true` to queue spans instead. In either mode, explicitly flush before exit to wait for queued or in-flight exports.
 
 This page covers how to flush on purpose, how to tune the queue, and when to export every span immediately instead.
 
-The behaviour below is read from the SDK source (`fi-instrumentation-otel` 1.1.0 for Python, `@traceai/fi-core` 1.0.0 for TypeScript) and checked against a local OTLP receiver, with OpenTelemetry SDK 1.45 for Python and 2.12 for Node.
+The lifecycle and processor selection described here follow `fi-instrumentation-otel` 1.3.0 for Python and `@traceai/fi-core` 1.2.3 for TypeScript.
 
 ## When to use
 
@@ -24,15 +24,15 @@ The behaviour below is read from the SDK source (`fi-instrumentation-otel` 1.1.0
 
 | | Batch span processor | Simple span processor |
 |---|---|---|
-| Set with | Python: `batch=True`, the default. TypeScript: build the provider yourself, see [Tune the batch processor](#tune-the-batch-processor) | Python: `batch=False`. TypeScript: what `register()` always uses |
+| Set with | Python: `batch=True`, the default. TypeScript: `register({ batch: true })` | Python: `batch=False`. TypeScript: `batch: false`, the default |
 | When a span is exported | Queued, then sent in groups on a timer or when the group is full | Sent as soon as the span ends, one request per span |
 | Cost to your code | Almost none | Python: each span waits for its request on your thread. TypeScript: a request per span, started without waiting |
 | Survives an abrupt exit | No: spans still in the queue are lost | Mostly: nothing waits in a queue, but in TypeScript a request started just before the exit can still be cut off |
 | Use for | Long-running services | Debugging, tests, and very short scripts with a handful of spans |
 
-<Warning>
-  The languages differ. Python `register()` uses the batch processor unless you pass `batch=False`. TypeScript `register()` accepts `batch: true`, but in `@traceai/fi-core` 1.0.0 with OpenTelemetry SDK 2.x the provider keeps the simple processor either way (checked by listing the provider's active processors after `register({ batch: true })`). Treat the TypeScript flag as having no effect until the SDK changes.
-</Warning>
+<Note>
+  The defaults differ: Python batches unless you pass `batch=False`; TypeScript uses the simple processor unless you pass `batch: true`. Current TypeScript `register({ batch: true })` creates an OpenTelemetry `BatchSpanProcessor`; you do not need to build a separate provider to enable batching.
+</Note>
 
 For anything that handles real traffic in a short-lived Python process, keep the batch processor and **flush explicitly before the process can stop**. The simple processor makes one request per span (and in Python waits for it), which adds load and latency to every call you trace.
 
@@ -94,7 +94,7 @@ For anything that handles real traffic in a short-lived Python process, keep the
     };
     ```
 
-    The TypeScript SDK installs no exit hook and no signal handler. Each span is exported when it ends, but the request runs in the background: if the function returns, or the process exits, before it completes, the span is lost. `forceFlush()` waits for every export that is still in flight.
+    The TypeScript SDK installs no exit hook and no signal handler. With the default `batch: false`, each ended span starts an export request; with `batch: true`, ended spans wait in a queue. If the function returns or the process exits too soon, queued or in-flight spans can be lost. Await `forceFlush()` in either mode.
   </Tab>
 </Tabs>
 
@@ -180,7 +180,7 @@ process.on("SIGINT", () => void stop("SIGINT"));
 
 ## Tune the batch processor
 
-Tuning matters for high-volume services, for slow networks, and for deciding how much a crash can cost you. The batch processor has four settings. In Python you set them on `register()`; in TypeScript you set them on a `BatchSpanProcessor` you create.
+Tuning matters for high-volume services, for slow networks, and for deciding how much a crash can cost you. The batch processor has four settings. In Python you can set them on `register()`; in TypeScript, enable batching with `register({ batch: true })` and set the standard OpenTelemetry batch environment variables before creating the provider.
 
 | Setting | What it controls | OpenTelemetry default | Unit |
 |---|---|---|---|
@@ -227,50 +227,33 @@ Tuning matters for high-volume services, for slow networks, and for deciding how
     - `timeout` applies only to the default exporter. If you pass your own `span_exporter`, `timeout` is not used.
   </Tab>
   <Tab title="TypeScript">
-    `register()` has no batch tuning parameters, and in `@traceai/fi-core` 1.0.0 it does not create a batch processor (see the warning above). To batch in TypeScript, create the provider with the OpenTelemetry SDK and point it at the Future AGI collector. Put `project_name` and `project_type` on the **resource**, not on spans, and send both keys as headers.
+    Use `batch: true` to select the supported batch processor. `register()` does not expose individual queue-size or timing parameters; set their OpenTelemetry environment variables before starting your application:
 
     ```bash
-    npm install @opentelemetry/api @opentelemetry/sdk-trace-node @opentelemetry/exporter-trace-otlp-http @opentelemetry/resources
+    export OTEL_BSP_MAX_QUEUE_SIZE=4096
+    export OTEL_BSP_SCHEDULE_DELAY=1000
+    export OTEL_BSP_MAX_EXPORT_BATCH_SIZE=256
+    export OTEL_BSP_EXPORT_TIMEOUT=10000
     ```
 
     ```typescript
-    import { NodeTracerProvider, BatchSpanProcessor } from "@opentelemetry/sdk-trace-node";
-    import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
-    import { resourceFromAttributes } from "@opentelemetry/resources";
+    import { register, ProjectType } from "@traceai/fi-core";
 
-    const baseUrl = process.env.FI_BASE_URL ?? "https://api.futureagi.com";
-
-    export const provider = new NodeTracerProvider({
-      resource: resourceFromAttributes({
-        project_name: process.env.FI_PROJECT_NAME ?? "my-app",
-        project_type: "observe",
-      }),
-      spanProcessors: [
-        new BatchSpanProcessor(
-          new OTLPTraceExporter({
-            url: `${baseUrl}/tracer/v1/traces`,
-            headers: {
-              "X-Api-Key": process.env.FI_API_KEY ?? "",
-              "X-Secret-Key": process.env.FI_SECRET_KEY ?? "",
-            },
-          }),
-          { scheduledDelayMillis: 1000, maxExportBatchSize: 256, maxQueueSize: 4096 },
-        ),
-      ],
+    export const provider = register({
+      projectName: process.env.FI_PROJECT_NAME ?? "my-app",
+      projectType: ProjectType.OBSERVE,
+      batch: true,
     });
-    provider.register();
     ```
 
-    | `BatchSpanProcessor` option | Environment variable | Unit |
+    | Setting | Environment variable | Unit |
     |---|---|---|
-    | `maxQueueSize` | `OTEL_BSP_MAX_QUEUE_SIZE` | spans |
-    | `scheduledDelayMillis` | `OTEL_BSP_SCHEDULE_DELAY` | milliseconds |
-    | `maxExportBatchSize` | `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` | spans |
-    | `exportTimeoutMillis` | `OTEL_BSP_EXPORT_TIMEOUT` | milliseconds |
+    | Max queue size | `OTEL_BSP_MAX_QUEUE_SIZE` | spans |
+    | Schedule delay | `OTEL_BSP_SCHEDULE_DELAY` | milliseconds |
+    | Max export batch size | `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` | spans |
+    | Export timeout | `OTEL_BSP_EXPORT_TIMEOUT` | milliseconds |
 
-    Options you pass win over the environment variables; leave the options object out to use the variables. With only `OTEL_BSP_SCHEDULE_DELAY=300` set, a span reached a local receiver within 900 ms of ending.
-
-    Use `await provider.forceFlush()` at the end of each invocation exactly as in the examples above. This provider batches, so without the flush the last spans stay in the queue. The same setup, with a Collector and other languages, is on [Send OpenTelemetry traces directly](/docs/integrations/opentelemetry).
+    Use `await provider.forceFlush()` at the end of each invocation exactly as in the examples above. This provider batches, so without the flush the last spans can stay in the queue.
   </Tab>
 </Tabs>
 
@@ -298,8 +281,8 @@ The simple processor exports each span when it ends. Use it when you cannot flus
     ```typescript
     import { register } from "@traceai/fi-core";
 
-    // register() uses the simple processor in TypeScript.
-    const provider = register({ projectName: "my-script" });
+    // batch: false is the TypeScript default; set it explicitly here.
+    const provider = register({ projectName: "my-script", batch: false });
     ```
   </Tab>
 </Tabs>
@@ -381,7 +364,7 @@ The five spans sit in the queue until `force_flush` runs, then arrive in one req
 | Traces from a Lambda are missing or arrive minutes late | The handler returned before the queue was exported and the runtime froze the process | Call `force_flush` / `await forceFlush()` in a `finally` block at the end of the handler |
 | The first invocation traces, later invocations do not | `shutdown()` was called after the first invocation | Create the provider once at module load, flush per invocation, and call `shutdown()` only at real process exit |
 | Last few spans of a script are missing (TypeScript) | The process exited while export requests were in flight, and TypeScript installs no exit hook | `await provider.forceFlush()` or `await provider.shutdown()` before the process ends |
-| `batch: true` in TypeScript changes nothing | `register()` keeps the simple processor in `@traceai/fi-core` 1.0.0 | Build the provider with `BatchSpanProcessor` as shown in the TypeScript tab above |
+| Traces wait in memory with TypeScript `batch: true` | The batch processor queues ended spans until its timer or batch limit is reached | Await `provider.forceFlush()` after the last span ends, before returning or exiting |
 | Spans lost when a worker is stopped | `SIGKILL` after the grace period, or termination without application-owned trace cleanup | Flush at the end of each task; call `shutdown()` from the application's or framework's graceful-shutdown path |
 | `Queue full` warning in the logs | Spans are created faster than they are exported | Raise `max_queue_size` / `OTEL_BSP_MAX_QUEUE_SIZE`, lower `schedule_delay_millis`, or sample (see [Sampling](/docs/sdk/tracing/register#sampling)) |
 | `force_flush` returns `False` | The export took longer than the timeout: slow network, wrong endpoint, or the collector rejected the batch | Check `FI_BASE_URL` and the keys; raise `timeout_millis` if the network is slow |
