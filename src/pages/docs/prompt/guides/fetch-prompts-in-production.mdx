@@ -116,16 +116,18 @@ The match is `startswith` on the key, so `"support-agent"` also removes entries 
 
 If the fetch fails for any reason (network error, timeout, 5xx, a deleted template) and the process already holds an entry for that key, the SDK returns the old entry, logs `Using stale cached template '<name>' due to fetch failure`, and your application keeps running. Expired entries are never evicted, so the last good copy stays available for the life of the process.
 
+The SDK logs through the `fi.utils.logging` logger, which does not pass records to your root logger. In a server with no handler on that logger, the stale-fallback warning reaches stderr through Python's last-resort handler. To send it to your own logging setup:
+
 ```python
 import logging
-logging.getLogger("fi.prompt").setLevel(logging.WARNING)  # surface the stale-fallback warning
+logging.getLogger("fi.utils.logging").propagate = True  # send SDK log records, including the stale-fallback warning, to your handlers
 ```
 
 Know the limits before you rely on it:
 
 - **A cold process has no fallback.** The stale copy only exists after one successful fetch in that process. A pod that starts while the API is down raises the underlying error.
 - **A failing call is slow before it falls back.** Each request is attempted 3 times, 1 second apart, with a 200 second timeout per attempt. A refused connection falls back in about 2 seconds. A hanging API can hold a call far longer. `get_template_by_name()` does not take a timeout argument.
-- **A missing `Production` label costs about 2 seconds the first time.** The label lookup fails, is retried, and only then does the SDK fall back to the default version. Assign the label so the first fetch takes one request.
+- **A missing `Production` label costs one extra request.** On a call without `label` or `version`, the label lookup returns not found, and the SDK then requests the default version. Assign the label so the first fetch takes one request.
 - **Stale means the last version that process saw**, not the current `Production`. A rollback made while the API was down is not applied.
 
 ### Starting safely
@@ -205,7 +207,7 @@ export async function getPrompt(name: string, label = "Production"): Promise<Pro
 | `TemplateNotFound` for a label | No version of that template carries the label (labels are per template) | Assign it: see [Versions & Labels](/docs/prompt/concepts/versions-and-labels). Commit first: a draft cannot carry a label |
 | A label assigned at commit does not appear | `commit_current_version(label=...)` logs `Failed to assign label` and still returns `True` when the label does not exist | Create the label first, or use the system labels Production, Staging and Development, then assign again |
 | Still serving the old version after moving a label | A fresh cache entry, a held `Prompt` object, or a failed refetch returning stale content | Fetch on every logical use; to refetch sooner, call `prompt_cache.invalidate("<name>")` and fetch again. Check for fetch failures |
-| The first call after startup is slow | No `Production` label, so the lookup was retried before falling back | Assign `Production` to a committed version |
+| Each uncached fetch without `label` or `version` makes two requests | No `Production` label, so the SDK looks up the label and then requests the default version | Assign `Production` to a committed version |
 | Fetch fails at startup while the API is down | A cold process has no cached copy | Retry with backoff, or ship a fallback as shown above |
 | Output contains `{{customer_question}}` | You did not pass that keyword to `compile()` | Pass every variable the template uses |
 | Changes to a fetched prompt show up in other requests | The cached template object is shared | Do not call `generate()` or `improve()` on a fetched prompt |
