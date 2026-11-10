@@ -324,6 +324,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Add rows', href: '/docs/dataset/guides/add-rows' },
               { title: 'Add columns', href: '/docs/dataset/guides/add-columns' },
               { title: 'Run a prompt on every row', href: '/docs/dataset/guides/run-a-prompt-on-every-row' },
+              { title: 'Use splits', href: '/docs/dataset/guides/use-splits' },
               { title: 'Run an experiment', href: '/docs/dataset/guides/run-an-experiment' },
               { title: 'Manage datasets', href: '/docs/dataset/guides/manage-datasets' },
             ]
@@ -1331,6 +1332,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
         icon: 'table',
         items: [
           { title: 'Overview', href: '/docs/sdk/datasets' },
+          { title: 'Experiments', href: '/docs/sdk/experiments' },
         ]
       },
       {
