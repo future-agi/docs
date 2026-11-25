@@ -98,6 +98,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Release notes',
             items: [
               { title: "What's new", href: '/docs/release-notes' },
+              { title: 'Upgrade notes', href: '/docs/upgrade-notes' },
             ]
           },
         ]
