@@ -60,9 +60,13 @@ TURING_LIMIT = ("Limited: on a self-hosted deployment, a Turing or Protect model
 VOICE_LIMIT = ("Limited: only voice agents are limited. If your deployment's build does not include voice simulation, "
                "the call returns tool error `HTTP_402`. On Future AGI Cloud, a plan without voice simulation "
                "returns tool error `HTTP_403`. Chat agents are not affected.")
+JEV_LIMIT = ("Limited: on a build that does not include them, `jev-*` and `decision/*` models return "
+             "tool error `HTTP_402`.")
 LIMITED = {
     "test_evaluation": TURING_LIMIT,
     "configure_dataset_evaluation": TURING_LIMIT,
+    "create_eval_template": JEV_LIMIT,
+    "update_eval_template": JEV_LIMIT,
     "create_scenario": ("Limited: needs a Future AGI Cloud plan that includes synthetic data (self-hosted "
                         "deployments run it without a license). Without it, the call returns tool error `HTTP_402`."),
     "run_simulation": VOICE_LIMIT,
