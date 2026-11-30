@@ -102,6 +102,7 @@ import (
     "context"
     "errors"
     "fmt"
+    "log"
     "os"
     "strings"
 
@@ -125,13 +126,22 @@ func wrapped() lambda.Handler {
         attribute.String("project_name", project), attribute.String("project_type", "observe"),
         attribute.String("service.name", project)))}
     key, secret := os.Getenv("FI_API_KEY"), os.Getenv("FI_SECRET_KEY")
-    if project != "" && key != "" && secret != "" {
+    switch {
+    case project == "":
+        log.Print("FI_PROJECT_NAME not set: tracing is off, spans are not exported")
+    case key == "" || secret == "":
+        log.Print("FI_API_KEY / FI_SECRET_KEY not set: tracing is off, spans are not exported")
+    default:
         exporter, err := otlptracehttp.New(context.Background(),
             otlptracehttp.WithEndpointURL(strings.TrimRight(base, "/") + "/tracer/v1/traces"),
             otlptracehttp.WithHeaders(map[string]string{"X-Api-Key": key, "X-Secret-Key": secret}),
             otlptracehttp.WithTimeout(traceailambda.FlushTimeout),
         )
-        if err == nil { opts = append(opts, sdktrace.WithBatcher(exporter)) }
+        if err != nil {
+            log.Printf("trace exporter not created, spans are not exported: %v", err)
+        } else {
+            opts = append(opts, sdktrace.WithBatcher(exporter))
+        }
     }
     provider := sdktrace.NewTracerProvider(opts...)
     tracer := provider.Tracer("ridgeline.stock")
@@ -218,6 +228,25 @@ Direct invocations and queue batches start independent traces. The wrappers read
 **Timeouts and late spans.** By default, after ending the invocation span, each wrapper waits up to 2,000 ms for the batch to flush, leaving 250 ms of the invocation's remaining time for the runtime. For example, with 400 ms remaining, the maximum wait is 150 ms. An exhausted budget skips the flush; a hard timeout can lose spans. A flush failure does not replace the handler's result or error. This budget limits the wait for export, not time spent in application code or a synchronous span processor.
 
 Python exposes `flush_timeout_millis` and `reserve_millis`; TypeScript exposes `maxFlushWaitMillis` and `remainingTimeReserveMillis`. A timed-out wait does not cancel an exporter: Python skips a new flush while the previous one is running, and TypeScript shares a pending flush for the provider. A custom Go provider must honor the flush context deadline. Use a batch processor with a finite exporter timeout and do not shut down the provider after each invocation.
+
+## Troubleshooting
+
+Tracing problems never fail the invocation: the handler still returns its result or error. Check the function log for these messages.
+
+- **No traces and a startup error or log line.** Without `FI_PROJECT_NAME`, Python raises `KeyError: 'FI_PROJECT_NAME'` and TypeScript throws `FI_PROJECT_NAME is not set` when the module loads. The Go example runs the handler without exporting and logs `FI_PROJECT_NAME not set` or `FI_API_KEY / FI_SECRET_KEY not set: tracing is off`. Set all three in the function environment. A span attribute named `project_name` is not a substitute for the resource attribute the examples set.
+- **Wrong keys or an unreachable collector.** Python logs `Failed to export spans batch code: 401, reason: Unauthorized` for rejected keys. Go logs `traceai lambda: flush did not complete; spans may be lost`, and a malformed collector URL logs `otlptrace: parse endpoint url`. Check that a function in a VPC has a route to the collector.
+- **TypeScript prints nothing.** The TypeScript wrapper and exporter report problems only through OpenTelemetry's diagnostic logger, which is silent by default. To see them, install `@opentelemetry/api@^1.9.0` and add these lines at the top of `index.ts`, before `register()`:
+
+  ```typescript
+  import { diag, DiagConsoleLogger, DiagLogLevel } from "@opentelemetry/api";
+  diag.setLogger(new DiagConsoleLogger(), DiagLogLevel.DEBUG);
+  ```
+
+  A missing key then logs `Ignoring incomplete FI credentials from environment: missing FI_SECRET_KEY`, and rejected keys or an unreachable collector log `traceLambdaHandler: provider flush failed`. Debug output also prints each span the exporter sends, including its attributes, so remove these lines once export works.
+- **The last invocation's spans are missing.** The flush budget ran out or Lambda reached its timeout. Leave more time for the flush, as described under timeouts above. A hard timeout cannot be flushed.
+- **Duplicate spans or a growing number of exporters.** Build the provider outside the handler, and remove other Lambda instrumentation that also creates an invocation span.
+- **`OTel Lambda Error: failed to load lambda context` when you run Go locally.** The Go wrapper prints this outside the Lambda runtime. The local invocation and its export still work.
+- **Go build fails with "requires go >= 1.26".** The wrapper and its OpenTelemetry dependencies need Go 1.26 or later. Use a newer toolchain; the `provided.al2023` runtime runs any compiled binary.
 
 ## Next steps
 

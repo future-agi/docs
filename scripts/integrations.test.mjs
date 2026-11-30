@@ -101,7 +101,10 @@ test('VoltAgent keeps actionable resumed-workflow, token and privacy limits', ()
   assert.match(page, /FI_HIDE_INPUTS=true/);
   assert.match(page, /FI_HIDE_OUTPUTS=true/);
   assert.match(page, /JSON-valued attributes.*can retain nested credentials/);
-  assert.match(page, /`FI_PII_REDACTION` is not applied/);
+  assert.match(page, /`FI_PII_REDACTION=true` applies to the Future AGI copy/);
+  assert.doesNotMatch(page, /`FI_PII_REDACTION` is not applied/);
+  assert.match(page, /Set \*\*both\*\* `FI_HIDE_INPUTS=true` and `FI_HIDE_OUTPUTS=true`/);
+  assert.match(page, /`memory\.write` input/);
   assert.match(page, /not VoltOps or other exporters/);
   assert.doesNotMatch(page, /Credentials are never exported/);
 });

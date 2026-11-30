@@ -116,7 +116,7 @@ In the same directory and shell, create an npm project. Opt in to the experiment
 
 ```bash
 npm init -y
-npm install @traceai/auto@0.4.0 @opentelemetry/api@1.9.0 @opentelemetry/sdk-trace-node@2.0.1
+npm install @traceai/auto@0.4.0 @opentelemetry/api@^1.9.0 @opentelemetry/sdk-trace-node@2.0.1
 export FI_PROJECT_NAME=ridgeline-returns
 export TRACEAI_PROPAGATE_OUTGOING_ADAPTERS=true
 export TRACEAI_PROPAGATE_HOSTS='+127.0.0.1'
@@ -197,7 +197,7 @@ curl -fsS http://127.0.0.1:5101/return-policy
 
 </CodeGroup>
 
-All three requests should return the fixture's answer, `Yes, within 30 days.` Compare the IDs printed by the gateway with `Servlet received: 00-<trace ID>-<parent span ID>-<flags>` in each gateway response. Both IDs should match for that request. The direct cURL request prints `Servlet received: null`. In the [dashboard](https://app.futureagi.com), open **Tracing**, select `ridgeline-returns` and inspect the sampled trace. The sampling flag changes what gets recorded, not whether the servlet runs.
+All three requests should return the fixture's answer, `Yes, within 30 days.` Compare the IDs printed by the gateway with `Servlet received: 00-<trace ID>-<parent span ID>-<flags>` in each gateway response. Both IDs should match for that request. The direct cURL request prints `Servlet received: null`. In the [dashboard](https://app.futureagi.com), open **Tracing**, select `ridgeline-returns` and inspect the sampled trace. The sampling flag changes what gets recorded, not whether the servlet runs. The Java agent captures prompts and replies by default, so the model span shows the question and the answer. To keep them out of Future AGI, set `FI_HIDE_INPUTS=true` and `FI_HIDE_OUTPUTS=true` in the Java process's environment before you start it.
 
 | Request | Header at the servlet | What to look for in `ridgeline-returns` |
 | --- | --- | --- |
@@ -238,6 +238,35 @@ On other transports the same rule applies: inject while the sender's span is act
 | Node `fetch` with OpenTelemetry | With a registered W3C propagator, call `propagation.inject(context.active(), headers)` and pass those headers on that request. | Use `propagation.extract()` on the incoming headers and run the work inside `context.with()` using the extracted context. |
 | Java without a servlet | Use the application's `TextMapPropagator.inject()` when building the outgoing request. | Call `TextMapPropagator.extract()` with a case-insensitive header getter. Make the returned context current in a try-with-resources scope around the AI call. |
 | ASP.NET Core and `HttpClient` | Use OpenTelemetry `AddHttpClientInstrumentation()` rather than adding a second `traceparent`. | `AddAspNetCoreInstrumentation()` makes the incoming request activity available as `Activity.Current`. Start the backend work inside it. |
+
+For example, to send the gateway request with `fetch` instead of `http.get()`, inject the headers inside `askReturns()`, while the gateway span is active. `provider.register()` has already installed the W3C propagator:
+
+```js
+const { context, propagation } = require('@opentelemetry/api');
+
+const headers = {};
+propagation.inject(context.active(), headers);
+const res = await fetch('http://127.0.0.1:5101/return-policy', { headers });
+```
+
+If the returns service is a Python Flask app instead of the Java servlet, extract the parent from the request headers and make it current before you start the span. `tracer` comes from your `register()` provider:
+
+```python
+from flask import request
+from opentelemetry import context
+from opentelemetry.propagate import extract
+
+@app.get("/return-policy")
+def return_policy():
+    token = context.attach(extract(request.headers))
+    try:
+        with tracer.start_as_current_span("Look up tent policy"):
+            return "Yes, within 30 days."
+    finally:
+        context.detach(token)  # Flask reuses worker threads
+```
+
+`Look up tent policy` then appears under `Check return policy` in the same trace.
 
 <Accordion title="Run both services in Python without the Node or Java agents">
 
@@ -311,11 +340,10 @@ Open the printed trace. `Look up tent policy` should be a child of `Check tent r
 ## If the spans don't join
 
 - **The servlet receives no header.** Check that you use `node:http` or `node:https`, the flag is on, the host is allowed, and the request runs in an active context. No headers are added for an unobserved local span, an observed active CLIENT span or a request that already has `traceparent` (even an invalid one). Check `outgoing-http` in `report()` from `@traceai/auto`: `disabled` means the opt-in is off or the policy disables additions, `pending` means the adapter is waiting for its first header write, and `instrumented` means it has added headers on at least one request.
-- **Your gateway uses `fetch` or Undici.** The adapter doesn't inject into global `fetch`, `undici.fetch` or `undici.request`. Capturing a model call made with `fetch` doesn't imply that a call to your own backend carries context. Use native HTTP(S) for this recipe or [inject and extract W3C headers explicitly](/docs/sdk/tracing/advanced-tracing-examples).
+- **Your gateway uses `fetch` or Undici.** The adapter doesn't inject into global `fetch`, `undici.fetch` or `undici.request`. Capturing a model call made with `fetch` doesn't imply that a call to your own backend carries context. Use native HTTP(S) for this recipe, or inject the header yourself as shown in [the fetch example](#alternative-inject-and-extract-the-parent-yourself).
 - **Java starts a new trace despite a valid header.** Use the Java agent on `javax.servlet.http.HttpServlet` or `jakarta.servlet.http.HttpServlet`, including servlet-based Spring MVC. It scopes the parent to `service()` on the request thread and restores the previous context on return or exception. Filters before the servlet, work you hand to another thread, reactive servers and gRPC are outside this hook. An application span already active at the AI call takes precedence.
 - **You already instrument incoming Java requests.** Set `FI_DISABLED_INSTRUMENTATIONS=servlet` on the Java process to opt out of servlet extraction. Beside the OpenTelemetry Java agent, the traceAI servlet hook is off automatically. Check which agent supplies and exports your parent before looking for a missing SERVER span.
 
 ## Next steps
 
 - [Manual tracing](/docs/cookbook/quickstart/manual-tracing): add a named span to a Python application.
-- [Advanced tracing examples](/docs/sdk/tracing/advanced-tracing-examples): propagate context manually in Python or TypeScript and carry it across async boundaries.
