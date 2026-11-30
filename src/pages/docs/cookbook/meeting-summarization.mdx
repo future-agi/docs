@@ -1,304 +1,250 @@
 ---
 title: "Check meeting summaries against the transcript"
 slug: "meeting-summarization"
-description: "Compare three model summaries against the same meeting transcript with Summary Quality and against the human summary with BERTScore."
-date: "2026-08-18"
+description: "Compare minutes, a headline and an action item from one meeting. Find what Summary Quality and BERTScore each miss."
+date: "2026-11-30"
 author: "futureagi-engineering"
-products:
-  - "fi.evals"
+products: ["Evals", "Datasets"]
+frameworks: ["OpenAI"]
 difficulty: "beginner"
 time-to-complete: "25 minutes"
-tags:
-  - "evaluation"
-  - "summarization"
-  - "fi.evals"
+tags: ["evaluation", "summarization", "datasets"]
 canonical: "https://docs.futureagi.com/docs/cookbook/meeting-summarization"
 page-type: "cookbook"
 ---
 
 <TLDR>
-Compare what three summaries preserve from the same meeting using [Summary Quality](/docs/evaluation/builtin/summary-quality) and BERTScore.
+**What you'll build:** A side-by-side comparison of three summaries of one invented council meeting. Each summary is scored against the transcript and against a human reference, and you find the wrong detail that both scores missed.
 </TLDR>
+
+<video controls preload="metadata" poster="/images/docs/cookbook/meeting-summarization/poster.png" width="1920" height="1200" style={{ width: "100%", height: "auto", borderRadius: "5px" }}>
+  <source src="/videos/docs/cookbook/meeting-summarization/demo.mp4" type="video/mp4" />
+  <track kind="captions" src="/videos/docs/cookbook/meeting-summarization/demo.vtt" srclang="en" label="English" default />
+  Your browser does not support the video tag.
+</video>
+
+<details>
+<summary>Read the video transcript</summary>
+
+Hi. I’m checking whether a meeting summary keeps three things: the repair decision, the map deadline, and the fact that no reopening date was set.
+
+I asked one model for minutes, a headline and an action item. Here are the scored rows in a dataset, so I can read them side by side.
+
+I open the headline. It gets the repair and the amount right, but it drops Thursday and says nothing about the reopening date.
+
+The action item has the opposite problem. It keeps the deadline and leaves out the decision to spend eighteen thousand dollars.
+
+I read the minutes even though the judge gave them full credit. They name the treasurer as the repair owner. The transcript never made that assignment.
+
+I compare that with BERTScore. The short action item has the highest F one here. Matching the reference wording is not the same as covering the meeting.
+
+</details>
 
 ## The problem
 
-A fluent summary can leave out the decision a city council made. Reading the summary alone cannot tell you what is missing: you need the transcript and a human reference for the same meeting.
+“Publish the detour map by Thursday” is a useful action item. As minutes of a council meeting, it leaves out the vote to spend $18,000. A similarity score alone doesn't tell you whether a short summary preserved the main decision. A judge can also give full credit to minutes that assign a task to the wrong person.
 
 ## What you'll build
 
-A comparison of three model summaries, with a judge score against the transcript and a similarity score against the reference.
+A row per candidate summary, with two scores. [Summary Quality](/docs/evaluation/builtin/summary-quality), an [LLM-as-a-judge](/docs/evaluation/concepts/eval-types) eval, judges coverage against the **transcript**. [BERTScore](https://github.com/Tiiiger/bert_score) compares each candidate with a short **reference summary**.
+
+Neither is a substitute for checking a disputed claim against the transcript.
 
 <Mermaid chart={`
 flowchart LR
-    accTitle: Check meeting summaries against the transcript
-    accDescr: Each model summarizes the same transcript. Summary Quality uses that transcript; BERTScore uses the human reference instead.
-    A["Meeting transcript"] --> B["Three model summaries"]
-    B --> C["Summary Quality against transcript"]
-    B --> D["BERTScore against human reference"]
+    accTitle: Two different comparisons of a summary
+    accDescr: One model writes three styles of summary from the same transcript. Summary Quality compares each with the transcript. BERTScore compares each with the human reference.
+    T["Council transcript"] --> C["Minutes, headline, action item"]
+    T --> Q["Summary Quality"]
+    C --> Q
+    C --> B["BERTScore"]
+    R["Human reference"] --> B
+    Q --> D["Compare rows in a dataset"]
+    B --> D
 `} />
 
 You'll:
 
-1. Load transcripts and their reference summaries into a [dataset](/docs/dataset).
-2. Generate a separate summary column for each model.
-3. Compare judge scores with BERTScore precision, recall and F1.
+1. Hold the source and model constant while changing the writing instruction.
+2. Score the three candidates against two different kinds of evidence.
+3. Open a result and check whether the council actually said what the minutes claim.
 
 <Prerequisites title="Before you start">
-- A workspace [API key and secret key](/docs/admin-settings/api-keys) for `FI_API_KEY` and `FI_SECRET_KEY`.
-- A configured [model provider](/docs/admin-settings/ai-providers) for generating summaries in the dashboard.
-- Python 3.11 for the scoring examples.
+- Python 3.11 or later. This run used Python 3.12. Use **two virtual environments**: **writer** for generation and **scorer** for evaluation. Run everything in the same working directory so both can read the CSV files.
+- An OpenAI API key for the writer.
+- A [workspace API key and matching secret](/docs/admin-settings/api-keys) for the scorer.
+- Access to the [evaluator model](/docs/evaluation/concepts/evaluator-models) used here, `turing_large`.
+- Internet access on the first BERTScore run to download [the encoder weights](https://huggingface.co/google-bert/bert-base-uncased).
 </Prerequisites>
 
-## Install
+## Generate three candidate summaries
 
-Install the evaluation SDK that provides `fi.evals`, along with `bert-score`, `pandas` and `tabulate` for the scoring examples:
+Set these variables in your shell.
 
-```bash
-pip install ai-evaluation bert-score pandas tabulate
-```
-
-Then set your keys:
+<div class="sdk-ref-table max-sm:[&_td]:px-1.5! max-sm:[&_th]:px-1.5!">
 
 | Variable | What to set | Where to find it |
 | --- | --- | --- |
-| `FI_API_KEY` | Workspace API key | **Build > Keys** |
-| `FI_SECRET_KEY` | Matching workspace secret | **Build > Keys**, when creating the key pair |
+| `OPENAI_API_KEY` | OpenAI API key, for the writer | Your OpenAI account |
+| `OPENAI_BASE_URL` | Endpoint address (OpenAI-compatible endpoints only) | Your provider's settings |
+| `FI_API_KEY` | Workspace API key, for the scorer | **Build > Keys** |
+| `FI_SECRET_KEY` | Matching secret key | **Build > Keys**, when you create the key pair |
+| `FI_BASE_URL` | API origin ([self-hosted](/docs/self-hosting) only) | Your deployment's API address |
+
+</div>
+
+In the **writer** environment, install the client. Keeping generation separate matters: Agent Learning Kit 0.3.7 depends on `openai<3`, and this example uses the 3.x client for generation.
 
 ```bash
-export FI_API_KEY="your-api-key"
-export FI_SECRET_KEY="your-secret-key"
+pip install openai==3.60.0 pandas==3.1.1
 ```
 
-## Prepare and score the summaries
+Use the same invented transcript for all three prompts. The reference is written independently and **isn't** sent to the writer. That gives the comparison something other than the writer's own output to measure against.
 
-<Steps>
-<Step title="Load the transcript dataset">
-
-This cookbook scores summaries against [MeetingBank](https://huggingface.co/datasets/lytang/MeetingBank-transcript), transcripts of 1,366 city council meetings from 6 U.S. cities ([paper](https://arxiv.org/pdf/2305.17529)). Upload it as CSV, or import it directly from Hugging Face, following [Create a dataset](/docs/dataset/guides/create-a-dataset).
-
-<img src="/images/docs/cookbook-meeting-summarization/c11.png" alt="Future AGI dataset upload screen with CSV and Hugging Face import options" style={{ borderRadius: '5px' }} />
-
-*Add a dataset from a CSV upload or a Hugging Face import*
-
-<img src="/images/docs/cookbook-meeting-summarization/c12.png" alt="Meeting transcript dataset loaded in the Future AGI dashboard with source and reference columns" style={{ borderRadius: '5px' }} />
-
-*The transcript dataset once it finishes loading, with a source column and a reference summary column*
-
-You should see the dataset listed in your project with `source` (transcript) and `reference` (human-written summary) columns.
-
-</Step>
-<Step title="Generate summaries with Run Prompt">
-
-1. Click **Run Prompt** in the top-right corner of the transcript dataset.
-2. Write a summarization prompt that uses the `source` column.
-3. Select a model for this run.
-4. Name the output column to match the scoring code below.
-
-   The three names used by the code are `summary-gpt-4o`, `summary-gpt-4o-mini` and `summary-claude3.5-sonnet`.
-
-5. [Run the prompt on every row](/docs/dataset/guides/run-a-prompt-on-every-row).
-6. Repeat for the other two models without changing the transcript or prompt.
-
-<img src="/images/docs/cookbook-meeting-summarization/c13.png" alt="Run Prompt panel in Future AGI with a summarization prompt template targeting the source column" style={{ borderRadius: '5px' }} />
-
-*Run Prompt generates one summary per row for the selected model*
-
-<img src="/images/docs/cookbook-meeting-summarization/c14.png" alt="Future AGI dataset view with a single summary column still loading and a Run Prompt created successfully toast" style={{ borderRadius: '5px' }} />
-
-*Right after a run starts: a "Run Prompt created successfully" toast and a `summary` column still filling in*
-
-</Step>
-<Step title="Download the summaries">
-
-<img src="/images/docs/cookbook-meeting-summarization/c15.png" alt="Download button in the top-right corner of the Future AGI dataset toolbar" style={{ borderRadius: '5px' }} />
-
-*Download the dataset once every model has a summary column*
-
-Once every row has a summary for each model, download the dataset from the top-right corner as `meeting-summary.csv`.
-
-</Step>
-<Step title="Initialize the Evaluator">
+Save as `generate.py` and run `python generate.py`:
 
 ```python
 import os
-from fi.evals import Evaluator
+import pandas as pd
+from openai import OpenAI
 
-evaluator = Evaluator(
-    fi_api_key=os.environ["FI_API_KEY"],
-    fi_secret_key=os.environ["FI_SECRET_KEY"],
-)
+source = "Chair: The south footbridge inspection is complete. Treasurer: The repair estimate is 18,000 dollars. Chair: We approve that repair unanimously. Clerk: I will publish the detour map by Thursday. Chair: We did not set a reopening date."
+reference = "The council approved $18,000 for south footbridge repairs. The clerk will publish a detour map by Thursday. No reopening date was set."
+instructions = {
+    "minutes": "Write concise minutes: record the decision, owner, deadline and any unresolved dates.",
+    "headline": "Write only a five-word headline about the main decision.",
+    "actions": "List only the assigned follow-up action and its deadline.",
+}
+writer = OpenAI()
+candidates = []
+for name, instruction in instructions.items():
+    reply = writer.chat.completions.create(model="gpt-4o-mini", messages=[{"role": "user", "content": instruction + "\nTranscript:\n" + source}])
+    candidates.append({"style": name, "source": source, "reference": reference, "summary": reply.choices[0].message.content})
+pd.DataFrame(candidates).to_csv("meeting-summary.csv", index=False)
 ```
 
-You should see no output. `Evaluator()` only validates the keys against the Future AGI API on first call. Use the one-row check below before scoring the rest of the dataset.
+The run produced these two shorter candidates:
 
-</Step>
-<Step title="Load the exported dataset">
+- **Headline:** “Footbridge Repair Approved for $18,000”
+- **Action item:** “Publish the detour map by Thursday.”
+
+If you generate summaries in the dashboard instead, use [Run Prompt](/docs/dataset/guides/run-a-prompt-on-every-row) with a configured [model provider](/docs/admin-settings/ai-providers). Use `source` as the prompt input, not `reference`. When comparing *models* rather than styles, keep the writing instruction fixed, generate one column per model, and export the finished dataset. Reshape it to the four columns above before running the scoring code.
+
+## Score coverage against the transcript
+
+Switch to the **scorer** environment. Install [Agent Learning Kit](/docs/evaluation/guides/decision-models#run-a-saved-eval-from-code) and the scoring packages. A CPU installation of [PyTorch](https://pytorch.org/get-started/locally/) is sufficient; you do not need a GPU for this example.
+
+```bash
+pip install agent-learning-kit==0.3.7 bert-score==0.3.13 pandas==3.1.1
+```
+
+Pass the transcript as `input` and the candidate summary as `output`. Keep the judge's reason beside its numeric score so you can inspect a surprising result later.
+
+Save as `judge.py` and run `python judge.py`:
+
+```python
+import os
+import pandas as pd
+from fi.evals import Evaluator
+
+rows = pd.read_csv("meeting-summary.csv")
+client = Evaluator(fi_base_url=os.getenv("FI_BASE_URL"))
+for index, row in rows.iterrows():
+    verdict = client.evaluate(eval_templates="summary_quality", inputs={"input": row.source, "output": row.summary}, model_name="turing_large").eval_results[0]
+    rows.loc[index, "quality"] = verdict.output
+    rows.loc[index, "reason"] = verdict.reason
+rows.to_csv("meeting-judged.csv", index=False)
+```
+
+## Score similarity against the reference
+
+Pass **candidates first**, then **references** to BERTScore. Precision reflects how well candidate tokens match the reference. Recall measures the reverse. F1 combines the two. These values are not probabilities that the summary is correct.
+
+Save as `compare.py` and run `python compare.py`:
+
+```python
+import pandas as pd
+from bert_score import score
+
+rows = pd.read_csv("meeting-judged.csv")
+precision, recall, f1 = score(rows["summary"].tolist(), rows["reference"].tolist(), model_type="bert-base-uncased", device="cpu", verbose=False)
+rows["precision"], rows["recall"], rows["f1"] = precision.tolist(), recall.tolist(), f1.tolist()
+print(rows[["style", "quality", "precision", "recall", "f1"]].round(3).to_string(index=False))
+rows.to_csv("meeting-comparison.csv", index=False)
+```
+
+| Style | Summary Quality | Precision | Recall | F1 |
+| --- | ---: | ---: | ---: | ---: |
+| Minutes | 1.0 | 0.420 | 0.690 | 0.522 |
+| Headline | 0.5 | 0.770 | 0.514 | 0.617 |
+| Action item | 0.0 | 0.830 | 0.523 | 0.642 |
+
+![The Python comparison prints quality, precision, recall and F1 for the three styles.](/images/docs/cookbook/meeting-summarization/03-comparison.png)
+
+The **action item** has the highest F1 of the three, yet the judge gave it **0.0** for coverage. It matches one reference sentence closely while leaving out the decision.
+
+The **minutes** have the highest BERTScore recall but the lowest precision. Their headings, placeholder date and other extra text don't have close counterparts in the short reference.
+
+This is one transcript, not a ranking of summary styles for every meeting. Running `compare.py` again on the same `meeting-judged.csv` printed the same numbers: BERTScore is deterministic for a fixed encoder, and the judge's scores can change between runs.
+
+## Inspect a candidate in the dataset
+
+Write the columns you want to read first into a smaller file. Save as `export.py` and run `python export.py` in the **scorer** environment:
 
 ```python
 import pandas as pd
 
-dataset = pd.read_csv("meeting-summary.csv", encoding="utf-8", on_bad_lines="skip")
-print(f"Loaded {len(dataset)} rows")
+rows = pd.read_csv("meeting-comparison.csv")
+view = pd.DataFrame({
+    "Style": rows["style"],
+    "Quality": rows["quality"],
+    "BERT F1": rows["f1"].round(3),
+    "Summary": rows["summary"],
+    "Reference": rows["reference"],
+    "Transcript": rows["source"],
+    "Reason": rows["reason"],
+})
+view.to_csv("footbridge-summary-comparison.csv", index=False)
 ```
 
-Expected output:
-```
-Loaded 1366 rows
-```
+1. [Create a dataset from the CSV file](/docs/dataset/guides/create-a-dataset) `footbridge-summary-comparison.csv`.
 
-Compare this count against the row count in the dashboard. `on_bad_lines="skip"` drops malformed rows silently, and a mismatch means transcripts were lost on export.
+   The [dataset](/docs/dataset) holds the scores you imported. The evaluators ran in Python, so these are plain columns, not dataset eval columns.
+2. Open its **Data** tab.
 
-</Step>
-<Step title="Score summaries with Summary Quality">
+   You should see three rows, with **Style**, **Quality** and **BERT F1** as the first columns.
+3. Select the **headline** row.
 
-`summary_quality` checks whether a summary captures the source content's main points at an appropriate length.
+   Read the candidate beside the reference. It keeps the cost but drops the map and the unresolved reopening date.
 
-```python
-combined_results = []
+![The imported dataset shows the three summary styles with quality scores and BERT F1.](/images/docs/cookbook/meeting-summarization/01-grid.png)
 
-def evaluate_summary_quality(dataset, summary_column_name):
-    scores = []
+![The headline datapoint shows the five-word candidate and its reference.](/images/docs/cookbook/meeting-summarization/02-headline.png)
 
-    for _, row in dataset.iterrows():
-        result = evaluator.evaluate(
-            eval_templates="summary_quality",
-            inputs={
-                "output": row[summary_column_name],
-                "input": row["source"],
-            },
-            model_name="turing_flash",
-        )
+4. Select the **minutes** row.
+5. Find the entry that makes the treasurer the repair owner, and compare it with the **Transcript** field.
 
-        score = result.eval_results[0].output
-        scores.append(score)
+   The treasurer **quoted an estimate**. Nobody assigned the treasurer the repair. The judge gave the summary full credit anyway.
 
-    average_score = sum(scores) / len(scores) if scores else 0
+If a wrong owner is unacceptable in your workflow, write a [custom eval](/docs/evaluation/guides/custom-evals) that checks each assignment against the speaker's words, and [test it](/docs/evaluation/guides/explore-playground/test-an-eval) on this row first.
 
-    combined_results.append({
-        "Summary Column": summary_column_name,
-        "Avg. Summary Quality": average_score,
-    })
-```
+## Use your own meetings
 
-`result.eval_results[0]` is an `EvalResult`, and its score lives on `.output`, not on a `.metrics` list.
-
-Test the judge on one transcript before evaluating more rows. Compare the summary with the main decision in `source`, not just with the other summaries:
-
-```python
-evaluate_summary_quality(dataset.head(1), "summary-gpt-4o")
-print(combined_results[-1])
-```
-
-Expected output:
-```
-{'Summary Column': 'summary-gpt-4o', 'Avg. Summary Quality': 0.71}
-```
-
-</Step>
-<Step title="Cross-check with BERTScore">
-
-BERTScore compares a summary against a reference using contextual embeddings instead of exact word overlap. It reports precision, recall, and F1 from cosine similarity between token embeddings.
-
-```python
-from bert_score import score
-
-def evaluate_bertscore(dataset, summary_column_name):
-    temp_results = []
-
-    for _, row in dataset.iterrows():
-        reference = row["reference"]
-        summary = row[summary_column_name]
-
-        P, R, F1 = score([summary], [reference], model_type="bert-base-uncased", lang="en", verbose=False)
-
-        temp_results.append({
-            "bert_precision": P.mean().item(),
-            "bert_recall": R.mean().item(),
-            "bert_f1": F1.mean().item(),
-        })
-
-    results_df = pd.DataFrame(temp_results)
-
-    return {
-        "Avg. Precision": results_df["bert_precision"].mean(),
-        "Avg. Recall": results_df["bert_recall"].mean(),
-        "Avg. F1": results_df["bert_f1"].mean(),
-    }
-```
-
-The first call downloads `bert-base-uncased` weights from Hugging Face, so run it once with network access before scoring offline.
-
-Smoke-test it on a single summary against its human-written reference:
-
-```python
-P, R, F1 = score(
-    [dataset.loc[0, "summary-gpt-4o"]],
-    [dataset.loc[0, "reference"]],
-    model_type="bert-base-uncased", lang="en", verbose=False,
-)
-print(f"P={P.mean().item():.2f} R={R.mean().item():.2f} F1={F1.mean().item():.2f}")
-```
-
-Expected output:
-```
-P=0.91 R=0.89 F1=0.90
-```
-
-</Step>
-<Step title="Compare summaries across models">
-
-```python
-summary_columns = ["summary-gpt-4o", "summary-gpt-4o-mini", "summary-claude3.5-sonnet"]
-sample = dataset.head(100)  # full evaluation over 1,366 rows costs more time and API spend
-
-for column in summary_columns:
-    print(f"Evaluating Summary Quality for {column}...")
-    evaluate_summary_quality(sample, column)
-
-    print(f"Evaluating BERTScore for {column}...")
-    bertscore_results = evaluate_bertscore(sample, column)
-    combined_results[-1].update(bertscore_results)
-
-from tabulate import tabulate
-
-combined_results_df = pd.DataFrame(combined_results)
-for col in ["Avg. Summary Quality", "Avg. Precision", "Avg. Recall", "Avg. F1"]:
-    combined_results_df[col] = combined_results_df[col].apply(lambda x: f"{x:.2f}")
-
-print(tabulate(combined_results_df, headers="keys", tablefmt="fancy_grid", showindex=False))
-```
-
-Illustrative output, run against a 100-row sample of the MeetingBank dataset:
-
-| Summary Column | Avg. Summary Quality | Avg. Precision | Avg. Recall | Avg. F1 |
-|---|---|---|---|---|
-| summary-gpt-4o | 0.64 | 0.90 | 0.88 | 0.89 |
-| summary-gpt-4o-mini | 0.56 | 0.89 | 0.86 | 0.87 |
-| summary-claude3.5-sonnet | 0.68 | 0.91 | 0.89 | 0.90 |
-
-Summary Quality and BERTScore F1 rank the models the same way here, `claude-3.5-sonnet` ahead of `gpt-4o` ahead of `gpt-4o-mini`. BERTScore here compares each summary against the human-written summary in the `reference` column.
-
-Read the average judge score alongside precision, recall and F1 for each model. The loop scores the first 100 rows. If you ran the one-row smoke test in the same session, `combined_results` also holds that entry, so do not mistake it for a 100-row average.
-
-If the two measures disagree for a model, return to the same transcript and its three summaries: the judge uses `source`, whereas BERTScore compares against `reference`.
-
-</Step>
-</Steps>
+Keep one stable meeting ID with the transcript, reference and candidates. Compare the same meetings for every prompt or model. If you need a larger public starting point, [MeetingBank](https://huggingface.co/datasets/lytang/MeetingBank-transcript) contains city council transcripts and reference summaries ([paper](https://arxiv.org/abs/2305.17529)). It was not used for the scores above.
 
 ## Troubleshooting
 
-| Symptom | Cause | Fix |
-|---|---|---|
-| `AttributeError: 'EvalResult' object has no attribute 'metrics'` | Code reads `result.eval_results[0].metrics[0].value`, but `EvalResult` has no `metrics` field | Read `result.eval_results[0].output` instead |
-| `KeyError: 'reference'` or `'source'` | The exported CSV uses different column names than the code expects | Rename the columns after export, or update the `inputs` mapping to match your dataset |
-| `pd.read_csv` loads fewer rows than the dashboard shows | `on_bad_lines="skip"` silently drops malformed rows | Compare `len(dataset)` against the dashboard row count before evaluating |
-| First `bert_score.score()` call hangs or fails | `bert-base-uncased` weights download from Hugging Face on first use | Run one scoring call with network access first, or pre-download the model into a writable `HF_HOME` cache |
-| `401` or `403` from `evaluator.evaluate()` | `FI_API_KEY` or `FI_SECRET_KEY` isn't exported in the shell running the script | Re-export both keys and confirm no quotes or trailing whitespace crept in |
-
-To test whether a different instruction preserves more of the meeting, try [prompt optimization](/docs/cookbook/basic-optimization) on the same transcripts.
+| Symptom | What to check |
+| --- | --- |
+| The writer and evaluator packages won't install together | Use separate virtual environments. Only the CSV crosses between them. |
+| BERTScore fails before printing a number | Check that the encoder weights can be downloaded and cached. Use the same encoder and settings when comparing runs. |
+| The dataset shows fewer than three rows | Open `meeting-summary.csv` with a CSV reader and count the candidates. The minutes contain line breaks, so counting lines in the file gives the wrong number. |
+| The judge gives a fluent but wrong summary full credit | Read the transcript. A coverage score doesn't establish that every detail is supported. |
+| The `quality` column is empty for a row | The request failed. `evaluate()` does not raise in that case: it returns a result whose `output` is `None`, and the error lands in the `reason` column. With a wrong key pair, the reason said `Invalid API key or secret key`. |
 
 ## Next
 
 - [Check booking claims with Write with AI](/docs/cookbook/quickstart/conversation-eval): compare a fluent answer with evidence from a whole conversation.
-- [Evaluate a dataset in batches](/docs/cookbook/quickstart/batch-eval): attach a score and reason to each row.
+- [Check support answers against their source in a batch](/docs/cookbook/quickstart/batch-eval): apply a rule across every row of a dataset.
+- [Create a custom eval](/docs/evaluation/guides/custom-evals): write the ownership check that Summary Quality missed here.
 - [Eval types](/docs/evaluation/concepts/eval-types): choose between a judge and a code-based check.

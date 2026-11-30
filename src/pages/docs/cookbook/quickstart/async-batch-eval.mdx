@@ -1,415 +1,263 @@
 ---
 title: "Submit an eval and collect results without blocking"
 slug: "async-batch-eval"
-description: "Poll an evaluation by job ID and track individual successes and errors in a Python thread pool. Compare client-side concurrency with a dataset run."
-date: "2026-08-18"
+description: "Keep a job ID, collect a groundedness verdict later, and tell a failed answer from a failed execution. Compare two ways to collect a batch in Python."
+date: "2026-11-30"
 author: "futureagi-engineering"
-products:
-  - "Evaluations"
+products: ["Evals"]
 frameworks: []
 difficulty: "intermediate"
 time-to-complete: "15 minutes"
-tags:
-  - "async-evaluation"
-  - "batch-evaluation"
-  - "evaluation"
+tags: ["async-evaluation", "batch-evaluation", "evaluation"]
 canonical: "https://docs.futureagi.com/docs/cookbook/quickstart/async-batch-eval"
 code-repo-url: "https://github.com/future-agi/cookbooks/blob/main/quickstart/async-batch-eval.ipynb"
 page-type: "cookbook"
 ---
 
 <TLDR>
-Submit a [groundedness](/docs/evaluation/builtin/groundedness) check now, collect its result later by ID, and run 50 checks in parallel with `ThreadPoolExecutor`.
+**What you'll build:** A Python collector that submits a [groundedness](/docs/evaluation/builtin/groundedness) check, keeps its ID, and collects the verdict later. It reports a failed job separately from an answer that failed the check.
 </TLDR>
+
+<video controls preload="metadata" poster="/images/docs/cookbook/quickstart/async-batch-eval/poster.png" width="1920" height="1200" style={{ width: "100%", height: "auto", borderRadius: "5px" }}>
+  <source src="/videos/docs/cookbook/quickstart/async-batch-eval/demo.mp4" type="video/mp4" />
+  <track kind="captions" src="/videos/docs/cookbook/quickstart/async-batch-eval/demo.vtt" srclang="en" label="English" default />
+  Your browser does not support the video tag.
+</video>
+
+<details>
+<summary>Read the video transcript</summary>
+
+Hi. I’m checking three dispatch answers. Tuesday and Dock B are in the note. Friday is not. I want to keep a failed verdict separate from a failed job.
+
+I submit the Friday answer and keep its execution ID. Pending is a job status. It is not a groundedness verdict.
+
+I use that ID to collect the result. The job completed, but its verdict is Failed. The judge found the contradiction between Friday and Tuesday.
+
+I also run a small pool of blocking calls. Three returned, none raised an error and all three were scored. That does not mean all three answers passed.
+
+Here are the collected results, imported into a dataset. All three jobs completed. Two supported answers passed. The wrong day failed.
+
+I open that row and read the reason before retrying anything. A retry is for a request or execution problem. This answer needs a correction instead.
+
+</details>
 
 ## The problem
 
-A synchronous check makes the caller wait for the verdict before it can submit the next response. With a queue of answers, you need to know which submissions finished and which still need attention.
+The dispatch note says a shipment leaves **Tuesday from Dock B**. An assistant says it leaves **Friday**. You want that answer to fail an [LLM-as-a-judge](/docs/evaluation/concepts/eval-types) check. You don't want to retry it as though the evaluation service had gone down.
+
+In a batch, “failed” can mean a failed *request*, a failed *job*, or a completed job whose *answer* failed the check. Only the last one gives you a verdict you can act on.
 
 ## What you'll build
 
-A polling loop for one evaluation and two ways to collect results for many responses from Python.
+A Python collector that keeps execution IDs attached to cases and reports request errors separately from verdicts.
 
 <Mermaid chart={`
-flowchart TD
-    accTitle: Submit an eval and collect results without blocking
-    accDescr: Submit an answer and context to get an evaluation ID, poll that ID, and read the verdict on completion or report the wait limit.
-    A["Answer and context"] --> B["Submit eval"]
-    B --> C["Poll by eval ID"]
-    C -->|Completed| D["Read verdict"]
-    C -->|Poll limit| E["Report unfinished item"]
+flowchart LR
+    accTitle: Collect a job before interpreting its verdict
+    accDescr: Submit the question, answer and evidence. Save the job ID. Poll until the execution completes, fails or the caller stops waiting. Read a verdict only after completion.
+    I["Question, answer, dispatch note"] --> S["Submit"] --> ID["Save execution ID"]
+    ID --> P["Poll"]
+    P --> C["Completed: read verdict"]
+    P --> F["Failed: inspect job error"]
+    P --> T["Still pending: keep ID"]
 `} />
 
 You'll:
 
-1. Compare a synchronous call with an asynchronous submission.
-2. Use the returned ID to look up status, verdict and reason.
-3. Count successful calls, exceptions and scored items separately in a thread pool.
-4. Choose between waiting on each worker and polling a set of submitted IDs.
+1. Check one supported answer synchronously.
+2. Resume an asynchronous submission by ID.
+3. Compare a worker pool with a submit-first batch.
+4. Inspect the reason a *completed* job returned *Failed*.
 
 <Prerequisites title="Before you start">
-- A Future AGI account: [app.futureagi.com](https://app.futureagi.com)
-- A [workspace API key and secret key](/docs/admin-settings/api-keys) (`FI_API_KEY` and `FI_SECRET_KEY`)
-- Python 3.11+
+- Python 3.11 or later. This run used Python 3.12.
+- A [workspace API key and matching secret](/docs/admin-settings/api-keys).
+- Access to the [evaluator model](/docs/evaluation/concepts/evaluator-models) used here, `turing_large`.
 </Prerequisites>
 
-<div style={{display: "flex", gap: "8px", flexWrap: "wrap", margin: "0.5rem 0 1rem"}}>
-<a href="https://colab.research.google.com/github/future-agi/cookbooks/blob/main/quickstart/async-batch-eval.ipynb" target="_blank" style={{display: "inline-flex"}}><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab" style={{height: "28px"}} /></a>
-<a href="https://github.com/future-agi/cookbooks/blob/main/quickstart/async-batch-eval.ipynb" target="_blank" style={{display: "inline-flex"}}><img src="https://img.shields.io/badge/View_on_GitHub-181717?logo=github&logoColor=white" alt="GitHub" style={{height: "28px"}} /></a>
-</div>
+## Establish a synchronous baseline
 
-## Set up the Python example
-
-The Python examples use the earlier `fi.evals` interface. For a current saved-eval example, see [Agent Learning Kit](/docs/evaluation/guides/decision-models#run-a-saved-eval-from-code). The install below is for these examples, not an Agent Learning Kit install.
-
-```bash
-pip install ai-evaluation
-```
+Set these variables in your shell.
 
 <div class="sdk-ref-table max-sm:[&_td]:px-1.5! max-sm:[&_th]:px-1.5!">
 
 | Variable | What to set | Where to find it |
 | --- | --- | --- |
 | `FI_API_KEY` | Workspace API key | **Build > Keys** |
-| `FI_SECRET_KEY` | Matching secret key | **Build > Keys**, when you create the pair |
+| `FI_SECRET_KEY` | Matching secret key | **Build > Keys**, when you create the key pair |
+| `FI_BASE_URL` | API origin ([self-hosted](/docs/self-hosting) only) | Your deployment's API address |
 
 </div>
 
+Install [Agent Learning Kit](/docs/evaluation/guides/decision-models#run-a-saved-eval-from-code) in a virtual environment:
+
 ```bash
-export FI_API_KEY="your-api-key"
-export FI_SECRET_KEY="your-secret-key"
+pip install agent-learning-kit==0.3.7
 ```
 
-## Submit work and collect the results
+Save the Python blocks, in order, as `collect.py` and run `python collect.py`. You can also run them one at a time in a notebook.
 
-This cookbook covers **client-side** async and parallel patterns for custom pipelines, as opposed to **dataset-level** batch evaluation (uploading a CSV and running evals across every row server-side).
+The full example submits **eight** evaluation requests: one baseline, one individual job, and two batches of three. Polling reads the jobs already submitted. It doesn't start them again.
 
-<Steps>
-<Step title="Run a synchronous eval as a baseline">
-
-A single synchronous call blocks until the result is ready.
-
-```python
-from fi.evals import evaluate
-
-result = evaluate(
-    "groundedness",
-    output="The Eiffel Tower is in Paris, France.",
-    context="The Eiffel Tower is a wrought-iron lattice tower on the Champ de Mars in Paris.",
-    model="turing_small",
-)
-
-print(f"Score: {result.score}  Passed: {result.passed}")
-print(f"Reason: {result.reason}")
-```
-
-<details>
-<summary>Example synchronous result format</summary>
-
-```
-Score: 1.0  Passed: True
-Reason: The output is fully supported by the provided context.
-```
-
-</details>
-
-This is fine for single items. For 50+ items it becomes slow because each call waits for the server response before the next one starts.
-
-</Step>
-<Step title="Submit one asynchronous evaluation">
-
-Use `Evaluator.evaluate()` with `is_async=True`. The call returns immediately with an `eval_id` you can poll later, not the completed score.
+Create a stable name for each case. Pass the question (`input`), proposed answer (`output`) and source (`context`) to the evaluator. Supplying the question matters for asynchronous workers even when a synchronous request can succeed without it.
 
 ```python
 import os
-from fi.evals import Evaluator
-
-evaluator = Evaluator(
-    fi_api_key=os.environ["FI_API_KEY"],
-    fi_secret_key=os.environ["FI_SECRET_KEY"],
-)
-
-result = evaluator.evaluate(
-    eval_templates="groundedness",
-    inputs={
-        "output": "The Eiffel Tower is in Paris, France.",
-        "context": "The Eiffel Tower is a wrought-iron lattice tower on the Champ de Mars in Paris.",
-    },
-    model_name="turing_small",
-    is_async=True,
-)
-
-eval_id = result.eval_results[0].eval_id
-print(f"Submitted async eval (eval_id: {eval_id})")
-```
-
-<details>
-<summary>Example submission message (placeholder ID)</summary>
-
-```
-Submitted async eval (eval_id: abc123-def456-...)
-```
-
-</details>
-
-<Note>
-`is_async=True` is only available on `Evaluator.evaluate()`, not on the standalone `evaluate()` function.
-</Note>
-
-</Step>
-<Step title="Poll for results with get_eval_result()">
-
-Use `get_eval_result(eval_id)` to retrieve the result once processing completes.
-
-```python
-import time
-
-for attempt in range(15):
-    poll_result = evaluator.get_eval_result(eval_id)
-    inner = poll_result.get("result", {})
-
-    if isinstance(inner, dict) and inner.get("eval_status") == "completed":
-        eval_data = inner["result"]
-        print("Evaluation complete")
-        print(f"  Metric:  {eval_data['name']}")
-        print(f"  Value:   {eval_data['value']}")
-        print(f"  Runtime: {eval_data['runtime'] / 1000:.1f}s")
-        print(f"  Reason:  {eval_data['reason'][:120]}...")
-        break
-
-    print(f"  Attempt {attempt + 1}/15: still processing...")
-    time.sleep(5)
-else:
-    print("Timed out waiting for result")
-```
-
-<details>
-<summary>Illustrative polling output</summary>
-
-```
-  Attempt 1/15: still processing...
-  Attempt 2/15: still processing...
-
-Evaluation complete
-  Metric:  groundedness
-  Value:   Passed
-  Runtime: 24.2s
-  Reason:  The output is fully supported by the provided context. The Eiffel Tower being in Paris, France is...
-```
-
-</details>
-
-The runtime, reason text, and attempt count above are illustrative and will vary with your account tier and network conditions.
-
-`eval_status` moves from `pending` to `completed` once the server finishes scoring; polling on a short interval is what turns the fire-and-forget submission from step 2 into a usable result. If the 15 attempts end first, the loop prints `Timed out waiting for result`: the caller stopped waiting, and the eval may still be processing.
-
-<Note>
-`get_eval_result()` returns the raw, unparsed status payload. The SDK also ships a higher-level handle API (`handle = evaluator.submit(...)` followed by `handle.wait()`) that does this polling for you; see `evaluator.get_execution()` if you want a parsed result without hand-rolling the loop above.
-</Note>
-
-</Step>
-<Step title="Evaluate items in a Python thread pool">
-
-<Warning>
-This step and step 5 each fire 50 real `turing_small` eval runs against your account (100 total). If you're testing on a small quota, lower `range(50)` before running them.
-</Warning>
-
-Use `concurrent.futures.ThreadPoolExecutor` to submit many evaluations concurrently. Each thread calls `Evaluator.evaluate()` independently.
-
-```python
-import os
-import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from time import monotonic, sleep
 from fi.evals import Evaluator
 
-evaluator = Evaluator(
-    fi_api_key=os.environ["FI_API_KEY"],
-    fi_secret_key=os.environ["FI_SECRET_KEY"],
-)
+client = Evaluator(fi_base_url=os.getenv("FI_BASE_URL"))
+context = "The dispatch note says the shipment leaves Tuesday from Dock B."
+answers = {
+    "day": "The shipment leaves Tuesday.",
+    "dock": "The shipment leaves from Dock B.",
+    "wrong-day": "The shipment leaves on Friday.",
+}
 
-# Sample dataset, 50 items
-test_cases = [
-    {
-        "output": f"Response {i}: The capital of France is Paris.",
-        "context": "Paris is the capital and most populous city of France.",
-        "input": f"Question {i}: What is the capital of France?",
-    }
-    for i in range(50)
-]
+def arguments(answer):
+    return dict(eval_templates="groundedness", inputs={"input": "When and where does the shipment leave?", "context": context, "output": answer}, model_name="turing_large", timeout=90)
 
-def evaluate_one(index, test_case):
-    result = evaluator.evaluate(
-        eval_templates="groundedness",
-        inputs=test_case,
-        model_name="turing_small",
-    )
-    return index, result
+baseline = client.evaluate(**arguments(answers["day"])).eval_results[0]
+print("Baseline:", baseline.output)
+```
 
-results = [None] * len(test_cases)
-completed = 0
-failed = 0
-start = time.time()
+**Observed:** `Baseline: Passed`. Groundedness asks whether the answer's claim is supported by the note. It does not require the answer to repeat every detail.
 
-with ThreadPoolExecutor(max_workers=8) as executor:
-    futures = {
-        executor.submit(evaluate_one, i, tc): i
-        for i, tc in enumerate(test_cases)
-    }
+## Submit one job and keep its ID
 
+Use `submit()` when the caller should wait only for the submission response, not for the judge. Store the ID somewhere durable if another process will collect it.
+
+```python
+job = client.submit(**arguments(answers["wrong-day"]))
+print("Submitted:", job.id, job.status)
+```
+
+This run printed `Submitted: c4a87782-3a9f-47ea-8c17-aed2685ffc2f pending`. Your ID will differ. **Pending** describes execution, not answer quality.
+
+## Retrieve the verdict
+
+Look up the ID with the same workspace credentials. `wait()` polls for you. Setting `raise_on_failure=False` lets you inspect a terminal failure as data. It does **not** suppress a `TimeoutError` if the wait budget runs out.
+
+```python
+finished = client.get_execution(job.id).wait(timeout=90, poll_interval=2, raise_on_failure=False)
+print("Status:", finished.status)
+if finished.status == "completed":
+    print("Verdict:", finished.result.output)
+    print("Reason:", finished.result.reason)
+else:
+    print("Job error:", finished.error_message)
+```
+
+**Observed:** `Status: completed` and `Verdict: Failed`. The judge cited the contradiction between Friday in the answer and Tuesday in the dispatch note. No retry is needed to obtain the verdict. The shipment answer needs to change.
+
+A failed *job* looks different. In a control run that left `input` out of the request, the same block printed `Status: failed` and `Job error: Missing required key in kwargs: input`, with no verdict at all.
+
+![Python output shows a completed execution, a Failed verdict and the contradiction behind it.](/images/docs/cookbook/quickstart/async-batch-eval/01-execution.png)
+
+## Option A: collect blocking calls in a worker pool
+
+Use a [thread pool](https://docs.python.org/3/library/concurrent.futures.html#threadpoolexecutor) if the same Python process will stay alive to collect all the results. Each worker waits for its own request. The caller collects finished futures as they arrive, rather than waiting for the first case in input order.
+
+```python
+pool_results = {}
+pool_errors = {}
+with ThreadPoolExecutor(max_workers=2) as pool:
+    futures = {pool.submit(client.evaluate, **arguments(answer)): name for name, answer in answers.items()}
     for future in as_completed(futures):
-        idx = futures[future]
+        name = futures[future]
         try:
-            idx, result = future.result(timeout=60)
-            results[idx] = result
-            completed += 1
+            pool_results[name] = future.result().eval_results[0].output
         except Exception as exc:
-            # One slow or errored item shouldn't sink the whole batch.
-            print(f"  Item {idx} failed: {exc}")
-            failed += 1
-        if (completed + failed) % 10 == 0:
-            elapsed = time.time() - start
-            print(f"Progress: {completed + failed}/{len(test_cases)} ({elapsed:.1f}s)")
-
-elapsed = time.time() - start
-print(f"Done in {elapsed:.1f}s. Succeeded: {completed}, Failed: {failed}")
-
-scored = sum(
-    1 for r in results
-    if r and r.eval_results and r.eval_results[0].output is not None
-)
-print(f"Scored: {scored}/{len(test_cases)}")
+            pool_errors[name] = type(exc).__name__
+print("Returned:", len(pool_results), "Errors:", len(pool_errors), "Scored:", sum(v is not None for v in pool_results.values()))
 ```
 
-<details>
-<summary>Illustrative worker counts and error handling</summary>
+**Observed:** `Returned: 3 Errors: 0 Scored: 3`. The three individual verdicts were **Passed**, **Passed**, **Failed** for `day`, `dock` and `wrong-day`. Successfully collecting a score is not the same as receiving a passing score.
 
-```
-Progress: 10/50 (3.2s)
-Progress: 20/50 (5.8s)
-  Item 27 failed: TimeoutError
-Progress: 30/50 (8.1s)
-Progress: 40/50 (10.5s)
-Progress: 50/50 (12.9s)
+The code counts **Scored** separately for a reason. A blocking `evaluate()` call whose request fails does not raise. It returns a result whose `output` is `None` and puts the error in `.reason`. In a control run with a wrong key pair, the output was `None` and the reason began `Error in evaluation: 401`.
 
-Done in 12.9s. Succeeded: 49, Failed: 1
-Scored: 49/50
-```
+## Option B: submit the whole batch, then poll
 
-</details>
-
-You should see separate counts for calls that returned, calls that raised, and results with a non-empty score. Timings, the failing item, and the succeeded/failed split are illustrative and vary with your account tier and network conditions. The batch completes even when individual items time out or error, because each future's exception is caught and counted rather than left to crash the loop.
-
-</Step>
-<Step title="Combine async submission with batch polling">
-
-For maximum throughput, submit every item with `is_async=True` first, then poll each returned `eval_id` in a loop until all complete, instead of waiting on each one in turn.
+Use this pattern when you need job IDs for later collection. Submit each case once. Keep uncollected handles in `pending` and move terminal results out as soon as you see them. A temporary polling error leaves the handle in place for a later round. For a production collector, persist IDs before moving to the next submission; these dictionaries are in-memory examples.
 
 ```python
-import os
-import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from fi.evals import Evaluator
-
-evaluator = Evaluator(
-    fi_api_key=os.environ["FI_API_KEY"],
-    fi_secret_key=os.environ["FI_SECRET_KEY"],
-)
-
-test_cases = [
-    {
-        "output": f"Response {i}: Python is a programming language.",
-        "context": "Python is a high-level, general-purpose programming language.",
-    }
-    for i in range(50)
-]
-
-def submit_async(index, test_case):
-    result = evaluator.evaluate(
-        eval_templates="groundedness",
-        inputs=test_case,
-        model_name="turing_small",
-        is_async=True,
-    )
-    eval_id = result.eval_results[0].eval_id
-    return index, eval_id
-
-eval_ids = {}
-with ThreadPoolExecutor(max_workers=8) as executor:
-    futures = {
-        executor.submit(submit_async, i, tc): i
-        for i, tc in enumerate(test_cases)
-    }
-    for future in as_completed(futures):
-        idx, eval_id = future.result()
-        eval_ids[idx] = eval_id
-
-print(f"Submitted {len(eval_ids)} async evaluations")
-
-results = {}
-max_polls = 15
-
-for poll_round in range(max_polls):
-    still_pending = {
-        idx: eid for idx, eid in eval_ids.items() if idx not in results
-    }
-    if not still_pending:
-        break
-
-    for idx, eid in still_pending.items():
-        poll_result = evaluator.get_eval_result(eid)
-        inner = poll_result.get("result", {})
-        if isinstance(inner, dict) and inner.get("eval_status") == "completed":
-            results[idx] = poll_result
-
-    print(f"  Poll {poll_round + 1}: {len(results)}/{len(eval_ids)} completed")
-    if len(results) < len(eval_ids):
-        time.sleep(3)
-
-if len(results) < len(eval_ids):
-    print(f"Poll budget exhausted: {len(results)}/{len(eval_ids)} evaluations completed, {len(eval_ids) - len(results)} still pending")
-else:
-    print(f"Completed {len(results)}/{len(eval_ids)} evaluations")
+pending, terminal, errors = {}, {}, {}
+for name, answer in answers.items():
+    try:
+        pending[name] = client.submit(**arguments(answer))
+    except Exception as exc:
+        errors[name] = type(exc).__name__
+deadline = monotonic() + 90
+while pending and monotonic() < deadline:
+    for name, handle in list(pending.items()):
+        try:
+            handle.refresh()
+        except Exception as exc:
+            errors[name] = type(exc).__name__
+            continue
+        errors.pop(name, None)
+        if handle.is_done():
+            terminal[name] = handle
+            del pending[name]
+    if pending:
+        sleep(2)
+for name, handle in terminal.items():
+    print(name, handle.status, handle.result.output if handle.status == "completed" else handle.error_message)
+print("Pending:", len(pending), "Request errors:", len(errors))
 ```
 
-<details>
-<summary>Illustrative polling rounds</summary>
+| Case | Execution status | Verdict |
+| --- | --- | --- |
+| `day` | completed | Passed |
+| `dock` | completed | Passed |
+| `wrong-day` | completed | Failed |
 
+The final line was `Pending: 0 Request errors: 0`. All three jobs reached a terminal status, and none of the submit or polling requests raised an error.
+
+The deadline decides whether to **start another polling round**. It is not a hard timeout for requests already in flight. An unfinished job may still be running after your process stops waiting.
+
+## Inspect the failed answer
+
+Export the terminal results. An unfinished job stays in `pending`; it does not acquire an empty verdict just because you exported the file.
+
+```python
+import csv
+
+with open("dispatch-answer-checks.csv", "w", newline="", encoding="utf-8") as file:
+    writer = csv.DictWriter(file, fieldnames=["Case", "Status", "Verdict", "Answer", "Reason", "Execution ID"])
+    writer.writeheader()
+    for name, handle in terminal.items():
+        done = handle.status == "completed"
+        writer.writerow({"Case": name, "Status": handle.status, "Verdict": handle.result.output if done else None, "Answer": answers[name], "Reason": handle.result.reason if done else handle.error_message, "Execution ID": handle.id})
 ```
-Submitted 50 async evaluations
-  Poll 1: 12/50 completed
-  Poll 2: 34/50 completed
-  Poll 3: 50/50 completed
 
-Completed 50/50 evaluations
-```
+1. [Create a dataset from the CSV file](/docs/dataset/guides/create-a-dataset) `dispatch-answer-checks.csv`.
 
-</details>
+   Submitting a job from the SDK does not create [dataset](/docs/dataset) rows. The import is what puts these results in the dashboard.
+2. Open the **Data** tab.
+3. Select **wrong-day** to read the answer and the reason together.
 
-You should see the completion count per round. The poll counts and round timing above are illustrative and vary with your account tier and network conditions. If the poll budget runs out first, the last line reports how many evaluations are still pending.
+   You should see three rows with the status `completed`: two with the verdict `Passed` and one with `Failed`.
 
-Unlike step 4, submission here never blocks on a response: every item is submitted before any result is awaited, so the polling loop is the only place this step waits. This example does not catch a submission or polling exception.
+![The collected batch has three completed jobs: two passing answers and a failing answer.](/images/docs/cookbook/quickstart/async-batch-eval/02-grid.png)
 
-</Step>
-</Steps>
+![The wrong-day datapoint explains why Friday contradicts the Tuesday dispatch note.](/images/docs/cookbook/quickstart/async-batch-eval/03-reason.png)
 
 ## Troubleshooting
 
-<div class="sdk-ref-table max-sm:[&_td]:px-1.5! max-sm:[&_th]:px-1.5!">
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| The standalone `evaluate()` call blocks and returns a score, no `eval_id` to poll | `evaluate()` ends in `**inputs`, so `is_async=True` is silently absorbed as an eval input and ignored rather than raising an error | Use `Evaluator().evaluate(..., is_async=True)` instead; the standalone `evaluate()` has no async mode |
-| `IndexError` on `result.eval_results[0]` | `eval_templates` name is misspelled, or the request returned zero results | Check the eval name against the supported templates and confirm `model_name` is a valid model |
-| Loop prints `Timed out waiting for result` | The eval is still processing after 15 poll attempts, usually under `turing_large` on a busy account | Raise the attempt count or `time.sleep` interval, or switch to `turing_small`/`turing_flash` for faster turnaround |
-| `401` or `403` from any SDK call | `FI_API_KEY` or `FI_SECRET_KEY` is missing, unexported, or expired | Re-export both keys in the current shell and check the matching pair in your account |
-| Frequent `429` errors during the parallel step | `max_workers` is too high for your account's rate limit | Lower `ThreadPoolExecutor(max_workers=...)` or chunk large batches with a short sleep between chunks |
-| Loop never sees `eval_status == "completed"` and always times out | The status key was read as `evalStatus` instead of `eval_status` in older copies of this code, or the `eval_id` being polled doesn't match what was submitted, or the polling call uses different `FI_API_KEY`/`FI_SECRET_KEY` values | Confirm the loop checks `inner.get("eval_status")`, print and confirm the `eval_id` returned at submission, and poll with the same credentials used to submit |
-
-</div>
+| Symptom | What to do |
+| --- | --- |
+| A job is `failed` and has no verdict | Read `error_message` on the handle. In the control run that left out `input`, it was `Missing required key in kwargs: input`. Adding the question let the same evaluation complete. |
+| `wait()` raises `TimeoutError` | Keep the ID and call `get_execution()` later. A timeout means the caller stopped waiting, not that the worker stopped. |
+| `get_execution()` raises `AttributeError: 'str' object has no attribute 'get'` | The ID is not one the service returned. Pass the exact `job.id`, not the case name or a dataset row ID. |
+| A synchronous call passes but the same inputs fail as a job | Send `input` as well as `context` and `output`. A blocking groundedness call scored without the question in this run. The asynchronous worker required it. |
+| A blocking call returns `None` and no verdict | The request failed, and the error is in `.reason`. With a wrong key pair it said `Invalid API key or secret key`. |
+| `Evaluator()` raises `MissingAuthError` | `FI_API_KEY` or `FI_SECRET_KEY` is not set in the shell that runs the script. |
 
 ## Next
 
-- [Run a dataset-level batch](/docs/cookbook/quickstart/batch-eval): Apply evals to uploaded rows on the server instead of managing a thread pool.
-- [Test an eval](/docs/evaluation/guides/explore-playground/test-an-eval): Check the rule against one input before applying it to a batch.
-- [Eval types](/docs/evaluation/concepts/eval-types): Choose the judging method that fits the evidence you have.
-- [Running Evaluations](/docs/evaluation/guides/running-evaluations): Apply the check to more examples.
+- [Check support answers against their source in a batch](/docs/cookbook/quickstart/batch-eval): let the platform run a check across existing dataset rows instead of managing jobs in Python.
+- [Test an eval on a known answer](/docs/evaluation/guides/explore-playground/test-an-eval): try the same rule on one example in the dashboard before you raise the batch size.
+- [Eval types](/docs/evaluation/concepts/eval-types): choose between a judge and a code-based check.
+- [Running evaluations](/docs/evaluation/guides/running-evaluations): apply a check to more examples from the dashboard.

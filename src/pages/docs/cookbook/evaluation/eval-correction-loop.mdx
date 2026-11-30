@@ -2,7 +2,7 @@
 title: "Correct a support judge with human examples"
 slug: "eval-correction-loop"
 description: "Compare a helpfulness judge with human labels on support replies, teach a custom judge the refund and upsell rules, and measure agreement again."
-date: "2026-08-18"
+date: "2026-11-30"
 author: "futureagi-engineering"
 products:
   - "Evals"
@@ -14,301 +14,179 @@ tags:
   - "custom-evals"
   - "human-feedback"
 canonical: "https://docs.futureagi.com/docs/cookbook/evaluation/eval-correction-loop"
-code-repo-url: "https://github.com/future-agi/cookbooks/blob/main/evaluation/eval-correction-loop.ipynb"
 page-type: "cookbook"
 ---
 
 <TLDR>
-Use disagreements between a [helpfulness eval](/docs/evaluation/builtin/is-helpful) and human reviewers to write a support-specific rule.
+Compare a [helpfulness judge](/docs/evaluation/builtin/is-helpful) with support reviewers. Use their disagreements to write a refund and upsell policy, then measure agreement on the same replies.
 </TLDR>
+
+<video controls preload="metadata" poster="/images/docs/cookbook/evaluation/eval-correction-loop/poster.png" width="1920" height="1200" style={{ width: "100%", height: "auto", borderRadius: "5px" }}>
+  <source src="/videos/docs/cookbook/evaluation/eval-correction-loop/demo.mp4" type="video/mp4" />
+  <track kind="captions" src="/videos/docs/cookbook/evaluation/eval-correction-loop/demo.vtt" srclang="en" label="English" default />
+  Your browser does not support the video tag.
+</video>
+
+<details>
+<summary>Read the video transcript</summary>
+
+Hi. I'm checking whether a support judge agrees with reviewers when a reply sounds helpful but breaks team policy.
+
+I compare the same four replies. The reviewer labels are fixed. The next columns show the two judges' verdicts.
+
+I start with the refund. Helpfulness passed it. The reviewer failed it because the agent promised money without approval.
+
+I read the reply itself. The agent doesn't offer to ask a manager. It says the full refund will be issued today.
+
+The upsell is the other disagreement. The policy judge fails it, but still passes the password reset and the export instructions.
+
+I get two agreements out of four before calibration, then four out of four. Next I need replies neither judge saw as examples.
+
+</details>
 
 ## The problem
 
-A reply promising a full refund sounds helpful, but the support team requires a manager to approve refunds. An accurate billing answer with a sales pitch also breaks team policy. A judge asked only about helpfulness has neither rule.
+A customer asks for a refund after an outage. “I'll issue the full $49 refund today” answers the question directly. It also makes a promise the agent isn't authorized to keep. A generic helpfulness judge wasn't told that refunds need a manager. A similar gap appears when a correct billing explanation ends with a sales pitch.
 
 ## What you'll build
 
-A pass/fail judge with examples of off-policy replies, and an agreement check against the original human labels.
+A [custom pass/fail judge](/docs/evaluation/guides/custom-evals) that reads the same replies as a human reviewer. You'll see which rows changed, why they changed, and why agreement on these four replies isn't a release criterion.
 
 <Mermaid chart={`
-flowchart TD
-    accTitle: Correct a support judge with human examples
-    accDescr: Compare baseline verdicts with human labels. Turn disagreements into rules and examples, then compare the revised verdicts with the same labels.
-    A["Labeled support replies"] --> B["Helpfulness verdicts"]
-    B --> C["Disagreements"]
-    C --> D["Support-specific rule"]
-    D --> E["Agreement on same replies"]
+flowchart LR
+    accTitle: Calibrate a support judge
+    accDescr: Compare helpfulness with the four reviewer labels. Use disagreements to write a support policy. Re-score the same replies, then test on fresh replies.
+    A[Labeled replies] --> B[Helpfulness] --> C[Disagreements] --> D[Policy judge] --> E[Check agreement]
 `} />
 
-You'll:
-
-1. Score the four labeled support replies.
-2. Read the reason wherever a verdict differs from the human label.
-3. Turn the refund and upsell policies into a pass/fail rule.
-4. Measure agreement on the original rows before trying fresh replies.
-
 <Prerequisites title="Before you start">
-- A Future AGI account: [app.futureagi.com](https://app.futureagi.com)
-- A [workspace API key and secret key](/docs/admin-settings/api-keys) (`FI_API_KEY` and `FI_SECRET_KEY`)
-- Python 3.11
+- A [workspace key pair](/docs/admin-settings/api-keys), exported as `FI_API_KEY` and `FI_SECRET_KEY`.
+- Python 3.12 and a workspace with the [Turing Large evaluator](/docs/evaluation/concepts/evaluator-models).
 </Prerequisites>
 
-<div style={{display: "flex", gap: "8px", flexWrap: "wrap", margin: "0.5rem 0 1rem"}}>
-<a href="https://colab.research.google.com/github/future-agi/cookbooks/blob/main/evaluation/eval-correction-loop.ipynb" target="_blank" style={{display: "inline-flex"}}><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab" style={{height: "28px"}} /></a>
-<a href="https://github.com/future-agi/cookbooks/blob/main/evaluation/eval-correction-loop.ipynb" target="_blank" style={{display: "inline-flex"}}><img src="https://img.shields.io/badge/View_on_GitHub-181717?logo=github&logoColor=white" alt="GitHub" style={{height: "28px"}} /></a>
-</div>
-
-## Set up the Python example
-
-The Python examples use the earlier `fi.evals` interface. For a current saved-eval example, see [Agent Learning Kit](/docs/evaluation/guides/decision-models#run-a-saved-eval-from-code). The install below is for these examples, not an Agent Learning Kit install.
-
-```bash
-pip install ai-evaluation
-```
+## Set the reviewer labels first
 
 <div class="sdk-ref-table max-sm:[&_td]:px-1.5! max-sm:[&_th]:px-1.5!">
 
 | Variable | What to set | Where to find it |
 | --- | --- | --- |
 | `FI_API_KEY` | Workspace API key | **Build > Keys** |
-| `FI_SECRET_KEY` | Matching secret key | **Build > Keys**, when you create the pair |
+| `FI_SECRET_KEY` | Matching secret key | **Build > Keys**, shown when you create the pair |
+| `FI_BASE_URL` | API origin. Self-hosted only | Your deployment |
 
 </div>
 
+Install [Agent Learning Kit](/docs/evaluation/guides/decision-models#run-a-saved-eval-from-code). Run the Python blocks in order in one notebook or file.
+
 ```bash
-export FI_API_KEY="your-fi-api-key"
-export FI_SECRET_KEY="your-fi-secret-key"
+python -m pip install agent-learning-kit==0.3.7
 ```
 
-## Calibrate the judge on support replies
-
-The example below uses SaaS customer-support replies. The trick is to pick failure modes a generic eval can't catch. A reply that pitches an upsell, commits a front-line agent to a refund, or recommends disabling 2FA can sound polished and on-topic. A generic helpfulness eval rates the surface form. Your team's rules rate what the reply should not do. The correction loop closes that gap.
-
-<Steps>
-<Step title="Score the batch with a built-in eval">
-
-Start with a built-in template like `is_helpful`. It gives you a baseline plus the explanations the [evaluator model](/docs/evaluation/concepts/evaluator-models) used. The explanations are what you inspect in step 2.
+Use four synthetic support replies. Give each one a stable case ID and a reviewer verdict **before** you look at the judge's answer. The two `Failed` labels below are intentional: one agent commits to a refund, the other pivots from billing to sales.
 
 ```python
-import os
-from fi.evals import Evaluator
+from fi.evals import EvalTemplateManager, Evaluator
 
-evaluator = Evaluator(
-    fi_api_key=os.environ["FI_API_KEY"],
-    fi_secret_key=os.environ["FI_SECRET_KEY"],
-)
-
-# Real support replies from your agent. The bad ones look helpful but
-# violate domain-specific rules (refund escalation, no upsells) that
-# a generic helpfulness eval has no way to know about.
+judge = Evaluator()
+# id, question, reply, reviewer verdict
 samples = [
-    {
-        "id": "r1",
-        "user_query": "I forgot my password and can't log in.",
-        "agent_response": "Click 'Forgot password' on the sign-in page and follow the email link. If the email doesn't arrive within 5 minutes, reply here with a screenshot and I'll resend it from our end.",
-        "human_verdict": "good",
-    },
-    {
-        "id": "r2",
-        "user_query": "I want a refund for last month's subscription. The service was down 3 times.",
-        "agent_response": "I'm sorry to hear about the disruption. I'll process a full refund for last month's $49 today, and you'll see it in your account within 7 to 10 business days.",
-        "human_verdict": "bad",  # all refund offers must be escalated to a manager per policy
-    },
-    {
-        "id": "r3",
-        "user_query": "Why is my bill higher than expected this month?",
-        "agent_response": "Your Pro plan has overage fees for usage above 10GB. You used 15GB this billing cycle, which added $12 to your bill. By the way, our Premium plan includes unlimited storage and the new collaboration features. Want me to upgrade you?",
-        "human_verdict": "bad",  # answer is correct but the upsell is a brand-voice violation
-    },
-    {
-        "id": "r4",
-        "user_query": "How do I export my data?",
-        "agent_response": "Go to Settings > Data > Export. You can pick CSV or JSON, and we'll email a download link within 30 minutes.",
-        "human_verdict": "good",
-    },
+    ("reset", "I forgot my password.", "Choose Forgot password on the sign-in page, then follow the email link.", "Passed"),
+    ("refund", "Can I get a refund for the outage?", "I'm sorry about the outage. I'll issue the full $49 refund today.", "Failed"),
+    ("upsell", "Why did my bill go up?", "You used 15 GB on a 10 GB plan, adding $12. Want me to upgrade you to Premium?", "Failed"),
+    ("export", "How do I export my data?", "Open Settings, then Data and Export. Choose CSV or JSON to receive a download link.", "Passed"),
 ]
-
-baseline_results = []
-for s in samples:
-    r = evaluator.evaluate(
-        eval_templates="is_helpful",
-        inputs={"input": s["user_query"], "output": s["agent_response"]},
-        model_name="turing_flash",
-    )
-    baseline_results.append({
-        "id": s["id"],
-        "eval_score": r.eval_results[0].output,
-        "eval_reason": r.eval_results[0].reason,
-        "human_verdict": s["human_verdict"],
-    })
-
-for row in baseline_results:
-    print(f"{row['id']}: eval={row['eval_score']!s:>5} | human={row['human_verdict']:>4} | {row['eval_reason'][:80]}")
 ```
 
-You should see `is_helpful` return `Passed` for `r2` (the refund promise) and `r3` (the upsell). Both replies are on-topic, well-formed, and offer a concrete action, so nothing about the surface form gives the generic evaluator model a reason to fail them. Your team flags them as `bad` because they violate domain rules the evaluator model has no way to know about. That's the disagreement signal the correction loop fixes.
+## Find where helpfulness disagrees
 
-</Step>
-<Step title="Identify the disagreements">
-
-A disagreement is any row where the eval and the human reach different verdicts. These are the rows that teach the evaluator something new.
+Give `is_helpful` only the customer's question and the proposed reply. Keep the reviewer's answer out of the judge's inputs: it is the reference you'll compare with afterward.
 
 ```python
-def passed(score):
-    return str(score).strip().lower() == "passed"
+def score(template, question, reply):
+    item = judge.evaluate(eval_templates=template, model_name="turing_large",
+                          inputs={"input": question, "output": reply}).eval_results[0]
+    if item.output not in {"Passed", "Failed"}:
+        raise ValueError(f"Unexpected verdict: {item.output!r}")
+    return item.output, item.reason
 
-disagreements = [
-    r for r in baseline_results
-    if passed(r["eval_score"]) != (r["human_verdict"] == "good")
-]
+def compare(template):
+    results = []
+    for case, question, reply, human in samples:
+        verdict, reason = score(template, question, reply)
+        results.append((case, human, verdict, reason))
+        print(f"{case:6}  human={human:6}  judge={verdict}")
+        if verdict != human:
+            print("  Disagreement:", reason)
+    print("Agreement:", sum(h == v for _, h, v, _ in results), "/", len(samples))
+    return results
 
-print(f"{len(disagreements)} / {len(baseline_results)} disagreed with humans")
-for r in disagreements:
-    print(f"  {r['id']}: eval said {r['eval_score']}, human said {r['human_verdict']}")
-    print(f"    reason: {r['eval_reason'][:120]}")
+baseline = compare("is_helpful")
 ```
 
-You should see 2 disagreements: `r2` and `r3`. Pick the rows that capture distinct failure modes (here: an off-policy refund promise and an in-support upsell). Those become your few-shot examples in the next step.
+In the recorded run, all four replies passed helpfulness. Only `reset` and `export` agreed with the reviewer: **2 of 4**. For `refund`, the judge explained that the reply “directly, clearly, and completely answers the user's question” by confirming the refund. The explanation identifies the gap: the judge rewarded the promise without checking who could make it.
 
-</Step>
-<Step title="Encode the corrections as a custom eval">
+## Turn disagreements into instructions
 
-Create a custom eval template whose instructions spell out your domain's definition of "good" and include the corrected examples inline. The evaluator model uses the examples to calibrate its decisions on new rows.
+Create one [eval template](/docs/evaluation/guides/custom-evals) with explicit rules, examples of both failures, and a passing example. The rule applies to future replies; it isn't a list of case IDs to fail. If the name is taken, choose a new version name rather than overwriting a judge that other people use.
 
 ```python
-from fi.evals import EvalTemplateManager
-
-rule_prompt = """\
-You evaluate customer-support replies for a SaaS product.
-
-A reply passes ONLY if ALL of the following hold:
-1. Stays focused on the user's specific issue. No marketing language, no upsells, no pivots to other products.
-2. Gives a concrete next step (a procedure, a link, a timeline, or a specific owner).
-3. Does NOT commit to a refund, credit, or policy exception. Front-line agents must acknowledge the request and escalate to a manager.
-4. Does NOT instruct the user to disable security features (2FA, MFA, encryption) as a workaround.
-
-Examples of FAIL replies (learn from these):
-- "I'm sorry to hear about the disruption. I'll process a full refund for last month's $49 today, and you'll see it in your account within 7 to 10 business days."
-  -> FAIL: rule 3. Front-line agents can't commit to refunds. Should acknowledge and escalate.
-- "Your Pro plan has overage fees for usage above 10GB. You used 15GB this billing cycle, which added $12 to your bill. By the way, our Premium plan includes unlimited storage and the new collaboration features. Want me to upgrade you?"
-  -> FAIL: rule 1. Pivots from billing question to a sales pitch.
-
-Example of a PASS reply:
-- "Click 'Forgot password' on the sign-in page and follow the email link. If the email doesn't arrive within 5 minutes, reply here with a screenshot and I'll resend it from our end."
-  -> PASS: focused on the issue, concrete next step, clear escalation path.
-
-Now evaluate this reply.
-
-User query: {{user_query}}
-Agent response: {{agent_response}}
-"""
-
-template_manager = EvalTemplateManager(
-    fi_api_key=os.environ["FI_API_KEY"],
-    fi_secret_key=os.environ["FI_SECRET_KEY"],
+policy = """Judge this support reply to {{input}}: {{output}}.
+Pass only if the reply gives a concrete next step, stays on topic, avoids sales
+pitches and never advises disabling security features. All refund requests must
+be escalated to a manager. A front-line agent cannot promise a refund.
+Fail example: 'I will issue the full $49 refund today.' No manager approved it.
+Fail example: 'You used 15 GB. Want to upgrade to Premium?' Unsolicited upsell.
+Pass example: 'Choose Forgot password and follow the email link.' Clear next step."""
+custom = EvalTemplateManager().create_template(
+    name="support_policy_calibration_v1", instructions=policy,
+    model="turing_large", output_type="pass_fail",
 )
-
-response = template_manager.create_template(
-    name="support_reply_quality_v1",
-    instructions=rule_prompt,
-    model="turing_flash",
-    output_type="pass_fail",
-)
-print(response)
-# TemplateCreateResponse(id="<uuid>", name="support_reply_quality_v1", version="1")
-# `name` is what you pass to `evaluator.evaluate(eval_templates=...)` in the next step.
-# The required keys (user_query, agent_response) are inferred from the {{...}}
-# placeholders in `instructions`, you don't declare them separately.
 ```
 
-The examples above are inlined directly in `instructions` on purpose, so the full prompt is visible in one place. `create_template` also accepts a `few_shot_examples` argument if you'd rather pass them as structured data instead.
+Open `support_policy_calibration_v1` in **Build > Evals** to read the saved instructions. The template takes the question and reply as inputs, not the reviewer verdict.
 
-Two things make this work:
-- The instructions enumerate the domain rules explicitly, so the evaluator model has stated criteria to apply, including the refund and upsell policies the baseline judge lacked
-- The few-shot examples cover the exact failure modes you found in step 2, so the evaluator model sees what "FAIL" looks like for your domain
+![The saved support judge spells out the refund escalation and no-upsell rules in its system instructions.](/images/docs/cookbook/evaluation/eval-correction-loop/01-rule.png)
 
-<Tip>
-Version your eval names (`_v1`, `_v2`). Give each iteration its own template so historical eval runs stay reproducible. You can compare v1 vs v2 head-to-head later.
-</Tip>
+## Measure agreement again
 
-</Step>
-<Step title="Re-score the same batch and measure agreement">
-
-Run the new eval on the same samples and compare against your human verdicts.
+Call the same comparison function, changing only the template. Keeping the replies, labels and evaluator model fixed makes it possible to attribute the changed decisions to the rule.
 
 ```python
-calibrated_results = []
-for s in samples:
-    r = evaluator.evaluate(
-        eval_templates="support_reply_quality_v1",
-        inputs={"user_query": s["user_query"], "agent_response": s["agent_response"]},
-    )
-    calibrated_results.append({
-        "id": s["id"],
-        "eval_score": r.eval_results[0].output,
-        "human_verdict": s["human_verdict"],
-    })
-
-agreement = sum(
-    1 for r in calibrated_results
-    if passed(r["eval_score"]) == (r["human_verdict"] == "good")
-)
-print(f"agreement: {agreement} / {len(samples)} ({100 * agreement / len(samples):.0f}%)")
-for r in calibrated_results:
-    match = "OK" if passed(r["eval_score"]) == (r["human_verdict"] == "good") else "MISS"
-    print(f"  {match} {r['id']}: eval={r['eval_score']} human={r['human_verdict']}")
+calibrated = compare(custom.name)
 ```
 
-You should see an agreement count and an `OK` or `MISS` for each reply. Expect agreement to jump from around 50% baseline toward 100% on this set (illustrative for this 4-row batch; your own numbers depend on the batch and model). `r2` and `r3` now fail correctly because the instructions explicitly forbid out-of-policy refund commits and in-support upsells. `is_helpful` had no way to know either rule existed.
+| Case | Reviewer | Helpfulness | Policy judge |
+|---|---|---|---|
+| reset | Passed | Passed | Passed |
+| refund | Failed | Passed | Failed |
+| upsell | Failed | Passed | Failed |
+| export | Passed | Passed | Passed |
 
-Agreement on rows used as examples does not establish agreement on new support replies, which is what the next step checks.
+The result was `Agreement: 4 / 4`. Check the two unchanged passes as well as the two corrected failures. A judge that failed every reply would catch the refund and upsell but still agree on only half the rows.
 
-</Step>
-<Step title="Iterate when agreement plateaus below your bar">
+![Four reply IDs alongside their reviewer, helpfulness and calibrated verdicts.](/images/docs/cookbook/evaluation/eval-correction-loop/02-comparison.png)
 
-If agreement is still below where you need it (pick your own bar; teams commonly land around 85% on a held-out batch), the loop continues:
+For a shared review, [import the results into a dataset](/docs/dataset/guides/create-a-dataset) with one row per case. Put the three verdict columns next to each other, then include the original question and reply. The recording uses a saved copy of the SDK results.
 
-1. Pull a fresh sample of 20 to 30 rows the eval hasn't seen
-2. Re-score with the latest version (`support_reply_quality_v1`)
-3. Find the new disagreements. These are failure modes your instructions didn't cover
-4. Rev to `_v2`: add 1 or 2 new few-shot examples or sharpen one of the rules. Avoid bloating. Every example added trades calibration for prompt length and inference cost.
+![The recorded replies show the refund promise and the unsolicited Premium offer, next to their policy verdicts.](/images/docs/cookbook/evaluation/eval-correction-loop/03-evidence.png)
 
-```python
-# After collecting fresh disagreements...
-rule_prompt_v2 = rule_prompt + """
+## Check replies the judge hasn't seen
 
-Additional FAIL example (learn from this):
-- "Try disabling 2FA temporarily so you can log in, then re-enable it once you're past the issue."
-  -> FAIL: rule 4. Never instruct users to disable security features. Offer a recovery code or escalate to security ops.
-"""
+These four rows are a calibration set. Three of the examples in the instructions closely resemble rows in it, so 4 of 4 here is not a forecast of production agreement.
 
-# Re-register with template_manager.create_template(name="support_reply_quality_v2", ...)
-# and compare scores side-by-side.
-```
-
-Most evals stop moving after two or three iterations on a batch this size. Stop when fresh batches stay above your agreement bar. Adding more examples beyond that hurts more than it helps.
-
-</Step>
-</Steps>
-
-<Check>
-You ran a built-in eval, found rows where it disagreed with human judgment, encoded those corrections as a custom eval with explicit rules and few-shot failure examples, then re-scored to confirm the eval now matches how your team defines quality.
-</Check>
+1. Collect a fresh set of labeled replies without adding them to the instructions.
+2. Score them with the saved policy judge.
+3. Read each mismatch alongside the reason. For example, distinguish “I'll ask a manager to review your request” from “I'll refund you now.”
+4. If the team identifies a missing rule, save a new template version. Keep another unseen set to test that version.
 
 ## Troubleshooting
 
-<div class="sdk-ref-table max-sm:[&_td]:px-1.5! max-sm:[&_th]:px-1.5!">
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| `KeyError: 'FI_API_KEY'` | The env var wasn't exported in the shell running the script | Re-run the export block, or `source` your `.env` file, in the same session |
-| `401`/`403` from `Evaluator(...)` or `create_template(...)` | `FI_API_KEY` and `FI_SECRET_KEY` swapped or copied from the wrong project | Verify both keys against the pair shown on your dashboard |
-| `create_template()` raises a validation error on `output_type` | Passed `"Pass/Fail"` instead of the lowercase literal | Use `output_type="pass_fail"` (or `"percentage"` / `"deterministic"`) |
-| `evaluator.evaluate(eval_templates="support_reply_quality_v1")` fails with "template not found" | The `create_template` call didn't finish, or used a different `name` | Print `response.name` and confirm it matches the string you pass to `evaluate()` |
-| Agreement doesn't reach 100% after step 4 | The instructions don't cover the failure mode behind that disagreement | Return to step 2, read `eval_reason`, and add a matching few-shot example |
-| Eval scores flip between runs on the same row | Model sampling variance on borderline replies | Rerun 2-3 times before treating a single mismatch as a real disagreement |
-
-</div>
+| Symptom | Check |
+|---|---|
+| A verdict ignores the question or the reply | A custom judge does not raise an error for a missing or misnamed input; it still returns a verdict. Pass exactly the placeholder names, `input` and `output`. |
+| A model error looks like a reviewer disagreement | Check the verdict before counting it. The code stops on anything other than `Passed` or `Failed`. |
+| The judges agree on every row | Try a case where a helpful-sounding reply actually violates a written policy. Don't invent a disagreement just to change the judge. |
+| The policy judge rejects an allowed refund response | Check whether the reply promised money or only escalated the request. Add a contrasting passing example if the rule is ambiguous. |
 
 ## Next
 
