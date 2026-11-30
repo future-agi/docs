@@ -55,7 +55,8 @@ PAID = {
 TURING_LIMIT = ("Limited: on a self-hosted deployment, a Turing or Protect model (`turing_large`, "
                 "`turing_large_xl`, `turing_small`, `turing_flash`, `protect` or `protect_flash`) needs a "
                 "license that includes Turing models. Without it, the call returns tool error `HTTP_402`. "
-                "Code evaluations and other models are not affected.")
+                "On a build that does not include them, `jev-*` and `decision/*` models also return `HTTP_402`. "
+                "Code evaluations are not affected.")
 VOICE_LIMIT = ("Limited: only voice agents are limited. If your deployment's build does not include voice simulation, "
                "the call returns tool error `HTTP_402`. On Future AGI Cloud, a plan without voice simulation "
                "returns tool error `HTTP_403`. Chat agents are not affected.")
