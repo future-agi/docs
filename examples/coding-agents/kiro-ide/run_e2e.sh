@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Drive the real emitter with Kiro IDE hook payloads into a Future AGI collector.
 #
-#   FI_API_KEY=... FI_SECRET_KEY=... FI_BASE_URL=http://localhost:14338 \
+#   FI_API_KEY=... FI_SECRET_KEY=... FI_BASE_URL=http://localhost:4318 \
 #   FI_PROJECT_NAME=kiro-ide-e2e ./run_e2e.sh [fixture.jsonl]
 #
 # Default input is the session in ../hook-to-otlp/tests/fixtures/kiro_ide/session.jsonl,
