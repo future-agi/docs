@@ -19,7 +19,7 @@ test('Genkit primary recipe uses published packages and the OpenAI plugin', () =
   assert.match(page, /npm install @traceai\/genkit@0\.1\.2 @traceai\/fi-core@1\.4\.1 genkit@1\.44\.0 @genkit-ai\/compat-oai@1\.44\.0/);
   assert.match(page, /export OPENAI_API_KEY="YOUR_OPENAI_API_KEY"/);
   assert.match(example, /import \{ openAI \} from "@genkit-ai\/compat-oai\/openai";/);
-  assert.match(example, /plugins: \[openAI\(\)\], model: openAI\.model\("gpt-4\.1-nano"\)/);
+  assert.match(example, /plugins: \[openAI\(\)\], model: openAI\.model\("gpt-5\.6-luna"\)/);
   assert.match(example, /ai\.defineTool\([\s\S]*ai\.defineFlow\([\s\S]*tools: \[getWeather\]/);
   assert.match(page, /node genkit-app\.mjs/);
   assert.doesNotMatch(page, /GEMINI_API_KEY|googleAI\.model|gemini-3\.[78]-flash/);
