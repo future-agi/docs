@@ -51,6 +51,24 @@ PAID = {
     **dict.fromkeys(["list_optimization_runs", "get_optimization_run", "create_optimization_run"],
                     "a Future AGI Cloud plan that includes dataset optimization (self-hosted deployments run it without a license)"),
 }
+# Limited in v1.59.1 in other ways: by model, agent type or deployment.
+TURING_LIMIT = ("Limited: on a self-hosted deployment, a Turing or Protect model (`turing_large`, "
+                "`turing_large_xl`, `turing_small`, `turing_flash`, `protect` or `protect_flash`) needs a "
+                "license that includes Turing models. Without it, the call returns tool error `HTTP_402`. "
+                "Code evaluations and other models are not affected.")
+VOICE_LIMIT = ("Limited: only voice agents are limited. If your deployment's build does not include voice simulation, "
+               "the call returns tool error `HTTP_402`. On Future AGI Cloud, a plan without voice simulation "
+               "returns tool error `HTTP_403`. Chat agents are not affected.")
+LIMITED = {
+    "test_evaluation": TURING_LIMIT,
+    "configure_dataset_evaluation": TURING_LIMIT,
+    "create_scenario": ("Limited: needs a Future AGI Cloud plan that includes synthetic data (self-hosted "
+                        "deployments run it without a license). Without it, the call returns tool error `HTTP_402`."),
+    "run_simulation": VOICE_LIMIT,
+    "create_simulation_test": VOICE_LIMIT,
+    "get_usage_overview": ("Limited: Future AGI Cloud only. Self-hosted deployments do not serve this route, "
+                           "so the tool is not listed there."),
+}
 # Old run-test flow: still listed and callable in v1.59.1.
 DEPRECATED = {"run_simulation", "list_simulation_tests", "get_simulation_test", "create_simulation_test"}
 # Keep the generated public summaries focused on what a caller needs to do.
@@ -77,7 +95,7 @@ def text(value):
     """Escape prose for MDX/GFM; preserve intentional inline code spans."""
     def escape(segment):
         return (html.escape(segment, quote=False).replace("{", "&#123;").replace("}", "&#125;")
-                .replace("|", "&#124;").replace("—", ", ").replace("\n", " "))
+                .replace("|", "&#124;").replace("\u2014", ", ").replace("\n", " "))
     return "".join(part if part.startswith("`") else escape(part)
                    for part in re.split(r"(`[^`]+`)", value))
 
@@ -179,17 +197,22 @@ def tool_lines(tool):
     name = tool["name"]
     request = tool["request"]
     schema = tool["inputSchema"]
-    labels = [effect(tool)] + (["Paid"] if name in PAID else []) + (["Deprecated"] if name in DEPRECATED else [])
+    labels = ([effect(tool)] + (["Paid"] if name in PAID else []) + (["Limited"] if name in LIMITED else [])
+              + (["Deprecated"] if name in DEPRECATED else []))
     yield f"<details>\n<summary><code>{name}</code> · {' · '.join(labels)}</summary>\n"
     if name in DEPRECATED:
         yield ("Deprecated: this tool belongs to the old run-test flow. It is still listed and callable. "
                "For hosted simulation, use [Environments](/docs/environments).\n")
+        if name in LIMITED:
+            yield LIMITED[name] + "\n"
         yield "</details>\n"
         return
     yield text(SUMMARIES.get(name, tool["description"])) + "\n"
     if name in PAID:
         yield (f"Paid: needs {PAID[name]}. "
                "Without it, the call returns tool error `HTTP_402`.\n")
+    if name in LIMITED:
+        yield LIMITED[name] + "\n"
     hint = str(tool['annotations']['idempotentHint']).lower()
     yield f"REST: `{request['method']} {request['path']}`. Workspace gate: {gate(tool)}. Idempotent hint: `{hint}`.\n"
     if schema["properties"]:
