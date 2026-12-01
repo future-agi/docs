@@ -129,10 +129,10 @@ Events and hooks are passed in five places:
 | Where you pass it | Option | What it receives |
 | --- | --- | --- |
 | `runAgent`, `createOmega`, `new OmegaRuntime` | `trace`, and `middleware` to change calls rather than watch them | Every [trace event](#traceevent) of every run of that runtime; [middleware](/docs/omega/components/middleware-and-wrappers#run-middleware) gets every model call and tool call of those runs |
-| `app.run`, `session.run`, and the `run` option of `runAgent` | `onModelStreamEvent`, `onModelResponse`, `onToolPlan`, `onToolExecutionStarted`, `onToolExecutionSettled`, `onToolResult`, `onTurnCommitted` | The same points of every agent run, routed handoff hops included |
-| `runtime.run(agent, input, options)` | the eight [run hooks](#the-run-hooks) | Fixed points of one run |
+| `app.run`, `session.run`, and the `run` option of `runAgent` | `onModelStreamEvent`, `onModelResponse`, `onToolPlan`, `onSelectedToolPlan`, `onToolExecutionStarted`, `onToolExecutionSettled`, `onToolResult`, `onTurnCommitted`, `onBeforeCompact`, `onToolApprovalPending` | The same points of every agent run, routed handoff hops included |
+| `runtime.run(agent, input, options)` | the ten [run hooks](#the-run-hooks) | Named points of one run |
 | `app.runWorkflow`, `new AgentWorkflowRunner` | `onEvent` | Each [workflow event](#workflow-events) |
-| `createAgentLoopExecutor` | `trace`, `observations` and the attestation callbacks | Each drive of a managed task ([AgentLoopExecutorOptions](#agentloopexecutoroptions)) |
+| `createAgentLoopExecutor` | `trace`, `observations` and the attestation callbacks | Each drive of a managed task ([AgentLoopExecutorOptions](/docs/omega/components/events-and-hooks-options#agentloopexecutoroptions)) |
 
 ### TraceEvent
 
@@ -154,29 +154,32 @@ A sink is a `TraceSink`: `record(event)` returns nothing or a promise, and the r
 <details>
 <summary>Source</summary>
 
-`TraceEvent` and `TraceSink` (`packages/core/src/types.ts:1942-1953`); `TraceStore` (`packages/core/src/tracing.ts:6-17`); the evals' trace judges and their `trace unavailable` reason (`packages/core/src/eval-judge-checks.ts:10-36`).
+`TraceEvent` and `TraceSink` (`packages/core/src/types.ts:2579-2590`); `TraceStore` (`packages/core/src/tracing.ts:7-18`); the evals' trace judges and their `trace unavailable` reason (`packages/core/src/eval-judge-checks.ts:10-36`).
 
 </details>
 
 ### The run hooks
 
-The run hooks are options of one `runtime.run` call. `app.run`, `session.run` and `runAgent` accept them too (all but `onToolApprovalPending`, which belongs to durable runs) and pass them to each agent run, so a routed handoff calls the same hooks for the next agent. The [Runtime options](/docs/omega/components/runtime-and-context-options#omegaruntimerunoptions) table lists them with the other run options.
+The run hooks are options of one `runtime.run` call. `app.run`, `session.run` and the `run` option of `runAgent` accept them too and pass them to each agent run, so a routed handoff calls the same hooks for the next agent. The [Runtime options](/docs/omega/components/runtime-and-context-options#omegaruntimerunoptions) table lists them with the other run options.
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
 | `onModelStreamEvent` | `(event, context) => void` | none | Live model-stream events without a verifier/output-check hold; otherwise tool presentation before dispatch and terminal content after checks. `streaming: "off"` emits nothing. |
 | `onModelResponse` | `(response, context) => void` | none | Each completed model response, streamed or not. |
 | `onToolPlan` | `(calls, context) => void` | none | The tool calls one response asked for, before any is approved or run. |
+| `onSelectedToolPlan` | `(plan) => void` | none | A frozen transcript copy after `onToolPlan` and the assistant tool-call append, plus the pre-turn journal checkpoint when allocated, before tool approval or execution. |
 | `onToolExecutionStarted` | `(call, context) => void` | none | A tool body about to run, after approval and authorization. |
 | `onToolExecutionSettled` | `(result, context) => void` | none | A tool body that returned or threw. |
 | `onToolResult` | `(result, context) => output` | none | Each tool result, in call order, once the turn's calls have run. |
 | `onTurnCommitted` | `(turn, context) => void` | none | The transcript after each tool turn. |
+| `onBeforeCompact` | `(context) => boolean` | none | `false` skips a compaction. |
 | `onToolApprovalPending` | `(turn, context) => void` | none | The tool turn, when the approval handler throws instead of deciding. |
 
-Every hook gets the run's context: `runId`, `traceId`, `agent`, `sessionId`, the identity fields and `metadata`, the same values a tool's context holds ([Runtime and context](/docs/omega/components/runtime-and-context#what-a-tools-context-receives)). The hooks add what their moment knows:
+Every hook except `onSelectedToolPlan` and `onBeforeCompact` gets the run's context: `runId`, `traceId`, `agent`, `sessionId`, the identity fields and `metadata`, as a tool's context holds ([Runtime and context](/docs/omega/components/runtime-and-context#what-a-tools-context-receives)). The hooks receive these additional values:
 
 - `onModelStreamEvent` and `onModelResponse` add `turn` and `model`. Only the live `completionContract` path, while it can still send a turn back and no verifier/output-check hold is active, adds `provisional: true` to the stream callback context; `model.stream.retracted` withdraws that draft. An active `adversarialVerify` or output check holds provider events instead: no provisional draft is delivered, though a discarded turn may still emit a content-free retraction ([Publication after checks](/docs/omega/components/streaming#publication-after-checks)).
 - `onToolPlan`, `onToolExecutionStarted` and `onToolExecutionSettled` add `turn`; `onToolResult` and `onToolExecutionSettled` add the `call` the result answers.
+- `onSelectedToolPlan` receives one frozen object: `transcript` is a detached, deeply frozen message copy including selected assistant calls. `allocating: true` means journal entries were allocated; only then does `checkpoint` contain the frozen pre-turn state shared with `onToolApprovalPending`. `frame` identifies a `fresh` response, `restored` pending turn or `routed` handoff target. Declined, output-limited and skipped final-response plans also trigger it, without allocation, unless an earlier failure stops them. Text-only responses do not.
 - `onTurnCommitted` and `onToolApprovalPending` receive `{ index, messages, receiptCarry }`: the turn number, a copy of the transcript so far, and the verification receipts to hand back when you resume.
 
 `onToolExecutionStarted` does not fire for a call that was refused, blocked or replayed from a journal: it marks the moment the tool's own code starts. `onModelResponse` fires once per completed response, including each call a `dualProcess` executor makes. Which hooks may throw without failing the run is under [How it behaves under failure](#how-it-behaves-under-failure).
@@ -186,13 +189,13 @@ When a [`beforeTool` middleware](/docs/omega/components/middleware-and-wrappers#
 <details>
 <summary>Source</summary>
 
-The handler types (`packages/core/src/runtime.ts:634-757`) and `OmegaRuntimeRunOptions` (`packages/core/src/runtime.ts:766-805`). `onToolExecutionStarted` fires at the physical execution boundary (`packages/core/src/runtime.ts:4432-4469`). `app.run` forwards the hooks named in `OmegaAppForwardedRunOptionKey` (`packages/core/src/framework.ts`).
+The existing handler types (`packages/core/src/runtime.ts:1060-1314`) and hook options (`packages/core/src/runtime.ts:1336-1378`), plus the merged `onSelectedToolPlan` declaration (`packages/core/src/runtime.ts:10893-10905`). The selected-plan argument and routed frame (`packages/core/src/runtime-selected-tool-plan.ts:4-76`), allocation checkpoint (`packages/core/src/runtime-tool-journal-checkpoint.ts:173-191`), and hook call sites (`packages/core/src/runtime.ts:5928-5929`, `packages/core/src/runtime.ts:5999-6002`, `packages/core/src/runtime.ts:5928-6002`). `onToolExecutionStarted` fires at the physical execution boundary (`packages/core/src/runtime.ts:7185-7197`). The app forwards the hooks (`packages/core/src/framework.ts:599-634`, `packages/core/src/framework.ts:5078-5085`), including admitted handoff targets (`packages/core/src/framework.ts:1887-1894`, `packages/core/src/framework.ts:2009-2014`); the session and `runAgent` delegate to `app.run` (`packages/core/src/framework.ts:2711-2726`, `packages/core/src/framework.ts:2908-2933`).
 
 </details>
 
 ### When each hook fires
 
-One tool call and an answer, with every hook but the stream and approval hooks recording its moment:
+One tool call and an answer, with every hook but `onSelectedToolPlan`, the stream hook and the approval hook recording its moment:
 
 <CodeBlock title={"examples/docs/components/events-and-hooks/run-hooks.ts"} language="ts">
 
@@ -275,7 +278,7 @@ With several calls in one turn, each call's started and settled hooks fire as it
 <details>
 <summary>Source</summary>
 
-The turn's calls are dispatched, then their results applied in call order with `onToolResult` (`packages/core/src/runtime.ts:4695-4748`), then `onTurnCommitted` (`packages/core/src/runtime.ts:4720-4723`).
+The turn's calls are dispatched, then their results applied in call order with `onToolResult` (`packages/core/src/runtime.ts:7550-7637`), then `onTurnCommitted` (`packages/core/src/runtime.ts:7649-7652`).
 
 </details>
 
@@ -298,1064 +301,13 @@ The turn's calls are dispatched, then their results applied in call order with `
 <details>
 <summary>Source</summary>
 
-The directive and the handler's output type (`packages/core/src/runtime.ts:666-694`); how the runtime applies it (`packages/core/src/runtime.ts:4721-4748`); a pending finalization runs one more turn past the limit (`packages/core/src/runtime.ts:2279-2287`).
+The directive and the handler's output type (`packages/core/src/runtime.ts:1211-1238`); how the runtime applies it (`packages/core/src/runtime.ts:7611-7628`); a pending finalization runs one more turn past the limit (`packages/core/src/runtime.ts:4348-4352`).
 
 </details>
 
-### AgentLoopExecutorOptions
+### Managed agent executor and device registry options
 
-The managed executor runs a managed task whose input is an agent goal. The model works through the goal with the tools you give it, in one run per attempt, called a drive. Create it with `createAgentLoopExecutor(options)` from `@future-agi/omega-core/harness-os-managed-agents`. The executor is open source; the daemon that stores and schedules managed tasks is part of the hosted Future AGI product. Each example below drives it on a hand-built task context with no-op storage. [Managed agent observations](#managed-agent-observations) describes the `observations` option.
-
-| Name | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `provider` | [`ModelProvider`](/docs/omega/components/models-and-providers-options#modelprovider) | Yes | — | The model provider every drive calls. The host chooses it; any `ModelProvider` works. |
-| `fallbackProviders` | [`ModelProvider[]`](/docs/omega/components/models-and-providers-options#modelprovider) | No | — | Providers to fail over to, in order, when `provider` fails hard during a drive (HTTP 5xx, timeout, network error, overload or 429). When absent or empty, only `provider` is used. |
-| `deviceRegistry` | `DeviceRegistry` | No | — | A device registry that shows each fallback provider's health. With `fallbackProviders`, each provider's circuit-breaker state is mirrored onto the device node with the provider's id, so `GET /os/devices` shows it go `up`, `degraded` or `down`. When absent, nothing is mirrored. |
-| `buildTools` | `(provider, spec, context, nestedRuntime, narrate) => …` | Yes | — | Build the governed toolkit for the run. The exact managed spec and trusted task context are supplied so a composition root can preserve agent posture and bind durable tools to the current task execution. |
-| `dynamicTools` | `DynamicToolsResolver` | No | — | Extra tools, resolved again for each drive. The resolver receives the managed spec and the trusted execution context, so scoped custom tools can take account, org and workspace authority from them instead of from task metadata. |
-| `toolPolicy` | `ManagedToolPolicy` | No | — | Optional host policy for deployment-specific tool constraints. Defaults to the identity policy. |
-| `buildAgentSpec` | `BuildAgentSpec` | No | `defaultBuildAgentSpec` | Persona → runtime AgentSpec. Defaults to `defaultBuildAgentSpec`. |
-| `resolveSkills` | `ManagedSkillsResolver` | No | — | Exact per-drive skill resolver. Nonempty allowedSkills without a resolver fails closed. |
-| `completionInstructions` | `string` | No | — | Optional profile-owned completion contract applied once to every root and nested runtime agent. |
-| `maxTurns` | `number` | No | `16` | The most model calls one task may make, counted across approvals, restarts and nested agents. |
-| `toolConcurrency` | `number` | No | `1` | How many read-only tool calls may run at the same time, unless an agent sets its own. |
-| `maxConcurrentNestedRuns` | `number` | No | `4` | How many nested agent runs may share the provider route at the same time. Set it to 1 when the route cannot handle concurrent calls or cancel them independently. |
-| `maxUnreservedTaskTokens` | `number` | No | — | Optional post-response safety fuse for providers that cannot participate in hard pre-dispatch budgeting. It is shared by root and nested calls and resumes from durable task usage. Omit it for an unrestricted route. |
-| `trace` | `TraceSink` | No | — | Optional trace sink. Defaults to a fresh in-memory sink per drive. |
-| `observations` | [`ManagedRuntimeObservationOptions`](#managed-agent-observations) | No | — | Sends each of the drive's trace events to the host's sink as an attributed, redacted and bounded `ManagedRuntimeObservation`. When absent, no observations are produced. |
-| `nestedFindings` | `NestedFindingSink` \| `(context: ManagedTaskExecutionContext) => NestedFindingSink` | No | — | Where each finished society member's answer is written, as a record of what it produced in the configured sink. When absent, member answers are not recorded. |
-| `modelPriceTable` | `Readonly<Record<string, OmegaModelPrice>>` | No | — | Exact per-model USD rates added to (or overriding) the conservative built-in table. A configured maxCostUsd still fails closed when the active provider/failover route has no valid entry. |
-| `routing` | [`ManagedModelRoutingConfiguration`](#spend-maxunreservedtasktokens-modelpricetable-and-routing) | No | — | Daemon-composed physical route for authored managed model routes. Its receipt is emitted only when the deployed spec declares a matching modelRoute; arbitrary task metadata never enables it. |
-| `workspaceArtifacts` | `WorkspaceArtifactHarvestOptions` \| `false` | No | — | The end-of-turn workspace harvest (`workspace-artifacts/harvest.ts`): every file a root model turn created or changed in a host-visible run workspace becomes a run artifact, with its media type sniffed from its bytes, a content hash, an independent receipt, and named refusals for what is not kept. On by default whenever the host supplies an artifact store; `false` turns it off; an object tunes its caps. |
-| `syscall` | `{ auditLog, policy, grantsFor, recordUnprivileged }` | No | — | Authorizes each drive's privileged tool calls against the agent's capabilities, and records every decision in the shared audit log (the same chain as operator actions). When absent, no check runs. |
-| `organs` | `(provider: ModelProvider) => AgentLoopCognitiveOrgans` | No | — | Builds the optional runtime components for a drive (context manager, curiosity, tool skill, tool forge, foraging, pressure, embodiment, rot detector, adversarial verifier). It is called once per drive, so every task gets fresh instances. When absent, drives run without them. |
-| `organProfile` | `ManagedOrganActivationProfile` | No | — | Describes the component profile `organs` builds, so each drive can record which components were active. |
-| `resolvedRuntimeManifest` | `(input) => …` | No | — | Converts the actual per-drive composition into the controller's structured runtime manifest. The executor supplies the selected managed policy and freshly-built component wiring; callers must not infer these from labels. |
-| `onControllerReceipt` | `(receipt: CanonicalAgentControllerReceipt) => void` | No | — | Optional inspection hook for each root or nested canonical controller receipt. |
-| `onExecutionCompositionAttestation` | `(attestation) => …` | No | — | Production composition evidence for canonical agent-goal runs and labeled bypasses. |
-| `hostSurfaceDeclaration` | `ManagedHostSurfaceDeclaration` | No | — | Facts about the deployment that only the host knows, recorded in each drive's surface-parity attestation: the browser tool's effective origin policy, and whether societies are reachable when no `delegate_to_society` tool is mounted. It can also list intended differences from other surfaces. |
-| `onSurfaceParityAttestation` | `(attestation: SurfaceParityAttestation) => void` | No | — | The managed surface's parity attestation, one per canonical agent-goal drive. |
-
-#### Tools and the agent: buildTools, dynamicTools, toolPolicy, buildAgentSpec and completionInstructions
-
-- **`buildTools(provider, spec, context, nestedRuntime, narrate)`** is required and runs once per drive. It gets the drive's provider, which counts toward the task's limits, so give it to any tool that calls a model. It also gets the managed spec, the task context, the nested runtime that runs member agents ([Follow nested runs](#follow-nested-runs)), and a function to add an observation, or `undefined` without `observations`.
-- **`dynamicTools(spec, context)`** adds tools for each drive, such as tools scoped to `context.task.ownerAccountId`. A dynamic tool whose name a built tool already has is dropped.
-- **`toolPolicy(tools, spec, context)`** receives the combined list and returns the tools to keep; by default it keeps all. The spec's `allowedTools`, when not empty, then narrows the list again. Only the tools left are offered to the model, and a call to any other tool is refused before it runs.
-- **`buildAgentSpec(spec, provider, toolNames)`** turns the managed spec into the agent a drive runs, and `toolNames` are the tools left after both filters. The default, `defaultBuildAgentSpec`, takes the spec's `instructions` (or its `purpose`), sets `model` to the provider's id, and sets the agent's `toolConcurrency` to 4. With `delegate_to_society` among the tools, it also tells the model to delegate independent work.
-- **`completionInstructions`** is added, after a blank line, to the root agent's instructions, and so to every member's, whose instructions are the root's plus its own. It is not added a second time when the instructions already contain it. Use it for a rule every answer must follow.
-- **`resolveSkills(spec, context)`** resolves the exact immutable skill revisions named by the managed spec's `allowedSkills`. The host uses the trusted spec and task context to enforce tenant and workspace scope; the resolver must return every requested definition and no other definition. A missing resolver or a missing, revoked, duplicate, malformed, or out-of-scope skill stops the drive before the first model call. The executor snapshots only each skill's name, version, description, and instructions into a fresh runtime registry. Skills never install tools, memory seeds, approvals, or sandbox permissions, and nested members inherit the same selected skills while retaining their narrower tool set. An empty `allowedSkills` selection uses no skills.
-
-<CodeBlock title={"examples/docs/components/events-and-hooks/options/agent-loop-executor-options/agent-and-tools.ts"} language="ts">
-
-```ts title="examples/docs/components/events-and-hooks/options/agent-loop-executor-options/agent-and-tools.ts#L3-L54"
-import { createProviderFromModel, tool } from "@future-agi/omega-core";
-import {
-  createAgentLoopExecutor,
-  defaultBuildAgentSpec,
-  type ManagedTaskExecutionContext
-} from "@future-agi/omega-core/harness-os-managed-agents";
-
-const readOnly = { readOnly: true, approval: { mode: "never" as const } };
-
-export async function main(ctx: ManagedTaskExecutionContext) {
-  const lookupOrder = tool({
-    name: "lookup_order",
-    description: "Look up an order.",
-    inputSchema: { type: "object", properties: { orderId: { type: "string" } } },
-    annotations: readOnly,
-    execute: () => ({ status: "packed" })
-  });
-  const cancelOrder = tool({
-    name: "cancel_order",
-    description: "Cancel an order.",
-    inputSchema: { type: "object", properties: { orderId: { type: "string" } } },
-    execute: () => ({ cancelled: true })
-  });
-  const accountReport = (accountId: string) =>
-    tool({
-      name: "account_report",
-      description: "Summarize this account's open orders.",
-      inputSchema: { type: "object", properties: {} },
-      annotations: readOnly,
-      execute: () => ({ accountId, openOrders: 2 })
-    });
-
-  const executor = createAgentLoopExecutor({
-    provider: createProviderFromModel("openai:gpt-4o-mini"),
-    buildTools: () => [lookupOrder, cancelOrder],
-    dynamicTools: (_spec, context) => [accountReport(context.task.ownerAccountId!)],
-    toolPolicy: (tools) => tools.filter((each) => each.annotations?.readOnly === true),
-    buildAgentSpec: (spec, provider, toolNames) => {
-      console.log(`tools offered: ${toolNames.join(", ")}`);
-      return defaultBuildAgentSpec(spec, provider, toolNames);
-    },
-    completionInstructions: "End with one sentence the customer can act on."
-  });
-  const outcome = await executor.executeTask(ctx);
-  if (outcome.kind === "completed") {
-    for (const step of outcome.result.stepResults) {
-      console.log(`${step.command[0]} returned: ${step.outputTail?.stdout}`);
-    }
-    console.log(`answer: ${outcome.result.finalMessage?.text}`);
-  }
-  return outcome;
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/agent-and-tools.ts#L3-L54` · Tested by: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/agent-and-tools.test.ts`
-
-</div>
-
-1. Built once per drive.
-2. Resolved per drive, with the account from the task, not from what the model says.
-3. Keep read-only tools: `cancel_order` is dropped.
-4. The tools the model is offered.
-5. Added to the end of the instructions.
-
-Output (checked in CI):
-
-```text
-tools offered: lookup_order, account_report
-account_report returned: {"accountId":"account-1","openOrders":2}
-answer: You have 2 open orders. Reply with an order id to track one.
-system prompt: "Answer order questions.\n\nEnd with one sentence the customer can act on."
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-The last line is the system prompt the model received. The test also checks that the spec's `allowedTools` narrows the list after `toolPolicy`, that a dynamic tool never replaces a built one, and what `buildTools` receives.
-
-<details>
-<summary>Source</summary>
-
-The options (`packages/core/src/harness-os/managed/agent-loop/executor.ts:277-361`). The tools are built, merged, filtered and narrowed to `allowedTools` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:1720-1731`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:620-630`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:1825-1845`); the agent and its instructions (`packages/core/src/harness-os/managed/agent-loop/executor.ts:1887-1901`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:2529-2541`, `packages/core/src/agent-instructions.ts:5-11`); a member's instructions (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2072-2079`).
-
-</details>
-
-#### Turns and concurrency: maxTurns, toolConcurrency and maxConcurrentNestedRuns
-
-- **`maxTurns`** (default 16) bounds each run, root or member. After `maxTurns` working turns, the runtime sends one more request with tools turned off, and the model must answer. It also sets the task's limit on model calls, `maxTurns` plus 2, counted across the root run, its members and earlier drives of the same task. Past that limit the task fails with `budget_exceeded` and "Managed task exhausted its task-wide N-model-call limit." Members spend the same limit, so raise `maxTurns` for a task that delegates.
-- **`toolConcurrency`** (default 1) is how many read-only tool calls may run at once, but an agent's own `toolConcurrency` wins, and `defaultBuildAgentSpec` sets 4. So with the default agent spec this option changes nothing; it applies when your `buildAgentSpec` leaves the agent's `toolConcurrency` unset. A call to a tool that is not read-only, or that needs approval, always runs alone.
-- **`maxConcurrentNestedRuns`** (default 4, at most 32) is how many member runs of one drive may run at once; the others wait in order. Set 1 when the provider cannot take concurrent calls or cancel them one by one.
-
-All three, and `maxUnreservedTaskTokens`, must be positive whole numbers; anything else throws a `TypeError` from `createAgentLoopExecutor`, as does a `maxConcurrentNestedRuns` above 32.
-
-<CodeBlock title={"examples/docs/components/events-and-hooks/options/agent-loop-executor-options/turns.ts"} language="ts">
-
-```ts title="examples/docs/components/events-and-hooks/options/agent-loop-executor-options/turns.ts#L14-L44"
-export async function main(ctx: ManagedTaskExecutionContext) {
-  const checkStatus = tool({
-    name: "check_status",
-    description: "Check an order's status.",
-    inputSchema: { type: "object", properties: { orderId: { type: "string" } } },
-    annotations: { readOnly: true, approval: { mode: "never" } },
-    execute: () => ({ status: "packed" })
-  });
-  const trace = new InMemoryTraceSink();
-  const receipts: CanonicalAgentControllerReceipt[] = [];
-  const executor = createAgentLoopExecutor({
-    provider: createProviderFromModel("openai:gpt-4o-mini"),
-    buildTools: () => [checkStatus],
-    maxTurns: 2,
-    trace,
-    onControllerReceipt: (receipt) => receipts.push(receipt)
-  });
-  const outcome = await executor.executeTask(ctx);
-
-  for (const event of await trace.list()) {
-    if (event.kind !== "model.requested") continue;
-    const { turn, toolCount, toolChoice } = event.data;
-    const choice = toolChoice === undefined ? "" : `, toolChoice ${toolChoice}`;
-    console.log(`request for turn ${turn}: ${toolCount} tool offered${choice}`);
-  }
-  const final = outcome.kind === "completed" ? outcome.result.finalMessage?.text : undefined;
-  console.log(`outcome: ${outcome.kind}, "${final}"`);
-  const { turns } = receipts[0]!.identity.scheduling;
-  console.log(`controller receipts: ${receipts.length}, maxTurns ${turns.maxTurns}`);
-  return { outcome, receipts, trace };
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/turns.ts#L14-L44` · Tested by: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/turns.test.ts`
-
-</div>
-
-1. Two working turns, then one request with tools turned off.
-2. Every trace event of the drive.
-3. Called for each controller the drive builds.
-
-Output (checked in CI):
-
-```text
-request for turn 0: 1 tool offered
-request for turn 1: 1 tool offered
-request for turn 2: 1 tool offered, toolChoice none
-outcome: completed, "Order A-1042 is packed."
-controller receipts: 1, maxTurns 2
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-The model asked for `check_status` on both working turns, then answered on the third request. The test also checks that a resumed task that already made 4 model calls, with `maxTurns` 2, makes no more.
-
-This example runs one drive per setting. A turn looks up three orders at once, and a tool asks three members at once:
-
-<CodeBlock title={"examples/docs/components/events-and-hooks/options/agent-loop-executor-options/concurrency.ts"} language="ts">
-
-```ts title="examples/docs/components/events-and-hooks/options/agent-loop-executor-options/concurrency.ts#L13-L92"
-type Settings = Pick<
-  AgentLoopExecutorOptions,
-  "toolConcurrency" | "maxConcurrentNestedRuns" | "buildAgentSpec"
->;
-const readOnly = { readOnly: true, approval: { mode: "never" as const } };
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function drive(ctx: ManagedTaskExecutionContext, settings: Settings) {
-  let running = 0;
-  let mostLookups = 0;
-  let releaseAll = () => {};
-  const allThreeRunning = new Promise<void>((resolve) => { releaseAll = resolve; });
-  const lookupOrder = tool({
-    name: "lookup_order",
-    description: "Look up an order.",
-    inputSchema: { type: "object", properties: { orderId: { type: "string" } } },
-    annotations: readOnly,
-    execute: async () => {
-      running += 1;
-      mostLookups = Math.max(mostLookups, running);
-      if (running === 3) releaseAll();
-      await Promise.race([allThreeRunning, sleep(1000)]);
-      running -= 1;
-      return { status: "packed" };
-    }
-  });
-  const askTeam = (nested: ManagedNestedAgentRuntime) =>
-    tool({
-      name: "ask_team",
-      description: "Ask the shipping, billing and returns specialists.",
-      inputSchema: { type: "object", properties: { question: { type: "string" } } },
-      annotations: readOnly,
-      execute: async ({ question }: { question: string }) => {
-        const roles = ["shipping", "billing", "returns"];
-        const runs = roles.map((role) =>
-          nested.run({
-            agentId: role,
-            name: `${role} specialist`,
-            instructions: `Answer ${role} questions.`,
-            input: question,
-            toolNames: [],
-            sessionId: role
-          })
-        );
-        const answers = (await Promise.all(runs)).map((run) => String(run.content));
-        return { answers };
-      }
-    });
-  const observed: ManagedRuntimeObservation[] = [];
-  const executor = createAgentLoopExecutor({
-    provider: createProviderFromModel("openai:gpt-4o-mini"),
-    buildTools: (_provider, _spec, _context, nested) => [lookupOrder, askTeam(nested)],
-    observations: { sink: { record: (observation) => observed.push(observation) } },
-    ...settings
-  });
-  await executor.executeTask(ctx);
-  const members = observed
-    .filter((observation) => observation.kind === "subagent.started")
-    .map((observation) => Number(observation.data["concurrentRuns"]));
-  return `lookups at once: ${mostLookups}, members at once: ${Math.max(...members)}`;
-}
-
-export async function main(newContext: () => Promise<ManagedTaskExecutionContext>) {
-  const noAgentOverride: Settings["buildAgentSpec"] = (spec, provider, tools) => {
-    const { toolConcurrency: _ignored, ...agent } = defaultBuildAgentSpec(spec, provider, tools);
-    return agent;
-  };
-  const settings: Record<string, Settings> = {
-    "defaults": {},
-    "toolConcurrency 1": { toolConcurrency: 1 },
-    "toolConcurrency 1, own agent spec": { toolConcurrency: 1, buildAgentSpec: noAgentOverride },
-    "maxConcurrentNestedRuns 1": { maxConcurrentNestedRuns: 1 }
-  };
-  const lines: string[] = [];
-  for (const [label, each] of Object.entries(settings)) {
-    lines.push(`${label.padEnd(34)} ${await drive(await newContext(), each)}`);
-  }
-  for (const line of lines) console.log(line);
-  return lines;
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/concurrency.ts#L13-L92` · Tested by: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/concurrency.test.ts`
-
-</div>
-
-1. Each lookup waits until all three run at once, or one second when they cannot. Calls that may run together always overlap, however busy the machine is.
-2. Three member runs, started together.
-3. How many members were running when each one started.
-4. The default agent spec without its own `toolConcurrency`.
-
-Output (checked in CI):
-
-```text
-defaults                           lookups at once: 3, members at once: 3
-toolConcurrency 1                  lookups at once: 3, members at once: 3
-toolConcurrency 1, own agent spec  lookups at once: 1, members at once: 3
-maxConcurrentNestedRuns 1          lookups at once: 3, members at once: 1
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-`toolConcurrency: 1` changes nothing until the agent spec stops setting its own value.
-
-<details>
-<summary>Source</summary>
-
-The defaults and the checks (`packages/core/src/harness-os/managed/agent-loop/executor.ts:187`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:520-540`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:768-773`, `packages/core/src/fan-out-limits.ts:46-48`). The task-wide limit (`packages/core/src/harness-os/managed/agent-loop/executor.ts:734-766`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:1645-1669`); each runtime's `maxTurns` and `toolConcurrency` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:1931-1932`). An agent's own `toolConcurrency` wins, and which calls may run at once (`packages/core/src/runtime.ts:4621-4655`). The member scheduler (`packages/core/src/harness-os/managed/agent-loop/nested-runtime.ts:216-236`, `packages/core/src/harness-os/managed/agent-loop/nested-observation.ts:66-72`).
-
-</details>
-
-#### The model: provider, fallbackProviders and deviceRegistry
-
-- **`provider`** is required: the model every drive calls, for the root agent, every member, and any tool that uses the provider `buildTools` receives.
-- **`fallbackProviders`** are tried in order when a call fails hard: HTTP 408, 409, 429 or 5xx, or a network error. The same call goes to the next provider. A call is retried on the same provider only when its error says it is safe to repeat (`replaySafe: true`); the built-in providers never say so, so the call moves on at once. A request error such as HTTP 400 is not moved and fails the task, and so does a hard failure with no fallback left.
-- Each provider has a circuit breaker. After three hard failures in a row, each within a minute of the last, it opens, and the provider is skipped for 30 seconds. The next call after that is a trial: a success closes the breaker, and a failure opens it again. A cancelled or timed-out task never counts as a failure.
-- **`deviceRegistry`** shows each breaker as the health of the device whose id is the provider's id: `up` when closed, `degraded` during the trial, `down` when open. Mount one `model` device per provider first: a provider with no device is not shown. It has no effect without `fallbackProviders`.
-
-<CodeBlock title={"examples/docs/components/events-and-hooks/options/agent-loop-executor-options/failover.ts"} language="ts">
-
-```ts title="examples/docs/components/events-and-hooks/options/agent-loop-executor-options/failover.ts#L14-L47"
-export async function main(ctx: ManagedTaskExecutionContext) {
-  const primary = createProviderFromModel("openai:gpt-4o-mini");
-  const fallback = createProviderFromModel("anthropic:claude-sonnet-4-6");
-  const devices = createDeviceRegistry();
-  for (const provider of [primary, fallback]) {
-    devices.mount({ id: provider.id, class: "model", name: provider.id });
-  }
-  const checkStatus = tool({
-    name: "check_status",
-    description: "Check an order's status.",
-    inputSchema: { type: "object", properties: { orderId: { type: "string" } } },
-    annotations: { readOnly: true, approval: { mode: "never" } },
-    execute: () => ({ status: "packed" })
-  });
-  const trace = new InMemoryTraceSink();
-  const executor = createAgentLoopExecutor({
-    provider: primary,
-    fallbackProviders: [fallback],
-    deviceRegistry: devices,
-    buildTools: () => [checkStatus],
-    trace
-  });
-  const outcome = await executor.executeTask(ctx);
-
-  for (const event of await trace.list()) {
-    if (event.kind !== "model.route.failover") continue;
-    const { fromProviderId, toProviderId, fromBreakerState } = event.data;
-    console.log(`failover: ${fromProviderId} -> ${toProviderId} (breaker ${fromBreakerState})`);
-  }
-  const final = outcome.kind === "completed" ? outcome.result.finalMessage?.text : undefined;
-  console.log(`outcome: ${outcome.kind}, "${final}"`);
-  for (const node of devices.list()) console.log(`device ${node.id}: ${node.health}`);
-  return { outcome, devices };
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/failover.ts#L14-L47` · Tested by: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/failover.test.ts`
-
-</div>
-
-1. One device per provider, named by the provider's id.
-2. Tried when OpenAI fails hard.
-3. Receives each breaker's state.
-
-Output (checked in CI):
-
-```text
-failover: openai:gpt-4o-mini -> anthropic:claude-sonnet-4-6 (breaker closed)
-failover: openai:gpt-4o-mini -> anthropic:claude-sonnet-4-6 (breaker closed)
-failover: openai:gpt-4o-mini -> anthropic:claude-sonnet-4-6 (breaker open)
-outcome: completed, "Order A-1042 is packed."
-device openai:gpt-4o-mini: down
-device anthropic:claude-sonnet-4-6: up
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-OpenAI answered 503 to each of the three calls, and Anthropic served each one. The third failure opened OpenAI's breaker. The test also checks that OpenAI got no retries, and that a 400 is not moved to the fallback.
-
-<details>
-<summary>Source</summary>
-
-The providers and the failover wrapper (`packages/core/src/harness-os/managed/agent-loop/executor.ts:1537-1549`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:1236-1254`); the breaker and device health (`packages/core/src/harness-os/device/failover.ts:125-134`, `packages/core/src/harness-os/device/failover.ts:150-261`, `packages/core/src/harness-os/device/registry.ts:103-107`). Which errors are hard, and when a call is retried (`packages/core/src/model-retry.ts:196-214`, `packages/core/src/model-retry.ts:299-312`, `packages/core/src/model-retry.ts:343-345`, `packages/core/src/model-retry.ts:360-366`).
-
-</details>
-
-#### Spend: maxUnreservedTaskTokens, modelPriceTable and routing
-
-The spec's `budget.perTask` decides which limits apply. With `maxTokens` or `maxCostUsd` set, each call reserves its worst-case cost before it is sent, through the task context's `reserveModelSpend` and `settleModelSpend`, and a call over the budget is refused. Without either, calls are unreserved.
-
-- **`maxUnreservedTaskTokens`** is a fuse for unreserved calls. After each response, the reported tokens are added to the task's total, which starts from what the task spent before it resumed. Past the fuse the task fails with `budget_exceeded`, and no further call is sent. It acts after the response, so the call that crosses it is already paid for. Leave it unset for no limit.
-- **`modelPriceTable`** maps a provider id to its rates in USD per million tokens (`inputPerMillionUsd`, `outputPerMillionUsd`) for a budgeted task. It adds to or replaces the built-in table, which prices only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service (`vertex-maas:zai-org/glm-5-maas`). Every paid provider of the route needs a positive rate, or the task fails before any call is sent. An entry with a rate of 0 or less is ignored.
-- **`routing`** records which physical route served the task, as `result.modelRoutingReceipt`, for a spec that declares `metadata.modelRoute`. For any other spec it is ignored. The route's `model` must equal that `modelRoute`, there may be no `fallbackProviders`, and the spec needs all three `perTask` limits (`maxTokens`, `maxCostUsd` and `maxWallMs`). A mismatch fails the task with `budget_exceeded` before any call is sent. With no `budget.perTask` at all, the limits are not checked and the task runs with no receipt.
-
-| Name | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `priceTable` | `Readonly<Record<string, OmegaModelPrice>>` | Yes | — | The daemon's resolved, structured authoritative rate table. |
-| `canary` | `false` | No | — | A strict route has no canary or alternate/fallback physical provider. |
-| `backend` | `string` | Yes | — | The serving backend the route runs on, recorded on the routing receipt. |
-| `provider` | `string` | Yes | — | The model vendor, recorded on the routing receipt. |
-| `model` | `string` | Yes | — | The model name, recorded on the routing receipt. |
-| `providerId` | `string` | Yes | — | Exact physical adapter id observed by the managed executor. |
-
-- `backend`, `provider`, `model` and `providerId` name the route on the receipt. Each must be non-empty text with no surrounding spaces, and none may be `canary`. `providerId` must be the id of the executor's `provider`.
-- `priceTable` needs a positive rate for `providerId`; the receipt carries the rates and their hash.
-- `canary` may only be `false`: a canary route is refused.
-
-<CodeBlock title={"examples/docs/components/events-and-hooks/options/agent-loop-executor-options/spend.ts"} language="ts">
-
-```ts title="examples/docs/components/events-and-hooks/options/agent-loop-executor-options/spend.ts#L11-L70"
-type NewContext = (spec?: Partial<ManagedAgentSpecInput>) => Promise<ManagedTaskExecutionContext>;
-type Limits = Pick<
-  AgentLoopExecutorOptions,
-  "maxUnreservedTaskTokens" | "modelPriceTable" | "routing"
->;
-
-const MODEL = "openai:gpt-4o-mini";
-const price = { inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.6 };
-const perTask = { maxTokens: 20_000, maxCostUsd: 0.05, maxWallMs: 60_000 };
-
-async function drive(ctx: ManagedTaskExecutionContext, limits: Limits) {
-  const checkStatus = tool({
-    name: "check_status",
-    description: "Check an order's status.",
-    inputSchema: { type: "object", properties: { orderId: { type: "string" } } },
-    annotations: { readOnly: true, approval: { mode: "never" } },
-    execute: () => ({ status: "packed" })
-  });
-  const executor = createAgentLoopExecutor({
-    provider: createProviderFromModel(MODEL),
-    buildTools: () => [checkStatus],
-    ...limits
-  });
-  const outcome = await executor.executeTask(ctx);
-  if (outcome.kind === "awaiting_approval") return "awaiting approval";
-  const { status, failureReason, spend, modelRoutingReceipt } = outcome.result;
-  const detail = failureReason ?? `${spend.tokens} tokens, $${spend.costUsd.toFixed(6)}`;
-  const route = modelRoutingReceipt === undefined
-    ? ""
-    : `; route receipt ${modelRoutingReceipt.provider}/${modelRoutingReceipt.model}`;
-  return `${status}: ${detail}${route}`;
-}
-
-export async function main(newContext: NewContext) {
-  const budget = { perTask };
-  const priced = { [MODEL]: price };
-  const routing = {
-    backend: "openai-responses",
-    provider: "openai",
-    model: "gpt-4o-mini",
-    providerId: MODEL,
-    priceTable: priced
-  };
-  const runs: [string, Partial<ManagedAgentSpecInput>, Limits][] = [
-    ["maxUnreservedTaskTokens 100", {}, { maxUnreservedTaskTokens: 100 }],
-    ["budget, no price", { budget }, {}],
-    ["budget, modelPriceTable", { budget }, { modelPriceTable: priced }],
-    [
-      "modelRoute, routing",
-      { budget, metadata: { modelRoute: "gpt-4o-mini" } },
-      { modelPriceTable: priced, routing }
-    ]
-  ];
-  const lines: string[] = [];
-  for (const [label, spec, limits] of runs) {
-    lines.push(`${label.padEnd(27)} ${await drive(await newContext(spec), limits)}`);
-  }
-  for (const line of lines) console.log(line);
-  return lines;
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/spend.ts#L11-L70` · Tested by: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/spend.test.ts`
-
-</div>
-
-1. No budget on the spec: the fuse is the only limit.
-2. A USD budget, and no price for OpenAI.
-3. The same budget with a price.
-4. A spec that declares its model route.
-
-Output (checked in CI):
-
-```text
-maxUnreservedTaskTokens 100 failed: Managed unreserved model usage reached 120 task tokens, exceeding the 100-token observed safety fuse.
-budget, no price            failed: Paid model provider openai:gpt-4o-mini has no valid positive price-table entry; managed route refused before dispatch.
-budget, modelPriceTable     completed: 120 tokens, $0.000027
-modelRoute, routing         completed: 120 tokens, $0.000027; route receipt openai/gpt-4o-mini
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-Each reply reported 60 tokens, so the fuse tripped on the second response. The test also checks that the fuse counts tokens spent before a resume, and that `routing` is ignored without a `modelRoute` and refused on a mismatch or with fallbacks.
-
-<details>
-<summary>Source</summary>
-
-The budget, the price table and the fuse (`packages/core/src/harness-os/managed/agent-loop/executor.ts:1456-1468`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:1551-1643`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:1649-1666`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:2388-2433`, `packages/core/src/spend-budget.ts:109-114`). Routing (`packages/core/src/harness-os/managed/agent-loop/executor.ts:1469-1504`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:2836-2839`, `packages/core/src/harness-os/managed/model-routing.ts:15-67`, `packages/core/src/harness-os/managed/model-routing.ts:83-122`).
-
-</details>
-
-#### Records: trace, syscall and nestedFindings
-
-- **`trace`** receives every trace event of every drive, unredacted, plus the executor's own `model.route.failover` and `model.retry` events. Without it, each drive writes to an in-memory sink that nothing reads. With `observations` set as well, both receive every event.
-- **`syscall`** checks each call to a tool that declares `annotations.permissions`, before the tool runs. Its `grantsFor(spec, tools)` returns the capabilities the agent holds. Without it, the agent holds every capability its offered tools declare. The `policy` adds role grants, and the `auditLog` records each decision, allowed or denied, in a hash-chained log. A denied call returns `syscall denied` to the model, and the tool never runs. A tool that declares no permissions is always allowed, and is recorded only with `recordUnprivileged: true`.
-- **`nestedFindings`**, a sink or a function of the task context that returns one, receives each member's answer: its final text, its tool results, its status and how long it ran, but never its instructions or input. By default a finding is written when the member finishes or fails, and a sink that throws is ignored. A sink with `durable: true` is awaited, also gets a `running` finding after each member turn, and fails the task with `nested_finding_persistence_failed` when it throws.
-
-<CodeBlock title={"examples/docs/components/events-and-hooks/options/agent-loop-executor-options/records.ts"} language="ts">
-
-```ts title="examples/docs/components/events-and-hooks/options/agent-loop-executor-options/records.ts#L11-L92"
-const permission = (id: string, grant: "read" | "write") => ({
-  id,
-  label: id,
-  surface: "document" as const,
-  grants: [grant],
-  scope: "account" as const,
-  reason: `Needed to ${grant} orders.`,
-  risk: "low" as const,
-  duration: "per-call" as const
-});
-
-export async function main(ctx: ManagedTaskExecutionContext) {
-  const lookupOrder = tool({
-    name: "lookup_order",
-    description: "Look up an order.",
-    inputSchema: { type: "object", properties: { orderId: { type: "string" } } },
-    annotations: {
-      approval: { mode: "never" },
-      permissions: [permission("orders.read", "read")]
-    },
-    execute: () => ({ status: "delayed" })
-  });
-  const refundOrder = tool({
-    name: "refund_order",
-    description: "Refund an order.",
-    inputSchema: { type: "object", properties: { orderId: { type: "string" } } },
-    annotations: {
-      approval: { mode: "never" },
-      permissions: [permission("orders.refund", "write")]
-    },
-    execute: () => ({ refunded: true })
-  });
-  const askShipping = (nested: ManagedNestedAgentRuntime) =>
-    tool({
-      name: "ask_shipping",
-      description: "Ask the shipping specialist.",
-      inputSchema: { type: "object", properties: { question: { type: "string" } } },
-      annotations: { readOnly: true, approval: { mode: "never" } },
-      execute: async ({ question }: { question: string }) => {
-        const member = await nested.run({
-          agentId: "shipping",
-          name: "Shipping specialist",
-          instructions: "Answer shipping questions.",
-          input: question,
-          toolNames: [],
-          sessionId: "shipping-1"
-        });
-        return { answer: String(member.content) };
-      }
-    });
-
-  const auditLog = new InMemoryOmegaAuditLogStore();
-  const findings: NestedMemberFinding[] = [];
-  const executor = createAgentLoopExecutor({
-    provider: createProviderFromModel("openai:gpt-4o-mini"),
-    buildTools: (_provider, _spec, _context, nested) => [
-      lookupOrder,
-      refundOrder,
-      askShipping(nested)
-    ],
-    syscall: {
-      auditLog,
-      policy: { roles: [], defaultDecision: "deny" },
-      grantsFor: () => ({ capabilities: [{ surface: "document", grants: ["read"] }] })
-    },
-    nestedFindings: { record: (finding) => void findings.push(finding) }
-  });
-  const outcome = await executor.executeTask(ctx);
-
-  const decisions = (await auditLog.list()).map((entry) => entry.authorization);
-  decisions.sort((a, b) => String(a.resourceId).localeCompare(String(b.resourceId)));
-  for (const { action, resourceId, decision } of decisions) {
-    console.log(`audit: ${decision} ${action} for ${resourceId}`);
-  }
-  for (const step of outcome.kind === "completed" ? outcome.result.stepResults : []) {
-    console.log(`step ${step.command[0]}: ${step.status}`);
-  }
-  for (const finding of findings) {
-    console.log(`finding: ${finding.agentId} ${finding.status}, "${finding.finalMessage}"`);
-  }
-  return { outcome, auditLog, findings };
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/records.ts#L11-L92` · Tested by: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/records.test.ts`
-
-</div>
-
-1. The hash-chained log of every decision.
-2. The agent may read documents, not write them.
-3. Each member's answer, as it finishes.
-
-Output (checked in CI):
-
-```text
-audit: allow read for lookup_order
-audit: deny write for refund_order
-step lookup_order: passed
-step refund_order: failed
-step ask_shipping: passed
-finding: support-agent:nested:shipping completed, "A storm closed the depot."
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-The refund was refused before it ran, and the model was told why. The test also checks the capabilities an agent holds without `grantsFor`, what `recordUnprivileged` adds, and a durable sink that fails.
-
-<details>
-<summary>Source</summary>
-
-The trace sinks (`packages/core/src/harness-os/managed/agent-loop/executor.ts:1515-1522`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:1261-1272`). The syscall table (`packages/core/src/harness-os/managed/agent-loop/executor.ts:1862-1871`, `packages/core/src/harness-os/syscall/table.ts:82-173`, `packages/core/src/harness-os/syscall/capabilities.ts:34-50`) and the check before a tool runs (`packages/core/src/runtime.ts:4247-4291`). Findings (`packages/core/src/harness-os/managed/agent-loop/nested-finding.ts:64-100`, `packages/core/src/harness-os/managed/agent-loop/nested-finding.ts:198-232`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:1697-1700`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:2091-2105`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:2332-2335`).
-
-</details>
-
-#### Run artifacts: workspaceArtifacts
-
-The files an agent makes become run artifacts the host can serve. A writer tool records the file it names: `path` for `file_write`, the destination `to` for `file_move`. **`workspaceArtifacts`**, the end-of-turn harvest, records the rest, such as a `chart.png` that a script run with `terminal_exec` draws. After each root turn it scans the workspace without following links. It records each file the turn created or changed, in path order, unless a writer tool already recorded the same bytes. Each file gets a `workspace_artifact` step with its sha256, a receipt that re-hashes it on disk, and a media type read from its bytes: a PNG named `notes.txt` is `image/png`, and an `.xlsx` is told apart from a plain ZIP.
-
-It is on whenever the host supplies an artifact store, and `false` turns it off. An object changes `maxFileBytes` (64 MiB), `maxArtifactsPerRun` (200), `maxScanEntries` (20,000), `scanDeadlineMs` (5,000), `excludedDirectoryNames` (`node_modules`, `venv` and other dependency trees) or `skipHidden` (`true`). Lower `maxFileBytes` when large build outputs should not be stored, and raise `maxScanEntries` for a large checkout. A value out of range throws when the executor is created.
-
-It never fails the turn. Each file it does not keep is named, with its reason, in one failed `workspace_artifact` step per turn (`resultMeta.refused`): a link, a hard link, an empty or irregular file, a file over a cap, one that changed while it was read, or a store fault. A scan that reaches a bound records nothing and says so once per drive. A workspace the host cannot read directly, such as a container, is not harvested, and a memory claim says so. The baseline is kept per task and workspace with the executor's private state, so a resumed drive records what an interrupted turn left.
-
-<details>
-<summary>Source</summary>
-
-The option (`packages/core/src/harness-os/managed/agent-loop/executor.ts:416-422`) and where a drive creates the harvest, runs it after each root turn and takes its baseline (`packages/core/src/harness-os/managed/agent-loop/executor.ts:1736-1738`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:1802-1806`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:2319-2320`). The harvest (`packages/core/src/harness-os/managed/agent-loop/workspace-artifacts/harvest.ts:73-234`), its bounds (`packages/core/src/harness-os/managed/agent-loop/workspace-artifacts/options.ts:50-67`, `packages/core/src/harness-os/managed/agent-loop/workspace-artifacts/options.ts:78-95`), the media type (`packages/core/src/harness-os/managed/agent-loop/workspace-artifacts/media-type.ts:107-126`), the confined read (`packages/core/src/harness-os/managed/agent-loop/workspace-artifacts/safe-read.ts:53-93`) and the refusal reasons (`packages/core/src/harness-os/managed/agent-loop/workspace-artifacts/steps.ts:34-51`). A writer tool's recorded path (`packages/core/src/harness-os/managed/agent-loop/evidence.ts:489-492`) and the receipt both paths share (`packages/core/src/harness-os/managed/agent-loop/artifact-receipt.ts:66-117`). The integration test runs a script that writes `chart.png` and `report.xlsx`, two tenants on one store with a planted cross-tenant link, the size cap, the harvest off and a resumed drive (`packages/core/src/harness-os/managed/agent-loop/binary-artifacts.integration.test.ts:107-235`).
-
-</details>
-
-#### Runtime components and attestations
-
-- **`organs(provider)`** returns runtime components for a drive, from `contextManager`, `curiosity`, `toolSkill`, `toolForge`, `toolForgeEngine`, `foraging`, `pressure`, `embodiment`, `rotDetector` and `adversarialVerify` ([Organs](/docs/omega/components/organs) explains each; [Runtime options](/docs/omega/components/runtime-and-context-options#adaptive-helpers-curiosity-pressure-toolskill-toolforge-foraging-embodiment-and-contextmanager) lists their settings). It is called for the root run of each drive and again for each member run, so return new instances every time: several components keep state.
-- **`organProfile`** names the component set (`profileId`), its slots (`configuredSlots`) and the trace kinds that count as their activity (`observedEventKinds`). The result then carries `organActivation`: how many runtimes the drive built and how often each kind occurred. It needs `organs`; without it, `createAgentLoopExecutor` throws.
-- **`resolvedRuntimeManifest(input)`** returns the runtime manifest recorded in each controller receipt, from what the drive actually built: `runtimeOrgans`, `approvalMode`, `sandboxKind`, `memoryMode`, `durability`, `policyMode` and `budgetMode`. Without it, the manifest lists each component as `{ enabled: true }`. Its `organs` must name exactly the active components, and its approval and budget mode must match the drive, or the drive throws a `TypeError`.
-- **`onControllerReceipt(receipt)`** is called for each controller a drive builds, the root's and then each member's. The receipt holds `maxTurns`, the default tool concurrency, the component profile, the budget mode, the retry policy and the manifest, with a fingerprint.
-- **`onExecutionCompositionAttestation(attestation)`** is called once per drive, before the first model call. For an agent goal it is `canonical`, with hashes of the prompt, the tools, the model route, memory and sandbox, and the tool count. For a command-plan task it is `non-canonical` and names the bypass. The result carries the same attestation, and a callback that throws is ignored.
-- **`onSurfaceParityAttestation(attestation)`** ([Surface parity](/docs/omega/components/organs-options#surface-parity)) receives the facts that decide whether this surface behaves like another, such as the prompt and tool hashes, the approval mode, the sandbox's restrictions, the verifier, the society mode and `maxTurns`.
-- **`hostSurfaceDeclaration`** supplies what the executor cannot observe:
-  - Its `browserOriginPolicy` replaces the observed one, which is `no-browser` when no browser tool is offered and unknown when one is.
-  - Its `societyMode` replaces unknown. With `delegate_to_society` offered, the executor observes the mode and ignores this one.
-  - Its `declaredDivergences` lists differences from other surfaces that are decisions. Each names a fact, or a path that starts `composition.`, and gives a reason of at least 20 characters. They are merged over the executor's own list, and yours wins on the same fact. An entry that breaks these rules makes the drive throw before any model call.
-
-<CodeBlock title={"examples/docs/components/events-and-hooks/options/agent-loop-executor-options/attestations.ts"} language="ts">
-
-```ts title="examples/docs/components/events-and-hooks/options/agent-loop-executor-options/attestations.ts#L17-L71"
-export async function main(ctx: ManagedTaskExecutionContext) {
-  const checkStatus = tool({
-    name: "check_status",
-    description: "Check an order's status.",
-    inputSchema: { type: "object", properties: { orderId: { type: "string" } } },
-    annotations: { readOnly: true, approval: { mode: "never" } },
-    execute: () => ({ status: "packed" })
-  });
-  const receipts: CanonicalAgentControllerReceipt[] = [];
-  const compositions: OmegaExecutionCompositionAttestation[] = [];
-  const surfaces: SurfaceParityAttestation[] = [];
-  const executor = createAgentLoopExecutor({
-    provider: createProviderFromModel("openai:gpt-4o-mini"),
-    buildTools: () => [checkStatus],
-    organs: () => ({ curiosity: new RuntimeCuriosity({ baseSeed: 7 }) }),
-    organProfile: {
-      profileId: "support-organs-v1",
-      configuredSlots: ["curiosity"],
-      observedEventKinds: ["curiosity.observed"]
-    },
-    resolvedRuntimeManifest: (input) => ({
-      organs: Object.keys(input.runtimeOrgans).map((id) => ({ id, config: { seed: 7 } })),
-      approval: { mode: input.approvalMode, riskThreshold: "high" },
-      memory: { mode: input.memoryMode, durability: input.durability },
-      sandbox: { kind: input.sandboxKind },
-      policy: { mode: input.policyMode, budgetMode: input.budgetMode }
-    }),
-    onControllerReceipt: (receipt) => receipts.push(receipt),
-    onExecutionCompositionAttestation: (attestation) => compositions.push(attestation),
-    hostSurfaceDeclaration: {
-      societyMode: knownSurfaceFact("off" as const),
-      declaredDivergences: [
-        { axis: "maxTurns", rationale: "Support tasks stop at 16 turns; chat sessions do not." }
-      ]
-    },
-    onSurfaceParityAttestation: (attestation) => surfaces.push(attestation)
-  });
-  const outcome = await executor.executeTask(ctx);
-
-  const { organProfileId, resolvedRuntime } = receipts[0]!.identity;
-  const organs = resolvedRuntime.organs.map((each) => `${each.id} ${JSON.stringify(each.config)}`);
-  console.log(`controller receipt: profile ${organProfileId}, organs ${organs.join(", ")}`);
-  const activation = outcome.kind === "completed" ? outcome.result.organActivation : undefined;
-  const events = activation?.observedEvents.map((event) => `${event.kind} x${event.count}`);
-  console.log(`organ activation: ${activation?.runtimeInstances} runtime, ${events?.join(", ")}`);
-  const composition = compositions[0]!;
-  const tools = composition.canonicality === "canonical" ? composition.composition.tools.count : 0;
-  console.log(`composition: ${composition.canonicality}, ${tools} tool`);
-  const { facts, declaredDivergences } = surfaces[0]!;
-  const fact = (value: { known: boolean }) => (value.known ? JSON.stringify(value) : "unknown");
-  const browser = fact(facts.browserOriginPolicy);
-  console.log(`surface: browser ${browser}, society ${fact(facts.societyMode)}`);
-  console.log(`declared: ${declaredDivergences.map((entry) => entry.axis).join(", ")}`);
-  return { outcome, receipts, compositions, surfaces };
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/attestations.ts#L17-L71` · Tested by: `examples/docs/components/events-and-hooks/options/agent-loop-executor-options/attestations.test.ts`
-
-</div>
-
-1. Called again for each runtime, so each gets a new instance.
-2. The name recorded on every receipt.
-3. What the receipt records for each component.
-4. A fact the executor cannot see: no member agents are reachable.
-
-Output (checked in CI):
-
-```text
-controller receipt: profile support-organs-v1, organs curiosity {"seed":7}
-organ activation: 1 runtime, curiosity.observed x1
-composition: canonical, 1 tool
-surface: browser {"known":true,"value":{"kind":"no-browser"}}, society {"known":true,"value":"off"}
-declared: sandboxRestrictions, approvalMode, browserOriginPolicy, memoryMode, verifier, composition.model, composition.rsi, maxTurns
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-The browser fact was observed, the society fact came from the declaration, and `maxTurns` joined the executor's own list of declared differences. The test also checks that `organProfile` needs `organs`, that a manifest naming the wrong components fails, and what an attestation holds without a declaration.
-
-<details>
-<summary>Source</summary>
-
-The options (`packages/core/src/harness-os/managed/agent-loop/executor.ts:433-480`) and the profile checks (`packages/core/src/harness-os/managed/agent-loop/executor.ts:535-540`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:775-821`). Each controller gets fresh components, its manifest and its receipt (`packages/core/src/harness-os/managed/agent-loop/executor.ts:1903-1966`, `packages/core/src/canonical-agent-controller.ts:124-176`, `packages/core/src/canonical-agent-controller.ts:211-260`). The attestations (`packages/core/src/harness-os/managed/agent-loop/executor.ts:1978-2056`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:550-566`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:2825-2834`) and the host's facts (`packages/core/src/harness-os/managed/agent-loop/surface-declaration.ts:52-71`, `packages/core/src/harness-os/managed/agent-loop/surface-declaration.ts:246-303`, `packages/core/src/surface-parity-attestation.ts:268-300`).
-
-</details>
-
-#### The spec, and the options that take functions
-
-Each drive runs the task's `ManagedAgentSpec`: its instructions, tool allowlist, workspace binding, sandbox, budget and approval policy. [Managed agent spec options](/docs/omega/components/events-and-hooks-options) documents every field of it and of its policies.
-
-Two options take a function, so they have no fields of their own:
-
-- **`toolPolicy`** is a `ManagedToolPolicy`, `(tools, spec, context) => tools`. It returns which of a drive's built and dynamic tools to keep, before the spec's `allowedTools` narrows them again.
-- **`buildAgentSpec`** is a `BuildAgentSpec`, `(spec, provider, toolNames) => AgentSpec`. It returns the agent a drive runs; `defaultBuildAgentSpec` is the default.
-
-[Tools and the agent](#tools-and-the-agent-buildtools-dynamictools-toolpolicy-buildagentspec-and-completioninstructions) shows both at work.
-
-<details>
-<summary>Source</summary>
-
-The two function types are declared at `packages/core/src/harness-os/managed/agent-loop/executor.ts:277-308`.
-
-</details>
-
-##### ManagedAgentSpecInput
-
-`createManagedAgentSpec(input, version)`, from `@future-agi/omega-core/harness-os-managed-agents`, checks an input and returns the `ManagedAgentSpec` a task carries. The input has the spec's fields except `version`, which is the second argument: 1 when omitted, and a positive whole number or `invalid_spec`. A bad field throws a `ManagedAgentError` whose `code` names the rule it broke, so a spec that comes back has passed every check.
-
-| Name | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `protocol` | `"omega-managed-agent/v0"` | No | — | — |
-| `id` | `string` | Yes | — | — |
-| `name` | `string` | Yes | — | — |
-| `purpose` | `string` | Yes | — | The agent's role: what it is accountable for. |
-| `accountId` | `string` | Yes | — | Owning account/tenant identity. |
-| `tenancy` | `"single-account"` \| `"per-caller"` | No | — | Whether `accountId` is this agent's only tenant (`single-account`) or the control account of an agent shared across callers (`per-caller`). When omitted, a named caller gets its own bucket and an anonymous submission is refused unless the host allows a fallback (see `resolveManagedTaskOwner`). A submission that contradicts the declaration is refused rather than put in a shared bucket. |
-| `ownerId` | `string` | No | — | — |
-| `orgId` | `string` | No | — | Optional server-assigned organization binding. When absent, the agent is not tied to an organization. |
-| `workspaceId` | `string` | No | — | Optional server-assigned workspace binding. When absent, the agent is not tied to a workspace. |
-| `instructions` | `string` | No | — | The agent's standing instructions: its system prompt, placed ahead of each task. The body of an authored agent definition file (`omega-agent-definition/v1`) compiles to this field. At most `MANAGED_AGENT_INSTRUCTIONS_MAX_BYTES` bytes of UTF-8. Without it, the default agent builder uses `purpose`. |
-| `allowedTools` | `string[]` | No | — | Declarative allowlist of tool ids the agent may use. |
-| `allowedSkills` | `string[]` | No | — | Exact skill ids resolved by the managed loop's trusted `resolveSkills` host port. Empty or absent selects no skills. A nonempty selection fails before model dispatch when any definition cannot be resolved. Skills supply instructions; they do not grant tools, memory, approvals, or sandbox access. |
-| `memoryScope` | `OmegaMemoryScopeRef` | Yes | — | The memory scope the agent reads/writes under. |
-| `sandboxPolicy` | [`ManagedSandboxPolicy`](/docs/omega/components/events-and-hooks-options#managedsandboxpolicy) | Yes | — | — |
-| `budget` | [`ManagedBudget`](/docs/omega/components/events-and-hooks-options#managedbudget) | No | — | — |
-| `schedule` | `string` | No | — | Optional cron-like schedule string. Validated for FORMAT only; no scheduler runs it here. |
-| `channels` | `ManagedChannel[]` | No | — | — |
-| `approvalPolicy` | [`ManagedApprovalPolicy`](/docs/omega/components/events-and-hooks-options#managedapprovalpolicy) | Yes | — | — |
-| `metadata` | `JsonObject` | No | — | — |
-
-<CodeBlock title={"examples/docs/options-rem/ot3/managed-agent-spec-input/input.ts"} language="ts">
-
-```ts title="examples/docs/options-rem/ot3/managed-agent-spec-input/input.ts#L3-L49"
-import {
-  createManagedAgentSpec,
-  type ManagedAgentError,
-  type ManagedAgentSpecInput
-} from "@future-agi/omega-core/harness-os-managed-agents";
-
-const input: ManagedAgentSpecInput = {
-  id: " support-agent ",
-  name: "Support agent",
-  purpose: "Answer order questions.",
-  accountId: "account-1",
-  memoryScope: { protocol: "omega-memory-scope-ref/v0", id: "scope-1", scope: "process" },
-  sandboxPolicy: { kind: "container", envPassthrough: ["LANG", " LANG", ""] },
-  approvalPolicy: { riskyActions: "deny", unattended: true, approvers: ["ops", "ops "] },
-  budget: { perTask: { maxCostUsd: 0.5, maxWallMs: 60_000 } }
-};
-
-function refusal(changed: Record<string, unknown>): string {
-  try {
-    createManagedAgentSpec({ ...input, ...changed } as ManagedAgentSpecInput);
-    return "accepted";
-  } catch (error) {
-    return (error as ManagedAgentError).code;
-  }
-}
-
-export function main() {
-  const spec = createManagedAgentSpec(input);
-  const lines = [
-    `protocol ${spec.protocol}, version ${spec.version}, id "${spec.id}"`,
-    `allowedTools ${JSON.stringify(spec.allowedTools)}`,
-    `allowedSkills ${JSON.stringify(spec.allowedSkills)}`,
-    `channels ${JSON.stringify(spec.channels)}, tenancy ${spec.tenancy ?? "(absent)"}`,
-    `sandboxPolicy ${JSON.stringify(spec.sandboxPolicy)}`,
-    `approvalPolicy ${JSON.stringify(spec.approvalPolicy)}`
-  ];
-  const required = [
-    "id", "name", "purpose", "accountId", "memoryScope", "sandboxPolicy", "approvalPolicy"
-  ];
-  for (const field of required) {
-    lines.push(`without ${field}: ${refusal({ [field]: undefined })}`);
-  }
-  lines.push(`protocol v1: ${refusal({ protocol: "omega-managed-agent/v1" })}`);
-  lines.push(`budget maxWallMs 0: ${refusal({ budget: { perTask: { maxWallMs: 0 } } })}`);
-  for (const line of lines) console.log(line);
-  return { spec, lines };
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/options-rem/ot3/managed-agent-spec-input/input.ts#L3-L49` · Tested by: `examples/docs/options-rem/ot3/managed-agent-spec-input/input.test.ts`
-
-</div>
-
-1. Trimmed to `support-agent`.
-2. A memory scope needs a non-blank `id` and `scope`.
-3. Trimmed and de-duplicated, with the blank entry dropped: `["LANG"]`.
-4. `unattended` is kept only with `require_approval`, so it is dropped here. The approvers become `["ops"]`.
-5. No second argument: version 1.
-6. Each required field, left out in turn.
-
-Output (checked in CI):
-
-```text
-protocol omega-managed-agent/v0, version 1, id "support-agent"
-allowedTools []
-allowedSkills []
-channels [], tenancy (absent)
-sandboxPolicy {"kind":"container","envPassthrough":["LANG"]}
-approvalPolicy {"riskyActions":"deny","approvers":["ops"]}
-without id: invalid_spec
-without name: invalid_spec
-without purpose: invalid_spec
-without accountId: invalid_spec
-without memoryScope: invalid_memory_scope
-without sandboxPolicy: invalid_sandbox_policy
-without approvalPolicy: invalid_approval_policy
-protocol v1: invalid_spec
-budget maxWallMs 0: invalid_budget
-```
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Output checked in CI
-
-</div>
-
-- **Required: `id`, `name`, `purpose`, `accountId`, `memoryScope`, `sandboxPolicy` and `approvalPolicy`.** The four texts are trimmed, and a missing or blank one throws `invalid_spec`. A missing or malformed `memoryScope`, `sandboxPolicy` or `approvalPolicy` throws `invalid_memory_scope`, `invalid_sandbox_policy` or `invalid_approval_policy`. The two policies come back normalised ([ManagedSandboxPolicy](/docs/omega/components/events-and-hooks-options#managedsandboxpolicy), [ManagedApprovalPolicy](/docs/omega/components/events-and-hooks-options#managedapprovalpolicy)).
-- **Filled in when omitted: `protocol`, `allowedTools`, `allowedSkills` and `channels`.** The `protocol` becomes `omega-managed-agent/v0`, the only value accepted. The three lists become `[]`, and an empty `allowedTools` narrows nothing, so a drive offers every tool the executor built ([Tools and skills](/docs/omega/components/events-and-hooks-options#tools-and-skills-allowedtools-and-allowedskills)).
-- **Left out when omitted: `tenancy`, `ownerId`, `orgId`, `workspaceId`, `instructions`, `budget`, `schedule` and `metadata`.** An omitted `tenancy` declares nothing and is not `single-account`: the agent accepts a submission that names its caller, for that caller, and refuses one that names none unless the host allows a fallback ([Undeclared tenancy](/docs/omega/memory/scopes-and-tenancy#undeclared-tenancy)). A blank `ownerId` or `instructions` is dropped, but a blank `orgId` or `workspaceId` throws `invalid_spec`. A negative `budget` limit, or a `maxWallMs` that is not a positive whole number, throws `invalid_budget`, and a `schedule` that is not cron throws `invalid_schedule`.
-
-What a drive does with each field: [Identity](/docs/omega/components/events-and-hooks-options#identity-protocol-id-version-name-purpose-instructions-and-metadata), [Tenancy](/docs/omega/components/events-and-hooks-options#tenancy-accountid-tenancy-ownerid-orgid-and-workspaceid), [memoryScope](/docs/omega/components/events-and-hooks-options#memoryscope), [schedule and channels](/docs/omega/components/events-and-hooks-options#schedule-and-channels) and [ManagedBudget](/docs/omega/components/events-and-hooks-options#managedbudget).
-
-<details>
-<summary>Source</summary>
-
-The input is `packages/core/src/harness-os/managed/types.ts:215-264`. `createManagedAgentSpec` checks the protocol and version, the required texts, and the scope ids, then builds the spec with its defaults (`packages/core/src/harness-os/managed/spec.ts:39-77`). The memory scope, sandbox and approval checks are `packages/core/src/harness-os/managed/spec.ts:117-146` and `packages/core/src/harness-os/managed/spec.ts:310-336`; the budget, instructions and scope-id checks `packages/core/src/harness-os/managed/spec.ts:215-308`; the text, list and number helpers `packages/core/src/harness-os/managed/spec.ts:458-500`. A task for an agent with no `tenancy` goes to the caller it names, and is refused when it names none and the host allows no fallback (`packages/core/src/harness-os/managed/task-tenancy.ts:186-199`). The test also checks the version argument, an `unattended` kept under `require_approval`, a trimmed schedule, and the blank `ownerId` and `orgId`.
-
-</details>
-
-#### The device registry
-
-`deviceRegistry` takes a registry made by `createDeviceRegistry(options)`, from `@future-agi/omega-core`. It lists devices: model providers, sandboxes, browsers, MCP servers, tools and connectors, each with a health of `up`, `degraded` or `down`. With `fallbackProviders`, the executor sets each provider's device health from its breaker ([The model](#the-model-provider-fallbackproviders-and-deviceregistry)).
-
-<CodeBlock title={"examples/docs/components/events-and-hooks/options-rem/device-registry/devices.ts"} language="ts">
-
-```ts title="examples/docs/components/events-and-hooks/options-rem/device-registry/devices.ts#L5-L39"
-export async function main() {
-  let tick = 0;
-  const devices = createDeviceRegistry({
-    seed: [{ id: "openai:gpt-4o-mini", class: "model", name: "OpenAI" }],
-    nowIso: () => `2026-09-01T09:00:0${tick++}.000Z`
-  });
-  const events: string[] = [];
-  devices.onChange((event: DeviceChangeEvent) => events.push(`${event.kind} ${event.node.id}`));
-
-  devices.mount({
-    id: "anthropic:claude-sonnet-4-6",
-    class: "model",
-    name: "Anthropic",
-    attributes: { vendor: "anthropic", streaming: true },
-    health: "degraded"
-  });
-  devices.mount({ id: "sandbox:local", class: "sandbox", name: "Local sandbox" });
-  let duplicate = "";
-  try {
-    devices.mount({ id: "sandbox:local", class: "sandbox", name: "Again" });
-  } catch (error) {
-    duplicate = (error as Error).message;
-  }
-
-  const ids = (filter?: DeviceFilter) => devices.list(filter).map((device) => device.id);
-  return {
-    models: ids({ class: "model" }),
-    healthy: ids({ health: "up" }),
-    streaming: ids({ attributes: { streaming: true } }),
-    streamingAsText: ids({ attributes: { streaming: "true" } }),
-    mountedAt: devices.get("openai:gpt-4o-mini")?.mountedAt,
-    duplicate,
-    events
-  };
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/components/events-and-hooks/options-rem/device-registry/devices.ts#L5-L39` · Tested by: `examples/docs/components/events-and-hooks/options-rem/device-registry/devices.test.ts`
-
-</div>
-
-1. Mounted when the registry is made, before any listener exists: it sends no event you can see.
-2. The clock for `mountedAt` and for each event: the seed gets `09:00:00`.
-3. A device with attributes and a starting health.
-4. A second mount of a mounted id throws `Device 'sandbox:local' is already mounted (unmount it before re-mounting).`
-5. `models` lists both providers, `healthy` the two devices that are `up`, and `streaming` the Anthropic provider.
-6. `"true"` is not `true`: no device matches.
-
-##### CreateDeviceRegistryOptions
-
-| Name | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `seed` | [`DeviceMountInput[]`](#devicemountinput) | No | — | Devices to mount at construction (in order). |
-| `nowIso` | `() => string` | No | `() => new Date().toISOString()` | Injected clock for `mountedAt` + event timestamps. Defaults to `() => new Date().toISOString()`. |
-
-- **`seed`** is mounted in order when the registry is made. A duplicate id throws, as it does for `mount`.
-- **`nowIso`** is the clock for each device's `mountedAt` and each change event's `at`: the current time when omitted. Set it for times a test can compare.
-
-##### DeviceMountInput
-
-`devices.mount(input)` attaches one device, and returns it with its `mountedAt`.
-
-| Name | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `id` | `string` | Yes | — | — |
-| `class` | `"tool"` \| `"model"` \| `"sandbox"` \| `"browser"` \| `"mcp"` \| `"connector"` | Yes | — | — |
-| `name` | `string` | Yes | — | — |
-| `attributes` | `Readonly<Record<string, DeviceAttributeValue>>` | No | — | — |
-| `health` | `"up"` \| `"degraded"` \| `"down"` | No | `up` | Initial health. Default `up`. |
-
-- **`id`** must be unique among mounted devices. For a model provider, use the provider's id: the executor updates the device with that id.
-- **`class`** is `tool`, `model`, `sandbox`, `browser`, `mcp` or `connector`, and **`name`** is a label.
-- **`attributes`** are facts to filter by, each a string, number or boolean. They are copied when the device is mounted, and `{}` when omitted.
-- **`health`** is `up` when omitted.
-
-##### DeviceFilter
-
-`devices.list(filter)` returns the mounted devices that match, in the order they were mounted.
-
-| Name | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `class` | `"tool"` \| `"model"` \| `"sandbox"` \| `"browser"` \| `"mcp"` \| `"connector"` | No | — | — |
-| `health` | `"up"` \| `"degraded"` \| `"down"` | No | — | — |
-| `attributes` | `Readonly<Record<string, DeviceAttributeValue>>` | No | — | Each entry must be present on the node with an EQUAL value (exact attribute match). |
-
-Every field you set must match. **`class`** and **`health`** match exactly, and so does each entry of **`attributes`**: same key, and a value that is equal and of the same type. An empty or absent filter returns every device.
-
-<details>
-<summary>Source</summary>
-
-The inputs are declared in `packages/core/src/harness-os/device/types.ts:27-72` and `packages/core/src/harness-os/device/registry.ts:30-35`. `createDeviceRegistry` mounts the seed after it is built, and `mount`, `list` and the filter are in `packages/core/src/harness-os/device/registry.ts:38-156`.
-
-</details>
+For `AgentLoopExecutorOptions`, `ManagedModelRoutingConfiguration`, `ManagedAgentSpecInput` and the device registry options (`CreateDeviceRegistryOptions`, `DeviceMountInput`, `DeviceFilter`), see [Managed agent spec options](/docs/omega/components/events-and-hooks-options#agentloopexecutoroptions).
 
 ## Trace sinks
 
@@ -1421,15 +373,15 @@ The built-in sinks:
 | `InMemoryTraceSink({ maxEvents? })` | yes | Keeps events in `.events`; with `maxEvents`, evicts the oldest whole traces past it (the runtime default is bounded at 100,000) |
 | `FileTraceSink(path)` | yes | Keeps a JSON array in one file, one event per line, and appends each event in place |
 | `ConsoleTraceSink` | no | Prints each event as one line of JSON |
-| `CompositeTraceSink([...])` | when a child can | Records into each child in order |
+| `CompositeTraceSink([...])` | when a child can | Records into each child in order; a child that throws is counted in `failureCount` and the later children still get the event |
 | `OtelEgressSink` | no | Exports to an OpenTelemetry collector over OTLP/HTTP |
 
-Without `trace`, the runtime keeps events in memory. With `OMEGA_TRACE_EXPORT_MODE` unset, it uses a JSON file instead when `OMEGA_TRACE_FILE` is set, and also exports them over OTLP when `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT` is set. A sink you pass turns that off. `teeWithDefaultTraceEgress(sink)` returns your sink with the configured file or exporter beside it, and returns it unchanged when nothing is configured. [Observability](/docs/omega/production/observability) covers the exporters and reading traces back.
+Without `trace`, the runtime keeps events in memory. With `OMEGA_TRACE_EXPORT_MODE` unset, it uses a JSON file instead when `OMEGA_TRACE_FILE` is set, and also exports them over OTLP when `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT` is set. A sink you pass turns that off. `teeWithDefaultTraceEgress(sink)` returns your sink with the configured file or exporter beside it, and returns it as passed when nothing is configured. [Observability](/docs/omega/production/observability) covers the exporters and reading traces back.
 
 <details>
 <summary>Source</summary>
 
-The sinks (`packages/core/src/tracing.ts:45-132`, `packages/core/src/file-trace-sink.ts:45-57`, `packages/core/src/otel-egress.ts:390`); the runtime's default (`packages/core/src/runtime.ts:1502-1505`) and what it reads from the environment (`packages/core/src/default-trace-sink.ts:141-177`); `teeWithDefaultTraceEgress` (`packages/core/src/default-trace-sink.ts:226-235`).
+The sinks (`packages/core/src/tracing.ts:46-133`, `packages/core/src/file-trace-sink.ts:45-57`, `packages/core/src/otel-egress.ts:401`); the runtime's default (`packages/core/src/runtime.ts:2245-2248`) and what it reads from the environment (`packages/core/src/default-trace-sink.ts:160-196`); `teeWithDefaultTraceEgress` (`packages/core/src/default-trace-sink.ts:246-255`).
 
 </details>
 
@@ -1542,7 +494,7 @@ Source: `examples/docs/components/events-and-hooks/suspend-resume.ts#L32-L61` ·
 
 1. Throwing, not denying: a denial returns `{ approved: false }` and the model is told.
 2. The turn to persist: its index and the transcript, ending with the assistant's tool call.
-3. By now a person has approved. Here a second runtime stands in for the next process.
+3. At this point a person has approved. Here a second runtime stands in for the next process.
 4. The same agent and input, with the saved turn.
 
 Output (checked in CI):
@@ -1560,12 +512,12 @@ Output checked in CI
 
 </div>
 
-The paused run made one request and ran nothing. The resumed run ran the refund from the saved turn and made one request, for the answer. If the context manager can rewrite the transcript in your runs, also save `receiptCarry` from the turn and pass it back as the run option `receiptCarry`. [Approvals and human in the loop](/docs/omega/components/approvals-and-hitl#durable-requests-and-grants) covers the other way to wait for a person: queue a request and let the next run find the grant.
+The paused run made one request and ran nothing. The resumed run ran the refund from the saved turn and made one request, for the answer. If the context manager can rewrite the transcript in your runs, also save `receiptCarry` from the turn and pass it back as the run option `receiptCarry`. [Approvals and human in the loop](/docs/omega/components/approvals-and-hitl-durable#durable-requests-and-grants) covers the other way to wait for a person: queue a request and let the next run find the grant.
 
 <details>
 <summary>Source</summary>
 
-The pending turn is handed out before the approval error propagates (`packages/core/src/runtime.ts:4115-4139`); a resumed turn is traced as `run.resumed` and skips the model call (`packages/core/src/runtime.ts:2743-2749`).
+The pending turn is handed out before the approval error propagates (`packages/core/src/runtime.ts:6732-6763`); a resumed turn is traced as `run.resumed` and skips the model call (`packages/core/src/runtime.ts:5028-5041`).
 
 </details>
 
@@ -1622,7 +574,7 @@ Provider-stream traces summarize text length and argument names before the hold.
 <details>
 <summary>Source</summary>
 
-Provider-stream tracing and callback delivery: `packages/core/src/runtime.ts:5619-5632`. Hold selection: `packages/core/src/runtime.ts:2733-2741`. Terminal publication: `packages/core/src/runtime.ts:5394-5398`. Trace summaries: `packages/core/src/streaming.ts:208-252`, `packages/core/src/streaming.ts:296-307`.
+Without an output-stage check or active final-answer verifier, `onModelStreamEvent` receives live events. A verifier holds provider events by default, but an own run option `streamReadOnlyVerificationTurns: true` permits provisional verifier streaming while all executed completion-tool evidence is non-mutating and no output-stage check is active. Consumers must handle provisional flags and retractions; this example uses the live path (`packages/core/src/runtime.ts:8964-8973`, `packages/core/src/runtime.ts:4984-4992`, `packages/core/src/runtime.ts:10755-10762`, `packages/core/src/streaming.ts:389-444`, `packages/core/src/streaming.ts:487-500`).
 
 </details>
 
@@ -1698,13 +650,13 @@ A handler that throws makes the run return `status: "failed"`, with the handler'
 <details>
 <summary>Source</summary>
 
-`onEvent` is awaited (`packages/core/src/workflow.ts:1487-1495`) inside the run's `try`, so a throw becomes a failed run (`packages/core/src/workflow.ts:555-558`, `packages/core/src/workflow.ts:782-817`); the option's contract (`packages/core/src/workflow.ts:339-344`).
+`onEvent` is awaited (`packages/core/src/workflow.ts:3183-3192`) inside the run's `try`, so a throw becomes a failed run (`packages/core/src/workflow.ts:1409-1411`, `packages/core/src/workflow.ts:1985-2023`); the option's contract (`packages/core/src/workflow.ts:594`).
 
 </details>
 
 ## Managed agent observations
 
-A host that runs managed agents with the governed runtime's agent-loop executor can watch them through one more lane. Pass `observations: { sink }` to [`createAgentLoopExecutor`](#agentloopexecutoroptions), from `@future-agi/omega-core/harness-os-managed-agents`. Each trace event then becomes an observation that names the managed task, agent and workspace, says how to display it, and is redacted and size-capped.
+A host that runs managed agents with the governed runtime's agent-loop executor can watch them through one more lane. Pass `observations: { sink }` to [`createAgentLoopExecutor`](/docs/omega/components/events-and-hooks-options#agentloopexecutoroptions), from `@future-agi/omega-core/harness-os-managed-agents`. Each trace event then becomes an observation that names the managed task, agent and workspace, says how to display it, and is redacted and size-capped.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1714,13 +666,13 @@ A host that runs managed agents with the governed runtime's agent-loop executor 
 | `maxDataBytes` | `number` | No | `4096` | Per-event serialized `data` cap. Default `MANAGED_OBSERVATION_DEFAULT_MAX_DATA_BYTES`. |
 | `dispatch` | `"inline"` \| `"deferred"` | No | `"inline"` | Delivery mode. Default `"inline"`. |
 | `maxQueued` | `number` | No | `1000` | Bound on the deferred queue. Default `MANAGED_OBSERVATION_DEFAULT_MAX_QUEUED`. |
-| `kinds` | `("tool.replayed" \| "tool.journal_preexecution_retry" \| "tool.journal_media_bypassed" \| "run.queued" \| "run.dispatching" \| "run.checkpointed" \| "run.paused" \| "run.resumed" \| "run.cancelled" \| "agent.contract.evaluated" \| "agent.contract.policy.evaluated" \| "run.started" \| "memory.recalled" \| "runtime.budget_warning" \| "model.spend_budget.blocked" \| "model.spend_budget.warned" \| "model.spend_budget.reserved" \| "model.spend_budget.settled" \| "model.adversarial_verify.refuted" \| "model.adversarial_verify.exhausted" \| "model.adversarial_verify.deferred_to_official_grader" \| "model.adversarial_verify.accepted" \| "model.adversarial_verify.declined" \| "model.adversarial_verify.skipped" \| "model.finalization_tool_call.denied" \| "model.finalization_tool_call.rejected" \| "model.completion_contract.continued" \| "model.completion_contract.unmet" \| "model.context_overflow.trimmed" \| "model.requested" \| "model.tool_result_media.projected" \| "model.responded" \| "model.route.policy_applied" \| "model.route.failover" \| "model.retry" \| "model.stream.started" \| "model.stream.raw" \| "model.stream.delta" \| "model.stream.reasoning" \| "model.stream.tool_call_delta" \| "model.stream.tool_call" \| "model.stream.handoff" \| "model.stream.learning_signal" \| "model.stream.completed" \| "model.stream.retracted" \| "model.stream.failed" \| "tool.approval.requested" \| "tool.approval.resolved" \| "tool.started" \| "tool.lifecycle_hook.failed" \| "tool.repeat_suppressed" \| "tool.finished" \| "tool.projection_failed" \| "tool.result.redacted" \| "context.rot.detected" \| "tool.reliability.applied" \| "tool.preaction.authorized" \| "tool.syscall.authorized" \| "agent.message.sent" \| "agent.task.delegated" \| "agent.task.completed" \| "agent.commitment.updated" \| "agent.context_lease.created" \| "agent.negotiation.updated" \| "agent.society.formed" \| "agent.society.deliberation" \| "agent.society.decision" \| "subagent.started" \| "subagent.finished" \| "subagent.failed" \| "subagent.timed_out" \| "subagent.cancelled" \| "subagent.session_persist_failed" \| "learning.captured" \| "memory.written" \| "memory.write.rejected" \| "memory.write.failed" \| "memory.write.admitted" \| "memory.write.retracted" \| "guardrail.blocked" \| "guardrail.redacted" \| "guardrail.flagged" \| "guardrail.unenforced" \| "eval.suite.started" \| "eval.case.finished" \| "eval.suite.finished" \| "simulation.started" \| "simulation.turn.finished" \| "simulation.finished" \| "optimization.started" \| "optimization.candidate.finished" \| "optimization.finished" \| "workflow.started" \| "workflow.checkpointed" \| "workflow.step.started" \| "workflow.step.retrying" \| "workflow.step.waiting" \| "workflow.step.finished" \| "workflow.step.failed" \| "workflow.model.stream" \| "workflow.waiting" \| "workflow.finished" \| "workflow.failed" \| "run.finished" \| "run.failed" \| "voice.latency.governed" \| "model.dual_process.routed" \| "embodiment.recalled" \| "embodiment.remembered" \| "embodiment.exploration_proposed" \| "tool_forge.proposed" \| "tool_forge.adopted" \| "tool_forge.name_conflict" \| "tool_forge.offer_refused" \| "context.assembled" \| "context.reviewed" \| "context.fresh_start" \| "context.compacted" \| "context.consolidated" \| "context.escalated" \| "context.admitted" \| "curiosity.observed" \| "foraging.researched" \| "pressure.observed" \| "tool_skill.recalled")[]` | No | — | The trace event kinds to observe. When absent, every kind is observed, so a host does not have to list every kind to see the one that explains a failure. |
+| `kinds` | `("span.custom" \| "tool.replayed" \| "tool_journal.scope_ignored" \| "model.context_window_exceeded" \| "tool.journal_preexecution_retry" \| "tool.journal_media_bypassed" \| "workflow.child_history.unrecorded" \| "run.queued" \| "run.dispatching" \| "run.checkpointed" \| "run.paused" \| "run.resumed" \| "run.cancelled" \| "run.control" \| "agent.contract.evaluated" \| "agent.contract.policy.evaluated" \| "run.started" \| "memory.recalled" \| "retriever.started" \| "retriever.finished" \| "retriever.failed" \| "memory.procedures.admitted" \| "memory.selection.fallback" \| "runtime.budget_warning" \| "runtime.tool_guidance" \| "model.spend_budget.blocked" \| "model.spend_budget.warned" \| "model.spend_budget.reserved" \| "model.spend_budget.settled" \| "model.adversarial_verify.refuted" \| "model.adversarial_verify.exhausted" \| "model.adversarial_verify.continued" \| "model.adversarial_verify.continue_skipped" \| "model.adversarial_verify.deferred_to_official_grader" \| "model.responses_chain.fallback" \| "model.adversarial_verify.accepted" \| "model.adversarial_verify.declined" \| "model.adversarial_verify.skipped" \| "model.finalization_tool_call.denied" \| "model.finalization_tool_call.rejected" \| "model.completion_contract.continued" \| "model.verify_before_finish.continued" \| "model.pre_finish_verify.continued" \| "model.completion_audit" \| "model.action_follow_through.continued" \| "model.action_follow_through.skipped" \| "model.completion_contract.unmet" \| "model.context_overflow.trimmed" \| "model.requested" \| "model.tool_result_media.projected" \| "model.tool_result_media.degraded" \| "model.responded" \| "model.embedded" \| "model.route.policy_applied" \| "model.route.failover" \| "model.subagent.served" \| "model.retry" \| "model.generate.resent" \| "model.call.retried" \| "model.stream.started" \| "model.stream.raw" \| "model.stream.delta" \| "model.stream.truncated" \| "model.stream.reasoning" \| "model.stream.tool_call_delta" \| "model.stream.tool_call" \| "model.stream.handoff" \| "model.stream.learning_signal" \| "model.stream.completed" \| "model.stream.retracted" \| "model.stream.failed" \| "tool.approval.requested" \| "tool.approval.resolved" \| "tool.started" \| "tool.lifecycle_hook.failed" \| "tool.repeat_suppressed" \| "tool.finished" \| "tool.withdrawn" \| "tool.restored" \| "tool.projection_failed" \| "tool.result.redacted" \| "tool.result.screened" \| "tool.result.injection_flagged" \| "tool.output.selected" \| "context.rot.detected" \| "tool.reliability.applied" \| "tool.preaction.authorized" \| "tool.syscall.authorized" \| "agent.message.sent" \| "agent.task.delegated" \| "agent.task.completed" \| "agent.commitment.updated" \| "agent.context_lease.created" \| "agent.negotiation.updated" \| "agent.society.formed" \| "agent.society.deliberation" \| "agent.society.decision" \| "agent.ask.started" \| "agent.ask.offered" \| "agent.ask.finished" \| "agent.ask.refused" \| "agent.ask.not_sent" \| "agent.ask.received" \| "agent.ask.collect" \| "agent.ask.collected" \| "subagent.started" \| "subagent.finished" \| "subagent.failed" \| "subagent.timed_out" \| "subagent.cancelled" \| "subagent.refused" \| "subagent.session_persist_failed" \| "learning.captured" \| "memory.written" \| "memory.write.rejected" \| "memory.write.failed" \| "memory.write.admitted" \| "memory.write.retracted" \| "guardrail.blocked" \| "guardrail.redacted" \| "guardrail.flagged" \| "guardrail.unenforced" \| "guardrail.passed" \| "eval.suite.started" \| "eval.case.finished" \| "eval.suite.finished" \| "simulation.started" \| "simulation.turn.finished" \| "simulation.finished" \| "optimization.started" \| "optimization.candidate.finished" \| "optimization.finished" \| "optimization.generate.started" \| "optimization.generate.round" \| "optimization.generate.finished" \| "workflow.started" \| "workflow.checkpointed" \| "workflow.step.started" \| "workflow.step.retrying" \| "workflow.step.waiting" \| "workflow.step.finished" \| "workflow.step.failed" \| "workflow.model.stream" \| "workflow.waiting" \| "workflow.finished" \| "workflow.failed" \| "run.finished" \| "run.failed" \| "run.steer.delivered" \| "run.steer.not_delivered" \| "run.model_call_limit" \| "run.middleware_end" \| "run.middleware_jump" \| "run.deadline_reached" \| "voice.latency.governed" \| "model.dual_process.routed" \| "embodiment.recalled" \| "embodiment.remembered" \| "embodiment.exploration_proposed" \| "tool_forge.proposed" \| "tool_forge.adopted" \| "tool_forge.name_conflict" \| "tool_forge.offer_refused" \| "context.assembled" \| "context.reviewed" \| "context.fresh_start" \| "context.compacted" \| "context.compaction_skipped" \| "hook.failed" \| "context.consolidated" \| "context.escalated" \| "context.admitted" \| "curiosity.observed" \| "foraging.researched" \| "pressure.observed" \| "goal_stack.snapshot_ignored" \| "tool_skill.recalled" \| "session.rewound" \| "session.cleared")[]` | No | — | The trace event kinds to observe. When absent, every kind is observed, so a host does not have to list every kind to see the one that explains a failure. |
 
-- **`sink`** is required. It receives each observation in order, and each carries a per-drive `seq` that counts up by one; order by `seq`, not by `at`. A throwing sink never fails the task.
+- **`sink`** is required. It receives each observation in order, and each carries a per-drive `seq` that counts up by one; order by `seq`, not by `at`. A throwing sink does not fail the task.
 - **`maxEventsPerDrive`** (default 2,000) and **`maxBulkEventsPerDrive`** (default 500) are separate budgets: the first for tool, model and lifecycle events, the second for the token-stream events `model.stream.raw`, `model.stream.delta` and `model.stream.reasoning`. So a long answer cannot crowd out tool events. An event past its budget gets no `seq`: the drive reports the count once, at its end, as a `runtime.budget_warning` observation with `dropped`. For all four numbers, a value that is not a positive number falls back to the default, and a fraction is rounded down.
 - **`maxDataBytes`** (default 4,096) caps each payload after redaction. A larger payload is replaced by a summary: its numbers, booleans and strings of up to 120 characters, plus `omittedKeys` and `omittedBytes`, and the observation is marked `truncated`. Raise it when a display needs larger payloads; the cost is memory and whatever the sink stores.
 - **`dispatch`** (default `"inline"`) calls the sink while the event is being made. `"deferred"` queues the observation and calls the sink from a later timer tick, so a slow sink stays off the agent's path. **`maxQueued`** (default 1,000) bounds that queue. When it is full, the oldest token-stream observation is shed first, then the oldest of the others. A shed observation already had its `seq`, so it leaves a gap.
-- **`kinds`** (default: every kind) narrows the lane before any budget counts, so a filtered-out kind is never reported as dropped. Leave it unset to see every kind.
+- **`kinds`** (default: every kind) narrows the lane before any budget counts, so a filtered-out kind is not reported as dropped. Leave it unset to see every kind.
 
 The smallest example sets a budget:
 
@@ -1802,7 +754,7 @@ async function drive(ctx: ManagedTaskExecutionContext, options: LaneOptions) {
 
 export async function main(ctx: ManagedTaskExecutionContext) {
   const only = await drive(ctx, { kinds: ["run.started", "run.finished"] });
-  const small = await drive(ctx, { maxDataBytes: 64 });
+  const small = await drive(ctx, { maxDataBytes: 96 });
   const deferred = await drive(ctx, { dispatch: "deferred", maxQueued: 8 });
 
   console.log(`kinds:        ${only.map((o) => o.kind).join(", ")}`);
@@ -1828,9 +780,9 @@ Source: `examples/docs/components/events-and-hooks/options/managed-runtime-obser
 </div>
 
 1. Only these two kinds become observations, numbered 0 and 1.
-2. Payloads over 64 bytes are replaced by a summary.
-3. The queue holds at most eight observations until the sink is called.
-4. `run.started` fits in 64 bytes; the contract payload does not.
+2. Payloads over 96 bytes are replaced by a summary.
+3. The queue holds at most eight observations before the sink is called.
+4. `run.started` fits in 96 bytes; the contract payload does not.
 5. The `seq` numbers that reached the sink.
 
 Output (checked in CI):
@@ -1849,18 +801,18 @@ Output checked in CI
 
 </div>
 
-In this keyless run the drive never waits on a timer or the network, so the deferred queue is not drained until the drive ends. It sheds all eleven token-stream observations first, then the oldest others, `memory.recalled` and `run.started`. The warning counts twelve: its own arrival in the full queue displaced `run.started`, which it does not count. The test also checks that filtered-out kinds are not reported as dropped, and that every summarised payload was over the cap.
+In this keyless run the drive does not wait on a timer or the network, so the deferred queue drains only when the drive ends. It sheds all eleven token-stream observations first, then the oldest others, `memory.recalled` and `run.started`. The warning counts twelve: its own arrival in the full queue displaced `run.started`, which it does not count. The test also checks that filtered-out kinds are not reported as dropped, and that every summarised payload was over the cap.
 
-Each observation's `narration` is `show`, `show-degraded`, `internal` or `sensitive`: what a display should show, show as degraded, keep for operators, or never render. A kind the table does not know is `internal`.
+Each observation's `narration` is `show`, `show-degraded`, `internal` or `sensitive`: what a display should show, show as degraded, keep for operators, or leave out entirely. A kind the table does not know is `internal`.
 
 Every payload is redacted before the size cap. The redactor drops `callId`, so the envelope carries it. It replaces with `[redacted]` any value whose key names a credential (`token`, `password`, `apiKey`, `authorization`, `cookie`, `headers`, `env`) or a payload (`content`, `source`, `body`, `code`, `diff`, `patch`, `stdin`, `data`, `html`, `image`, `screenshot` and the like). It cuts a URL under `url`, `uri`, `href` or `endpoint` to its scheme, host and path, and scans every other string for secrets and personal data.
 
-So the lane never carries the answer's text; use `onModelStreamEvent` for that. Its `textChars` field stays unset for the runtime's stream events, because the trace keeps a summary of the text, not the text.
+So the lane does not carry the answer's text; use `onModelStreamEvent` for that. Its `textChars` field stays unset for the runtime's stream events, because the trace keeps a summary of the text, not the text.
 
 <details>
 <summary>Source</summary>
 
-The options and defaults (`packages/core/src/harness-os/managed/agent-loop/observations.ts:58-73`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:195-213`); caps, `seq`, queue shedding and the warning, whose counts are read before it enters the queue (`packages/core/src/harness-os/managed/agent-loop/observations.ts:276-332`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:362-392`); the fallback for a value that is not positive (`packages/core/src/harness-os/managed/agent-loop/observations.ts:472-474`); the payload summary (`packages/core/src/harness-os/managed/agent-loop/observations.ts:479-510`); the token-stream kinds (`packages/core/src/harness-os/managed/agent-loop/observation-kinds.ts:136-141`); the envelope (`packages/core/src/harness-os/managed/agent-loop/observations.ts:83-168`); the classes (`packages/core/src/harness-os/managed/agent-loop/observation-kinds.ts:38`, `packages/core/src/harness-os/managed/agent-loop/observation-kinds.ts:153-158`); the executor option (`packages/core/src/harness-os/managed/agent-loop/executor.ts:396`). `textChars` counts only a string or a list of text parts (`packages/core/src/harness-os/managed/agent-loop/observations.ts:458-470`), and the runtime traces stream content as a summary (`packages/core/src/streaming.ts:296-302`). The redactor runs before the cap (`packages/core/src/harness-os/managed/agent-loop/observations.ts:476-486`): the key patterns (`packages/core/src/harness-os/managed/agent-loop/activity.ts:7-14`), the dropped `callId`, the replaced values and the string scan (`packages/core/src/harness-os/managed/agent-loop/activity.ts:132-165`), and the URL reduction (`packages/core/src/harness-os/managed/agent-loop/activity.ts:184-199`). The unit tests are `packages/core/src/harness-os/managed/agent-loop/observations.test.ts` and `observation-spine.test.ts` beside it.
+The options and defaults (`packages/core/src/harness-os/managed/agent-loop/observations.ts:58-73`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:195-213`); caps, `seq`, queue shedding and the warning, whose counts are read before it enters the queue (`packages/core/src/harness-os/managed/agent-loop/observations.ts:277-333`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:362-392`); the fallback for a value that is not positive (`packages/core/src/harness-os/managed/agent-loop/observations.ts:472-474`); the payload summary (`packages/core/src/harness-os/managed/agent-loop/observations.ts:480-524`); the token-stream kinds (`packages/core/src/harness-os/managed/agent-loop/observation-kinds.ts:138-143`); the envelope (`packages/core/src/harness-os/managed/agent-loop/observations.ts:83-168`); the classes (`packages/core/src/harness-os/managed/agent-loop/observation-kinds.ts:38`, `packages/core/src/harness-os/managed/agent-loop/observation-kinds.ts:155-160`); the executor option (`packages/core/src/harness-os/managed/agent-loop/executor.ts:419`). `textChars` counts only a string or a list of text parts (`packages/core/src/harness-os/managed/agent-loop/observations.ts:458-470`), and the runtime traces stream content as a summary (`packages/core/src/streaming.ts:487-493`). The redactor runs before the cap (`packages/core/src/harness-os/managed/agent-loop/observations.ts:477-497`): the key patterns (`packages/core/src/harness-os/managed/agent-loop/activity.ts:7-14`), the dropped `callId`, the replaced values and the string scan (`packages/core/src/harness-os/managed/agent-loop/activity.ts:132-165`), and the URL reduction (`packages/core/src/harness-os/managed/agent-loop/activity.ts:184-199`). The unit tests are `packages/core/src/harness-os/managed/agent-loop/observations.test.ts` and `observation-spine.test.ts` beside it.
 
 </details>
 
@@ -1935,7 +887,7 @@ Source: `examples/docs/components/events-and-hooks/nested-runs.ts#L11-L60` · Te
 
 </div>
 
-1. Always set by current producers; only an observation stored before drives had ids lacks it.
+1. Set by all current producers; only an observation stored before drives had ids lacks it.
 2. `seq` orders observations within one drive only.
 3. The join key the member's run will announce.
 4. A `run.started` that matches no member is the root run.
@@ -1958,14 +910,14 @@ Output checked in CI
 
 The counts include `model.*` observations. The test also checks that every observation carries `task-1` and that interleaved drives are grouped before they are ordered.
 
-`agent.task.delegated` means the member is queued; `subagent.started` means it is running. `subagent.finished` means its run ended, not that its work was accepted. A member that fails reports `subagent.failed`, or `subagent.cancelled` when it was aborted; this lane never reports a member timeout. A member's tool calls carry no `target`, because targets are registered by the root run's `onToolPlan`. The member's instructions and input never reach the lane.
+`agent.task.delegated` means the member is queued; `subagent.started` means it is running. `subagent.finished` means its run ended, not that its work was accepted. A member that fails reports `subagent.failed`, or `subagent.cancelled` when it was aborted; this lane does not report a member timeout. A member's tool calls carry no `target`, because targets are registered by the root run's `onToolPlan`. The member's instructions and input do not reach the lane.
 
-The managed runtime service also keeps a log of each task (`TaskEvent`, from `submitted` to `completed`, `failed` or `canceled`) with its own `seq`. It records what happened; observations are a bounded live view that can drop events. That service is part of the hosted Future AGI product; this package declares only the log's types.
+The public package defines `TaskEvent` records with a per-task `seq`. Whether a managed deployment persists those records, and what event coverage, retention and access controls it provides, depends on that host; the bounded observation stream is not a durable log.
 
 <details>
 <summary>Source</summary>
 
-Drive identity and ordering (`packages/core/src/harness-os/managed/agent-loop/observations.ts:82-106`); host observations take the drive's id as `runId` and `traceId` (`packages/core/src/harness-os/managed/agent-loop/observations.ts:347-353`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:362-381`). The member lifecycle and what it carries (`packages/core/src/harness-os/managed/agent-loop/nested-observation.ts:56-118`). The member's session id and run options, which have no `onToolPlan` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2106-2148`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:2435-2442`); targets come from the root run's `onToolPlan` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2175-2185`). `run.started` carries the session id (`packages/core/src/runtime.ts:1671`). The task log's types (`packages/core/src/harness-os/managed/types.ts:964-994`); the durable service is private (`packages/core/src/harness-os-managed-agents.ts:1-8`).
+Drive identity and ordering (`packages/core/src/harness-os/managed/agent-loop/observations.ts:82-106`); host observations take the drive's id as `runId` and `traceId` (`packages/core/src/harness-os/managed/agent-loop/observations.ts:347-353`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:362-381`). The member lifecycle and what it carries (`packages/core/src/harness-os/managed/agent-loop/nested-observation.ts:56-118`). The member's session id and run options, which have no `onToolPlan` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2175-2217`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:2512-2519`); targets come from the root run's `onToolPlan` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2245-2255`). `run.started` carries the session id (`packages/core/src/runtime.ts:2849`). The task log's types (`packages/core/src/harness-os/managed/types.ts:982-1036`); the durable service is private (`packages/core/src/harness-os-managed-agents.ts:1-8`).
 
 </details>
 
@@ -1980,7 +932,7 @@ One more surface reports events, on its own page:
 <details>
 <summary>Source</summary>
 
-The gateway's events and its fail-soft `emit` (`packages/gateway/src/types.ts:152-157`, `packages/gateway/src/runner.ts:99-103`).
+The gateway's events and its fail-soft `emit` (`packages/gateway/src/types.ts:218-224`, `packages/gateway/src/runner.ts:99-103`).
 
 </details>
 
@@ -1999,14 +951,14 @@ LangChain reports a run through callback handler methods. In Omega, a run hook o
 | on_tool_end, on_tool_error | `onToolExecutionSettled`, and `onToolResult` in call order, with `ok` and `error`; the `tool.finished` trace event |
 | on_chain_start, on_chain_end, on_chain_error | The `run.started`, `run.finished` and `run.failed` trace events; a workflow's `onEvent` for each step |
 | on_agent_finish | The `run.finished` trace event, and the `RunOutput` the run resolves with |
-| on_retriever_start, on_retriever_end | The `memory.recalled` trace event |
+| on_retriever_start, on_retriever_end, on_retriever_error | The `retriever.started` and `retriever.finished` trace events, and `retriever.failed` on an error, from the built-in retrievers inside a run; `traceRetriever` records the same events for your own retriever. Agent memory recalls are the `memory.recalled` trace event |
 | on_retry | `onRetry` on `createRetryingModelProvider` ([Models and providers](/docs/omega/components/models-and-providers#createretryingmodelprovider)) |
 | on_custom_event | No equivalent: a tool has no way to send its own events to the caller |
 
 <details>
 <summary>Source</summary>
 
-The trace kinds (`packages/core/src/types.ts:1820-1940`); `run.failed` (`packages/core/src/runtime.ts:5447-5453`); the retry wrapper's `onRetry` (`packages/core/src/model-retry.ts:268-282`); the tool context has no event emitter (`packages/core/src/types.ts:1125-1204`).
+The trace kinds (`packages/core/src/types.ts:2414-2577`); `run.failed` (`packages/core/src/runtime.ts:8646-8650`); the retry wrapper's `onRetry` (`packages/core/src/model-retry.ts:310-324`); the tool context has no event emitter (`packages/core/src/types.ts:1667-1731`).
 
 </details>
 
@@ -2055,10 +1007,11 @@ Output checked in CI
 
 | What throws | The run | The tool calls of that turn |
 | --- | --- | --- |
-| `onModelStreamEvent`, `onModelResponse` | Rejects with the error | Not yet asked for |
-| `onToolPlan` | Rejects with the error | Asked for, not run |
+| `onModelStreamEvent`, `onModelResponse` | Rejects with the error | Not asked for |
+| `onToolPlan`, `onSelectedToolPlan` | Rejects with the error | Asked for, not run |
 | `onToolExecutionStarted`, `onToolExecutionSettled` | Goes on; `tool.lifecycle_hook.failed` is traced | Run |
 | `onToolResult`, `onTurnCommitted` | Rejects with the error | Run |
+| `onBeforeCompact` | Goes on and compacts; `hook.failed` is traced | Run |
 | The trace sink | Rejects with the error, at the event it refused | Depends on the event |
 | A workflow `onEvent` handler | Returns `status: "failed"`; a throw on `workflow.failed` itself rejects | Nodes that finished stay finished |
 | A gateway `onEvent` handler, a managed observation sink | Goes on; the error is ignored | Unaffected |
@@ -2068,7 +1021,7 @@ Tool calls of earlier turns have run whichever hook throws. Nothing is retried. 
 <details>
 <summary>Source</summary>
 
-The execution hooks are wrapped and their failure traced without its content (`packages/core/src/runtime.ts:3541-3565`); every other hook and the trace sink are awaited without a guard (`packages/core/src/runtime.ts:2858`, `packages/core/src/runtime.ts:3422`, `packages/core/src/runtime.ts:4723-4725`, `packages/core/src/runtime.ts:4720`, `packages/core/src/runtime.ts:5629`). The matrix is asserted by `examples/docs/components/events-and-hooks/hook-errors.test.ts` and `trace-sinks.test.ts`.
+The execution hooks are wrapped and their failure traced without its content (`packages/core/src/runtime.ts:6024-6049`). `onToolPlan` and `onSelectedToolPlan` are awaited without that guard before dispatch (`packages/core/src/runtime.ts:5928-5929`, `packages/core/src/runtime.ts:5999-6002`, `packages/core/src/runtime.ts:5928-6002`). The result and turn hooks are also awaited (`packages/core/src/runtime.ts:7611-7613`, `packages/core/src/runtime.ts:7649-7652`); a runtime failure is rethrown (`packages/core/src/runtime.ts:8593-8606`, `packages/core/src/runtime.ts:8646-8650`). The existing example checks are in `examples/docs/components/events-and-hooks/hook-errors.test.ts` and `trace-sinks.test.ts`; neither covers `onSelectedToolPlan`.
 
 </details>
 
@@ -2081,7 +1034,7 @@ The execution hooks are wrapped and their failure traced without its content (`p
 - An `InMemoryTraceSink` without `maxEvents` keeps every event for the life of the runtime; the runtime's default keeps 100,000.
 - In `auto` mode, generate-only providers send synthetic lifecycle events without a hold. A hold publishes the publication projection without synthetic flags. `streaming: "off"` emits nothing ([publication rules](/docs/omega/components/streaming#publication-after-checks)).
 - A tool cannot send custom events to the caller.
-- A managed observation's `textChars` is never filled for the runtime's stream events.
+- A managed observation's `textChars` is not filled for the runtime's stream events.
 - With `dispatch: "deferred"`, a drive that ends with its queue full loses one more observation to the `runtime.budget_warning` itself, and the warning's counts leave it out.
 - A member whose session id has other characters, or more than 96 of them, joins its run only after you reduce the id the same way.
 
@@ -2129,4 +1082,4 @@ every option of the runtime and of one run.
 
 ---
 
-*Generated from `docs/public-docs/components/events-and-hooks.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/components/events-and-hooks.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

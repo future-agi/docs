@@ -11,7 +11,7 @@ sourcePath: "docs/public-docs/how-to/workflows/make-side-effects-idempotent.md"
 
 ## When to use
 
-- **A step charges a card or sends an email** and must never run twice ([steps](#steps)).
+- **A step charges a card or sends an email** and must not run twice ([steps](#steps)).
 - **A re-run after a crash must replay, not repeat** ([After a crash, read the journal and decide](#after-a-crash-read-the-journal-and-decide)).
 - **A failed task must undo what it did** ([Undo when a step fails for good](#undo-when-a-step-fails-for-good)).
 
@@ -111,7 +111,7 @@ Source: `examples/docs/how-to/workflows/hw1/saga/checkout.ts#L5-L56` · Tested b
 1. An `activity` is a side effect: once it succeeded, a re-run returns its journaled result without calling the handler.
 2. A reference your compensator reads later: Omega cannot release a reservation itself.
 3. Each handler gets its step's idempotency key, so the carrier can drop a repeat.
-4. A `compute` step always runs again, so it must return the same result from the same `priorResults`.
+4. A `compute` step runs again, so it must return the same result from the same `priorResults`.
 
 </div>
 
@@ -129,9 +129,9 @@ export const taskOf = (order: Order) =>
 export const openJournal = (file = ".omega/checkout.journal.json") =>
   new FileOmegaDurableTaskJournalStore(file);
 
-export function checkout(order: Order, journal: OmegaDurableTaskJournalStore) {
+export function checkout(order: Order, journal: OmegaDurableTaskJournalStore, takeOverStepIds: readonly string[] = []) {
   const steps = checkoutSteps(order);
-  return runOmegaDurableTaskEpoch({ ...taskOf(order), steps, journal });
+  return runOmegaDurableTaskEpoch({ ...taskOf(order), steps, journal, takeOverStepIds });
 }
 ```
 
@@ -143,14 +143,14 @@ Source: `examples/docs/how-to/workflows/hw1/saga/checkout.ts#L58-L68` · Tested 
 
 </div>
 
-1. By default a step's key is a hash of the task, epoch and step ids (and of a `tenancy` the epoch names), so the same order always maps to the same journal records.
+1. By default a step's key is a hash of the task, epoch and step ids (and of a `tenancy` the epoch names), so the same order maps to the same journal records.
 2. One JSON file behind a cross-process lock. `await SqliteOmegaDurableTaskJournalStore.open(path)` keeps the journal in SQLite instead.
-3. Before a handler runs, its step is journaled `started`; when it returns, `succeeded` with its result. When it throws, the step is `failed` and the epoch stops.
+3. Before a handler runs, its step is journaled `started` with a claim that keeps a second driver out; when it returns, `succeeded` with its result. When it throws, the step is `failed` and the epoch stops. `takeOverStepIds` lists the claims it may take over.
 
 <details>
 <summary>Source</summary>
 
-The epoch runner, the replay of succeeded activities and the journal writes: `packages/core/src/durable-task.ts:822-987`. The key: `packages/core/src/durable-task.ts:2102-2113`. The file journal: `packages/core/src/durable-task-journal-store.ts:149-169`. The SQLite journal: `packages/core/src/sqlite.ts:1540-1548`.
+The epoch runner, the replay of succeeded activities and the journal writes: `packages/core/src/durable-task.ts:857-1063`. The key: `packages/core/src/durable-task.ts:2193-2204`. The file journal: `packages/core/src/durable-task-journal-store.ts:150-170`. The SQLite journal: `packages/core/src/sqlite.ts:1613-1621`.
 
 </details>
 
@@ -172,7 +172,7 @@ export async function recover(order: Order, journal: OmegaDurableTaskJournalStor
     return { before, plan, undone: await undo(order, journal) };
   }
   if (plan.decision === "terminal") return { before, plan };
-  return { before, plan, receipt: await checkout(order, journal) };
+  return { before, plan, receipt: await checkout(order, journal, plan.unsafeStartedStepIds) };
 }
 ```
 
@@ -186,12 +186,12 @@ Source: `examples/docs/how-to/workflows/hw1/saga/checkout.ts#L70-L80` · Tested 
 
 1. `replayOmegaDurableTaskEpoch` rebuilds the receipt from the journal alone; a step left `started` reads as interrupted.
 2. The process is known to be gone, so an interrupted activity gives `needs_review`. With the default window, 300,000 ms, a recent `started` step reads as still running.
-3. The re-run replays `reserve` and `charge` and resends `ship` with its key. Re-drive `needs_review` only when each interrupted step's system drops repeated keys.
+3. The re-run replays `reserve` and `charge` and resends `ship` with its key. The dead process's claim on `ship` lasts `claimLeaseMs` (default 10 minutes), so the re-run takes it over with `plan.unsafeStartedStepIds`. Re-drive `needs_review` only when each interrupted step's system drops repeated keys.
 
 <details>
 <summary>Source</summary>
 
-Replay: `packages/core/src/durable-task.ts:996-1050`. The plan's decisions, in order, and the default window: `packages/core/src/durable-task.ts:1297-1326`, `packages/core/src/durable-task.ts:49`.
+Replay: `packages/core/src/durable-task.ts:1072-1126`. The plan's decisions, in order, and the default window: `packages/core/src/durable-task.ts:1373-1402`, `packages/core/src/durable-task.ts:51`.
 
 </details>
 
@@ -236,13 +236,13 @@ Source: `examples/docs/how-to/workflows/hw1/saga/checkout.ts#L82-L94` · Tested 
 <details>
 <summary>Source</summary>
 
-Compensation: `packages/core/src/durable-task.ts:2017-2099`. The journal's legal transitions: `packages/core/src/durable-task-journal-store.ts:368-375`.
+Compensation: `packages/core/src/durable-task.ts:2108-2190`. The journal's legal transitions: `packages/core/src/durable-task-journal-store.ts:402-409`.
 
 </details>
 
 ## Check that it works
 
-This script runs checkout 1042 in a child process whose carrier call never returns, kills it with `SIGKILL` during that call, and recovers it. Then checkout 1043 fails at the carrier and is undone:
+This script runs checkout 1042 in a child process whose carrier call does not return, kills it with `SIGKILL` during that call, and recovers it. Then checkout 1043 fails at the carrier and is undone:
 
 ```bash
 node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/how-to/workflows/hw1/saga/check.ts
@@ -284,7 +284,7 @@ The bank saw one charge for 1042 although the checkout ran twice. The carrier sa
 <details>
 <summary>Source</summary>
 
-The scheduler submits one durable run per recovery action, skips an action it already submitted, and pauses a review run by default: `packages/core/src/runs.ts:1111-1143`, `packages/core/src/runs.ts:1491-1493`.
+The scheduler submits one durable run per recovery action, skips an action it already submitted, and pauses a review run by default: `packages/core/src/runs.ts:1633-1677`, `packages/core/src/runs.ts:2195-2197`.
 
 </details>
 
@@ -292,7 +292,7 @@ The scheduler submits one durable run per recovery action, skips an action it al
 
 <Warning title={"Limits"}>
 
-- The step in flight at a crash runs again: it is at-least-once. Only steps that succeeded are replayed.
+- The step in flight at a crash runs again once its claim ends or is taken over: it is at-least-once. Only steps that succeeded are replayed.
 - A step's `input` is not part of its key. A succeeded activity re-run with a different `input` returns its first result, so put anything that can change, such as the amount, in the epoch id or in the step's own [`idempotencyKey`](/docs/omega/orchestration/durable-runs-options#omegadurabletaskstepdefinition).
 - A re-run of a failed or compensated epoch throws. To try again, use a new epoch id.
 - No command plans an epoch's recovery or re-drives it for you: call these functions from your own worker or scheduled job.
@@ -302,7 +302,7 @@ The scheduler submits one durable run per recovery action, skips an action it al
 <details>
 <summary>Source</summary>
 
-A step's own `idempotencyKey` replaces the derived key: `packages/core/src/durable-task.ts:841`. A succeeded activity returns before its input is compared: `packages/core/src/durable-task.ts:848-854`. The `omega durable-task` commands are `schedule-plan` and `due-run` only: `packages/cli/src/durable-task-command.ts:30-41`.
+A step's own `idempotencyKey` replaces the derived key: `packages/core/src/durable-task.ts:878`. A succeeded activity returns before its input is compared: `packages/core/src/durable-task.ts:885-891`. The `omega durable-task` commands are `schedule-plan` and `due-run` only: `packages/cli/src/durable-task-command.ts:30-41`.
 
 </details>
 
@@ -335,4 +335,4 @@ checkpoints for a workflow graph.
 
 ---
 
-*Generated from `docs/public-docs/how-to/workflows/make-side-effects-idempotent.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/how-to/workflows/make-side-effects-idempotent.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

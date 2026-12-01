@@ -10,17 +10,17 @@ sourcePath: "docs/public-docs/deploy/docker.md"
 ## When to use
 
 - **A host or CI job with Docker but no Node.js.** Build the image once and run `omega` commands in it ([Build the image](#build-the-image)).
-- **Run state that must outlive the container.** Mount the project, pass `-w` and run with `--durable` ([Keep state and pass credentials](#keep-state-and-pass-credentials)). For Omega Agents sessions and memory, persisted files alone are not portable: the [workspace identity must still match](#omega-agents-state-in-containers).
+- **Run state that must outlive the container.** Mount the project, pass `-w` and run with `--durable` ([Keep state and pass credentials](#keep-state-and-pass-credentials)). For Omega Agents sessions and memory, persisted files alone are not portable: the [workspace identity must still match](/docs/omega/deploy/docker-environments#omega-agents-state-in-containers).
 - **A model server you run beside the container.** Pass `--backend gateway` and `OMEGA_MODEL_BASE_URL` ([Configuration](#configuration)).
 - **The web console on one machine.** Publish it on the host's loopback ([`omega web` in a container](#omega-web-in-a-container)).
 
 <details>
 <summary>Source</summary>
 
-`examples/docs/deploy/docker/image.docker.test.ts` builds this image and runs the page's commands in containers: `OMEGA_DOCS_DOCKER=1 OMEGA_DOCS_LIVE_OLLAMA=qwen2.5:0.5b node --import tsx --test examples/docs/deploy/docker/image.docker.test.ts`. CI does not run it. It reads the two `docker run` commands from this page and changes only the image tag, `$PWD` and, with no OpenAI key, `--backend openai`, which it drops so the run uses the free `echo` model. A recorded run on Colima passed 6 of 6:
+`examples/docs/deploy/docker/image.docker.test.ts` builds this image and runs the page's commands in containers: `OMEGA_DOCS_DOCKER=1 OMEGA_DOCS_LIVE_OLLAMA=qwen2.5:0.5b node --import tsx --test examples/docs/deploy/docker/image.docker.test.ts`. CI does not run it. It reads the two `docker run` commands from this page, substitutes the image tag and `$PWD`, and keeps `--backend openai` and key forwarding only when both `OMEGA_DOCS_LIVE=1` and a non-empty `OPENAI_API_KEY` are set. Otherwise it drops `--backend openai` and `-e OPENAI_API_KEY`, so the state run uses the free `echo` model; the invocation above does not itself opt into OpenAI. For the web command it also replaces `--rm` with `-d --name <container>` and the fixed host port with an ephemeral loopback port (`examples/docs/deploy/docker/image.docker.test.ts:35`, `examples/docs/deploy/docker/image.docker.test.ts:65-72`, `examples/docs/deploy/docker/image.docker.test.ts:187-193`). A recorded run on Colima passed 6 of 6, before the run stores were encrypted; the store-key test added since has no recorded run yet:
 
 - `--version` printed `0.0.1` as the `node` user.
-- The state command, as written, printed `Echo: hello` and left a 5,086-byte `.omega/runs.json` in the mounted directory on the host. Without `--durable` no `.omega/` appeared. Without `-w` it exited 1 (the message read `ENOENT: no such file or directory, open 'omega.agent.json'` when this was run; `omega run` now says `cannot read the agent spec omega.agent.json: no such file`).
+- The state command with the echo substitution printed `Echo: hello` and left a 5,086-byte `.omega/runs.json`, then plain JSON, in the mounted directory on the host. Without `--durable` no `.omega/` appeared. Without `-w` it exited 1 (the message read `ENOENT: no such file or directory, open 'omega.agent.json'` when this was run; `omega run` now says `cannot read the agent spec omega.agent.json: no such file`).
 - `--backend gateway` to Ollama `qwen2.5:0.5b` on the host answered `ready`.
 - The `omega web` command answered 200 on a published loopback port, and `docker stop` ended it with exit 0 after 0.3 s.
 
@@ -30,7 +30,7 @@ sourcePath: "docs/public-docs/deploy/docker.md"
 
 - **Your service already runs Node.js.** Import the SDK instead ([Embed an agent in a Node server](/docs/omega/deploy/embed-in-a-node-server)).
 - **Several replicas share your tenants.** Use the multinode image ([Run several nodes](/docs/omega/deploy/multinode), [Kubernetes](/docs/omega/deploy/kubernetes)).
-- **You want a hosted server with accounts.** That is the hosted Future AGI product ([Use Omega with the Future AGI platform](/docs/omega/deploy/managed-offering)).
+- **You want a provider to run a server with accounts.** Future AGI runs that service ([Use Omega with the Future AGI platform](/docs/omega/deploy/managed-offering)).
 
 ## Before you start
 
@@ -106,6 +106,9 @@ FROM node:22-bookworm-slim AS build
 WORKDIR /app
 RUN corepack enable
 COPY . .
+# tsc of packages/cli exceeds Node's default heap (~2 GB) and dies with "JavaScript heap out of memory".
+# An ARG, so the larger heap applies to this build stage's RUN steps only, never to the runtime image.
+ARG NODE_OPTIONS=--max-old-space-size=6144
 # Build the CLI and the workspace packages it depends on, then deploy only what it runs with: its
 # dist/ and its production dependencies, the workspace ones copied in as packed packages.
 RUN pnpm install --frozen-lockfile \
@@ -192,7 +195,9 @@ docker run --rm -e NODE_NO_WARNINGS=1 omega-cli help
 
 ### Keep state and pass credentials
 
-Mount your project and make it the working directory with `-w`. This CLI durable-run example is not a migration procedure for Omega Agents sessions or memory; see the [workspace-identity constraint](#omega-agents-state-in-containers). Pass keys by name, so each value comes from your environment. `--durable` records the run in `.omega/runs.json` under the working directory, which is now your project on the host. Without `--durable`, `omega run` keeps no state.
+Mount your project and make it the working directory with `-w`. This CLI durable-run example is not a migration procedure for Omega Agents sessions or memory; see the [workspace-identity constraint](/docs/omega/deploy/docker-environments#omega-agents-state-in-containers). Pass keys by name, so each value comes from your environment. `--durable` records the run in `.omega/runs.json` under the working directory, which is your mounted project on the host. Without `--durable`, `omega run` keeps no state.
+
+Run `export OMEGA_STORE_KEY=$(openssl rand -base64 32)` once and save the value for later shells: it encrypts the store, and without it `--rm` deletes the container's own key, leaving the store unreadable.
 
 <Callout type="error" title={"Caution"}>
 
@@ -203,7 +208,7 @@ This command calls OpenAI with your key, and OpenAI bills your account.
 <CodeBlock title={"Not run by CI: runs a spec on OpenAI"}>
 
 ```text title="Not run by CI: runs a spec on OpenAI"
-docker run --rm -e OPENAI_API_KEY -e NODE_NO_WARNINGS=1 -e OMEGA_NO_UPDATE_CHECK=1 \
+docker run --rm -e OPENAI_API_KEY -e OMEGA_STORE_KEY -e NODE_NO_WARNINGS=1 -e OMEGA_NO_UPDATE_CHECK=1 \
   -v "$PWD:/work" -w /work \
   omega-cli run --spec omega.agent.json --input "hello" --backend openai --durable
 ```
@@ -225,17 +230,11 @@ Without `--backend`, only the built-in `echo` model is registered: a spec with a
 <details>
 <summary>Source</summary>
 
-`omega run` registers the `echo` provider and resolves a real one only when `--backend` is given (`packages/cli/src/cli-main.ts:1287-1303`), and a durable run writes `.omega/runs.json` under the working directory (`packages/cli/src/cli-main.ts:1335`).
+`omega run` registers the `echo` provider and resolves a real one only when `--backend` is given (`packages/cli/src/cli-main.ts:1389-1408`), and a durable run writes `.omega/runs.json` under the working directory (`packages/cli/src/cli-main.ts:1459`).
 
 </details>
 
-### Omega Agents state in containers
-
-**Omega Agents sessions and memory:** Stored sessions and memory scopes are bound to the workspace directory's canonical real path, filesystem device and inode, not only its `.omega/` contents. If replacing a container, rehosting, or recreating/remounting the workspace changes any of those three values, the existing sessions and memory scopes are refused. Mounting `.omega/` alone does not guarantee that identity.
-
-A plain restart of the same container with the same volume can continue saved state if that identity is unchanged and the other session and memory checks pass. Session configuration must still match, and interrupted sessions are refused; this is not replay of an interrupted run.
-
-**Recovery limit:** No supported identity-changing replacement-container or rehost recovery is provided here. Do not hand-edit stored identities or remove the checks. This release has no command or API that rebinds stored sessions or memory scopes to a new workspace identity.
+For Omega Agents state in containers and deployment environment details, see [Docker deployment environments and container state](/docs/omega/deploy/docker-environments).
 
 ## Check that it works
 
@@ -251,18 +250,19 @@ Pass these with `-e NAME` (the value comes from your shell) or `--env-file`:
 
 | Variable | Effect in the container |
 | --- | --- |
-| `NODE_NO_WARNINGS` | `1` hides the SQLite warning that the image's Node.js prints on stderr. |
+| `NODE_NO_WARNINGS` | `1` hides Node.js warnings on stderr. The CLI drops the SQLite one itself. |
 | [`OMEGA_NO_UPDATE_CHECK`](/docs/omega/reference/env#network-and-updates) | Any non-empty value turns off the update check that `omega chat` starts. |
 | [`OMEGA_OFFLINE`](/docs/omega/reference/env#network-and-updates) | `1` keeps full-screen `omega chat` from downloading the models.dev catalog. |
 | [`OPENAI_API_KEY`](/docs/omega/reference/env#model-endpoints), [`ANTHROPIC_API_KEY`](/docs/omega/reference/env#model-endpoints), other vendor keys | The key that `--backend <vendor>` uses for `omega run`, `omega chat` and `omega web`. |
 | [`OMEGA_MODEL_BASE_URL`](/docs/omega/reference/env#model-endpoints), [`OMEGA_MODEL`](/docs/omega/reference/env#model-endpoints), [`OMEGA_MODEL_API_KEY`](/docs/omega/reference/env#model-endpoints) | An OpenAI-compatible endpoint for `--backend gateway`, such as a model server you run. |
+| [`OMEGA_STORE_KEY`](/docs/omega/reference/env#stores-and-paths) | Encrypts the run, session and approval stores under `.omega/`. Unset, the container makes `/home/node/.omega/store.key`, which `--rm` deletes, and with that key gone the store it wrote cannot be read again. Make one with `openssl rand -base64 32`, save it, and pass the same value to every container that shares the store. |
 | [`OMEGA_HOME`](/docs/omega/reference/env#stores-and-paths) | Moves `~/.omega` (stored logins, user config, custom providers). Point it at a mounted path to keep a login across containers. |
 | [`OTEL_EXPORTER_OTLP_ENDPOINT`](/docs/omega/reference/env#tracing) | Sends traces to your collector. |
 
 For automatic tracing, see [Automatic trace export policy](/docs/omega/production/observability#automatic-trace-export-policy).
 
 - **Keys.** Pass keys as variables. Do not copy `~/.omega/connect.json` into an image.
-- **Working directory.** Commands that keep state write under `.omega/` in the working directory, so `-w` and a mount decide where it lives. For Omega Agents sessions and memory, the workspace directory must also retain its canonical real path, device and inode; a mount or `-w` alone does not satisfy this [identity constraint](#omega-agents-state-in-containers). The container runs as uid 1000, so mount a directory that uid can write to, or pass `--user` with your own uid.
+- **Working directory.** Commands that keep state write under `.omega/` in the working directory, so `-w` and a mount decide where it lives. For Omega Agents sessions and memory, the workspace directory must also retain its canonical real path, device and inode; a mount or `-w` alone does not satisfy this [identity constraint](/docs/omega/deploy/docker-environments#omega-agents-state-in-containers). The container runs as uid 1000, so mount a directory that uid can write to, or pass `--user` with your own uid.
 - **Home.** Logins made with `omega login` inside the container land in `/home/node/.omega`, which leaves with the container unless `OMEGA_HOME` points at a volume.
 
 [Environment variables](/docs/omega/reference/env#network-and-updates) lists every variable, and [Self-hosting](/docs/omega/deploy/self-hosting#state-and-secrets) lists every file Omega writes.
@@ -270,7 +270,7 @@ For automatic tracing, see [Automatic trace export policy](/docs/omega/productio
 <details>
 <summary>Source</summary>
 
-`OMEGA_NO_UPDATE_CHECK` is read at `packages/cli/src/update/update-command.ts:603-605`, and only `omega chat` starts the check (`packages/cli/src/chat-command/update-notice.ts:4-17`). `OMEGA_OFFLINE=1` keeps the models.dev catalog off the network (`packages/cli/src/connect/models-dev.ts:176-177`), and the full-screen chat is what loads it (`packages/cli/src/chat/tui/App.tsx:1084-1086`). `omega run --backend` resolves a provider the way `omega chat` does (`packages/cli/src/cli-main.ts:1292-1302`), `omega web` mirrors that (`packages/cli/src/web-command.ts:151-166`), and the gateway backend needs `OMEGA_MODEL_BASE_URL` (`packages/cli/src/chat/backend-resolution.ts:294-300`). `OMEGA_HOME` replaces `~/.omega` (`packages/cli/src/connect/store.ts:157-168`), where the credentials, `config.json` and `providers.json` live (`packages/cli/src/connect/store.ts:194-197`, `packages/cli/src/chat/config.ts:219`, `packages/cli/src/chat/custom-providers/path.ts:9`). `omega run` adds an OTLP exporter to its trace when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`packages/cli/src/cli-main.ts:1327`, `packages/core/src/default-trace-sink.ts:226-236`).
+`OMEGA_NO_UPDATE_CHECK` is read at `packages/cli/src/update/update-command.ts:651-653`, and only `omega chat` starts the check (`packages/cli/src/chat-command/update-notice.ts:4-17`). `OMEGA_OFFLINE=1` keeps the models.dev catalog off the network (`packages/cli/src/connect/models-dev.ts:176-177`), and the full-screen chat is what loads it (`packages/cli/src/chat/tui/App.tsx:1121-1125`). `omega run --backend` resolves a provider the way `omega chat` does (`packages/cli/src/cli-main.ts:1389-1408`), `omega web` mirrors that (`packages/cli/src/web-command.ts:151-166`), and the gateway backend needs `OMEGA_MODEL_BASE_URL` (`packages/cli/src/chat/backend-resolution.ts:294-300`). `OMEGA_HOME` replaces `~/.omega` (`packages/cli/src/connect/store.ts:157-168`), where the credentials, `config.json` and `providers.json` live (`packages/cli/src/connect/store.ts:194-197`, `packages/cli/src/chat/config.ts:323`, `packages/cli/src/chat/custom-providers/path.ts:9`). `omega run` adds an OTLP exporter to its trace when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`packages/cli/src/cli-main.ts:1445`, `packages/core/src/default-trace-sink.ts:246-256`).
 
 </details>
 
@@ -336,7 +336,7 @@ The image's `USER` alone does not drop capabilities or set `no-new-privileges` o
 `0:0` runs as ROOT and is not recommended, including with direct `docker run --user 0:0`.
 
 Omega launchers have separate user-selection policies: the harness container provider drops
-capabilities and prevents privilege gain by default, but does **not** always override the
+capabilities and prevents privilege gain by default, but may not override the
 image's user to match a mounted workspace. See the identity requirements below. The separate
 reference machine provisioner's defaults and `OMEGA_MACHINE_DOCKER_USER` override are documented
 in the `packages/core/README.md#reference-docker-machine-provisioner`;
@@ -353,8 +353,8 @@ workspace on the host and bind-mounts it at `/workspace`. The mount hides the Do
 | Harness host | Unset `container.user` | Workspace requirement |
 | --- | --- | --- |
 | Native Linux, non-root harness | The harness's effective UID and real GID | Native bind mounts preserve that owner's identity. No root override is needed. |
-| Linux when the harness runs as root | The image's user, now `node` (`1000:1000`) | A root-owned `0700` workspace is inaccessible to `node`; explicitly choose the user below, or run the harness as a non-root workspace owner. |
-| macOS/Colima or Docker Desktop | The image's user, now `node` (`1000:1000`) | Check the ownership visible inside the VM. If a root-owned private mount denies access, consider the explicit user override below. Do not assume a macOS UID has the same mount access inside the VM. |
+| Linux when the harness runs as root | The image's user, `node` (`1000:1000`) | A root-owned `0700` workspace is inaccessible to `node`; explicitly choose the user below, or run the harness as a non-root workspace owner. |
+| macOS/Colima or Docker Desktop | The image's user, `node` (`1000:1000`) | Check the ownership visible inside the VM. If a root-owned private mount denies access, consider the explicit user override below. Do not assume a macOS UID has the same mount access inside the VM. |
 
 Prefer a non-root user with verified mount access: set `container: { user: "UID:GID" }`
 in the harness config, replacing `UID:GID` with that user's IDs.
@@ -406,7 +406,7 @@ The provider does not detect this mismatch or choose the override automatically.
 A `container_start_failed` message containing those permission markers includes the `container.user` repair hint.
 A nonzero command result with those markers in stderr appends the same hint to its returned stderr.
 These case-insensitive text checks do not prove an ownership mismatch.
-Other failure text and successful command results stay unchanged; daemon and image errors receive no hint.
+The CLI passes through other failure text and successful command results; daemon and image errors receive no hint.
 The hint does not change exit codes, user selection, mounts or isolation flags.
 
 `packages/core/src/sandbox-image-workspace.test.ts` covers the identity/argument contract and has
@@ -416,7 +416,7 @@ no live result for the new defaults is claimed here.
 
 ### `omega web` in a container
 
-`omega web` binds `127.0.0.1` by default, which a published port cannot reach. `--host 0.0.0.0 --allow-remote` makes it reachable and prints a warning: the [web console](/docs/omega/deploy/web-gui) has no authentication, and that bind drops its Host check. Publish the port on the host's loopback only:
+`omega web` binds `127.0.0.1` by default, which a published port cannot reach. `--host 0.0.0.0 --allow-remote` makes it reachable and prints a warning: the [web console](/docs/omega/deploy/web-gui) signs a caller in only with the one-time address it prints, which a remote caller cannot see unless you show it, and that bind drops its Host check. `--allow-remote` serves plain HTTP, and the server prints one warning saying so. Publish the port on the host's loopback only, as below. A TLS-terminating proxy in front of it, such as Caddy's `reverse_proxy 127.0.0.1:8787`, is required for any network you do not fully control; it should send `X-Forwarded-Proto: https`, which marks the session cookie `Secure`.
 
 <CodeBlock title={"Not run by CI: the web console on http://127.0.0.1:8787 of the host"}>
 
@@ -438,7 +438,7 @@ Source test: `examples/docs/deploy/docker/image.docker.test.ts`
 <details>
 <summary>Source</summary>
 
-The bind default and the warning: `packages/cli/src/web-command.ts:359`, `packages/cli/src/web-command.ts:1566-1580`. The signal handler: `packages/cli/src/web-command.ts:1608-1622`; the close: `packages/cli/src/web-command.ts:562-564`.
+The bind default and the warning: `packages/cli/src/web-command.ts:363`, `packages/cli/src/web-command.ts:1577-1591`. The signal handler: `packages/cli/src/web-command.ts:1619-1633`; the close: `packages/cli/src/web-command.ts:572-574`.
 
 </details>
 
@@ -523,19 +523,18 @@ Source: `examples/multinode/deploy/Dockerfile#L49-L101`
 
 | What you see | Why | Fix |
 | --- | --- | --- |
-| `Provider unavailable: No openai credential found. …`, exit 1 | No key reached the container | Pass `-e OPENAI_API_KEY`, or use `--env-file` |
-| `(node:1) ExperimentalWarning: SQLite is an experimental feature …` on stderr | The image's Node.js warns when the CLI loads `node:sqlite` | Pass `-e NODE_NO_WARNINGS=1` |
-| `omega update — no release server is configured …`, exit 1 | The image is not a git checkout | Rebuild the image from a newer checkout |
+| `No API key for openai. Set OPENAI_API_KEY and run again. …`, exit 1 | No key reached the container | Pass `-e OPENAI_API_KEY`, or use `--env-file` |
+| `omega update — no release server is configured …`, exit 1 | The image is not a git checkout, and no valid release source is available from the environment, user config or an accepted installer record | Rebuild the image from a newer checkout |
 | The published port of `omega web` gives no reply | It listens on the container's loopback | Add `--host 0.0.0.0 --allow-remote` and publish on `127.0.0.1` |
 | `EACCES: permission denied, mkdir '/work/.omega'` | uid 1000 cannot write the mounted directory | Pass `--user "$(id -u):$(id -g)"` |
-| Harness container cannot enter `/workspace`, or its first workspace read/write reports `permission denied` / `EACCES` | The sandbox image now defaults to `node`; a root-owned private bind mount hides the image-layer ownership | Verify the mount identity; on root-mapped private mounts explicitly set `container.user: "0:0"`, keeping capability drop and no-new-privileges. See [Harness sandbox workspace identity](#harness-sandbox-workspace-identity). |
+| Harness container cannot enter `/workspace`, or its first workspace read/write reports `permission denied` / `EACCES` | The sandbox image defaults to `node`; a root-owned private bind mount hides the image-layer ownership | Verify the mount identity; on root-mapped private mounts explicitly set `container.user: "0:0"`, keeping capability drop and no-new-privileges. See [Harness sandbox workspace identity](#harness-sandbox-workspace-identity). |
 
 [Deployment troubleshooting](/docs/omega/help/troubleshooting/deploy) collects deployment errors.
 
 <details>
 <summary>Source</summary>
 
-The image-context check: `.github/workflows/ci.yml:133-134`. The example and output jobs: `.github/workflows/ci.yml:243-252`, `.github/workflows/ci.yml:316-318`. The image build and run: `.github/workflows/ci.yml:551-558`.
+Release-server resolution checks `OMEGA_RELEASE_BASE_URL`, then the user config's `releaseBaseUrl`, with no default (`packages/cli/src/update/release-source.ts:114-121`, `packages/cli/src/update/release-source.ts:371-379`). The command also accepts an installer-recorded fallback when the install ownership check passes (`packages/cli/src/update/installer-release-source.ts:54-88`); with no source, a user-invoked update exits 1 (`packages/cli/src/update/update-command.ts:356-363`). The image-context check: `.github/workflows/ci.yml:145-146`. The example and output jobs: `.github/workflows/ci.yml:275-284`, `.github/workflows/ci.yml:351-353`. The image build and run: `.github/workflows/ci.yml:602-609`.
 
 </details>
 
@@ -571,4 +570,4 @@ every variable the CLI reads.
 
 ---
 
-*Generated from `docs/public-docs/deploy/docker.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/deploy/docker.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

@@ -35,10 +35,10 @@ Every option that schedule planning, due-run drains, the schedule-to-run port, w
 | `metadata` | `JsonObject` | No | — | Merged over `schedule.metadata` and carried onto the plan. |
 
 - `schedule` is the schedule to plan. Every other field except `now` and `force` overrides the same field of `schedule`, or supplies it when you pass no `schedule`: `scheduleId`, `taskId`, `cadence`, `intervalMs`, `lastRunAt`, `lastEpochId`, `epochPrefix`, `expectedStepIds`. `metadata` is merged over the schedule's instead.
-- `now` is the planning instant, now by default. Pin it in tests, and in a check you want to reason about.
+- `now` is the planning instant, the current time by default. Pin it in tests, and in a check you want to reason about.
 - `force: true` makes the plan due with the reason `forced`, whatever the cadence says, and names the epoch after `now`.
 
-[OmegaDurableTaskSchedule](/docs/omega/orchestration/scheduling-and-queues#omegadurabletaskschedule) shows an override, and [When a schedule is due](/docs/omega/orchestration/scheduling-and-queues#when-a-schedule-is-due) prints what each cadence decides. The plan's `planId` is `dtsp-` plus a hash of the plan, so the same inputs always give the same plan.
+[OmegaDurableTaskSchedule](/docs/omega/orchestration/scheduling-and-queues#omegadurabletaskschedule) shows an override, and [When a schedule is due](/docs/omega/orchestration/scheduling-and-queues#when-a-schedule-is-due) prints what each cadence decides. The plan's `planId` is `dtsp-` plus a hash of the plan, so the same inputs give the same plan every time.
 
 ### RunDueOmegaDurableTaskSchedulesInput
 
@@ -168,14 +168,14 @@ Source: `examples/docs/orchestration/scheduling-and-queues/options/durable-run-d
 - `controller` is where the runs are submitted; its store is where the scheduler looks for a run already carrying the plan's key.
 - `resolveRun(plan, { scheduleRunKey })` returns `{ agent, input, paused?, reason?, metadata? }` for a plan. When it returns nothing, the drain rejects with `No durable run binding resolved for durable-task schedule <key>.`
 
-- `maxAttempts` (default 3, raised to 1 if lower) caps the runs one epoch gets. A failed run's epoch is queued again by the next due check until that many runs for it have failed; then it counts as queued until you advance `lastRunAt`. Set it to 1 for work that must not run twice, and lower it for costly work that tends to keep failing.
+- `maxAttempts` (default 3, raised to 1 if lower) caps the runs one epoch gets. A failed run's epoch is queued again by the next due check while fewer than that many runs for it have failed; after that it counts as queued for as long as you have not advanced `lastRunAt`. One failed run is enough when some provider in the controller's runtime can settle remote MCP approvals or run provider-executed tools, because a new run would repeat those calls. Set it to 1 for work that must not run twice, and lower it for costly work that tends to keep failing.
 
 Each run's metadata carries the key (`durableTaskScheduleRunKey`), the attempt number (`durableTaskScheduleAttempt`), the epoch, the cadence and the due state, and its input's metadata carries the same. An epoch counts as queued while any of its runs is queued, running, paused, waiting, succeeded or cancelled. The check and the submit are one step on the memory, file and SQLite run stores (`createIfAbsent`): the memory store makes both with no await between them, the file store under its cross-process file lock, and the SQLite store in one transaction. The reason defaults to `Queued durable-task schedule <id> epoch <epoch> because <reason>.`
 
 <details>
 <summary>Source</summary>
 
-`packages/core/src/durable-task.ts:375-404`, `packages/core/src/durable-task.ts:442-475`, `packages/core/src/durable-task.ts:1060-1101`, `packages/core/src/durable-task.ts:1176-1271`. The scheduler: `packages/core/src/runs.ts:322-356`, `packages/core/src/runs.ts:1169-1235`, `packages/core/src/runs.ts:1455-1482`, `packages/core/src/runs.ts:1508-1510`.
+`packages/core/src/durable-task.ts:407-436`, `packages/core/src/durable-task.ts:474-507`, `packages/core/src/durable-task.ts:1136-1177`, `packages/core/src/durable-task.ts:1252-1347`. The scheduler: `packages/core/src/runs.ts:465-499`, `packages/core/src/runs.ts:1693-1763`, `packages/core/src/runs.ts:2166-2193`, `packages/core/src/runs.ts:2212-2214`.
 
 </details>
 
@@ -241,7 +241,7 @@ Source: `examples/docs/orchestration/scheduling-and-queues/options/enqueue-work-
 
 1. `tenantId` is the job's fairness bucket and the scope of its key; `processId` links it to an agent process.
 2. The same key under another tenant is a different job.
-3. Not leasable until an hour after the queue's zero time.
+3. Not leasable before one hour past the queue's zero time.
 4. A `done` job still holds its key, so a late repeat returns it with `deduped: true`.
 
 - `idempotencyKey`, `kind` and `payload` are required. The key is the job's identity within its tenant: while a job with that key is queued, leased or done, a second submission returns it and adds nothing. A job that ended `failed` or `dead` releases its key.
@@ -250,7 +250,7 @@ Source: `examples/docs/orchestration/scheduling-and-queues/options/enqueue-work-
 - `priority` is `critical`, `high`, `normal` (the default) or `low`.
 - `tenantId` puts the job in a tenant's fair share; jobs with none share one bucket.
 - `maxAttempts` (default 3, an integer of 1 or more) counts retries: the job dead-letters when its failed attempts exceed it, so 3 means up to four runs.
-- `notBefore` holds the job back until that epoch-millisecond time.
+- `notBefore` keeps the job from being leased before that epoch-millisecond time.
 - `processId` is kept on the job as a link to the agent process that owns it.
 
 A blank key, kind or tenant, a non-object payload, an unknown priority or an invalid `maxAttempts` throws `WorkQueueError` with the code `invalid_work_item`, and nothing is added.
@@ -264,6 +264,7 @@ A blank key, kind or tenant, a non-object payload, an unknown priority or an inv
 | `kind` | `string` | No | — | Optional routing-key scope. When set, only queued items with this `kind` are eligible for the lease decision; other kinds remain untouched. |
 | `tenantId` | `string` | No | — | Optional tenant scope. When set, only queued items owned by this tenant are eligible for the lease decision; other tenants remain untouched. |
 | `idempotencyKey` | `string` | No | — | Optional idempotency-key scope. When set, only the queued item with this key is eligible, so a consumer can lease one specific unit of work instead of whatever is next. |
+| `fenceFor` | `(item: WorkQueueItem) => JsonObject \| undefined` | No | — | Optional fencing hook, called with the picked item just before its lease is recorded. A JSON object it returns is stored on the leased item as `leaseFence` in the same `leased` event, so another queue on the same log or a restarted process reads it. It must have no side effects: on a shared `eventStore` an append conflict re-runs the lease, so the hook can run more than once (or for a pick another writer then wins) and only the recorded attempt's result is kept. Mint or read here (a random nonce, say) and write anything else after `lease` returns. It must not call the queue. A non-function hook, or a return value that is neither a JSON object nor undefined, throws `invalid_argument`. |
 | `now` | `number` | No | — | Epoch ms "now" for this operation. |
 
 | Name | Type | Required | Default | Description |
@@ -311,7 +312,9 @@ Source: `examples/docs/orchestration/scheduling-and-queues/options/work-queue-le
 
 A lease's `kind` and `tenantId` narrow which queued jobs compete: use them for workers that handle one kind of job, or serve one tenant. Priority, fairness and age still decide among the jobs in scope. A blank scope throws. `list` with no filter returns every job; `listDead()` returns the dead-lettered ones, oldest first.
 
-A lease's `idempotencyKey` narrows it to the one job submitted with that key, for a worker that must run that job rather than the next one. While that job is leased, finished or not yet due, the lease returns `undefined`.
+A lease's `idempotencyKey` narrows it to the one job submitted with that key, for a worker that must run that job rather than the next one. While that job is leased or finished, or before it is due, the lease returns `undefined`.
+
+A lease's `fenceFor` hook attaches data to the lease it grants. The queue calls it with the picked job just before the lease is recorded, and stores the JSON object it returns as the job's `leaseFence` in that same `leased` event, so another queue on the same log, or a restarted process, reads it. Settling or expiring the lease clears it. When several processes share one event store and another writer appends first, the queue catches up and runs the whole lease again, hook included, so the hook may run more than once and only the recorded attempt's result is kept. Keep it free of side effects: mint or read there, and write anything else after `lease` returns. Society dispatch mints a random nonce there and binds the lease to its member and assignment only once the lease is recorded; its sweep fails only leases its own society bound, and a lease another process granted waits for its visibility timeout. The hook must not call the queue.
 
 ### WorkQueueTimeOptions
 
@@ -390,7 +393,7 @@ Source: `examples/docs/orchestration/scheduling-and-queues/options/fail-work-opt
 <details>
 <summary>Source</summary>
 
-`packages/core/src/harness-os/process-queue/types.ts:81-203`, `packages/core/src/harness-os/process-queue/queue.ts:498-602`, `packages/core/src/harness-os/process-queue/queue.ts:571-602`.
+`packages/core/src/harness-os/process-queue/types.ts:84-217`, `packages/core/src/harness-os/process-queue/queue.ts:391-444`, `packages/core/src/harness-os/process-queue/queue.ts:567-598`.
 
 </details>
 
@@ -493,4 +496,4 @@ the queue in a worker loop.
 
 ---
 
-*Generated from `docs/public-docs/orchestration/scheduling-and-queues-options.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/orchestration/scheduling-and-queues-options.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

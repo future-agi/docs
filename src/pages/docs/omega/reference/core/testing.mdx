@@ -33,8 +33,11 @@ A turn is one of:
 | `turns` | `ScriptedTurn[]` | required | One entry per model call, in order. At least one. |
 | `id` | `string` | `"scripted"` | The provider id. An agent selects the provider with `model: provider.id`. |
 | `stream` | `boolean` | `false` | Add a `stream()` method that yields the reply as word deltas, then its tool calls, then a completed event. The runtime prefers `stream()` whenever a provider has one. |
+| `streamDelayMs` | `number` | `0` | Wait this many milliseconds before yielding each `model.stream.delta` event when `stream: true`. Tool calls and the completed event are not delayed, and an aborted `request.signal` stops the wait promptly. |
 | `supports` | `Modality[]` | `["text"]` | The modalities the provider accepts. |
 | any other `ModelProvider` field | | | Copied onto the provider as is, for example `billing: "free"`. |
+
+Pass `streamDelayMs` with `stream: true` to pace word deltas visibly in a demo, for example `scriptedModel({ turns: ["Streaming reply."], stream: true, streamDelayMs: 50 })`; omit it or pass `0` for no timer.
 
 The returned `ScriptedModel` is a `ModelProvider` with two more fields. Its `requests` field is a snapshot of every request in call order: `messages` and `tools` are copied when the call is made, because the runtime keeps appending to its list. Its `calls` field is the number of calls so far. The call that ran out of turns is recorded too.
 
@@ -44,7 +47,7 @@ The returned `ScriptedModel` is a `ModelProvider` with two more fields. Its `req
 functionModel(options: FunctionModelOptions): ScriptedModel
 ```
 
-A model whose every reply comes from one function, `respond(request, { call })`. It returns the same forms as a turn function and never runs out. The options are those of `scriptedModel` with `respond` in place of `turns`, and the default `id` is `"function"`.
+A model whose every reply comes from one function, `respond(request, { call })`. It returns the same forms as a turn function and does not run out of turns. The options are those of `scriptedModel` with `respond` in place of `turns`, and the default `id` is `"function"`.
 
 ### `toolOutputs`
 
@@ -72,13 +75,14 @@ These functions read the environment, `process.env` unless you pass `env`. [Envi
 liveOrScripted(options: LiveOrScriptedOptions): ScriptedModel | CallBudgetedModel
 ```
 
-The scripted model, unless `liveModelSpec(env)` names a real model. Then it returns `createLiveModel(spec)` behind `withCallBudget`, so a run on a real model makes at most `maxCalls` calls.
+The scripted model, unless `liveModelSpec(env)` names a real model. In live mode the default budget counts `generate()` calls, not retries inside a call. With `stream: true`, the cap wraps the physical provider **inside** the configured retry wrapper: the first stream and its replacement each consume one of `maxCalls`. The returned model’s `calls` and `usage` read from that same cap.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `scripted` | `ScriptedModelOptions` | required | The scripted model to use when no live model is named. |
 | `maxCalls` | `number` | `2` | The calls a live model may make. |
 | `label` | `string` | the folder of the entry script | Names the run in the refusal and in the spend log. |
+| `stream` | `boolean` | `false` | Keep the live provider’s stream when available; count each physical attempt. This does not change the scripted model’s options. |
 | `env` | `Readonly<Record<string, string \| undefined>>` | `process.env` | Where every variable is read from. |
 
 Under `node --test`, `OMEGA_LIVE_MODEL` is ignored: Node sets `NODE_TEST_CONTEXT` in every test process and the processes it starts, and any `env` that carries it drops `OMEGA_LIVE_MODEL`. `OMEGA_LIVE_VERTEX=1` is not ignored. Exported in your shell with a service-account key file in `OMEGA_VERTEX_CREDS`, `OMEGA_VERTEX_SA` or `GOOGLE_APPLICATION_CREDENTIALS`, it makes `liveOrScripted` in a `node --test` file return a billed Vertex AI model. Delete `OMEGA_LIVE_VERTEX` in a test that must stay keyless, or delete every name in `LIVE_ENV_VARS`. Vitest sets no such variable, so unset both `OMEGA_LIVE_MODEL` and `OMEGA_LIVE_VERTEX` before a vitest run.
@@ -95,7 +99,7 @@ The provider for a live spec, built with no network call. Its id is `liveModelNa
 - `vertex:<model>`: Gemini on Vertex AI with thinking off. The service-account key file comes from `OMEGA_VERTEX_CREDS`, else `OMEGA_VERTEX_SA`, else `GOOGLE_APPLICATION_CREDENTIALS`. The project is `OMEGA_VERTEX_PROJECT` or the key's `project_id`, and the location is `OMEGA_VERTEX_LOCATION` (default `global`).
 - `openai-compatible:<model>`: a Chat Completions server at `OMEGA_LIVE_BASE_URL`, such as Ollama, LM Studio or vLLM, with `OMEGA_LIVE_API_KEY` as its bearer token when it is set.
 
-On the `openai-compatible:` route, `toolResultImageBridge: "user-message"` sends the images a tool returns, such as a computer-use screenshot, to the model in a user message after the tool results; without it they are dropped. The `vertex:` route always sends them this way. Other routes ignore it.
+On the `openai-compatible:` route, `toolResultImageBridge: "user-message"` sends the images a tool returns, such as a computer-use screenshot, to the model in a user message after the tool results; without it they are dropped. The `vertex:` route sends them this way with or without the option. Other routes ignore it.
 
 A refusal names the variable instead of the call when `liveModelSpec(env)` is the spec, as it is inside `liveOrScripted`: `OMEGA_LIVE_MODEL=openai:gpt-4o-mini needs OPENAI_API_KEY. Set it, or unset OMEGA_LIVE_MODEL to run keyless.` A script with no keyless mode passes `otherwise` instead. With `otherwise: "pass another vendor:model id"`, a missing key or key file ends `Set it, or pass another vendor:model id.` An empty string ends it at the variable's name. `fetch` is captured when the provider is built; pass one in tests.
 
@@ -133,17 +137,22 @@ The nine variables live mode reads besides the vendors' key variables: `OMEGA_LI
 withCallBudget(provider: ModelProvider, options?: CallBudgetOptions): CallBudgetedModel
 ```
 
-Wraps a provider so call number `maxCalls + 1` throws before it reaches the provider, with `Live call budget: "<label>" may make at most N model call(s); refusing call N+1.` The wrapper inherits `id`, `supports`, `billing`, `capabilities` and `limits`, and hides `stream()`, so each call is counted once. It adds `calls` and `usage`, the token usage summed over the calls made. A model from `createLiveModel` retries a rate limit or overload inside one call (see [Models and providers](/docs/omega/components/models-and-providers)); the budget counts that as one call, so `maxCalls` limits what your code asks for, not the attempts under it. A spend log that cannot be written is reported on stderr and never fails the call, so a response the vendor already billed is not lost.
+Wraps a provider so call number `maxCalls + 1` throws before it reaches the provider, with `Live call budget: "<label>" may make at most N model call(s); refusing call N+1.` The wrapper inherits `id`, `supports`, `billing`, `capabilities` and `limits`, and by default hides `stream()`, so each `generate()` call is counted once. It adds `calls` and `usage`, the token usage summed over the calls made. A model from `createLiveModel` retries a rate limit or overload inside one call (see [Models and providers](/docs/omega/components/models-and-providers)); the budget counts that as one call, so `maxCalls` limits what your code asks for, not the attempts under it. If the spend log cannot be written, the error is reported on stderr but does not fail the call, so a response the vendor already billed is not lost.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `maxCalls` | `number` | `2` | The calls allowed. |
 | `label` | `string` | the folder of the entry script | Names the run in the refusal and in the spend log. |
 | `spendLog` | `string` | `OMEGA_LIVE_SPEND_LOG`, read at call time | A JSONL file that gets one line per call: `{ at, label, model, calls, usage }`, plus `error` when the call failed. No log when neither is set. |
+| `stream` | `boolean` | `false` | Keep the provider's stream and count each iterator when it starts. |
+
+For streaming with transport retries, put the cap on the physical provider first: build `withCallBudget(physicalProvider, { stream: true, maxCalls: 1 })`, then pass that to `createRetryingModelProvider`.
+
+With this order, a reasoning-only interruption consumes the one call: the cap refuses a replacement before the provider sees it. An interrupted call may be billed even when it reported no usage. Wrapping an already retrying stream with `withCallBudget` instead throws at construction. A custom adapter that retries internally exposes only one iterator to the cap; to count its attempts, wrap the provider it calls.
 
 ## Live model matrix
 
-The same live check on every model vendor a machine can reach. `liveModelMatrix` returns one entry per vendor, saying whether it can run and, when it cannot, which variable is missing. Each entry builds its model behind `withCallBudget`, and `liveMatrixSummary` prints one line naming what ran and what was skipped, so a run never looks covered when it is not. Vitest's `describe.skipIf` takes no reason, so each entry carries a `title` that gives it.
+The same live check on every model vendor a machine can reach. `liveModelMatrix` returns one entry per vendor, saying whether it can run and, when it cannot, which variable is missing. Each entry builds its model behind `withCallBudget`, and `liveMatrixSummary` prints one line naming what ran and what was skipped, so a skipped run does not look covered. Vitest's `describe.skipIf` takes no reason, so each entry carries a `title` that gives it.
 
 `packages/core/src/testing/live-matrix.live.test.ts` runs one agent turn, a tool call and an answer from its result, on every vendor it finds. A local Ollama runs whenever it answers and has the model. A billed vendor also needs `OMEGA_LIVE_MATRIX=1`.
 
@@ -163,9 +172,9 @@ The model name is the `models` option, else `OMEGA_LIVE_MODEL_<VENDOR>`, else th
 | `vendors` | `string[]` | `OMEGA_LIVE_VENDORS`, split on commas | The vendors that may run, by name or alias. Every other vendor is listed as skipped. Unset, empty or `["all"]` means every vendor. An unknown name throws, so a typo cannot select nothing. |
 | `models` | `Record<string, string>` | none | The model name for a vendor, without its prefix, such as `{ cohere: "command-a-03-2025" }`. Wins over `OMEGA_LIVE_MODEL_<VENDOR>`. A key that is not a vendor throws. |
 | `maxCalls` | `number` | `20` | The calls each model from `createModel()` may make. |
-| `requireOptIn` | `boolean` | `false` | When true, a billed vendor also needs `OMEGA_LIVE_MATRIX=1`, so a key in your shell never spends during an ordinary test run. A local Ollama bills nothing and needs no opt-in. |
+| `requireOptIn` | `boolean` | `false` | When true, a billed vendor also needs `OMEGA_LIVE_MATRIX=1`, so a key in your shell alone does not incur charges during an ordinary test run. A local Ollama bills nothing and needs no opt-in. |
 | `fetch` | `typeof fetch` | `globalThis.fetch` | The `fetch` every provider and probe calls with. |
-| `table` | `LiveVendorProfile[]` | `LIVE_MATRIX_VENDORS` | The vendor table, for a vendor that is not in it yet. |
+| `table` | `LiveVendorProfile[]` | `LIVE_MATRIX_VENDORS` | The vendor table, for a vendor missing from the default table. |
 
 Each `LiveMatrixEntry` has these fields:
 
@@ -179,6 +188,8 @@ Each `LiveMatrixEntry` has these fields:
 | `billed` | `boolean` | False for a server you run, which bills nothing. |
 | `title` | `string` | `openai (openai:gpt-4o-mini)`, plus ` skipped: <reason>` when unavailable, for a `describe` title. |
 | `createModel(options?)` | `(options?: CallBudgetOptions) => CallBudgetedModel` | A new provider behind `withCallBudget`, labelled `live-matrix <vendor>` with the matrix's `maxCalls`; `options` override both. Throws when the vendor is not available. |
+
+For a built-in entry, `entry.createModel({ stream: true, maxCalls: 2 })` keeps the vendor’s configured retry policy. It caps each physical attempt, so a reasoning-only interruption followed by a successful replay uses both calls. The vendor’s output-token limit still applies to both requests. Without `stream: true`, the cap continues to count logical calls.
 
 ### `probeLiveModelMatrix`
 
@@ -250,7 +261,7 @@ The same replay as a `fetch` that is not installed anywhere. Pass `replay.fetch`
 installReplayFetch(...fixtures: ReplayFixture[]): ReplayHandle
 ```
 
-Replaces `globalThis.fetch` with the replay until you call `restore()`. `ReplayHandle` has `requests`, `failures`, `restore()` and `assertDone()`.
+Replaces `globalThis.fetch` with the replay. Call `restore()` to put the original back. `ReplayHandle` has `requests`, `failures`, `restore()` and `assertDone()`.
 
 ### `markTestFetch`
 
@@ -258,7 +269,9 @@ Replaces `globalThis.fetch` with the replay until you call `restore()`. `ReplayH
 markTestFetch<F extends typeof fetch>(fetchImpl: F): F
 ```
 
-Marks a stand-in of your own for `globalThis.fetch` as a test's, and returns it. A `vertex:` provider (`createVertexGeminiStreamingProvider`) or `vertex-maas:` built with no `fetch` calls `globalThis.fetch` only when it carries this mark. Otherwise it uses Omega's own transport, which has no 300 s limit on a silent response. Every other built-in provider calls the `globalThis.fetch` it was built on, marked or not. The replays, `withRoutedReplay` and `installNetworkGuard` mark what they install. The first such provider built on a marked stand-in emits the Node warning `OMEGA_MODEL_FETCH_TEST_STAND_IN`, once per process.
+Marks a stand-in of your own for `globalThis.fetch` as a test's, and returns it. A `vertex:` provider (`createVertexGeminiStreamingProvider`) or `vertex-maas:` built with no `fetch` calls `globalThis.fetch` only when it carries this mark. Otherwise it uses Omega's own transport, which has no 300 s limit on a silent response. Every other built-in provider calls the `globalThis.fetch` it was built on, marked or not.
+
+The replays and `withRoutedReplay` mark what they install as offline replays, and `installNetworkGuard` marks its guard as a stand-in. The first provider built on a stand-in you marked with `markTestFetch`, or on the network guard, prints one line on stderr that names `OMEGA_MODEL_FETCH_TEST_STAND_IN`, once per process. A provider built on an offline replay prints nothing, so a keyless example run from a docs page shows only its own output. `--no-warnings` and `NODE_NO_WARNINGS=1` silence the line.
 
 ### `loadReplayFixture`
 
@@ -395,7 +408,7 @@ Exported from `@future-agi/omega-core`, not from the testing subpath. It describ
 | `requestUrl` | The URL one call posts to, when the spec and `env` determine it. Absent for Bedrock, the native-protocol vendors, `azure:` without `AZURE_OPENAI_ENDPOINT`, and a catalog route whose base URL needs a variable that is not set. |
 | `requiredEnv` | Groups of variables: one variable of each group must be set, and the first set one is read. The `apiKey` option of `createProviderFromModel` stands in for the first group. Empty for Bedrock, which reads the AWS credential chain. |
 
-`env` is where route variables are read from (`process.env` by default); keys are never read. It throws what `createProviderFromModel` throws for an invalid spec, an unknown vendor or a reserved prefix (`vertex:`, `echo:`).
+`env` is where route variables are read from (`process.env` by default); the function does not read keys. It throws what `createProviderFromModel` throws for an invalid spec, an unknown vendor or a reserved prefix (`vertex:`, `echo:`).
 
 ## Not in this release
 
@@ -415,4 +428,4 @@ The subpath: `packages/core/src/testing.ts`. `scriptedModel` and `functionModel`
 
 ---
 
-*Generated from `docs/public-docs/reference/core/testing.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/reference/core/testing.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

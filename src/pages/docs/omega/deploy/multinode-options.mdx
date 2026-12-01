@@ -63,7 +63,7 @@ Output checked in CI
 
 </div>
 
-- **`databasePath`** decides which nodes share leases. Every handle opened on one file sees the same owners and tokens, so point every node on a host at the same path. The store creates the file's directory. `":memory:"` gives a store private to one handle, and `supportsMultiWriter` reports `false` for it: use it for tests, never for more than one node. An empty path throws `invalid_options`. Nodes on several hosts cannot share a SQLite file; use Postgres.
+- **`databasePath`** decides which nodes share leases. Every handle opened on one file sees the same owners and tokens, so point every node on a host at the same path. The store creates the file's directory. `":memory:"` gives a store private to one handle, and `supportsMultiWriter` reports `false` for it: use it only for single-node tests. An empty path throws `invalid_options`. Nodes on several hosts cannot share a SQLite file; use Postgres.
 - **`timeoutMs`** is how long a write waits for a database file that another handle holds locked, 5,000 ms by default (`DEFAULT_TENANT_LEASE_SQLITE_TIMEOUT_MS`). The store is synchronous, so the waiting call blocks its thread. When the time runs out, the call throws SQLite's own `database is locked` error, not a `TenantLeaseError`. Reads do not wait. Raise it when many processes share one file; a value that is not a positive integer throws `invalid_options`.
 
 Opening a file also retries the first creation of the tables a few times when several processes start at once.
@@ -77,7 +77,7 @@ Opening a file also retries the first creation of the tables a few times when se
 
 ## TenantLeasePostgresStoreOptions
 
-`createTenantLeasePostgresStore(options)` opens the Postgres lease store, for nodes on several hosts. Every operation is one SQL statement whose `WHERE` clause makes the decision, and the first start creates the tables under an advisory lock, so several nodes can start at once.
+`createTenantLeasePostgresStore(options)`, `TenantLeasePostgresStoreOptions` and `TenantLeasePostgresQueryClient` are **experimental**. The store shares lease and journal tables across hosts. An acquire checks expiry or owner and increments the token in one statement. Setup creates the tables under an advisory lock so several nodes can start at once. See [the Postgres fencing limit](/docs/omega/help/known-issues#multi-host-postgres-tenant-leases-are-experimental).
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -132,10 +132,17 @@ Source: `examples/docs/deploy/multinode/options/tenant-lease-postgres-store-opti
 3. Used only when there is no `client`.
 4. The `psql` to run; the test passes a stand-in that records its arguments.
 
-- **`client`** is the seam for your own Postgres driver: an object with a synchronous `query(sql, params)` that returns one object per row, and an optional `close()`. The store calls `query` once per operation and passes the setup script, which starts with `BEGIN`, as one call. With a `client`, `connectionString` and `psqlCommand` are ignored.
-- **`connectionString`** is used by the default bridge, which runs one `psql` per statement. The bridge takes the password out of the string and passes it as `PGPASSWORD`, and gives `psql` the rest as `--dbname`, so the password never appears on a command line other users of the host can read. A failed statement's `store_unavailable` error carries `psql`'s exit status and error output, with the connection string and password redacted. Without a `client` it is required, and an empty one throws `invalid_options`. The work queue, process table, promotion ledger, society and node-registry Postgres stores use the same bridge.
+- **`client`** is the seam for your own Postgres driver: an object with a synchronous `query(sql, params)` that returns one object per row, and an optional `close()`. The store passes the setup script, which starts with `BEGIN`, as one call. A refused `appendFenced` makes two calls: its conditional insert, then a read for the `fenced_out` diagnostic; the authority check and possible write remain one atomic statement. With a `client`, `connectionString` and `psqlCommand` are ignored.
+- **`connectionString`** is used by the default bridge, which runs one `psql` per statement. The bridge takes the password out of the string and passes it as `PGPASSWORD`, and gives `psql` the rest as `--dbname`, so the password does not appear on a command line other users of the host can read. A failed statement's `store_unavailable` error carries `psql`'s exit status and error output, with the connection string and password redacted. Without a `client` it is required, and an empty one throws `invalid_options`. The work queue, process table, promotion ledger, society and node-registry Postgres stores use the same bridge.
 - **`psqlCommand`** is the `psql` the default bridge runs, `psql` on the `PATH` by default. A failed `psql` becomes `TenantLeaseError` with the code `store_unavailable`.
 - **`schema`** and **`tablePrefix`** name the tables: `<schema>.<prefix>s` for leases and `<schema>.<prefix>_journal` for the journal, `public` and `omega_tenant_lease` by default. Each must be a plain identifier (letters, digits and underscores, not starting with a digit), or the store throws `invalid_options`. Give each deployment that shares a database its own `schema`. A different `tablePrefix` in the same schema keeps the leases apart, but the journal's index has a fixed name, `omega_tenant_lease_journal_tenant_seq`, and Postgres names indexes per schema: the second deployment's `CREATE INDEX IF NOT EXISTS` finds the name taken, and its journal gets no index.
+
+<details>
+<summary>Source</summary>
+
+`packages/core/src/harness-os/tenant-lease/postgres-store.ts:241-258` performs the atomic conditional insert and reads current authority after a refusal; `packages/core/src/harness-os/tenant-lease/postgres-store.ts:224-230` implements that diagnostic read as a query.
+
+</details>
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -202,9 +209,9 @@ Source: `examples/docs/options-rem/ot3/tenant-lease-acquire-input/acquire.ts#L4-
 </div>
 
 1. The lease lasts `ttlMs` from `nowMs`.
-2. Nobody held `acme`: `node-a` takes it under token 1, until t=1000.
+2. Nobody held `acme`: `node-a` takes it under token 1, with expiry at t=1000.
 3. `node-a`'s lease is live, so `node-b` is refused.
-4. The holder takes it again, under token 2. A write still in flight under token 1 is now refused.
+4. The holder takes it again, under token 2. A write still in flight under token 1 is refused.
 5. At t=1600 `node-a`'s lease has run out, and `node-b` takes it under token 3. `handoverCount` counts the change of owner.
 6. A space is not allowed in an id.
 
@@ -225,10 +232,10 @@ Output checked in CI
 </div>
 
 - **`tenantId`** and **`ownerId`** name the tenant and the node taking it. Each is trimmed, and must then start with a letter or digit and hold only letters, digits, `.`, `_`, `:` and `-`, at most 256 bytes. Anything else throws `TenantLeaseError` with the code `invalid_id` before the store is read. A node uses one `ownerId` for every call: two nodes that share one are one owner to the store.
-- **`nowMs`** is the current time in milliseconds, from your clock. The store judges expiry by it and by nothing else: a lease whose `expiresAtMs` is at or before `nowMs` can be taken. Nodes whose clocks disagree therefore disagree on when a lease runs out, and a node whose clock runs ahead takes tenants early. The token still refuses the old owner's writes, so a skewed clock costs availability, not a double write. It must be a non-negative integer, or the call throws `invalid_options`.
+- **`nowMs`** is the current time in milliseconds, from your clock. The store judges expiry by it and by nothing else: a lease whose `expiresAtMs` is at or before `nowMs` can be taken. Nodes whose clocks disagree therefore disagree on when a lease runs out, and a node whose clock runs ahead takes tenants early. The timestamp must be a non-negative integer, or the call throws `invalid_options`.
 - **`ttlMs`** is how long the new lease lasts: its `expiresAtMs` is `nowMs + ttlMs`. The store has no default; a manager passes its own `ttlMs`, 30,000 ms unless you set it. It must be a positive integer, or `invalid_options`.
 
-Every acquire that succeeds issues the tenant's next token, one more than the last, even when the owner already held it: a re-acquire starts a new epoch and fences the owner's own writes under the old token. To keep a lease, renew it instead.
+Every acquire that succeeds issues the tenant's next token, one more than the last, even when the owner already held it. A write that sees the new token cannot use the old one. To keep a lease without issuing a new token, renew it instead.
 
 <details>
 <summary>Source</summary>
@@ -239,7 +246,7 @@ The input is `packages/core/src/harness-os/tenant-lease/types.ts:76-82`, and the
 
 ## TenantLeaseRenewInput
 
-`store.renew(input)` extends a lease the caller still holds. It returns the lease with its new expiry, or `undefined` once `ownerId` and `token` are no longer the store's current ones: the caller has lost the tenant and must stop working for it. A renew never takes a tenant, whether nobody holds it or another owner does.
+`store.renew(input)` extends a lease the caller still holds. It returns the lease with its new expiry, or `undefined` once `ownerId` and `token` do not match the current lease: the caller has lost the tenant and must stop working for it. A renewal cannot acquire a tenant, whether nobody holds it or another owner does.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -284,7 +291,7 @@ Source: `examples/docs/options-rem/ot3/tenant-lease-renew-input/renew.ts#L4-L24`
 </div>
 
 1. The new expiry is `nowMs + ttlMs`.
-2. A renew before the lease ran out: it now expires at t=1900.
+2. A renew before the lease ran out: the new expiry is t=1900.
 3. The lease ran out at t=1900, but nobody took `acme`, so the renew still succeeds.
 4. Another owner cannot renew, even with the current token.
 5. `node-b` took `acme` at t=3600 under token 2, so token 1 is refused.
@@ -305,8 +312,8 @@ Output checked in CI
 </div>
 
 - **`tenantId`** and **`ownerId`** are checked as for an acquire.
-- **`token`** is the token the caller's acquire returned. The store matches the owner and the token together, and a mismatch returns `undefined`, never an error. It must be a positive safe integer, or the call throws `invalid_options`.
-- **`nowMs`** and **`ttlMs`** set the new expiry, `nowMs + ttlMs`, and are checked as for an acquire. The token and `acquiredAtMs` stay as they were. The store does not compare `nowMs` with the old expiry, so an owner whose lease ran out can renew it until another owner takes the tenant.
+- **`token`** is the token the caller's acquire returned. The store matches the owner and the token together, and a mismatch returns `undefined` rather than an error. It must be a positive safe integer, or the call throws `invalid_options`.
+- **`nowMs`** and **`ttlMs`** set the new expiry, `nowMs + ttlMs`, and are checked as for an acquire. The token and `acquiredAtMs` stay as they were. The store does not compare `nowMs` with the old expiry, so an owner whose lease ran out can renew it if no other owner has taken the tenant.
 
 Renew well inside the TTL: a lease that runs out between two renews can be taken in that gap. A manager's heartbeat renews every held lease every `renewIntervalMs`, by default a third of the TTL, at most 10,000 ms.
 
@@ -319,7 +326,7 @@ The input is `packages/core/src/harness-os/tenant-lease/types.ts:84-91`. The SQL
 
 ## TenantLeaseReleaseInput
 
-`store.release(input)` gives a tenant up early. When `ownerId` and `token` are current, the lease's expiry becomes 0, so any owner can take the tenant at once; otherwise nothing changes. It returns nothing, and a release by an owner that no longer holds the tenant is not an error.
+`store.release(input)` gives a tenant up early. When `ownerId` and `token` are current, the lease's expiry becomes 0, so any owner can take the tenant at once; otherwise nothing changes. It returns nothing, and a release by a former holder is not an error.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -364,7 +371,7 @@ Source: `examples/docs/options-rem/ot3/tenant-lease-release-input/release.ts#L3-
 </div>
 
 1. `node-b` does not hold `acme`: nothing changes.
-2. The holder releases: the lease now expires at t=0.
+2. The holder releases: the lease expires at t=0.
 3. The next owner gets token 2. The store keeps the row, so tokens keep rising.
 4. A release under a superseded token changes nothing: `node-b` keeps `acme`.
 
@@ -385,7 +392,7 @@ Output checked in CI
 
 - **`tenantId`**, **`ownerId`** and **`token`** must match the store's current lease, and are checked as for a renew. A release that matches nothing does nothing, so a node that is shutting down can release every tenant it believes it holds, including ones it has already lost.
 
-The row is expired, never deleted. A store that deleted it would give the next owner token 1 again, and a stale owner still holding token 1 could write ([The store contract](#the-store-contract)).
+Release expires the row without deleting it. A store that deleted it would give the next owner token 1 again, and a stale owner still holding token 1 could write ([The store contract](#the-store-contract)).
 
 <details>
 <summary>Source</summary>
@@ -396,7 +403,7 @@ The input is `packages/core/src/harness-os/tenant-lease/types.ts:93-98`. Both st
 
 ## FencedAppendInput
 
-`store.appendFenced(input)` adds one entry to the tenant's journal, and only while `ownerId` and `token` are the store's current ones, checked in the same transaction as the insert. Otherwise it throws `TenantLeaseError` with the code `fenced_out`, whose `currentOwnerId` and `currentToken` name the owner now. A manager's `write(tenantId, payload)` makes this call with the node's owner id and held token.
+`store.appendFenced(input)` adds one entry to the tenant's journal if `ownerId` and `token` match the lease it reads. SQLite checks the lease and inserts in one write transaction. Postgres checks the lease visible to the insert without locking the lease row; see [the Postgres fencing limit](/docs/omega/help/known-issues#multi-host-postgres-tenant-leases-are-experimental). A mismatch throws `TenantLeaseError` with code `fenced_out` and, if the store finds a lease, its `currentOwnerId` and `currentToken`. A manager's `write(tenantId, payload)` makes this call with the node's owner id and held token.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -475,7 +482,7 @@ Output checked in CI
 
 </div>
 
-- **`tenantId`**, **`ownerId`** and **`token`** are the write's authority, checked as for a renew. The store compares the owner and token with its current lease, and not the expiry: an owner whose lease ran out still writes until another owner takes the tenant. A tenant nobody ever held has no current lease, so every write to it is refused, with no `currentOwnerId`.
+- **`tenantId`**, **`ownerId`** and **`token`** are the write's authority, checked as for a renew. The store compares the owner and token with its current lease, and not the expiry: an owner whose lease ran out can still write if another owner has not taken the tenant. A tenant nobody ever held has no current lease, so every write to it is refused, with no `currentOwnerId`.
 - **`nowMs`** becomes the entry's `writtenAtMs`. The store records it as given and does not compare it with the lease. It must be a non-negative integer.
 - **`payload`** is the entry's content, stored as JSON text. The entry the call returns holds your value as you passed it; `readFenced` returns it parsed back from JSON, so a `Date` comes back as a string, as the journal lines show. A value `JSON.stringify` cannot write, such as `undefined` or a `BigInt`, throws `invalid_options` and writes nothing.
 
@@ -568,16 +575,16 @@ The report holds:
 
 ### The store contract
 
-A lease store implements `TenantLeaseStore`, and `createTenantLeaseManager` accepts any object that does. Each method decides and writes in one transaction or one statement: a read followed by a separate write lets two servers act on the same old state.
+A lease store implements `TenantLeaseStore`, and `createTenantLeaseManager` accepts any object that does. A read followed by a separate write lets two servers act on the same old state. The store must check authority and write atomically with respect to lease changes; putting both in one statement is not enough if the check can see a stale lease.
 
 | Member | Must do |
 | --- | --- |
 | `kind` | Name the backend, for errors and reports |
 | `supportsMultiWriter` | Be `true` only when many processes can share the backend; a store private to one process reports `false` |
 | `acquire(input)` | Take a free or expired tenant, or one this owner already holds, under a token higher than any before it; return `undefined` while another owner's lease is live |
-| `renew(input)` | Extend the lease only while `ownerId` and `token` are current; otherwise return `undefined`, and never take the tenant |
+| `renew(input)` | Extend the lease only while `ownerId` and `token` are current; otherwise return `undefined`, without acquiring the tenant |
 | `release(input)` | Expire the lease at once when `ownerId` and `token` are current. Keep the row: a deleted row lets the next acquire issue token 1 again |
-| `read(tenantId)` | Return the current lease, or `undefined` for a tenant never held |
+| `read(tenantId)` | Return the current lease, or `undefined` for a tenant with no lease history |
 | `appendFenced(input)` | Append to the tenant's journal only when `ownerId` and `token` are current, checked in the same transaction as the append; otherwise throw `TenantLeaseError` with the code `fenced_out` |
 | `readFenced(tenantId, afterSeq?)` | Return the journal oldest first, each entry with a `seq` that increases, only those after `afterSeq` when it is given |
 | `close()` | Free the backend's resources; a second call does nothing |
@@ -626,7 +633,7 @@ Source: `examples/docs/deploy/multinode/options/tenant-lease-conformance-options
 
 1. The default label of the report.
 2. The SQLite file store's value, `true`.
-3. A read, then a write: the caller's token is never compared.
+3. A read, then a write: the write skips the token comparison.
 
 Output (checked in CI):
 
@@ -644,7 +651,7 @@ Output checked in CI
 
 </div>
 
-`fenced-write-refused` is the case that matters most: an owner that lost its tenant, and never asked the store again, writes anyway, and the store must refuse. A store whose `release` deletes the row fails `release-enables-immediate-takeover` instead.
+`fenced-write-refused` is the case that matters most: an owner that lost its tenant, without checking the store again, writes anyway, and the store must refuse. A store whose `release` deletes the row fails `release-enables-immediate-takeover` instead.
 
 <details>
 <summary>Source</summary>
@@ -734,9 +741,9 @@ Output checked in CI
 </div>
 
 - **`store`** is the lease store every node shares. A manager does not close it; close it yourself after `close()`.
-- **`ownerId`** is this node's identity in the store. It must be unique among live nodes: two managers with one id are one owner to the store, so the second is never refused with `lease_held`. It takes the tenant under a new token, and the first manager's next write is refused with `fenced_out`. It must start with a letter or digit and hold only letters, digits, `.`, `_`, `:` and `-`, at most 256 bytes, or the manager throws `invalid_id`.
+- **`ownerId`** is this node's identity in the store. It must be unique among live nodes: two managers with one id are one owner to the store, so the second does not receive `lease_held`. It takes the tenant under a new token, and the first manager's next write is refused with `fenced_out`. It must start with a letter or digit and hold only letters, digits, `.`, `_`, `:` and `-`, at most 256 bytes, or the manager throws `invalid_id`.
 - **`ttlMs`** is how long a lease lasts after it was taken or last renewed, 30,000 ms by default. Once it runs out, another node can take the tenant, under the next token. A short TTL moves a crashed node's tenants sooner; it does not make writes safer, because the token decides that.
-- **`renewIntervalMs`** is how often the heartbeat renews every held lease, by default the smaller of 10,000 ms and a third of `ttlMs`. Nothing renews until you call `startHeartbeat()`; `stopHeartbeat()` and `close()` stop it, and the timer does not keep the process alive. It must be below `ttlMs`, or the manager throws `invalid_options`. A renew that throws does not stop the timer; the next tick tries again.
+- **`renewIntervalMs`** is how often the heartbeat renews every held lease, by default the smaller of 10,000 ms and a third of `ttlMs`. Nothing renews before you call `startHeartbeat()`; `stopHeartbeat()` and `close()` stop it, and the timer does not keep the process alive. It must be below `ttlMs`, or the manager throws `invalid_options`. A renew that throws does not stop the timer; the next tick tries again.
 - **`clock`** returns the time in milliseconds for every acquire, renew and write, `Date.now()` by default. Pass one in tests to reach an expiry exactly. It must return a non-negative integer.
 - **`onFenced`** is called with the tenant and the reason when a tenant leaves this node: `fenced` when a write or an acquire finds another owner, `renew_refused` when a renew does, `released` when the node gave it up. Stop work for that tenant when it is called. An error it throws is ignored.
 
@@ -751,7 +758,7 @@ The output shows a renew keeping the lease past its first TTL, the takeover once
 
 ## TenantAdmissionOptions
 
-`createTenantAdmission(options)` answers "may this node serve this tenant now?" before each request, and wraps the lease in a fenced `write`.
+`createTenantAdmission(options)` answers "may this node serve this tenant?" before each request, and wraps the lease in a fenced `write`.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -817,7 +824,14 @@ Output checked in CI
 
 ## TenantRouterOptions
 
-`createTenantRouter(options)` returns a `node:http` request handler that forwards `/tenants/<id>/…` to a node and follows one `409 lease_held` to the owner it names. `examples/multinode/router.mjs` runs it as a server.
+`createTenantRouter(options)` returns a `TenantRouter` object. Its `handler` is a `node:http` request handler that forwards `/tenants/<id>/…` to a node and follows one `409 lease_held` to the owner it names; pass `router.handler` to `createServer`. `examples/multinode/router.mjs` runs it as a server.
+
+<details>
+<summary>Source</summary>
+
+`packages/core/src/harness-os/tenant-lease/router.ts:94-99` declares the returned object and its handler; `packages/core/src/harness-os/tenant-lease/router.ts:305` returns it. `examples/multinode/router.mjs:86` passes `router.handler` to `createServer`.
+
+</details>
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -827,6 +841,7 @@ Output checked in CI
 | `maxBodyBytes` | `number` | No | `1000000` | Hard cap on a buffered request body. Default 1_000_000 bytes (matches the reference node). |
 | `maxPeekBytes` | `number` | No | `65536` | Cap on how much of a 409 body is buffered to read `currentOwnerId`. Default 65_536. |
 | `upstreamTimeoutMs` | `number` | No | `30000` | Per-upstream-attempt timeout. Default 30_000ms. |
+| `upstreamTrustedCa` | `SecureContextOptions["ca"]` | No | — | Trusted PEM CA certificates for HTTPS upstreams, replacing Node's default CA set. Verification stays enabled. |
 | `chooseInitialNode` | `(tenantId, nodeNames) => …` | No | `defaultInitialTenantNode` | Which node to try first for a tenant with no cached owner, and so where a free tenant lands. Returns a node name from the list. Default `defaultInitialTenantNode` (a stable hash). When another node holds the tenant, the router follows that node's 409 to the owner. |
 
 <CodeBlock title={"examples/docs/deploy/multinode/options/tenant-router-options/routing.ts"} language="ts">
@@ -853,7 +868,7 @@ Source: `examples/docs/deploy/multinode/options/tenant-router-options/routing.ts
 </div>
 
 1. Each node's name is its owner id: the name a `409` uses.
-2. Always tries `node-b` first, to show a follow.
+2. Each request tries `node-b` first, to show a follow.
 3. Remembers an owner learned from a successful write for a minute.
 4. Refuses a body over 64 bytes with `413`.
 5. A node silent for 5 seconds counts as down.
@@ -914,31 +929,32 @@ Output checked in CI
 </div>
 
 - **`nodes`** lists every node the router may send a request to first. Each name must be the node's owner id, because a `409` names the owner by id. An empty list, or a node with no name, throws.
-- **`resolveEndpoint`** maps a node id to a URL, for owners the list does not name, such as nodes from a registry. The router asks it for every node it dials, the first hop included, and a URL it returns wins over `nodes`. When it returns `undefined`, the router looks the id up in `nodes`; for an owner in neither, it passes the `409` back unchanged.
+- **`resolveEndpoint`** maps a node id to a URL, for owners the list does not name, such as nodes from a registry. The router asks it for every node it dials, the first hop included, and a URL it returns wins over `nodes`. When it returns `undefined`, the router looks the id up in `nodes`; for an owner in neither, it returns the original `409`.
 - **`chooseInitialNode`** picks the first node for a tenant with no remembered owner, by default `defaultInitialTenantNode`, a stable hash of the tenant id over the node names. A name that is not in `nodes` falls back to the hash.
-- **`ownerCache`** remembers the owner a successful write went to, so the next request for that tenant goes straight there. Without it the router remembers nothing. Any `409`, and any node that cannot be reached, drops the tenant's entry, so a stale entry costs a hop and never a wrong answer. Reads never fill it, because any node answers a journal read.
+- **`ownerCache`** remembers the owner a successful write went to, so the next request for that tenant goes straight there. Without it the router remembers nothing. Any `409`, and any node that cannot be reached, drops the tenant's entry, so a stale entry costs a hop without changing the answer. Reads do not populate the cache, because any node answers a journal read.
 - **`maxBodyBytes`** is the largest request body the router buffers, 1,000,000 bytes by default. A larger body gets `413 {"error":"payload_too_large"}`, and no node sees it.
 - **`maxPeekBytes`** is how much of a `409` body the router reads to find the owner, 65,536 bytes by default. A larger `409` is not followed: the client receives it whole, with `hops` 1, and can read the owner itself. Keep it above the size of your nodes' refusals.
-- **`upstreamTimeoutMs`** is how long a connection to one node may stay silent, 30,000 ms by default. It restarts whenever bytes arrive, so it does not bound a whole answer: a node that keeps sending slowly is never cut off by it. A node that stays silent that long before it answers is treated like one that is down: the router tries one other node, then answers `502 {"error":"bad_gateway"}`. When the owner a `409` named does not answer, the router returns that `409` instead.
+- **`upstreamTimeoutMs`** is how long a connection to one node may stay silent, 30,000 ms by default. It restarts whenever bytes arrive, so it does not bound a whole answer: the connection stays open if each gap between bytes is shorter than the timeout. A node that stays silent that long before it answers is treated like one that is down: the router tries one other node, then answers `502 {"error":"bad_gateway"}`. When the owner a `409` named does not answer, the router returns that `409` instead.
+- **`upstreamTrustedCa`** supplies PEM CA certificates for HTTPS upstreams, replacing Node's default CA set rather than extending it. When omitted, HTTPS uses Node's default trust configuration; plain HTTP ignores this option. Set it when your nodes use certificates signed by a private CA, and include every CA needed by the HTTPS endpoints the router may dial. Certificate verification stays enabled, and an untrusted certificate makes that upstream attempt fail. If the first attempt fails, the router tries one other default node when available, then returns `502 {"error":"bad_gateway"}` if neither can be reached. If TLS fails while following a `409 lease_held` to its named owner, the router returns the original `409`.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `name` | `string` | Yes | — | The node's id - the same string the node uses as OMEGA_NODE_ID / lease ownerId. |
 | `url` | `string` \| `URL` | Yes | — | Base URL of that node's HTTP listener, e.g. `http://127.0.0.1:8081`. |
 
-`name` is the node's owner id, and `url` the base URL of its listener; the router appends the request's path to it.
+`name` is the node's owner id, and `url` the base URL of its listener; the router appends the request's path to it. The router keeps the path of that base URL: with `http://node-a:8080/v1`, a request to `/tenants/a/work` is forwarded to `http://node-a:8080/v1/tenants/a/work`. Trailing slashes on the base are trimmed, and the request's query string is kept. The client-side routed fetch composes paths the same way.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `ttlMs` | `number` | Yes | — | How long a learned \{tenant -> owner\} hint stays live. 0 disables the cache. |
 | `maxEntries` | `number` | No | — | Bound on remembered tenants; the oldest entry is evicted first. Default 10_000. |
 
-`ttlMs` is how long a remembered owner stays valid; `0` turns the cache off, the same as no `ownerCache`. `maxEntries` bounds how many tenants it remembers, 10,000 by default. When the cache is full, a new tenant replaces the one remembered longest ago, whose next request starts from the first hop again. `router.ownerCacheSize()` reports how many it holds. An owner reached only through `resolveEndpoint` is remembered, but never tried first: a first hop is always a name in `nodes`.
+`ttlMs` is how long a remembered owner stays valid; `0` turns the cache off, the same as no `ownerCache`. `maxEntries` bounds how many tenants it remembers, 10,000 by default. When the cache is full, a new tenant replaces the one remembered longest ago, whose next request starts from the first hop again. `router.ownerCacheSize()` reports how many it holds. An owner reached only through `resolveEndpoint` is remembered, but cannot be the first hop: the router selects that hop from `nodes`.
 
 <details>
 <summary>Source</summary>
 
-`packages/core/src/harness-os/tenant-lease/router.ts:53-89` declares the options; `packages/core/src/harness-os/tenant-lease/router.ts:112-160` applies the defaults and runs the cache; `packages/core/src/harness-os/tenant-lease/router.ts:174-256` routes a request; `packages/core/src/harness-os/tenant-lease/router.ts:258-279` fills the cache only from a successful write and picks the first hop; `packages/core/src/harness-os/tenant-lease/router-upstream.ts:48-129` reads a `409` up to `maxPeekBytes`, and passes the timeout to `node:http` as the socket's idle timeout (`packages/core/src/harness-os/tenant-lease/router-upstream.ts:64-73`, `packages/core/src/harness-os/tenant-lease/router-upstream.ts:121-123`). `routing.test.ts` also checks a router with no `ownerCache`, `maxEntries: 1`, `ttlMs: 0`, a read, a silent node, and a node that sends its answer slowly past the timeout. `resolve-endpoint.test.ts` checks a `resolveEndpoint` URL on the first hop, an owner that neither source knows, a remembered owner outside `nodes`, and the default `maxPeekBytes`.
+`packages/core/src/harness-os/tenant-lease/router.ts:54-92` declares the options; `packages/core/src/harness-os/tenant-lease/router.ts:115-163` applies the defaults and runs the cache; `packages/core/src/harness-os/tenant-lease/router.ts:177-259` routes a request; `packages/core/src/harness-os/tenant-lease/router.ts:261-282` fills the cache only from a successful write and picks the first hop; `packages/core/src/harness-os/tenant-lease/router-upstream.ts:50-146` reads a `409` up to `maxPeekBytes`, and passes the timeout to the HTTP or HTTPS request as the socket's idle timeout (`packages/core/src/harness-os/tenant-lease/router-upstream.ts:64-82`, `packages/core/src/harness-os/tenant-lease/router-upstream.ts:138-140`). The same request options build the upstream path from the base URL's path, without trailing slashes, plus the request's path and query; `packages/core/src/harness-os/tenant-lease/routed-fetch.ts:65-76` composes the client-side path the same way. `routing.test.ts` also checks a router with no `ownerCache`, `maxEntries: 1`, `ttlMs: 0`, a read, a silent node, and a node that sends its answer slowly past the timeout. `resolve-endpoint.test.ts` checks a `resolveEndpoint` URL on the first hop, an owner that neither source knows, a remembered owner outside `nodes`, and the default `maxPeekBytes`.
 
 </details>
 
@@ -983,7 +999,7 @@ Source: `examples/docs/deploy/multinode/options/routed-fetch-init/follow-refusal
 </div>
 
 1. The path under `/tenants/acme/`: `work` or `journal`.
-2. Sent unchanged to each node asked, so a follow sends the same body again.
+2. Sent verbatim to each node contacted, so a follow sends the same body again.
 3. Asks `node-b` first.
 4. The `fetch` to use; the test passes a stand-in.
 5. Passed to every request.
@@ -1004,7 +1020,7 @@ The first argument names the nodes, either as `{ "node-a": url }` or as a list o
 
 ## HarnessOsMemoryPostgresOptions
 
-A harness keeps its memory event log in `memory/events.jsonl` under its `rootDir`, on the node's own disk. `memory.postgresEventLog` keeps it in a Postgres table instead. The log then outlives a node whose disk does not, such as a container, and a replacement node can load it. Pass it to `defineHarness` or `createHarnessOs` as `memory: { postgresEventLog }`; [HarnessOsMemoryOptions](/docs/omega/orchestration/governed-processes-options#harnessosmemoryoptions) lists the other memory options. The harness hands these fields unchanged to `createMemoryPostgresEventStore`, described on [Event log](/docs/omega/memory/event-log#memorypostgreseventstoreoptions).
+A harness keeps its memory event log in `memory/events.jsonl` under its `rootDir`, on the node's own disk. `memory.postgresEventLog` keeps it in a Postgres table instead. The log then outlives a node whose disk does not, such as a container, and a replacement node can load it. Pass it to `defineHarness` or `createHarnessOs` as `memory: { postgresEventLog }`; [HarnessOsMemoryOptions](/docs/omega/orchestration/governed-processes-options#harnessosmemoryoptions) lists the other memory options. The harness passes these fields directly to `createMemoryPostgresEventStore`, described on [Event log](/docs/omega/memory/event-log#memorypostgreseventstoreoptions).
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1087,7 +1103,7 @@ Source: `examples/docs/options-rem/ot3/harness-os-memory-postgres-options/event-
 5. The `psql` to run. The test passes a stand-in that records its arguments, its environment and its input.
 6. The start is refused with `memory.postgresEventLog requires rootDir.`; with `sqliteEventLogPath` as well, with `memory cannot configure both SQLite and Postgres event-log backends.`
 
-- **`client`** is your own synchronous driver: `query(sql, params)` returns one object per row, and `close()` is optional. When the harness starts, the store creates the schema, the table and its indexes if they are missing, then loads every event in order with one `SELECT` of `payload_json`. Each new event is one `INSERT`. With a `client`, `connectionString` and `psqlCommand` are ignored.
+- **`client`** is your own synchronous driver: `query(sql, params)` returns one object per row, and `close()` is optional. When the harness starts, the store creates the schema, the table and its indexes, and the one-row `<table>_anchor` table that holds the chain head, if they are missing. It then loads every event in order with one `SELECT` of `payload_json` and reads the anchor row to check the chain against it. Each new event is one `INSERT` into the table, followed by an upsert of the anchor row. Your driver keeps the two tables apart: an anchor `SELECT` answered with event rows fails the check. With a `client`, `connectionString` and `psqlCommand` are ignored.
 - **`connectionString`** is for the built-in bridge, which runs one `psql` per statement. The bridge takes the password out of the string and passes it as `PGPASSWORD`, and sends the SQL on standard input, so neither the password nor event content appears on a command line. Without a `client` it is required: an empty one fails the start with `MEV_INVALID_PERSISTENCE`.
 - **`psqlCommand`** is the `psql` program, `psql` on the `PATH` when omitted. Give an absolute path when a service manager's `PATH` is not reliable. A statement that fails becomes `MEV_INVALID_PERSISTENCE`, with `psql`'s own message.
 - **`schema`** and **`table`** name the table, `public` and `omega_memory_events` when omitted. Each must match `[A-Za-z_][A-Za-z0-9_]*`, or the start fails with `MEV_INVALID_PERSISTENCE` before any SQL runs.
@@ -1097,7 +1113,7 @@ Each harness needs a table of its own; set `schema` or `table` to give it one. T
 <details>
 <summary>Source</summary>
 
-The options are `packages/core/src/harness-os/runtime/types.ts:141-168`. The harness refuses `postgresEventLog` without `rootDir` and alongside SQLite (`packages/core/src/harness-os/runtime/create-harness-os.ts:304-312`), and passes the options to `createMemoryPostgresEventStore` (`packages/core/src/harness-os/runtime/create-harness-os.ts:452-467`). The store applies the defaults, checks the names and builds the bridge when there is no `client` (`packages/memory/src/event-log/postgres-store.ts:74-88`, `packages/memory/src/event-log/postgres-store.ts:403-417`); it loads the events in `event_seq` order (`packages/memory/src/event-log/postgres-store.ts:90-93`) and inserts one row per event (`packages/memory/src/event-log/postgres-store.ts:140-195`) into a table whose primary key is `event_seq` (`packages/memory/src/event-log/postgres-store.ts:201-205`). The bridge passes the password as `PGPASSWORD` and the SQL on standard input (`packages/memory/src/event-log/postgres-store.ts:254-290`). The log numbers each event from its own counter (`packages/memory/src/event-log/event-log.ts:312`, `packages/memory/src/event-log/event-log.ts:406`). The test checks the table every statement names, the one row, the reload, that no JSONL file is written, and the stand-in `psql`'s arguments, password variable and SQL.
+The options are `packages/core/src/harness-os/runtime/types.ts:141-168`. The harness refuses `postgresEventLog` without `rootDir` and alongside SQLite (`packages/core/src/harness-os/runtime/create-harness-os.ts:304-312`), and passes the options to `createMemoryPostgresEventStore` (`packages/core/src/harness-os/runtime/create-harness-os.ts:452-467`). The store applies the defaults, checks the names and builds the bridge when there is no `client` (`packages/memory/src/event-log/postgres-store.ts:86-103`, `packages/memory/src/event-log/postgres-store.ts:471-485`); it loads the events in `event_seq` order (`packages/memory/src/event-log/postgres-store.ts:105-108`) and inserts one row per event (`packages/memory/src/event-log/postgres-store.ts:155-210`) into a table whose primary key is `event_seq` (`packages/memory/src/event-log/postgres-store.ts:250-254`), and reads and replaces the chain head in `<table>_anchor` (`readAnchor`, `writeAnchor` and the setup in the same file). The bridge passes the password as `PGPASSWORD` and the SQL on standard input (`packages/memory/src/event-log/postgres-store.ts:322-358`). The log numbers each event from its own counter (`packages/memory/src/event-log/event-log.ts:476`, `packages/memory/src/event-log/event-log.ts:652`). The test checks the table every statement names, the one event row and the one anchor row, the reload, that no JSONL file is written, and the stand-in `psql`'s arguments, password variable and SQL.
 
 </details>
 
@@ -1121,4 +1137,4 @@ a crash, a takeover and a fenced restart.
 
 ---
 
-*Generated from `docs/public-docs/deploy/multinode-options.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/deploy/multinode-options.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

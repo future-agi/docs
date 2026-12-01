@@ -14,7 +14,7 @@ Demonstrates: [Ingestion](/docs/omega/memory/ingestion) · [Answer questions ove
 
 A question-answering agent works over a company's own documents: an employee handbook in Markdown, an office list in CSV and an intranet page in HTML, all in one tenant's memory. The answer quotes a rule and cites the chunk it came from, and your code resolves that citation to the document, the section and the character span.
 
-Ingestion splits each source by its structure, binds every chunk to the company and records where it came from. Ingestion and recall need no model. The keyless run's scripted model quotes only what it finds in its memory context.
+Ingestion splits each source by its structure, binds every chunk to the company and records where it came from. Ingestion and search need no model. The keyless run's scripted model quotes only what it finds in its memory context.
 
 ## When to use
 
@@ -75,7 +75,7 @@ OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/26
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/26-document-qa-rag/index.mjs
 ```
 
-The live run makes one model call and refuses a second. The `ingested` lines and the recalled chunks are the same as in the keyless run. A `source:` line is printed only when the live model copies a `[mem:…]` tag from its context into the answer, as its instructions ask.
+The live run is capped at three model calls and refuses a fourth: room for the recall's extra call, one retry of it if its reply cannot be used, and the answer. The `ingested` lines are the same as in the keyless run. The recalled chunks can differ if the live model's selection keeps other chunks. A `source:` line is printed only when the live model copies a `[mem:…]` tag from its context into the answer, as its instructions ask.
 
 </Tab>
 
@@ -155,12 +155,12 @@ What ingestion does to each source:
 
 Every chunk becomes an org-scoped record with `orgId: "acme"`, `kind: "semantic"` and `importance: 0.6`. Its `metadata.ingest` block holds `documentId`, `chunkIndex`, `chunkTotal`, `headingPath`, `charStart`, `charEnd`, `sourceUri`, `channel` and `actor`.
 
-Before writing, ingestion deletes the chunks of any earlier ingest of the same document id and tenant. Re-ingesting an edited handbook replaces its three chunks instead of adding three more.
+Ingestion stores every new chunk before deleting the chunks of an earlier ingest with the same document id and tenant. Re-ingesting an edited handbook replaces its three chunks instead of adding three more; both versions can be visible briefly during replacement.
 
 <details>
 <summary>Source</summary>
 
-The binding and provenance checks: `packages/memory/src/ingest/pipeline.ts:117-144`, `packages/memory/src/ingest/pipeline.ts:172-192`. The default connectors: `packages/memory/src/ingest/connector-registry.ts:40-42`, used by `ingestMemorySource`: `packages/memory/src/ingest/connector-registry.ts:114-118`. Replacing earlier chunks: `packages/memory/src/ingest/pipeline.ts:249-256`. The chunk record and its metadata: `packages/memory/src/ingest/pipeline.ts:281-295`, `packages/memory/src/ingest/pipeline.ts:382-421`, with the default importance at `packages/memory/src/ingest/types.ts:169`.
+The binding and provenance checks: `packages/memory/src/ingest/pipeline.ts:134-168`, `packages/memory/src/ingest/pipeline.ts:170-193`. The default connectors: `packages/memory/src/ingest/connector-registry.ts:40-42`, used by `ingestMemorySource`: `packages/memory/src/ingest/connector-registry.ts:114-118`. Selecting earlier chunks: `packages/memory/src/ingest/pipeline.ts:313-320`; deleting them after the new chunks are stored: `packages/memory/src/ingest/pipeline.ts:375`. The chunk record and its metadata: `packages/memory/src/ingest/pipeline.ts:347-370`, `packages/memory/src/ingest/pipeline.ts:451-490`, with the default importance at `packages/memory/src/ingest/types.ts:203`.
 
 </details>
 
@@ -196,12 +196,12 @@ Source: `examples/cookbook/26-document-qa-rag/index.mjs#L67-L83` · Tested by: `
 
 </div>
 
-The policy recalls `org` scope only and sets neither write flag, so employees' questions never end up in the knowledge base. The run's `orgId` is the tenant key: an org-scoped record is recalled only when the query's `orgId` matches, so a run for `globex` is shown none of Acme's chunks.
+The policy recalls `org` scope only and sets neither write flag, so employees' questions never end up in the knowledge base. The run's `orgId` is the tenant key: an org-scoped record is recalled only when the query's `orgId` matches, so a run for `globex` is shown none of Acme's chunks. An agent's recall makes one extra model call, charged to you, when more memories match than it keeps; the call reads the question and up to 100 matching memories. Turn it off with retrieval: \{ answerTimeSelection: false \}.
 
 <details>
 <summary>Source</summary>
 
-The org-scope rule: `packages/memory/src/stores/memory.ts:10604-10609`.
+The org-scope rule: `packages/memory/src/stores/memory.ts:11351-11356`.
 
 </details>
 
@@ -209,8 +209,13 @@ The org-scope rule: `packages/memory/src/stores/memory.ts:10604-10609`.
 
 <CodeBlock title={"examples/cookbook/26-document-qa-rag/index.mjs"} language="js">
 
-```js title="examples/cookbook/26-document-qa-rag/index.mjs#L85-L99"
-// 3. The scripted model quotes the expense rule it finds in its memory context and cites the chunk.
+```js title="examples/cookbook/26-document-qa-rag/index.mjs#L85-L108"
+// 3. The scripted model answers two kinds of call. When more chunks match the question than topK keeps,
+//    the agent's recall first asks the model which to keep, naming the candidates m1, m2, ... in the
+//    order recall ranked them. The scripted reply keeps the first three. The answer call then quotes the
+//    expense rule it finds in its memory context and cites the chunk.
+export const isSelection = (request) => request.agent.id === "omega-memory-selector";
+
 export function memoryContext(request) {
   const system = request.messages.find((message) => message.role === "system")?.content ?? "";
   const at = system.indexOf("Memory context");
@@ -222,8 +227,12 @@ export function answerFromContext(request) {
   return rule ? `${rule[2]} [${rule[1]}]` : "The handbook I was given does not answer that.";
 }
 
+export function scriptedReply(request) {
+  return isSelection(request) ? "[m1]\n[m2]\n[m3]" : answerFromContext(request);
+}
+
 export function createModel() {
-  return liveOrScripted({ scripted: { id: "scripted-handbook-qa", turns: [answerFromContext] }, maxCalls: 1 });
+  return liveOrScripted({ scripted: { id: "scripted-handbook-qa", turns: [scriptedReply, scriptedReply] }, maxCalls: 3 });
 }
 ```
 
@@ -231,16 +240,16 @@ export function createModel() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/cookbook/26-document-qa-rag/index.mjs#L85-L99` · Tested by: `examples/cookbook/26-document-qa-rag/index.test.mjs`
+Source: `examples/cookbook/26-document-qa-rag/index.mjs#L85-L108` · Tested by: `examples/cookbook/26-document-qa-rag/index.test.mjs`
 
 </div>
 
-The runtime puts the recalled chunks in the system message, best first, one line each. The first line reads:
+The question matches more chunks than `topK: 3` keeps, so the recall's extra model call comes first, and the scripted reply keeps the top three in recall's order. The answer call then gets the kept chunks in its system message, one line each, best first, each with `t=` (the record's own date). The first line reads:
 
-Example output (yours will differ: the `mem_…` id is new on every run):
+Example output (yours differs: the `mem_…` id, the date and the time are new on every run):
 
 ```text
-- [mem:mem_d948f24b-…] [org/semantic] score=9.60 reason=org semantic tags:employee handbook,acme employee handbook,expenses Expenses up to $500 need no approval. Expenses over $500 need director approval before you pay.
+- [mem:mem_d948f24b-…] [org] t=<date> recorded-at=<time> Expenses up to $500 need no approval. Expenses over $500 need director approval before you pay.
 ```
 
 The `[mem:<id>]` tag at the start of each line is the citation handle. The scripted model copies it after the sentence it quotes, and a live model is asked to do the same.
@@ -249,7 +258,7 @@ The `[mem:<id>]` tag at the start of each line is the citation handle. The scrip
 
 <CodeBlock title={"examples/cookbook/26-document-qa-rag/index.mjs"} language="js">
 
-```js title="examples/cookbook/26-document-qa-rag/index.mjs#L101-L117"
+```js title="examples/cookbook/26-document-qa-rag/index.mjs#L110-L126"
 // 4. Resolve each [mem:...] citation in the answer to the chunk the run recalled, and from there to
 //    the document, the section and the character span it came from.
 export function citedSources(result) {
@@ -273,7 +282,7 @@ export function citedSources(result) {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/cookbook/26-document-qa-rag/index.mjs#L101-L117` · Tested by: `examples/cookbook/26-document-qa-rag/index.test.mjs`
+Source: `examples/cookbook/26-document-qa-rag/index.mjs#L110-L126` · Tested by: `examples/cookbook/26-document-qa-rag/index.test.mjs`
 
 </div>
 
@@ -284,7 +293,7 @@ For a connector source, the offsets index the text the connector assembled, not 
 <details>
 <summary>Source</summary>
 
-The source-unit metadata a connector adds: `packages/memory/src/ingest/pipeline.ts:361-380`.
+The source-unit metadata a connector adds: `packages/memory/src/ingest/pipeline.ts:436-456`.
 
 </details>
 
@@ -292,7 +301,7 @@ The source-unit metadata a connector adds: `packages/memory/src/ingest/pipeline.
 
 <CodeBlock title={"examples/cookbook/26-document-qa-rag/index.mjs"} language="js">
 
-```js title="examples/cookbook/26-document-qa-rag/index.mjs#L119-L124"
+```js title="examples/cookbook/26-document-qa-rag/index.mjs#L128-L133"
 // 5. See the context before any model does: search the tenant's chunks and pack them the way recall
 //    does, optionally under a token budget.
 export async function previewContext(store, question, { orgId = "acme", topK = 3, tokenBudget } = {}) {
@@ -305,15 +314,15 @@ export async function previewContext(store, question, { orgId = "acme", topK = 3
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/cookbook/26-document-qa-rag/index.mjs#L119-L124` · Tested by: `examples/cookbook/26-document-qa-rag/index.test.mjs`
+Source: `examples/cookbook/26-document-qa-rag/index.mjs#L128-L133` · Tested by: `examples/cookbook/26-document-qa-rag/index.test.mjs`
 
 </div>
 
-`buildContextPack` keeps results in rank order until `maxEntries` or the token budget runs out, and always keeps the first. `renderContextPack` produces the block the model sees. `previewContext` lists the same chunks, in the same order, as the runtime's own recall. With `tokenBudget: 30`, only the Expenses chunk is kept, and the block ends with `Omitted memories due to budget: 2`.
+`buildContextPack` keeps results in rank order until `maxEntries` or the token budget runs out, and always keeps the first. `renderContextPack` produces the block the model sees. `previewContext` lists the chunks the store ranks highest, in order. The agent's own recall also weighs recency and usage decay, so its kept chunks after the first can differ; the Expenses chunk leads in both. With `tokenBudget: 30`, only the Expenses chunk is kept, and the block ends with `Omitted memories due to budget: 2`.
 
 <CodeBlock title={"examples/cookbook/26-document-qa-rag/index.mjs"} language="js">
 
-```js title="examples/cookbook/26-document-qa-rag/index.mjs#L128-L141"
+```js title="examples/cookbook/26-document-qa-rag/index.mjs#L137-L150"
 if (isMain(import.meta.url)) {
   // BM25 is opt-in per store: rank by how rare the matched words are, not only how many match.
   const store = new InMemoryMemoryStore({ lexical: true });
@@ -334,16 +343,16 @@ if (isMain(import.meta.url)) {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/cookbook/26-document-qa-rag/index.mjs#L128-L141` · Tested by: `examples/cookbook/26-document-qa-rag/index.test.mjs`
+Source: `examples/cookbook/26-document-qa-rag/index.mjs#L137-L150` · Tested by: `examples/cookbook/26-document-qa-rag/index.test.mjs`
 
 </div>
 
-`{ lexical: true }` turns on the store's BM25 leg, which is off by default. Each result then carries its BM25 signals: for this question, the top result reports `mode: "bm25"` and the matched terms `approval` and `need`. Term statistics are computed over the records the query may see, so another tenant's documents never change this tenant's ranking.
+`{ lexical: true }` turns on the store's BM25 leg, which is off by default. Each result then carries its BM25 signals: for this question, the top result reports `mode: "bm25"` and the matched terms `approv`, `expens` and `need`: the BM25 leg stems words. Term statistics are computed over the records the query may see, so another tenant's documents never change this tenant's ranking.
 
 <details>
 <summary>Source</summary>
 
-`buildContextPack`: `packages/memory/src/stores/memory.ts:4302-4319`. The store's `lexical` option: `packages/memory/src/stores/memory.ts:262-273`, off by default: `packages/memory/src/memory-lexical-default.ts:149`.
+`buildContextPack`: `packages/memory/src/stores/memory.ts:4734-4751`. The store's `lexical` option: `packages/memory/src/stores/memory.ts:324-335`, off by default: `packages/memory/src/memory-lexical-default.ts:136`.
 
 </details>
 
@@ -351,7 +360,7 @@ Source: `examples/cookbook/26-document-qa-rag/index.mjs#L128-L141` · Tested by:
 
 <Warning title={"Limits"}>
 
-- Recall matches words exactly, with no stemming: `What is the expense limit?` does not match `Expenses`, and its top result is the IT page, whose only matched term is `the`. Pass an [`embedder`](/docs/omega/memory/embeddings) to the store for recall by meaning ([known issue](/docs/omega/help/known-issues#recall-does-no-stemming-by-default)).
+- Recall matches words and their stems, not meaning: `What is the spending limit?` does not match `Expenses`, and its top result is the IT page, whose only matched term is `the`. Pass an [`embedder`](/docs/omega/memory/embeddings) to the store for recall by meaning ([known issue](/docs/omega/help/known-issues#recall-matches-words-not-meaning)).
 - The model can cite any id. Check citations against `result.memoriesRecalled`, never against the whole store.
 - Ingestion screens chunks with the default write gate: a chunk holding a key of a known shape refuses the document, personal data is masked, and other secrets pass ([known issue](/docs/omega/help/known-issues#some-memory-writes-are-not-screened)).
 - A re-ingest removes the old chunks and scrubs their text from the operation log of a store with `redactMemoryOperations`, such as this recipe's. With another store, run `verifiablyDeleteMemory` on them first to erase it.
@@ -361,8 +370,8 @@ Source: `examples/cookbook/26-document-qa-rag/index.mjs#L128-L141` · Tested by:
 
 ## Try this
 
-- Ask `What is the expense limit?`. Nothing is stemmed, so the Expenses chunk is not recalled and the scripted model answers `The handbook I was given does not answer that.`
-- Pass `orgId: "globex"` to `askHandbook`. The run is shown no memory and gets the same reply.
+- Ask `What is the spending limit?`. `spending` shares no word or stem with `Expenses`, so the chunk is not recalled and the scripted model answers `The handbook I was given does not answer that.` `What is the expense limit?` does recall it.
+- Pass `orgId: "globex"` to `askHandbook`. The run is shown no memory record, only the runtime's line for an empty recall, and gets the same reply.
 - Ingest the handbook again with the Expenses rule changed to `$900` and `VP approval`. The store still holds six records, and the next answer quotes the new rule.
 
 ## Next
@@ -389,4 +398,4 @@ why each record was recalled, term by term.
 
 ---
 
-*Generated from `examples/cookbook/26-document-qa-rag/README.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `examples/cookbook/26-document-qa-rag/README.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

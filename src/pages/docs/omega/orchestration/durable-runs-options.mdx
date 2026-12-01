@@ -17,16 +17,17 @@ Every option that durable-run workers, submissions, resumes and claims accept, a
 
 ### DurableRunWorkerOptions
 
-`new DurableRunWorker(options)` claims queued runs from its controller's store and runs them. `run()` loops until a stop rule fires and returns what it did; `runOnce()` claims and runs one run, or returns `undefined`.
+`new DurableRunWorker(options)` claims queued runs from its controller's store and runs them. `run()` loops and stops when a stop rule fires, then returns what it did; `runOnce()` claims and runs one run, or returns `undefined`.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
+| `retry` | `DurableRunRetryOptions` | No | — | Retry policy; a policy already stored on the run takes precedence over worker defaults. |
 | `controller` | `DurableRunController` | Yes | — | The controller whose queued runs the worker takes. |
 | `workerId` | `string` | No | — | This worker's id, recorded on every run it takes. Default: a generated `worker_…` id. |
 | `pollIntervalMs` | `number` | No | — | How long `run()` waits between polls when the queue is empty. Default: 1000 ms; values under 50 are raised to 50. |
 | `idleTimeoutMs` | `number` | No | — | `run()` stops with `idle-timeout` once the queue is empty and this many ms have passed since it started. With neither this nor `maxRuns`, `run()` stops (`idle`) the first time the queue is empty. |
 | `maxRuns` | `number` | No | — | `run()` stops with `max-runs` after dispatching this many runs. Default: no limit. |
-| `recoverStaleAfterMs` | `number` | No | — | Passed to every `dispatchNext`: re-queue a `running` run whose latest valid `updatedAt` or `startedAt` is at least this many ms old. Default: no recovery. |
+| `recoverStaleAfterMs` | `number` | No | — | Passed to every `dispatchNext`: re-queue a `running` run whose latest valid `updatedAt` or `startedAt` is at least this many ms old. With 30 ms or more, the worker's own runs heartbeat at least every third of it, so a worker with the same value does not recover them. Default: no recovery. |
 | `metadata` | `JsonObject` | No | — | Free-form JSON merged into the metadata of every run this worker claims. |
 
 <CodeBlock title={"examples/docs/orchestration/durable-runs/options/durable-run-worker-options/stopping.ts"} language="ts">
@@ -74,17 +75,17 @@ When a worker stops:
 | Options | It stops | `stoppedReason` |
 | --- | --- | --- |
 | neither `maxRuns` nor `idleTimeoutMs` | at its first empty poll | `idle` |
-| `maxRuns` only | after `maxRuns` runs; it keeps polling an empty queue until then | `max-runs` |
+| `maxRuns` only | after `maxRuns` runs; it keeps polling an empty queue before that | `max-runs` |
 | `idleTimeoutMs`, with or without `maxRuns` | at the first empty poll that long after it started, or after `maxRuns` runs | `idle-timeout` or `max-runs` |
 
-`controller` is required. `workerId` defaults to a new `worker_…` id; set it to something you can find in the records, such as a host name. `pollIntervalMs` is the wait between empty polls, 1,000 ms by default and at least 50. The `maxRuns`-only case is the one to watch: with fewer runs queued than `maxRuns`, the worker never stops. Pass `idleTimeoutMs: 0` for a one-shot drain that also caps the count. `metadata` is merged into each claimed run's metadata, so keep it small and stable.
+`controller` is required. `workerId` defaults to a new `worker_…` id; set it to something you can find in the records, such as a host name. `pollIntervalMs` is the wait between empty polls, 1,000 ms by default and at least 50. The `maxRuns`-only case is the one to watch: with fewer runs queued than `maxRuns`, the worker does not stop at any point. Pass `idleTimeoutMs: 0` for a one-shot drain that also caps the count. `metadata` is merged into each claimed run's metadata, so keep it small and stable.
 
 `recoverStaleAfterMs` makes the worker, before each claim, put back to `queued` one `running` run whose latest valid `updatedAt` or `startedAt` is at least that many ms old; [When a worker dies](/docs/omega/orchestration/durable-runs#when-a-worker-dies-stale-recovery) shows it and its risks. Off by default.
 
 <details>
 <summary>Source</summary>
 
-`packages/core/src/runs.ts:264-293`, `packages/core/src/runs.ts:1023-1093`.
+`packages/core/src/runs.ts:405-436`, `packages/core/src/runs.ts:1540-1615`.
 
 </details>
 
@@ -96,6 +97,7 @@ When a worker stops:
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
+| `retry` | `DurableRunRetryOptions` | No | — | Retry policy; a policy already stored on the run takes precedence over worker defaults. |
 | `paused` | `boolean` | No | `false` | Create the run `paused` instead of `queued`: no worker picks it up until `resume`. `start` then returns without dispatching. Default: `false`. |
 | `reason` | `string` | No | — | Why, recorded on the `run.queued` event and, for a paused run, on its checkpoint. Default for a paused run: `Submitted in paused state.` |
 | `metadata` | `JsonObject` | No | — | Free-form JSON stored on the run record (and on the paused checkpoint). |
@@ -123,13 +125,59 @@ Source: `examples/docs/orchestration/durable-runs/options/durable-run-submit-opt
 
 </div>
 
-1. `paused: true` writes the run `paused`, with a checkpoint that carries `reason`; no worker claims it until `resume`.
+1. `paused: true` writes the run `paused`, with a checkpoint that carries `reason`; no worker claims it before `resume`.
 2. [DurableRunResumeOptions](#durablerunresumeoptions) releases it.
 
 - `paused` defaults to `false`: the run is `queued`, and `start` runs it at once. Use a paused submission for work that needs a check first, and resume it once the check passed.
 - `reason` is recorded on the pause checkpoint and the `run.queued` event. A paused run with no reason gets `Submitted in paused state.`
 - `metadata` is stored on the record, and merged with what claims and completions add later.
 - `maxDurationMs` has no default of its own: without it, the controller's `maxRunDurationMs` applies, and without that the run has no deadline. Set it on a run that may hang, such as one that waits on a slow API. Each dispatch gets the full budget; past it the runtime call is aborted and the run is `failed` with `Durable run <id> exceeded its deadline of <n> ms.` A tool that ignores the abort signal keeps working after that.
+
+#### Run-level retry
+
+Set `retry` on a submission for that run, or on its controller as a default. A `DurableRunWorker` can also supply a retry policy for runs without a stored policy. Without any of these, a failed dispatch ends the run. A custom store needs atomic claim and recovery support to use retries. Retry is default-deny: a failed attempt is queued again only when its error, or an error in its `cause` or `errors` chain, is one of these retryable kinds, and nothing in that chain is terminal:
+
+- a `Retryable` error you throw;
+- an HTTP 429 from the provider, when model-level retry is off and no provider in the runtime can settle remote effects (see below);
+- a 5xx response marked `replaySafe: true`;
+- a model request the provider proves was not sent.
+
+Any other failure ends the run, including a plain `Error`, a 408 or 409, an unmarked 5xx, a call, turn or `pause_turn` limit, a final-response refusal, a remote MCP server asking for approval, and the journal refusing a tool step whose effect is indeterminate. Four more conditions end the run whatever the error, because another attempt would start from the last saved turn, with fresh counters, or by sending a request whose earlier rounds already ran on the vendor's side:
+
+- a tool not annotated `readOnly: true` ran in the failed attempt, or a model response showed a tool the provider ran on its side (a remote MCP call, a server tool such as web search or code execution), and no turn checkpoint saved after it;
+- the runtime has a blocking `spendBudget` with `maxRunUsd` or `maxRunTokens` (`durableRunRetry.spendRetryRefused` records it);
+- the runtime enforces a per-run call limit: `maxModelCalls`, `toolCallLimits`, or a model or tool call-limit middleware (`durableRunRetry.limitRetryRefused` records it);
+- some provider in the runtime can settle remote MCP approvals or run provider-executed tools (`durableRunRetry.retryRefused` is `"remote-effects-possible"`).
+
+A failed attempt can have settled remote effects that its error does not show: an approved remote MCP call ran on the vendor's server before a later approval round got a 429 or a one-key refusal with `dispatched: false`, or a server-side tool ran before a `rate_limit` event ended the stream. Another attempt would send the original request again, and that call or tool would run a second time. So when the runtime can call such a provider, every failure of the attempt ends the run, a `Retryable` error included. The controller reads every provider in `runtime.providers`, not only the agent's model, so handoffs, routers and fallbacks count, and it expands retry, fallback, failover, router and deadline wrappers through their physical map. A provider counts when it is:
+
+- an OpenAI Responses provider with `mcpServers`, a server-side tool (web search, file search, code interpreter or image generation) or a stored `prompt`;
+- an Anthropic Messages provider with `mcpServers` or `serverTools` (code execution included), or with `serverTools` unset on Anthropic's own API, which sends web search and web fetch by default (`serverTools: {}` or `OMEGA_ANTHROPIC_SERVER_TOOLS=off` sends none);
+- a Vertex Gemini provider with `serverTools`;
+- a `@future-agi/omega-model-response-provider` adapter, whatever its settings, since the Responses provider it builds is not readable;
+- a Chat Completions provider with `webSearchOptions`, OpenRouter `webSearch` or a preset, or a model or host that searches on every request.
+
+The run fails the same way when the registry, a wrapper's physical map or a built-in provider's settings cannot be read, or when wrappers nest more than eight deep.
+
+The controller also reads through Omega's own wrappers that expose no physical map to the provider they wrap: `withModelResponseCache`, `withSemanticResponseCache`, the society token budget, the wrappers a `spendBudget` places around a provider, and the `omega worker` wrappers for `--max-output-tokens` and `--provider-id`. A layer built with `Object.create` over one of them is read the same way. A cached Responses provider with `mcpServers`, or a cached `@future-agi/omega-model-response-provider` adapter, ends the run like the bare provider.
+
+A custom provider object, which is none of these classes and has no physical map, is read as unable to settle remote effects: if its own `generate` calls one of these providers, the controller does not see that provider, so the custom provider must mark its errors `replaySafe: false` to end the run.
+
+The same holds for a wrapper Omega does not build that exposes no physical map, and for a `@future-agi/omega-model-chat-provider` adapter built with web search. So does a provider that a middleware holds itself, such as a history summarizer's or a moderation client's `model`: the controller reads only the runtime's provider registry. Keep such providers in their own runtime when other agents need run-level retry.
+
+The one way back to a retry is an error that proves the whole attempt replay-safe: an own `attemptReplaySafe: true` on the error that reaches the controller, not on a `cause`. A per-request mark such as `dispatched: false`, a refused 429 or `replaySafe: true` proves nothing about the attempt's earlier rounds and does not count. Omega sets `attemptReplaySafe` on none of its own errors, and the other terminal checks above still apply to an error that carries it.
+
+So a provider 429 earns another attempt only when model-level retry is off (`retry: false`, `OMEGA_MODEL_RETRY=off`, or a provider registered without the retry wrapper) and no provider in the runtime can settle remote effects. One gap is open: model-level retry on the default wrapper can send a later approval round again inside one attempt and repeat an approved remote MCP call before the controller sees any error. The spend that model responses reported is kept in the run's retry metadata across attempts. With `retry: { maxAttempts: 3 }`, a retryable failure queues the second attempt after one second and the third after two. A worker must claim the queued run; `notBefore` is the earliest claim time, not a promise that a worker runs it then. Each attempt continues from the latest usable turn checkpoint.
+
+| Field | Meaning |
+| --- | --- |
+| `maxAttempts` | Total attempts, including the first. Set to `1` for a single attempt. |
+| `backoffMs` | Delay before the first retry, in milliseconds (default `1000`). |
+| `backoffFactor` | Multiply the delay by this factor for each subsequent retry (default `2`). |
+| `maxBackoffMs` | Cap on the calculated delay (default `60000`). A longer provider `Retry-After` sets the minimum wait even above this cap, up to `MAX_DURABLE_RUN_RETRY_AFTER_MS` (15 minutes); a longer `Retry-After` is clamped to it. |
+| `nonRetryable(error)` | Return `true` to end the run on this error. A per-submission predicate is a function held by the submitting controller: if another controller runs the job and cannot evaluate that predicate, it does not retry the failure. |
+
+Throw `Retryable` (for example `throw new Retryable("inventory service busy", { cause })`) to mark a failure safe to run again, and `NonRetryable` to fail the run without scheduling another attempt. `NonRetryable` or any terminal error in the chain wins over `Retryable`. Run-level retry is separate from a provider retry within one model call.
 
 ### DurableRunResumeOptions
 
@@ -139,8 +187,17 @@ Source: `examples/docs/orchestration/durable-runs/options/durable-run-submit-opt
 | --- | --- | --- | --- | --- |
 | `input` | [`RunInput`](/docs/omega/components/agents-options#runinput) | No | — | Replaces the run's stored input before it runs again, for example with the answer a waiting run needed. Default: the stored input. |
 | `metadata` | `JsonObject` | No | — | Free-form JSON recorded on the resume checkpoint and its trace event. |
+| `actor` | `RunControlActor` | No | `DURABLE_RUN_OPERATOR_ACTOR` | Who takes the action. Default: `DURABLE_RUN_OPERATOR_ACTOR`. |
 
-`input` replaces the run's whole input (a `RunInput`, not only its text) before it runs. `metadata` is recorded on the `queued` checkpoint that `resume` adds, with the reason `Resumed by operator.`. The run is claimed and run in the process that calls `resume`, on this controller's runtime; no operation hands a paused run back to the queue for a worker. A run in any other status is refused with `Durable run <id> is <status> and cannot be resumed.`. The example above resumes the held refund with new input.
+`input` replaces the whole `RunInput` and starts a new conversation rather than appending to the saved transcript. `metadata` is recorded on the `queued` checkpoint that `resume` adds, with the reason `Resumed by operator.`. The run is claimed and run in the process that calls `resume`, on this controller's runtime; no operation hands a paused run back to the queue for a worker. A run in any other status is refused with `Durable run <id> is <status> and cannot be resumed.`. The example above resumes the held refund with new input.
+
+#### Turn checkpoints
+
+After an eligible nonterminal tool turn, the controller saves messages, receipt carry, journal call counts and structured tool results. On continuation, `RunOutput.toolResults` includes the saved results before the fresh ones. Replacement input starts with an empty result list. A pending pause lets a terminal handoff finish its output checks. If a verification continuation introduces an unchecked assistant draft, recovery uses the last checkpoint before that draft. If a worker dies during turn 3 after saving turn 2, its replacement starts with the model call for turn 3. A final answer is not a resumable turn, and a checkpoint does not restore an in-flight request or its budget.
+
+The runtime receives the saved conversation as history and the stored task as its user input. Input checks and final verification therefore see the original request. The next provider request includes the task after that history; it is not a byte-for-byte replay of an interrupted request. A parked retry resumed before `notBefore` stays parked with its original input.
+
+Treat the run store as conversation data: tool arguments, results and messages can be sensitive. The compact run summary omits the private checkpoint payloads, but store access can read them. The cap is 1 MiB for the turn checkpoint as UTF-8 JSON; it is not a size cap on the entire run or its tool journal. If the latest turn exceeds the cap, the run records the fallback reason. The next dispatch starts from the stored input, not an older or truncated transcript. The tool journal is separate: workers opening the same run store share it by default. An explicit journal takes precedence, and `journal: false` opts out.
 
 ### DurableRunDispatchOptions and DurableRunDispatchNextOptions
 
@@ -153,7 +210,8 @@ Source: `examples/docs/orchestration/durable-runs/options/durable-run-submit-opt
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `recoverStaleAfterMs` | `number` | No | — | Before claiming, re-queue a `running` run whose latest valid `updatedAt` or `startedAt` is at least this many ms old (one per call). A run whose lease another host holds and has not let expire is skipped, and the next stale run is recovered instead. Default: no recovery. |
+| `retry` | `DurableRunRetryOptions` | No | — | Retry policy; a policy already stored on the run takes precedence over worker defaults. |
+| `recoverStaleAfterMs` | `number` | No | — | Before claiming, re-queue a `running` run whose latest valid `updatedAt` or `startedAt` is at least this many ms old (one per call). A run whose lease another host holds and has not let expire is skipped, and the next stale run is recovered instead. The run this call dispatches heartbeats at least every third of this threshold (when that third is 10 ms or more). Default: no recovery. |
 | `workerId` | `string` | No | — | The worker taking the run, recorded as `assignedWorkerId` (with `assignedAt`) in the run's metadata and on the trace event. |
 | `metadata` | `JsonObject` | No | — | Free-form JSON merged into the run's metadata at claim. With a lease store, a `leaseHost` key names the lease's host instead of this machine's hostname. |
 
@@ -192,7 +250,7 @@ Source: `examples/docs/orchestration/durable-runs/options/durable-run-dispatch-o
 3. [DurableRunCompleteOptions](#durableruncompleteoptions): record the outcome.
 4. `dispatchNext` claims, runs and records in one call, and returns `undefined` when nothing is queued.
 
-`claimNext` and `dispatchNext` take the oldest `queued` run. A claim that loses a race to another worker skips to the next run. `recoverStaleAfterMs` first requeues one `running` run whose latest valid `updatedAt` or `startedAt` is at least that many ms old, as a worker does. With a lease store on the controller, a `leaseHost` key in `metadata` names the host the lease is written for. Drive runs yourself when a run needs something a worker cannot give it, such as a GPU slot or a per-tenant rate limit.
+`claimNext` and `dispatchNext` take the oldest `queued` run. A claim that loses a race to another worker skips to the next run. `recoverStaleAfterMs` first requeues one `running` run whose latest valid `updatedAt` or `startedAt` is at least that many ms old, as a worker does. With a lease store on the controller, a `leaseHost` key in `metadata` names the host the lease is written for. Drive runs yourself when a run needs something a worker cannot give it, such as a GPU slot or a per-tenant rate limit. A run you drive this way is not paused by `pause`: your `runtime.run` call runs outside the controller's pause check, so the run stays `running` and finishes ([known issue](/docs/omega/help/known-issues#a-running-run-pauses-only-in-an-epoch-the-controller-runs)).
 
 ### DurableRunCompleteOptions
 
@@ -202,12 +260,12 @@ Source: `examples/docs/orchestration/durable-runs/options/durable-run-dispatch-o
 | --- | --- | --- | --- | --- |
 | `metadata` | `JsonObject` | No | — | Free-form JSON merged into the run record's metadata (and, for `fail`, into the `run.failed` event). |
 
-`metadata` is merged into the record's metadata when the outcome is written. `complete` needs the run to be `running`, and throws `Durable run <id> is <status> and cannot be completed.` otherwise. `fail` on a run that already ended returns the record unchanged. Both release the run's lease when the controller has a lease store. In the example above, the completed run records `costUsd`, and the failed run `retryable`.
+`metadata` is merged into the record's metadata when the outcome is written. `complete` needs the run to be `running`, and throws `Durable run <id> is <status> and cannot be completed.` otherwise. `fail` on a run that already ended returns the record without modifying it. Both release the run's lease when the controller has a lease store. In the example above, the completed run records `costUsd`, and the failed run `retryable`.
 
 <details>
 <summary>Source</summary>
 
-`packages/core/src/runs.ts:216-261`, `packages/core/src/runs.ts:806-848`, `packages/core/src/runs-lease-fencing.ts:119-130`.
+`packages/core/src/runs.ts:352-402`, `packages/core/src/runs.ts:791-1321`, `packages/core/src/runs.ts:1472-1493`.
 
 </details>
 
@@ -223,7 +281,11 @@ Source: `examples/docs/orchestration/durable-runs/options/durable-run-dispatch-o
 | `journal` | `OmegaDurableTaskJournalStore` | Yes | — | Where every step is journaled (in memory, a file or SQLite). |
 | `at` | `string` | No | — | Pins one timestamp for the whole epoch: every journal save, the handler context `at`, and the receipt `at` (deterministic tests). When omitted, the receipt and handler context carry the epoch start time, each handler step's journal saves (started, succeeded, failed) are stamped with the wall clock at that save, and a memory_write step takes one stamp when it begins, so recovery measures a started step's idle time from when that step began. |
 | `metadata` | `JsonObject` | No | — | Free-form JSON recorded on the epoch receipt. |
-| `tenancy` | `OmegaDurableTaskStepTenancy` | No | — | The tenant this epoch runs for: its organization, and the owner, workspace, agent and session ids that bind it. Each `activity` and `compute` step's default key covers it, so tenants that run the same task, epoch and step ids on one journal each get an entry and none is handed another's result (a `memory_write` step's key covers its record's tenancy). Unset, or every id absent: the old keys; set on an epoch journaled without it, its activity and compute steps get new keys and run again. Each entry records it as `metadata.tenancy` (the runner's key): replay, recovery planning and compensation refuse an epoch with more than one tenancy (`OmegaDurableTaskEpochTenancyError`). |
+| `claimLeaseMs` | `number` | No | `600000` | How long this driver's claim on an activity or `memory_write` step holds. A second driver that reaches a step inside a live claim does not run it and gets a failed step receipt; after the lease the step can be taken over. Set it above the longest step. |
+| `takeOverStepIds` | `string[]` | No | — | Ids of activity or `memory_write` steps whose live claim this driver takes over instead of being refused. Pass them only once you know the driver that holds the claim is gone, for example a recovery plan's `unsafeStartedStepIds` after review: the step runs again with the same idempotency key. Of two drivers that take over the same claim, one runs the step and the other gets a failed step receipt. |
+| `tenancy` | `OmegaDurableTaskStepTenancy` | No | — | The tenant this epoch runs for: its organization, and the owner, workspace, agent and session ids that bind it. A step's default key covers it (a `memory_write` step's, its record's tenancy), and each entry records it as `metadata.tenancy`: a step refuses an entry under its key of another tenancy (`OmegaDurableTaskEpochTenancyError`, `operation: "run"`). Replay, plan and compensate given it keep an entry whose every tenancy matches, drop another tenant's, and refuse an entry they cannot place or more than one tenancy. Unset: the old keys, and no filter; set on an epoch journaled without it: new keys. Name it on every epoch, replay, plan and compensate of a shared journal. |
+
+Two drivers can reach the same activity or `memory_write` step, for example a worker that resumes an epoch another worker still runs. The first takes a claim on the step for `claimLeaseMs` (600,000 ms by default); the second gets a failed step receipt and runs nothing before the lease ends. Set `claimLeaseMs` above your longest step, or a slow step can be taken over while it still runs. `takeOverStepIds` names steps whose live claim this driver takes over at once; pass only steps whose driver you know is gone, such as a reviewed recovery plan's `unsafeStartedStepIds`, because the step runs again with the same idempotency key.
 
 <CodeBlock title={"examples/docs/orchestration/durable-runs/options/run-omega-durable-task-epoch-input/pinned-time.ts"} language="ts">
 
@@ -258,10 +320,10 @@ Source: `examples/docs/orchestration/durable-runs/options/run-omega-durable-task
 1. One timestamp for every journal save, both handlers' `at` and the receipt.
 
 - `taskId` names the task and `epochId` one attempt at its steps. Re-running the same pair with the same `journal` replays what succeeded. Use a new `epochId` for a new attempt after a failure, or for a new period of a recurring task.
-- `steps` run in order until one fails.
+- `steps` run in order and stop when one fails.
 - `journal` is where every step is saved: `InMemoryOmegaDurableTaskJournalStore`, `FileOmegaDurableTaskJournalStore(path)` or `SqliteOmegaDurableTaskJournalStore.open(path)`.
 - `metadata` is recorded on the receipt.
-- `tenancy` names the tenant the epoch runs for, when tenants share one journal. Each activity and compute step's default key then covers it, so no tenant is handed another tenant's step. A `memory_write` step's default key covers its record's tenancy, set or not.
+- `tenancy` names the tenant the epoch runs for, when tenants share one journal. Each activity and compute step's default key then covers it, so no tenant is handed another tenant's step, and a step refuses another tenancy's entry under its key, an explicit `idempotencyKey` included. A `memory_write` step's default key covers its record's tenancy, set or not. Name `tenancy` on every epoch, replay, recovery plan and compensation of a shared journal.
 
 Leave `at` out in production. Each save then takes the clock at that moment, so a recovery plan measures a started step's idle time from when that step began. With `at`, every save carries the same time, which suits tests that compare receipts.
 
@@ -306,9 +368,17 @@ Source: `examples/docs/orchestration/durable-runs/options/run-omega-durable-task
 2. Same task, epoch and step ids, same journal: globex's charge runs under its own key.
 3. Acme again: replayed from acme's own entry, so acme is not charged twice.
 
-Without `tenancy`, the runner knows no tenant, and globex's run would be handed acme's journaled result. A step journaled before you set `tenancy` gets a new key, so it runs again.
+Without `tenancy`, the runner knows no tenant, and globex's run would be handed acme's journaled result. A step journaled before you set `tenancy` gets a new key, so it runs again. A step given its own `idempotencyKey` keeps that key when `tenancy` changes, and refuses an entry of another tenancy under it: adding, dropping or changing `tenancy` on a re-run of such an `activity` or `compute` step throws `OmegaDurableTaskEpochTenancyError` with `operation: "run"` instead of replaying the entry.
 
-The runner records the epoch's `tenancy` on each entry it journals as `metadata.tenancy`, and drops a `tenancy` key that a step or its handler puts in its metadata. Replay, recovery planning and compensation read every entry of a task and epoch, so they refuse an epoch whose entries belong to more than one tenancy with `OmegaDurableTaskEpochTenancyError`. That includes an epoch run without `tenancy` whose `memory_write` step writes an organization's record and that also runs an activity or compute step ([known issues](/docs/omega/help/known-issues#a-journal-shared-by-tenants-keeps-their-steps-apart-only-by-key)).
+The runner records the epoch's `tenancy` on each entry it journals as `metadata.tenancy`, and drops a `tenancy` key that a step or its handler puts in its metadata. It reads those ids as the step key and the filter read them, an id that a getter, a class or an `Object.create` base holds included. Replay, recovery planning and compensation take the same `tenancy` and read one tenant's entries. They keep an entry when every tenancy it names matches it: the same organization (an entry that names none matches only a `tenancy` that names none), and each owner and workspace that `tenancy` names. A `tenancy` that names no organization, owner or workspace (only `agentId`, `sessionId` or `scope`, or an `orgId` of `null`) narrows replay, recovery planning and compensation to the entries that name no organization: they drop an organization's entries and refuse an entry they cannot place, such as one whose `metadata.tenancy` names no organization while its `memory_write` record names one. A `tenancy` that names one of them drops an entry whose every tenancy conflicts with it (another organization, or another owner or workspace both name), and both refuse the call over any other entry (for `{ orgId: "acme" }`, one that names no organization; for `{ orgId: "acme", ownerId: "u1" }`, one that names fewer ids), with `OmegaDurableTaskEpochTenancyError` (`reason: "mixed"`): its one group in `tenancies` holds the organization, owner and workspace ids of `tenancy` and the keys of the entries it cannot place, and nothing of any entry's ids. The entries they keep are refused with the same error when they belong to more than one tenancy or hold one whose tenancy cannot be read. The message of each of these refusals gives how many entries it refuses or cannot place, and why an entry's tenancy cannot be read, and names no entry's organization, owner, workspace, key or step id.
+
+The check compares organization, owner and workspace ids; agent and session ids do not split a tenancy. A step refuses an entry under its key when both name a tenancy and the ids differ, when only one names one and the other's `memory_write` record disagrees with it, when the step's `memory_write` record does not match what the entry names (its records; with none, its stamp; with neither, no organization for an `activity` or `compute` entry): the same organization, none matching none only, and each owner and workspace the step's record names; when two equal stamps meet an entry whose records name another tenancy than its stamp; or when an id cannot be read. The organization, owner and workspace ids of `tenancy` are read as the step key reads them, for the filter and the `metadata.tenancy` stamp too: an id that only a Proxy's `get` trap answers is refused with a `TypeError`. Replay, plan, compensate and the step's check read an entry's `metadata.tenancy` by one rule. A `memory_write` step refuses a record whose `orgId`, `ownerId`, `workspaceId`, `agentId` or `sessionId` a copy of it does not hold (a non-enumerable property, or one a class or base object holds) with a `TypeError`, before its write. A `run` refusal names the caller's ids and the key, and nothing of the entry's ids; only an `undetermined` refusal also names the step id, with why the tenancy cannot be read. Nothing is run, claimed or saved on a refusal before the step runs. A `memory_write` step also reads its key back after its write, with the same check: when another tenancy's entry is under the key by then, the step refuses it (`reason: "mixed"`) instead of building its receipt from that entry, and its own write has already run and been journaled.
+
+Name `tenancy` on every epoch, replay, recovery plan and compensation of a shared journal. A step that carries no tenancy and no record (an `activity` or `compute` step, or a `memory_write` step with a handler of your own that returns no memory record), run under an explicit `idempotencyKey` without `tenancy`, is handed an unstamped entry under that key, and a filter that names only an organization refuses an epoch holding an entry that names no tenancy. A direct `applyOmegaDurableTaskMemoryWriteStep` call names it as `metadata.tenancy`. The cases the check does not separate are listed in [known issues](/docs/omega/help/known-issues#the-durable-task-tenancy-check-reads-only-the-ids-each-side-names).
+
+An epoch run without `tenancy` whose `memory_write` step writes an organization's record and that also runs an activity or compute step holds entries of two tenancies (the activity entry names no organization), so an unfiltered replay, plan or compensation refuses it. A `memory_write` step given its own `input` journals no record when its lease review fails, its write throws or it is interrupted; without `tenancy`, such an entry cannot be read and refuses the epoch. A write through `consolidation` that is held or blocked journals its record in its result, so it is read from there.
+
+A `memory_write` step's undo still restores the whole memory store as it was before the step, so give each tenant its own store when it compensates ([known issues](/docs/omega/help/known-issues#a-memory_write-steps-undo-restores-the-whole-memory-store)).
 
 The runtime tool journal throws the same error, with `operation: "tool_replay"`, when the entry under a tool call's key records other ids than the run's.
 
@@ -371,7 +441,7 @@ Source: `examples/docs/orchestration/durable-runs/options/omega-durable-task-ste
 
 - `stepId` must be unique within the epoch.
 - `stepKind` decides what a re-run does. An `activity` or `memory_write` step that succeeded is replayed; a `compute` step runs again and must return the same result.
-- `idempotencyKey` defaults to a hash of the task, epoch and step ids, and of the epoch's `tenancy` when it names one. So a succeeded activity replays even when its `input` changed, which is how the first corrected invoice above was never sent. Put what varies into the key, or into the `epochId`.
+- `idempotencyKey` defaults to a hash of the task, epoch and step ids, and of the epoch's `tenancy` when it names one. So a succeeded activity replays even when its `input` changed, which is how the first corrected invoice above was not sent. Put what varies into the key, or into the `epochId`. An explicit key is used as given: an entry under it that belongs to another tenancy is refused with `OmegaDurableTaskEpochTenancyError` (`operation: "run"`), not replayed.
 - `input` is saved on the record and passed to the handler. A changed `input` on a compute step, or on a step left `started`, is refused as a journal identity conflict.
 - `handler` receives `taskId`, `epochId`, `stepId`, `stepKind`, `sequence`, `idempotencyKey`, `journal`, `input`, `priorResults` (the results of the earlier steps, by id) and `at`. It returns `{ result, rollbackRefs?, metadata? }`.
 - `metadata` is saved on the journal record, next to the step's `sequence`.
@@ -381,7 +451,7 @@ Source: `examples/docs/orchestration/durable-runs/options/omega-durable-task-ste
 <details>
 <summary>Source</summary>
 
-`packages/core/src/durable-task.ts:75-137`, `packages/core/src/durable-task.ts:306-326`, `packages/core/src/durable-task.ts:822-987`. The tenancy and the default keys that cover it: `packages/core/src/durable-task.ts:2790-2839`, `packages/core/src/durable-task.ts:2866-2905`.
+`packages/core/src/durable-task.ts:77-139`, `packages/core/src/durable-task.ts:323-358`, `packages/core/src/durable-task.ts:857-1063`. The tenancy and the default keys that cover it: `packages/core/src/durable-task.ts:2887-2930`, `packages/core/src/durable-task.ts:2964-2996`.
 
 </details>
 
@@ -603,7 +673,7 @@ Restoring puts the whole store back to its state before the write. A record writ
 <details>
 <summary>Source</summary>
 
-The spec (`packages/core/src/durable-task.ts:209-233`), the step builder (`packages/core/src/durable-task.ts:1532-1555`), the write (`packages/core/src/durable-task.ts:1565-1760`), the epoch's `memory_write` branch and its step receipts (`packages/core/src/durable-task.ts:857-896`, `:2605-2624`) and the compensator (`packages/core/src/durable-task.ts:1966-2015`). The lease review (`packages/memory/src/stores/memory.ts:9496-9540`).
+The spec (`packages/core/src/durable-task.ts:211-235`), the step builder (`packages/core/src/durable-task.ts:1608-1631`), the write (`packages/core/src/durable-task.ts:1641-1851`), the epoch's `memory_write` branch and its step receipts (`packages/core/src/durable-task.ts:900-941`, `:2605-2624`) and the compensator (`packages/core/src/durable-task.ts:2057-2106`). The lease review (`packages/memory/src/stores/memory.ts:11346-11390`).
 
 </details>
 
@@ -708,7 +778,7 @@ The store checks the record when it is written, after the lease review and the s
 <details>
 <summary>Source</summary>
 
-`packages/core/src/durable-task.ts:157`, the write (`packages/core/src/durable-task.ts:1685-1716`), and the record's fields (`packages/memory/src/types.ts:158-193`).
+`packages/core/src/durable-task.ts:159`, the write (`packages/core/src/durable-task.ts:1776-1807`), and the record's fields (`packages/memory/src/types.ts:238-273`).
 
 </details>
 
@@ -720,9 +790,9 @@ The record gets a `mem_durable_` id derived from the task, epoch, step and idemp
 
 Two tenants that run a step under the same names on one store, one after the other, therefore write two records. A record that an earlier version wrote under the id of the step alone keeps that id when the step runs again in the same tenancy.
 
-Two steps that write at the same time on `InMemoryMemoryStore`, `FileMemoryStore` or core's `SqliteMemoryStore` never remove each other's record, whatever store objects, file paths or processes they use. Without `allowSourceSnapshotDrift`, a step whose snapshot predates the other step's write fails and writes nothing; with it, both records land. A step whose store changed again on each of 3 tries fails with `store_unchanged_during_apply`. A connector of your own must check `expectedStateFingerprint` for this to hold ([known issues](/docs/omega/help/known-issues#consolidation-applies-through-a-custom-memory-connector-can-lose-a-concurrent-write)).
+Two steps that write at the same time on `InMemoryMemoryStore`, `FileMemoryStore` or core's `SqliteMemoryStore` do not remove each other's record, whatever store objects, file paths or processes they use. Without `allowSourceSnapshotDrift`, a step whose snapshot predates the other step's write fails and writes nothing; with it, both records land. A step whose store changed again on each of 3 tries fails with `store_unchanged_during_apply`. A connector of your own must declare `restoreChecksExpectedState` and check `expectedStateFingerprint` for this to hold ([known issues](/docs/omega/help/known-issues#a-consolidation-apply-trusts-a-connectors-restorechecksexpectedstate)).
 
-The journal finds a step by its idempotency key. By default a `memory_write` step's key covers the task, epoch and step and the record's tenancy, so a journal two tenants share keeps an entry for each: neither tenant is replayed the other's step or record. A step an earlier version journaled under the key of the task, epoch and step alone keeps that key when its journaled record has the same tenancy, so it replays as before. An entry of another tenancy is never used.
+The journal finds a step by its idempotency key. By default a `memory_write` step's key covers the task, epoch and step and the record's tenancy, so a journal two tenants share keeps an entry for each: neither tenant is replayed the other's step or record. A step an earlier version journaled under the key of the task, epoch and step alone keeps that key when its journaled record has the same tenancy, so it replays as before. An entry of another tenancy is not used in any case.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -817,7 +887,7 @@ Source: `examples/docs/options-rem/ot2/OmegaDurableTaskMemoryWriteConsolidationO
 </div>
 
 1. A reviewed write, its receipt saved.
-2. Held: no eval evidence yet.
+2. Held: no eval evidence is attached at that point.
 3. Both switches are met by what the step adds itself.
 4. Off: a direct write, and the other options are ignored.
 
@@ -825,21 +895,21 @@ Source: `examples/docs/options-rem/ot2/OmegaDurableTaskMemoryWriteConsolidationO
 - `receiptStore` saves the consolidation receipt. Unless set, the receipt is only on the step's result.
 - `reviewerId` is the reviewer recorded on the plan, receipt, rehearsal and apply. Unless set, it is the `actorAgentId`, then the lease issuer.
 - `reviewEvidenceRefs` are added to the receipt's review evidence, after which the step adds `context-lease:<lease id>` and `durable-task-step:<task>:<epoch>:<step>`.
-- `requireEvalEvidence` (default `false`) holds the write until eval evidence is attached. Held, the receipt's status is `held`, the apply is `blocked`, the step fails with `Durable memory_write consolidation apply did not persist <stepId>; status=blocked.`, and nothing is written. `evalEvidenceRefs` supplies that evidence.
-- `requireRehearsalEvidence` and `requireActionRehearsal` (default `false`) ask the rehearsal for evidence and for every action to be rehearsed. The step always adds its own rehearsal ref and rehearses every action, so turning them on changes nothing here. `rehearsalEvidenceRefs` are added to the rehearsal's evidence.
+- `requireEvalEvidence` (default `false`) holds the write while no eval evidence is attached. Held, the receipt's status is `held`, the apply is `blocked`, the step fails with `Durable memory_write consolidation apply did not persist <stepId>; status=blocked.`, and nothing is written. `evalEvidenceRefs` supplies that evidence.
+- `requireRehearsalEvidence` and `requireActionRehearsal` (default `false`) ask the rehearsal for evidence and for every action to be rehearsed. The step adds its own rehearsal ref and rehearses every action on every run, so turning them on changes nothing here. `rehearsalEvidenceRefs` are added to the rehearsal's evidence.
 - `allowSourceSnapshotDrift` (default `false`) lets the apply go ahead when the store changed after the plan, as long as the write's targets did not. The step plans and applies back to back, so the store changes in between only when something else writes to it at that moment.
 - `metadata` is recorded on the plan, receipt, rehearsal and apply, with the step's own identity.
 
 <details>
 <summary>Source</summary>
 
-The options (`packages/core/src/durable-task.ts:159-207`), the consolidation path (`packages/core/src/durable-task.ts:1671-1683`, `:1762-1956`), the record's id and the input fields it drops (`packages/core/src/durable-task.ts:2714-2755`, `packages/core/src/durable-task.ts:2778-2788`), and the receipt and rehearsal checks (`packages/memory/src/stores/memory.ts:7288-7494`).
+The options (`packages/core/src/durable-task.ts:161-209`), the consolidation path (`packages/core/src/durable-task.ts:1762-1774`, `:1762-1956`), the record's id and the input fields it drops (`packages/core/src/durable-task.ts:2806-2846`, `packages/core/src/durable-task.ts:2869-2879`), and the receipt and rehearsal checks (`packages/memory/src/stores/memory.ts:6981-6996`, `:5084-5102`, `:5187-5212`).
 
 </details>
 
 ### CreateOmegaDurableTaskMemoryWriteStepInput
 
-`createOmegaDurableTaskMemoryWriteStep(input)` takes the [write spec](#omegadurabletaskmemorywritestepspec) plus the step's identity, and returns a step definition for `runOmegaDurableTaskEpoch`. Nothing is written until the epoch runs.
+`createOmegaDurableTaskMemoryWriteStep(input)` takes the [write spec](#omegadurabletaskmemorywritestepspec) plus the step's identity, and returns a step definition for `runOmegaDurableTaskEpoch`. Nothing is written before the epoch runs.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -960,9 +1030,9 @@ Output checked in CI
 
 - `stepId` names the step within its epoch. A blank or whitespace-only id throws `Omega durable task requires a non-empty stepId.` when the step is built, before any epoch runs.
 - `idempotencyKey` is the step's journal key. Unless set, it is `dtsk-` plus a hash of the task, epoch and step ids and of the record's tenancy, so each epoch gets a new key and writes the record again, as `mon` and `tue` show.
-- `input` is recorded on the journal record. Unless set, the step records a summary of the write: the protocol, the lease id and refs, the record, and the actor and consolidation options when they are set. It is not part of the default key. A step given its own `input` journals it instead, so only its result names its record: once it succeeds or its `consolidation` apply is held or blocked. If it journals none in an epoch without `tenancy`, replay, recovery planning and compensation refuse that epoch ([known issues](/docs/omega/help/known-issues#a-journal-shared-by-tenants-keeps-their-steps-apart-only-by-key)).
+- `input` is recorded on the journal record. Unless set, the step records a summary of the write: the protocol, the lease id and refs, the record, and the actor and consolidation options when they are set. It is not part of the default key. A step given its own `input` journals it instead, so only its result names its record: once it succeeds or its `consolidation` apply is held or blocked. If it journals none in an epoch without `tenancy`, an unfiltered replay, recovery plan or compensation refuses that epoch; name `tenancy` on them to read one tenant's entries ([run options](#runomegadurabletaskepochinput)).
 
-A key you choose is the same in every epoch. Once a write under it has succeeded, a later epoch replays it and writes nothing, as `thu` shows: use one for a fact that must be written once, whichever epoch gets there first. Two different writes must not share a key, or the second replays the first and never writes.
+A key you choose is the same in every epoch. Once a write under it has succeeded, a later epoch replays it and writes nothing, as `thu` shows: use one for a fact that must be written once, whichever epoch gets there first. Two different writes must not share a key, or the second replays the first and does not write at any point.
 
 The other fields are the write spec's. Its `metadata` is also the step's metadata on the journal record.
 
@@ -980,6 +1050,8 @@ The other fields are the write spec's. Its `metadata` is also the step's metadat
 | `idempotencyKey` | `string` | No | `omegaDurableTaskStepIdempotencyKey({ taskId, epochId, stepId, tenancy })` | Journal key for the step. Defaults to `omegaDurableTaskStepIdempotencyKey({ taskId, epochId, stepId, tenancy })`, the record's tenancy. |
 | `input` | `string` \| `number` \| `boolean` \| `null` \| `JsonValue[]` \| `{ [key: string]: JsonValue }` | No | — | Input recorded on the journal record. Defaults to a summary of the write (record, lease, actor). |
 | `at` | `string` | No | — | The write's timestamp (ISO-8601). Defaults to now. |
+| `claimLeaseMs` | `number` | No | `600000` | How long this driver's claim on the step holds before another driver may take it over. A second driver that finds a live claim does not write and gets a failed receipt. |
+| `takeOverClaim` | `boolean` | No | `false` | Take over a live claim on the step instead of being refused, once you know the driver that holds it is gone (a recovery plan with `staleAfterMs: 0` lists the step in `unsafeStartedStepIds`). The write runs again. Of two drivers that take over the same claim, one writes and the other gets a failed receipt. |
 | `memory` | `MemoryConnector` | Yes | — | The memory store (a `MemoryConnector`: it must support snapshots for rollback). |
 | `lease` | `ContextLease` | Yes | — | The context lease that authorizes the write. It is reviewed with `evaluateSharedMemoryLease` (operation `write_back`) before anything is written; a failed review fails the step. |
 | `actorAgentId` | `string` | No | — | The agent writing. Checked against the lease holder and recorded as the write's actor. |
@@ -988,6 +1060,8 @@ The other fields are the write spec's. Its `metadata` is also the step's metadat
 | `rollbackStore` | `OmegaDurableTaskMemoryRollbackBundleStore` | No | — | Where the pre-write snapshot bundle is saved, so a compensator can restore it later. When omitted, the bundle is only returned on the receipt. |
 | `consolidation` | [`OmegaDurableTaskMemoryWriteConsolidationOptions`](#omegadurabletaskmemorywriteconsolidationoptions) | No | — | Route the write through the consolidation receipt path. When omitted, the write is a direct `put`. |
 | `metadata` | `JsonObject` | No | — | Free-form JSON recorded on the journal record and the write's actor. |
+
+The same claim guards a direct write: `claimLeaseMs` is how long this call's claim on the step holds, and a second call inside it writes nothing and gets a failed receipt. `takeOverClaim: true` takes over a live claim and writes again; use it only after a recovery plan lists the step as unsafe-started, since of two callers that take over the same claim one writes and the other fails.
 
 <CodeBlock title={"examples/docs/options-rem/ot2/ApplyOmegaDurableTaskMemoryWriteStepInput/apply.ts"} language="ts">
 
@@ -1099,7 +1173,7 @@ Output checked in CI
 - `journal` records the write: a `started` record first, once the store has been read, then `succeeded` or `failed`. When a record under the key already succeeded, the call replays it: it returns that outcome with `replayed: true` and writes nothing. When the record was compensated, the call returns `failed` with `Durable memory_write step <stepId> was already compensated and cannot be re-applied under the same idempotency key.`
 - `sequence` is the step's position, saved in the journal record's metadata. It is `0` unless set. The epoch runner numbers its steps from 1. `compensateOmegaDurableTaskEpoch` undoes the highest sequence first, so give the writes of one epoch increasing sequences if you may undo them together.
 - `idempotencyKey` and `input` work as on [a step](#createomegadurabletaskmemorywritestepinput).
-- `at` is the time of the write, now unless set. It stamps the journal record, and the lease is reviewed at that time: a lease whose `expiresAt` is at or before `at` fails the review, as `late` shows. Pin it for repeatable tests.
+- `at` is the time of the write, the current time unless set. It stamps the journal record, and the lease is reviewed at that time: a lease whose `expiresAt` is at or before `at` fails the review, as `late` shows. Pin it for repeatable tests.
 
 The other fields are the [write spec](#omegadurabletaskmemorywritestepspec)'s. A failed lease review returns a receipt with `status: "failed"`, the review and its `error`; it does not throw. A record the store refuses still rejects, as it does in an epoch, and leaves the journal record `started`.
 
@@ -1181,7 +1255,7 @@ Source: `examples/docs/options-rem/ot2/CreateOmegaDurableTaskMemoryWriteCompensa
 2. The store the write went to.
 3. The bundle, handed over by the caller.
 4. Recorded on the restore.
-5. The step is now `compensated`, so the same write is refused.
+5. The step is `compensated` at this point, so the same write is refused.
 
 Output (checked in CI):
 
@@ -1228,7 +1302,7 @@ What it returns for a step names the bundle, the restored snapshot and the step'
 <details>
 <summary>Source</summary>
 
-The inputs (`packages/core/src/durable-task.ts:235-257`, `:282-304`), the step builder (`packages/core/src/durable-task.ts:1532-1555`), the default key (`packages/core/src/durable-task.ts:2101-2113`) and the default input (`packages/core/src/durable-task.ts:2484-2515`). The epoch's key and replay (`packages/core/src/durable-task.ts:841-896`); a `memory_write` step's default key, the old key it keeps in the same tenancy, and the record id's key (`packages/core/src/durable-task.ts:2873-2889`, `packages/core/src/durable-task.ts:2913-2923`). The apply: its identity and defaults (`packages/core/src/durable-task.ts:1565-1603`), the store read, the `started` entry and the lease review (`packages/core/src/durable-task.ts:1605-1668`), the write and its receipt (`packages/core/src/durable-task.ts:1685-1760`). The compensator (`packages/core/src/durable-task.ts:1966-2015`, `:2593-2603`, and the organization it restores for, `packages/core/src/durable-task.ts:2925-2934`), the compensation order and record (`packages/core/src/durable-task.ts:2030-2061`), and the logged restore (`packages/memory/src/stores/memory.ts:2989-3020`).
+The inputs (`packages/core/src/durable-task.ts:237-274`, `:282-304`), the step builder (`packages/core/src/durable-task.ts:1608-1631`), the default key (`packages/core/src/durable-task.ts:2192-2204`) and the default input (`packages/core/src/durable-task.ts:2575-2606`). The epoch's key and replay (`packages/core/src/durable-task.ts:878-941`); a `memory_write` step's default key, the old key it keeps in the same tenancy, and the record id's key (`packages/core/src/durable-task.ts:2964-2980`, `packages/core/src/durable-task.ts:3004-3014`). The apply: its identity and defaults (`packages/core/src/durable-task.ts:1641-1679`), the store read, the `started` entry and the lease review (`packages/core/src/durable-task.ts:1681-1723`), the write and its receipt (`packages/core/src/durable-task.ts:1776-1851`). The compensator (`packages/core/src/durable-task.ts:2057-2106`, `:2593-2603`, and the organization it restores for, `packages/core/src/durable-task.ts:3016-3025`), the compensation order and record (`packages/core/src/durable-task.ts:2121-2152`), and the logged restore (`packages/memory/src/stores/memory.ts:3757-3790`).
 
 </details>
 
@@ -1246,10 +1320,11 @@ The inputs (`packages/core/src/durable-task.ts:235-257`, `:282-304`), the step b
 | `expectedStepIds` | `string[]` | No | — | Step ids the epoch should contain; each with no journal record is reported as a failed step. |
 | `at` | `string` | No | — | The receipt's timestamp (ISO-8601). Defaults to now. |
 | `metadata` | `JsonObject` | No | — | Free-form JSON recorded on the receipt. |
+| `tenancy` | `OmegaDurableTaskStepTenancy` | No | — | The tenant this epoch runs for: its organization, and the owner, workspace, agent and session ids that bind it. A step's default key covers it (a `memory_write` step's, its record's tenancy), and each entry records it as `metadata.tenancy`: a step refuses an entry under its key of another tenancy (`OmegaDurableTaskEpochTenancyError`, `operation: "run"`). Replay, plan and compensate given it keep an entry whose every tenancy matches, drop another tenant's, and refuse an entry they cannot place or more than one tenancy. Unset: the old keys, and no filter; set on an epoch journaled without it: new keys. Name it on every epoch, replay, plan and compensate of a shared journal. |
 
-`taskId`, `epochId` and `journal` pick the records. Each succeeded or failed record replays as itself, and a record still `started` replays as a failed step with `Step <id> started but has no terminal journal record (interrupted).`. `expectedStepIds` adds a failed step with `Missing journal record for expected durable-task step <id>.` for each expected step that has no record. Compensated steps are not listed. `at` is the receipt's time, now by default, and `metadata` is recorded on it. The example below replays an epoch whose second step was interrupted and whose third never started.
+`taskId`, `epochId` and `journal` pick the records. Each succeeded or failed record replays as itself, and a record still `started` replays as a failed step with `Step <id> started but has no terminal journal record (interrupted).`. `expectedStepIds` adds a failed step with `Missing journal record for expected durable-task step <id>.` for each expected step that has no record. Compensated steps are not listed. `at` is the receipt's time, the current time by default, and `metadata` is recorded on it. The example below replays an epoch whose second step was interrupted and whose third did not start.
 
-An epoch whose entries belong to more than one tenancy, or hold one whose tenancy cannot be read, is refused with `OmegaDurableTaskEpochTenancyError` ([known issues](/docs/omega/help/known-issues#a-journal-shared-by-tenants-keeps-their-steps-apart-only-by-key)).
+`tenancy` limits the replay to one tenant's entries: an entry is kept when every tenancy it names matches it, and dropped when every tenancy it names conflicts with it (another organization, or another owner or workspace both name). An entry it cannot place, such as one that names no organization or fewer ids than `tenancy`, refuses the replay with `OmegaDurableTaskEpochTenancyError` (`reason: "mixed"`), and so do kept entries that belong to more than one tenancy or hold one whose tenancy cannot be read. A `tenancy` that names no organization, owner or workspace (only `agentId`, say) keeps only the entries that name no organization, and drops an organization's. Without `tenancy`, an epoch with more than one tenancy is refused. Name it on every replay, plan and compensation of a shared journal, as on the epoch ([run options](#runomegadurabletaskepochinput)).
 
 ### PlanOmegaDurableTaskRecoveryInput
 
@@ -1265,6 +1340,7 @@ An epoch whose entries belong to more than one tenancy, or hold one whose tenanc
 | `epochId` | `string` | Yes | — | The epoch to plan recovery for. Must be non-blank. |
 | `expectedStepIds` | `string[]` | No | — | The epoch's full step list, in order. With it, the plan names the next step to run and the pending ones; without it, an epoch with no failed or started record is `terminal`. |
 | `staleAfterMs` | `number` | No | `300000` | How long a `started` step may be idle before it counts as stale (orphaned). A stale `compute` step can be restarted; a stale `activity` or `memory_write` step needs review, since re-firing it could repeat its side effect (`OMEGA_DURABLE_TASK_RECOVERY_DEFAULT_STALE_AFTER_MS`). |
+| `tenancy` | `OmegaDurableTaskStepTenancy` | No | — | The tenant this epoch runs for: its organization, and the owner, workspace, agent and session ids that bind it. A step's default key covers it (a `memory_write` step's, its record's tenancy), and each entry records it as `metadata.tenancy`: a step refuses an entry under its key of another tenancy (`OmegaDurableTaskEpochTenancyError`, `operation: "run"`). Replay, plan and compensate given it keep an entry whose every tenancy matches, drop another tenant's, and refuse an entry they cannot place or more than one tenancy. Unset: the old keys, and no filter; set on an epoch journaled without it: new keys. Name it on every epoch, replay, plan and compensate of a shared journal. |
 
 <CodeBlock title={"examples/docs/orchestration/durable-runs/options/plan-omega-durable-task-recovery-input/plan.ts"} language="ts">
 
@@ -1305,24 +1381,24 @@ Source: `examples/docs/orchestration/durable-runs/options/plan-omega-durable-tas
 
 </div>
 
-1. One minute after `render` started, it is not stale yet: the plan says `resume`, with `render` next and `render` and `upload` pending.
+1. One minute after `render` started, it is not stale at that point: the plan says `resume`, with `render` next and `render` and `upload` pending.
 2. Thirty minutes after, the default `staleAfterMs` of 300,000 ms makes the started compute step stale, and the plan says `restart`. A one-hour threshold brings back `resume`.
 3. The same journal, replayed: `fetch` succeeded, `render` failed as interrupted, `upload` failed as missing.
 
 - `taskId`, `epochId` and `journal` pick the records to plan from.
 - `expectedStepIds` is the epoch's full step list, in order. With it, the plan names the next step and the pending ones; without it, an epoch with nothing failed or started is `terminal`.
-- `at` is the planning clock that idle time is measured against, now by default.
+- `at` is the planning clock that idle time is measured against, the current time by default.
 - `staleAfterMs` is how long a started step may be idle before it counts as orphaned. A stale compute step is restarted, and a stale activity needs review. Right after a crash, the default keeps the plan at `resume`, because the journal cannot tell a dead process from a slow one. Pass a small value only when you know the process has stopped.
-- `planId` defaults to `dtrp-` plus a hash of the plan without its clock. Re-planning an unchanged journal gives the same id, and so the same action key; the id changes when the journal, the options or the decision change. Set your own for a readable id, or a new one to act again on a journal that reads the same.
+- `planId` defaults to `dtrp-` plus a hash of the plan without its clock. Re-planning a journal that has not changed gives the same id, and so the same action key; the id changes when the journal, the options or the decision change. Set your own for a readable id, or a new one to act again on a journal that reads the same.
 - `metadata` is recorded on the plan.
 
-An epoch whose entries belong to more than one tenancy, or hold one whose tenancy cannot be read, is refused with `OmegaDurableTaskEpochTenancyError`, as for a replay.
+`tenancy` limits the plan to one tenant's entries, as for a replay ([replay](#replayomegadurabletaskepochinput)): an entry it cannot place, and kept entries that belong to more than one tenancy or hold one whose tenancy cannot be read, are refused with `OmegaDurableTaskEpochTenancyError`.
 
 The pure `createOmegaDurableTaskRecoveryPlan` takes the same fields, with the `records` in place of `journal`, and plans the records you give it.
 
 ### ApplyOmegaDurableTaskRecoveryPlanInput
 
-`applyOmegaDurableTaskRecoveryPlan(input)` hands the plan's one action to a port, and reports whether it was applied now or before.
+`applyOmegaDurableTaskRecoveryPlan(input)` hands the plan's one action to a port, and reports whether this call applied it or an earlier call already had.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1378,7 +1454,7 @@ Source: `examples/docs/orchestration/durable-runs/options/apply-omega-durable-ta
 
 1. The port that turns an action into a durable run; see [DurableRunRecoveryActionSchedulerOptions](#durablerunrecoveryactionscheduleroptions).
 2. `metadata` is recorded on the action and the execution; the scheduler stores it on the run as `durableTaskRecoveryMetadata`.
-3. Re-planning the unchanged journal gives the same `planId`, so the second apply is a no-op: `applied: false`.
+3. Re-planning the same journal gives the same `planId`, so the second apply is a no-op: `applied: false`.
 
 `plan` picks the action: `start`, `resume` and `restart` give `queue_epoch`; `needs_compensation` gives `request_compensation`; `needs_review` gives `request_review`; `terminal` gives `mark_terminal`. `actions` is the port. `at` defaults to the plan's `at`, and `executionId` to `dtre-` plus a hash of the execution.
 
@@ -1404,6 +1480,7 @@ By default a `request_review` or `mark_terminal` run is submitted `paused`, and 
 | `compensate` | `OmegaDurableTaskCompensator` | Yes | — | Undoes one step, given its journal record and rollback refs; what it returns is recorded as the compensation result. A throw stops the compensation and rejects. |
 | `at` | `string` | No | — | The compensation timestamp (ISO-8601). Defaults to now. |
 | `metadata` | `JsonObject` | No | — | Free-form JSON recorded on the receipt. |
+| `tenancy` | `OmegaDurableTaskStepTenancy` | No | — | The tenant this epoch runs for: its organization, and the owner, workspace, agent and session ids that bind it. A step's default key covers it (a `memory_write` step's, its record's tenancy), and each entry records it as `metadata.tenancy`: a step refuses an entry under its key of another tenancy (`OmegaDurableTaskEpochTenancyError`, `operation: "run"`). Replay, plan and compensate given it keep an entry whose every tenancy matches, drop another tenant's, and refuse an entry they cannot place or more than one tenancy. Unset: the old keys, and no filter; set on an epoch journaled without it: new keys. Name it on every epoch, replay, plan and compensate of a shared journal. |
 
 <CodeBlock title={"examples/docs/orchestration/durable-runs/options/compensate-omega-durable-task-epoch-input/saga.ts"} language="ts">
 
@@ -1447,19 +1524,19 @@ Source: `examples/docs/orchestration/durable-runs/options/compensate-omega-durab
 </div>
 
 1. Called for each succeeded step that has `rollbackRefs`, in reverse step order: here the hotel, then the flight. What it returns is recorded as the compensation result.
-2. The receipt's time; now by default. `metadata` is recorded on the receipt.
+2. The receipt's time; the current time by default. `metadata` is recorded on the receipt.
 
 - `taskId`, `epochId` and `journal` pick the steps. Each compensated step is saved again as `compensated`, so a second pass finds nothing left.
-- `compensate` is your code. A throw stops the compensation and rejects, and the steps not yet reached stay `succeeded` for the next pass.
+- `compensate` is your code. A throw stops the compensation and rejects, and the steps it has not reached stay `succeeded` for the next pass.
 - `at` and `metadata` are recorded on the receipt, and `at` on each compensated record.
-- An epoch whose entries belong to more than one tenancy, or hold one whose tenancy cannot be read, is refused with `OmegaDurableTaskEpochTenancyError` before `compensate` is called, and nothing is saved.
+- `tenancy` limits the compensation to one tenant's entries, as for a replay: `compensate` is called for, and the journal saves, that tenant's steps only. An entry it cannot place, and kept entries that belong to more than one tenancy or hold one whose tenancy cannot be read, are refused with `OmegaDurableTaskEpochTenancyError` before `compensate` is called, and nothing is saved.
 
 A step with no `rollbackRefs` is skipped, so give every side effect you may need to undo a reference when it succeeds.
 
 <details>
 <summary>Source</summary>
 
-`packages/core/src/durable-task.ts:329-343`, `packages/core/src/durable-task.ts:528-561`, `packages/core/src/durable-task.ts:710-725`, `packages/core/src/durable-task.ts:776-792`, `packages/core/src/durable-task.ts:996-1050`, `packages/core/src/durable-task.ts:1279-1523`, `packages/core/src/durable-task.ts:2024-2100`. The tenancy check: `packages/core/src/durable-task-epoch-tenancy.ts:145-207`. The scheduler: `packages/core/src/runs.ts:298-320`, `packages/core/src/runs.ts:1101-1156`, `packages/core/src/runs.ts:1491-1493`.
+`packages/core/src/durable-task.ts:361-375`, `packages/core/src/durable-task.ts:560-593`, `packages/core/src/durable-task.ts:742-757`, `packages/core/src/durable-task.ts:808-824`, `packages/core/src/durable-task.ts:1072-1126`, `packages/core/src/durable-task.ts:1355-1599`, `packages/core/src/durable-task.ts:2115-2191`. The tenancy check: `packages/core/src/durable-task-epoch-tenancy.ts:145-207`. The scheduler: `packages/core/src/runs.ts:441-463`, `packages/core/src/runs.ts:1623-1685`, `packages/core/src/runs.ts:2195-2210`.
 
 </details>
 
@@ -1545,7 +1622,7 @@ Source: `examples/docs/orchestration/durable-runs/options/omega-durable-task-jou
 - `status` may move only from `started` to `succeeded` or `failed`, and from `succeeded` to `compensated`. Saving the identical record again returns the stored one.
 - `result` goes with `succeeded`, `error` with `failed`, and `rollbackRefs` (`rollbackBundleId`, `rollbackSnapshotId`, `memoryRecordIds`) with a step that can be undone. `metadata` is free-form.
 - `recordId` defaults to `dtjr-` plus a hash of the identity, and an update keeps the first id and `createdAt`.
-- `createdAt` defaults to `updatedAt`, and `updatedAt` to `createdAt`, else now.
+- `createdAt` defaults to `updatedAt`, and `updatedAt` to `createdAt`, else the current time.
 
 ### OmegaDurableTaskJournalFilter
 
@@ -1593,9 +1670,24 @@ Source: `examples/docs/orchestration/durable-runs/options/omega-durable-task-jou
 <details>
 <summary>Source</summary>
 
-`packages/core/src/durable-task-journal-store.ts:42-121`, `packages/core/src/durable-task-journal-store.ts:154-217`, `packages/core/src/durable-task-journal-store.ts:219-297`, `packages/core/src/durable-task-journal-store.ts:325-375`.
+`packages/core/src/durable-task-journal-store.ts:43-122`, `packages/core/src/durable-task-journal-store.ts:155-218`, `packages/core/src/durable-task-journal-store.ts:220-298`, `packages/core/src/durable-task-journal-store.ts:327-381`.
 
 </details>
+
+## Tool nodes in a graph workflow
+
+A graph workflow `tool` node writes the same journal records as an agent-step tool call, using the runner's `journal` option, else the runtime's. The graph workflow provider adds a file beside a `FileWorkflowRunStore`, or a table in the database of a `SqliteWorkflowRunStore` opened on a file (`databasePath`), when neither is set. An in-memory SQLite store and the network stores get no default. `journal: false` turns it off.
+
+A record is keyed by the journal's run id, the run's lineage (the id its checkpoints carry, shared by every resume), the node, the superstep and the retry attempt. A resume that reaches the node again does this:
+
+| The journal holds | The resume does |
+| --- | --- |
+| nothing | writes `started`, runs the tool, then writes `succeeded` or `failed` |
+| `succeeded` | returns the stored result and does not run the tool |
+| `started` or `failed`, and the tool is not read-only or idempotent | fails the node with `its external effect is indeterminate, so Omega will not execute it again`; the tool does not run |
+| `started` or `failed`, and the tool is read-only or declares `idempotent: true` | runs the tool again and writes nothing |
+
+A node is refused, not held for approval: a tool node has no approval step. With no journal, a tool node runs again on every resume, and a workflow's first run prints one warning, `tool calls re-run on resume: no durable tool journal`.
 
 ## Related
 
@@ -1617,4 +1709,4 @@ which mechanism to use for which failure.
 
 ---
 
-*Generated from `docs/public-docs/orchestration/durable-runs-options.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/orchestration/durable-runs-options.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

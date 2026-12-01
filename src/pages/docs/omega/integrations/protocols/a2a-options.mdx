@@ -34,15 +34,28 @@ Every field of the A2A client, its per-call options and inputs, the auth and sig
 | `agentCard` | `JsonObject` | No | — | — |
 | `local` | `AgentReference` \| `AgentEndpoint` | No | — | — |
 | `remote` | `AgentReference` \| `AgentEndpoint` | No | — | — |
-| `headers` | `Record<string, string>` | No | — | Headers for requests to the agent's endpoint. The Agent Card fetch gets them only when the card is on the same origin as `endpointUrl`; use `agentCardHeaders` for a card that needs its own. |
+| `headers` | `Record<string, string>` | No | — | Headers for requests to the agent's endpoint. The legacy Agent Card fetch gets them only when the card is on the same origin as `endpointUrl`; requestV1/streamV1 send them only to RPC. Use `agentCardHeaders` for discovery. |
 | `agentCardHeaders` | `Record<string, string>` | No | — | Headers sent with the Agent Card fetch only, wherever the card is served. |
-| `authPolicy` | `"off"` \| `"inspect"` \| `"enforce"` \| [`A2AAuthPolicyOptions`](#a2aauthpolicyoptions) | No | — | — |
-| `signaturePolicy` | `"off"` \| `"inspect"` \| `"enforce"` \| [`A2AAgentCardSignaturePolicyOptions`](#a2aagentcardsignaturepolicyoptions) | No | — | With a key or key set and a `mode` other than `off`, every call checks the Agent Card before it sends anything, fetching it first when the client has none; given only `endpointUrl`, it is fetched from the endpoint's `/.well-known/agent-card.json`. A call's own `signaturePolicy` replaces this one. |
+| `authPolicy` | `"off"` \| `"inspect"` \| `"enforce"` \| [`A2AAuthPolicyOptions`](#a2aauthpolicyoptions) | No | — | Auth inspection/enforcement for legacy and v1 Agent Card security declarations. |
+| `signaturePolicy` | `"off"` \| `"inspect"` \| `"enforce"` \| [`A2AAgentCardSignaturePolicyOptions`](#a2aagentcardsignaturepolicyoptions) | No | — | With a key or key set and a `mode` other than `off`, every call checks the Agent Card before it sends anything, fetching it first when the client has none; given only `endpointUrl`, it is fetched from the endpoint's `/.well-known/agent-card.json`. A call's own `signaturePolicy` replaces this one. requestV1/streamV1 check an A2A 1.0 card over its signed form, with proto-presence defaults removed, and refuse a policy other than off that gives no key or key set. |
 | `fetch` | `typeof fetch` | No | — | — |
 | `trace` | `TraceSink` | No | — | — |
 | `metadata` | `JsonObject` | No | — | — |
-| `timeoutMs` | `number` | No | — | Per call, covering the whole exchange including a stream. Default 120000 ms. |
-| `maxResponseBytes` | `number` | No | — | The most bytes one response (or one stream) may carry. Default 16 MiB. |
+| `timeoutMs` | `number` | No | — | Per call, covering the whole exchange including a stream, requestV1 and streamV1 too. Default 120000 ms. |
+| `maxResponseBytes` | `number` | No | — | The most bytes one response (or one stream, including each frame) may carry. Default 16 MiB. |
+| `cardCacheTtlMs` | `number` | No | — | Optional upper bound on v1 discovery freshness in milliseconds; finite and nonnegative. HTTP max-age defaults to 300000 ms; zero disables caching. |
+| `extensions` | `string[]` | No | — | Extension URIs this client supports (A2A 1.0 sections 3.2.6 and 3.3.4), sent as one `A2A-Extensions` header on every operation request but never on Agent Card discovery. requestV1/streamV1 accept a peer card's required extension only when it is listed here. A call's own `extensions` replaces this list. |
+
+`A2AHttpClientOptions.extensions` lists the A2A extension URIs the client supports. They go, deduplicated and comma-separated, in one `A2A-Extensions` header on every operation request (send, stream, task reads, push configuration and the HTTP extended card), and not on Agent Card discovery; a `headers` entry named `A2A-Extensions` is sent instead. `requestV1` and `streamV1` refuse a peer whose card marks an extension `required` unless its URI is listed, before any RPC. The peer answers `-32008` if it requires one the client did not declare. A value that is not an absolute URI, or contains a comma or whitespace, throws `A2AClientError` before any request.
+
+`A2AHttpClientOptions.cardCacheTtlMs` caps fetched-card freshness for `requestV1` and `streamV1`; it does not expire an explicitly supplied card and is accepted but unused by legacy discovery. There is no explicit cap by default: HTTP `max-age` supplies the lifetime, falling back to 300000 ms, with `Age`, `no-cache` and `no-store` still respected. Lower it when a peer's interface changes frequently, or set `0` to retain neither the fetched card nor its validators. Negative or nonfinite values throw `A2AClientError` during v1 setup before discovery or RPC traffic; failed revalidation refuses the call rather than using an expired card.
+
+<details>
+<summary>Source</summary>
+
+Declaration (`packages/core/src/a2a-client.ts:524-525`); v1 validation and discovery (`packages/core/src/a2a-client.ts:1543-1568`); cache lifetime and validators (`packages/core/src/a2a-client.ts:887-910`); legacy caching without the option (`packages/core/src/a2a-client.ts:1003-1006`).
+
+</details>
 
 ### Where the agent is: agentCardUrl, agentCard and endpointUrl
 
@@ -73,9 +86,18 @@ In `omega a2a` these three are `--card`, `--card-file` and `--endpoint`. They an
 
 `--signature-trust-provider` is the same as `--signature-jwks-url`, but both repeat and add up, so giving both is not refused. `--signature-rotation-alert-send` and `--execute` are the same as `--signature-rotation-alert-dispatch` and `--signature-rotation-alert-execute`. They take no value, so giving both is the same as giving one.
 
+### Which A2A 1.0 interface requestV1 uses
+
+`requestV1` and `streamV1` read the card's `supportedInterfaces` in order and use the first entry with `protocolBinding` `JSONRPC` or `HTTP+JSON` at `protocolVersion` 1.0 that passes the checks below. Card order is the preference, so an agent that lists a usable HTTP+JSON entry first is called over HTTP+JSON.
+
+An entry on another origin, over plain HTTP, with credentials in its URL, or with an empty or non-string `tenant` is skipped and gets nothing. When no entry passes, the call is refused before it is sent, with the first failing entry's error.
+
+- **HTTP+JSON** calls go to the A2A 1.0 section 11.3 routes, such as `POST /message:send`, `GET /tasks/{id}` and `POST /tasks/{id}:subscribe`, with `Content-Type: application/a2a+json`. An error's `ErrorInfo.reason` maps to its JSON-RPC code, so `TASK_NOT_FOUND` raises the same `A2AClientError` as `-32001`. A 2xx body that carries `error` is raised the same way, not returned as the result.
+- **A tenant** on the selected entry goes out with every call: as `params.tenant` over JSON-RPC, and as the first path segment over HTTP+JSON, as in the A2A proto's `/{tenant}/...` routes. A call whose own `params.tenant` differs is refused with `A2A v1 tenant refused.` and `requestSent: false`. When the entry sets no `tenant`, a call's own `params.tenant` goes out the same way: in `params` over JSON-RPC, and as the first path segment over HTTP+JSON.
+
 ### What goes out: headers and fetch
 
-- **`headers`** are sent on every request to the endpoint. A call's own `headers` are added over them, and win for the same name. The Agent Card fetch gets them only when the card URL has the same origin as `endpointUrl`, so a card served from another host never sees your token.
+- **`headers`** are sent on every request to the endpoint. A call's own `headers` are added over them, and win for the same name. The Agent Card fetch gets them only when the card URL has the same origin as `endpointUrl`, so a card served from another host does not see your token on any request.
 - **`agentCardHeaders`** go with the Agent Card fetch alone, wherever the card is served. Use them for a registry or a peer that requires a credential on its card; they win over `headers` for the same name.
 - **`fetch`** replaces the global `fetch` for every request of this client, including the key-set fetches of its signature checks. Use it for a proxy, retries or a test double.
 
@@ -141,14 +163,14 @@ Output checked in CI
 
 ### Limits and replies: timeoutMs and maxResponseBytes
 
-- **`timeoutMs`** and **`maxResponseBytes`** bound every call, the Agent Card fetch and a stream included, so a peer that never answers or never stops sending cannot hold the caller. A call's own `signal` still aborts it, and the caller's abort reason is what the call throws.
+- **`timeoutMs`** and **`maxResponseBytes`** bound every call, the Agent Card fetch and a stream included, so a peer that does not answer, or does not stop sending, cannot hold the caller. A call's own `signal` still aborts it, and the caller's abort reason is what the call throws.
 - A reply must answer this request. The client throws `A2AClientError` for a reply with a different `id`, for one with neither a `result` nor an `error`, and for a body that is not JSON. An error reply with a `null` `id` (the peer could not read the request) is raised as the JSON-RPC error it is.
-- When the Agent Card names no service URL and no `endpointUrl` is set, the client throws before sending: it never posts JSON-RPC to the card's own address.
+- When the Agent Card names no service URL and no `endpointUrl` is set, the client throws before sending: in no case does it post JSON-RPC to the card's own address.
 
 <details>
 <summary>Source</summary>
 
-The limits are `packages/core/src/a2a-client.ts:11-13` and are applied in `packages/core/src/a2a-client.ts:924-987`; the reply checks are at `packages/core/src/a2a-client.ts:2506-2520`.
+The limits are `packages/core/src/a2a-client.ts:12-14` and are applied in `packages/core/src/a2a-client.ts:1622-1699`; the reply checks are at `packages/core/src/a2a-client.ts:3671-3707`.
 
 </details>
 
@@ -222,7 +244,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-The card cache and the endpoint (`packages/core/src/a2a-client.ts:687-764`, `packages/core/src/a2a-client.ts:1078-1120`, `packages/core/src/a2a-client.ts:2566-2571`, and an A2A 1.0 card's 0.3 interface at `packages/core/src/a2a-client.ts:3856-3881`); header merging (`packages/core/src/a2a-client.ts:1159-1165`); the trace (`packages/core/src/a2a-client.ts:992-1035`, `packages/core/src/a2a-client.ts:1867-1881`).
+The card cache and the endpoint (`packages/core/src/a2a-client.ts:920-1007`, `packages/core/src/a2a-client.ts:1844-1886`, `packages/core/src/a2a-client.ts:3732-3737`, and an A2A 1.0 card's 0.3 interface at `packages/core/src/a2a-client.ts:5075-5100`); header merging (`packages/core/src/a2a-client.ts:1925-1938`); the trace (`packages/core/src/a2a-client.ts:1758-1801`, `packages/core/src/a2a-client.ts:3007-3021`).
 
 </details>
 
@@ -299,7 +321,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-The options and the function (`packages/core/src/a2a-client.ts:661-664`, `packages/core/src/a2a-client.ts:1867-1881`); what the client passes (`packages/core/src/a2a-client.ts:1008-1020`).
+The options and the function (`packages/core/src/a2a-client.ts:686-689`, `packages/core/src/a2a-client.ts:3007-3021`); what the client passes (`packages/core/src/a2a-client.ts:1774-1787`).
 
 </details>
 
@@ -315,7 +337,7 @@ The options and the function (`packages/core/src/a2a-client.ts:661-664`, `packag
 - **`mode`**: `off` (the client's default) checks nothing. `inspect` checks and attaches the report to the exchange as `authPolicy`, but sends anyway. `enforce` throws `A2AClientError` before sending when the check fails. As an options object, `mode` defaults to `inspect`.
 - **`requireAuthentication`** makes the check fail when the card asks for no credentials at all, so a card that drops its security cannot quietly receive your call.
 
-A requirement is satisfied by a header of the declared kind: `Authorization: Bearer …` for HTTP bearer, OAuth 2 and OpenID Connect, `Authorization: Basic …` for basic, and the named header for an API key sent in a header. The check sees whether the credential is present, not whether it is valid. Mutual TLS, and an API key sent in a query or cookie, never count as satisfied, so `enforce` refuses a card that accepts only those. A card whose `security` includes an empty requirement allows anonymous calls.
+A requirement is satisfied by a header of the declared kind: `Authorization: Bearer …` for HTTP bearer, OAuth 2 and OpenID Connect, `Authorization: Basic …` for basic, and the named header for an API key sent in a header. The check sees whether the credential is present, not whether it is valid. Mutual TLS, and an API key sent in a query or cookie, do not count as satisfied in any case, so `enforce` refuses a card that accepts only those. A card whose `security` includes an empty requirement allows anonymous calls.
 
 <CodeBlock title={"examples/docs/integrations/ix2/a2a/options/auth/auth-policy.ts"} language="ts">
 
@@ -409,7 +431,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-The policy and its defaults (`packages/core/src/a2a-client.ts:1369-1444`, `packages/core/src/a2a-client.ts:2590-2601`); which header satisfies which scheme (`packages/core/src/a2a-client.ts:3683-3757`); enforcement in the client (`packages/core/src/a2a-client.ts:1182-1204`).
+The policy and its defaults (`packages/core/src/a2a-client.ts:2452-2527`, `packages/core/src/a2a-client.ts:3756-3767`); which header satisfies which scheme (`packages/core/src/a2a-client.ts:4894-4975`); enforcement in the client (`packages/core/src/a2a-client.ts:1962-1984`).
 
 </details>
 
@@ -443,14 +465,15 @@ The policy and its defaults (`packages/core/src/a2a-client.ts:1369-1444`, `packa
 - **`mode`**: `off` (the client's default) checks nothing. Under `enforce` the card is checked before anything is sent, and a card that fails or has no signature is refused with an `A2AClientError` that names the `kid` (for a signature) and the reason. A client given only `endpointUrl` and no key or key set has no card to check, and sends unchecked: give it `agentCardUrl`. Under `inspect` the report is attached as `agentCardSignature` and the call is sent anyway. The string `"enforce"` also requires a signature.
 - **Without `mode`**, an options object enforces when it gives a key or key set: a `trustedKeys` or `keyStore` key, a `trustProviders` entry, or `allowSignatureJku` with an `allowedSignatureJkuOrigins` entry. Otherwise it inspects. The verify functions' reports read the same mode.
 - **A client given only `endpointUrl`**, with a key or key set, fetches the endpoint's `/.well-known/agent-card.json` (`agent.json` after a 404) and checks it before its first call. When that fetch fails, the call is refused, naming the URL and the reason. With no key or key set, such a client sends with no card checked, as before.
-- **`inspect` is weaker**: a card that fails its check still gets your call and its headers. With a key or key set, each such call emits a process warning (code `OMEGA_A2A_SIGNATURE_INSPECT_SENT`). Use `inspect` to watch a key rollout or debug a check, never to trust a peer.
+- **`inspect` is weaker**: a card that fails its check still gets your call and its headers. With a key or key set, each such call emits a process warning (code `OMEGA_A2A_SIGNATURE_INSPECT_SENT`). Use `inspect` to watch a key rollout or debug a check, not to trust a peer.
 - **In `omega a2a`**, a trusted key or key set given without `--signature-policy` means `enforce` too. With `--endpoint` and no `--card` or `--card-file` no card is named, so a signature flag there is a usage error, except in `extended-card`, which then checks the endpoint's well-known card first.
-- **`requireSignature`** fails an unsigned card under `inspect`; `enforce` always requires a signature. Without either, an unsigned card passes, and a signed one passes when at least one of its signatures verifies.
+- **`requestV1` and `streamV1`** check an A2A 1.0 card on every call, a cached card included, over the form its publisher signs (A2A 1.0 section 8.4.1): the card without `signatures`, with each empty implicit default dropped, such as `securitySchemes: {}` or a skill's `examples: []`, as RFC 8785 JSON. An empty value on a field with explicit presence, such as `streaming: false`, stays signed. Keys, algorithms and key sets work as above, so a signature in another algorithm, such as EdDSA, does not verify. Under `enforce` a card that fails is refused before anything is sent, with `A2A v1 Agent Card signature check failed; request refused.` and `requestSent: false`; the report is left out, since the peer writes its text. Under `inspect`, after a failed check, the call is sent with the `OMEGA_A2A_SIGNATURE_INSPECT_SENT` warning. A policy other than `off` that gives no key or key set is refused before discovery.
+- **`requireSignature`** fails an unsigned card under `inspect`; `enforce` requires a signature in every case. Without either, an unsigned card passes, and a signed one passes when at least one of its signatures verifies.
 
-### Keys: trustedKeys, keyStore, allowedAlgorithms and now
+### Keys: `trustedKeys`, `keyStore`, `allowedAlgorithms` and `now`
 
 - **`trustedKeys`** maps a key id (`kid`) to a key's text, or to `{ key, alg }` to pin the key to one algorithm. The key's text decides what it verifies:
-  - A PEM block that Node.js reads as a public key verifies its family, never HS256: RS256 and PS256 for an RSA key, PS256 for an RSA-PSS key, ES256 for a P-256 key.
+  - A PEM block that Node.js reads as a public key verifies its family and does not verify HS256 under any setting: RS256 and PS256 for an RSA key, PS256 for an RSA-PSS key, ES256 for a P-256 key.
   - Any other text is a shared secret and verifies HS256 only. The secret is the text's UTF-8 bytes, and it must be at least 32 of them (RFC 7518 section 3.2). A secret that is not UTF-8 text, such as 32 random bytes, goes in a key set as an `oct` key.
   - `alg` narrows the family to one algorithm: an RSA key given as `{ key, alg: "RS256" }` refuses a PS256 signature from the same key (`key_algorithm_mismatch`).
   - A key that can verify nothing is a configuration error, named by its `kid` and the reason. The client throws `A2AClientError` for it before any request, in `new A2AHttpClient` or a call given such a `signaturePolicy`, and so do both verify functions. Such a key is one of these:
@@ -465,7 +488,7 @@ The policy and its defaults (`packages/core/src/a2a-client.ts:1369-1444`, `packa
 - **`allowedAlgorithms`** limits the algorithms a signature may use; the client verifies HS256, RS256, PS256 and ES256 and refuses any other, `none` included.
 - **`now`** is the time key expiry is checked against; the default is the current time.
 
-The key decides which algorithms it verifies, never the signature's header. So a card signed with HS256 over the publisher's public key, which anyone can compute, is refused with `key_algorithm_mismatch`. Of the protected header, only `alg`, `kid` and `jku` choose the key: a key or certificate the header carries or names in `jwk`, `x5c` or `x5u` is never fetched or trusted.
+The key decides which algorithms it verifies; the signature's header does not, in any case. So a card signed with HS256 over the publisher's public key, which anyone can compute, is refused with `key_algorithm_mismatch`. Of the protected header, only `alg`, `kid` and `jku` choose the key: a key or certificate the header carries or names in `jwk`, `x5c` or `x5u` is not fetched or trusted at any point.
 
 A signature that lists `crit`, in its protected header or its unprotected `header`, is refused with `protected_header_invalid`, because Omega processes no JWS extension (RFC 7515 section 4.1.11). So is one whose `kid` is longer than 1,024 characters, counted as JavaScript counts a string's length (UTF-16 code units). For either, no key is looked up and its `jku` is not fetched, and the report does not repeat the `kid`.
 
@@ -561,7 +584,7 @@ Output checked in CI
 
 ### Keys from a key server: trustProviders, trustProviderHeaders, trustProviderFetch, allowSignatureJku and maxTrustProviderKeys
 
-- **`trustProviders`** are JSON Web Key Sets, inline or fetched from a URL ([`A2AAgentCardTrustProvider`](#a2aagentcardtrustprovider)). Only the keys whose `kid` a signature names are loaded. `oct` keys are HS256 secrets; one under 32 bytes is skipped and reported as `trust_provider_jwk_invalid`. A key with an `alg` verifies that algorithm only, and nothing when that `alg` is outside its family; without one, an RSA key verifies RS256 and PS256 and a P-256 key ES256. A key set is the publisher's data, so such a key is reported per signature, never thrown.
+- **`trustProviders`** are JSON Web Key Sets, inline or fetched from a URL ([`A2AAgentCardTrustProvider`](#a2aagentcardtrustprovider)). Only the keys whose `kid` a signature names are loaded. `oct` keys are HS256 secrets; one under 32 bytes is skipped and reported as `trust_provider_jwk_invalid`. A key with an `alg` verifies that algorithm only, and nothing when that `alg` is outside its family; without one, an RSA key verifies RS256 and PS256 and a P-256 key ES256. A key set is the publisher's data, so such a key is reported per signature and not thrown.
 - **`trustProviderHeaders`** are sent with every key-set fetch, under each provider's own `headers`. **`trustProviderFetch`** replaces the fetch used for them when you call the verify functions yourself; inside the client, its `fetch` is used. The headers reach only the origin of the URL fetched. A redirect on that origin is followed with them; a redirect to another origin is refused as `trust_provider_redirect_refused` before a second request.
 - **`allowSignatureJku`** also fetches the key set a signature names in its `jku` header, when the `jku` is on an origin in **`allowedSignatureJkuOrigins`** or on the origin of one of your `trustProviders` URLs. Any other `jku` is not fetched and is reported as `trust_provider_jku_not_allowed`. It is off by default. In `omega a2a` the two are `--allow-signature-jku` and `--allowed-signature-jku-origin <origin>`, which repeats. Each is a usage error where it would do nothing: the origin flag without `--allow-signature-jku`, or `--allow-signature-jku` with neither an origin flag nor a `--signature-jwks-url`.
 - **`maxTrustProviderKeys`** caps the matching keys loaded across all providers, default 256.
@@ -644,7 +667,7 @@ Source: `examples/docs/integrations/ix2/a2a/options/signatures/trust-providers.t
 2. A key set pasted in: no fetch.
 3. The key server wants this header; without it the fetch fails and no key is found.
 4. The key set the signature itself names, on the origin listed here.
-5. The same `jku` on an origin nobody listed: it is never fetched.
+5. The same `jku` on an origin nobody listed: it is not fetched.
 6. One key is not enough for this policy.
 7. The key expires 14 days after `now`, inside the 30-day renewal window.
 
@@ -671,7 +694,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-The policy and its defaults (`packages/core/src/a2a-client.ts:2603-2631`); verification (`packages/core/src/a2a-client.ts:1459-1547`, `packages/core/src/a2a-client.ts:3054-3185`, `packages/core/src/a2a-client.ts:3207-3274`); the algorithms each key verifies (`packages/core/src/a2a-signature-keys.ts:64-154`); trust providers and `jku` (`packages/core/src/a2a-client.ts:2687-3028`); rotation (`packages/core/src/a2a-client.ts:1558-1632`).
+The policy and its defaults (`packages/core/src/a2a-client.ts:3769-3797`); verification (`packages/core/src/a2a-client.ts:2586-2687`, `packages/core/src/a2a-client.ts:4220-4351`, `packages/core/src/a2a-client.ts:4373-4440`); the algorithms each key verifies (`packages/core/src/a2a-signature-keys.ts:64-154`); trust providers and `jku` (`packages/core/src/a2a-client.ts:3853-4194`); rotation (`packages/core/src/a2a-client.ts:2698-2772`).
 
 </details>
 
@@ -826,15 +849,15 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-The options (`packages/core/src/a2a-client.ts:297-326`); the three functions (`packages/core/src/a2a-client.ts:1459-1556`); without `mode`, a report reads `enforce` when the options give a key or key set and `inspect` otherwise, and a signature is required under `enforce` or `requireSignature` (`packages/core/src/a2a-client.ts:2603-2631`).
+The options (`packages/core/src/a2a-client.ts:311-340`); the three functions (`packages/core/src/a2a-client.ts:2586-2696`); without `mode`, a report reads `enforce` when the options give a key or key set and `inspect` otherwise, and a signature is required under `enforce` or `requireSignature` (`packages/core/src/a2a-client.ts:3769-3797`).
 
 </details>
 
 ## Key rotation history and alerts
 
-One signature check says whether the card's keys meet the rotation policy now. To follow a rotation over days, record each check as a snapshot and keep a history. The history raises alerts when readiness regresses, keeps failing, or the key count drops. A delivery plan routes the alerts to sinks, and a dispatcher sends them.
+One signature check says whether the card's keys meet the rotation policy at the time of that check. To follow a rotation over days, record each check as a snapshot and keep a history. The history raises alerts when readiness regresses, keeps failing, or the key count drops. A delivery plan routes the alerts to sinks, and a dispatcher sends them.
 
-`createA2AAgentCardTrustProviderRotationSnapshot({ report, observedAt, peerId, cardUrl, metadata })` turns a verification report into a snapshot. It keeps whether the check passed, the verified key, the provider and key counts, and the issue codes. `observedAt` defaults to now; pass the check's own time when you record it later.
+`createA2AAgentCardTrustProviderRotationSnapshot({ report, observedAt, peerId, cardUrl, metadata })` turns a verification report into a snapshot. It keeps whether the check passed, the verified key, the provider and key counts, and the issue codes. `observedAt` defaults to the current time; pass the check's own time when you record it later.
 
 The [CLI](/docs/omega/reference/cli/a2a) does the same in `omega a2a verify-card`:
 
@@ -934,7 +957,7 @@ Source: `examples/docs/integrations/ix2/a2a/options/rotation/history.ts#L3-L51` 
 1. Each check requires two active keys.
 2. The check's time, which orders the history.
 3. Passed out of order; the history sorts them.
-4. Now three failures in a row are needed.
+4. With this threshold, three failures in a row are needed.
 5. Only Wednesday is kept, so there is nothing to compare it with.
 
 Output (checked in CI):
@@ -962,7 +985,7 @@ Output checked in CI
 
 ### A2AAgentCardTrustProviderRotationAlertDeliveryPlanOptions
 
-`createA2AAgentCardTrustProviderRotationAlertDeliveryPlan(history, options)` matches every alert against every sink. Each pair becomes a delivery, or a suppression with a reason. The plan is data: nothing is sent until you dispatch it.
+`createA2AAgentCardTrustProviderRotationAlertDeliveryPlan(history, options)` matches every alert against every sink. Each pair becomes a delivery, or a suppression with a reason. The plan is data: nothing is sent before you dispatch it.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -981,7 +1004,7 @@ Output checked in CI
 - **`maxDeliveries`** keeps the first that many deliveries; 0 or less means no cap. The rest are dropped from the plan and are not listed as suppressions, so a capped plan does not show what it left out.
 - **`cadence`** is `manual` (the default), `on_change`, `hourly`, `daily` or `weekly`. It is recorded on the plan, and on each sink without its own, for your scheduler: neither the plan nor the dispatcher waits or repeats.
 - **`releaseId`**, **`agentId`** and **`environment`** label the plan and every delivery, and appear in each delivery's message. A sink's `releaseIds` filter compares against `releaseId`.
-- **`generatedAt`**, default now, is the plan's time and each delivery's `createdAt`. **`metadata`** is merged into each delivery's metadata.
+- **`generatedAt`**, by default the current time, is the plan's time and each delivery's `createdAt`. **`metadata`** is merged into each delivery's metadata.
 
 A delivery's `dedupeKey` depends on the sink, the alert and the release, not on `generatedAt`, so planning the same history again gives the same keys.
 
@@ -1082,7 +1105,7 @@ Source: `examples/docs/integrations/ix2/a2a/options/rotation/alert-plan.ts#L3-L6
 
 </div>
 
-1. Fix it in tests; it defaults to now.
+1. Fix it in tests; it defaults to the current time.
 2. Labels on every delivery; `releaseIds` filters compare against it.
 3. Critical alerts only: the `info` alert is suppressed here.
 4. Only the key-change alert.
@@ -1127,6 +1150,7 @@ Output checked in CI
 | `senders` | `Partial<…>` | No | — | — |
 | `httpPost` | `(request) => …` | No | — | — |
 | `consoleWriter` | `(delivery) => …` | No | — | — |
+| `sinks` | [`A2AAgentCardTrustProviderRotationAlertSink[]`](#a2aagentcardtrustproviderrotationalertsink) | No | — | — |
 
 - **`dryRun`**, default `true`, records every delivery as `dry_run` and sends nothing. Set it to `false` to send.
 - **`httpPost`** replaces the HTTP call for `http(s)` targets. The default uses `fetch` with a **`timeoutMs`** of 10,000, and keeps the first 4,096 characters of the reply. A reply that is not OK, or an error, makes the record `failed`.
@@ -1134,7 +1158,7 @@ Output checked in CI
 - **`senders`** replace the built-in transport for a sink kind. **`consoleWriter`** receives each `console` delivery. Without it, a `console` delivery is recorded as delivered and printed nowhere.
 - **`maxDeliveries`** attempts only the first that many deliveries.
 - **`store`** keeps each dispatch result. `InMemoryA2AAgentCardTrustProviderRotationAlertDispatchStore` and `FileA2AAgentCardTrustProviderRotationAlertDispatchStore(path)` are provided; the CLI uses a file store at `.omega/a2a-trust-rotation-alert-dispatches.json`.
-- **`dispatchedAt`**, default now, is each record's `attemptedAt`.
+- **`dispatchedAt`**, by default the current time, is each record's `attemptedAt`.
 
 The dispatcher does not look in the store before it sends, so dispatching a plan twice sends twice. The dedupe-key header lets the receiver drop repeats.
 
@@ -1210,7 +1234,7 @@ The `key-audit` delivery is appended to the outbox file as one line of JSON.
 <details>
 <summary>Source</summary>
 
-Counting only the named keys (`packages/core/src/a2a-client.ts:2691-2692`, `packages/core/src/a2a-client.ts:2937-2939`); the types (`packages/core/src/a2a-client.ts:160-291`); the snapshot, history and plan (`packages/core/src/a2a-client.ts:1634-1745`); the alerts and failure count (`packages/core/src/a2a-client.ts:3341-3406`); sinks, filters and deliveries (`packages/core/src/a2a-client.ts:3423-3517`, `packages/core/src/a2a-client.ts:3616-3625`, `packages/core/src/a2a-client.ts:3815-3817`); the dispatcher (`packages/core/src/release-alerts.ts:425-434`, `packages/core/src/release-alerts.ts:1047-1109`, `packages/core/src/release-alerts.ts:1156-1254`, `packages/core/src/release-alerts.ts:1304-1319`, `packages/core/src/release-alerts.ts:1323-1373`, `packages/core/src/release-alerts.ts:1502-1516`); the CLI (`packages/cli/src/a2a-command.ts:246-326`, `packages/cli/src/a2a-command.ts:775-805`, `packages/cli/src/a2a-command.ts:866-900`, `packages/cli/src/a2a-command.ts:970-974`).
+Counting only the named keys (`packages/core/src/a2a-client.ts:3857-3858`, `packages/core/src/a2a-client.ts:4103-4105`); the types (`packages/core/src/a2a-client.ts:174-305`); the snapshot, history and plan (`packages/core/src/a2a-client.ts:2774-2885`); the alerts and failure count (`packages/core/src/a2a-client.ts:4507-4572`); sinks, filters and deliveries (`packages/core/src/a2a-client.ts:4589-4683`, `packages/core/src/a2a-client.ts:4782-4791`, `packages/core/src/a2a-client.ts:5034-5036`); the dispatcher (`packages/core/src/release-alerts.ts:425-434`, `packages/core/src/release-alerts.ts:1047-1122`, `packages/core/src/release-alerts.ts:1169-1267`, `packages/core/src/release-alerts.ts:1317-1332`, `packages/core/src/release-alerts.ts:1336-1386`, `packages/core/src/release-alerts.ts:1515-1529`); the CLI (`packages/cli/src/a2a-command.ts:246-326`, `packages/cli/src/a2a-command.ts:775-805`, `packages/cli/src/a2a-command.ts:866-900`, `packages/cli/src/a2a-command.ts:970-974`).
 
 </details>
 
@@ -1318,7 +1342,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-The filter (`packages/core/src/release-alerts.ts:405-417`); the two stores (`packages/core/src/release-alerts.ts:654-731`); how a filter is applied (`packages/core/src/release-alerts.ts:2279-2337`).
+The filter (`packages/core/src/release-alerts.ts:405-417`); the two stores (`packages/core/src/release-alerts.ts:654-731`); how a filter is applied (`packages/core/src/release-alerts.ts:2292-2350`).
 
 </details>
 
@@ -1328,6 +1352,7 @@ The last argument of every call. Each field applies to that call only.
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
+| `timeoutMs` | `number` | No | — | Optional shorter whole-operation timeout for requestV1/streamV1, including discovery and body consumption; the shorter of this and the client's `timeoutMs` (default 120000 ms) applies. |
 | `rpcId` | `string` \| `number` | No | — | — |
 | `traceId` | `string` | No | — | — |
 | `runId` | `string` | No | — | — |
@@ -1336,11 +1361,13 @@ The last argument of every call. Each field applies to that call only.
 | `signaturePolicy` | `"off"` \| `"inspect"` \| `"enforce"` \| [`A2AAgentCardSignaturePolicyOptions`](#a2aagentcardsignaturepolicyoptions) | No | — | — |
 | `signal` | `AbortSignal` | No | — | — |
 | `metadata` | `JsonObject` | No | — | — |
+| `extensions` | `string[]` | No | — | Extension URIs declared for this call (`A2A-Extensions`); replaces the client's `extensions`. A `headers` entry of that name wins over both. |
 
-- **`rpcId`** is the JSON-RPC `id`; the default is a generated `a2a_rpc_…` id.
+- **`rpcId`** is the JSON-RPC `id`; the default is a generated `a2a_rpc_…` id. Over HTTP+JSON, `requestV1` and `streamV1` send no `id`, and an error mapped from the agent's `ErrorInfo.reason` or status name carries this one in `error.details.response`.
 - **`headers`** are added over the client's.
 - **`authPolicy`** and **`signaturePolicy`** replace the client's for this call.
 - **`signal`** aborts the call: the fetch's `AbortError` is thrown.
+- **`extensions`** replaces the client's `extensions` for this call. Each must be an absolute URI with no comma or whitespace; anything else throws `A2AClientError` before any request.
 - **`traceId`**, **`runId`** and **`metadata`** label the call's trace events; `runId` defaults to the JSON-RPC id. The [trace example](#records-trace-metadata-local-and-remote) shows them.
 
 <CodeBlock title={"examples/docs/integrations/ix2/a2a/options/request/request-options.ts"} language="ts">
@@ -1397,7 +1424,7 @@ Source: `examples/docs/integrations/ix2/a2a/options/request/request-options.ts#L
 1. This call's JSON-RPC id and an extra header.
 2. A basic credential does not satisfy the card's bearer requirement, so this enforced call is refused.
 3. The card is unsigned, so the report has no signature to check, and passes.
-4. An aborted signal: the request is never sent.
+4. An aborted signal: the request is not sent.
 
 Output (checked in CI):
 
@@ -1513,7 +1540,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-The message and params (`packages/core/src/a2a-client.ts:1037-1076`); content parts (`packages/core/src/a2a-client.ts:2416-2455`).
+The message and params (`packages/core/src/a2a-client.ts:1803-1842`); content parts (`packages/core/src/a2a-client.ts:3570-3618`).
 
 </details>
 
@@ -1686,7 +1713,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-Task and push-config params (`packages/core/src/a2a-client.ts:847-930`, `packages/core/src/a2a-client.ts:2135-2147`); the extended card (`packages/core/src/a2a-client.ts:766-823`, `packages/core/src/a2a-client.ts:2399-2410`).
+Task and push-config params (`packages/core/src/a2a-client.ts:1258-1343`, `packages/core/src/a2a-client.ts:3289-3301`); the extended card (`packages/core/src/a2a-client.ts:1009-1066`, `packages/core/src/a2a-client.ts:3553-3564`).
 
 </details>
 
@@ -1842,7 +1869,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-Verification (`packages/core/src/a2a-client.ts:1791-1865`); the payload, config match, credentials and delivery id (`packages/core/src/a2a-client.ts:2149-2185`, `packages/core/src/a2a-client.ts:2241-2366`).
+Verification (`packages/core/src/a2a-client.ts:2931-3005`); the payload, config match, credentials and delivery id (`packages/core/src/a2a-client.ts:3303-3339`, `packages/core/src/a2a-client.ts:3395-3520`).
 
 </details>
 
@@ -1866,4 +1893,4 @@ every flag.
 
 ---
 
-*Generated from `docs/public-docs/integrations/protocols/a2a-options.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/integrations/protocols/a2a-options.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

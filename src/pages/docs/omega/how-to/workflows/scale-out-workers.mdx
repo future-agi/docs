@@ -33,7 +33,7 @@ sourcePath: "docs/public-docs/how-to/workflows/scale-out-workers.md"
 
 ### Share a lease store between the workers
 
-A lease records which host claimed a run, and until when. `InMemoryDurableRunLeaseStore` is shared only by workers in one process, so for several processes implement `DurableRunLeaseStore` over storage they all reach: here, SQLite on a shared volume.
+A lease records which host claimed a run, and when the lease expires. `InMemoryDurableRunLeaseStore` is shared only by workers in one process, so for several processes implement `DurableRunLeaseStore` over storage they all reach: here, SQLite on a shared volume.
 
 Implement `withLease` as an atomic fence check that holds ownership through the action and its renewal or release, under one lock for every write. `BEGIN IMMEDIATE` serializes lease operations across processes, contention is retried for up to five seconds, and WAL mode keeps readers from failing writes. The guarded action must not call another lease mutation.
 
@@ -174,7 +174,7 @@ Source: `examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L92-L107` · Te
 
 </div>
 
-1. One run store for every worker. Each claim is a SQLite transaction, so two workers never claim the same queued run.
+1. One run store for every worker. Each claim is a SQLite transaction, so two workers cannot claim the same queued run.
 2. The runtime must serve every agent in the queue: the keyless `echo` model.
 3. How long a claim's lease holds (5 minutes when omitted). The worker renews it every `heartbeatIntervalMs`, a third of this duration by default; choose a duration longer than expected pauses between heartbeats.
 
@@ -184,7 +184,7 @@ Source: `examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L92-L107` · Te
 
 ### Start a worker per process, one with stale recovery
 
-Each worker's loop calls `claimNext`, runs the run it got, and repeats until the queue is empty.
+Each worker's loop calls `claimNext`, runs the run it got, and repeats while the queue has work.
 
 <CodeBlock title={"examples/docs/how-to/workflows/hw2/scale-out-workers.ts"} language="ts">
 
@@ -220,14 +220,14 @@ Source: `examples/docs/how-to/workflows/hw2/scale-out-workers.ts#L109-L122` · T
 
 </Steps>
 
-A recovering worker skips a stale run while an unexpired lease names another host, and takes it back once the lease expires. Hosts are compared by `os.hostname()`, so leases fence containers or machines, not two processes on one host.
+A recovering worker skips a stale run while its lease is unexpired, whichever host holds it, and takes it back once the lease expires.
 
 To keep a worker polling for new runs, add `idleTimeoutMs: Number.POSITIVE_INFINITY`, as in [Run background jobs](/docs/omega/how-to/workflows/run-background-jobs#drain-the-queue-with-a-worker).
 
 <details>
 <summary>Source</summary>
 
-The lease store interface and the in-memory one: `packages/core/src/runs-lease-fencing.ts:10-88`. `leaseStore` and `leaseTtlMs`: `packages/core/src/runs.ts:180-213`, `packages/core/src/runs.ts:578-586`. A claim writes the lease: `packages/core/src/runs.ts:737-777`. `claimNext` and stale recovery with the host check: `packages/core/src/runs.ts:787-804`, `packages/core/src/runs.ts:848-903`. Leases released when a run ends: `packages/core/src/runs.ts:805-846`, through the fenced writes (`packages/core/src/runs-lease-fencing.ts:109-177`). The SQLite claim: `packages/core/src/sqlite.ts:1417-1427`.
+The lease store interface and the in-memory one: `packages/core/src/runs-lease-fencing.ts:10-88`. `leaseStore` and `leaseTtlMs`: `packages/core/src/runs.ts:321-334`, `packages/core/src/runs.ts:770-778`. A claim writes the lease: `packages/core/src/runs.ts:1201-1216`. `claimNext` and stale recovery with the lease check: `packages/core/src/runs.ts:1239-1259`, `packages/core/src/runs.ts:1323-1389`. Leases released when a run ends: `packages/core/src/runs.ts:1261-1321`, through the fenced writes (`packages/core/src/runs-lease-fencing.ts:109-199`). The SQLite claim: `packages/core/src/sqlite.ts:1498-1509`.
 
 </details>
 
@@ -296,18 +296,18 @@ The built-in run stores live on one file system. For several machines, implement
 <details>
 <summary>Source</summary>
 
-The CLI worker builds its controller with no lease store: `packages/cli/src/cli-main.ts:5320-5333`. `--watch` and `--idle-timeout-ms`: `packages/cli/src/cli-main.ts:5386-5392`, `packages/core/src/runs.ts:1067-1076`. The store interfaces: `packages/core/src/runs.ts:85-101`.
+The CLI worker builds its controller with no lease store: `packages/cli/src/cli-main.ts:5701-5705`. `--watch` and `--idle-timeout-ms`: `packages/cli/src/cli-main.ts:5706-5708`, `packages/cli/src/cli-main.ts:5758-5764`, `packages/core/src/runs.ts:1591-1600`. The store interfaces: `packages/core/src/runs.ts:102-130`.
 
 </details>
 
 ## If something goes wrong
 
-- **A run stays `running` and nothing takes it back.** No worker has `recoverStaleAfterMs`, the latest valid `updatedAt` or `startedAt` has not reached that age, or an unexpired lease names another host. Wait out `leaseTtlMs`, or check which worker recovers.
+- **A run stays `running` and nothing takes it back.** No worker has `recoverStaleAfterMs`, the latest valid `updatedAt` or `startedAt` has not reached that age, or the run's lease is unexpired. Wait out `leaseTtlMs`, or check which worker recovers.
 - **A run ran twice.** The threshold was shorter than the gap between record updates, a lease expired, or multiple recoverers used a non-atomic store. Recovery can repeat external effects; it is not exactly-once execution. See [Workflows and durable runs](/docs/omega/help/troubleshooting/workflows-and-durable-runs).
 
 <Warning title={"Limits"}>
 
-- A recovered run starts again from its first model call. [Details](/docs/omega/help/known-issues#stale-run-recovery-restarts-from-scratch)
+- A recovered run continues after its latest saved tool turn, or starts from its stored input when it has no usable checkpoint. [Details](/docs/omega/help/known-issues#stale-run-recovery-restarts-from-scratch)
 - A worker renews its lease every `heartbeatIntervalMs` (a third of `leaseTtlMs` by default). A worker that stalls for longer than `leaseTtlMs` without a heartbeat, such as one paused in a debugger, can lose its run to another host.
 
 </Warning>
@@ -315,7 +315,7 @@ The CLI worker builds its controller with no lease store: `packages/cli/src/cli-
 <details>
 <summary>Source</summary>
 
-Each stale run is checked in turn, and one held by a live remote lease is skipped: `packages/core/src/runs.ts:852-871`, `packages/core/src/runs.ts:907-917`. The lease is renewed while the run works: `packages/core/src/runs-supervision.ts:123-139`. Runs are listed oldest first: `packages/core/src/sqlite.ts:1393-1398`. Recovery re-runs the agent from scratch: `packages/core/src/runs.ts:671-735`.
+Each stale run is checked in turn, and one held by a live lease is skipped: `packages/core/src/runs.ts:1327-1340`, `packages/core/src/runs.ts:1379-1389`. The lease is renewed while the run works: `packages/core/src/runs-supervision.ts:134-150`. Runs are listed oldest first: `packages/core/src/sqlite.ts:1454-1459`. Recovery runs the agent again after its latest saved tool turn: `packages/core/src/runs.ts:930-1147`.
 
 </details>
 
@@ -343,4 +343,4 @@ three CLI workers, and a worker killed mid-run and recovered.
 
 ---
 
-*Generated from `docs/public-docs/how-to/workflows/scale-out-workers.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/how-to/workflows/scale-out-workers.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

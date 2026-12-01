@@ -20,12 +20,12 @@ almost every confusion about this layer comes from mixing them up.
 | | **Record store** | **Event log** |
 | --- | --- | --- |
 | Code | `packages/memory/src/stores/memory.ts` | `packages/memory/src/event-log/` |
-| Unit | `MemoryRecord` (`packages/memory/src/types.ts:153`) | `MemoryEvent` (`packages/memory/src/event-log/types.ts`) |
+| Unit | `MemoryRecord` | `MemoryEvent` (`packages/memory/src/event-log/types.ts`) |
 | Shape | mutable map, replaced on flush | append-only, hash-chained |
 | Identity | `mem_<uuid>` | `mev_<uuid>` plus a monotonic `seq` |
 | Deletion | governed `delete` with an operation entry | `delete` / `redact` control events; the chain still verifies |
 | Truth tiers | none | `unverified` / `durable`, derived from promotion |
-| Read law | `memoryAdmissionVerdict` + additive ranking (`packages/memory/src/stores/memory.ts:10425`, `:9294-9316`) | scope containment + decay + budget packing (`packages/memory/src/read/`) |
+| Read law | `memoryAdmissionVerdict` + additive ranking | scope containment + decay + budget packing (`packages/memory/src/read/`) |
 | Backends | in-memory, JSON file, remote, SQLite brain | JSONL, SQLite, Postgres |
 | Who uses it | agent hot path, CLI, ingestion, evaluation | governed managed runtime, promotion, audit |
 
@@ -39,11 +39,18 @@ directory).
 The rest of this page describes the record store's model, and names the event
 log's equivalent where they differ.
 
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/types.ts:232-273`, `packages/memory/src/stores/memory.ts:12670-12721`, `packages/memory/src/stores/memory.ts:3554-3573`.
+
+</details>
+
 ---
 
 ## 1.1 The record
 
-`packages/memory/src/types.ts:153`:
+The record type:
 
 ```ts
 export interface MemoryRecord {
@@ -70,16 +77,16 @@ Three fields carry more weight than their types suggest.
 "workspace"` with no `workspaceId` is not "a workspace record with the id
 missing"; it is a record that no query can ever recall, because the recall gate
 requires a matching id on both sides (§1.3). Writers that can produce one are
-required to refuse it — ingestion refuses at the door
-(`packages/memory/src/ingest/pipeline.ts:106`), and promoting into a tenant scope
+required to refuse it — ingestion refuses at the door, and promoting into a tenant scope
 without that tenant's id throws `MemoryPromotionTenancyError`
 (`packages/memory/src/memory-promotion-queue.ts`).
 
-**`importance` is required and is never defaulted.** It is a ranking input
-(`memoryImportanceScore`, `packages/memory/src/stores/memory.ts:12396`), so a fabricated value silently
+**`importance` is required, and the write path does not default it.** It is a ranking input
+(`memoryImportanceScore`), so a fabricated value silently
 distorts recall. The write
 path rejects a record without it rather than filling one in
-(`assertPersistableMemoryRecord`, `packages/memory/src/stores/memory.ts:9114`); see
+(`assertPersistableMemoryRecord`); the ranking function itself scores a non-finite
+`importance` as 0.5, so a record that reached the store by another route is ranked at 0.5; see
 [Boundaries §D2](/docs/omega/reference/memory/07-boundaries#d2--silent-data-loss-on-write).
 
 **`metadata` is the extension point, and four subsystems live in it** — the
@@ -88,8 +95,15 @@ bi-temporal envelope, the usage/retention block, the provenance header, and TTL
 the same behaviour from one codec.
 
 `kind` is `working | episodic | semantic | procedural | preference`
-(`MemoryKind`, `packages/memory/src/types.ts:201`). It is a retrieval filter and a per-kind boost input
-(`kindBoosts`, `packages/memory/src/types.ts:427`); it carries no governance meaning.
+(`MemoryKind`). It is a retrieval filter and a per-kind boost input
+(`kindBoosts`); it carries no governance meaning.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/ingest/pipeline.ts:134-168`, `packages/memory/src/stores/memory.ts:14761-14763`, `packages/memory/src/stores/memory.ts:10960-10977`, `packages/memory/src/types.ts:281`, `packages/memory/src/types.ts:817`.
+
+</details>
 
 ### The event, for the governed log
 
@@ -116,7 +130,7 @@ rather than "some writer".
 
 The design decision worth naming: the explain surface reports
 `provenanceMissing: true` rather than inventing an attribution
-(`packages/memory/src/memory-explain.ts:87`). An unstamped store is a real state of the world, and
+(`packages/memory/src/memory-explain.ts:88`). An unstamped store is a real state of the world, and
 the output for it is a visible gap.
 
 Provenance is separate from *authority*. Provenance says who wrote it. Authority
@@ -131,18 +145,17 @@ Nothing derives one from the other.
 ```ts
 export type MemoryScope = "global" | "org" | "workspace" | "agent" | "user" | "session";
 ```
-(`packages/memory/src/types.ts:151`)
 
-The recall gate is `matchesScopedIdentity` (`packages/memory/src/stores/memory.ts:10692`):
+The recall gate is `matchesScopedIdentity`. Non-global scopes also reject a named organization mismatch:
 
 | Record scope | Recalled when |
 | --- | --- |
-| `user` | the query supplies `ownerId` **and** it matches |
-| `workspace` | the query supplies `workspaceId` **and** it matches |
-| `org` | the query supplies `orgId` **and** it matches |
-| `session` | the query supplies `sessionId` **and** it matches |
-| `agent` | the query supplies `agentId` **and** it matches |
-| `global` | always — intentionally shared, the one fail-open scope |
+| `user` | the query supplies matching `ownerId` |
+| `workspace` | the query supplies matching `workspaceId` |
+| `org` | the query supplies matching `orgId` |
+| `session` | the query supplies matching `sessionId`, and owners match exactly (both absent also matches) |
+| `agent` | the query supplies matching `agentId` |
+| `global` | intentionally shared at this gate; other admission filters still apply |
 
 The direction matters: a **missing** identifier on the query excludes the scoped
 record. It does not widen the result set. That is the whole design — a dropped
@@ -152,7 +165,9 @@ deliberately shared and is the only scope ingestion refuses to *default* to.
 <details>
 <summary>Source</summary>
 
-Ingestion's binding check is `requireDocumentBinding` (`packages/memory/src/ingest/pipeline.ts:117`), and the
+`packages/memory/src/types.ts:230`; the recall gate: `packages/memory/src/stores/memory.ts:12938-12990`.
+
+Ingestion's binding check is `requireDocumentBinding` (`packages/memory/src/ingest/pipeline.ts:134-168`), and the
 comment above it states the `global` rule.
 
 </details>
@@ -164,7 +179,7 @@ org's memory to every other org. `agent` read
 with no `agentId` — or *any* record when the query dropped its own — was admitted
 to every caller; the same hole was reachable through the D4 fix's record shape,
 because `recordOperationalLesson` moved machine-written lessons out of the
-fail-closed `workspace` scope and into this one (`packages/memory/src/stores/memory.ts:10702-10703`). Both
+fail-closed `workspace` scope and into this one. Both
 comments are kept in place because a reader needs to know the gate was wrong once
 and in which direction. There is now no permissive tenant dimension: `global` is
 the only fail-open scope, and it is fail-open by declaration rather than by
@@ -173,7 +188,7 @@ omission.
 <details>
 <summary>Source</summary>
 
-The `org` clause and the note on what it used to do: `packages/memory/src/stores/memory.ts:10704-10709`.
+The `org` clause and the note on what it used to do: `packages/memory/src/stores/memory.ts:12955-12960`; the moved lessons: `packages/memory/src/stores/memory.ts:12961-12969`.
 
 </details>
 
@@ -210,8 +225,8 @@ co-occurrence as entity↔entity edges is quadratic in entities per memory (a
 and expresses the same reachability, because two entities co-occur exactly when
 some memory mentions both (`packages/memory/src/graph/graph.ts:5-15`).
 
-**Five invariants**, all enforced in code and listed at
-`packages/memory/src/graph/index.ts:11-28`:
+The first **five invariants**, all enforced in code and listed in the
+module comment of `graph/index.ts` (the list holds six; the five below are the first five):
 
 1. **Derived, never authoritative.** Every entity and relation carries the source
    memory ids that justify it.
@@ -223,7 +238,7 @@ some memory mentions both (`packages/memory/src/graph/graph.ts:5-15`).
 4. **Deterministic identity.** An entity id is a pure function of `(kind,
    normalized name)` — `ent:proper:vega cluster` — so the same thing mentioned in
    two memories, two processes or two machines is one node
-   (`packages/memory/src/graph/extract.ts:87`).
+   (`packages/memory/src/graph/extract.ts:141-144`).
 5. **Additive at the read path.** Graph proximity is *added* to the score and can
    only re-rank candidates the ACL already admitted. It can never widen a
    candidate set.
@@ -232,15 +247,22 @@ some memory mentions both (`packages/memory/src/graph/graph.ts:5-15`).
 memories that mention it (at the seed's score) and the entities those memories
 also mention, one hop out and decayed. Defaults: depth 2 — "the first depth that
 crosses events" — hop decay 0.5, weight 4
-(`packages/memory/src/graph/types.ts:46-52`). Every hit reports the entity it came through, so
+(`packages/memory/src/graph/types.ts:65-71`). Every hit reports the entity it came through, so
 an association is explainable as a path rather than an opaque number.
 
 The invariant that does the most work is (2), and it is subtler than it looks:
 the gate is re-checked *during* traversal, not only on output
-(`packages/memory/src/graph/graph.ts:479-488`). Without that, a memory in a scope the caller
+(`packages/memory/src/graph/graph.ts:451-489`). Without that, a memory in a scope the caller
 cannot read could still act as a bridge between two readable memories and re-rank
 the caller's results — a cross-scope influence leak with no cross-scope read.
 Ranking is a read.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/graph/index.ts:10-20`.
+
+</details>
 
 ---
 
@@ -282,7 +304,7 @@ That avoids applying a newly learned bound to an earlier belief state.
 <details>
 <summary>Source</summary>
 
-(`packages/memory/src/temporal/visibility.ts:18-35`, `packages/memory/src/temporal/supersede.ts:169-184`, `packages/memory/src/temporal/supersede.ts:238-250`)
+(`packages/memory/src/temporal/visibility.ts:18-35`, `packages/memory/src/temporal/supersede.ts:170-187`, `packages/memory/src/temporal/supersede.ts:241-253`)
 
 </details>
 
@@ -341,7 +363,7 @@ A held interval with a stated end keeps it: if the successor starts later, neith
 <details>
 <summary>Source</summary>
 
-(`packages/memory/src/temporal/visibility.ts:53-57`, `packages/memory/src/temporal/supersede.ts:169-184`)
+(`packages/memory/src/temporal/visibility.ts:53-57`, `packages/memory/src/temporal/supersede.ts:170-187`)
 
 </details>
 
@@ -350,16 +372,29 @@ A held interval with a stated end keeps it: if the successor starts later, neith
 stamped `validFrom` when we saw it; the world may have changed earlier), or
 `untimed` (no envelope; synthesised for un-enveloped records and never stored,
 so "untimed" always means *nobody made a claim* rather than *somebody claimed
-ignorance*) (`packages/memory/src/temporal/types.ts:126-134`).
+ignorance*) (`packages/memory/src/types.ts`).
 
-**The gate is separate from `expired`.** `memoryAdmissionVerdict` distinguishes `expired` from `temporal_out_of_view`
-(`packages/memory/src/stores/memory.ts:10402-10411`). The comment and gate explain
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/types.ts:1222-1230`.
+
+</details>
+
+**The gate is separate from `expired`.** `memoryAdmissionVerdict` distinguishes `expired` from `temporal_out_of_view`. The comment and gate explain
 the distinction: `expired` is deletion-shaped (a TTL elapsed; the record is junk).
 `temporal_out_of_view` is replay-shaped: the record is intact and authoritative,
 but not in view at the instant being asked about.
 Collapsing a superseded fact into "expired" is exactly the loss the module exists
 to prevent, because a superseded fact is the only evidence of what we used to
 believe.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:12670-12702`.
+
+</details>
 
 ---
 
@@ -450,7 +485,7 @@ verdict that cannot exist without an author and a rationale.
 The invariant: **while a decision is open, nothing changes.** Both facts stay
 where they are, both stay recallable, and both are stamped with the open decision
 id so every recall that touches them reports `contested: true` (surfaced on
-`MemorySearchResult.temporal`, `packages/memory/src/types.ts:598-606`). There is deliberately no code
+`MemorySearchResult.temporal`). There is deliberately no code
 path from "detected" to "resolved"; a caller must supply a
 `TemporalDecisionResolution` with an `at`, a `by` and a `rationale`.
 
@@ -469,6 +504,13 @@ least as authoritative as the held fact. Even then the decision object is still
 written, with `by: "system"`, so there is no such thing as an unrecorded
 supersession.
 
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/types.ts:1146-1152`.
+
+</details>
+
 ---
 
 ## 1.8 Promotion — how a memory becomes institutional
@@ -484,7 +526,7 @@ ledger. It is re-checked on read, so it cannot be forged by writing a field.
 auto-approve flag, no trusted-agent path, no anonymous human. Identical proposals
 collapse by fingerprint (30 identical lessons become one candidate with
 `occurrences: 30`) — evidence of weight, never of authority
-(`packages/memory/src/memory-promotion-queue.ts:81`). Approval mints a record naming the approver and
+(`packages/memory/src/memory-promotion-queue.ts:10-29`). Approval mints a record naming the approver and
 citing a hash-chained decision, which `memory.explain` surfaces.
 
 The human-only gate is a single module (`packages/memory/src/memory-review-authority.ts`) shared by
@@ -542,4 +584,4 @@ Next: [The mechanisms](/docs/omega/reference/memory/02-mechanisms).
 
 ---
 
-*Generated from `docs/memory/01-model.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/memory/01-model.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

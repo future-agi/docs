@@ -23,11 +23,11 @@ You build the webhook side of a Slack bot and a WhatsApp bot that share one on-c
 ## When not to use
 
 - **The caller is your own system.** Use [Signed-webhook agent](/docs/omega/cookbook/62-signed-webhook-agent).
-- **You are the only user, on Telegram.** Let the CLI serve it: [Telegram DM bot](/docs/omega/cookbook/64-telegram-dm-bot).
+- **Your users are on Telegram, and you can name each one.** Let the CLI serve them: [Telegram DM bot](/docs/omega/cookbook/64-telegram-dm-bot).
 
 ## Run it
 
-Run it from your checkout, after `pnpm install && pnpm build` at the repository root. The recipe sends eleven requests to the server and prints each answer, then what the bot sent to each platform.
+Run it from your checkout, after `pnpm install && pnpm build` at the repository root. The recipe sends eleven requests to the server and prints each answer, then what the bot sent to each platform and what the gateway did with each message.
 
 <Tabs items={["No API key","Your provider"]} sync={"run"}>
 
@@ -47,18 +47,26 @@ Output (checked in CI):
 
 ```text
 slack url_verification      200 {"challenge":"3eZbrw1aBm2rZgRNFdxV"}
-slack dm                    202 {"ok":true,"status":"delivered","sessionKey":"slack:dm:D0DEMO"}
-slack retry                 200 {"ok":true,"status":"duplicate","sessionKey":"slack:dm:D0DEMO"}
+slack dm                    202 {"ok":true,"status":"accepted"}
+slack retry                 202 {"ok":true,"status":"accepted"}
 slack own bot message       200 {"ok":true,"ignored":true}
-slack stranger              202 {"ok":false,"status":"denied","sessionKey":"slack:dm:D0OTHER"}
+slack stranger              202 {"ok":true,"status":"accepted"}
 slack stale timestamp       401 {"ok":false,"reason":"invalid_signature"}
 whatsapp verify             200 1158201444
 whatsapp verify wrong token 403 {"ok":false,"reason":"challenge_failed"}
-whatsapp text               202 {"ok":true,"status":"delivered","sessionKey":"whatsapp:dm:15551234567"}
+whatsapp text               202 {"ok":true,"status":"accepted"}
 whatsapp status receipt     200 {"ok":true,"ignored":true}
 whatsapp bad signature      401 {"ok":false,"reason":"invalid_signature"}
 sent -> https://slack.com/api/chat.postMessage {"channel":"D0DEMO","text":"On it: \"checkout is returning 502s\". The on-call engineer has been paged."}
-sent -> https://graph.facebook.com/v21.0/15550001111/messages {"messaging_product":"whatsapp","recipient_type":"individual","to":"15551234567","type":"text","text":{"body":"On it: \"is the API down?\". The on-call engineer has been paged."}}
+sent -> https://graph.facebook.com/v21.0/15550001111/messages {"messaging_product":"whatsapp","recipient_type":"individual","to":"15551234567","type":"text","text":{"body":"On it: \"is the API down?\". The on-call engineer has been paged."},"context":{"message_id":"wamid.in-1"}}
+gateway: slack received U0ALICE
+gateway: slack replied U0ALICE
+gateway: slack received U0ALICE
+gateway: slack duplicate U0ALICE
+gateway: slack received U0MALLORY
+gateway: slack denied U0MALLORY
+gateway: whatsapp received 15551234567
+gateway: whatsapp replied 15551234567
 model calls: 2
 ```
 
@@ -67,6 +75,8 @@ model calls: 2
 Output checked in CI
 
 </div>
+
+Every delivery is answered `202 accepted` before its turn runs, so the answer does not say what became of the message. The `gateway:` lines do: the retry is a `duplicate`, the stranger is `denied`, and only the two allowed messages were `replied`. The recipe waits for each turn with `registry.settled()` before it sends the next request. A server does not need to.
 
 A scripted model plays the LLM, and a fake `fetch` stands in for slack.com and graph.facebook.com, so nothing leaves the machine.
 
@@ -234,7 +244,7 @@ Ignoring `bot_id` matters: the bot's own posts come back as events, and answerin
 <details>
 <summary>Source</summary>
 
-Slack: the signature and its 300-second window (`packages/gateway/src/adapters/slack.ts:22`, `packages/gateway/src/adapters/slack.ts:29-44`), the handshake (`packages/gateway/src/adapters/slack.ts:47-57`), the decoder (`packages/gateway/src/adapters/slack.ts:79-103`), the reply limit (`packages/gateway/src/adapters/slack.ts:23`). WhatsApp: the signature (`packages/gateway/src/adapters/whatsapp.ts:22-24`), the handshake (`packages/gateway/src/adapters/whatsapp.ts:31-41`), the decoder (`packages/gateway/src/adapters/whatsapp.ts:99-101`), the reply limit (`packages/gateway/src/adapters/whatsapp.ts:18`). `intercept` runs after the signature check (`packages/gateway/src/webhook-registry.ts:233-247`).
+Slack: the signature and its 300-second window (`packages/gateway/src/adapters/slack.ts:24`, `packages/gateway/src/adapters/slack.ts:31-46`), the handshake (`packages/gateway/src/adapters/slack.ts:49-59`), the decoder (`packages/gateway/src/adapters/slack.ts:96-125`), the reply limit (`packages/gateway/src/adapters/slack.ts:25`). WhatsApp: the signature (`packages/gateway/src/adapters/whatsapp.ts:26-28`), the handshake (`packages/gateway/src/adapters/whatsapp.ts:35-45`), the decoder (`packages/gateway/src/adapters/whatsapp.ts:103-105`), the reply limit (`packages/gateway/src/adapters/whatsapp.ts:20`). `intercept` runs after the signature check (`packages/gateway/src/webhook-registry.ts:284-298`).
 
 </details>
 
@@ -272,12 +282,12 @@ Source: `examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs#L110-L128` Â
 
 </div>
 
-`handleChallenge` returns `{ status, text }` for a passed handshake, and the server writes it as `text/plain`, the form Meta expects. Every POST goes to `handle` with the raw body, as in [Signed-webhook agent](/docs/omega/cookbook/62-signed-webhook-agent). Both platforms have an `adapter`, so a delivered message is answered 202 and the reply goes out through the adapter instead of in the HTTP response. A denied sender also gets 202, with `status: "denied"`, and a reply the platform refuses (a revoked token, a wrong channel) gets 202 with `ok: false`, `status: "send_failed"` and the platform's `error`.
+`handleChallenge` returns `{ status, text }` for a passed handshake, and the server writes it as `text/plain`, the form Meta expects. Every POST goes to `handle` with the raw body, as in [Signed-webhook agent](/docs/omega/cookbook/62-signed-webhook-agent). Both platforms have an `adapter`, so the registry answers `202 { ok: true, status: "accepted" }` as soon as the signature and the decoder pass, and the turn and the reply run in the background. The answer says nothing about the outcome: a stranger, a redelivery and a reply the platform refuses (a revoked token, a wrong channel) all get the same 202. Watch the runner's `onEvent` (`received`, `replied`, `duplicate`, `denied`, `error`) and the registry's `onDeliveryError`. Without `onDeliveryError`, a failed turn or send is written to `console.error` with the platform and the error, never the message text. If you need the outcome in the HTTP answer, set `ackFirst: false` on the entry: the request then stays open until the reply is sent and the answer carries `delivered`, `denied`, `duplicate` or `send_failed`.
 
 <details>
 <summary>Source</summary>
 
-`handleChallenge` (`packages/gateway/src/webhook-registry.ts:273-287`); the adapter branch of `handle` (`packages/gateway/src/webhook-registry.ts:225-238`).
+`handleChallenge` (`packages/gateway/src/webhook-registry.ts:331-345`); the adapter branch of `handle` (`packages/gateway/src/webhook-registry.ts:229-247`).
 
 </details>
 
@@ -317,7 +327,7 @@ Slack's adapter can also edit a message (`chat.update`). If your brain reports p
 <details>
 <summary>Source</summary>
 
-`createSlackAdapter` (`packages/gateway/src/adapters/slack.ts:114-135`); `createWhatsAppAdapter` (`packages/gateway/src/adapters/whatsapp.ts:113-137`); splitting on line boundaries (`packages/gateway/src/chunk.ts:6-25`); streaming and the fallback when the final edit fails (`packages/gateway/src/delivery.ts:91-127`). The test sends a 120-line answer and checks that it reaches Slack as several messages of at most 3900 characters (`examples/cookbook/63-slack-and-whatsapp-handlers/index.test.mjs:100-112`).
+`createSlackAdapter` (`packages/gateway/src/adapters/slack.ts:225-241`); `createWhatsAppAdapter` (`packages/gateway/src/adapters/whatsapp.ts:167-193`); splitting on line boundaries (`packages/gateway/src/chunk.ts:7-33`); streaming and the fallback when the final edit fails (`packages/gateway/src/delivery.ts:108-151`). The test sends a 120-line answer and checks that it reaches Slack as several messages of at most 3900 characters (`examples/cookbook/63-slack-and-whatsapp-handlers/index.test.mjs:103-115`).
 
 </details>
 
@@ -353,7 +363,8 @@ The demo client signs Slack requests with the current time, so the check passes.
 <Warning title={"Limits"}>
 
 - These adapters are a library. `omega gateway --platform slack` exits 1, because the CLI's own bot serves Telegram only. `omega gateway connect slack` and `connect whatsapp` write `gateway.json` for a hosted gateway server, which no open-source process reads.
-- This recipe keeps the request open while the agent runs and the reply is sent, so a slow agent can miss your platform's acknowledgement deadline. Set `ackFirst: true` on the entry to answer first.
+- The registry answers `202` first, so a slow agent cannot miss Slack's three-second deadline. The cost: once the 202 is out, a crash, deploy, out-of-memory kill or serverless freeze before the turn ends loses that message. The platform will not retry it, and there is no queue or journal. If you cannot lose a message, set `ackFirst: false` on the entry (and answer inside the platform's deadline) or put a durable queue in front of this server.
+- At most 256 background turns run at once (`maxInFlight`). Past that the registry answers `503 {"ok":false,"reason":"overloaded"}` and starts no turn, so the platform retries later.
 - De-duplication is in memory, for the last 4096 messages of this process. After a restart, a platform's redelivery runs the agent again.
 - Nothing here calls Slack or Meta. A real deployment needs a Slack app's signing secret and bot token, a Meta app's app secret, access token and phone number id, a verify token you choose, and a public HTTPS URL both platforms can reach.
 
@@ -362,7 +373,7 @@ The demo client signs Slack requests with the current time, so the check passes.
 <details>
 <summary>Source</summary>
 
-The CLI's Telegram-only check (`packages/cli/src/gateway/gateway-config.ts:41-43`) and what `connect` writes (`packages/cli/src/gateway/gateway-manage.ts:117-122`); the registry awaits delivery unless `ackFirst` is set (`packages/gateway/src/webhook-registry.ts:176`, `packages/gateway/src/webhook-registry.ts:187-188`); the de-duplication ring (`packages/gateway/src/runner.ts:21`, `packages/gateway/src/runner.ts:150-152`). A send the platform rejects is reported as `send_failed`, pinned by the test (`examples/cookbook/63-slack-and-whatsapp-handlers/index.test.mjs:114-129`).
+The CLI's Telegram-only check (`packages/cli/src/gateway/gateway-config.ts:41-43`) and what `connect` writes (`packages/cli/src/gateway/gateway-manage.ts:117-122`); the registry answers first unless `ackFirst` is `false` (`packages/gateway/src/webhook-registry.ts:229`, `packages/gateway/src/webhook-registry.ts:234-235`), and refuses at `maxInFlight` (`packages/gateway/src/webhook-registry.ts:230`); the de-duplication ring (`packages/gateway/src/runner.ts:21`, `packages/gateway/src/runner.ts:151-153`). A send the platform rejects is logged, pinned by the test (`examples/cookbook/63-slack-and-whatsapp-handlers/index.test.mjs:117-134`).
 
 </details>
 
@@ -376,9 +387,9 @@ The CLI's Telegram-only check (`packages/cli/src/gateway/gateway-config.ts:41-43
 
 - [Signed-webhook agent](/docs/omega/cookbook/62-signed-webhook-agent): the generic HMAC endpoint, with every refusal status explained.
 - [Telegram DM bot](/docs/omega/cookbook/64-telegram-dm-bot): the platform the open-source CLI serves itself.
-- [Slack](/docs/omega/integrations/channels/slack#acknowledge-first-then-answer): acknowledge first and answer later, for agents slower than Slack's deadline.
+- [Slack](/docs/omega/integrations/channels/slack#acknowledge-first-then-answer): the early 202, what it risks, and `ackFirst: false`.
 - [WhatsApp](/docs/omega/integrations/channels/whatsapp): the adapter's options and the Meta setup.
 
 ---
 
-*Generated from `examples/cookbook/63-slack-and-whatsapp-handlers/README.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `examples/cookbook/63-slack-and-whatsapp-handlers/README.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

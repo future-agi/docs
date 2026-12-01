@@ -118,7 +118,7 @@ Source: `examples/docs/integrations/models/im1/vertex-ai.ts#L1-L23` · Tested by
 </div>
 
 1. The key file's path, from the first of `OMEGA_VERTEX_CREDS`, `OMEGA_VERTEX_SA` and `GOOGLE_APPLICATION_CREDENTIALS`. It throws when none is set or the file cannot be read.
-2. The parsed key. The provider signs a token request with it, and caches the access token until 60 seconds before it expires.
+2. The parsed key. The provider signs a token request with it, and stops using the cached access token 60 seconds before it expires.
 3. `global` is served from `aiplatform.googleapis.com`; a region such as `europe-west4` from its own host.
 4. `vertex:gemini-3.5-flash`. Read it from the provider rather than writing it out.
 5. A cap of 10 US cents, priced from the built-in table. Gemini thinks inside the output cap, so leave it room: with the default of 1,024 tokens, thinking can use the whole cap and leave no answer.
@@ -148,15 +148,13 @@ What reaches Vertex AI: a token request to `https://oauth2.googleapis.com/token`
 <details>
 <summary>Source</summary>
 
-The provider, its endpoint, thinking and signature defaults: `packages/core/src/vertex-auth.ts:189-231`. The token request and its cache: `packages/core/src/vertex-auth.ts:74-107`. The credential variables: `packages/core/src/vertex-credentials.ts:3-36`. The built-in prices: `packages/core/src/spend-budget.ts:87-125`. Thinking spends the output cap: `packages/core/src/vertex-auth.ts:122-134`.
+The provider, its endpoint, thinking and signature defaults: `packages/core/src/vertex-auth.ts:189-231`. The token request and its cache: `packages/core/src/vertex-auth.ts:74-107`. The credential variables: `packages/core/src/vertex-credentials.ts:3-36`. The built-in prices: `packages/core/src/spend-budget.ts:109-127`. Thinking spends the output cap: `packages/core/src/vertex-auth.ts:122-134`.
 
 </details>
 
 ## Live run
 
-This run is real. `vertex-ai.live.test.ts` called Vertex AI on the date shown and recorded each exchange, with the project id hidden. The command below replays the recording with no key and no network.
-
-The test gives Gemini an `add` tool and a `{ sum, sentence }` schema. The model must call `add` with 27 and 15, then answer in the schema, which `runJson` checks.
+`vertex-ai.live.test.ts` recorded a live Vertex AI exchange (project id redacted); replaying it needs no key or network. Gemini receives an `add` tool and `{ sum, sentence }` schema, calls `add(27, 15)` and replies in schema for `runJson`.
 
 Output (checked in CI):
 
@@ -259,12 +257,29 @@ Source: `examples/docs/integrations/models/im1/vertex-ai-streaming.ts#L1-L32`
 1. This provider sets no deadline of its own. Give it one.
 2. Each piece of text as it arrives. Thinking summaries arrive as `model.stream.reasoning` events.
 
-The native provider posts to `…/publishers/google/models/gemini-3.5-flash:streamGenerateContent?alt=sse`, and sends thinking as `thinkingConfig: { thinkingLevel: "HIGH" }`. It also takes file parts, which the OpenAI-compatible provider refuses.
+The native provider posts to `…/publishers/google/models/gemini-3.5-flash:streamGenerateContent?alt=sse`, and sends thinking as `thinkingConfig: { thinkingLevel: "HIGH" }`. It also takes file parts of any type; the OpenAI-compatible provider sends a PDF and turns any other file into a text label.
+
+A named `toolChoice` is sent as `mode: "ANY"` with `allowedFunctionNames`. `countTokens` posts to `:countTokens`.
 
 <details>
 <summary>Source</summary>
 
-The native endpoint, thinking level and stream events: `packages/core/src/vertex-gemini-stream.ts:194-352`. File parts as inline data: `packages/core/src/vertex-gemini-stream.ts:553-566`.
+The native endpoint, thinking level and stream events: `packages/core/src/vertex-gemini-stream.ts:235-443`. File parts as inline data: `packages/core/src/vertex-gemini-stream.ts:758-776`.
+
+</details>
+
+## Google Search grounding
+
+| `serverTools` switch on `createVertexGeminiStreamingProvider` | What it does | `response.metadata` key |
+| --- | --- | --- |
+| `googleSearch` | Grounds the answer in Google Search | `citations` as `{ url, title }`, `webSearchQueries`, `serverToolUse.googleSearchQueries` |
+| `urlContext` | Reads URLs named in the prompt | `urlContext` as `{ url, status }`, copied from Vertex's `retrievedUrl` and `urlRetrievalStatus` |
+| `codeExecution` | Runs Python on Google's side; its parts are not replayed in later turns | `serverToolUse.codeExecutionCalls` (a count), and `codeExecutionCalls` as one `{ outcome }` per run |
+
+<details>
+<summary>Source</summary>
+
+The option, its validation, the request entries and the metadata: `createVertexGeminiStreamingProvider` and `NativeGeminiStreamState` in `packages/core/src/vertex-gemini-stream.ts`. Tests: `packages/core/src/vertex-gemini-server-tools.test.ts`.
 
 </details>
 
@@ -336,10 +351,11 @@ The two providers take mostly the same options. Every field of both, with an exa
 | `apiVersion` | `v1` | `v1` |
 | `serviceAccount` or `tokenSource` | One is required | One is required |
 | `reasoningEffort` | `"high"`, sent as `reasoning_effort`. `""` turns thinking off | `"high"`, sent as `thinkingLevel`. `""` turns thinking off |
-| `id` | Not an option: always `vertex:<model>`, plus `@<region>` on a region | An alias; `@<region>` is added on a region, and a conflicting suffix is refused |
+| `id` | Not an option: `vertex:<model>`, plus `@<region>` on a region | An alias; `@<region>` is added on a region, and a conflicting suffix is refused |
 | `timeoutMs` | An idle limit, 300,000 ms by default; `totalTimeoutMs` sets a wall clock | No default: the provider sets no idle limit unless you set one, so with no `fetch` a call fails only when nothing has arrived for 15 minutes (Omega's transport, not Node's 300 s); connecting has the dispatcher's limit, 10 s on Node's default. `totalTimeoutMs` sets a wall clock |
-| `thoughtSignatureFallback` | Always on | On by default |
+| `thoughtSignatureFallback` | Cannot be turned off | On by default |
 | `limits` | Not an option | From the built-in catalog, or yours |
+| `serverTools` | Not an option | Off unless set |
 | `fetch` | Token request and model calls | Token request and model calls |
 
 Choose the OpenAI-compatible provider for the same request shape as the other Chat Completions routes. Choose the native one for thinking summaries, audio and non-PDF file parts, or declared token limits that a spend budget uses to size each call's output cap.
@@ -347,7 +363,7 @@ Choose the OpenAI-compatible provider for the same request shape as the other Ch
 <details>
 <summary>Source</summary>
 
-`packages/core/src/vertex-auth.ts:109-231`, `packages/core/src/vertex-gemini-stream.ts:70-217`. The output cap from declared limits: `packages/core/src/model-output-reserve.ts:72-78`.
+`packages/core/src/vertex-auth.ts:109-231`, `packages/core/src/vertex-gemini-stream.ts:96-267`. The output cap from declared limits: `packages/core/src/model-output-reserve.ts:72-78`.
 
 </details>
 
@@ -357,15 +373,17 @@ Choose the OpenAI-compatible provider for the same request shape as the other Ch
 
 - Built-in prices cover only Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service (`vertex-maas:zai-org/glm-5-maas`). A budget on any other model needs a `priceTable` entry for its provider id.
 - No provider authenticates with Application Default Credentials or a user login: pass a service-account key, or your own `tokenSource`.
-- The native provider does not map a renamed tool back to its real name. Name tools with at most 64 letters, digits, `_`, `.` and `-`, starting with a letter or `_`. See [Tool schemas](/docs/omega/components/models-and-providers-options#tool-schemas).
+- The native provider renames a tool name Gemini would refuse and maps calls back to the real tool name. Dots stay; a duplicate name gets a `_2` suffix. See [Tool schemas](/docs/omega/components/models-and-providers-options#tool-schemas).
 - An image a tool returns does not reach the model on the native provider. `createVertexGeminiProvider` sends it in a user message after the tool result.
+- A hard spend budget refuses `serverTools`: turn them off or remove the hard spend budget.
+- Vertex may refuse them beside function tools (`ModelProviderHttpError`).
 
 </Warning>
 
 <details>
 <summary>Source</summary>
 
-The price lookup: `packages/core/src/spend-budget.ts:117-125`. Credentials are a key or a token source, nothing else: `packages/core/src/vertex-auth.ts:165-194`. Tool names on the native provider: `packages/core/src/vertex-gemini-stream.ts:692-701`, `packages/core/src/vertex-gemini-stream.ts:407-414`. Neither provider declares tool-result media: `packages/core/src/vertex-auth.ts:207-230`, `packages/core/src/vertex-gemini-stream.ts:167-173`.
+The price lookup: `packages/core/src/spend-budget.ts:130-138`. Credentials are a key or a token source, nothing else: `packages/core/src/vertex-auth.ts:165-195`. Tool names on the native provider: `packages/core/src/vertex-gemini-stream.ts:891-900` (`sanitizeGeminiName`), `packages/core/src/vertex-gemini-stream.ts:867-872` and `packages/core/src/vertex-gemini-stream.ts:876-878` (the alias rules and the map builder), `packages/core/src/vertex-gemini-stream.ts:419` and `packages/core/src/vertex-gemini-stream.ts:436` (the forward map on the request), `packages/core/src/vertex-gemini-stream.ts:505` and `packages/core/src/vertex-gemini-stream.ts:555-560` (the reverse map on the reply), `packages/core/src/tool-wire-aliases.ts:168-187` and `packages/core/src/tool-wire-aliases.ts:189-200` (collision suffixes). The OpenAI-compatible provider sends a tool's image in a user message after the tool result, and the native one declares no tool-result media: `packages/core/src/vertex-auth.ts:207-230`, `packages/core/src/vertex-gemini-stream.ts:206-233`.
 
 </details>
 
@@ -397,4 +415,4 @@ every route side by side, and the built-in prices.
 
 ---
 
-*Generated from `docs/public-docs/integrations/models/vertex-ai.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/integrations/models/vertex-ai.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

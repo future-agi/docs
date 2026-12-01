@@ -46,15 +46,15 @@ assumes they do will be wrong about the thing that matters.**
 | Atomic visibility | yes — temp file + `rename` under a lock | yes — one `O_APPEND` `write` |
 | `fsync` | **never** (`grep -rn "fsync" memory.ts memory-file-lock.ts` → no matches, exit 1) | **yes, by default** |
 | Cost per write | O(document) | O(1) |
-| Corrupt-line handling | left out of reads, listed by `loadReport()`, and kept in the file by every write | quarantined into a typed load report (`packages/memory/src/event-log/persistence.ts:55`) |
+| Corrupt-line handling | left out of reads, listed by `loadReport()`, and kept in the file by every write | quarantined into a typed load report |
 | Fail-closed load option | none | `strictLoad` |
-| Integrity checks (unkeyed by default) | none on the document; `memoryOperationChain` computes a chain over its log, and the bundle exporter has it | hash chain, verified on demand (`packages/memory/src/event-log/hash-chain.ts:29`) |
+| Integrity checks (unkeyed by default) | none on the document; `memoryOperationChain` computes a chain over its log, and the bundle exporter has it | hash chain, verified on demand |
 | Shrinks when you delete | no — it grows | no — it grows |
 
 <details>
 <summary>Source</summary>
 
-Event-log `fsync`: `fsyncSync` at `packages/memory/src/event-log/persistence.ts:210-212`, gated by `doFsync` at `packages/memory/src/event-log/event-log.ts:165`. `strictLoad`: `packages/memory/src/event-log/event-log.ts:48-54`.
+Event-log `fsync`: `fsyncSync` at `packages/memory/src/event-log/persistence.ts:265-267`, gated by `doFsync` at `packages/memory/src/event-log/event-log.ts:251`. `strictLoad`: `packages/memory/src/event-log/event-log.ts:53-59`.
 
 </details>
 
@@ -64,6 +64,13 @@ is the governed system of record; it is optimised for durability and pays for it
 in `fsync` latency (measured at **59×** in §12.6). Neither is a database, and
 §12.6 says where each stops being a reasonable choice.
 
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/event-log/persistence.ts:116`, `packages/memory/src/event-log/hash-chain.ts:39`.
+
+</details>
+
 ---
 
 ## 12.1 The record store's write path, exactly
@@ -72,33 +79,33 @@ in `fsync` latency (measured at **59×** in §12.6). Neither is a database, and
 
 Every mutation on `FileMemoryStore` — `put`, `delete`, `createBlock`,
 `applyTemporalEnvelope`, `restoreSnapshot` — ends in one private
-`flush` (`packages/memory/src/stores/memory.ts:3789`), which hands the whole document to
-`writeFileExclusively` (`packages/memory/src/memory-file-lock.ts:234`). That primitive does, in
+`flush`, which hands the whole document to
+`writeFileExclusively` (`packages/memory/src/memory-file-lock.ts`). That primitive does, in
 order:
 
-1. `open("<file>.lock", "wx")` — `O_CREAT|O_EXCL`, so exactly one writer wins,
-   across processes (`packages/memory/src/memory-file-lock.ts:256`).
-2. write a unique **ownership token** into the lock file (`:283`).
-3. start a heartbeat that touches the lock's mtime every 2 500 ms (`:185`, `:60`).
+1. `open("<file>.lock", O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW, 0o600)` — `O_CREAT|O_EXCL`, so exactly one writer wins,
+   across processes.
+2. write a unique **ownership token** into the lock file (`:287`).
+3. start a heartbeat that touches the lock's mtime every 2 500 ms (`:188`, `:61`).
 4. run the caller's `build()` — which re-reads the on-disk document through
-   `mergeExternalWrites` (`packages/memory/src/stores/memory.ts:3884`), then serialises it with
+   `mergeExternalWrites`, then serialises it with
    `JSON.stringify(document, null, 2)`.
 5. write those bytes to a temp path unique to **this call** —
-   `<file>.<pid>.<counter>.<random>.tmp` (`:235`, `:236`).
-6. **re-read the lock and check the token is still ours** (`:243`). If it is not,
+   `<file>.<pid>.<counter>.<random>.tmp` (`:294`, `:295`).
+6. **re-read the lock and check the token is still ours** (`:300`). If it is not,
    throw `MemoryFileLockError` and publish nothing.
    A caller's `signal` (an option of `FileMemoryStore` `put` and `delete`) is checked here as well, in
    the same tick as the rename is issued: an abort that lands before it publishes nothing
    (`MemoryFileLockError` code `MEMORY_WRITE_ABORTED`). An abort while waiting for the lock ends the wait
    at once (`MEMORY_LOCK_WAIT_ABORTED`).
-7. `rename(tmp, file)` (`:250`).
+7. `rename(tmp, file)` (`:318`).
 8. in a `finally`: stop the heartbeat, delete the temp file if it survived, and
-   remove the lock **only if it is still ours** (`:262`).
+   remove the lock **only if it is still ours** (`:331`).
 
 <details>
 <summary>Source</summary>
 
-`JSON.stringify(document, null, 2)`: `packages/memory/src/stores/memory.ts:3723`.
+`JSON.stringify(document, null, 2)`: `packages/memory/src/stores/memory.ts:4851`.
 
 </details>
 
@@ -121,6 +128,13 @@ a store. The module header records the measurement: a writer whose lock aged out
 under `SIGSTOP` had its `rename(lockPath, target)` move the *breaker's* empty lock
 over the document — 0 bytes, unparseable, 800 taught facts unreachable, and the
 writer that did it reported `RESOLVED` (`packages/memory/src/memory-file-lock.ts:14-21`).
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:4791-4809`, `packages/memory/src/stores/memory.ts:4824`, `packages/memory/src/memory-file-lock.ts:238`, `packages/memory/src/memory-file-lock.ts:260`.
+
+</details>
 
 ### What "atomic" means here, and what it does not
 
@@ -162,7 +176,7 @@ so it stops being a surprise.
 <details>
 <summary>Source</summary>
 
-`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:653`.
+`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:800-809`.
 
 </details>
 
@@ -193,7 +207,7 @@ and no crash produced a partial one.
 
 **The lock is orphaned 60% of the time.** A `SIGKILL` cannot run a `finally`, so
 `<file>.lock` survives the process. Nothing sweeps it. The next writer waits for
-it to age past `MEMORY_FILE_LOCK_STALE_MS` (`packages/memory/src/memory-file-lock.ts:53`, 10 000 ms)
+it to age past `MEMORY_FILE_LOCK_STALE_MS` (`packages/memory/src/memory-file-lock.ts`, 10 000 ms)
 and then breaks it. Measured end to end, with a lock file whose mtime was fresh:
 
 ```
@@ -208,8 +222,8 @@ the next write                    : 1.3 ms
 crashed holder's *last heartbeat*, so a process that has been dead for eight
 seconds costs the next writer two. It is not lost data and it is not a hang; it is
 a stall, and a caller that treats a slow `remember` as a failure will be wrong
-about it. If the wait exceeds `MEMORY_FILE_LOCK_TIMEOUT_MS` (`:55`, 30 000 ms) the
-write fails loudly with `MemoryFileLockError` (`:270`) rather than hanging.
+about it. If the wait exceeds `MEMORY_FILE_LOCK_TIMEOUT_MS` (`:56`, 30 000 ms) the
+write fails loudly with `MemoryFileLockError` (`:272`) rather than hanging.
 
 **The temp file is leaked, permanently.** 3 of 60 crashes left a 4 MB
 `.tmp` behind, and — see the directory listing above — a later successful write
@@ -220,18 +234,32 @@ crash. **Add `rm -f <store>.*.tmp` to whatever restarts your agent**; it is safe
 because every live temp path contains the pid and a random suffix and is renamed
 away within milliseconds of being written.
 
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/memory-file-lock.ts:55`.
+
+</details>
+
 ### The bounds, as arithmetic
 
 - One writer holds the lock for the duration of one `build()` + one temp write +
   one `rename`. At 20 000 records that is ~120 ms (§12.6).
 - A queued writer times out after 30 s. So **more than ~250 processes contending
   on one 20 000-record document will start failing writes**, not queueing them.
-  The in-process queue (`packages/memory/src/memory-file-lock.ts:202`) is unbounded and does not
+  The in-process queue is unbounded and does not
   count against this; the file lock is what times out. A caller's `signal` ends either wait at once.
 - The heartbeat fires every 2 500 ms and the stale window is 10 000 ms, so three
   missed beats are tolerated before another writer may break a live holder's lock.
   A `build()` that takes longer than 10 s is safe **because** of the heartbeat;
-  the ownership check at `:295` is what makes breaking safe when it does happen.
+  the ownership check at `:300` is what makes breaking safe when it does happen.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/memory-file-lock.ts:206`.
+
+</details>
 
 ---
 
@@ -247,17 +275,24 @@ Three separations, each closing one leg of a measured failure
    ever move bytes this call wrote.
 2. **The lock is owned.** Acquiring writes a token; publishing re-checks it. A
    holder whose lock was broken **refuses to publish and reports failure**
-   (`:295`), and the document the breaker published survives untouched.
-3. **The lock is heartbeated** (`:185`), so age only accuses a holder that has
+   (`:300`), and the document the breaker published survives untouched.
+3. **The lock is heartbeated** (`:188`), so age only accuses a holder that has
    genuinely stopped — crashed, `SIGSTOP`ped, throttled, or on a sleeping laptop.
 
 On top of that, `build()` runs *inside* the lock and re-reads the disk through
-`mergeExternalWrites` (`packages/memory/src/stores/memory.ts:3884`), which is what turns last-writer-wins
+`mergeExternalWrites`, which is what turns last-writer-wins
 into a merge: the instance adopts the document on disk (strictly-newer revisions and another writer's
 deletions included, so a `forget` stays forgotten) and applies only this call's change on top, in drafts
 that become visible to its readers once the write has landed.
-A cheap size-plus-mtime stamp — `private async fileStamp` (`packages/memory/src/stores/memory.ts:3816`) — lets
+A cheap size-plus-mtime stamp — `private async fileStamp` — lets
 a sole writer skip the merge read entirely, which is why locking did not double the write cost.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:4824`, `packages/memory/src/stores/memory.ts:4935-4942`.
+
+</details>
 
 ### Measured
 
@@ -306,7 +341,7 @@ That is evidence about **this tree**, not a claim about the standing defect list
 ### What concurrency does *not* protect
 
 - **`restoreSnapshot` deliberately does not merge.** It flushes with
-  `replaceDocument: true` (`packages/memory/src/stores/memory.ts:2882`), because merging would resurrect
+  `replaceDocument: true`, because merging would resurrect
   exactly the records the restore removed. Correct — and it means a restore run
   while another writer is active will discard that writer's records. **Quiesce
   writers before restoring.**
@@ -319,6 +354,13 @@ That is evidence about **this tree**, not a claim about the standing defect list
 
 ---
 
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:4670-4674`.
+
+</details>
+
 ## 12.3 Accept-then-erase — the layer's durability philosophy
 
 This is the most instructive thing in the layer, so it gets a full section.
@@ -326,20 +368,27 @@ This is the most instructive thing in the layer, so it gets a full section.
 ### The asymmetry that makes it possible
 
 `load()` filters the persisted document through `isMemoryRecord` and leaves out
-anything that fails (`packages/memory/src/stores/memory.ts:2437`, `:2862`). Until the load report below, it
+anything that fails. Before the load report below existed, it
 dropped such entries silently and the next `flush()` wrote the filtered map back.
 So **any record the write path accepted but the read path rejected was not merely
 invisible — it was erased from disk by the next unrelated write**, with no error at
 any point. `put()` resolved. The UI said "stored". The fact was gone.
 
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:3887-3900`, `packages/memory/src/stores/memory.ts:4747-4753`.
+
+</details>
+
 ### The guard, and why it is a round trip rather than a checklist
 
-`assertPersistableMemoryRecord` (`packages/memory/src/stores/memory.ts:9114`) applies **exactly** the read
+`assertPersistableMemoryRecord` applies **exactly** the read
 path's predicate and **rejects rather than defaults** — an unstated importance is
 not 0, and importance drives ranking, so a fabricated value would quietly distort
 recall.
 
-The subtle part is `memoryRecordPersistenceDefect` (`packages/memory/src/stores/memory.ts:9149`). It is
+The subtle part is `memoryRecordPersistenceDefect`. It is
 deliberately *not* a list of `typeof` checks, because the read path's real
 predicate is a **JSON round trip** and the two do not agree: `typeof NaN ===
 "number"` passes any checklist, and `JSON.stringify` writes `null`, which the load
@@ -348,9 +397,16 @@ guard rejects. So the guard serialises the record, parses it back, and asks
 to `MemoryRecord` next year is covered on the day it is added, with no second list
 to remember.
 
-A separate explainer, `describeJsonPersistenceDrift` (`packages/memory/src/stores/memory.ts:9191`), names the
+A separate explainer, `describeJsonPersistenceDrift` (`packages/memory/src/stores/memory.ts`), names the
 exact position that drifted, because "does not survive a JSON round trip" is not
 something an operator can act on and `metadata.samples[1] is NaN` is.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:11037-11060`, `packages/memory/src/stores/memory.ts:10960-10977`, `packages/memory/src/stores/memory.ts:10995-11014`.
+
+</details>
 
 ### Every refusal, run
 
@@ -382,10 +438,17 @@ after a successful write, `JSON.stringify` throwing inside `flush()` left the in
 mutated and bricked the store for every *later* write too. The `metadata.expiresAt is undefined` case
 shows the guard distinguishing a top-level optional property (absent and
 `undefined` are the same state by the type's definition) from a `metadata` key
-that silently disappears (`packages/memory/src/stores/memory.ts:8447`). And the block/link guards
-(`packages/memory/src/stores/memory.ts:8633`) exist because `isMemoryBlock` is *stricter* than the record
+that silently disappears. And the block/link guards
+(`packages/memory/src/stores/memory.ts`) exist because `isMemoryBlock` is *stricter* than the record
 guard, so blocks and links had the same hole in two shapes the first fix never
 covered.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:11228-11236`, `packages/memory/src/stores/memory.ts:11263-11271`.
+
+</details>
 
 ### The residual the guard cannot close
 
@@ -420,7 +483,7 @@ operational rule is softer, not gone:
 <details>
 <summary>Source</summary>
 
-`strictLoad`: `packages/memory/src/event-log/event-log.ts:48-54`.
+`strictLoad`: `packages/memory/src/event-log/event-log.ts:53-59`.
 
 </details>
 
@@ -466,20 +529,27 @@ the CLI: the snapshot bundle and the portable bundle.
 | Artifact | Produced by | Integrity | Reachable from `omega memory`? |
 | --- | --- | --- | --- |
 | Snapshot bundle | `exportSnapshot`; restored by `store.restoreSnapshot` | carries a SHA-256 `fingerprint` over all its content, checked on restore (§12.4) | **yes** |
-| Portable memory bundle | `exportPortableMemoryBundle` (`packages/memory/src/memory-portability.ts:207`) | hash chain + seal, verified offline (`:285`), fail-closed import (`packages/memory/src/memory-portability-transfer.ts:100`) | yes: `omega memory export` / `import` |
+| Portable memory bundle | `exportPortableMemoryBundle` (`packages/memory/src/memory-portability.ts`) | hash chain + seal, verified offline (`:305`), fail-closed import | yes: `omega memory export` / `import` |
 | Event-log scope bundle | `exportScope` (`packages/memory/src/mgmt/export.ts:59`) | canonical bundle hash + the source chain's verification at export time; import refuses on mismatch (`:144`) | no |
 | The raw files | the store itself | none | n/a |
 
 <details>
 <summary>Source</summary>
 
-`omega memory export` is `memoryExport` at `packages/cli/src/memory-portable-command.ts:67`, and `omega memory import` is the function after it. `omega memory snapshot restore` calls `store.restoreSnapshot` at `packages/cli/src/memory-command.ts:1182`.
+`omega memory export` is `memoryExport` at `packages/cli/src/memory-portable-command.ts:67`, and `omega memory import` is the function after it. `omega memory snapshot restore` calls `store.restoreSnapshot` at `packages/cli/src/memory-command.ts:1183-1192`.
 
 </details>
 
 The event-log scope bundle is a library API. `omega memory event-log verify` uses
 `createMemoryEventLog` to check a named file read-only; the former no-matches
 claim does not hold at this source head.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/memory-portability.ts:221`, `packages/memory/src/memory-portability-transfer.ts:127`.
+
+</details>
 
 ### The operator path, end to end
 
@@ -534,7 +604,7 @@ before the fix; the `mv` is still a good habit, because it keeps the broken byte
 
 ### Snapshot restore verifies the bundle
 
-`assertMemorySnapshotBundleIntact` (`packages/memory/src/stores/memory.ts:4764`) runs before a restore
+`assertMemorySnapshotBundleIntact` runs before a restore
 replaces anything. A bundle exported by this release carries `fingerprintVersion: "sha256-v3"` when a record names an organization, and `"sha256-v2"` otherwise; its fingerprint from
 `memorySnapshotBundleFingerprint` is a SHA-256 over the snapshot,
 every record, block, link and operation, and the metadata. A bundle whose content no longer matches its fingerprint is
@@ -548,7 +618,7 @@ the id of its last operation, not their full contents.
 <details>
 <summary>Source</summary>
 
-`memorySnapshotBundleFingerprint`: `packages/memory/src/stores/memory.ts:4736-4757`.
+`memorySnapshotBundleFingerprint`: `packages/memory/src/stores/memory.ts:6334-6356`.
 
 </details>
 
@@ -559,11 +629,18 @@ inside it, and check that before you restore:
 shasum -a 256 backup.json     # record this next to the backup, not inside it
 ```
 
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:6327-6333`.
+
+</details>
+
 ### The portable bundle — the format that is evidence
 
-`exportPortableMemoryBundle` (`packages/memory/src/memory-portability.ts:207`) is a hash chain over
+`exportPortableMemoryBundle` (`packages/memory/src/memory-portability.ts`) is a hash chain over
 the records in export order, sealed with a bundle hash, and
-`verifyPortableMemoryBundle` (`:285`) checks it with **no store, no network, no
+`verifyPortableMemoryBundle` (`:305`) checks it with **no store, no network, no
 key material (unless you check a keyed seal) and no clock**. It reports every violation it finds, not the first:
 
 ```
@@ -635,7 +712,7 @@ proves internal consistency, not that the bundle is unchanged since export.
 <details>
 <summary>Source</summary>
 
-The recall replay: `verifyPortableMemoryRecall` at `packages/memory/src/memory-portability-transfer.ts:217-237`. The CLI import runs it after the import when the bundle has recall probes, and returns 1 when a probe does not match: `packages/cli/src/memory-portable-command.ts:145-162`.
+The recall replay: `verifyPortableMemoryRecall` at `packages/memory/src/memory-portability-transfer.ts:272-292`. The CLI import runs it after the import when the bundle has recall probes, and returns 1 when a probe does not match: `packages/cli/src/memory-portable-command.ts:145-162`, `packages/memory/src/memory-portability.ts:221`.
 
 </details>
 
@@ -667,13 +744,13 @@ the importing scope, so import is not a durability side door
 | `.omega/memory-consolidation-receipts.json` | governance artifacts | yes |
 | `.omega/memory-consolidation-rollbacks.json` | governance artifacts | yes |
 | `<log>.jsonl` | event log | yes — append-only; a copy may end mid-line, and the torn tail recovers (§12.7) |
-| `<log>.jsonl.vectors.jsonl` | embedding cache sidecar (`packages/memory/src/event-log/vector-store.ts:290`) | optional — derived, rebuildable, and only written when an embedder is configured |
+| `<log>.jsonl.vectors.jsonl` | embedding cache sidecar (`packages/memory/src/event-log/vector-store.ts:269-291`) | optional — derived, rebuildable, and only written when an embedder is configured |
 | `<store>.lock`, `<store>.*.tmp` | transient | **no — exclude them, and delete leaked `.tmp` on restore** |
 
 <details>
 <summary>Source</summary>
 
-`omega memory`'s default store: `packages/cli/src/memory-command.ts:140`. `omega chat`'s store: `packages/cli/src/chat/agent-runtime.ts:845-850`. Consolidation receipts: `packages/cli/src/memory-command.ts:141`. Consolidation rollbacks: `packages/cli/src/memory-command.ts:142`.
+`omega memory`'s default store: `packages/cli/src/memory-command.ts:141`. `omega chat`'s store: `packages/cli/src/chat/agent-runtime.ts:907-912`. Consolidation receipts: `packages/cli/src/memory-command.ts:142`. Consolidation rollbacks: `packages/cli/src/memory-command.ts:143`.
 
 </details>
 
@@ -715,9 +792,10 @@ Two laws are worth knowing before you schedule retention:
   and tombstone trail — can never be swept. The compliance trail outlives the
   content it governs.
 
-**Compaction** (`packages/memory/src/mgmt/compaction.ts:92`) is the narrower janitor:
-low-value is a *conjunction* — decayed **and** never-validated **and** uncited by
+**Compaction** (`packages/memory/src/mgmt/compaction.ts:101-184`) is the narrower janitor:
+by default, low-value means decayed **and** currently unverified **and** uncited by
 any live consolidation summary — capped at `maxEvictions` per run, oldest first.
+`protectConsolidatedSources: false` removes the citation protection (`packages/memory/src/mgmt/compaction.ts:41-61`).
 
 Both decide on an immutable snapshot first, then apply, and both offer `dryRun`
 that returns the identical partition without appending anything.
@@ -744,17 +822,18 @@ Failed JSONL appends attempt to restore the pre-append length with `ftruncateSyn
 <details>
 <summary>Source</summary>
 
-Torn-tail recovery: `truncateSync` at `packages/memory/src/event-log/persistence.ts:133-146`. The append and its rollback: `appendLineOrRollBack` at `packages/memory/src/event-log/persistence.ts:204-243`.
+Torn-tail recovery: opening only reports the fragment (`readOnly` defaults to true in `hydrateMemoryLog`), and the first append cuts it with `truncateSync` in `repairTornTail` at `packages/memory/src/event-log/persistence.ts:72-87`. The append and its rollback: `appendLineOrRollBack` at `packages/memory/src/event-log/persistence.ts:259-298`.
 
 </details>
 
 The record store has none of this. Its lifecycle surface is smaller and different:
 
 - **TTL on admission.** A record whose `metadata.expiresAt` has elapsed is refused
-  at recall with gate `expired` (`packages/memory/src/stores/memory.ts:10435`) — filtered, not deleted. The
+  at recall with gate `expired` — filtered, not deleted. The
   bytes stay until something removes them.
-- **The operational-lesson sweep**, which is a real operator command and the one
-  piece of record-store hygiene with a CLI (`packages/memory/src/memory-operational-lesson-sweep.ts:105`):
+- **The operational-lesson sweep**, a record-store hygiene command exposed through
+  the CLI; expired records also have
+  `omega memory lessons purge-expired --apply`:
 
 ```
 $ omega memory lessons plan --store ./chat-memory.json
@@ -781,6 +860,13 @@ things and by TTLs the writer chose to set. §12.6 is what that costs.
 
 ---
 
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:12674-12676`, `packages/cli/src/memory-command.ts:917-949`, `packages/cli/src/memory-command.ts:959-971`.
+
+</details>
+
 ## 12.6 Sizing and growth — measure it before you commit to it
 
 ### What a record costs on disk
@@ -804,7 +890,7 @@ trimming it would soften governance — but it means **your memory store is
 roughly two-thirds audit log by volume**, and you should size for that.
 
 **Indentation costs a quarter of every write.** The document is written with
-`JSON.stringify(document, null, 2)` (`packages/memory/src/stores/memory.ts:2933`):
+`JSON.stringify(document, null, 2)`:
 
 ```
 on disk (pretty-printed, 2-space): 965871 bytes
@@ -827,6 +913,13 @@ after deleting 500 of the 1000 records:
 
 Forgetting half the corpus made the file 122 KB **larger**, because each delete
 appends an operation. Same shape as the event log's tombstones, same reason.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:4851`.
+
+</details>
 
 ### Recall and write latency versus corpus size
 
@@ -920,7 +1013,7 @@ linear pass that every backend shares, including the one with no document.
 ### 12.6.1 The scan, to 1 000 000 records
 
 Everything above was measured with **no retrieval leg enabled**, which is the shipped
-default (`DEFAULT_MEMORY_LEXICAL_LEG`, `packages/memory/src/memory-lexical-default.ts:149`, is `false`; the
+default (`DEFAULT_MEMORY_LEXICAL_LEG`, `packages/memory/src/memory-lexical-default.ts:136`, is `false`; the
 graph leg is off unless asked for). This section measures the legs, because the leg the
 retrieval quality argument rests on — the embedding leg — is the one nobody had sized.
 
@@ -954,24 +1047,28 @@ as a digit. The 1 000 000 figure is one run and carries the same caveat.
 BM25** — the configuration the product ships — costs **500 ms at 100 000 records and 5.5 s
 at 1 000 000**. The embedding leg roughly doubles that at 100 000 and roughly triples it
 beyond, and it is the leg the retrieval-quality argument rests on — but it is not what
-breaks first, and it is not the majority of the cost. `searchMemoryRecords` (`packages/memory/src/stores/memory.ts:9713`) walks
-every record and calls `matchesMemoryQuery` on each (`packages/memory/src/stores/memory.ts:10483`) before any leg is
-consulted, and the store has already walked the same array once through
-`admittedMemoryRecords`. Recall is `O(records in scope)` with the legs
-switched off, and that pass is the floor under all four columns.
+breaks first, and it is not the majority of the cost. The store walks every record once
+through `admittedMemoryRecords`, which calls `matchesMemoryQuery` on each before any leg is
+consulted. The scoring pass in `searchMemoryRecords` (`packages/memory/src/stores/memory.ts`)
+then calls `matchesMemoryQuery` again on each record it scores: every record when at most
+`DEFAULT_MEMORY_RECALL_CANDIDATE_LIMIT` (2 000) records are admitted, and a bounded candidate
+pool past that. Recall is `O(records in scope)` with the legs switched off, and the admission
+pass is the floor under all four columns.
 
 <details>
 <summary>Source</summary>
 
-`admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:9668`.
+`admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:11527`.
+
+File store admission and pool: `packages/memory/src/stores/memory.ts:4175-4176`; scoring loop: `packages/memory/src/stores/memory.ts:11867-11870`; the limit and the pool: `packages/memory/src/stores/recall-pool.ts:6`, `packages/memory/src/stores/recall-pool.ts:100-102`.
 
 </details>
 
 **The graph and BM25 legs do NOT have the embedding leg's wall. They have a different
 one**, and it is worse in a way the p50 column hides: their indexes are built lazily inside
 the FIRST query after every process start (`resolveMemoryGraphSearchOptions`,
-`packages/memory/src/memory-graph-recall.ts:180`; `resolveMemoryLexicalSearchOptions`,
-`packages/memory/src/memory-lexical-recall.ts:248`).
+`packages/memory/src/memory-graph-recall.ts`, which ingests the records missing from the graph index at `:204-209`; `resolveMemoryLexicalSearchOptions`,
+`packages/memory/src/memory-lexical-recall.ts`, which adds the records missing from the lexical index at `:254-260`).
 
 | records | no leg | embedding | BM25 | graph |
 | ---: | ---: | ---: | ---: | ---: |
@@ -985,6 +1082,13 @@ graph-enabled store waits 60 seconds**, and nothing in the API tells them why. T
 embedding column here is measured with the index already refreshed; a store that never
 calls `refreshRetrievalIndex` pays its warm cost inside the first query instead — see
 §12.6.3.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:4182`, `packages/memory/src/memory-graph-recall.ts:187-250`, `packages/memory/src/memory-lexical-recall.ts:239-307`.
+
+</details>
 
 ### 12.6.2 What the index does to RSS, and the wall that is not latency
 
@@ -1012,7 +1116,7 @@ a fixed heap footprint or a universal record-count limit.
 <summary>Source</summary>
 
 - Default dimension: `DEFAULT_VERTEX_EMBEDDING_DIM`, `packages/core/src/vertex-embedder.ts:72`; configurable selection: `packages/core/src/vertex-embedder.ts:198-204`.
-- Declared file-store cache: `embeddingIndex`, `packages/memory/src/stores/memory.ts:3114-3116`. This is shape evidence, not an exact heap measurement.
+- Declared file-store cache: `embeddingIndex`, `packages/memory/src/stores/memory.ts:3930-3932`. This is shape evidence, not an exact heap measurement.
 
 </details>
 
@@ -1046,13 +1150,13 @@ embedding cache is the `.vectors.jsonl` sidecar ("What to actually copy", above)
 <details>
 <summary>Source</summary>
 
-- In-memory store `embeddingIndex`: `packages/memory/src/stores/memory.ts:2591-2593`.
-- File store `embeddingIndex`: `packages/memory/src/stores/memory.ts:3114-3116`.
-- Snapshot inputs omit the embedding index: in-memory store, `packages/memory/src/stores/memory.ts:2871-2878`; file store, `packages/memory/src/stores/memory.ts:3495-3503`.
-- Persisted file fields omit the embedding index: `packages/memory/src/stores/memory.ts:3716-3723`.
-- Pgvector persisted vectors table and writes: `packages/memory/src/backends/memory-pgvector.ts:262-267`, `packages/memory/src/backends/memory-pgvector.ts:469-477`.
-- SQLite persisted vectors table and writes: `packages/memory/src/backends/memory-sqlite-vector.ts:193-198`, `packages/memory/src/backends/memory-sqlite-vector.ts:346-359`.
-- Event-log embedding-cache sidecar suffix: `packages/memory/src/event-log/vector-store.ts:300-309`.
+- In-memory store `embeddingIndex`: `packages/memory/src/stores/memory.ts:3250-3252`.
+- File store `embeddingIndex`: `packages/memory/src/stores/memory.ts:3930-3932`.
+- Snapshot inputs omit the embedding index: in-memory store, `packages/memory/src/stores/memory.ts:3740-3755`; file store, `packages/memory/src/stores/memory.ts:4608-4625`.
+- Persisted file fields omit the embedding index: `packages/memory/src/stores/memory.ts:4840-4850`.
+- Pgvector persisted vectors table and writes: `packages/memory/src/backends/memory-pgvector.ts:264-269`, `packages/memory/src/backends/memory-pgvector.ts:471-479`.
+- SQLite persisted vectors table and writes: `packages/memory/src/backends/memory-sqlite-vector.ts:210-215`, `packages/memory/src/backends/memory-sqlite-vector.ts:363-378`.
+- Event-log embedding-cache sidecar suffix: `packages/memory/src/event-log/vector-store.ts:269-278`.
 
 </details>
 
@@ -1097,9 +1201,9 @@ horizontally-scaled replica pays it in full and independently.
 </details>
 
 A word on why the measurement is trustworthy: `createVertexEmbedder`
-is fail-soft and answers a failed call with a lexical substitute
-at the same dimensionality, so a broken credential yields fast, plausible, meaningless
-timings. The
+answers ordinary provider failures with a lexical substitute at the same dimensionality;
+per-call admission refusals propagate instead (`packages/core/src/vertex-embedder.ts:362-392`).
+A broken credential can therefore yield fast, plausible, meaningless timings. The
 probe refuses to report a latency when any result is annotated `degraded`. Run against a
 deliberately corrupted private key it reports `INCONCLUSIVE` with 8 degraded results — and
 the latency it would otherwise have printed was **1.6 ms**, a thousandfold lie.
@@ -1128,23 +1232,19 @@ are stable — the isolated cosine figure repeats to within 4% across runs there
 whereas at 400 000 the same measurement ranges over 303–3 727 ms because it is competing
 with GC over a 3 GB live set, and it is not quoted at that size.
 
-`cosineSimilarity` (`packages/memory/src/embedding.ts:246`) is real work — 88.6 ms per query at 100 000
+`cosineSimilarity` is real work — 88.6 ms per query at 100 000
 records — but it is a minority of the leg's per-query cost, and the majority is the
 per-candidate machinery around it:
 
 | at 100 000 records | ms |
 | --- | ---: |
-| `recordEmbeddings` map rebuilt per search (`packages/memory/src/stores/memory.ts:363`) | 4.8 |
+| `recordEmbeddings` map rebuilt per search | 4.8 |
 | cosine scan | 63.7 |
 | whole per-candidate component loop | 90.4 |
-| per-candidate diagnostics (`memoryEmbeddingSignals`, `packages/memory/src/embedding.ts:294`) | 25.8 |
+| per-candidate diagnostics (`memoryEmbeddingSignals`) | 25.8 |
 | **embedding leg's total overhead over the no-leg arm** | **~310–400** |
 
-`combineWithEmbeddingScore` (`packages/memory/src/stores/memory.ts:10237`) returns early only when the weighted score
-is non-positive (`packages/memory/src/stores/memory.ts:9386`); against a real embedder almost every text pair has some
-positive cosine, so nearly every admitted record takes the expensive branch — three
-`toFixed` formats and two object allocations each, for diagnostics that do not affect the
-ranking (`memoryEmbeddingReasonSuffix`, `packages/memory/src/embedding.ts:311`). About half the leg's
+`combineWithEmbeddingScore` returns early when the weighted score is non-positive. Otherwise it builds per-candidate diagnostics and result objects: `memoryEmbeddingSignals` formats cosine and weighted score, `memoryEmbeddingReasonSuffix` formats cosine again, and re-admission can add another formatted decay signal. About half the leg's
 per-query cost is allocation and GC pressure in that path; the exact split is **not closed**
 and the residual is not attributed here rather than being guessed at.
 
@@ -1154,18 +1254,29 @@ construction, so the scan survives the index. Delegating retrieval to a store th
 top-k directly — which is what the vector-database comparison is actually about — changes
 the architecture, not the leg.
 
+The exact cluster index (`createClusterIndexVectorSource`) changes what a caller can install, not that reading. It states `unreturnedCosineBound`, and the store serves its window only when a bound on every left-out record proves the window equal to the full pass; otherwise it asks for every vector and scores them all. The proof removes the approximation, so a served window is byte-equal to the no-source store. It does not remove the scan on the fallback path, and the speed of the proven path against the full pass is not measured here, so the figures above stand.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:468`, `packages/memory/src/stores/memory.ts:12449-12475`, `packages/memory/src/embedding.ts:252-274`, `packages/memory/src/embedding.ts:300-314`, `packages/memory/src/embedding.ts:300-314`, `packages/memory/src/embedding.ts:317-319`.
+
+</details>
+
 ### 12.6.5 `SqliteMemoryStore` has no embedding leg
 
-`SqliteMemoryStore` keeps each record as a row. Its `search` loads the matching rows of the
-queried scopes and ranks them with `searchSqliteMemory`, which applies the admission and ranking every store
+`SqliteMemoryStore` keeps each record as a row. Its `search` loads the rows of the queried
+scopes that its scope, identity and kind filters admit and ranks them with `searchSqliteMemory`, which applies the admission and ranking every store
 shares, using the legs `open` resolved from `SqliteMemoryStoreOptions`: `lexical` turns on the
-BM25 leg (off when omitted) and `selector` sets the answer-time selector. It takes no embedder
+BM25 leg (off when omitted) and `selector` sets the answer-time selector. When the filters admit more rows than
+`recallCandidateLimit` (2 000 when omitted, `null` for no bound), `search` loads only the union of three lists of at
+most that many rows each: the best BM25 matches of the query text, the most recently updated rows and the most important rows. It takes no embedder
 or graph option, so it has no embedding, graph or gist leg; `SqliteVectorMemoryStore` takes both. The measurements below are of a store without an embedder.
 
 <details>
 <summary>Source</summary>
 
-`SqliteMemoryStore`: `packages/core/src/sqlite.ts:230`. `open`: `packages/core/src/sqlite.ts:235-238`. `search`: `packages/core/src/sqlite.ts:256-270`. `memorySearchSql`: `packages/core/src/sqlite.ts:2819-2886`. `SqliteMemoryStoreOptions`: `packages/core/src/sqlite-memory-legs.ts:19-35`. `searchSqliteMemory`: `packages/core/src/sqlite-memory-legs.ts:55-64`. `SqliteVectorMemoryStore`: `packages/memory/src/backends/memory-sqlite-vector.ts:146`.
+`SqliteMemoryStore`: `packages/core/src/sqlite.ts:237`. `open`: `packages/core/src/sqlite.ts:244-247`. `search`: `packages/core/src/sqlite.ts:265-277`. `memoryCandidateRows`: `packages/core/src/sqlite.ts:2998-3025`. `memorySearchSql`: `packages/core/src/sqlite.ts:3032-3106`. `SqliteMemoryStoreOptions`: `packages/core/src/sqlite-memory-legs.ts:19-42`. `searchSqliteMemory`: `packages/core/src/sqlite-memory-legs.ts:75-89`. `SqliteVectorMemoryStore`: `packages/memory/src/backends/memory-sqlite-vector.ts:151`.
 
 </details>
 
@@ -1184,12 +1295,19 @@ parses them, skips unreadable records, and applies admission and supersession ch
 one declaration, four `false` literals, zero consumers, the declared-and-dead shape
 `packages/memory/src/memory-retrieval-policy-reachability.test.ts` exists to catch. **That is no longer true and
 the paragraph that said so is superseded, 2026-08-02.** It now has a reader,
-`memoryConnectorServesVectorSearch` (`packages/memory/src/memory-vector-capability.ts:172`), which requires BOTH
+`memoryConnectorServesVectorSearch`, which requires BOTH
 the advertisement and the method before it will narrow, and `SqliteMemoryStore` still reports
 `false` because it still cannot serve one. What changed is not the flag; it is that a store
 which *can* serve now exists — see §12.6.7.
 
 `SqliteMemoryStore` has no embedding leg. The table above is a historical measurement, not a current performance guarantee.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/memory-vector-capability.ts:185`.
+
+</details>
 
 ### 12.6.6 Where to stop, restated with the legs on
 
@@ -1253,7 +1371,7 @@ At **≈15.8 KB per record per query**, the projection is arithmetic, and it is 
 answer: **1k → 15.8 MB/query · 10k → 158 MB · 100k → 1.58 GB · 1M → 15.8 GB.**
 
 **The wall arrives as a throw, and the first draft of this paragraph got it wrong.**
-`PsqlBridgeOptions.timeoutMs` defaults to **30 000 ms** (`packages/memory/src/backends/memory-pgvector-client.ts:134`),
+`PsqlBridgeOptions.timeoutMs` defaults to **30 000 ms** (`packages/memory/src/backends/memory-pgvector-client.ts:139`),
 and a store that exceeds it does not degrade to a lexical answer — `search()` rejects. But
 the budget is **per statement, not per `search()`**, and the probe is what said so: the
 10 000-record arm run on the unraised default completed with `threw: null` at a total
@@ -1305,7 +1423,7 @@ fallback at all**, and the last row is what that looks like: results still come 
 lexical and graph terms only, with a top score of 5.5 against the healthy arm's 29.99.
 
 **So monitor the backend, not the recall.** A green `search()` proves nothing about the vector
-path. `memoryConnectorServesVectorSearch` (`packages/memory/src/memory-vector-capability.ts:172`) answers whether a
+path. `memoryConnectorServesVectorSearch` answers whether a
 store is *configured* to serve; nothing answers whether the last query actually was served.
 
 **And watch the transport before you watch the database.** The default bridge is one `psql`
@@ -1315,6 +1433,13 @@ saturated machine (load average 67, ten containers) a no-op `docker exec … psq
 measured **30.604 s** — enough to trip the default on its own — and **0.308 s** twelve minutes
 later at load average 46. A hundredfold swing with no change to the database, the store or the
 query. Supply your own pooled `PgVectorQueryClient` for anything you intend to keep up.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/memory-vector-capability.ts:185`.
+
+</details>
 
 ### The event log
 
@@ -1339,9 +1464,9 @@ choose according to durability requirements, not a promised throughput multiplie
 <details>
 <summary>Source</summary>
 
-- File-backed default and append forwarding: `doFsync` at `packages/memory/src/event-log/event-log.ts:160-165`, and `packages/memory/src/event-log/event-log.ts:188-199`.
-- Conditional append sync: `appendLineOrRollBack`, `packages/memory/src/event-log/persistence.ts:204-214`.
-- Scope-index result processing before the tail limit: `listScope`, `packages/memory/src/event-log/event-log.ts:206-220`.
+- File-backed default and append forwarding: `doFsync` at `packages/memory/src/event-log/event-log.ts:246-251`, and `packages/memory/src/event-log/event-log.ts:293-316`.
+- Conditional append sync: `appendLineOrRollBack`, `packages/memory/src/event-log/persistence.ts:259-269`.
+- Scope-index result processing before the tail limit: `listScope`, `packages/memory/src/event-log/event-log.ts:322-336`.
 
 </details>
 
@@ -1359,10 +1484,16 @@ returned events is not a bound on that work.
 ### What it is
 
 Every event carries `prevEventHash` linking it to its predecessor and its own
-`eventHash` over its canonical (key-order-independent) content
-(`packages/memory/src/event-log/hash-chain.ts:52`). `verifyMemoryChain` (`packages/memory/src/event-log/hash-chain.ts:29`) recomputes the
+`eventHash` over its canonical (key-order-independent) content. `verifyMemoryChain` recomputes the
 chain and reports the **first** break with its `seq`, its event id, and which
 invariant failed.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/event-log/hash-chain.ts:66`, `packages/memory/src/event-log/hash-chain.ts:39`.
+
+</details>
 
 ### How to verify one
 
@@ -1387,21 +1518,22 @@ Source: `docs/examples/memory-event-log-verify.mjs#L3-L6`
 
 </div>
 
-**Copy the file before you do this.** Opening a log is not read-only: hydration
-truncates a torn trailing fragment off the file as a side effect.
-In §12.7's torn-tail run the file went from 2 970 to
-2 475 bytes purely by being opened. If the file is evidence, `cp` it first.
+**Copy the file first if it is evidence.** Opening a log does not write it: a
+torn trailing fragment is reported (`tornTail: true`, `truncatedTornTail: false`)
+and the first append cuts it, so the copy is for the append, not the open.
 
 Both calls matter, and they answer different questions. `loadReport()` says
 whether lines were dropped; `verifyChain()` says whether what loaded is
-internally consistent. **Neither runs automatically**, `strictLoad` defaults to
-false, and nothing on the happy path tells an operator that
-history was quarantined.
+internally consistent and, with the anchor on (the default), whether it ends at the stored chain head.
+By default the log runs that verification as it loads (`verifyOnLoad`) and records the result in
+`loadReport()` as `verified`; a log that fails it stays readable, and its `append` throws
+`MEV_CHAIN_UNVERIFIED` unless it was opened with `acknowledgeFailedVerification: true`. `strictLoad`
+defaults to false, so a quarantined line does not stop the load, and reading `loadReport()` is up to you.
 
 <details>
 <summary>Source</summary>
 
-`verifyChain`: `packages/memory/src/event-log/event-log.ts:260-262`. Torn-tail truncation on open: `truncateSync` at `packages/memory/src/event-log/persistence.ts:141-146`. `strictLoad` and its default: `packages/memory/src/event-log/event-log.ts:48-54`.
+`verifyChain`: `packages/memory/src/event-log/event-log.ts:376-382`. Load-time verification: `verifyOnLoad` at `packages/memory/src/event-log/event-log.ts:92`, applied at `packages/memory/src/event-log/event-log.ts:286-289` through `verifiedReport` at `packages/memory/src/event-log/event-log.ts:385-390`; the append refusal: `packages/memory/src/event-log/event-log.ts:297-303`. Torn-tail truncation on the first append: `truncateSync` in `repairTornTail` at `packages/memory/src/event-log/persistence.ts:72-87`. `strictLoad` and its default: `packages/memory/src/event-log/event-log.ts:53-59`.
 
 </details>
 
@@ -1431,7 +1563,7 @@ recomputed.jsonl           loaded=7 verifyChain={"ok":true,"checkedEvents":7}  f
 Three non-detections, and they are not equally worrying.
 
 **Swapping two lines in the file is not tampering, by design.** The verifier sorts
-by `seq` before checking (`packages/memory/src/event-log/hash-chain.ts:30`). The log is defined by sequence, not
+by `seq` before checking. The log is defined by sequence, not
 by byte order in the file, so a reordered file is the same log. Correct.
 
 **Truncating the tail at a line boundary is undetectable.** Drop the last two
@@ -1455,23 +1587,32 @@ with write access. Getting that second property needs an external anchor: ship
 `verifyChain()`'s head hash off-box on a schedule and compare, or sign it. Neither
 is built.
 
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/event-log/hash-chain.ts:40`.
+
+</details>
+
 ### The torn tail — the one crash the log handles beautifully
 
 A crash mid-append leaves an un-terminated line. That is expected and handled:
 
 ```
 --- torn tail (a crash mid-append) ---
-loaded=5 totalLines=6 truncatedTornTail=true
+loaded=5 totalLines=6 tornTail=true truncatedTornTail=false
 quarantined: [{"line":6,"code":"torn_trailing","reason":"un-terminated trailing line (partial write)"}]
-verifyChain after recovery: {"ok":true,"checkedEvents":5}
-file after recovery: 2475 bytes (was 2970); the log accepts new appends:
-  appended -> 6 events, verifyChain={"ok":true,"checkedEvents":6}
+verifyChain after open: {"ok":true,"checkedEvents":5}
+file after open: 2580 bytes (was 2580)
+after the first append: truncatedTornTail=true repairs=1
+file: 2914 bytes; verifyChain after the append={"ok":true,"checkedEvents":6}
 ```
 
-WAL-style tail recovery: the fragment is quarantined into the typed report,
-truncated off so future appends stay clean, and the log is immediately writable
-again with an intact chain. **One event is lost — the one that was mid-write —
-and the report names it.** Under `strictLoad` the same file refuses to load at
+Opening is read-only: the fragment is quarantined into the typed report
+(`tornTail: true`) and the file is untouched. The first append truncates it so
+future appends stay clean, and records the repair in `loadReport().repairs` and
+`<filePath>.repairs.jsonl`; the chain stays intact. **One event is lost — the one
+that was mid-write — and the report names it.** Under `strictLoad` the same file refuses to load at
 all:
 
 ```
@@ -1487,12 +1628,12 @@ strictLoad on an EDITED line: loaded without complaint (the edit is valid JSON a
 
 Structural validation and integrity verification are different checks
 (`tryReviveEvent` says so in its own comment). `strictLoad` gates the first.
-Only `verifyChain()` does the second.
+Only chain verification does the second: `verifyChain()`, which the log also runs as it loads unless `verifyOnLoad` is `false`.
 
 <details>
 <summary>Source</summary>
 
-`tryReviveEvent` and its comment: `packages/memory/src/event-log/persistence.ts:161-164`.
+`tryReviveEvent` and its comment: `packages/memory/src/event-log/persistence.ts:212-241`.
 
 </details>
 
@@ -1508,14 +1649,15 @@ the new event's seq              : 6  (the gap at seq 2 is permanent)
 verifyChain on the NEXT restart  : {"ok":false,"checkedEvents":2,"brokenAtSeq":3,"reason":"non_contiguous_seq"}
 ```
 
-The log keeps working — new events append at the next sequence
-— and **reports broken forever**. There is no repair verb for
+At this source head, a log reopened after the loss reports `verified: false` in `loadReport()`, and its
+`append` throws `MEV_CHAIN_UNVERIFIED`. Opened with `acknowledgeFailedVerification: true`, the log keeps
+working — new events append at the next sequence — and **reports broken forever**. There is no repair verb for
 the memory chain anywhere in this layer.
 
 <details>
 <summary>Source</summary>
 
-The next sequence: `nextSeq` at `packages/memory/src/event-log/event-log.ts:406`.
+The refusal: `packages/memory/src/event-log/event-log.ts:286-289`, `packages/memory/src/event-log/event-log.ts:297-303`. The next sequence: `nextSeq` at `packages/memory/src/event-log/event-log.ts:652`.
 
 </details>
 
@@ -1572,7 +1714,7 @@ Every row was reproduced while writing this page.
 <details>
 <summary>Source</summary>
 
-`MemoryQuery.text`: `packages/memory/src/types.ts:506-511`.
+`MemoryQuery.text`: `packages/memory/src/types.ts:1050`.
 
 </details>
 
@@ -1592,7 +1734,7 @@ deletion *grow* it. Torn-tail recovery uses `truncateSync`. A failed JSONL appen
 <details>
 <summary>Source</summary>
 
-Torn-tail recovery: `truncateSync` at `packages/memory/src/event-log/persistence.ts:141-146`. The rollback: `ftruncateSync` and `truncateSync` at `packages/memory/src/event-log/persistence.ts:215-230`.
+Torn-tail recovery: `truncateSync` in `repairTornTail` at `packages/memory/src/event-log/persistence.ts:72-87`, called by the first append. The rollback: `ftruncateSync` and `truncateSync` at `packages/memory/src/event-log/persistence.ts:270-285`.
 
 </details>
 
@@ -1619,9 +1761,8 @@ recompute that fingerprint; keep a hash of each backup outside it.
 write and verify portable bundles. `omega memory event-log verify` checks a named
 event-log file and reports its chain and quarantined lines.
 
-**No retention policy engine for the record store.** TTL filters at recall
-(`packages/memory/src/stores/memory.ts:9377`); the operational-lesson sweep migrates one specific class of
-junk; there is nothing else.
+**No retention policy engine for the record store.** TTL filters at recall; the operational-lesson sweep migrates legacy
+chatter, and `omega memory lessons purge-expired --apply` also removes expired records.
 
 **No metrics, no health endpoint, no structured operational logging.** There is no
 counter for writes, lock waits, merge reads, quarantined lines or recall latency.
@@ -1637,6 +1778,13 @@ the one most likely to surprise you.
 
 ---
 
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:12674-12676`, `packages/cli/src/memory-command.ts:959-971`.
+
+</details>
+
 ## 12.10 Defects found while writing this page
 
 Four, in severity order, each reproduced when this page was written. This page
@@ -1646,10 +1794,9 @@ entry says.
 **1. Fixed: `FileMemoryStore.isDurable()` always returned `false`, and it broke the
 `remember` tool for every user.** It now parses the file before reading it;
 `packages/memory/src/memory-durability-check.test.ts` checks a stored record reads as durable. As found, the call
-`readMemoryDocument(raw).records.some` (`packages/memory/src/stores/memory.ts:2614`) passes the **raw file
-string** to `readMemoryDocument`, which expects a parsed value
-(`packages/memory/src/stores/memory.ts:3091`); `load()` gets this right —
-`readMemoryDocument(JSON.parse(await readFile(this.filePath` (`packages/memory/src/stores/memory.ts:2868`)
+`readMemoryDocument(raw).records.some` passes the **raw file
+string** to `readMemoryDocument`, which expects a parsed value; `load()` gets this right —
+`readMemoryDocument(JSON.parse(await readFile(this.filePath`
 — and this call site does not. `readMemoryDocument("…")`
 matches neither the array nor the object branch, returns `{records: []}`, and
 `.some()` is false forever:
@@ -1662,11 +1809,18 @@ store.isDurable(id) says                 : false
 100 writes: on disk=101   isDurable() said "lost" for 100 of them
 ```
 
-`checkMemoryDurability` (`packages/memory/src/stores/memory.ts:9616`) prefers this read-back, and the chat
+`checkMemoryDurability` (`packages/memory/src/stores/memory.ts`) prefers this read-back, and the chat
 `remember` tool calls it —
 `await checkMemoryDurability(deps.memory, stored.id)`
-(`packages/cli/src/chat/memory-tools.ts:185`) — and returns `ok:false` when it
-says no (`:191`). `omega chat` builds a `FileMemoryStore`. End to end, through the real tool:
+(`packages/cli/src/chat/memory-tools.ts`) — and returns `ok:false` when it
+says no (`:255`). `omega chat` builds a `FileMemoryStore`. End to end, through the real tool:
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:11468-11475`.
+
+</details>
 
 ```
 the tool returned: {
@@ -1682,7 +1836,7 @@ a FRESH store recalls it: ["The user's name is Tomasz."]
 <details>
 <summary>Source</summary>
 
-`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:653`.
+`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:800-809`.
 
 </details>
 
@@ -1710,7 +1864,7 @@ fingerprint and refuses a mismatch, like the other two bundle formats (§12.4).
 **4. Fixed: a store pointed at a valid-JSON file of the wrong shape refuses it.**
 It used to read such a file as empty and replace it on the next write: measured,
 `{"hello":"world"}` became `version, records, blocks, links, operations`.
-`parseMemoryFileDocument` (`packages/memory/src/stores/memory-file-document.ts:56`) now throws
+`parseMemoryFileDocument` (`packages/memory/src/stores/memory-file-document.ts:56`) throws
 `MemoryDocumentFormatError` for a JSON value with no memory shape, and for a document
 whose `records`, `blocks`, `links` or `operations` is not a list, and leaves the file
 alone. `{}` and `[]` still open as an empty store. `snapshot restore` replaces the
@@ -1727,6 +1881,13 @@ Back to the [index](/docs/omega/reference/memory). Boundaries and the standing d
 [7. Boundaries](/docs/omega/reference/memory/07-boundaries). The write path's design rationale in the
 context of the model: [2. Mechanisms](/docs/omega/reference/memory/02-mechanisms).
 
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:4304-4321`, `packages/memory/src/stores/memory.ts:3896-3912`, `packages/memory/src/stores/memory.ts:4747-4751`, `packages/cli/src/chat/memory-tools.ts:237`, `MemoryDocumentFormatError` class at `packages/memory/src/stores/memory-store-guards.ts:98`, thrown at `packages/memory/src/stores/memory-file-document.ts:66-95`.
+
+</details>
+
 ---
 
-*Generated from `docs/memory/12-operations.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/memory/12-operations.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

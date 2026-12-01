@@ -33,7 +33,7 @@ A schedule decides when a recurring task is due and queues one [durable run](/do
 - **You need one agent run later, not a recurring one:** submit a [durable run](/docs/omega/orchestration/durable-runs).
 - **The jobs are the steps of one run:** use a [workflow](/docs/omega/orchestration/workflows).
 - **You need a clock that fires by itself:** nothing in the open-source packages runs schedules on a clock. Call `omega durable-task due-run` from cron, as [the schedule section](#schedules-omega-durable-task-from-cron) shows.
-- **You need exactly-once delivery:** a lease can expire and the job can be offered again. Make the job [idempotent](/docs/omega/how-to/workflows/make-side-effects-idempotent). The default file-backed queue appends events without `fsync`, so a power loss can also lose recent queue events.
+- **You need exactly-once delivery:** a lease can expire and the job can be offered again. Make the job [idempotent](/docs/omega/how-to/workflows/make-side-effects-idempotent). A power loss can still lose the last event of a file-backed queue on a disk that ignores `fsync`.
 
 ## Smallest working example
 
@@ -103,7 +103,7 @@ Source: `examples/docs/orchestration/scheduling-and-queues/smallest-example.ts#L
 
 1. The queue port that turns each due plan into a durable run in the controller's store. `resolveRun` says which agent runs, with what input.
 2. Due once `lastRunAt` plus one day has passed.
-3. One check: plan every schedule at `now`, and queue the due ones that are not queued yet.
+3. One check: plan every schedule at `now`, and queue the due ones that are not already queued.
 
 Output (checked in CI):
 
@@ -180,9 +180,9 @@ Source: `examples/docs/orchestration/scheduling-and-queues/options/omega-durable
 4. No `scheduleId`: the planner names the schedule `cleanup-schedule`.
 
 - `taskId` is required. `scheduleId` names the schedule; the planner defaults it to `<taskId>-schedule`, and a schedule file must give it.
-- `cadence` decides when the schedule falls due; see [When a schedule is due](#when-a-schedule-is-due). A schedule with no cadence is `manual`, so it never falls due on its own.
+- `cadence` decides when the schedule falls due; see [When a schedule is due](#when-a-schedule-is-due). A schedule with no cadence is `manual`, so it does not fall due on its own.
 - `intervalMs` overrides the interval of `hourly`, `daily` and `weekly`, and is required for `interval`.
-- `lastRunAt` is when the task last ran. Without it, an interval cadence is due at once, as `never_run`. The planner never updates it: advance it after each successful run, or leave it out and let `omega durable-task due-run` read it from the run store (see [Schedules: `omega durable-task` from cron](#schedules-omega-durable-task-from-cron)).
+- `lastRunAt` is when the task last ran. Without it, an interval cadence is due at once, as `never_run`. The planner does not update it: advance it after each successful run, or leave it out and let `omega durable-task due-run` read it from the run store (see [Schedules: `omega durable-task` from cron](#schedules-omega-durable-task-from-cron)).
 - `lastEpochId` and `metadata` are carried onto the plan; `metadata` given to the planner is merged over the schedule's.
 - `epochPrefix` starts the next epoch's id, which is `<prefix, else taskId>-<compact UTC time>`.
 - `expectedStepIds` lists the steps each epoch should have, for [journaled epochs](/docs/omega/orchestration/durable-runs#journaled-epochs-and-sagas).
@@ -199,8 +199,8 @@ Source: `examples/docs/orchestration/scheduling-and-queues/options/omega-durable
 | `leaseVisibilityMs` | `number` | No | `30000` | Lease visibility timeout (ms). Default 30_000. |
 | `ageUpMs` | `number` | No | `300000` | Anti-starvation age-up interval (ms) - see the AGE-UP LAW in `scheduler.ts`. Default 300_000. |
 | `tenantWeights` | `Readonly<Record<string, number>>` | No | — | Fairness weights per tenantId (default 1 each) - see `scheduler.ts`. |
-| `fairnessWindowMs` | `number` | No | — | Sliding fairness window (ms). When set, a tenant's fairness score counts only the leases granted within this many milliseconds before the lease being decided, so a tenant that was busy long ago is not made to wait for the others to catch up. Absent = every lease since the log began counts. |
-| `durable` | `boolean` | No | `false` | With `filePath`, requests `fsync` after each JSONL event append and synchronizes the parent directory when the log is created. This describes the write mechanism, not an exactly-once or portable power-loss guarantee. It does not configure an `eventStore`. |
+| `fairnessWindowMs` | `number` | No | `3600000` | Sliding fairness window (ms). A tenant's fairness score counts only the leases granted within this many milliseconds before the lease being decided, so a tenant that was busy long ago is not made to wait for the others to catch up. `Infinity` counts every lease since the log began. |
+| `durable` | `boolean` | No | `true` | With `filePath`, requests `fsync` after each JSONL event append and synchronizes the parent directory when the log is created. Pass `false` to skip the sync and trade durability for speed. This describes the write mechanism, not an exactly-once or portable power-loss guarantee. It does not configure an `eventStore`. |
 | `defaultThrottleRetryMs` | `number` | No | `1000` | Backoff (ms) when the pressure port throttles without a `retryInMs`. Default 1_000. |
 | `mintItemId` | `() => string` | No | `work-<uuid>` | Id mints; injected for deterministic tests. Defaults to `work-<uuid>`. |
 | `mintLeaseId` | `() => string` | No | `lease-<uuid>` | Lease-id mint; injected for deterministic tests. Defaults to `lease-<uuid>`. |
@@ -257,7 +257,7 @@ Source: `examples/docs/orchestration/scheduling-and-queues/options/work-queue-op
 2. The same events in SQLite, through `node:sqlite`.
 3. Neither: the queue lives in memory and is gone when the process ends.
 
-Set `durable: true` with `filePath` to fsync the log after every event (and its directory when the log is created). It slows every change, so it is off by default, and the harness queue (`queue/work.jsonl` under `rootDir`) does not set it; without it, a power cut or kernel panic can lose the last events the queue acknowledged. A queue opened on an existing log replays the events it holds. A JSONL line that does not parse, such as one cut short by a crash, is skipped; a line that parses but is not a queue event stops the queue from opening. `filePath` and `eventStore` exclude each other. JSONL queues opened on the same `filePath` refresh from the log before reads. Mutations acquire `<filePath>.lock`, refresh, and then update the queue. This applies across queue objects and processes using that path. Hard-link aliases for one log can use different lock files; do not use them for concurrent writers. A SQLite or PostgreSQL log can be shared by queue objects in several processes: each event has a sequence number the database enforces, `lease` first reads what the others wrote, and a write that loses a race reads the winner's events before retrying. A duplicate live key returns its existing item. Lease expiry can still let another worker receive the same job, without stopping the previous worker. A write that keeps losing throws `append_conflict` after 50 tries. `refresh()` reads the others' events on demand, for `get`, `list` and `size`.
+With `filePath`, the queue fsyncs the log after every event (and its directory when the log is created), and so does the harness queue (`queue/work.jsonl` under `rootDir`). Pass `durable: false` to skip the sync for speed; then a power cut or kernel panic can lose the last events the queue acknowledged. A queue opened on an existing log replays the events it holds. A JSONL line that does not parse, such as one cut short by a crash, is skipped; a line that parses but is not a queue event stops the queue from opening. `filePath` and `eventStore` exclude each other. JSONL queues opened on the same `filePath` refresh from the log before reads. Mutations acquire `<filePath>.lock`, refresh, and then update the queue. This applies across queue objects and processes using that path. Each mutation also locks the log's device and inode, so hard-link names of one log exclude each other. Both locks hold only for processes on one machine; queues on several hosts or containers need a SQLite or PostgreSQL log. A SQLite or PostgreSQL log can be shared by queue objects in several processes: each event has a sequence number the database enforces, `lease` first reads what the others wrote, and a write that loses a race reads the winner's events before retrying. A duplicate live key returns its existing item. Lease expiry can still let another worker receive the same job, without stopping the previous worker. A write that keeps losing throws `append_conflict` after 50 tries. `refresh()` reads the others' events on demand, for `get`, `list` and `size`.
 
 #### Leases: `leaseVisibilityMs` and `now`
 
@@ -302,10 +302,10 @@ Source: `examples/docs/orchestration/scheduling-and-queues/options/work-queue-op
 </div>
 
 1. A worker holds a leased job for 10 seconds; the default is 30,000 ms.
-2. `renewLease` pushes the deadline to 10 seconds from now: 18,000.
+2. `renewLease` pushes the deadline to 10 seconds after the current clock reading: 18,000.
 3. Before the deadline the job is still held: another worker gets nothing.
 4. After it, the next `lease` call first returns the expired job to the queue, counting an attempt, then leases it again.
-5. The first worker's lease is no longer current: `WorkQueueStaleLeaseError`.
+5. At this point the first worker's lease is stale: `WorkQueueStaleLeaseError`.
 6. `expireLeases()` runs the same sweep on demand.
 
 Set `leaseVisibilityMs` above the longest time a job takes, or renew the lease while it runs. A job that outlives its lease can be leased and run by a second worker.
@@ -353,7 +353,7 @@ A lease takes the highest band first: `critical`, `high`, `normal`, then `low`. 
 
 #### Fairness: `tenantWeights`, `fairnessWindowMs`, `mintItemId` and `mintLeaseId`
 
-`tenantWeights` gives each tenant a share of the leases: within one priority band, the next lease goes to the tenant with the fewest leases for its weight (1 when not listed). By default every lease since the log began counts, so a tenant that was busy yesterday waits today until the others catch up. Set `fairnessWindowMs` to count only the leases granted in that many milliseconds before each new lease; replaying the log rebuilds the same window. [What happens: three tenants share a queue](#what-happens-three-tenants-share-a-queue) prints the order. `mintItemId` and `mintLeaseId` make the ids the queue gives jobs and leases, `work-<uuid>` and `lease-<uuid>` by default; supply them to get stable ids in tests.
+`tenantWeights` gives each tenant a share of the leases: within one priority band, the next lease goes to the tenant with the fewest leases for its weight (1 when not listed). By default only the leases granted in the last hour count (`fairnessWindowMs`, 3,600,000 ms), so a tenant that was busy yesterday does not wait today for the others to catch up; replaying the log rebuilds the same window. Set `fairnessWindowMs: Infinity` to count every lease since the log began. [What happens: three tenants share a queue](#what-happens-three-tenants-share-a-queue) prints the order. `mintItemId` and `mintLeaseId` make the ids the queue gives jobs and leases, `work-<uuid>` and `lease-<uuid>` by default; supply them to get stable ids in tests.
 
 #### Back-pressure: `pressureOf` and `defaultThrottleRetryMs`
 
@@ -394,12 +394,12 @@ Source: `examples/docs/orchestration/scheduling-and-queues/options/work-queue-op
 2. How far a throttled job is pushed back when the signal gives no `retryInMs`; the default is 1,000 ms.
 3. The model job is throttled, so the image job is leased instead.
 
-A throttled job is never dropped and loses no attempt: it gets a later `notBefore`, and the lease moves on to the next candidate. Use it to hold work back while a spend budget or a rate limit recovers.
+A throttled job stays in the queue and loses no attempt: it gets a later `notBefore`, and the lease moves on to the next candidate. Use it to hold work back while a spend budget or a rate limit recovers.
 
 <details>
 <summary>Source</summary>
 
-The schedule and its defaults: `packages/core/src/durable-task.ts:345-369`, `packages/core/src/durable-task.ts:2297-2328`, `packages/core/src/durable-task.ts:2352-2367`, `packages/core/src/durable-task.ts:2417-2433`. The queue's options and defaults: `packages/core/src/harness-os/process-queue/types.ts:204-253`, `packages/core/src/harness-os/process-queue/queue.ts:57-94`. Replay on open: `packages/core/src/harness-os/process-queue/queue.ts:137-167`, `packages/core/src/harness-os/runtime/persistence.ts:228-246`. Leases, pressure and the sweep: `packages/core/src/harness-os/process-queue/queue.ts:238-261`, `packages/core/src/harness-os/process-queue/queue.ts:320-356`. Priority, aging and fairness: `packages/core/src/harness-os/process-queue/scheduler.ts:1-24`, `packages/core/src/harness-os/process-queue/scheduler.ts:79-134`.
+The schedule and its defaults: `packages/core/src/durable-task.ts:377-401`, `packages/core/src/durable-task.ts:2388-2419`, `packages/core/src/durable-task.ts:2443-2458`, `packages/core/src/durable-task.ts:2508-2524`. The queue's options and defaults: `packages/core/src/harness-os/process-queue/types.ts:219-268`, `packages/core/src/harness-os/process-queue/queue.ts:55-95`. Replay on open: `packages/core/src/harness-os/process-queue/queue.ts:140-170`, `packages/core/src/harness-os/runtime/persistence.ts:228-246`. Leases, pressure and the sweep: `packages/core/src/harness-os/process-queue/queue.ts:244-286`, `packages/core/src/harness-os/process-queue/queue.ts:323-371`. Priority, aging and fairness: `packages/core/src/harness-os/process-queue/scheduler.ts:1-24`, `packages/core/src/harness-os/process-queue/scheduler.ts:79-134`.
 
 </details>
 
@@ -410,9 +410,9 @@ The schedule and its defaults: `packages/core/src/durable-task.ts:345-369`, `pac
 ```bash
 node packages/cli/dist/index.js durable-task schedule-plan --schedule-id nightly --task-id digest \
   --cadence daily --last-run-at 2026-09-24T02:00:00.000Z
-node packages/cli/dist/index.js durable-task due-run --spec digest.agent.json \
-  --schedule-file nightly.schedule.json --input-template "Write the digest for {epochId}." \
-  --run-store runs.sqlite
+node packages/cli/dist/index.js durable-task due-run --spec examples/docs/orchestration/scheduling-and-queues/digest.agent.json \
+  --schedule-file examples/docs/orchestration/scheduling-and-queues/nightly.schedule.json \
+  --input-template "Write the digest for {epochId}." --run-store runs.sqlite
 node packages/cli/dist/index.js worker --run-store runs.sqlite --max-runs 10
 ```
 
@@ -500,7 +500,7 @@ A schedule file holds one schedule, a list, or `{ "schedules": [...] }`, with th
 
 `due-run` keeps its state in the run store. A schedule with no `lastRunAt`, from `--last-run-at` or its file, takes the time the latest run the store holds for it fell due, whatever that run's status. So a second check inside one interval queues nothing, and the next epoch is that time plus the interval. A failed run is not queued again; `--force` queues a new epoch.
 
-To decide yourself when a night counts as done, keep `lastRunAt` in the schedule file and move it forward after each successful run: a `lastRunAt` you give always wins over the store. The due run's metadata carries the time it fell due (`durableTaskScheduleDueState.nextRunAt`). Set `lastRunAt` to that time, and the schedule stays anchored at 02:00 however late the run finished. [Nightly scheduled agent: cron plus omega durable-task](/docs/omega/cookbook/41-nightly-scheduled-agent) does this in its `tick` command, which is ready to call from cron. A crontab line for it (not run by CI):
+To decide yourself when a night counts as done, keep `lastRunAt` in the schedule file and move it forward after each successful run: a `lastRunAt` you give takes precedence over the stored value. The due run's metadata carries the time it fell due (`durableTaskScheduleDueState.nextRunAt`). Set `lastRunAt` to that time, and the schedule stays anchored at 02:00 however late the run finished. [Nightly scheduled agent: cron plus omega durable-task](/docs/omega/cookbook/41-nightly-scheduled-agent) does this in its `tick` command, which is ready to call from cron. A crontab line for it (not run by CI):
 
 ```text
 */15 * * * * cd /path/to/omega && node examples/cookbook/41-nightly-scheduled-agent/index.mjs tick /srv/digest
@@ -509,7 +509,7 @@ To decide yourself when a night counts as done, keep `lastRunAt` in the schedule
 <details>
 <summary>Source</summary>
 
-The commands: `packages/cli/src/durable-task-command.ts:156-198`, `packages/cli/src/durable-task-command.ts:258-294`. Queued runs carry the due state: `packages/core/src/runs.ts:1462-1489`.
+The commands: `packages/cli/src/durable-task-command.ts:156-198`, `packages/cli/src/durable-task-command.ts:258-294`. Queued runs carry the due state: `packages/core/src/runs.ts:2172-2191`.
 
 </details>
 
@@ -540,14 +540,14 @@ Output checked in CI
 
 `manual` and `release` fall due only when forced (`force: true`, `--force`). An interval cadence with no `lastRunAt` is due at once. Otherwise it is due once `lastRunAt` plus the interval has passed, and its epoch is named after that due time, not after the check.
 
-So every check within one period names the same epoch. A check that finds that epoch already queued queues nothing: `DurableRunDueTaskScheduler` looks for a run carrying the key `<scheduleId>::<taskId>::<epochId>` (`omegaDurableTaskScheduleRunKey`) before it submits. After downtime, each successful run moves the schedule on one interval, so missed periods run one at a time. To skip them, move `lastRunAt` forward yourself.
+So every check within one period names the same epoch. `DurableRunDueTaskScheduler` looks for runs carrying the key `<scheduleId>::<taskId>::<epochId>` (`omegaDurableTaskScheduleRunKey`) and skips an epoch it counts as already queued. See [How it behaves under failure](#how-it-behaves-under-failure) for the retry conditions. After downtime, for a schedule with no `lastRunAt`, each run `due-run` queues moves the schedule on one interval, whatever its status, so missed periods run one at a time. To skip them, move `lastRunAt` forward yourself.
 
 `planOmegaDurableTaskSchedule` and `omegaDurableTaskScheduleDueState` decide for one schedule without queueing, and `omegaDurableTaskSchedulePlanToJson` and `omegaDurableTaskDueRunReceiptToJson` turn plans and receipts into JSON. The receipt names the protocols `OMEGA_DURABLE_TASK_SCHEDULE_PROTOCOL` and `OMEGA_DURABLE_TASK_SCHEDULE_RUN_PROTOCOL`.
 
 <details>
 <summary>Source</summary>
 
-`packages/core/src/durable-task.ts:1060-1167`, `packages/core/src/durable-task.ts:1265-1271`, `packages/core/src/runs.ts:1183-1237`.
+`packages/core/src/durable-task.ts:1136-1243`, `packages/core/src/durable-task.ts:1341-1347`, `packages/core/src/runs.ts:1724-1769`.
 
 </details>
 
@@ -602,10 +602,10 @@ Source: `examples/docs/orchestration/scheduling-and-queues/work-queue.ts#L6-L35`
 
 </div>
 
-1. File-backed: queue events are appended to this JSONL file without `fsync` by default.
+1. File-backed: queue events are appended to this JSONL file and fsynced by default.
 2. `maxAttempts` counts retries, so 1 allows two runs in all. The second `enqueue` of the same key returns the first job with `deduped: true`.
 3. `lease` returns the next job and a lease id, or `undefined` when nothing is ready.
-4. A failure puts the job back with a `notBefore` 5 seconds out, until its retries are used up.
+4. If retries remain, a failure puts the job back with a `notBefore` 5 seconds out.
 5. A second queue opened on the file replays the log and has the same state.
 
 Output (checked in CI):
@@ -632,12 +632,12 @@ Output checked in CI
 | `fail(leaseId, error, options)` | counts an attempt and requeues the job, or dead-letters it when its attempts exceed `maxAttempts`; or ends it as `failed` with `retryable: false` |
 | `defer(leaseId, reason, options)` | hands the job back without counting an attempt |
 | `renewLease(leaseId)` | extends a lease that is still current |
-| `expireLeases()` | returns every expired lease's job to the queue now |
+| `expireLeases()` | returns every expired lease's job to the queue at once |
 | `get`, `getLiveByIdempotencyKey`, `list`, `listDead`, `listEvents`, `size` | read the queue |
 
 `complete`, `fail`, `defer` and `renewLease` need the job's current lease, and change nothing when they throw:
 
-- a lease that was never issued throws `WorkQueueUnknownLeaseError`;
+- a lease that was not issued throws `WorkQueueUnknownLeaseError`;
 - one that was settled or replaced throws `WorkQueueStaleLeaseError`;
 - one past its deadline throws `WorkQueueLeaseExpiredError`.
 
@@ -672,7 +672,7 @@ Output checked in CI
 
 </div>
 
-Over the first eight leases, acme got four and beta and gamma two each: a 2 : 1 : 1 share. Once acme's jobs ran out, beta and gamma alternated. A tenant's share applies within one priority band; a higher band is always served first, and jobs without a tenant share one bucket of their own. The idempotency key is per tenant, so two tenants can submit the same key.
+Over the first eight leases, acme got four and beta and gamma two each: a 2 : 1 : 1 share. Once acme's jobs ran out, beta and gamma alternated. A tenant's share applies within one priority band; a higher band is served first, and jobs without a tenant share one bucket of their own. The idempotency key is per tenant, so two tenants can submit the same key.
 
 ### Event stores
 
@@ -683,7 +683,7 @@ The log lives in a JSONL file (`filePath`), in SQLite (`createWorkQueueSqliteEve
 <details>
 <summary>Source</summary>
 
-The queue's operations and their laws: `packages/core/src/harness-os/process-queue/queue.ts:1-26`, `packages/core/src/harness-os/process-queue/queue.ts:498-558`, `packages/core/src/harness-os/process-queue/types.ts:255-319`. Lease errors: `packages/core/src/harness-os/process-queue/errors.ts:40-88`. Fairness: `packages/core/src/harness-os/process-queue/scheduler.ts:92-133`. The stores: `packages/core/src/harness-os/process-queue/sqlite-store.ts:16-22`, `packages/core/src/harness-os/process-queue/postgres-store.ts:16-66`. `examples/docs/orchestration/scheduling-and-queues/work-queue.docker.test.ts` runs [the work queue example](#work-queue) with its log in a real PostgreSQL 16 server, and reopens the queue from a second process; its header gives the `docker run` and test commands, with `OMEGA_DOCS_PG_CONTAINER` naming the container. On 6 October 2026 it passed on PostgreSQL 16.15: the table held `enqueued,leased,failed,leased,dead_lettered`, and the second process reopened 1 job, dead-lettered `invoice-42`, the same as the file-backed run above. The harness's queue: `packages/core/src/harness-os/runtime/create-harness-os.ts:663-682`.
+The queue's operations and their laws: `packages/core/src/harness-os/process-queue/queue.ts:1-27`, `packages/core/src/harness-os/process-queue/queue.ts:288-369`, `packages/core/src/harness-os/process-queue/types.ts:272-336`. Lease errors: `packages/core/src/harness-os/process-queue/errors.ts:40-88`. Fairness: `packages/core/src/harness-os/process-queue/scheduler.ts:92-133`. The stores: `packages/core/src/harness-os/process-queue/sqlite-store.ts:16-22`, `packages/core/src/harness-os/process-queue/postgres-store.ts:16-66`. `examples/docs/orchestration/scheduling-and-queues/work-queue.docker.test.ts` runs [the work queue example](#work-queue) with its log in a real PostgreSQL 16 server, and reopens the queue from a second process; its header gives the `docker run` and test commands, with `OMEGA_DOCS_PG_CONTAINER` naming the container. On 6 October 2026 it passed on PostgreSQL 16.15: the table held `enqueued,leased,failed,leased,dead_lettered`, and the second process reopened 1 job, dead-lettered `invoice-42`, the same as the file-backed run above. The harness's queue: `packages/core/src/harness-os/runtime/create-harness-os.ts:665-684`.
 
 </details>
 
@@ -691,9 +691,9 @@ The queue's operations and their laws: `packages/core/src/harness-os/process-que
 
 | What fails | Schedules | Work queue |
 | --- | --- | --- |
-| The run or job throws | the night's run is `failed`; the next due check queues the epoch again, until `maxAttempts` runs for it (default 3) have failed | `fail` retries after the backoff, then dead-letters; `retryable: false` ends it at once |
+| The run or job throws | the night's run is `failed`. An explicit `lastRunAt` can keep the same epoch due. The scheduler re-queues it if all its runs failed, their count is below `maxAttempts` (default 3), and the remote-effects check permits a retry. Without an explicit `lastRunAt`, `due-run` uses the latest stored epoch, even if it failed, and advances to the next period | `fail` queues the job again, after `retryInMs` when given, and dead-letters it once its attempts exceed `maxAttempts`; `retryable: false` marks it `failed` at once |
 | The process is killed | a queued run waits in the store for a worker | a leased job returns to the queue when its lease expires, and runs again |
-| Two callers race | the check and the submit are one step on the store, so two `due-run` processes queue an epoch once | JSONL queues on the same path refresh before reads and refresh under `<filePath>.lock` before mutations; hard-link aliases can use different lock files |
+| Two callers race | the check and the submit are one step on the store, so two `due-run` processes queue an epoch once | JSONL queues on the same path refresh before reads and refresh under `<filePath>.lock` and the log's device-and-inode lock before mutations, on one machine |
 | The input is invalid | `planOmegaDurableTaskSchedule` throws on a missing `taskId`, an unknown cadence, a bad timestamp, or an `interval` schedule with no `intervalMs` | `enqueue` throws `WorkQueueError` with code `invalid_work_item` and changes nothing |
 | The store is corrupt | | a line that is not a queue event stops the queue from opening (`corrupt_event_log`) |
 
@@ -702,7 +702,7 @@ The queue's operations and their laws: `packages/core/src/harness-os/process-que
 <details>
 <summary>Source</summary>
 
-`packages/core/src/runs.ts:1200-1235`, `packages/core/src/durable-task.ts:1060-1067`, `packages/core/src/durable-task.ts:2297-2342`, `packages/core/src/harness-os/process-queue/queue.ts:137-167`, `packages/core/src/harness-os/process-queue/queue.ts:571-602`.
+`packages/core/src/runs.ts:1299-1321`, `packages/core/src/runs.ts:487-501`, `packages/core/src/runs.ts:1724-1769`, `packages/cli/src/durable-task-due-run-state.ts:15-49`, `packages/core/src/durable-task.ts:1136-1143`, `packages/core/src/durable-task.ts:1227-1243`, `packages/core/src/durable-task.ts:2388-2433`, `packages/core/src/harness-os/process-queue/queue.ts:140-170`, `packages/core/src/harness-os/process-queue/queue.ts:391-424`, `packages/core/src/harness-os/process-queue/queue.ts:566-598`.
 
 </details>
 
@@ -711,13 +711,13 @@ The queue's operations and their laws: `packages/core/src/harness-os/process-que
 <Warning title={"Limits"}>
 
 - `due-run` reads a schedule's last run from its run store only when the schedule names no `lastRunAt`. A run counts whatever its status, so a failed night does not hold the schedule back, and it is not queued again either.
-- A failed night is retried until `maxAttempts` runs (default 3) have failed; then its epoch stays queued until you advance `lastRunAt`, or `--force` queues a new epoch named after the current time. A cancelled run is never retried.
+- A cancelled run counts as already queued. At the attempt limit, advance `lastRunAt` to move the schedule on, or use `--force` to use the check time as the epoch timestamp.
 - Checking and submitting are one step only on a store that implements `createIfAbsent` (the memory, file and SQLite run stores do); on a store of your own without it, two checks started together can queue one epoch twice.
 - Nothing in the open-source packages runs schedules on a clock.
 - The work queue delivers at least once: a worker that dies before `complete` leaves its job to run again when the lease expires.
 - Expired leases return to the queue only inside `lease()` or `expireLeases()`; no timer sweeps them.
-- Unless you set `fairnessWindowMs`, fair shares count every lease since the log began, so a tenant that was busy earlier waits behind one that was idle.
-- Unless you set `durable: true`, the JSONL log is not fsynced: a power cut can lose the last events.
+- Fair shares count only the leases of the last hour (`fairnessWindowMs`); a tenant that was busy within the hour still waits behind one that was idle.
+- With `durable: false`, the JSONL log is not fsynced: a power cut can lose the last events.
 
 </Warning>
 
@@ -763,4 +763,4 @@ the work queue a harness owns.
 
 ---
 
-*Generated from `docs/public-docs/orchestration/scheduling-and-queues.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/orchestration/scheduling-and-queues.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

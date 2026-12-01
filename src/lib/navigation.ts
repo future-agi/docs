@@ -87,6 +87,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
                   { title: 'Backups & restore', href: '/docs/self-hosting/production/backups-restore' },
                   { title: 'Monitoring', href: '/docs/self-hosting/production/monitoring' },
                   { title: 'Upgrades & rollback', href: '/docs/self-hosting/production/upgrades-rollback' },
+                  { title: 'Automatic updates', href: '/docs/self-hosting/automatic-updates' },
                 ]
               },
               { title: 'Local development', href: '/docs/self-hosting/development' },
@@ -231,6 +232,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
                 title: 'Providers',
                 items: [
                   { title: 'Supported providers', href: '/docs/command-center/features/providers' },
+                  { title: 'Google Vertex AI', href: '/docs/command-center/features/vertex-ai' },
+                  { title: 'Decision models', href: '/docs/command-center/features/decision-models' },
                   { title: 'Self-hosted models', href: '/docs/command-center/features/self-hosted-models' },
                 ]
               },
@@ -423,6 +426,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Add ground truth', href: '/docs/evaluation/guides/ground-truth' },
               { title: 'Collect feedback', href: '/docs/evaluation/guides/collect-feedback' },
               { title: 'Use custom models', href: '/docs/evaluation/guides/custom-models' },
+              { title: 'Use decision models', href: '/docs/evaluation/guides/decision-models' },
               { title: 'Evaluate in CI/CD', href: '/docs/evaluation/guides/cicd' },
               { title: 'Advanced usage', href: '/docs/evaluation/guides/advanced-usage' },
             ]
@@ -668,6 +672,9 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Compare app versions', href: '/docs/observe/guides/compare-app-versions' },
               { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
+              { title: 'Instant eval', href: '/docs/observe/features/instant-eval' },
+              { title: 'Insights', href: '/docs/observe/features/insights' },
+              { title: 'Query', href: '/docs/observe/features/query' },
               { title: 'Voice Observability', href: '/docs/observe/features/voice' },
             ]
           },
@@ -846,6 +853,52 @@ export const tabNavigation: NavTab[] = filterNavigation([
             ]
           },
           { title: 'FAQ', href: '/docs/faq' },
+        ]
+      },
+      {
+        group: 'Environments',
+        icon: 'layers',
+        items: [
+          { title: 'Overview', href: '/docs/environments' },
+          { title: 'Quickstart', href: '/docs/environments/quickstart' },
+          {
+            title: 'Concepts',
+            items: [
+              { title: 'Understanding Environments', href: '/docs/environments/concepts/understanding-environments' },
+              { title: 'Contracts', href: '/docs/environments/concepts/contracts' },
+              { title: 'Scenarios & Trials', href: '/docs/environments/concepts/scenarios-and-trials' },
+              { title: 'Chat orchestration', href: '/docs/environments/concepts/chat-orchestration' },
+              { title: 'Epoch', href: '/docs/environments/concepts/epoch' },
+            ]
+          },
+          {
+            title: 'Guides',
+            items: [
+              { title: 'Build an environment', href: '/docs/environments/guides/build-an-environment' },
+              { title: 'Review the contract', href: '/docs/environments/guides/review-the-contract' },
+              { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
+              { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
+              { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
+              { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
+              { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
+              { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
+              { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
+              { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
+              { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
+            ]
+          },
+          {
+            title: 'References',
+            items: [
+              { title: 'Supported agents', href: '/docs/environments/reference/supported-agents' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'Environment FAQ & fixes', href: '/docs/environments/troubleshooting' },
+            ]
+          },
         ]
       },
       {
@@ -1947,6 +2000,7 @@ const lifecycleItems: (MenuItem | undefined)[] = [
     tabs: [
       makeTab('Evaluation', [platformGroup('Docs', 'Evaluation')]),
       makeTab('Datasets', [platformGroup('Docs', 'Dataset'), platformGroup('Docs', 'Knowledge Base')]),
+      makeTab('Environments', [platformGroup('Docs', 'Environments')]),
       makeTab('Simulation', [platformGroup('Docs', 'Simulation')]),
       makeTab('Annotations', [platformGroup('Docs', 'Annotations')]),
       makeTab('Optimization', [platformGroup('Docs', 'Optimization')]),

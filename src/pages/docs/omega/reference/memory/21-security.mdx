@@ -22,12 +22,19 @@ covers six attack classes, each with a named mechanism:
 
 | # | Attack | What it means | Defence |
 | --- | --- | --- | --- |
-| T1 | **Cross-tenant data leak** | Tenant A's query returns tenant B's data | Fail-closed recall gate (`packages/memory/src/stores/memory.ts:10133`), per-tenant BM25 corpus (§21.3) |
+| T1 | **Cross-tenant data leak** | Tenant A's query returns tenant B's data | Fail-closed recall gate (`packages/memory/src/stores/memory.ts`), per-tenant BM25 corpus (§21.3) |
 | T2 | **Cross-tenant influence leak** | Tenant B's data changes tenant A's ranking without appearing in results | Per-tenant BM25 stats, admission-gated graph traversal (§21.3) |
 | T3 | **Credential exfiltration via memory** | A secret stored today resurfaces in a future context window | A configured write gate blocks detected secret patterns. Unrecognised credentials and unscreened paths can still store secrets (§21.4). |
 | T4 | **Temporal memory poisoning** | An instruction planted in memory today executes in a future session | Write-path poison heuristics, quarantine routing (§21.5) |
 | T5 | **Self-elevation** | Content that claims its own promotion status, bypassing the human gate | Write-path poison heuristics + promotion gate (§21.5, §21.7) |
 | T6 | **Confused deputy on shared agents** | A per-caller agent falls back to an operator bucket, mixing tenants | Managed task tenancy law (`task-tenancy.ts`), fail-closed on missing caller (§21.3) |
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:11110-11162`.
+
+</details>
 
 This is a **library-level** threat model. Network-level threats (TLS
 termination, key management, infrastructure access) are outside this layer and
@@ -68,10 +75,14 @@ widens access. The write path drawn above is the event log's (§21.4).
 
 ### Tenant boundary — the fail-closed recall gate
 
-`matchesScopedIdentity` (`packages/memory/src/stores/memory.ts:10692`) is the boundary. `user`,
-`workspace`, `org`, `session` and `agent` scopes are recalled **only** by a
-query that supplies the same identifier. A missing identifier excludes the
-record rather than widening the result set. Only `search()` applies it (§21.14).
+`matchesScopedIdentity` (`packages/memory/src/stores/memory.ts`) is the boundary: tenant-bound scopes require the matching identifier; session scope also compares owners exactly. Record-store `search()` applies it. Callers filtering raw listings can use `filterMemoryRecordsForScopeIdentity`, which shares the scope and secondary-identity gates (`packages/memory/src/stores/memory.ts`); raw `list()` is not automatically filtered.
+
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:11110-11162`, `packages/memory/src/stores/memory.ts:11074-11093`.
+
+</details>
 
 This gate was wrong twice and in the same direction. `org` was fail-open once
 (fell through to `return true`), and `agent` was fail-open until the same sweep.
@@ -101,7 +112,7 @@ against an isolated store containing only the caller's data
 ### Graph traversal isolation
 
 The graph walk applies the admission gate **during traversal**, not after
-(`packages/memory/src/graph/graph.ts:479-488`). A suppressed memory cannot be traversed
+(`packages/memory/src/graph/graph.ts:451-489`, `packages/memory/src/graph/graph.ts:578-610`). A suppressed memory cannot be traversed
 *through*, and an entity whose entire support is suppressed is invisible. This
 prevents an observer from inferring a foreign relation by watching which of
 their own memories get promoted.
@@ -149,10 +160,12 @@ a user types into a conversation with `writeUserMessages` on is refused, and the
 | Detector ID | Class | What it catches |
 | --- | --- | --- |
 | `secret.aws-access-key-id` | secret | `AKIA` / `ASIA` + 16 chars |
+| `secret.aws-secret-access-key` | secret | 40 chars of `[A-Za-z0-9/+=]` after an access key id in the same text, or after a key name (`secret`, `secret_access_key`, `aws_secret_access_key`, `SecretAccessKey`); a bare 40-char run is left as written |
 | `secret.gcp-api-key` | secret | `AIza` + 35 chars |
 | `secret.github-token` | secret | `ghp_` / `gho_` / `ghu_` / `ghs_` / `ghr_` (classic) and `github_pat_` (fine-grained) |
 | `secret.slack-token` | secret | `xox[baprs]-` + 10+ chars |
-| `secret.openai-key` | secret | `sk-` + 20+ chars |
+| `secret.anthropic-key` | secret | `sk-ant-` + 16+ chars |
+| `secret.openai-key` | secret | `sk-` + 20+ chars, other than `sk-ant-` keys |
 | `secret.pem-private-key` | secret | PEM-armored private key blocks |
 | `secret.jwt` | secret | Three base64url segments starting with `eyJ` |
 | `secret.basic-auth-url` | secret | Credentials embedded in URLs (`scheme://user:pass@host`) |
@@ -266,7 +279,7 @@ never rewritten and the chain verifies after either.
 Every `put`, `delete` and `record.temporal` mutation appends a
 `MemoryOperation` carrying the actor, the before and the after. `delete` with
 `redactContent: true` logs the delete op with `beforeSha256` instead of the
-content: the SHA-256 of the record's canonical JSON. The operation log is not hash-chained as written; `memoryOperationChain` computes a SHA-256 chain over it to check against a head kept elsewhere, and redaction does not change the link of an entry it scrubs (scrubbing a record copy inside a `snapshot.*` entry in place does change that link). The earlier `put` op still
+content: the SHA-256 of the record's canonical JSON. The operation log is not hash-chained as written; `memoryOperationChain` computes a SHA-256 chain over it to check against a head kept elsewhere, and an erase changes the link of an entry it scrubs, because it swaps the plain digests the entry kept for keyed ones (and rewrites a record copy inside a `snapshot.*` entry); the store's keyed `chain_reanchor` entry, which holds one sealed pair per rewritten entry, lets a head recorded before the erase verify. A holder of the store's data key can recover an erased record's plain digest from the re-anchor's sealed pairs, and so confirm a guess of the erased value; a holder of the log, an export or the store object without the data key cannot. The verifier exposes one method, `verify(operations, chain)`, which returns a verdict (`ok`, `checked`, `index`, `reason`, `reanchor`) and no link, head or digest; a keyed `verify` opens every sealed pair of every anchor it walks, in memory only, and checks each pair's `old` (the keyed old link) and `new` link against the log. The earlier `put` op still A keyed verifier answers yes for a recorded head that matches the log as it was before the erase, so code that can call `memoryChainReanchorVerifier(store)` on a sealed store can test a guessed pre-erase head; hand the store object only to code that may hold the data key. A tenant view and a store with no data key give an unkeyed verifier, which does not answer that way.
 holds the content until it is redacted too (§21.8).
 
 ### The review receipt chain
@@ -344,7 +357,7 @@ redactAuditContent false -> verified false | audit entries redacted 0 | residual
 email still in the file: true
 ```
 
-The receipt's `contentSha256` is a real SHA-256 of the erased content. Check
+The receipt's `contentSha256` is the HMAC-SHA256 of the erased content under a subkey of the store's data key, and a store with no data key leaves it out. Check
 `found` as well as `verified`: an id that never existed also reads verified.
 With `redactAuditContent: false` the receipt reads `verified: false`, with
 `auditEntriesRedacted: 0` and `auditContentResidual: true`: the operation log
@@ -356,26 +369,29 @@ Treat an erasure as complete only when `found` and `verified` are `true` and
 
 ### 2. Operation-log redaction
 
-`store.redactMemoryOperations(memoryId)` (`packages/memory/src/stores/memory.ts:2177`) sweeps every
+`store.redactMemoryOperations(memoryId)` (`packages/memory/src/stores/memory.ts`) sweeps every
 `put`/`delete` operation referencing that id and drops the `before`/`after`
 content, retaining only hashes and a `redacted` marker. This closes the gap
 where a plain `delete` would leave the original `put`'s `after` content in the
 audit log.
 
+<details>
+<summary>Source</summary>
+
+`packages/memory/src/stores/memory.ts:3053-3055`, `packages/memory/src/stores/memory.ts:3716-3727`, `packages/memory/src/stores/memory.ts:2684-2697`.
+
+</details>
+
 ### 3. Derived projection cleanup
 
-The event log's delete event is a tombstone. Every entity, relation, vector and
-BM25 posting whose entire support was the deleted record disappears with it
-(`packages/memory/src/graph/index.ts:15-19`). The graph, the vector cache and the
-BM25 index are derived projections, not sources of truth, so deletion is
-inherited rather than reimplemented per projection.
+The graph is a derived projection. Tombstones and redactions suppress graph content through the per-source visibility gate; an entity whose entire support is suppressed cannot be seen or traversed (`packages/memory/src/graph/index.ts:12-16`, `packages/memory/src/graph/graph.ts:222-232`). This is visibility control, not proof that every cached projection byte has been removed.
 
 ### What an operator can prove after erasure
 
 - That a specific record was deleted: the tombstone event exists in the event
   log's hash chain; for a record store, the delete op and the receipt.
-- What the deleted content hashed to: the receipt's SHA-256 `contentSha256`, if
-  you keep the receipt. The op log itself keeps the same kind of SHA-256 digest.
+- What the deleted content hashed to: the receipt's keyed `contentSha256`, if
+  you keep the receipt and the data key. The op log keeps keyed digests of the same kind.
 - That a `verified: true` receipt reports the record and its links gone, with no
   detected audit-content or reported physical residual in that store.
 - That the event log's chain still verifies: delete and redact are events, not
@@ -436,7 +452,7 @@ code (`PortableMemoryViolationCode`, `packages/memory/src/memory-portability.ts:
 A store that has deleted records exports cleanly. The deleted record's `record.put`
 and `record.delete` travel in `bundle.operations` without the record, and the
 verifier accepts them because that record's last operation in the log is the delete
-(`packages/memory/src/memory-portability.ts:305-307`). After a verified erasure with audit redaction, those operations hold fingerprints,
+(`packages/memory/src/memory-portability.ts:423-432`, `packages/memory/src/memory-portability.ts:467-475`). After a verified erasure with audit redaction, those operations hold fingerprints,
 not content, when read after the erasure completes. An export that already captured
 the record can still write it after erasure. A plain `delete` or
 `redactAuditContent: false` can leave content in the log that the export carries. `packages/memory/src/memory-portability.test.ts` asserts both the
@@ -510,7 +526,7 @@ decrypt after retrieval, accepting the retrieval tradeoff.
 
 | GDPR Article | Requirement | Omega mechanism |
 | --- | --- | --- |
-| Art. 17 — Right to erasure | Delete personal data on request | `verifiablyDeleteMemory(store, id)` — record and op-log content gone, SHA-256 receipt retained (§21.8); snapshots, bundles and backups are outside it |
+| Art. 17 — Right to erasure | Delete personal data on request | `verifiablyDeleteMemory(store, id)` — record and op-log content gone, receipt with a keyed digest retained (§21.8); snapshots, bundles and backups are outside it |
 | Art. 20 — Data portability | Provide data in structured, machine-readable format | Sealed portable bundles with offline verification (§21.9) |
 | Art. 25 — Data protection by design | Privacy by default | Fail-closed recall gate: missing scope fields exclude rather than include (§21.3) |
 | Art. 30 — Records of processing | Maintain processing activity records | Hash-chained event log + operation log with actor attribution (§21.7) |
@@ -623,12 +639,12 @@ These are the security properties this layer does **not** provide:
 | Limit | Why |
 | --- | --- |
 | **No application-level encryption at rest** | Would disable BM25 and embedding indexing (§21.10) |
-| **Some memory writes are not screened** | `putExact`, snapshot restores, consolidation writes and temporal envelopes store records as given, and so does a write with every screen off: a store built with `writeGate: false`, `--no-write-gate`, and `memoryWriteGate: false` or ingestion's `writeGate: false` only with such a store (§21.4) |
+| **Some memory writes are not screened** | `putExact`, snapshot restores, imports and consolidation writes refuse a detected secret but store records exactly (no masking); a temporal envelope changes no content; a write with every screen off stores as given: a store built with `writeGate: false`, `--no-write-gate`, and `memoryWriteGate: false` or ingestion's `writeGate: false` only with such a store (§21.4) |
 | **Erasure stops at the store** | Snapshots, exported bundles and backups keep erased content, and restoring one brings it back (§21.8, §21.9) |
 | **`list()` and `delete(id)` act for every tenant unless passed an identity** | `search()` always applies the tenant gate (§21.3); `list` and `delete` apply it only with `{ identity }`; wrap a store with `createTenantScopedMemoryStore` to apply it to every call |
 | **Shape-based secret detection only** | Cannot catch entropy-only secrets (a random hex blob with no prefix). A clean scan is never a trust grant. |
-| **Poison heuristics are English-only** | Pattern matching cannot catch novel phrasings, paraphrase, or non-English payloads |
-| **No read access logging** | The layer proves what a query *could* reach; it does not keep a per-principal log of what was returned |
+| **Poison heuristics miss paraphrase** | The heuristics cover English and twelve more languages (es, fr, de, pt, it, nl, zh, ja, ko, hi, ar, ru) and chat-template control tokens; pattern matching cannot catch novel phrasings, paraphrase, or other languages |
+| **Read access log only in the in-memory and file stores** | The layer proves what a query *could* reach; those two stores log what each search, get and list returned (value-free, a ring of 10 000), other record stores keep no log |
 | **No SIEM integration** | Audit chains are library-level; export to Splunk/Datadog/etc. is not built |
 | **Recall is not reproducible** | `memoryRecencyScore` reads the wall clock, so an explanation is a faithful account of *this* recall, not a replay of a previous one |
 | **Some audit APIs remain library APIs** | Explain and the review chain remain library APIs. The CLI exposes event-log chain verification (`omega memory event-log verify`), portable export/import, erasure (`omega memory delete --verify`) and the operation log (`omega memory operations`) |
@@ -647,4 +663,4 @@ Next: [Integrations](/docs/omega/reference/memory/20-integrations) | Back to [RE
 
 ---
 
-*Generated from `docs/memory/21-security.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/memory/21-security.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

@@ -89,7 +89,7 @@ export async function main() {
     roles,
     decompositionProvider: createMockDecompositionProvider(plan),
     workerProvider: createProviderFromModel("openai:gpt-4o-mini"),
-    maxPeerRounds: 0
+    maxPeerRounds: 0, askMember: false
   });
   for (const run of result.subtaskExecution ?? []) {
     console.log(`${run.subtaskId}: ${run.assignee} ${run.state} (attempts ${run.attempts})`);
@@ -157,19 +157,19 @@ Each function takes its own option type. [Society options](/docs/omega/orchestra
 | `selectBid` | `SelectBidOptions` | [SelectBidOptions](/docs/omega/orchestration/society-options#selectbidoptions) |
 | `harness.defineSociety` | `SocietyDefinition` | below |
 
-Members ask each other only where `askMember` is on: `runSociety` and a tree's `runtimeOptions` and `DelegateSocietyOptions` (off unless set), omega chat's society routes (on), and the agent harness's flat society profile (`society.askMember`, off unless set). A member run from `workerProvider` gets the `ask_member` tool; a `workerExecutor` member gets `context.askMember`, which omega chat's member runner and the harness offer as `ask_member`. The Terminal-Bench bridge's code workers do not mount it.
+Members ask each other only where `askMember` is on: `runSociety` and a tree's `runtimeOptions` and `DelegateSocietyOptions` (on unless `askMember: false`), omega chat's society routes (on), and the agent harness's flat society profile (`society.askMember`, on unless `false`). A member run from `workerProvider` gets the `ask_member` tool; a `workerExecutor` member gets `context.askMember`, which omega chat's member runner and the harness offer as `ask_member`. The Terminal-Bench bridge's code workers do not mount it.
 
 A member run from `workerProvider` that cannot ask is told why in one line at the end of its subtask instructions, `You cannot ask other members in this run: <why>.`, but not in its peer-review revision. An executor member gets the reason as `context.askMemberUnavailable`. The harness, omega chat's member runner and the Terminal-Bench bridge put it in their member's instructions. See [Members ask each other](/docs/omega/orchestration/society-options#members-ask-each-other-askmember-and-maxpeerrounds-with-a-model).
 
 An ask from executor code (`context.askMember`) runs under the asking member's `memberApproval`, as the `ask_member` tool does.
 
-When those settings require approval for it, nothing is sent and the addressee does not run until `approveTool` decides.
+If approval is required, `approveTool` decides before the request is sent or the addressee runs.
 
 A refused ask (an `approveTool` that throws or returns no decision refuses it too), and one with no room under `termination.maxMessages`, is recorded as an `agent.society.decision` event of type `society-ask-member-refused`, with `reason: "approval"` or `reason: "messageBudget"`.
 
 A model member's own `ask_member` call is different: an `approveTool` that throws fails that member's run, so nothing is sent and no refusal is recorded.
 
-A peer review round (`maxPeerRounds`) waits for a reply for `min(floor(left / 3), 60000)` milliseconds, never under 5,000. The review time left, `left`, is the time to the subtask's deadline, or to the run's wall clock if sooner, less a margin of a tenth of the subtask's time, at most 2 seconds. A round starts only when `left >= 2 * wait`.
+Each peer review round (`maxPeerRounds`) allows `min(floor(left / 3), 60000)` milliseconds for replies (minimum 5,000). The review time left, `left`, is the time to the subtask's deadline, or to the run's wall clock if sooner, less a margin of a tenth of the subtask's time, at most 2 seconds. A round starts only when `left >= 2 * wait`.
 
 A subtask with less than 10 seconds of review time runs no round and records an `agent.society.decision` event of type `society-peer-review-not-run` with `reason: "reviewTime"`. One whose first round has no message budget records it with `reason: "messageBudget"`, `messagesUsed`, `maxMessages` and `needed`. See [Assignment and pace](/docs/omega/orchestration/society-options#assignment-and-pace-assignmentpolicy-debatefanout-debaterounds-maxpeerrounds-and-maxconcurrentsubtasks).
 
@@ -279,7 +279,7 @@ Output checked in CI
 
 - `name` is the member's role on the roster and on its process.
 - `duty` and `scopes` are recorded on the member's process, as its duty and its permissions. The harness does not check the scopes.
-- `capacity`, 1 unless set, is how many open assignments the member holds before `rebalance()` moves work away from it. `assign()` without a `memberId` picks the least-loaded member below its capacity, and throws `SocietySchedulerError` `CAPACITY_EXCEEDED` when every member is full. `descale` refuses a removal unless the survivors have capacity for all reassigned work, and `rebalance()` never pushes a member over its own capacity. Defining the society again applies the new capacities to the reattached members.
+- `capacity`, 1 unless set, is how many open assignments the member holds before `rebalance()` moves work away from it. `assign()` without a `memberId` picks the least-loaded member below its capacity, and throws `SocietySchedulerError` `CAPACITY_EXCEEDED` when every member is full. `descale` refuses removal unless remaining members can absorb all reassigned work; `rebalance()` respects each member's capacity. Defining the society again applies the new capacities to the reattached members.
 
 <CodeBlock title={"examples/docs/orchestration/society/options/SocietyMemberDefinition/member.ts"} language="ts">
 
@@ -386,14 +386,14 @@ Validation and reattachment by role, which keeps the recorded process id and app
 `runSociety(goal, candidates, policy, options)` works in five steps, and resolves to a result even when members fail:
 
 1. **Form.** Candidates bid for every role; the best bid fills each. Without `roles`, the model proposes roles from the goal, one member each, else (or when the roster cannot fill them) `researcher`, `implementer` and `critic` serve (`result.formation`). Other blocked formations throw.
-2. **Plan.** `decompositionProvider`, else `workerProvider`, told what members can do, plans subtasks. A subtask's `role` is one of `explore`, `implement`, `test`, `fix`, `package` and `review`; it goes to its named owner, else the member whose role matches. A plan below `minimumSubtasks` (1 unless set), an unusable one or none becomes fallback lanes (`planSubstituted`).
+2. **Plan.** `decompositionProvider`, else `workerProvider`, plans subtasks, each with a `role` (`explore`, `implement`, `test`, `fix`, `package` or `review`). A subtask goes to its named owner, else the member whose role matches or, above a width of 1, has the fewest parts of its wave. A plan below `minimumSubtasks` (1 unless set), an unusable one or none becomes fallback lanes (`planSubstituted`); `decompositionAuthority: "fixed"` refuses instead.
 3. **Run in waves.** `dependsOn` orders subtasks; each gets its dependencies' artifacts. Unbacked execution claims are `degraded`.
-4. **Talk.** Members ask each other with `ask_member` (`askMember`, on in omega chat), and a peer may review a draft before it settles (`maxPeerRounds`); both are off unless set.
+4. **Talk.** Members ask each other with `ask_member` (`askMember`, on in omega chat), and a peer may review a draft before it settles (`maxPeerRounds`, default 0); `askMember` defaults on.
 5. **Merge.** The finished artifacts are joined with `---`, and the status is decided.
 
 Most runs set `roles`, a member (`workerProvider` or `workerExecutor`), a `decompositionProvider` and `termination`. Three defaults matter on a real model:
 
-- `termination.maxWallClockMs` is, with a worker, at least 30 minutes and never less than the plan needs at `perSubtaskMs` (180,000 unless set); with placeholders, 60,000 (per debate call under `"debate"`).
+- With a worker, `termination.maxWallClockMs` covers the plan at `perSubtaskMs` (default 180,000), with a 30-minute minimum; with placeholders, it is 60,000 (per debate call under `"debate"`).
 - `maxPeerRounds` is 0. With 1, each draft goes to the next member and the owner revises with the reply, two more model calls per subtask (one for a `workerExecutor` owner). Rounds stop, keeping the draft, at `maxMessages`, near the subtask's deadline, on abort, or when a peer is slower than a third of the time left (5 to 60 seconds).
 - `assignmentPolicy` is `"direct"`: the member whose role matches a subtask runs it. `"contract-net"` spreads work across members. `"debate"` has up to 3 members answer each subtask over 2 rounds, each seeing the others' answers in round 2. It keeps the majority answer, and makes up to 6 member calls per subtask.
 
@@ -402,7 +402,7 @@ Every field, with its default and a tested example, is in [SocietyRuntimeOptions
 <details>
 <summary>Source</summary>
 
-`runSociety` (`packages/core/src/society-runtime.ts:2219`), the blocked formation (`packages/core/src/society-runtime.ts:2438-2442`), and its options with their defaults (`packages/core/src/society-runtime.ts:1421-1781`, `:1909-1924`). The peer review rounds (`packages/core/src/society-peer-review.ts:62-119`), `ask_member` (`packages/core/src/society-member-ask.ts:159-255`) and the debate (`packages/core/src/society-runtime.ts:3475-3493`). Termination defaults (`packages/core/src/society-runtime.ts:454-501`), and the per-subtask deadline capped by the remaining wall clock (`packages/core/src/society-runtime.ts:5328-5329`). `createMockDecompositionProvider` (`packages/core/src/society-runtime.ts:2022`).
+`runSociety` (`packages/core/src/society-runtime.ts:2887`), the blocked formation (`packages/core/src/society-runtime.ts:3197-3201`), and its options with their defaults (`packages/core/src/society-runtime.ts:1558-2019`, `:1909-1924`). The peer review rounds (`packages/core/src/society-peer-review.ts:62-119`), `ask_member` (`packages/core/src/society-member-ask.ts:159-259`) and the debate (`packages/core/src/society-runtime.ts:4363-4384`). Termination defaults (`packages/core/src/society-runtime.ts:487-536`), and the per-subtask deadline capped by the remaining wall clock (`packages/core/src/society-runtime.ts:6338-6339`). `createMockDecompositionProvider` (`packages/core/src/society-runtime.ts:2530`).
 
 </details>
 
@@ -425,7 +425,7 @@ export function createSocietyTool({ worker = createWorker() } = {}) {
     workerProvider: worker,
     decompositionProvider: createMockDecompositionProvider(LANES),
     defaultDepth: 0,
-    maxPeerRounds: 0,
+    maxPeerRounds: 0, askMember: false,
     termination: { maxWallClockMs: isLive() ? 300_000 : 20_000 }
   });
 }
@@ -473,14 +473,14 @@ Output checked in CI
 
 Read the verdict in the tool's content, not in the tool call's `ok`: `executionSucceeded` is true only when the society succeeded and produced a merged artifact. A failed delegation carries an `answerConstraint`, and the lead's final answer gets a verification notice.
 
-With `fanOutAdmission: true`, the model must name the lanes itself: 2 to 8 children, each with a specialist role, a scope and a success criterion that quotes the exact text a member's output must contain. The tool admits or refuses the proposal before any member runs, and one tool admits one delegation.
+By default the model may name 2 to 8 lanes as `children`, each with a specialist role, a scope and a success criterion quoting required output text; the tool admits or refuses them before members run, once per tool. `task`-only calls run as before. `fanOutAdmission: true` requires lanes; `false` turns it off.
 
 The tool's defaults differ: `assignmentPolicy` is `"contract-net"`, `minimumMemberResults` asks for at least two lanes, and `memberWorkspaceIsolation` is `"shared-workspace"`, so a lane that may change files runs the plan one lane at a time. Every field is in [DelegateSocietyOptions](/docs/omega/orchestration/society-options#delegatesocietyoptions).
 
 <details>
 <summary>Source</summary>
 
-`createDelegateSocietyTool` and its bounds (`packages/core/src/delegate-society-tool.ts:470-546`, `:1101-1125`); fan-out admission (`packages/core/src/delegate-society-tool.ts:1319-1360`, `:1395-1419`). The verification notice (`packages/core/src/society-answer-qualification.ts:389`).
+`createDelegateSocietyTool` and its bounds (`packages/core/src/delegate-society-tool.ts:484-560`, `:1101-1125`); fan-out admission (`packages/core/src/delegate-society-tool.ts:1382-1423`, `:1395-1419`). The verification notice (`packages/core/src/society-answer-qualification.ts:389`).
 
 </details>
 
@@ -535,9 +535,21 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`resolveFanOutConcurrency` and the limits (`packages/core/src/fan-out-limits.ts:47-93`); the chat lanes read the variable in `packages/cli/src/chat/delegate-society-wiring.ts:63`; the tool's bound on `maxConcurrentSubtasks` (`packages/core/src/delegate-society-tool.ts:521-526`).
+`resolveFanOutConcurrency` and the limits (`packages/core/src/fan-out-limits.ts:47-93`); the chat lanes read the variable in `packages/cli/src/chat/delegate-society-wiring.ts:64`; the tool's bound on `maxConcurrentSubtasks` (`packages/core/src/delegate-society-tool.ts:537-542`).
 
 </details>
+
+## Copies
+
+| Topic | Behavior |
+| --- | --- |
+| Opt in | `omega society run --member-copies`. In chat, the society setting `memberCopies`: the launch flag `--society-member-copies` or `/society-config member-copies on|off`. |
+| Where members work | Each member's file tools are rooted in its own copy under `.omega/society-copies/<run>`, and a path that leaves the copy is refused. Its shell starts in the copy. The copies hold no git repository, so `git` in a copy stops with "not a git repository". |
+| Approvals | The shell keeps the session's sandbox and approval rules, so each write and command asks as it does in `omega chat`. Where the host has no shell confinement, a command can reach files outside the copy, as the session's own shell can: read each command card. |
+| At the end | One approval card shows the diff and any conflicts. Approve applies it; deny changes nothing. |
+| Conflicts | Both versions are kept in the folder the status line names. Inspect it, then remove `.omega/society-copies/<run>`. |
+| Flag off | Nothing changes: teams stay read-only. |
+| Reference | [Member copies](/docs/omega/reference/cli/society#member-copies): flags, status line, `--json` field. |
 
 ## Trees and elastic crews
 
@@ -648,8 +660,8 @@ tree: 4 nodes, depth 1, succeeded=true
   verify node-1 (node-output): ok
   verify node-2 (node-output): ok
   verify vendor-choice (node-output): rejected, Bolt lead time 21d misses the 14-day deadline
-  expanded node-54: add-verifier "Resolve the unmet goal (the team struggled — verification failed: Bolt l…"
-  verify node-54 (node-output): ok
+  expanded node-60: add-verifier "Resolve the unmet goal (the team struggled — verification failed: Bolt l…"
+  verify node-60 (node-output): ok
   verify vendor-choice (post-merge): ok
   final: RECOMMEND Acme unit=$12.50 lead=9d
 elastic: accepted=true rounds=2 peakMembers=5 peakInFlight=2
@@ -672,7 +684,7 @@ An elastic crew runs at most `maxMembers` units at once, 8 unless set, and runs 
 <details>
 <summary>Source</summary>
 
-`runSocietyTree` and its defaults (`packages/core/src/society-tree.ts:2015-2061`, `:766`, `:1311`), the seed rule (`packages/core/src/society-tree.ts:2180-2197`) and `verifyNode` (`packages/core/src/society-tree.ts:537-550`); a helper's charter has one level of depth less, and none is made at 0 (`packages/core/src/society-tree.ts:1730`, `packages/core/src/society-tree.ts:667`). `runElasticSociety`, its limits and its deadline (`packages/core/src/elastic-society.ts:236-372`).
+`runSocietyTree` and its defaults (`packages/core/src/society-tree.ts:2015-2082`, `:766`, `:1311`), the seed rule (`packages/core/src/society-tree.ts:2204-2221`) and `verifyNode` (`packages/core/src/society-tree.ts:538-555`); a helper's charter has one level of depth less, and none is made at 0 (`packages/core/src/society-tree.ts:1736`, `packages/core/src/society-tree.ts:668-669`). `runElasticSociety`, its limits and its deadline (`packages/core/src/elastic-society.ts:236-372`).
 
 </details>
 
@@ -857,7 +869,7 @@ Output checked in CI
 </div>
 
 - `selectBid` compares cost first, then the load already awarded, then confidence, and keeps the first bid seen. An empty list throws.
-- `consensus` approves on more than half the weight in `majority` mode, and on at least two thirds in `byzantine` mode. No votes never approve.
+- `consensus` approves on more than half the weight in `majority` mode, and on at least two thirds in `byzantine` mode. No votes means no approval.
 - `weightedFusion` sorts by confidence and joins. It does not combine or de-duplicate anything.
 
 `selectBid` takes an optional [SelectBidOptions](/docs/omega/orchestration/society-options#selectbidoptions), whose `awardedLoad` is the load in the third case.
@@ -865,7 +877,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`selectBid`, `consensus` and `weightedFusion` (`packages/core/src/society-runtime.ts:333-449`).
+`selectBid`, `consensus` and `weightedFusion` (`packages/core/src/society-runtime.ts:368-481`).
 
 </details>
 
@@ -929,7 +941,7 @@ Output checked in CI
 
 </div>
 
-`collaborate` never throws; `ran: false` means nobody contributed. A role missing from `roleConfidence` weighs 0.5, and `maxMembers` is held between 2 and 3; see [RuntimeSocietyOptions](/docs/omega/orchestration/society-options#runtimesocietyoptions-collaborateinput-and-memberspec).
+`collaborate` does not throw; `ran: false` means nobody contributed. A role missing from `roleConfidence` weighs 0.5, and `maxMembers` is held between 2 and 3; see [RuntimeSocietyOptions](/docs/omega/orchestration/society-options#runtimesocietyoptions-collaborateinput-and-memberspec).
 
 <details>
 <summary>Source</summary>
@@ -994,7 +1006,7 @@ With `mesh: { enabled: true }`, `runSocietyTree` builds one bus for the whole tr
 <details>
 <summary>Source</summary>
 
-`createSocietyMeshBus` and `renderMeshInbox` (`packages/core/src/society-mesh-bus.ts:154-249`). The tree builds and injects the bus (`packages/core/src/society-tree.ts:2106-2138`).
+`createSocietyMeshBus` and `renderMeshInbox` (`packages/core/src/society-mesh-bus.ts:154-249`). The tree builds and injects the bus (`packages/core/src/society-tree.ts:2129-2160`).
 
 </details>
 
@@ -1083,6 +1095,7 @@ The handle has `roster()`, `assign(work, { memberId?, dueBy?, withinCapacity? })
 
 - `complete` is legal only from `in_progress`, so start the work first. An illegal move throws `SocietySchedulerError` `ILLEGAL_ASSIGNMENT_TRANSITION`.
 - `descale(n)` removes paused members first, then the least loaded, and hands their work on, to members below capacity first. It checks the whole batch first: if any removal would leave work without enough capacity to take it, it throws `DESCALE_REFUSED` and removes nobody.
+- A removed member's dispatch lease fails with `stale_lease` ([fencing](/docs/omega/orchestration/scheduling-and-queues-options)).
 - Deadlines are checked only when you call `detectBreaches`.
 
 Every move is an `omega-society-event/v0` ledger event with a sequence number. For a new society using the default file-backed store under `rootDir`, the ledger and snapshot use `society/by-id/<key>.jsonl` and `society/by-id/<key>.snapshot.json`, where `<key>` is the SHA-256 hex digest of the full society ID encoded as UTF-16LE. Existing keyed files take precedence; otherwise, legacy files are retained only when all recorded identities agree on the requested society’s trimmed ID. Contradictory legacy ownership involving that ID is refused. `harness.os.societyLedger(name)` reads a society's history across sessions, and `harness.os.societySummaries()` lists the societies kept on disk; without a `rootDir` it lists none.
@@ -1090,7 +1103,9 @@ Every move is an `omega-society-event/v0` ledger event with a sequence number. F
 <details>
 <summary>Source</summary>
 
-The handle (`packages/core/src/harness-os/sdk/define-society.ts:78-196`), the scheduler's moves and refusals (`packages/core/src/harness-os/society/scheduler.ts:408-438`, `:531-811`), the assignment states (`packages/core/src/harness-os/society/assignments.ts:42-49`), and the ledger paths (`packages/core/src/harness-os/runtime/society-file-paths.ts:20-59`) and ledger reads and summaries (`packages/core/src/harness-os/runtime/create-harness-os.ts:649-660`).
+The handle (`packages/core/src/harness-os/sdk/define-society.ts:78-196`), the scheduler's moves and refusals (`packages/core/src/harness-os/society/scheduler.ts:408-438`, `:531-811`), the assignment states (`packages/core/src/harness-os/society/assignments.ts:42-49`), and the ledger paths (`packages/core/src/harness-os/runtime/society-file-paths.ts:20-59`) and ledger reads and summaries (`packages/core/src/harness-os/runtime/create-harness-os.ts:651-662`).
+
+`packages/core/src/society-runtime.ts:7143-7199`, `packages/core/src/society-runtime.ts:7235-7286`, `packages/core/src/society-run-outcome-events.ts:77-174`, `packages/core/src/agent-society-session.ts:418-453`.
 
 </details>
 
@@ -1105,7 +1120,7 @@ The handle (`packages/core/src/harness-os/sdk/define-society.ts:78-196`), the sc
 | A member's model call throws | Its subtask fails with `worker-error:…`, dependent subtasks fail, and the status is `partial` or `failed`; `runSociety` resolves |
 | The wall clock runs out | Running members are aborted and `terminatedBy` names the limit; a default clock adds a `termination-default` entry to `terminationDiagnostics` |
 | No usable plan comes back | The fallback lanes run, `planSubstituted` is `true`, and the status is at best `partial` |
-| A durable re-run finds a subtask already completed | With `durableDispatch.resume: true` its recorded artifact is reused for the same work, and changed work runs again under its own item (`rerunSubtasks`); otherwise the subtask gets no lease and fails, unrun |
+| A durable re-run finds a subtask already completed | With `durableDispatch.resume: true` its recorded artifact is reused for the same work, and changed work runs again under its own item (`rerunSubtasks`); otherwise, on the same queue file, the subtask gets no lease and fails, unrun |
 | A delegation fails | `delegate_to_society` still returns; `executionSucceeded` is `false`, and the lead's answer gets a verification notice |
 | A tree node is rejected | With `depthRemaining` 2 or more, the tree grows a helper; otherwise the node fails |
 | Every elastic member fails | After `circuitBreakerRounds` such rounds the loop stops with `accepted: false` |
@@ -1120,7 +1135,7 @@ The handle (`packages/core/src/harness-os/sdk/define-society.ts:78-196`), the sc
 
   Without the flag it throws a `TypeError`.
 
-- On a completed run both receipts are `ready`, and they do not show idle members: a member that ran no lane is recorded as abstaining, which counts toward the quorum.
+- On a completed run both receipts are `ready` and do not show idle members: a member that ran no lane is recorded as abstaining, which counts toward the quorum.
 
   Read `subtaskExecution` to see who worked.
 
@@ -1130,9 +1145,9 @@ The handle (`packages/core/src/harness-os/sdk/define-society.ts:78-196`), the sc
 
 - `assign` enforces capacity by default.
 
-  Explicit `withinCapacity: false` permits oversubscription; `descale` refuses an entire batch if the remaining members lack capacity, while `force: true` drops the removed members' work.
+  `withinCapacity: false` permits oversubscription; `descale` refuses an entire batch if the remaining members lack capacity; `force: true` drops the removed members' work.
 
-- Members built from a `workerProvider` have no tools but `ask_member` (`askMember`) and teammates' tools (`capabilityPlane`); the default bidder matches words, not meaning.
+- Members built from a `workerProvider` have only `memberTools`, `ask_member` (`askMember`) and teammates' tools (`capabilityPlane`); the planner plans no tool work (use `decompositionAuthority: "fixed"`); the default bidder matches words, not meaning.
 
 - A debate keeps the majority cluster's answer: the `workerProvider` groups equivalent answers, else normalized final answers do.
 
@@ -1140,7 +1155,7 @@ The handle (`packages/core/src/harness-os/sdk/define-society.ts:78-196`), the sc
 
 - Every debater reads the owner's subtask input, including mail in the owner's mesh inbox and the owner's memory recall.
 
-  Debaters other than the owner do not appear in the trace or the member events; read their answers in `result.debates`.
+  Other debaters do not appear in the trace or the member events; read their answers in `result.debates`.
 
 - Peer rounds, asks, debates and tree nodes add model calls: up to two per subtask per peer round, two per ask, `debateFanOut × debateRounds` per subtask for a debate, plus one `workerProvider` grouping call without `debateJudge`, and a planner call per node.
 
@@ -1192,4 +1207,4 @@ fixed orders of agents and model-chosen handoffs.
 
 ---
 
-*Generated from `docs/public-docs/orchestration/society.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/orchestration/society.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

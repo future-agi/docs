@@ -22,19 +22,19 @@ Pick the mechanism by the unit of work that must survive:
 | Many jobs shared between tenants | The work queue | [Fair work queue: leases, retries and a dead-letter list for agent jobs](/docs/omega/cookbook/43-fair-work-queue) |
 | A supervised process with a budget | A governed process | [Crash-recovering governed process: budgets, receipts and recovery after a hard kill](/docs/omega/cookbook/44-crash-recovering-governed-process) |
 
-- **A card must never be charged twice after a restart:** the runtime journal answers a repeated tool call from its record, as [the example](#how-it-works) shows.
+- **A card must not be charged twice after a restart:** the runtime journal answers a repeated tool call from its record, as [the example](#how-it-works) shows.
 - **A run waits for a person for days:** a workflow checkpoint keeps the run, or the request waits in a file, as in the [Durable approval inbox](/docs/omega/cookbook/13-durable-approval-inbox) recipe.
 
 ## When not to use
 
 - **The run finishes inside one request and repeats safely:** call [`runAgent`](/docs/omega/components/agents) and keep nothing. A store costs a write per step.
-- **You need exactly-once side effects:** a recovered durable run starts from the beginning, and a queued job can run twice. Make side effects [idempotent](/docs/omega/how-to/workflows/make-side-effects-idempotent).
+- **You need exactly-once side effects:** a worker can die after a payment succeeds but before its tool journal records success. Make side effects [idempotent](/docs/omega/how-to/workflows/make-side-effects-idempotent).
 
 ## Why it exists
 
-An agent's work outlives a single request: a run waits for a person, a job runs at night, a process is redeployed in the middle of a payment. When the process dies, two things can go wrong. Work that finished can run again, so a card is charged twice. Work that was running can be lost, so a customer never gets an answer.
+An agent's work outlives a single request: a run waits for a person, a job runs at night, a process is redeployed in the middle of a payment. When the process dies, two things can go wrong. Work that finished can run again, so a card is charged twice. Work that was running can be lost, so a customer gets no answer.
 
-No one mechanism prevents both at every scale. Keeping a whole run is cheap but repeats its tool calls; keeping every step costs a write per step. Omega keeps these apart, so you pay only for the unit you need to recover.
+No one mechanism prevents both at every scale. A durable run saves the conversation after tool turns; its tool journal records individual calls. These records answer different questions: which model turn comes next, and whether a tool call already returned a result.
 
 ## How it works
 
@@ -42,11 +42,11 @@ Each mechanism keeps a record, on disk once you give it a file or a store, and u
 
 | Mechanism | What it keeps | After a crash, what runs again | Drive it with | Recipe |
 | --- | --- | --- | --- | --- |
-| Workflow checkpoints | Each superstep's finished nodes, their outputs and the nodes to run next | The nodes that had not finished; finished nodes never run again | `onEvent` saving each `workflow.checkpointed` checkpoint, or a workflow run store, then `resume` | [Checkpointed workflow: write progress to a file and read a saved checkpoint](/docs/omega/cookbook/39-crash-safe-workflow) |
-| Durable runs | The run's record: agent spec, input, status | The whole agent run, from its first model call | `DurableRunController` and `DurableRunWorker`, or `omega run --durable --queued` and `omega worker` | [Background job queue: queued agent runs, a worker pool, and a dead worker](/docs/omega/cookbook/40-background-job-queue), [Nightly scheduled agent: cron plus omega durable-task](/docs/omega/cookbook/41-nightly-scheduled-agent) |
+| Workflow checkpoints | Each superstep's finished nodes, their outputs and the nodes to run next | The nodes that had not finished; finished nodes do not run again | `onEvent` saving each `workflow.checkpointed` checkpoint, or a workflow run store, then `resume` | [Checkpointed workflow: write progress to a file and read a saved checkpoint](/docs/omega/cookbook/39-crash-safe-workflow) |
+| Durable runs | The agent spec, input, status and latest resumable tool turn | Work after the saved turn; the whole conversation if no usable checkpoint exists | `DurableRunController` and `DurableRunWorker`, or `omega run --durable --queued` and `omega worker` | [Background job queue: queued agent runs, a worker pool, and a dead worker](/docs/omega/cookbook/40-background-job-queue), [Nightly scheduled agent: cron plus omega durable-task](/docs/omega/cookbook/41-nightly-scheduled-agent) |
 | The runtime journal | Every tool call of a run, by tool name, arguments and the run's ids | Nothing that succeeded: a repeated call is answered from the journal | The `journal` option of `runAgent`, `createOmega`, `app.run` or the runtime | the example below |
 | Journaled epochs | Each step of a task, under an idempotency key | Steps that had not succeeded; compute steps re-run and must agree | `runOmegaDurableTaskEpoch`, `compensateOmegaDurableTaskEpoch` | [Payment saga: record payment steps and compensate on failure](/docs/omega/cookbook/42-payment-saga) |
-| The work queue | Each job's state, lease and attempts, as an event log | Jobs whose lease expired, until they reach their attempt limit | `createWorkQueue` with a `filePath` or an event store | [Fair work queue: leases, retries and a dead-letter list for agent jobs](/docs/omega/cookbook/43-fair-work-queue) |
+| The work queue | Each job's state, lease and attempts, as an event log | Jobs whose lease expired and that have attempts left | `createWorkQueue` with a `filePath` or an event store | [Fair work queue: leases, retries and a dead-letter list for agent jobs](/docs/omega/cookbook/43-fair-work-queue) |
 | Governed processes | The process table, memory, artifacts and promotion ledger, under `rootDir` | Nothing on its own: a killed process is still marked `running` at the next boot | `defineHarness({ name, rootDir }).start()`, then `harness.defineAgentProcess` | [Crash-recovering governed process: budgets, receipts and recovery after a hard kill](/docs/omega/cookbook/44-crash-recovering-governed-process) |
 
 **The runtime journal**, in one example. Two runs of the same checkout share a journal and a run id. The second stands in for a restart after the first process died:
@@ -121,24 +121,26 @@ The second run's model read the first run's receipt, and the card was charged on
 <details>
 <summary>Source</summary>
 
-The test beside the example runs the same two calls without a journal, and the card is charged twice. The journal step id is the tool name, arguments and occurrence (`packages/core/src/runtime-tool-journal.ts:27-67`), and its key adds the run's ids (`packages/core/src/runtime-tool-journal-tenancy.ts:50-96`). A succeeded step is replayed, and a step in any other state, or one that records other ids, throws (`packages/core/src/runtime.ts:3899-4088`); only a successful result is recorded as succeeded (`packages/core/src/runtime.ts:4533-4561`). The journal option: `packages/core/src/types.ts:1001-1024`; the stores: `packages/core/src/durable-task-journal-store.ts:129`, `packages/core/src/durable-task-journal-store.ts:154`. A harness with `rootDir` persists and rehydrates its state (`packages/core/src/harness-os/sdk/types.ts:116-121`); recipe 44 finds the killed process still `running` and fails it itself (`examples/cookbook/44-crash-recovering-governed-process/index.mjs:118-128`).
+A succeeded entry is replayed on the JSON-only journal path. Other existing entries stop that path unless they are failed entries recording providerToolResultMediaDenied: true. Read-only calls requiring unpersisted media may bypass the journal; corresponding non-read-only calls are blocked. Route B has no started guarded-sandbox re-entry exception.
 
 </details>
 
 ## How each mechanism recovers
 
-**Workflow checkpoints.** The workflow runner takes a checkpoint after every superstep, when it waits, when a node fails, and when it finishes. It writes none of them to disk. Save them from `onEvent`, which the runner awaits, or keep whole runs in a workflow run store; [Workflow execution](/docs/omega/concepts/workflow-execution) explains resume.
+**Workflow checkpoints.** The workflow runner takes a checkpoint after every superstep, when it waits, when a node fails, and when it finishes. While a `workflow` or `map` step runs, it also emits a copy of the last one each time a child finishes a superstep, holding the child's progress, so a resume continues the child. It writes none of them to disk. Save them from `onEvent`, which the runner awaits, or keep whole runs in a workflow run store; [Workflow execution](/docs/omega/concepts/workflow-execution) explains resume.
 
-**Durable runs** hold a run until a worker claims it. A `running` run is stale once its latest valid `updatedAt` or `startedAt` is at least `recoverStaleAfterMs` ms old. A worker that recovers it starts it again from the beginning.
+**Durable runs** keep unclaimed runs available for workers. A `running` run is stale once its latest valid `updatedAt` or `startedAt` is at least `recoverStaleAfterMs` ms old. A replacement worker opening the same run store continues after the latest saved nonterminal tool turn. If no turn was saved, or the latest checkpoint exceeded the size limit, it starts from the stored input.
+
+Stale recovery sends the in-flight model turn again, so a remote effect in that turn, such as an approved remote MCP call or a provider-executed tool, can repeat. It is distinct from retrying a failed dispatch, which requires a [run-level retry policy](/docs/omega/orchestration/durable-runs-options#run-level-retry) and retries only failures marked retryable, such as a provider 429 when model-level retry is off and no provider in the runtime can settle remote MCP approvals or run provider-executed tools.
 
 **Journaled epochs** are for a task you write as explicit steps, such as reserve, charge, ship. Activity and memory-write steps that succeeded are replayed, not re-run. `compensateOmegaDurableTaskEpoch` undoes the succeeded steps that carry rollback references, in reverse step order, which is how a saga backs out of a failure.
 
-**The work queue** leases each job to one worker for 30 seconds by default. A job that fails, or whose lease runs out, goes back to the queue until its failures exceed `maxAttempts` (3 by default); then it moves to the dead-letter list. A worker can also fail a job as not retryable, which ends it at once. An idempotency key is unique per tenant: a second submission returns the first job while that job is queued, leased or done.
+**The work queue** leases each job to one worker for 30 seconds by default. A job that fails, or whose lease runs out, goes back to the queue unless its failures exceed `maxAttempts` (3 by default), in which case it moves to the dead-letter list. A worker can also fail a job as not retryable, which ends it at once. An idempotency key is unique per tenant: a second submission returns the first job while that job is queued, leased or done.
 
 <details>
 <summary>Source</summary>
 
-Workflow checkpoints and the awaited `onEvent`: `packages/core/src/workflow.ts:339-344`, `packages/core/src/workflow.ts:481-529`. A durable run dispatch starts the agent run from scratch (`packages/core/src/runs.ts:671-736`), including after stale recovery (`packages/core/src/runs.ts:848-903`). Epochs replay succeeded activity and memory-write steps (`packages/core/src/durable-task.ts:816-822`); compensation runs in reverse step order (`packages/core/src/durable-task.ts:2017-2024`). The work queue's laws and defaults: `packages/core/src/harness-os/process-queue/queue.ts:1-26`, `packages/core/src/harness-os/process-queue/queue.ts:57-59`; retry and dead-lettering: `packages/core/src/harness-os/process-queue/queue.ts:267-283`, `packages/core/src/harness-os/process-queue/queue.ts:382-397`.
+Workflow checkpoints and the awaited `onEvent`: `packages/core/src/workflow.ts:589-594`, `packages/core/src/workflow.ts:452-454`. Durable run dispatch (`packages/core/src/runs.ts:930-1147`) and stale recovery (`packages/core/src/runs.ts:1323-1377`). Epochs replay succeeded activity and memory-write steps (`packages/core/src/durable-task.ts:848-857`); compensation runs in reverse step order (`packages/core/src/durable-task.ts:2108-2115`). The work queue's laws and defaults: `packages/core/src/harness-os/process-queue/queue.ts:1-26`, `packages/core/src/harness-os/process-queue/queue.ts:55-57`; retry and dead-lettering: `packages/core/src/harness-os/process-queue/queue.ts:268-285`, `packages/core/src/harness-os/process-queue/queue.ts:395-410`.
 
 </details>
 
@@ -146,19 +148,19 @@ Workflow checkpoints and the awaited `onEvent`: `packages/core/src/workflow.ts:3
 
 <Warning title={"Limits"}>
 
-- A recovered durable run starts from the beginning, and a worker that dies can have its run recovered more than once. Make its side effects idempotent, or give it a journal. [Details](/docs/omega/help/known-issues#stale-run-recovery-restarts-from-scratch)
+- A durable run checkpoint holds at most 1 MiB of UTF-8 JSON. Without a usable checkpoint, recovery repeats the model calls from the stored input. Use idempotency keys for external effects even with a tool journal. [Details](/docs/omega/help/known-issues#stale-run-recovery-restarts-from-scratch)
 - A tool call that failed, or was running when the process died, stays open in the journal. Repeating it under the same run id fails the run; check the effect, then continue under a new run id.
-- An agent process is never resumed. Decide at boot what a process still marked `running` means. [Details](/docs/omega/help/known-issues#an-agent-process-is-never-resumed)
+- The runtime does not resume an agent process. Decide at boot what a process still marked `running` means. [Details](/docs/omega/help/known-issues#the-runtime-does-not-resume-an-agent-process)
 - A running workflow node stops only at its `config.timeoutMs` or the run's `signal`; code that ignores the abort signal keeps running in the background.
 - The journal answers by tool name and arguments within one run id and one set of `orgId`, `userId`, `workspaceId` and `sessionId`. Two unrelated pieces of work under one run id and the same ids get each other's results, so give each its own run id. A `journal` given to `createOmega` is one id for every `app.run` that has no `journal` of its own: pass each task's to `app.run(input, { journal })`.
-- Run stores keep inputs and outputs as plain text on disk. [Details](/docs/omega/help/known-issues#plain-text-run-stores)
+- SQLite run stores keep inputs and outputs unencrypted on disk. [Details](/docs/omega/help/known-issues#plain-text-run-stores)
 
 </Warning>
 
 <details>
 <summary>Source</summary>
 
-A journal entry in any state but `succeeded` stops the run (`packages/core/src/runtime.ts:4069-4088`), and the test beside the example repeats a failed charge under the same run id to show it. The step id holds no run input, only the tool name, the arguments and the occurrence (`packages/core/src/runtime-tool-journal.ts:44-57`); the key adds the run's ids, and an entry that records other ids is refused (`packages/core/src/runtime-tool-journal-tenancy.ts:83-126`).
+On the journal path, an existing non-succeeded entry stops the call unless it is a failed entry recording providerToolResultMediaDenied: true. Required unpersisted media can separately cause read-only bypass or a non-read-only refusal. Started entries do not have a guarded-sandbox re-entry exception on Route B.
 
 </details>
 
@@ -196,4 +198,4 @@ where the journal sits among the checks on a call.
 
 ---
 
-*Generated from `docs/public-docs/concepts/durability.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/concepts/durability.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

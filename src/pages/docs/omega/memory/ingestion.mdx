@@ -17,7 +17,7 @@ Ingestion turns documents, files, websites and database tables into memory recor
 
 - **Import:** `import { ingestMemoryDocument, ingestMemorySource, ingestMemoryFeed } from "@future-agi/omega-memory"`
 - **Package:** `@future-agi/omega-memory`
-- **Evidence:** tested in CI against local fixtures; the crawl examples fetch from a loopback server or an in-memory site, never the network
+- **Evidence:** tested in CI against local fixtures; the crawl examples fetch from a loopback server or an in-memory site, not the network
 - **Run it:** `pnpm docs:snippets --only memory/ingestion`
 - **Errors:** `MemoryIngestError`, one `MEMING_*` code per rule ([How it behaves under failure](#how-it-behaves-under-failure))
 
@@ -30,7 +30,7 @@ Ingestion turns documents, files, websites and database tables into memory recor
 
 ## When not to use
 
-- **Facts from a conversation.** Let the agent store them ([Memory in agents](/docs/omega/memory/in-agents)).
+- **Capturing a live exchange.** Use [Memory in agents](/docs/omega/memory/in-agents). For a saved transcript, [import a positioned conversation](#import-a-positioned-conversation).
 - **Word files.** DOCX is refused; convert to text or PDF first ([Limits](#limits)).
 
 ## Smallest working example
@@ -41,7 +41,7 @@ A Markdown handbook, ingested into an in-memory store under the `acme` organisat
 
 ```ts title="examples/docs/memory/ingestion/quickstart.ts#L2-L27"
 import { readFile } from "node:fs/promises";
-import { InMemoryMemoryStore, ingestMemoryDocument } from "@future-agi/omega-memory";
+import { InMemoryMemoryStore, ingestMemoryConversation, ingestMemoryDocument } from "@future-agi/omega-memory";
 
 export async function main() {
   const store = new InMemoryMemoryStore();
@@ -65,7 +65,7 @@ export async function main() {
   return receipt;
 }
 
-if (process.argv[1] === import.meta.filename) await main();
+if (process.argv[1] === import.meta.filename && process.argv[2] !== "conversation") await main();
 ```
 
 </CodeBlock>
@@ -77,7 +77,7 @@ Source: `examples/docs/memory/ingestion/quickstart.ts#L2-L27` · Tested by: `exa
 </div>
 
 1. The document id is yours and must stay the same across syncs: chunk ids derive from it.
-2. The tenant. Ingestion never guesses one, and refuses a scope without its id.
+2. The tenant. Ingestion does not guess one and refuses a scope without its id.
 3. Provenance: where the text came from, how it arrived and who ingested it. All three are required.
 4. Ingesting the same id again replaces the document's records instead of adding a second copy.
 
@@ -127,6 +127,109 @@ The `.md` file name chose the Markdown chunker, which split at the two headings 
 | [`httpCrawlFetch` options](/docs/omega/memory/ingestion-options#httpcrawlfetch-options) | `httpCrawlFetch(init)` | User agent, timeout, body cap, headers |
 | [`MemoryDatabasePullOptions`](/docs/omega/memory/ingestion-options#memorydatabasepulloptions), [`MemoryDatabaseQuerySpec`](/docs/omega/memory/ingestion-options#memorydatabasequeryspec), [`MemoryDatabaseClient`](/docs/omega/memory/ingestion-options#memorydatabaseclient) | `databasePuller(options)` | The client, the queries, key and excluded columns, row width |
 | [`TabularChunkConfig`](/docs/omega/memory/ingestion-options#tabularchunkconfig), [`JsonChunkConfig`](/docs/omega/memory/ingestion-options#jsonchunkconfig), [`CodeChunkConfig`](/docs/omega/memory/ingestion-options#codechunkconfig) | the format chunkers, called directly | Budgets, delimiter and language |
+| `MemoryConversation`, `MemoryConversationOptions` | `ingestMemoryConversation(conversation, options)` | Source sessions, turn positions, tenant binding and optional fact extraction |
+
+### Import a positioned conversation
+
+If you already have the transcript, import one source session per call to `ingestMemoryConversation`. Keep the `conversationId` across calls and give each session its own `sessionId`. The `binding` is separate: it controls who can recall the records. Here both sessions belong to one user, so a recap for that user can cite either session.
+
+<CodeBlock title={"examples/docs/memory/ingestion/quickstart.ts"} language="ts">
+
+```ts title="examples/docs/memory/ingestion/quickstart.ts#L29-L50"
+export async function importConversation() {
+  const store = new InMemoryMemoryStore({ embedder: null });
+  const binding = { scope: "user", ownerId: "gardener" } as const;
+  const conversationId = "roof-garden";
+  const participants = [{ id: "gardener", name: "Gardener" }];
+  const sessions = [
+    { sessionId: "planning", notes: ["Choose cedar planters.", "Reserve space for basil."] },
+    { sessionId: "planting", notes: ["Fill both boxes with soil.", "Plant basil near the tap."] }
+  ];
+  const receipts = [];
+  for (const { sessionId, notes } of sessions) {
+    const turns = notes.map((content, turnIndex) => ({
+      turnId: `${sessionId}-${turnIndex}`, turnIndex, speaker: "gardener", role: "user" as const, content
+    }));
+    receipts.push(await ingestMemoryConversation({ conversationId, sessionId, binding, participants, turns }, { store }));
+  }
+  const recap = await store.search({
+    text: "What did we talk about?", scopes: ["user"], ownerId: binding.ownerId,
+    limit: 4, retrieval: { mode: "keyword", sessionSummaries: true }
+  });
+  return { receipts, recap };
+}
+```
+
+</CodeBlock>
+
+<div class="omega-code-caption text-xs -mt-3 mb-4">
+
+Source: `examples/docs/memory/ingestion/quickstart.ts#L29-L50` · Tested by: `examples/docs/memory/ingestion/quickstart.test.ts`
+
+</div>
+
+Each call returns `{ rawRecords, factRecords }`: the screened episodic turn records in input order, and the derived records from the fact writer. Re-importing identical content and source metadata under the same binding reuses the raw record; changing the content at that position keeps the old record beside the new one.
+
+<details>
+<summary>Source</summary>
+
+Input and binding: `packages/memory/src/ingest/types.ts:124-136`, `packages/memory/src/internal/source-position.ts:19-31`.
+
+Receipts and re-import: `packages/memory/src/ingest/pipeline.ts:411-429`, `packages/memory/src/ingest/pipeline.ts:440-442`.
+
+</details>
+
+Run the two-session import from a built checkout: `node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/memory/ingestion/quickstart.ts conversation`. Expect four garden notes, two from planning and two from planting.
+
+#### What the importer accepts
+
+- Supply a non-global `binding` with the id for its scope (`ownerId` for `user` in this example). `conversationId` and `sessionId` must each be nonblank strings of at most 200 UTF-16 code units. Supply 1–16 participants with distinct, nonblank ids (at most 200 units) and nonblank names (at most 100). The source session id does not supply a missing tenant id.
+- Each turn needs a nonblank `turnId` (unique in the call, at most 200 units) and a `speaker` matching a participant id. Use role `user` or `assistant` and nonblank `content`.
+- `turnIndex` must be a non-negative JavaScript safe integer, strictly increasing within the call; gaps are fine. An optional `start` uses the same numeric bounds; an optional `timestamp` must be nonblank and at most 100 units. Invalid turn data, including a missing index, is refused before the first write; the importer does not infer positions from array order.
+- The whole conversation is screened before the first write. A blocked conversation throws `MEMING_WRITE_BLOCKED` and no turn is stored; the per-turn pass only masks.
+
+<details>
+<summary>Source</summary>
+
+Binding and participants: `packages/memory/src/ingest/pipeline.ts:141-165`, `packages/memory/src/ingest/pipeline.ts:256-262`, `packages/memory/src/ingest/pipeline.ts:390-399`.
+
+Turn validation: `packages/memory/src/ingest/types.ts:110-121`, `packages/memory/src/ingest/pipeline.ts:400-410`.
+
+Screening and write order: `packages/memory/src/ingest/pipeline.ts:263-275`, `packages/memory/src/ingest/pipeline.ts:411-429`.
+
+</details>
+
+#### Decide whether to extract facts
+
+Omit `factWriter` to store raw turns without a model call; `factRecords` is empty. Supply a `factWriter` callback in `{ store, factWriter }` to propose facts from windows of accepted turns. Only proposals admitted against the stored evidence produce facts. By default a separate pass can also keep assistant statements as attributed quotes, not user preferences; pass `assistantStatements: false` to skip that pass. A writer failure does not undo raw writes.
+
+<details>
+<summary>Source</summary>
+
+Fact extraction: `packages/memory/src/ingest/pipeline.ts:220-239`, `packages/memory/src/ingest/pipeline.ts:611-628`, `packages/memory/src/ingest/pipeline.ts:644-670`, `packages/memory/src/ingest/pipeline.ts:683-691`, `packages/memory/src/ingest/conversation-facts.test.ts:215-228`.
+
+</details>
+
+#### Recall turns by position
+
+The importer writes `metadata.source.conversationId`, `sessionId` and `turnIndex` on each raw record. If you write raw turns with `store.put` instead, put those three fields together under `metadata.source`, not on the record root. The recap reader accepts nonempty string ids up to **512** UTF-16 code units each (the import limit is **200**) and a non-negative safe integer index.
+
+It reads own data fields and excludes records with `metadata.fact`. A stored turn with a partial or invalid position can still match an ordinary search, but contributes no recap row; a timestamp alone is not a position.
+
+For a topic-free question such as “What did we talk about?”, [`memory.retrieval.sessionSummaries`](/docs/omega/memory/retrieval-options#sessionsummaries) fills open result slots with the opening and closing turns of visible sessions. The result cites the raw record rather than generating summary text. **On** in the agent's default recall policy and in `DEFAULT_RECALL_RETRIEVAL`; set `memory.retrieval: { sessionSummaries: false }` to opt out. **Off** in direct store search without the key, which is why the example passes `sessionSummaries: true`.
+
+Position also lets `turnNeighbours` serve nearby turns and `replyPromotion` pair a question with its reply within the same visible session. `sessionGroupedContext` orders recalled turns within each session. The learned-v1 reranker uses session identity and turn ordinals for its adjacency feature.
+
+<details>
+<summary>Source</summary>
+
+Stored positions: `packages/memory/src/ingest/pipeline.ts:413-421`, `packages/memory/src/internal/source-position.ts:4-31`, `packages/memory/src/internal/session-summary.ts:34-54`, `packages/memory/src/stores/memory.ts:11868-11873`.
+
+Session recap: `packages/core/src/contexts.ts:161-171`, `packages/core/src/contexts.ts:202-212`, `packages/memory/src/default-recall-retrieval.ts:12-20`, `packages/memory/src/stores/memory.ts:11731-11733`, `packages/memory/src/internal/session-summary.ts:39-83`, `packages/memory/src/stores/memory.ts:12261-12269`.
+
+Other position readers: `packages/memory/src/types.ts:623-644`, `packages/memory/src/types.ts:589-608`, `packages/memory/src/memory-session-groups.ts:46-65`, `packages/memory/src/memory-session-groups.ts:136-150`, `packages/memory/src/memory-rerank-learned-v1.ts:187-206`, `packages/memory/src/memory-rerank-learned-v1.ts:283-305`.
+
+</details>
 
 ## Two entry points
 
@@ -138,11 +241,11 @@ Which function you call depends on whether you already have the text.
 | A file's bytes or a fetched body | `ingestMemorySource(source, spec, options)` | The first connector whose `canHandle` accepts it |
 | A system that lists many sources (a database, a site, a directory) | `ingestMemoryFeed(puller, spec, options)` | Each pulled source, as `ingestMemorySource` does |
 
-You always supply the content. Ingestion reads no file and makes no request of its own; a puller does that, above the connectors.
+You supply the content. Ingestion reads no file and makes no request of its own; a puller does that, above the connectors.
 
 ## `ingestMemoryDocument`
 
-`ingestMemoryDocument(document, options)` checks and chunks the document, deletes its previous records, then extracts entities from each chunk and writes it. The receipt says what landed. `stages` lists `model` only when a model stage contributed an entity or relation, so it says whether a model shaped what was stored.
+`ingestMemoryDocument(document, options)` checks and chunks the document, extracts entities from every chunk, writes the new records, then deletes the previous records. The receipt says what landed. `stages` lists `model` only when a model stage contributed an entity or relation, so it says whether a model shaped what was stored.
 
 | Receipt field | Meaning |
 | --- | --- |
@@ -155,7 +258,7 @@ You always supply the content. Ingestion reads no file and makes no request of i
 <details>
 <summary>Source</summary>
 
-Validation, chunking and the hand-off are `ingestMemoryDocument` (`packages/memory/src/ingest/pipeline.ts:172-184`). The receipt is `MemoryIngestReceipt` (`packages/memory/src/ingest/types.ts:236-265`), and `stages` gains `model` only from an entity or relation a model stage produced (`packages/memory/src/ingest/pipeline.ts:261-279`).
+Validation, chunking and the hand-off are `ingestMemoryDocument` (`packages/memory/src/ingest/pipeline.ts:183-195`). The receipt is `MemoryIngestReceipt` (`packages/memory/src/ingest/types.ts:276-305`), and `stages` gains `model` only from an entity or relation a model stage produced (`packages/memory/src/ingest/pipeline.ts:325-343`).
 
 </details>
 
@@ -166,7 +269,7 @@ Every chunk carries a full copy of its document's tenant and provenance, so the 
 | What | How it works |
 | --- | --- |
 | Chunk ids | `<documentId>#<index>`, stored as `metadata.ingest.chunkId`. The store gives each record its own `mem_…` id |
-| Re-ingest | Deletes every record with the same document id and the same tenant, then writes. A failure halfway leaves a shorter document, never a mix of two versions |
+| Re-ingest | Stores all new chunks before deleting the previous records with the same document id and tenant. Both versions can be visible briefly; a failed or refused chunk write triggers best-effort cleanup of the new records and leaves the previous records intact |
 | Tags | Each heading on the chunk's path, lowercased, plus the document's own `tags`. The whole path is kept as `metadata.ingest.headingPath` |
 | Metadata | Offsets, token estimate, content hash, format and provenance under `metadata.ingest`; entities and relations under `metadata.extraction` |
 | Importance | 0.6 unless the document sets one, clamped to the range 0 to 1 |
@@ -174,7 +277,7 @@ Every chunk carries a full copy of its document's tenant and provenance, so the 
 <details>
 <summary>Source</summary>
 
-The replace loop matches `ingestDocumentIdOf(existing) === document.id && sameTenancy(existing, binding)` before any write (`packages/memory/src/ingest/pipeline.ts:249-256`), and the matched chunks are erased only after every new chunk is stored (`packages/memory/src/ingest/pipeline.ts:300`); a `put` that throws erases this ingest's new chunks first (`packages/memory/src/ingest/pipeline.ts:505-518`); `sameTenancy` compares the whole tuple (`packages/memory/src/ingest/pipeline.ts:326-335`). The record's fields and metadata are written at `packages/memory/src/ingest/pipeline.ts:281-295` and `packages/memory/src/ingest/pipeline.ts:382-446`. The default importance is `DEFAULT_INGEST_IMPORTANCE` (`packages/memory/src/ingest/types.ts:169`), clamped at `packages/memory/src/ingest/pipeline.ts:448-453`.
+The replace loop matches `ingestDocumentIdOf(existing) === document.id && sameTenancy(existing, binding)` before any write (`packages/memory/src/ingest/pipeline.ts:311-318`), and the matched chunks are erased only after every new chunk is stored (`packages/memory/src/ingest/pipeline.ts:373`); a `put` that throws attempts to erase this ingest's new chunks before rethrowing, preserving the previous records (`packages/memory/src/ingest/pipeline.ts:581-594`); `sameTenancy` compares the whole tuple (`packages/memory/src/ingest/pipeline.ts:399-408`). The record's fields and metadata are written at `packages/memory/src/ingest/pipeline.ts:345-359` and `packages/memory/src/ingest/pipeline.ts:449-513`. The default importance is `DEFAULT_INGEST_IMPORTANCE` (`packages/memory/src/ingest/types.ts:203`), clamped at `packages/memory/src/ingest/pipeline.ts:524-529`.
 
 </details>
 
@@ -182,54 +285,12 @@ The replace loop matches `ingestDocumentIdOf(existing) === document.id && sameTe
 
 The binding's scope decides which id it needs: `ownerId` for `user`, `orgId` for `org`, `workspaceId` for `workspace`, `agentId` for `agent`, `sessionId` for `session`. `global` needs none, and you must name it. Replacement matches the whole tuple, so two tenants can share a document id.
 
-<CodeBlock title={"examples/docs/memory/ingestion/tenancy.ts"} language="ts">
-
-```ts title="examples/docs/memory/ingestion/tenancy.ts#L3-L29"
-import { InMemoryMemoryStore, ingestMemoryDocument, MemoryIngestError } from "@future-agi/omega-memory";
-
-const provenance = { sourceUri: "sqlite://erp/erp.vendors", channel: "sync", actor: "nightly" };
-
-export async function main() {
-  const store = new InMemoryMemoryStore();
-  const vendors = (workspaceId: string, text: string) =>
-    ingestMemoryDocument(
-      { id: "erp.vendors", text, binding: { scope: "workspace", workspaceId }, provenance },
-      { store }
-    );
-  await vendors("tenant-a", "Kestrel Logistics is our haulage partner.");
-  await vendors("tenant-b", "Ebro Fibres supplies our paper.");
-  await vendors("tenant-b", "Ebro Fibres supplies our paper and card.");
-
-  let unbound = "";
-  try {
-    await ingestMemoryDocument(
-      { id: "erp.vendors", text: "x", binding: { scope: "workspace" }, provenance },
-      { store }
-    );
-  } catch (error) {
-    unbound = (error as MemoryIngestError).code;
-  }
-  const all = await store.list("workspace");
-  return { records: all.map((record) => `${record.workspaceId}: ${record.content}`), unbound };
-}
-```
-
-</CodeBlock>
-
-<div class="omega-code-caption text-xs -mt-3 mb-4">
-
-Source: `examples/docs/memory/ingestion/tenancy.ts#L3-L29` · Tested by: `examples/docs/memory/ingestion/tenancy.test.ts`
-
-</div>
-
-1. The same document id, `erp.vendors`, under two workspaces.
-2. Tenant B re-ingests. Only tenant B's record is replaced; tenant A's stays.
-3. A `workspace` binding with no `workspaceId` is refused with `MEMING_MISSING_BINDING` before anything is chunked or written.
+For a document import, see the [tested tenant-binding example](/docs/omega/memory/ingestion-options#memorydocumentbinding). It shows what re-import replaces and what happens if a workspace id is missing.
 
 <details>
 <summary>Source</summary>
 
-`requireDocumentBinding` holds the scope-to-id table and the refusal messages (`packages/memory/src/ingest/pipeline.ts:117-144`). Missing provenance fields are refused at `packages/memory/src/ingest/pipeline.ts:158-167`.
+`requireDocumentBinding` holds the scope-to-id table and the refusal messages (`packages/memory/src/ingest/pipeline.ts:128-155`). Missing provenance fields are refused at `packages/memory/src/ingest/pipeline.ts:169-178`.
 
 </details>
 
@@ -322,7 +383,7 @@ Code is chunked by top-level definition, with the comment above it: by indentati
 <details>
 <summary>Source</summary>
 
-The prose ladder, packing and overlap are `chunkProseDocument` (`packages/memory/src/ingest/chunk.ts:79-152`), and the estimate is `estimateTokens` (`packages/memory/src/ingest/chunk-text.ts:23-34`). The tabular rendering is described at `packages/memory/src/ingest/chunk-tabular.ts:1-35`. The JSON strategies are described at `packages/memory/src/ingest/chunk-json.ts:1-31`, and JSON Lines is `chunkJsonLinesDocument` (`packages/memory/src/ingest/chunk-json.ts:82-116`). The code strategies are described at `packages/memory/src/ingest/chunk-code.ts:1-38` and `packages/memory/src/ingest/chunk-code.ts:73-79`.
+The prose ladder, packing and overlap are `chunkProseDocument` (`packages/memory/src/ingest/chunk.ts:79-152`), and the estimate is `estimateTokens` (`packages/memory/src/ingest/chunk-text.ts:23-34`). The tabular rendering is described at `packages/memory/src/ingest/chunk-tabular.ts:1-35`. The JSON strategies are described at `packages/memory/src/ingest/chunk-json.ts:1-31`, and JSON Lines is `chunkJsonLinesDocument` (`packages/memory/src/ingest/chunk-json.ts:83-117`). The code strategies are described at `packages/memory/src/ingest/chunk-code.ts:1-38` and `packages/memory/src/ingest/chunk-code.ts:74-80`.
 
 </details>
 
@@ -353,7 +414,7 @@ A segment is one unit of the source. Its `unit` is stored on every chunk made fr
 | `key` | The source's own identifier for the unit, when it has one, such as `supplier_id=S-100` |
 | `sourceStart`, `sourceEnd` | Offsets into the raw source, only where the text is an exact span of it |
 
-Chunking never merges two segments, so two CSV rows never share a chunk.
+Chunking does not merge segments, so two CSV rows cannot share a chunk.
 
 ### Unknown formats are refused
 
@@ -454,7 +515,7 @@ The text loader makes the whole file one `document` segment, which the prose chu
 <details>
 <summary>Source</summary>
 
-The default list is `defaultMemoryConnectors` (`packages/memory/src/ingest/connector-registry.ts:40-42`). The connectors: `tabularConnector` (`packages/memory/src/ingest/connector-tabular.ts:136-207`), `htmlConnector` (`packages/memory/src/ingest/connector-html.ts:220-294`), `pdfConnector` with the legibility floor and page minimum (`packages/memory/src/ingest/connector-pdf.ts:63-66`, `packages/memory/src/ingest/connector-pdf.ts:1196-1316`), and `textConnector` (`packages/memory/src/ingest/connector-text.ts:19-73`).
+The default list is `defaultMemoryConnectors` (`packages/memory/src/ingest/connector-registry.ts:40-42`). The connectors: `tabularConnector` (`packages/memory/src/ingest/connector-tabular.ts:137-208`), `htmlConnector` (`packages/memory/src/ingest/connector-html.ts:225-293`), `pdfConnector` with the legibility floor and page minimum (`packages/memory/src/ingest/connector-pdf.ts:63-66`, `packages/memory/src/ingest/connector-pdf.ts:1196-1316`), and `textConnector` (`packages/memory/src/ingest/connector-text.ts:19-73`).
 
 </details>
 
@@ -507,7 +568,7 @@ Source: `examples/docs/memory/ingestion/choosing-connectors.ts#L3-L31` · Tested
 1. `resolveMemoryConnector` throws `MemoryIngestError` with code `MEMING_UNSUPPORTED_SOURCE`.
 2. `tabular`, `pdf`, `html`, `text`.
 3. No extension and no media type: the HTML sniff finds the doctype.
-4. Your connector first, then the defaults. The `.ics` file now resolves.
+4. Your connector first, then the defaults. At this point the `.ics` file resolves.
 
 A pulled source can set its own `connectors`, for that document only.
 
@@ -577,7 +638,7 @@ The receipt adds `connectorId`, `sourceFormat`, `segmentCount`, `droppedCount` a
 <details>
 <summary>Source</summary>
 
-`ingestMemorySource` and its receipt are at `packages/memory/src/ingest/connector-registry.ts:89-162`, and the derived provenance is `connectorProvenance` (`packages/memory/src/ingest/connector-types.ts:233-254`). The text-based connectors read `text` first and decode `bytes` only when `text` is absent (`packages/memory/src/ingest/connector-tabular.ts:211-219`).
+`ingestMemorySource` and its receipt are at `packages/memory/src/ingest/connector-registry.ts:89-162`, and the derived provenance is `connectorProvenance` (`packages/memory/src/ingest/connector-types.ts:233-254`). The text-based connectors read `text` first and decode `bytes` only when `text` is absent (`packages/memory/src/ingest/connector-tabular.ts:212-220`).
 
 </details>
 
@@ -587,7 +648,7 @@ Reading a database or a website needs I/O. A puller does it, above the connector
 
 ### Pullers: I/O above the connector seam
 
-A puller has an `id`, a `sourceKind` and an async `pull()` that yields `MemoryPulledSource` objects, each with a stable `key` and a `source`. A pulled source has no field for a tenant: the tenant comes from the feed spec, checked before `pull()` runs, so a misbound feed never opens a connection. `databasePuller` and `crawlPuller` ship.
+A puller has an `id`, a `sourceKind` and an async `pull()` that yields `MemoryPulledSource` objects, each with a stable `key` and a `source`. A pulled source has no field for a tenant: the tenant comes from the feed spec, checked before `pull()` runs, so a misbound feed does not open a connection. `databasePuller` and `crawlPuller` ship.
 
 ## `ingestMemoryFeed`
 
@@ -657,7 +718,7 @@ Source: `examples/docs/memory/ingestion/database.ts#L22-L47` · Tested by: `exam
 1. The client over a `DatabaseSync`; `erp` names the database in the source URI.
 2. The query's name is the document key and the outline root. Put joins in the SQL: a fact across two tables becomes one row.
 3. The key column labels each row and survives a re-order, which the row number does not.
-4. Excluded columns never reach memory.
+4. Excluded columns do not reach memory.
 
 Output (checked in CI):
 
@@ -742,7 +803,7 @@ The crawl stays on the seeds' hosts, honours `robots.txt`, fetches only HTML, st
 <details>
 <summary>Source</summary>
 
-The fetch loop and its skip reasons are `crawlSite` (`packages/memory/src/ingest/connector-crawl.ts:168-314`); template removal and the yielded documents are `crawlPuller` (`packages/memory/src/ingest/connector-crawl.ts:339-410`); a page with no sections is reported at `packages/memory/src/ingest/connector-crawl.ts:352-362`. URL identity is `normalizeCrawlUrl` (`packages/memory/src/ingest/crawl-policy.ts:38-65`).
+The fetch loop and its skip reasons are `crawlSite` (`packages/memory/src/ingest/connector-crawl.ts:186-332`); template removal and the yielded documents are `crawlPuller` (`packages/memory/src/ingest/connector-crawl.ts:357-428`); a page with no sections is reported at `packages/memory/src/ingest/connector-crawl.ts:370-380`. URL identity is `normalizeCrawlUrl` (`packages/memory/src/ingest/crawl-policy.ts:38-65`).
 
 </details>
 
@@ -833,7 +894,7 @@ The recalled record cites `UID=9f2c-kestrel-review`, with the channel `connector
 
 - **Do I/O.** For a source you must fetch, write a puller.
 - **Choose a chunker.** Every segment goes through the prose chunker; your segment boundaries are the lever.
-- **Name a tenant.** The binding is in the spec, which the connector never sees.
+- **Name a tenant.** The binding is in the spec, which the connector does not see.
 
 <details>
 <summary>Source</summary>
@@ -894,7 +955,7 @@ Source: `examples/docs/memory/ingestion/directory-puller.ts#L8-L40` · Tested by
 
 1. Recorded on the feed receipt, so a sync can be grouped by kind.
 2. The file name is the key: the document id is `acme-docs::<name>`.
-3. The tenant for the whole feed. The puller never sees it.
+3. The tenant for the whole feed. The puller does not see it.
 4. A failed document keeps its error; the others are written.
 
 Output (checked in CI):
@@ -927,16 +988,16 @@ Every refusal is a `MemoryIngestError` with a stable `code`, and a refused inges
 | `MEMING_EMPTY_SOURCE` | A connector found no segments: a table with no data rows, an HTML page with no content, an empty text file |
 | `MEMING_UNREADABLE_SOURCE` | A PDF with no text or under 85% legible, over a budget, or offered as text; binary offered as text; a source with neither bytes nor text; a PDF with no readable page tree; a database adapter whose result has no `rows` array |
 | `MEMING_UNSUPPORTED_SOURCE` | No connector in the list accepts the source |
-| `MEMING_WRITE_BLOCKED` | The `writeGate` option's gate refused a chunk, before the replace step; `details` names the `chunkIndex` and the detectors in `blockedBy` |
+| `MEMING_WRITE_BLOCKED` | The `writeGate` option's gate refused a chunk, before the replace step; `details` names the `chunkIndex` and the detectors in `blockedBy`. A secret in a stored field (id, title, tags, source URI, metadata read with its key, heading path, participant name), in the text read whole or in its normalized view refuses the whole call before any chunk is screened; `details` names the `field` class and the detectors, not the value. A detector that throws refuses the same way. The ingest copies a document and its chunks once, first, and screens and writes that copy, with or without a gate; a Proxy, an own getter or setter, a `Date`, a typed array, a `Set`, a `Map`, a custom iterable, a document that is not an object or an object-valued id or provenance field is refused with a `snapshot-*` reason in `blockedBy`. A conversation field that reads differently on a second read, or differently as the ingest reads it, is refused with `blockedBy: ["field-screen-shape"]` ([Screening chunks](/docs/omega/memory/ingestion-options#screening-chunks-writegate)) |
 
 In a feed, a refused document becomes a failed entry in the receipt and the sync continues. The feed itself throws for an invalid spec or binding, before it pulls. An error the puller raises, such as a failed query, ends the sync: the documents written before it stay, and the receipt has `ok: false`, a failed `(pull)` entry and a warning naming the puller.
 
-The exception to "writes nothing": re-ingest keeps the old records until every new chunk is stored. A `modelStage` that throws fails before anything is written, and a `put` that throws erases the chunks this ingest already stored, then rethrows. That erase is best effort, so a store that also fails it keeps those chunks beside the old document. The store refuses a record whose metadata would not survive JSON, such as `NaN` in `extra`, with a plain `Error`.
+The exception to "writes nothing": re-ingest removes the old records only after every new chunk is stored. A `modelStage` that throws fails before anything is written, and a `put` that throws erases the chunks this ingest already stored, then rethrows. That erase is best effort, so a store that also fails it keeps those chunks beside the old document. The store refuses a record whose metadata would not survive JSON, such as `NaN` in `extra`, with a plain `Error`.
 
 <details>
 <summary>Source</summary>
 
-The codes are `MemoryIngestErrorCode` (`packages/memory/src/ingest/types.ts:32-39`). The feed catches per document at `packages/memory/src/ingest/source-pull.ts:261-271`, and an error of the pull loop itself at `packages/memory/src/ingest/source-pull.ts:273-279`; the receipt is `ok` only with no failure (`packages/memory/src/ingest/source-pull.ts:291`). Re-ingest extracts every chunk first (`packages/memory/src/ingest/pipeline.ts:220-232`), finds the previous generation (`packages/memory/src/ingest/pipeline.ts:249-256`), writes chunk by chunk with a rollback on a failed `put` (`packages/memory/src/ingest/pipeline.ts:505-518`), and erases the old chunks last (`packages/memory/src/ingest/pipeline.ts:300`). The store's persistability check is `assertPersistableMemoryRecord` (`packages/memory/src/stores/memory.ts:9015-9032`).
+The codes are `MemoryIngestErrorCode` (`packages/memory/src/ingest/types.ts:33-40`). The feed catches per document at `packages/memory/src/ingest/source-pull.ts:261-271`, and an error of the pull loop itself at `packages/memory/src/ingest/source-pull.ts:273-279`; the receipt is `ok` only with no failure (`packages/memory/src/ingest/source-pull.ts:291`). Re-ingest extracts every chunk first (`packages/memory/src/ingest/pipeline.ts:933-945`), finds the previous generation (`packages/memory/src/ingest/pipeline.ts:962-969`), writes chunk by chunk with a rollback on a failed `put` (`packages/memory/src/ingest/pipeline.ts:1247-1259`), and erases the old chunks last (`packages/memory/src/ingest/pipeline.ts:1040`). The store's persistability check is `assertPersistableMemoryRecord` (`packages/memory/src/stores/memory.ts:10960-10977`).
 
 </details>
 
@@ -949,8 +1010,8 @@ The codes are `MemoryIngestErrorCode` (`packages/memory/src/ingest/types.ts:32-3
 - The only database adapter that ships is `nodeSqliteClient`; other drivers need a `MemoryDatabaseClient` you write.
 - `title` on a source spec or a pulled source is not stored on any record.
 - `ingestMemorySource` does not check `spec.id` or `spec.actor`: an empty string is accepted and stored. Only a missing `actor` is refused, by the store's own check.
-- A connector's output always goes through the prose chunker, so `chunking.format` and `chunking.formatAware` have no effect on `ingestMemorySource`.
-- Ingested content is screened by default: a chunk holding a detected secret pattern refuses the document and personal data is masked. Poisoning is flagged, not refused. `writeGate: false` turns this screen off; the store still screens on `put` unless it was built with `writeGate: false` too. See [known issues](/docs/omega/help/known-issues#some-memory-writes-are-not-screened).
+- A connector's output goes through the prose chunker, so `chunking.format` and `chunking.formatAware` have no effect on `ingestMemorySource`.
+- Ingested content is screened by default: a chunk holding a detected secret pattern refuses the document and personal data is masked. Stored fields (id, title, tags, source URI, metadata with its keys, headings, participant names), the text whole and a normalized view of the text that joins split credentials are screened for secrets too. Poisoning is flagged, not refused. `writeGate: false` turns this screen off; the store still screens on `put` unless it was built with `writeGate: false` too. See [known issues](/docs/omega/help/known-issues#some-memory-writes-are-not-screened).
 - Re-ingest erases old chunks from the operation log only on a store with `redactMemoryOperations`; elsewhere their text stays in the log.
 
 </Warning>
@@ -993,4 +1054,4 @@ how ingested chunks are ranked.
 
 ---
 
-*Generated from `docs/public-docs/memory/ingestion.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/memory/ingestion.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

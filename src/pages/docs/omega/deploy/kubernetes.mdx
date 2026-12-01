@@ -27,7 +27,7 @@ sourcePath: "docs/public-docs/deploy/kubernetes.md"
 
 - **One process is enough.** Run [the CLI in Docker](/docs/omega/deploy/docker) or [host it yourself](/docs/omega/deploy/self-hosting).
 - **A few processes on one host.** A SQLite lease store does it ([Run several nodes](/docs/omega/deploy/multinode)).
-- **You want the hosted Omega server.** These manifests run the reference node, not the server of the hosted Future AGI product ([Open core](/docs/omega/concepts/open-core)).
+- **You want the managed Omega server.** These manifests run the reference node, not the server in the Future AGI cloud ([Open core](/docs/omega/concepts/open-core)).
 
 ## Before you start
 
@@ -89,7 +89,7 @@ The one setting that must differ between replicas is the node id. The Deployment
 
 <CodeBlock title={"examples/multinode/deploy/k8s/30-node-deployment.yaml"} language="yaml">
 
-```yaml title="examples/multinode/deploy/k8s/30-node-deployment.yaml#L162-L188"
+```yaml title="examples/multinode/deploy/k8s/30-node-deployment.yaml#L162-L197"
       containers:
         - name: node
           # Built from examples/multinode/deploy/Dockerfile and side-loaded with `kind load docker-image`.
@@ -107,6 +107,15 @@ The one setting that must differ between replicas is the node id. The Deployment
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            # The bind host is 0.0.0.0, so the node REFUSES TO START without a bearer token. It comes
+            # from a Secret the prover generates per run (synthetic); nothing committed holds it.
+            # For your own cluster: `kubectl -n omega-multinode create secret generic omega-node-auth
+            # --from-literal=OMEGA_NODE_TOKEN="$(openssl rand -hex 32)"`.
+            - name: OMEGA_NODE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: omega-node-auth
+                  key: OMEGA_NODE_TOKEN
             # Surfaced for operators reading logs; not used for ownership.
             - name: OMEGA_POD_NODE_NAME
               valueFrom:
@@ -123,7 +132,7 @@ The one setting that must differ between replicas is the node id. The Deployment
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/multinode/deploy/k8s/30-node-deployment.yaml#L162-L188`
+Source: `examples/multinode/deploy/k8s/30-node-deployment.yaml#L162-L197`
 
 </div>
 
@@ -150,7 +159,7 @@ For a managed database, pass `--set lease.postgres.enabled=false --set lease.exi
 <details>
 <summary>Source</summary>
 
-The pull policy and the node id: `examples/multinode/deploy/k8s/30-node-deployment.yaml:162-188`. The schema job runs `createTenantLeasePostgresStore`, whose opening creates the tables (`examples/multinode/deploy/k8s/20-lease-schema-job.yaml:33-73`). The chart's Secret name falls back to one it creates when `lease.existingSecret` is empty (`examples/multinode/deploy/helm/omega-multinode-node/templates/secret.yaml:1-22`).
+The pull policy and the node id: `examples/multinode/deploy/k8s/30-node-deployment.yaml:162-197`. The schema job runs `createTenantLeasePostgresStore`, whose opening creates the tables (`examples/multinode/deploy/k8s/20-lease-schema-job.yaml:33-73`). The chart's Secret name falls back to one it creates when `lease.existingSecret` is empty (`examples/multinode/deploy/helm/omega-multinode-node/templates/secret.yaml:1-22`).
 
 </details>
 
@@ -178,6 +187,7 @@ Deployment omega-node: 3 replicas of omega-multinode-node:k8s
   readiness and liveness probes: 2 on /healthz; node state: an emptyDir per pod
 variables the node does not read: none
 Helm defaults: replicaCount 3, lease.ttlMs 30000, lease.renewIntervalMs 10000, lease.postgres.enabled true
+Helm run store: runStore.urlSecretRef.name "", runStore.urlSecretRef.key OMEGA_STUDIO_RUN_STORE_URL, read by omega serve as OMEGA_STUDIO_RUN_STORE_URL
 ```
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
@@ -194,7 +204,7 @@ On your cluster, send one write for a tenant to each pod from the proof client. 
 for ip in $(kubectl -n omega-multinode get pods -l app.kubernetes.io/name=omega-node \
     -o jsonpath='{.items[*].status.podIP}'); do
   kubectl -n omega-multinode exec omega-proof-client -- node -e \
-    "fetch('http://$ip:8080/tenants/acme/work',{method:'POST',body:'{}'}).then(async r=>console.log(r.status,await r.text()))"
+    "fetch('http://$ip:8080/tenants/acme/work',{method:'POST',body:'{}',headers:{authorization:'Bearer '+process.env.OMEGA_NODE_TOKEN}}).then(async r=>console.log(r.status,await r.text()))"
 done
 ```
 
@@ -220,11 +230,14 @@ Delete the owning pod with `kubectl delete pod`: it releases its leases on `SIGT
 
 | Setting | Value | Why |
 | --- | --- | --- |
-| `OMEGA_NODE_ID` | the pod's `metadata.name` | Unique per live pod, so two pods never share an owner id |
+| `OMEGA_NODE_ID` | the pod's `metadata.name` | Unique per live pod, so two pods do not share an owner id |
 | `OMEGA_LEASE_TTL_MS`, `OMEGA_LEASE_RENEW_MS` | `6000`, `2000` | A short TTL for a demonstration; a crashed pod's tenants wait this long |
 | `OMEGA_PORT`, `OMEGA_BIND_HOST` | `8080`, `0.0.0.0` | Services and probes reach the pod on its IP, not its loopback |
 | `OMEGA_STATE_DIR` | `/var/lib/omega-node`, an `emptyDir` | Each pod's own claims ledger; a replacement pod has a new id and starts empty |
 | `OMEGA_LEASE_PG` | from the Secret | The one lease store every pod shares |
+| `OMEGA_NODE_TOKEN` | from the `omega-node-auth` Secret | The bearer token every request must carry; pods bind `0.0.0.0`, so they refuse to start without it |
+
+The manifests do not commit a token. Create the Secret before you apply them, with a value you generate: `kubectl -n omega-multinode create secret generic omega-node-auth --from-literal=OMEGA_NODE_TOKEN="$(openssl rand -hex 32)"`. The Helm chart makes its own `<release>-omega-multinode-node-auth` Secret with a random token and keeps it across upgrades; set `auth.existingSecret` to use one you manage. The pods serve plain HTTP inside the cluster: terminate TLS at your ingress or mesh, or mount a certificate and pass `--tls-cert` and `--tls-key`.
 
 The Secret holds demonstration credentials in plain text. Replace it with a Secret you manage, and replace the one-replica Postgres, which has no backups, with a database you run for production. The lease store's durability matters: a store that loses its data issues token 1 again.
 
@@ -245,12 +258,16 @@ The Secret holds demonstration credentials in plain text. Replace it with a Secr
 | `resources`, `nodeSelector`, `tolerations`, `podAnnotations` | empty | Passed to the pod spec as given |
 | `terminationGracePeriodSeconds` | `15` | How long Kubernetes waits after `SIGTERM` |
 | `nameOverride`, `fullnameOverride` | empty | The names of the chart's objects |
+| `runStore.urlSecretRef.name`, `runStore.urlSecretRef.key` | empty, `OMEGA_STUDIO_RUN_STORE_URL` | A Secret you manage that holds a `postgres://` run store URL under that key. The pod gets it as `OMEGA_STUDIO_RUN_STORE_URL` |
+| `runStore.url` | empty | Refused when set, because a run store URL carries a password |
 
 - **The lease store.** Set one of `lease.existingSecret`, `lease.connectionString` or `lease.postgres.enabled`; with none of them, rendering fails with `no lease control plane: …`. Prefer `existingSecret` for anything real: `connectionString` and the bundled Postgres's `password` end up in your values file.
 - **`lease.ttlMs` and `lease.renewIntervalMs`** are the node's `OMEGA_LEASE_TTL_MS` and `OMEGA_LEASE_RENEW_MS`. The TTL is how long a crashed pod's tenants go unserved; the fencing token, not the TTL, keeps writes safe.
 - **`schemaJob.enabled`** creates the tables once, before the pods start, and makes each pod wait for them. With it off, each pod creates the tables when it opens the store, and the store serialises that with a Postgres advisory lock.
 - **`podAntiAffinity: required`** leaves pods `Pending` on a cluster with fewer nodes than replicas.
 - **The schema Job's name** carries the release revision, because a Job cannot be changed after it is created, so every `helm upgrade` makes a new one.
+- **`runStore.urlSecretRef`** passes a Postgres run store URL from a Secret you manage as `OMEGA_STUDIO_RUN_STORE_URL`, the variable `omega serve` reads. The reference node keeps no runs and does not read it. Run `kubectl create namespace omega` first if it does not exist. Put the URL in a file only you can read, and create the Secret from it with `kubectl -n omega create secret generic omega-run-store --from-file=OMEGA_STUDIO_RUN_STORE_URL=<file>`. Then add `--set-string runStore.urlSecretRef.name=omega-run-store` to `helm install`.
+- **Check the run store env** with `helm template omega examples/multinode/deploy/helm/omega-multinode-node --set-string runStore.urlSecretRef.name=omega-run-store`. The node container lists `OMEGA_STUDIO_RUN_STORE_URL` with a `secretKeyRef` and no `value`. If rendering stops with `runStore.url is refused: …`, move the URL into the Secret and unset `runStore.url`.
 
 <details>
 <summary>values.yaml</summary>
@@ -259,7 +276,7 @@ The Secret holds demonstration credentials in plain text. Replace it with a Secr
 
 <CodeBlock title={"examples/multinode/deploy/helm/omega-multinode-node/values.yaml"} language="yaml">
 
-```yaml title="examples/multinode/deploy/helm/omega-multinode-node/values.yaml#L18-L56"
+```yaml title="examples/multinode/deploy/helm/omega-multinode-node/values.yaml#L18-L67"
 replicaCount: 3
 
 image:
@@ -271,6 +288,17 @@ image:
 
 nameOverride: ""
 fullnameOverride: ""
+
+# Bearer-token authentication. The nodes bind 0.0.0.0 in a pod, so they REFUSE TO START without a
+# token, and every endpoint except a minimal /healthz needs `Authorization: Bearer <token>`.
+auth:
+  # Production path: a Secret you manage, carrying key `secretKey`.
+  existingSecret: ""
+  secretKey: OMEGA_NODE_TOKEN
+  # Demo path: used when existingSecret is empty. Left empty, the chart generates a random token
+  # on first install and KEEPS it across upgrades (it reads the live Secret back). Retrieve it with:
+  #   kubectl get secret <release>-omega-multinode-node-auth -o jsonpath='{.data.OMEGA_NODE_TOKEN}' | base64 -d
+  token: ""
 
 lease:
   # The shared control plane. EVERY replica must point at the SAME one - that is what makes them one
@@ -305,7 +333,7 @@ lease:
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/multinode/deploy/helm/omega-multinode-node/values.yaml#L18-L56`
+Source: `examples/multinode/deploy/helm/omega-multinode-node/values.yaml#L18-L67`
 
 </div>
 
@@ -313,7 +341,7 @@ Not run by CI, as above.
 
 <CodeBlock title={"examples/multinode/deploy/helm/omega-multinode-node/values.yaml"} language="yaml">
 
-```yaml title="examples/multinode/deploy/helm/omega-multinode-node/values.yaml#L60-L72"
+```yaml title="examples/multinode/deploy/helm/omega-multinode-node/values.yaml#L71-L83"
 schemaJob:
   enabled: true
 
@@ -333,7 +361,31 @@ podAnnotations: {}
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/multinode/deploy/helm/omega-multinode-node/values.yaml#L60-L72`
+Source: `examples/multinode/deploy/helm/omega-multinode-node/values.yaml#L71-L83`
+
+</div>
+
+Not run by CI, as above.
+
+<CodeBlock title={"examples/multinode/deploy/helm/omega-multinode-node/values.yaml"} language="yaml">
+
+```yaml title="examples/multinode/deploy/helm/omega-multinode-node/values.yaml#L85-L93"
+# The Postgres run store, for an image that runs `omega serve`. The reference node keeps no runs and
+# does not read it. Set `urlSecretRef.name` to a Secret you manage that holds a `postgres://` URL under
+# `urlSecretRef.key`; the pod gets it as OMEGA_STUDIO_RUN_STORE_URL, the variable serve reads.
+# `url` exists only to be refused: a run store URL carries a password, so it belongs in a Secret.
+runStore:
+  url: ""
+  urlSecretRef:
+    name: ""
+    key: OMEGA_STUDIO_RUN_STORE_URL
+```
+
+</CodeBlock>
+
+<div class="omega-code-caption text-xs -mt-3 mb-4">
+
+Source: `examples/multinode/deploy/helm/omega-multinode-node/values.yaml#L85-L93`
 
 </div>
 
@@ -342,7 +394,7 @@ Source: `examples/multinode/deploy/helm/omega-multinode-node/values.yaml#L60-L72
 <details>
 <summary>Source</summary>
 
-The values and their defaults: `examples/multinode/deploy/helm/omega-multinode-node/values.yaml:18-72`. The Postgres store takes an advisory lock around its setup (`packages/core/src/harness-os/tenant-lease/postgres-store.ts:143-167`). The guards: `examples/multinode/deploy/helm/omega-multinode-node/templates/_helpers.tpl:51-66`. The anti-affinity choices: `examples/multinode/deploy/helm/omega-multinode-node/templates/deployment.yaml:65-83`. The Job name: `examples/multinode/deploy/helm/omega-multinode-node/templates/schema-job.yaml:31-36`. `check-manifests.test.ts` checks these defaults and guard messages.
+The values and their defaults: `examples/multinode/deploy/helm/omega-multinode-node/values.yaml:18-83`. The Postgres store takes an advisory lock around its setup (`packages/core/src/harness-os/tenant-lease/postgres-store.ts:143-167`). The guards: `examples/multinode/deploy/helm/omega-multinode-node/templates/_helpers.tpl:51-66`. The anti-affinity choices: `examples/multinode/deploy/helm/omega-multinode-node/templates/deployment.yaml:65-83`. The Job name: `examples/multinode/deploy/helm/omega-multinode-node/templates/schema-job.yaml:31-36`. `check-manifests.test.ts` checks these defaults and guard messages. The run store env: `examples/multinode/deploy/helm/omega-multinode-node/templates/deployment.yaml:152-161`, and its guards: `examples/multinode/deploy/helm/omega-multinode-node/templates/_helpers.tpl:78-88`. Serve reads that variable (`packages/agent-server/src/deploy/local-run-store.ts:24`, `packages/cli/src/serve-command.ts:50`). `check-manifests.test.ts` renders the chart with `helm template` when `helm` is on `PATH`.
 
 </details>
 
@@ -359,7 +411,7 @@ The values and their defaults: `examples/multinode/deploy/helm/omega-multinode-n
 <details>
 <summary>Source</summary>
 
-`examples/multinode/deploy/k8s/30-node-deployment.yaml:106-122` sets the rollout strategy and the grace period; `examples/multinode/deploy/k8s/30-node-deployment.yaml:192-218` sets the probes and the `emptyDir`; `examples/multinode/deploy/k8s/10-postgres.yaml:102-112` gives Postgres its volume. The node's shutdown, claims ledger and resumed writes are in [Run several nodes with tenant leases](/docs/omega/deploy/multinode#how-it-behaves-under-failure).
+`examples/multinode/deploy/k8s/30-node-deployment.yaml:106-122` sets the rollout strategy and the grace period; `examples/multinode/deploy/k8s/30-node-deployment.yaml:201-227` sets the probes and the `emptyDir`; `examples/multinode/deploy/k8s/10-postgres.yaml:102-112` gives Postgres its volume. The node's shutdown, claims ledger and resumed writes are in [Run several nodes with tenant leases](/docs/omega/deploy/multinode#how-it-behaves-under-failure).
 
 </details>
 
@@ -372,6 +424,10 @@ The values and their defaults: `examples/multinode/deploy/helm/omega-multinode-n
 | `Error: … replicaCount must be >= 1 …` from `helm` | `replicaCount` is 0 | Set it to 1 or more |
 | `Error: … no lease control plane: …` from `helm` | No lease store is configured | Set `lease.existingSecret`, `lease.connectionString` or `lease.postgres.enabled=true` |
 | `Error: … lease.renewIntervalMs (…) must be well under lease.ttlMs (…) …` from `helm` | The renew interval is not below the TTL | Lower `lease.renewIntervalMs` |
+| `Error: … runStore.url is refused: …` from `helm` | A run store URL is set inline in the values | Put the URL in a Secret, set `runStore.urlSecretRef.name`, and unset `runStore.url` |
+| `Error: … runStore.urlSecretRef.key is empty …` from `helm` | A Secret is named with no key | Set `runStore.urlSecretRef.key`, or leave its default `OMEGA_STUDIO_RUN_STORE_URL` |
+| `Error: … runStore.urlSecretRef.name must be a string …` from `helm` | `--set` read the Secret name as a number or a boolean | Pass the name with `--set-string` |
+| Pods stay in `CreateContainerConfigError` | The Secret `runStore.urlSecretRef.name` names is not in the namespace | Create it in the release's namespace |
 | Writes through `omega-node-lb` often answer `409 lease_held` | A ClusterIP Service spreads requests over all pods, and only one owns each tenant | Send the request to the pod the refusal names, through a router of your own |
 
 <details>
@@ -388,6 +444,7 @@ The values and their defaults: `examples/multinode/deploy/helm/omega-multinode-n
 - Tenants are not placed or rebalanced: scaling out moves no tenant that already has an owner.
 - The bundled Postgres has one replica, no backups and a password in plain text.
 - `prove-three-replicas.mjs` fails while it builds the image, before it starts a container.
+- `runStore.urlSecretRef` sets a variable the reference node does not read, and no check on this page runs `omega serve` from the chart.
 
 </Warning>
 
@@ -411,4 +468,4 @@ the lease store, manager and router in your own code.
 
 ---
 
-*Generated from `docs/public-docs/deploy/kubernetes.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/deploy/kubernetes.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

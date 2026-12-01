@@ -38,8 +38,9 @@ Five failed eval cases about shipping go in. The loop curates them into a cohort
 
 <CodeBlock title={"examples/docs/gaps/gap-learn/loop/smallest.ts"} language="ts">
 
-```ts title="examples/docs/gaps/gap-learn/loop/smallest.ts#L4-L52"
+```ts title="examples/docs/gaps/gap-learn/loop/smallest.ts#L4-L83"
 import {
+  agent,
   createOmegaSelfLearningLoopEchoEvaluator,
   runOmegaSelfLearningLoop,
   type LearningExperience
@@ -69,23 +70,53 @@ export async function main() {
     failedCase("Can I track my parcel?", "tracking link in your email"),
     failedCase("Do you ship abroad?", "EU only")
   ];
+  const evaluate = createOmegaSelfLearningLoopEchoEvaluator("gpt-4o-mini");
+  const passRate = new Map<string, number>(); // held-out pass rate per model, read back below
+  const gatePolicy = { maxRegressions: 0, minNetImprovement: 1 }; // the defaults, made explicit
   const receipt = await runOmegaSelfLearningLoop({
     experiences,
     baseModel: "gpt-4o-mini",
     policy: { minRowsPerCapability: 5, minTotalRows: 5 },
     holdoutRatio: 0.4,
-    deps: { evaluate: createOmegaSelfLearningLoopEchoEvaluator("gpt-4o-mini") },
+    gate: gatePolicy,
+    deps: {
+      evaluate: async (rows, model) => {
+        const results = await evaluate(rows, model);
+        passRate.set(model, Object.values(results).filter((r) => r.passed).length / rows.length);
+        return results;
+      }
+    },
     rowOptions: { createdAt: "2026-09-27T09:00:00.000Z" },
     at: "2026-09-27T09:00:00.000Z"
   });
 
   const { provenance, gate } = receipt;
+  const dryRun = "dry run: echo trainer, no model"; // the echo trainer and evaluator call no model
+  console.log(dryRun);
   console.log(`${receipt.stage} / ${receipt.outcome}, mode ${receipt.selectedAdaptationMode}`);
   const { trainRowIds, holdoutRowIds } = provenance;
   console.log(`train ${trainRowIds.length}, held out ${holdoutRowIds.length}`);
   console.log(`held-out: ${gate?.improved.length} improved, ${gate?.regressed.length} regressed`);
   console.log(`trained by ${receipt.trainerResult?.trainerId}`);
   console.log(`rollback to ${provenance.rollbackModelId}`);
+
+  const capability = receipt.readiness.readyCapabilities.join(", ");
+  const rate = (model?: string) => (passRate.get(model ?? "") ?? 0).toFixed(2);
+  const rates = `${rate(receipt.baseModel)} -> ${rate(receipt.candidateModelId)}`;
+  const passed = gate?.decision === "promote";
+  console.log(passed
+    ? `improved: ${capability} held-out pass rate ${rates} (${gate?.comparedTasks} rows) (${dryRun})`
+    : `improved: none, ${capability} held-out pass rate ${rates} (${gate?.comparedTasks} rows), refused (${dryRun})`);
+  const regressions = gate?.regressed.length ?? 0;
+  const net = gate?.netImprovement ?? 0;
+  const { maxRegressions, minNetImprovement } = gatePolicy;
+  console.log(`gate: held-out promotion gate ${passed ? "pass" : "refuse"} (regressions ${regressions} ` +
+    `${regressions <= maxRegressions ? "<=" : ">"} maxRegressions ${maxRegressions}, net ` +
+    `${net >= 0 ? "+" : ""}${net} ${net >= minNetImprovement ? ">=" : "<"} minNetImprovement ${minNetImprovement})`);
+  const restored = agent({ name: "Shipping desk", instructions: "Answer shipping questions.",
+    model: provenance.rollbackModelId });
+  console.log(`rollback: agent({ ..., model: "${restored.spec.model}" }) -> serves base model ` +
+    `${restored.spec.model} again (prior to candidate ${receipt.candidateModelId})`);
   return receipt;
 }
 ```
@@ -94,7 +125,7 @@ export async function main() {
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/docs/gaps/gap-learn/loop/smallest.ts#L4-L52`
+Source: `examples/docs/gaps/gap-learn/loop/smallest.ts#L4-L83`
 
 </div>
 
@@ -108,11 +139,15 @@ Source: `examples/docs/gaps/gap-learn/loop/smallest.ts#L4-L52`
 Output (checked in CI):
 
 ```text
+dry run: echo trainer, no model
 gated / promoted, mode memory/prompt/policy
 train 3, held out 2
 held-out: 2 improved, 0 regressed
 trained by omega-echo-trainer/v0
 rollback to gpt-4o-mini
+improved: shipping held-out pass rate 0.00 -> 1.00 (2 rows) (dry run: echo trainer, no model)
+gate: held-out promotion gate pass (regressions 0 <= maxRegressions 0, net +2 >= minNetImprovement 1)
+rollback: agent({ ..., model: "gpt-4o-mini" }) -> serves base model gpt-4o-mini again (prior to candidate gpt-4o-mini:omega-echo-e1b87fba9fb4d14c)
 ```
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
@@ -120,6 +155,8 @@ rollback to gpt-4o-mini
 Output checked in CI
 
 </div>
+
+The output ends with what improved, which gate passed and how to roll back: put the base model back in your agent's `model`.
 
 `EchoOmegaTrainer`, the default trainer, trains nothing: it names a candidate after a fingerprint of the training file, so a dry run is repeatable. The loop still ran every step for real: curation, the split, the training file, the gate and the loop record `runOmegaSelfLearningLoop` returns.
 
@@ -148,7 +185,7 @@ Each step is a function you can also call on its own:
 <details>
 <summary>Source</summary>
 
-`packages/core/src/self-learning-loop.ts:598-997`.
+`packages/core/src/self-learning-loop.ts:610-1009`.
 
 </details>
 
@@ -225,7 +262,7 @@ Inside the loop, the cluster comes from the cohort: an `output.contains` judge m
 <details>
 <summary>Source</summary>
 
-`packages/core/src/adaptation-selector.ts:146-261`, `packages/core/src/self-learning-loop.ts:1175-1212`.
+`packages/core/src/adaptation-selector.ts:146-261`, `packages/core/src/self-learning-loop.ts:1187-1224`.
 
 </details>
 
@@ -237,7 +274,7 @@ A trainer takes the training file (JSON lines, train rows only) and a base model
 - `OpenAiFineTuneTrainer` uploads the file (multipart/form-data, as the Files API takes) and starts a fine-tune job through the fetch client you pass, such as the global `fetch`.
 - Your own object with `trainerId` and `train(input)`, for any other fine-tune service.
 
-A new job has no trained model yet, so the OpenAI trainer returns the job id as the candidate, with `status: "pending"`:
+A new job has no trained model at that point, so the OpenAI trainer returns the job id as the candidate, with `status: "pending"`:
 
 <CodeBlock title={"examples/docs/gaps/gap-learn/loop/openai-trainer.ts"} language="ts">
 
@@ -273,7 +310,7 @@ Source: `examples/docs/gaps/gap-learn/loop/openai-trainer.ts#L4-L19`
 
 <Callout type="error" title={"Caution"}>
 
-With a real key and the global `fetch`, this starts a fine-tune job on your OpenAI account, which is billed. By default `train()` returns once the job is created. Pass `waitForCompletion: true` (or `{ intervalMs, timeoutMs, signal }`) to poll the job until it ends: the candidate is then the trained model, a failed or cancelled job throws, and a job still running at `timeoutMs` comes back pending with `waitTimedOut: true`.
+With a real key and the global `fetch`, this starts a fine-tune job on your OpenAI account, which is billed. By default `train()` returns once the job is created. Pass `waitForCompletion: true` (or `{ intervalMs, timeoutMs, signal }`) to poll. On success, `train()` returns the trained model as the candidate; on failure or cancellation, it throws. At `timeoutMs`, a running job returns pending with `waitTimedOut: true`.
 
 </Callout>
 
@@ -286,7 +323,7 @@ With a real key and the global `fetch`, this starts a fine-tune job on your Open
 
 ## Gate on held-out tasks
 
-The loop runs your evaluator on the held-out rows twice, for the base model and for the candidate, and hands both results to `createOmegaAdaptationPromotionGate`. A task that passed before and fails now is a regression. By default one regression refuses the candidate, and at least one net improvement is required:
+The loop runs your evaluator on the held-out rows twice, for the base model and for the candidate, and hands both results to `createOmegaAdaptationPromotionGate`. A task that the base model passes and the candidate fails is a regression. By default one regression refuses the candidate, and at least one net improvement is required:
 
 <CodeBlock title={"examples/docs/gaps/gap-learn/loop/gates.ts"} language="ts">
 
@@ -321,7 +358,7 @@ Source: `examples/docs/gaps/gap-learn/loop/gates.ts#L3-L22`
 
 </div>
 
-1. Two tasks fixed, one that used to pass now broken.
+1. Two tasks fixed, and one that the base model passed is broken in the candidate.
 2. Allowing one regression lets the net win of 1 through.
 
 Output (checked in CI):
@@ -420,12 +457,12 @@ Output checked in CI
 
 </div>
 
-Pass the set to the loop as `replaySet`, with a `replayEvaluate`. The loop replays it only after its own gate says promote, and always strictly: one failed old task refuses the candidate. The complex example below scores the old tasks while the loop evaluates the candidate.
+Pass the set to the loop as `replaySet`, with a `replayEvaluate`. The loop replays the set only after its gate says promote. Any failed replay task disqualifies the candidate. The complex example below scores the old tasks while the loop evaluates the candidate.
 
 <details>
 <summary>Source</summary>
 
-`packages/core/src/self-learning-replay-gate.ts:140-182`, `packages/core/src/self-learning-replay-gate.ts:282-426`, `packages/core/src/self-learning-loop.ts:836-860`.
+`packages/core/src/self-learning-replay-gate.ts:140-182`, `packages/core/src/self-learning-replay-gate.ts:282-426`, `packages/core/src/self-learning-loop.ts:848-872`.
 
 </details>
 
@@ -495,7 +532,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`packages/core/src/negative-learning-store.ts:128-180`, `packages/core/src/negative-learning-store.ts:244-324`, `packages/core/src/self-learning-loop.ts:663-694`.
+`packages/core/src/negative-learning-store.ts:130-182`, `packages/core/src/negative-learning-store.ts:246-341`, `packages/core/src/self-learning-loop.ts:675-706`.
 
 </details>
 
@@ -570,7 +607,7 @@ Output checked in CI
 
 </div>
 
-For one bad answer rather than a whole loop, `attributeRun` ranks the memories, skill adapters and routes the run depended on, and `proposeRollback` turns one of them into a single rollback proposal that is never applied for you ([Observability](/docs/omega/production/observability#attributeruninput)).
+For a single bad answer, `attributeRun` ranks the memories, skill adapters and routes the run used. `proposeRollback` proposes rolling back one of them; you decide whether to apply it ([Observability](/docs/omega/production/observability#attributeruninput)).
 
 <details>
 <summary>Source</summary>
@@ -655,7 +692,7 @@ Output checked in CI
 
 ## Admit skills from verified work
 
-`admitSkillFromTrajectory` turns a verified run into a signed skill, and admits it only when the skill reproduces held-out examples it never saw. A trajectory without a passing verification is not mined. The examples are split: most go into the skill's instructions, and the rest are run through your executor and graded. Once a candidate is extracted, the decision, admit or refuse, goes into the promotion ledger. Only an admitted skill is signed and stored.
+`admitSkillFromTrajectory` turns a verified run into a signed skill, and admits it only when the skill reproduces held-out examples that are kept out of its instructions. A trajectory without a passing verification is not mined. The examples are split: most go into the skill's instructions, and the rest are run through your executor and graded. Once a candidate is extracted, the decision, admit or refuse, goes into the promotion ledger. Only an admitted skill is signed and stored.
 
 `buildSkillAdapter` binds a skill's data to a weight adapter and promotes it only when `promoteIf` says so. `composeSkillAdapters` composes only promoted adapters for the same base model:
 
@@ -829,7 +866,7 @@ In `@future-agi/omega-bench`, `feedWeakTaskOutcomesToLearning` does the first fo
 <details>
 <summary>Source</summary>
 
-`packages/core/src/benchmark-learning-bridge.ts:67-103`, `packages/core/src/learning.ts:6845-6853`, `packages/core/src/workflow-dispatch-policy-receipts.ts:61-105`, `packages/core/src/workflow-dispatch-policy-receipts.ts:177-209`, `packages/bench/src/weak-task-feeder.ts:63-88`.
+`packages/core/src/benchmark-learning-bridge.ts:67-103`, `packages/core/src/learning.ts:7012-7020`, `packages/core/src/workflow-dispatch-policy-receipts.ts:61-105`, `packages/core/src/workflow-dispatch-policy-receipts.ts:177-209`, `packages/bench/src/weak-task-feeder.ts:63-88`.
 
 </details>
 
@@ -1085,7 +1122,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`packages/core/src/self-learning-loop.ts:601-607`, `packages/core/src/self-learning-loop.ts:857-860`, `packages/core/src/trainer.ts:342-353`, `packages/core/src/skill-trajectory-pipeline.ts:245-313`.
+`packages/core/src/self-learning-loop.ts:613-619`, `packages/core/src/self-learning-loop.ts:869-872`, `packages/core/src/trainer.ts:342-353`, `packages/core/src/skill-trajectory-pipeline.ts:245-313`.
 
 </details>
 
@@ -1096,9 +1133,8 @@ Output checked in CI
 - Nothing runs the loop on a schedule, and nothing deploys a promoted candidate: the loop returns a record, and you adopt the model.
 - `EchoOmegaTrainer` and the default adapter trainer make no weights. `OpenAiFineTuneTrainer` waits for the job only with `waitForCompletion`, and then by polling, not by webhook.
 - An archived refusal from the replay gate is stored with `gateDecision: "promote"` and the immediate gate's reasons, not the replay's; read the loop record for why it was refused.
-- `FileOmegaNegativeLearningStore` reads its file once per handle and rewrites it whole: when two handles record refusals, only the last writer's entries are kept, and a handle does not see refusals written after its first read. Use one handle per file.
 - `computeLifelongRetention` counts a capability a replay found regressed as forgotten, even when the loop refused that candidate and the deployed model still has it.
-- A benchmark lesson never becomes a weak-task row: it has no failed judge. It feeds the learning engine's review queue instead.
+- A benchmark lesson does not become a weak-task row in any case: it has no failed judge. It feeds the learning engine's review queue instead.
 - `OmegaReplayEvaluator` is synchronous; score the old tasks before the gate asks.
 
 </Warning>
@@ -1106,7 +1142,7 @@ Output checked in CI
 <details>
 <summary>Source</summary>
 
-`packages/core/src/trainer.ts:272-289`, `packages/core/src/negative-learning-store.ts:160-180`, `packages/core/src/negative-learning-store.ts:266-324`, `packages/core/src/lifelong-retention.ts:232-251`, `packages/core/src/learning-dataset.ts:93-106`, `packages/core/src/self-learning-replay-gate.ts:49-51`.
+`packages/core/src/trainer.ts:272-289`, `packages/core/src/negative-learning-store.ts:162-182`, `packages/core/src/negative-learning-store.ts:272-341`, `packages/core/src/lifelong-retention.ts:232-251`, `packages/core/src/learning-dataset.ts:93-106`, `packages/core/src/self-learning-replay-gate.ts:49-51`.
 
 </details>
 
@@ -1156,4 +1192,4 @@ tools the agent writes and tests for itself.
 
 ---
 
-*Generated from `docs/public-docs/production/learning-loop.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/production/learning-loop.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*

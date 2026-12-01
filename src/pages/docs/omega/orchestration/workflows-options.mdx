@@ -21,12 +21,17 @@ Every step builder takes an id and, last, an options object: `inputStep(id?, opt
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
+| `cache` | `AgentWorkflowNode["cache"]` | No | — | Opt in to input-keyed output reuse: `app.runWorkflow` uses the app's node cache, and a runner you build needs a `nodeCache`. |
 | `label` | `string` | No | — | A display label for the step. |
 | `description` | `string` | No | — | A description of the step. |
 | `input` | `string` \| `number` \| `boolean` \| `null` \| `JsonValue[]` \| `{ [key: string]: JsonValue }` | No | — | A fixed input for the step, used instead of the previous steps' output. Strings may contain `{{path}}` placeholders into the run's state, such as `{{input}}` or `{{nodes.research.content}}`. |
 | `inputFrom` | `string` | No | — | A path into the run's state to take the step's input from, such as `nodes.research.content`. It wins over `input`. |
-| `retry` | `JsonObject` | No | — | How often to retry a failing step: `{ maxAttempts, backoffMs }`, with `maxAttempts` from 1 to 10 (default 1, no retry) and `backoffMs` from 0 to 30000 (default 0). |
+| `retry` | `OmegaWorkflowRetryOptions` \| `JsonObject` | No | — | How a failing step is retried: `maxAttempts` from 1 to 10 (default 1, no retry), `backoffMs` from 0 to 30000 (default 0; a value outside the range is clamped), `backoffFactor` of at least 1 that multiplies the wait for each retry (default 1, a constant wait), `maxIntervalMs` that caps the wait (default 30000), `jitter` that spreads each wait from zero to its value (default `true` when `backoffFactor` is above 1, else `false`) and `retryOn`, a function that gets the error and returns `true` to retry it. A throw in `retryOn` stops the retries. A cancelled run and a run limit are not retried. A `backoffFactor`, `maxIntervalMs`, `jitter` or `retryOn` of another type or range is a TypeError. |
 | `config` | `JsonObject` | No | — | Extra settings merged into the step's `config`. The step's own options win over keys set here. |
+| `reduce` | `AgentWorkflowNode["reduce"]` | No | — | Join reducers for the step's input, by key: `append`, `merge`, `sum`, `last` or `messages`, or a function in a workflow defined in code. Each matched incoming step's output adds to its keys, in edge declaration order, and the step receives only the declared keys. `input` and `inputFrom` still win. |
+| `defer` | `boolean` | No | — | `true` holds the step, once it is ready, until a round in which no other step would start. Send instances count as other steps, and a run that pauses at an approval or a wait does not run it before the resume. A held approval, wait, agent, child workflow or map step is released ahead of the other held steps. `false` or omitted keeps today's order. |
+
+`cache` opts a step into input-keyed output reuse; `app.runWorkflow` uses the app's node cache and a runner you build needs a `nodeCache`. It is unset by default, and without either option the step executes normally. Set `cache: {}` for work whose output is determined by the resolved step input, or supply `key` to choose the input key and `ttlMs` to limit its lifetime; by default the key hashes canonical JSON input and entries do not expire. Keys also include the workflow and node ids, and a hit skips execution and records `cached: true`, so leave caching off when effects must run again or other state affects the result. Key or lookup errors follow the step's retry policy and can fail it; only successful, non-waiting outputs without a failed tool result are stored, and write errors are ignored unless the run was aborted. `packages/core/src/framework.ts:1348-1349`, `packages/core/src/framework.ts:5527-5542`, `packages/core/src/workflow.ts:215-221`, `packages/core/src/workflow.ts:2122-2196`, `packages/core/src/workflow.ts:2401-2411`, `packages/core/src/workflow-node-cache.ts:36-54`.
 
 #### `input` and `inputFrom`
 
@@ -111,7 +116,9 @@ Source: `examples/docs/orchestration/workflows/options/omega-workflow-step-optio
 1. Up to 3 attempts in all, 20 ms apart.
 2. The default is one attempt: the first error fails the run.
 
-`retry: { maxAttempts, backoffMs }` runs a step again when it throws, or when its tool call fails and `failOnError` is not `false`. It does not when the run was cancelled, or when the step's agent run reached its runtime's `maxModelCalls` or `toolCallLimits` ([Limit model and tool calls](/docs/omega/components/middleware-and-wrappers#limit-model-and-tool-calls)). `maxAttempts` counts every attempt and is clamped to 1–10; `backoffMs` is clamped to 0–30,000 ms. The runner also reads `maxAttempts`, `retries` and `backoffMs` set directly in `config`. Each retry emits `workflow.step.retrying` with the error, and the step records `attempts`.
+`retry: { maxAttempts, backoffMs }` runs a step again when it throws, or when its tool call fails and `failOnError` is not `false`. It does not when the run was cancelled, or when the step's agent run, or the child run of a `workflow` or `map` step, reached its runtime's `maxModelCalls` or `toolCallLimits` ([Limit model and tool calls](/docs/omega/components/middleware-and-wrappers-limits#limit-model-and-tool-calls)). `maxAttempts` counts every attempt and is clamped to 1–10; `backoffMs` is clamped to 0–30,000 ms. `backoffFactor` (at least 1, default 1) multiplies the wait for each retry, so `{ backoffMs: 100, backoffFactor: 2 }` waits 100, 200, 400 ms; `maxIntervalMs` (default 30,000) caps every wait; and `jitter` waits a random time from zero to the computed wait, on by default when `backoffFactor` is above 1 and off otherwise. With none of the three set, the wait stays `backoffMs`. `retryOn` is a function that gets the error and returns `true` to retry it; any other return, or a throw, stops the retries and the step fails with that error. It is asked only for errors the step would retry, so a cancelled run and a run limit do not reach it. It lives on the step node, not in `config`. A `backoffFactor`, `maxIntervalMs`, `jitter` or `retryOn` of another type or range is a TypeError when the step is built. The runner also reads `maxAttempts`, `retries` and `backoffMs` set directly in `config`. Each retry emits `workflow.step.retrying` with the error, and the step records `attempts`.
+
+A failed one-key model request that may have been sent ends the retrying before `retryOn` is asked: a `OneKeyGatewayOutcomeUnknownError`, or a failure the gateway reported as dispatched, unknown or final, at the top of the error or in its `cause` chain or `errors`, including the error a step's tool threw. Another attempt could send the request a second time, so a `retryOn` of your own can stop more retries but cannot add this one. A failure the gateway reported as not sent retries as usual, and so does an error with no one-key evidence. The attempts of one step share one record of the one-key model requests they start. When an attempt fails after it started a request that the gateway reported as dispatched, unknown or final, or that has no answer yet, the step runs once, even when that request succeeded or your code caught its failure and threw an error of its own.
 
 Retry only steps whose effect is safe to repeat: an attempt that failed after its side effect happened runs the side effect again. An error thrown by your `onEvent` handler after a step finished is not a failed attempt and is never retried.
 
@@ -144,14 +151,30 @@ Source: `examples/docs/orchestration/workflows/options/omega-workflow-step-optio
 1. The step's own option.
 2. `config` holds any node setting. Its `resumeKey` loses to the step option above; `timeoutMs` is kept as given.
 
-`label` and `description` are kept on the node for display and traces. An agent step's `description` becomes the objective of the task recorded when work is handed to it. `config` is merged into the node's `config` first, and the step's own options are written over it. Use it for settings no builder option covers, such as a tool step's `sandbox` policy or `timeoutMs`. `timeoutMs` does not stop a step: it is handed to tool steps as a duration budget, as [AgentWorkflowRunInput](#agentworkflowruninput) shows.
+`label` and `description` are kept on the node for display and traces. An agent step's `description` becomes the objective of the task recorded when work is handed to it. `config` is merged into the node's `config` first, and the step's own options are written over it. Use it for settings no builder option covers, such as a tool step's `sandbox` policy or `timeoutMs`. `timeoutMs` is the step's run limit when `config.timeout` sets none, and a tool step also receives it as a duration budget, as [AgentWorkflowRunInput](#agentworkflowruninput) shows.
 
 <details>
 <summary>Source</summary>
 
-The common options become node config: `packages/core/src/framework.ts:4683-4705`. Templates and paths: `packages/core/src/workflow.ts:2168-2190`, `packages/core/src/workflow-scheduling.ts:122-140`. Retry: `packages/core/src/workflow.ts:1963-1972`, `packages/core/src/workflow.ts:903-941`. A tool step's sandbox from config: `packages/core/src/workflow.ts:2264-2296`. The task objective: `packages/core/src/workflow.ts:1657-1659`.
+The common options become node config: `packages/core/src/framework.ts:5544-5552`. Templates and paths: `packages/core/src/workflow.ts:4741-4762`, `packages/core/src/workflow-scheduling.ts:197-215`. Retry: `packages/core/src/workflow.ts:4076-4093`, `packages/core/src/workflow.ts:2157-2340`. A tool step's sandbox from config: `packages/core/src/workflow.ts:4836-4868`. The task objective: `packages/core/src/workflow.ts:3436-3438`.
 
 </details>
+
+#### `reduce`
+
+`reduce` sets how a step joins the outputs of the steps before it, key by key. Every step that ran and reached it over a matched edge, other than a loop edge, must output an object, and the step receives an object with only the keys you declare. `append` concatenates arrays, `merge` shallow-merges objects with the later step winning, `sum` adds numbers, `last` takes the last value present, and `messages` merges message arrays by `id`. Contributions follow the order the edges are declared, never the order the steps finish. In a workflow defined in code, a key can also take a function that turns the list of values into one JSON value; a parsed or saved workflow refuses functions.
+
+Without `reduce`, a step reached from one step gets that step's output as it is, and one reached from several gets `{ inputs: [...] }`, as before. `input` and `inputFrom` still win over `reduce`. An unknown reducer name makes `defineWorkflow` throw, and a value of the wrong type fails the step with `Workflow reducer type mismatch.`
+
+#### `defer`
+
+`defer` is a field of `OmegaWorkflowStepOptions`, so every step builder takes it: `agentStep`, `toolStep`, `waitStep`, `approvalStep`, `subworkflowStep` and `mapStep` list it in their own tables below. It is a boolean. When omitted, or `false`, a ready step starts in the round it becomes ready.
+
+`defer: true` holds the step once it is ready. It starts in a round where no other step would start. Use it for a summary, an audit or a cleanup step that sits beside branches of different lengths, a loop or a `Send` fan-out. Each `Send` instance counts as another step, so the held step waits for all of them.
+
+A held approval, wait, agent, child workflow or map step is released ahead of the other held steps. This keeps a deferred step from running beside a pending approval. A run that stops at an approval or a wait that is not deferred does not run the held step before the resume.
+
+A value that is not `true` or `false` throws a `TypeError` such as `toolStep: defer must be true or false.` when you build the step. [Run a step last: defer](/docs/omega/orchestration/workflows-execution#run-a-step-last-defer) shows a run and its rounds.
 
 ### OmegaAgentWorkflowStepOptions
 
@@ -160,12 +183,20 @@ The common options become node config: `packages/core/src/framework.ts:4683-4705
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `inline` | `boolean` | No | — | Stores the whole agent spec in the step instead of its id, so the workflow carries the agent with it and the agent is not registered on the app. |
+| `outputKey` | `string` | No | — | The workflow `state` channel this step's answer (its `content`) is written to when the step succeeds. The channel must be declared with a `last`, `append` or `messages` reducer. |
+| `handoffs` | `"route"` | No | — | `"route"` sends a handoff the agent returns to the one next step that runs the target agent, in place of the step's usual edges. A target that is no such next step fails the step. |
+| `onError` | `AgentWorkflowErrorHandler` | No | — | Handles the step's failure after its last attempt: return `{ goto, update }` to continue at a compensation step, or `undefined` to let the failure stand. See `AgentWorkflowErrorHandler`. It lives on the step, so a JSON copy of the workflow drops it; an `"error"` edge is JSON and still routes. A non-function is a TypeError. |
+| `cache` | `AgentWorkflowNode["cache"]` | No | — | Opt in to input-keyed output reuse: `app.runWorkflow` uses the app's node cache, and a runner you build needs a `nodeCache`. |
 | `label` | `string` | No | — | A display label for the step. |
 | `description` | `string` | No | — | A description of the step. |
 | `input` | `string` \| `number` \| `boolean` \| `null` \| `JsonValue[]` \| `{ [key: string]: JsonValue }` | No | — | A fixed input for the step, used instead of the previous steps' output. Strings may contain `{{path}}` placeholders into the run's state, such as `{{input}}` or `{{nodes.research.content}}`. |
 | `inputFrom` | `string` | No | — | A path into the run's state to take the step's input from, such as `nodes.research.content`. It wins over `input`. |
-| `retry` | `JsonObject` | No | — | How often to retry a failing step: `{ maxAttempts, backoffMs }`, with `maxAttempts` from 1 to 10 (default 1, no retry) and `backoffMs` from 0 to 30000 (default 0). |
+| `retry` | `OmegaWorkflowRetryOptions` \| `JsonObject` | No | — | How a failing step is retried: `maxAttempts` from 1 to 10 (default 1, no retry), `backoffMs` from 0 to 30000 (default 0; a value outside the range is clamped), `backoffFactor` of at least 1 that multiplies the wait for each retry (default 1, a constant wait), `maxIntervalMs` that caps the wait (default 30000), `jitter` that spreads each wait from zero to its value (default `true` when `backoffFactor` is above 1, else `false`) and `retryOn`, a function that gets the error and returns `true` to retry it. A throw in `retryOn` stops the retries. A cancelled run and a run limit are not retried. A `backoffFactor`, `maxIntervalMs`, `jitter` or `retryOn` of another type or range is a TypeError. |
 | `config` | `JsonObject` | No | — | Extra settings merged into the step's `config`. The step's own options win over keys set here. |
+| `reduce` | `AgentWorkflowNode["reduce"]` | No | — | Join reducers for the step's input, by key: `append`, `merge`, `sum`, `last` or `messages`, or a function in a workflow defined in code. Each matched incoming step's output adds to its keys, in edge declaration order, and the step receives only the declared keys. `input` and `inputFrom` still win. |
+| `defer` | `boolean` | No | — | `true` holds the step, once it is ready, until a round in which no other step would start. Send instances count as other steps, and a run that pauses at an approval or a wait does not run it before the resume. A held approval, wait, agent, child workflow or map step is released ahead of the other held steps. `false` or omitted keeps today's order. |
+
+`cache` lets you reuse an agent step's successful output for the same resolved input instead of running the agent again. It is unset by default; set `cache: {}` only for input-determined work and supply the runner's `nodeCache`, otherwise the agent still runs normally. The default key hashes canonical JSON input, entries have no expiry unless you set `ttlMs`, and you can supply `key` when you need a different input key; the agent's handoff approval gate still runs before lookup. A key or lookup error follows the step's retry policy and can fail it; cache write errors are ignored unless the run was aborted. `packages/core/src/framework.ts:1348-1349`, `packages/core/src/framework.ts:1383-1406`, `packages/core/src/framework.ts:4173-4187`, `packages/core/src/framework.ts:5531-5542`, `packages/core/src/workflow.ts:215-221`, `packages/core/src/workflow.ts:2122-2196`, `packages/core/src/workflow.ts:2401-2411`, `packages/core/src/workflow-node-cache.ts:36-54`.
 
 #### `inline`
 
@@ -204,9 +235,31 @@ Source: `examples/docs/orchestration/workflows/options/omega-agent-workflow-step
 1. The node holds the whole agent spec, and the `defineWorkflow` result carries no agents.
 2. `byId.workflow` is the bare graph: its node names `triage`, which this app does not know, so the step fails with `Workflow node triage references unknown agent: triage`.
 
-Without `inline`, the node holds `agentId`, and the agent travels beside the graph in the `defineWorkflow` result, which `app.runWorkflow` registers. That is enough while you run the result. Set `inline: true` when the bare graph must run on its own: saved to a file for `omega workflow run`, stored in a run store and resumed elsewhere, or handed to another runner. An inline agent is not registered on the app; its tool objects still are, and its `agent()` guardrail checks still run ([Security: guardrails](/docs/omega/production/security#guardrails)).
+Without `inline`, the node holds `agentId`, and the agent travels beside the graph in the `defineWorkflow` result, which `app.runWorkflow` registers. That is enough while you run the result. Set `inline: true` when the bare graph must run on its own: saved to a file for `omega workflow run`, stored in a run store and resumed elsewhere, or handed to another runner. An inline agent is not registered on the app; its tool objects still are, and its `agent()` guardrail checks still run ([Security: guardrails](/docs/omega/production/security-guardrails#guardrails)).
 
 An agent step that names no agent at all runs the runner's only agent, and fails with `requires config.agent or config.agentId` when there are several; see [AgentWorkflowRunnerOptions](#agentworkflowrunneroptions).
+
+#### `outputKey`
+
+`outputKey` names a channel of the workflow's shared `state`, which `defineWorkflow({ state })` declares. When the step succeeds, its answer, the `content` of its output, is written to that channel. Steps that finish in the same round write in the order they are declared, not the order they finish. A later step reads it with `inputFrom: "state"`, or with `{{state.draft}}` in `input` for a channel named `draft`.
+
+The channel's reducer decides the write. A `last` channel takes the answer as its value. An `append` channel adds it as one item. A `messages` channel adds `{ id, role: "assistant", content }`, where `id` is the agent run's id. The step's own output does not change.
+
+Only the key you declare writes. The model never picks a channel, and an `omegaCommand` inside the answer changes no state. A step that fails, is blocked by a guardrail or waits writes nothing. A resumed failed round or a fork never applies the write twice. Without `outputKey`, the step writes no state, as before.
+
+Validation refuses the workflow before any step starts, so `defineWorkflow` and a run throw. It does so when `outputKey` is set on another kind of step, the workflow declares no `state`, the channel is not declared, or its reducer is `merge` or `sum`. Each refusal carries a stable `code`: `output_key_not_agent`, `output_key_without_state`, `output_key_undeclared`, `output_key_reducer`, or `output_key_invalid` for an empty key.
+
+#### `handoffs`
+
+`handoffs: "route"` lets an agent step pass the work on. When the agent returns a handoff, the run goes only to the next step that runs the target agent, in place of the steps its edges and conditions would pick. That step's input is `{ toAgentId, reason, payload? }`, and the agent step's own output keeps the request under `handoff`. The target must be the agent of exactly one step this step has an edge to. Any other target fails the step without a retry and runs none of its next steps, with `metadata.failure` set to `handoff_target_not_successor` or `handoff_target_ambiguous`. Loop bounds and approval gates still apply.
+
+An agent that returns no handoff follows its edges as usual. Without `handoffs`, a returned handoff is ignored, as before.
+
+#### Refusal record (`metadata.refusal`)
+
+A failed step records `metadata.refusal: { kind }` when core raised the refusal that stopped it. `"policy"` covers a guardrail block, model refusal, tool denial the provider cannot honor, gateway permission denial, rejected required approval, or contract policy rejection. `"setup"` covers key, model, provider, contract-readiness and guardrail configuration refusals, including disabled managed credential injection. Core identifies these errors by object identity. An error from a tool or its error handler does not acquire a kind by matching the message, class, `name` or `code`.
+
+A `workflow` or `map` step carries the terminal child's refusal. A failed run exposes the terminal value as `run.refusal` and `run.metadata.refusal`; caller metadata does not supply either. The failed step keeps its field through checkpoint, resume and storage. A refusal superseded by a retry or failed error handler can instead leave `metadata.refusalObserved: true` on the step. This marker hides withheld file names but does not identify the terminal reason.
 
 ### OmegaToolWorkflowStepOptions
 
@@ -216,12 +269,18 @@ An agent step that names no agent at all runs the runner's only agent, and fails
 | --- | --- | --- | --- | --- |
 | `arguments` | `JsonObject` | No | — | The arguments the tool is called with. |
 | `failOnError` | `boolean` | No | `true` | Whether a failed tool result fails the workflow. Set it to `false` to continue with the failed result as the step's output. |
+| `onError` | `AgentWorkflowErrorHandler` | No | — | Handles the step's failure after its last attempt; see `OmegaAgentWorkflowStepOptions.onError`. |
+| `cache` | `AgentWorkflowNode["cache"]` | No | — | Opt in to input-keyed output reuse: `app.runWorkflow` uses the app's node cache, and a runner you build needs a `nodeCache`. |
 | `label` | `string` | No | — | A display label for the step. |
 | `description` | `string` | No | — | A description of the step. |
 | `input` | `string` \| `number` \| `boolean` \| `null` \| `JsonValue[]` \| `{ [key: string]: JsonValue }` | No | — | A fixed input for the step, used instead of the previous steps' output. Strings may contain `{{path}}` placeholders into the run's state, such as `{{input}}` or `{{nodes.research.content}}`. |
 | `inputFrom` | `string` | No | — | A path into the run's state to take the step's input from, such as `nodes.research.content`. It wins over `input`. |
-| `retry` | `JsonObject` | No | — | How often to retry a failing step: `{ maxAttempts, backoffMs }`, with `maxAttempts` from 1 to 10 (default 1, no retry) and `backoffMs` from 0 to 30000 (default 0). |
+| `retry` | `OmegaWorkflowRetryOptions` \| `JsonObject` | No | — | How a failing step is retried: `maxAttempts` from 1 to 10 (default 1, no retry), `backoffMs` from 0 to 30000 (default 0; a value outside the range is clamped), `backoffFactor` of at least 1 that multiplies the wait for each retry (default 1, a constant wait), `maxIntervalMs` that caps the wait (default 30000), `jitter` that spreads each wait from zero to its value (default `true` when `backoffFactor` is above 1, else `false`) and `retryOn`, a function that gets the error and returns `true` to retry it. A throw in `retryOn` stops the retries. A cancelled run and a run limit are not retried. A `backoffFactor`, `maxIntervalMs`, `jitter` or `retryOn` of another type or range is a TypeError. |
 | `config` | `JsonObject` | No | — | Extra settings merged into the step's `config`. The step's own options win over keys set here. |
+| `reduce` | `AgentWorkflowNode["reduce"]` | No | — | Join reducers for the step's input, by key: `append`, `merge`, `sum`, `last` or `messages`, or a function in a workflow defined in code. Each matched incoming step's output adds to its keys, in edge declaration order, and the step receives only the declared keys. `input` and `inputFrom` still win. |
+| `defer` | `boolean` | No | — | `true` holds the step, once it is ready, until a round in which no other step would start. Send instances count as other steps, and a run that pauses at an approval or a wait does not run it before the resume. A held approval, wait, agent, child workflow or map step is released ahead of the other held steps. `false` or omitted keeps today's order. |
+
+`cache` lets you reuse a tool step's successful output for the same resolved input without calling the tool again. It is unset by default; set `cache: {}` with a runner `nodeCache` only for input-determined calls whose effects you do not need repeated, and leave it unset when arguments or external state can change independently of that input. Without a store the tool runs normally, and a failed tool result is not stored even when `failOnError: false` lets the step succeed. A key or cache lookup error follows the step's retry policy and can fail it, while cache write errors are ignored unless the run was aborted. `packages/core/src/framework.ts:1348-1349`, `packages/core/src/framework.ts:1408-1421`, `packages/core/src/framework.ts:4189-4204`, `packages/core/src/framework.ts:5531-5542`, `packages/core/src/workflow.ts:2122-2196`, `packages/core/src/workflow.ts:2401-2411`.
 
 #### `arguments`
 
@@ -299,7 +358,7 @@ A tool call fails when the tool throws, its arguments break its schema, or no to
 <details>
 <summary>Source</summary>
 
-`toolStep`: `packages/core/src/framework.ts:3387-3402`. The tool step at run time, its arguments and `failOnError`: `packages/core/src/workflow.ts:1194-1269`. `agentStep` and `inline`: `packages/core/src/framework.ts:3377-3385`, `packages/core/src/workflow.ts:1333-1350`.
+`toolStep`: `packages/core/src/framework.ts:4189-4204`. The tool step at run time, its arguments and `failOnError`: `packages/core/src/workflow.ts:2678-2829`. `agentStep` and `inline`: `packages/core/src/framework.ts:4173-4187`, `packages/core/src/workflow.ts:3024-3046`.
 
 </details>
 
@@ -309,14 +368,19 @@ A tool call fails when the tool throws, its arguments break its schema, or no to
 | --- | --- | --- | --- | --- |
 | `resumeKey` | `string` | No | — | The key the resume value is looked up under, in the run's `metadata.workflowResumes`. When absent, the step id. |
 | `reason` | `string` | No | — | Why the run is waiting, recorded on the waiting state. |
+| `cache` | `AgentWorkflowNode["cache"]` | No | — | Opt in to input-keyed output reuse: `app.runWorkflow` uses the app's node cache, and a runner you build needs a `nodeCache`. |
 | `label` | `string` | No | — | A display label for the step. |
 | `description` | `string` | No | — | A description of the step. |
 | `input` | `string` \| `number` \| `boolean` \| `null` \| `JsonValue[]` \| `{ [key: string]: JsonValue }` | No | — | A fixed input for the step, used instead of the previous steps' output. Strings may contain `{{path}}` placeholders into the run's state, such as `{{input}}` or `{{nodes.research.content}}`. |
 | `inputFrom` | `string` | No | — | A path into the run's state to take the step's input from, such as `nodes.research.content`. It wins over `input`. |
-| `retry` | `JsonObject` | No | — | How often to retry a failing step: `{ maxAttempts, backoffMs }`, with `maxAttempts` from 1 to 10 (default 1, no retry) and `backoffMs` from 0 to 30000 (default 0). |
+| `retry` | `OmegaWorkflowRetryOptions` \| `JsonObject` | No | — | How a failing step is retried: `maxAttempts` from 1 to 10 (default 1, no retry), `backoffMs` from 0 to 30000 (default 0; a value outside the range is clamped), `backoffFactor` of at least 1 that multiplies the wait for each retry (default 1, a constant wait), `maxIntervalMs` that caps the wait (default 30000), `jitter` that spreads each wait from zero to its value (default `true` when `backoffFactor` is above 1, else `false`) and `retryOn`, a function that gets the error and returns `true` to retry it. A throw in `retryOn` stops the retries. A cancelled run and a run limit are not retried. A `backoffFactor`, `maxIntervalMs`, `jitter` or `retryOn` of another type or range is a TypeError. |
 | `config` | `JsonObject` | No | — | Extra settings merged into the step's `config`. The step's own options win over keys set here. |
+| `reduce` | `AgentWorkflowNode["reduce"]` | No | — | Join reducers for the step's input, by key: `append`, `merge`, `sum`, `last` or `messages`, or a function in a workflow defined in code. Each matched incoming step's output adds to its keys, in edge declaration order, and the step receives only the declared keys. `input` and `inputFrom` still win. |
+| `defer` | `boolean` | No | — | `true` holds the step, once it is ready, until a round in which no other step would start. Send instances count as other steps, and a run that pauses at an approval or a wait does not run it before the resume. A held approval, wait, agent, child workflow or map step is released ahead of the other held steps. `false` or omitted keeps today's order. |
 | `expiresAfterMs` | `number` | No | — | How long after the step starts waiting it expires, in milliseconds. The waiting state records the time as `expiresAt`, and a resume that brings no answer keeps it. |
 | `onExpire` | `"fail"` \| `{ value: JsonValue }` | No | `"fail"` | What the step does once expired: `{ value }` answers it with `value` (a wait step's value, or an approval step's decision, such as `false`; on an approval step, `null` rejects), and `"fail"` fails the step. Needs `expiresAfterMs`. |
+
+`cache` reuses a completed wait step's output for the same resolved input, so a hit skips checking for a new resume value. It is unset by default; leave it unset when each run must wait for its own answer, because the default key uses input rather than resume metadata. Set `cache: {}` with a runner `nodeCache` only when reusing the answer is intended; waiting results are not stored, and without a store the step runs normally. A key or cache lookup error follows the step's retry policy and can fail it, while cache write errors are ignored unless the run was aborted. `packages/core/src/framework.ts:1348-1349`, `packages/core/src/framework.ts:1423-1432`, `packages/core/src/framework.ts:4210-4219`, `packages/core/src/framework.ts:5527-5542`, `packages/core/src/workflow.ts:2122-2196`, `packages/core/src/workflow.ts:2503-2519`.
 
 <CodeBlock title={"examples/docs/orchestration/workflows/options/omega-wait-workflow-step-options/resume-key.ts"} language="ts">
 
@@ -367,21 +431,33 @@ A wait step without a value in the run input's `metadata.workflowResumes[resumeK
 | --- | --- | --- | --- | --- |
 | `approvalId` | `string` | No | — | The key the decision is looked up under, in the run's `metadata.workflowApprovals`. When absent, the step id. |
 | `reason` | `string` | No | — | Why approval is needed, recorded on the waiting state. |
-| `required` | `boolean` | No | `true` | Whether the run waits for a decision. When `false` and no decision is given, the step counts as approved. |
+| `required` | `boolean` | No | `true` | Whether the run waits for a decision. When `false` and no reviewer decision is given, the step defaults to approved. |
+| `inputSchema` | `JsonObject` | No | — | The JSON Schema a reviewer's edited input must match. With it, a decision `{ approved: true, arguments }` approves with that input (the step output's `input` is the edited value, marked `argumentsEdited`). Without it, an edit is refused like a rejection. |
+| `allowedDecisions` | `("approve" \| "edit" \| "reject")[]` | No | — | Allowed kinds: `approve`, `edit` (approve with `arguments`) and `reject` (including a reviewer `response`). Absent allows all three; a decision outside the list is refused with `metadata.code` `"approval_decision_not_allowed"`. The list applies only to reviewer decisions, not the optional default approval or the expiry's `onExpire` value. |
+| `cache` | `AgentWorkflowNode["cache"]` | No | — | Opt in to input-keyed output reuse: `app.runWorkflow` uses the app's node cache, and a runner you build needs a `nodeCache`. |
 | `label` | `string` | No | — | A display label for the step. |
 | `description` | `string` | No | — | A description of the step. |
 | `input` | `string` \| `number` \| `boolean` \| `null` \| `JsonValue[]` \| `{ [key: string]: JsonValue }` | No | — | A fixed input for the step, used instead of the previous steps' output. Strings may contain `{{path}}` placeholders into the run's state, such as `{{input}}` or `{{nodes.research.content}}`. |
 | `inputFrom` | `string` | No | — | A path into the run's state to take the step's input from, such as `nodes.research.content`. It wins over `input`. |
-| `retry` | `JsonObject` | No | — | How often to retry a failing step: `{ maxAttempts, backoffMs }`, with `maxAttempts` from 1 to 10 (default 1, no retry) and `backoffMs` from 0 to 30000 (default 0). |
+| `retry` | `OmegaWorkflowRetryOptions` \| `JsonObject` | No | — | How a failing step is retried: `maxAttempts` from 1 to 10 (default 1, no retry), `backoffMs` from 0 to 30000 (default 0; a value outside the range is clamped), `backoffFactor` of at least 1 that multiplies the wait for each retry (default 1, a constant wait), `maxIntervalMs` that caps the wait (default 30000), `jitter` that spreads each wait from zero to its value (default `true` when `backoffFactor` is above 1, else `false`) and `retryOn`, a function that gets the error and returns `true` to retry it. A throw in `retryOn` stops the retries. A cancelled run and a run limit are not retried. A `backoffFactor`, `maxIntervalMs`, `jitter` or `retryOn` of another type or range is a TypeError. |
 | `config` | `JsonObject` | No | — | Extra settings merged into the step's `config`. The step's own options win over keys set here. |
+| `reduce` | `AgentWorkflowNode["reduce"]` | No | — | Join reducers for the step's input, by key: `append`, `merge`, `sum`, `last` or `messages`, or a function in a workflow defined in code. Each matched incoming step's output adds to its keys, in edge declaration order, and the step receives only the declared keys. `input` and `inputFrom` still win. |
+| `defer` | `boolean` | No | — | `true` holds the step, once it is ready, until a round in which no other step would start. Send instances count as other steps, and a run that pauses at an approval or a wait does not run it before the resume. A held approval, wait, agent, child workflow or map step is released ahead of the other held steps. `false` or omitted keeps today's order. |
 | `expiresAfterMs` | `number` | No | — | How long after the step starts waiting it expires, in milliseconds. The waiting state records the time as `expiresAt`, and a resume that brings no answer keeps it. |
 | `onExpire` | `"fail"` \| `{ value: JsonValue }` | No | `"fail"` | What the step does once expired: `{ value }` answers it with `value` (a wait step's value, or an approval step's decision, such as `false`; on an approval step, `null` rejects), and `"fail"` fails the step. Needs `expiresAfterMs`. |
+
+#### inputSchema and allowedDecisions
+
+- `inputSchema`: optional JSON Schema validating edited approval arguments before execution (default unset; invalid edits are refused).
+- `allowedDecisions`: explicit allowlist of permitted approval decision kinds (`approve`, `deny`, `edit`, `respond`; default unset allows standard decisions; unlisted decisions are refused).
+
+`cache` lets you reuse a completed approval step's output for the same resolved input, bypassing the approval step's decision lookup on a hit. It is unset by default; leave it unset when each run needs a fresh decision, because the default key uses input rather than approval metadata. To opt in, supply `cache: {}` and the runner's `nodeCache`; waiting results are not cached, and without a store the step runs normally. A key or cache lookup error follows the step's retry policy and can fail it, while cache write errors are ignored unless the run was aborted. `packages/core/src/framework.ts:1348-1349`, `packages/core/src/framework.ts:1434-1450`, `packages/core/src/framework.ts:4221-4231`, `packages/core/src/framework.ts:5527-5542`, `packages/core/src/workflow.ts:2122-2196`, `packages/core/src/workflow.ts:2503-2519`.
 
 #### `approvalId` and `reason`
 
 <CodeBlock title={"examples/docs/orchestration/workflows/options/omega-approval-workflow-step-options/decision.ts"} language="ts">
 
-```ts title="examples/docs/orchestration/workflows/options/omega-approval-workflow-step-options/decision.ts#L14-L49"
+```ts title="examples/docs/orchestration/workflows/options/omega-approval-workflow-step-options/decision.ts#L14-L50"
   const flow = defineWorkflow({
     name: "Refund",
     steps: [
@@ -402,7 +478,8 @@ A wait step without a value in the run input's `metadata.workflowResumes[resumeK
     false,
     "approved",
     "not this time",
-    { approved: false, reason: "Duplicate refund.", metadata: { reviewer: "maria" } },
+    { approved: true, reason: "Under the monthly cap.", metadata: { reviewer: "maria" } },
+    { approved: false, reason: "Duplicate refund." },
     { status: "approved" }
   ];
   const outputs = [];
@@ -424,22 +501,23 @@ A wait step without a value in the run input's `metadata.workflowResumes[resumeK
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `examples/docs/orchestration/workflows/options/omega-approval-workflow-step-options/decision.ts#L14-L49` · Tested by: `examples/docs/orchestration/workflows/options/omega-approval-workflow-step-options/decision.test.ts`
+Source: `examples/docs/orchestration/workflows/options/omega-approval-workflow-step-options/decision.ts#L14-L50` · Tested by: `examples/docs/orchestration/workflows/options/omega-approval-workflow-step-options/decision.test.ts`
 
 </div>
 
 1. The key the decision is looked up under, in `metadata.workflowApprovals`; without it, the step id. `omega workflow approve --approval` takes this id.
 2. Each accepted form of decision, resumed from the same waiting checkpoint.
+3. An approved run's output is the approval step's output. No edge out of `refund` routes on the decision, so a rejection fails the run, and its output is `{ error: "Approval refund-over-limit was rejected: <reason>" }` (`... was rejected.` when the decision gives no reason).
 
 | Decision | Reads as |
 | --- | --- |
 | `true`, `false` | approved or rejected |
 | `"approved"` or `"true"` | approved, with the string as `reason` |
 | any other string | rejected, with the string as `reason` |
-| `{ approved, reason, metadata }` | `approved` as given, with `reason` and `metadata` kept |
+| `{ approved, reason, metadata }` | `approved` as given; an approval keeps `reason` and `metadata` |
 | `{ status: "approved" }` or `{ decision: "approved" }` | approved |
 
-The step's output is `{ kind: "approval", approved, reason?, metadata?, input }`. `reason` from the options is the reason shown while the run waits (default `Workflow approval is required.`); the decision's own `reason` is recorded after. The approval queue of a run store lists each waiting approval by `approvalId`.
+The step's output is `{ kind: "approval", approved, reason?, metadata?, input }`. A rejected required approval fails the run (`Approval <approvalId> was rejected: <reason>`) unless an edge out of the step carries a condition, such as `{ path: "output.approved", equals: false }`, that routes the rejection; the failed step's `metadata` is `{ failure: "approval_rejected", approvalId }`, and the decision's own `metadata` is not kept. `reason` from the options is the reason shown while the run waits (default `Workflow approval is required.`); the decision's own `reason` is recorded after. The approval queue of a run store lists each waiting approval by `approvalId`.
 
 #### `required`
 
@@ -475,9 +553,36 @@ Source: `examples/docs/orchestration/workflows/options/omega-approval-workflow-s
 
 With `required: false` and no decision, the step records `approved: true` and the run goes on. Use it for a review you want recorded when someone gives one, and skipped when nobody does. Branching on `output.approved` still works, since a given decision is applied as usual.
 
+#### Who may approve
+
+An approval step whose `config.approvers` lists names takes a decision from `omega workflow approve` only when the CLI user is on the list, and from Studio under `omega serve` only when the caller is on it. `approvalStep` has no option for it, so set it through `config`: `approvalStep("ship", { config: { approvers: ["ana", "release-manager"] } })`.
+
+The CLI user is the OS account name (else `USER`, else `USERNAME`), plus the name in `OMEGA_APPROVER` when it is set. To approve under a team name as well as your login, set it once in your shell: `export OMEGA_APPROVER=release-manager`.
+
+The decision records the `OMEGA_APPROVER` name as `approvedBy` when it is set, else your OS user. On a step whose `approvers` leaves out the `OMEGA_APPROVER` name but lists your OS user, the OS user is recorded. When `approvedBy` is not your OS user, the decision also keeps the OS user as `metadata.osUser`. The `--approver` flag can only pick one of your own names. Without `approvers`, any CLI user may decide.
+
+A refusal leaves the run waiting and unclaimed, and its message names a reason and no one's name:
+
+- `approver_not_cli_identity`: `--approver` is not one of your names, whether or not the step lists approvers.
+- `approver_not_listed`: none of your names is on the list. This holds for `--reject` too.
+- `approver_identity_unknown`: the step lists approvers and you have no name.
+- `approvers_invalid`: `approvers` is not a non-empty list of non-blank names.
+- `approvers_unresolved`: the approval key answers no step of the stored workflow while some step lists approvers, or more than one step reads it and one of them lists approvers. An approval step also reads its own node id, and a key `<step>/<key>` (or `<step>[<n>]/<key>` for a `map` step) reaches that step's child.
+
+A step inside a `workflow` or `map` step is checked against its own list. This is a local identity check, not authentication: `OMEGA_APPROVER` is a name you choose, and anyone who can write the run store can still edit a decision into it ([known issue](/docs/omega/help/known-issues#anyone-who-can-write-the-run-store-can-approve-a-workflow)). Code that resumes a run itself, such as `runner.resume` or a workflow provider's `approve`, does not read the list.
+
+Studio under `omega serve` reads the same list on every route that decides, and the channels too. The caller is the custom-auth user's identity or email, or the `user:<id>` its receipt records; the deployment token is no listed person. An unlisted caller gets 403 `approval_not_allowed` with the refusal `APPROVAL_NOT_ALLOWED`, and the run keeps waiting. An invalid `approvers` value refuses every decision. See [Who may decide](/docs/omega/deploy/approvals#who-may-decide).
+
+<details>
+<summary>Source</summary>
+
+The CLI user, the list check and the refusals: `packages/cli/src/workflow-approver-identity.ts:53-197`; the OS user: `packages/cli/src/workflow-resume-claim.ts:230-243`. `approve` checks before it claims the run: `packages/cli/src/cli-main.ts:4900-4902`.
+
+</details>
+
 #### `expiresAfterMs` and `onExpire`
 
-`expiresAfterMs` gives a wait or approval step a deadline, and `onExpire` the answer it takes once the deadline has passed: `{ value }` (a wait step's value, or an approval step's decision) or `"fail"`, the default. Nothing fires at the deadline itself, so a sweep on a timer resumes the runs past it:
+`expiresAfterMs` gives a wait or approval step a deadline, and `onExpire` the answer it takes once the deadline has passed: `{ value }` (a wait step's value, or an approval step's decision) or `"fail"`, the default. Nothing fires at the deadline itself. A waiting run past its deadline reads as `expired` in `omega workflow list`, `get` and `evidence`, with or without the mark that any store-reading command (`list`, `get`, `approvals`, `resume`, `approve`) writes, and a read runs no step. `omega workflow expire` resumes each run past its deadline under a claim, and `app.expireDueWorkflowRuns(store)` does the same from your code; run either from a timer. This hand loop does the same with `workflowRunsPastExpiry`:
 
 <CodeBlock title={"examples/docs/orchestration/workflows/expiry.ts"} language="ts">
 
@@ -547,12 +652,14 @@ Output checked in CI
 
 </div>
 
-An answer that arrives after the deadline still wins: a step expires only when a resume brings none. `omega workflow resume <runId>` resumes a stored run the same way, and each request `workflowApprovalQueue` returns carries its `expiresAt`. On an approval step, `onExpire: { value: null }` rejects, like `{ value: false }`; a wait step takes `null` as its value. With `onExpire: "fail"`, the step fails with `Wait step <id> expired at <time> with no answer.`, or `Approval step …`. Validation rejects an `expiresAfterMs` that is not a positive number, and an `onExpire` without `expiresAfterMs`.
+This example keeps its run in memory, so no CLI command can read it. [Expired waits](/docs/omega/reference/cli/workflow#expired-waits) saves two expiring runs in a file store and runs `omega workflow list`, `get`, `resume` and `approve` on them. `list --status waiting` includes the expired runs; `--status expired` is refused.
+
+An answer that arrives after the deadline still wins: a step expires only when a resume brings none. `omega workflow resume <runId>` resumes a stored run the same way, `omega workflow expire --dry-run` lists the due runs without resuming them, and each request `workflowApprovalQueue` returns carries its `expiresAt`. On an approval step, `onExpire: { value: null }` rejects, like `{ value: false }`; a wait step takes `null` as its value. With `onExpire: "fail"`, the step fails with `Wait step <id> expired at <time> with no answer.`, or `Approval step …`. Validation rejects an `expiresAfterMs` that is not a positive number, and an `onExpire` without `expiresAfterMs`.
 
 <details>
 <summary>Source</summary>
 
-`waitStep` and `approvalStep`: `packages/core/src/framework.ts:3408-3429`. The wait and approval steps at run time, the key lookup and the decision forms: `packages/core/src/workflow.ts:1815-1943`. The deadline and the default answer: `packages/core/src/workflow-expiry.ts:16-69`, used by the steps at `packages/core/src/workflow.ts:1815-1911`. The expiry options: `packages/core/src/framework.ts:6840-6865`. The sweep helpers: `packages/core/src/workflow-runs.ts:416-444`.
+`waitStep` and `approvalStep`: `packages/core/src/framework.ts:4210-4231`. The wait and approval steps at run time, the key lookup and the decision forms: `packages/core/src/workflow.ts:3786-4042`. The deadline and the default answer: `packages/core/src/workflow-expiry.ts:16-69`, used by the steps at `packages/core/src/workflow.ts:3786-3895`. The expiry options: `packages/core/src/framework.ts:7833-7858`. The sweep helpers: `packages/core/src/workflow-runs.ts:643-671`.
 
 </details>
 
@@ -563,12 +670,19 @@ An answer that arrives after the deadline still wins: a step expires only when a
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `outputFrom` | `string` | No | — | A path into the child's final state to take the step's output from: `output` (the child's result), `nodes.<id>` (one child step's output) or `input`, such as `nodes.lookup.content`. When absent, the step's output is the child's result. |
+| `shareState` | `string[]` | No | — | Channels the child shares with this workflow. The child reads this workflow's committed values for them when it starts, and what it changes in them reduces into this workflow's channels at the step's barrier, by the channel's reducer (a `sum` adds the child's change, an `append` adds the child's items). Each name must be a channel both workflows declare with the same reducer; the child's other channels stay in the child. The step's own output is then `{ output, omegaCommand }`: `output` is what the step would have returned, and the successors receive it. |
+| `persistence` | `"per-invocation"` \| `"per-thread"` \| `"stateless"` | No | — | How the child persists. `"per-invocation"` (the default): each parent run starts the child afresh in the caller's session, and a resume or retry continues it from its checkpoint. `"per-thread"`: the child runs in its own thread, derived from the run's `sessionId` (required) and the step, so its agents' session memory carries over to the next parent run with the same `sessionId`. `"stateless"`: no child checkpoint is kept, a retry starts the child over, and the child cannot contain a wait or approval step. |
+| `cache` | `AgentWorkflowNode["cache"]` | No | — | Opt in to input-keyed output reuse: `app.runWorkflow` uses the app's node cache, and a runner you build needs a `nodeCache`. |
 | `label` | `string` | No | — | A display label for the step. |
 | `description` | `string` | No | — | A description of the step. |
 | `input` | `string` \| `number` \| `boolean` \| `null` \| `JsonValue[]` \| `{ [key: string]: JsonValue }` | No | — | A fixed input for the step, used instead of the previous steps' output. Strings may contain `{{path}}` placeholders into the run's state, such as `{{input}}` or `{{nodes.research.content}}`. |
 | `inputFrom` | `string` | No | — | A path into the run's state to take the step's input from, such as `nodes.research.content`. It wins over `input`. |
-| `retry` | `JsonObject` | No | — | How often to retry a failing step: `{ maxAttempts, backoffMs }`, with `maxAttempts` from 1 to 10 (default 1, no retry) and `backoffMs` from 0 to 30000 (default 0). |
+| `retry` | `OmegaWorkflowRetryOptions` \| `JsonObject` | No | — | How a failing step is retried: `maxAttempts` from 1 to 10 (default 1, no retry), `backoffMs` from 0 to 30000 (default 0; a value outside the range is clamped), `backoffFactor` of at least 1 that multiplies the wait for each retry (default 1, a constant wait), `maxIntervalMs` that caps the wait (default 30000), `jitter` that spreads each wait from zero to its value (default `true` when `backoffFactor` is above 1, else `false`) and `retryOn`, a function that gets the error and returns `true` to retry it. A throw in `retryOn` stops the retries. A cancelled run and a run limit are not retried. A `backoffFactor`, `maxIntervalMs`, `jitter` or `retryOn` of another type or range is a TypeError. |
 | `config` | `JsonObject` | No | — | Extra settings merged into the step's `config`. The step's own options win over keys set here. |
+| `reduce` | `AgentWorkflowNode["reduce"]` | No | — | Join reducers for the step's input, by key: `append`, `merge`, `sum`, `last` or `messages`, or a function in a workflow defined in code. Each matched incoming step's output adds to its keys, in edge declaration order, and the step receives only the declared keys. `input` and `inputFrom` still win. |
+| `defer` | `boolean` | No | — | `true` holds the step, once it is ready, until a round in which no other step would start. Send instances count as other steps, and a run that pauses at an approval or a wait does not run it before the resume. A held approval, wait, agent, child workflow or map step is released ahead of the other held steps. `false` or omitted keeps today's order. |
+
+`cache` reuses the subworkflow step's successful output for the same resolved input instead of running its child workflow. It is unset by default; set `cache: {}` and supply the runner's `nodeCache` only when the child's result is determined by that input and you do not need its effects repeated. Without a store the child runs normally, while a cache hit records `cached: true` without `childRuns`; waiting and failed steps are not stored. A key or lookup error follows the step's retry policy and can fail it, while cache write errors are ignored unless the run was aborted. `packages/core/src/framework.ts:1348-1349`, `packages/core/src/framework.ts:7860-7887`, `packages/core/src/framework.ts:7911-7924`, `packages/core/src/framework.ts:5531-5542`, `packages/core/src/workflow.ts:2122-2196`, `packages/core/src/workflow.ts:2347-2365`, `packages/core/src/workflow.ts:2581-2589`.
 
 #### `input` and `outputFrom`
 
@@ -615,11 +729,56 @@ Source: `examples/docs/orchestration/workflows/options/omega-subworkflow-step-op
 - **Answers.** The parent's `output.waiting` names the parent step as `nodeId`, the `path` down to the waiting step, and the id to answer, prefixed with the step id: `refund/approve`, or `refund/customer-reply` for a wait step's `resumeKey`. Each level of nesting adds its prefix, as in `outer/inner/approve`. The child sees only the answers under its own prefix, so a decision for a parent step named `approve` does not answer the child's.
 - **Several waits.** When the child waits in several places, `output.waiting.pending` lists each one, and the approval queue lists every approval among them. When two or more of them are wait steps, `omega workflow resume --value` needs `--resume-key`; without it, the command refuses and lists their keys.
 - **Resume.** The step records its child run in `childRuns`, with the child's checkpoint while the child waits or has failed. Resuming the parent from its `waiting` or `failed` checkpoint resumes the child from that checkpoint, so a finished child step never runs again. A `retry` of the step resumes the child the same way.
-- **Timeouts and cancels.** A step that fails because its `timeoutMs` fired or the run was cancelled records no `childRuns`. A resume then starts its child from the beginning. A `retry` can too, even while the cancelled child is still finishing its current step ([known issue](/docs/omega/help/known-issues#a-child-workflow-starts-over-after-a-timeout-a-cancel-or-a-crash)).
+- **Timeouts and cancels.** When the step's `timeoutMs` fires or the run is cancelled, the step's `childRuns` hold each child's last checkpoint, and each finished `map` item with its output, so a resume continues each child from it. A `retry` after a timeout waits for the stopped child run to return, then resumes it from its checkpoint. A tool call that ignores its abort signal can still be finishing then, as for any step's `timeoutMs` ([AgentWorkflowRunInput](#agentworkflowruninput)).
 - **Failure.** The step fails with `Workflow step <id> failed in child workflow <child id>: <error>`.
 - **Trace.** The child records its events under its own run id and trace id. Its `workflow.started` event names `parentWorkflowId`, `parentWorkflowRunId`, `parentTraceId` and `parentNodeId` (and `itemIndex` for a map item), and the parent's step events list `childRuns` with each child's ids and status.
-- **Events.** The child's events do not reach the parent's `onEvent`, so a checkpoint saver there sees only the parent's checkpoints. A process that dies while a child runs starts that child again on resume.
+- **Events.** By default, the child's events reach the parent's `onEvent` with their enclosing step paths. The child's checkpoints arrive as `workflow.subgraph.checkpointed`, so a checkpoint saver of `workflow.checkpointed` events there still sees only the parent's checkpoints. A child event's JSON from `agentWorkflowStreamEventToJson` leaves its checkpoint out; the step's `childRuns` keeps what a resume or fork needs. Set `subgraphs: false` to leave child events out.
+- **Crashes.** Each time a running child, or a workflow nested in it, finishes a superstep, the parent stores a copy of its last checkpoint that also holds the step's child runs in `state.inFlightChildRuns`. It reaches `onEvent` as `workflow.checkpointed` and `onCheckpoint` like any checkpoint, but not the run's `checkpoints`. Its JSON from `agentWorkflowStreamEventToJson(event)` leaves the copy out, so save `event.checkpoint` itself or use `onCheckpoint`. If the process dies, resuming from the latest stored checkpoint continues each child after its last finished step; the step a child was running runs again. A `workflow` step whose child had already finished, while other steps of the same superstep still ran, runs its child again from the first step, as any finished step of an unfinished superstep runs again; a finished `map` item keeps its output.
 - **Validation.** The child graph is validated with the parent, with its issues under `$.nodes[<n>].config.workflow`, up to 16 levels deep.
+- **Persistence.** `persistence` changes the session and the resume rules above, as described next.
+
+#### `persistence`
+
+`persistence` chooses how the child persists, like a LangGraph subgraph's `checkpointer`:
+
+- **`"per-invocation"`** (the default) is the behaviour above: each parent run starts the child afresh in the caller's `sessionId`, and a resume or a `retry` continues it from its checkpoint.
+- **`"per-thread"`** runs the child in its own thread: a session derived from the run's `sessionId`, the parent workflow's id and the step id (`derivedChildSessionId`; a map item adds its index). The child's agents' session memory carries over to the next parent run with the same `sessionId`, and is not shared with the parent's other steps. The run needs a `sessionId`; without one the step fails with a `WorkflowChildPersistenceError` (`code: "per_thread_needs_session"`).
+- **`"stateless"`** keeps nothing of the child: its checkpoint is not kept in `childRuns` nor passed to `onCheckpoint`, and a `retry` or resume runs it again from its first step. The child cannot pause: validation refuses a `wait` or `approval` step anywhere inside it (`code: "stateless_child_pauses"`), and any other value fails validation with `code: "child_persistence_invalid"`. A pause validation cannot see, such as a handoff whose policy requires approval, fails the step with a `WorkflowChildPersistenceError` (`code: "stateless_child_paused"`) that is not retried. Either persistence error keeps its `code` as the step's `metadata.failure`, and an enclosing `workflow` or `map` step does not retry the child either.
+- **With `childSession: "isolated"`**, a step can be `"per-invocation"` or `"stateless"` (no checkpoint and no fork history is kept), but not `"per-thread"`, and no `workflow` or `map` step beneath it can be: a per-thread thread is derived from the caller's session, while an isolated child's agents run in a reserved internal session (ids beginning `workflow_child_session_`, which a caller cannot pass: `ReservedSessionIdError`, for local and remote A2A agents alike). Validation refuses either case with `code: "child_session_per_thread_conflict"`.
+
+<CodeBlock title={"examples/docs/orchestration/workflows/options/omega-subworkflow-step-options/persistence.ts"} language="ts">
+
+```ts title="examples/docs/orchestration/workflows/options/omega-subworkflow-step-options/persistence.ts#L40-L55"
+  const checkout = defineWorkflow({
+    name: "Checkout",
+    steps: [
+      inputStep(),
+      subworkflowStep("pay", pay, {
+        input: { id: "{{input.orderId}}" },
+        persistence: "stateless",
+        retry: { maxAttempts: 2 }
+      }),
+      outputStep("final", { inputFrom: "nodes.pay" })
+    ]
+  });
+
+  const run = await createOmega().runWorkflow(checkout, { orderId: "A-1042" });
+  const record = run.steps.find((step) => step.nodeId === "pay" && step.status === "succeeded")!.childRuns![0]!;
+  return { status: run.status, calls, checkpointKept: record.checkpoint !== undefined };
+```
+
+</CodeBlock>
+
+<div class="omega-code-caption text-xs -mt-3 mb-4">
+
+Source: `examples/docs/orchestration/workflows/options/omega-subworkflow-step-options/persistence.ts#L40-L55` · Tested by: `examples/docs/orchestration/workflows/options/omega-subworkflow-step-options/persistence.test.ts`
+
+</div>
+
+1. The `charge` step fails once, so the step's `retry` runs the child again.
+2. `quote` ran twice: the retry started over, because no checkpoint was kept. `checkpointKept` is `false`.
+
+`mapStep` takes the same option; with `"per-thread"` each item position keeps its own thread. `packages/core/src/workflow-nested.ts:651-733`.
 
 ### OmegaMapWorkflowStepOptions
 
@@ -628,13 +787,19 @@ Source: `examples/docs/orchestration/workflows/options/omega-subworkflow-step-op
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `maxConcurrency` | `number` | No | — | The most items whose child runs are in flight at once. When absent, the runner's `maxConcurrency`, else every item at once. A positive integer. |
-| `outputFrom` | `string` | No | — | A path into the child's final state to take the step's output from: `output` (the child's result), `nodes.<id>` (one child step's output) or `input`, such as `nodes.lookup.content`. When absent, the step's output is the child's result. |
-| `label` | `string` | No | — | A display label for the step. |
-| `description` | `string` | No | — | A description of the step. |
 | `input` | `string` \| `number` \| `boolean` \| `null` \| `JsonValue[]` \| `{ [key: string]: JsonValue }` | No | — | A fixed input for the step, used instead of the previous steps' output. Strings may contain `{{path}}` placeholders into the run's state, such as `{{input}}` or `{{nodes.research.content}}`. |
-| `inputFrom` | `string` | No | — | A path into the run's state to take the step's input from, such as `nodes.research.content`. It wins over `input`. |
-| `retry` | `JsonObject` | No | — | How often to retry a failing step: `{ maxAttempts, backoffMs }`, with `maxAttempts` from 1 to 10 (default 1, no retry) and `backoffMs` from 0 to 30000 (default 0). |
+| `description` | `string` | No | — | A description of the step. |
 | `config` | `JsonObject` | No | — | Extra settings merged into the step's `config`. The step's own options win over keys set here. |
+| `label` | `string` | No | — | A display label for the step. |
+| `retry` | `OmegaWorkflowRetryOptions` \| `JsonObject` | No | — | How a failing step is retried: `maxAttempts` from 1 to 10 (default 1, no retry), `backoffMs` from 0 to 30000 (default 0; a value outside the range is clamped), `backoffFactor` of at least 1 that multiplies the wait for each retry (default 1, a constant wait), `maxIntervalMs` that caps the wait (default 30000), `jitter` that spreads each wait from zero to its value (default `true` when `backoffFactor` is above 1, else `false`) and `retryOn`, a function that gets the error and returns `true` to retry it. A throw in `retryOn` stops the retries. A cancelled run and a run limit are not retried. A `backoffFactor`, `maxIntervalMs`, `jitter` or `retryOn` of another type or range is a TypeError. |
+| `cache` | `AgentWorkflowNode["cache"]` | No | — | Opt in to input-keyed output reuse: `app.runWorkflow` uses the app's node cache, and a runner you build needs a `nodeCache`. |
+| `reduce` | `AgentWorkflowNode["reduce"]` | No | — | Join reducers for the step's input, by key: `append`, `merge`, `sum`, `last` or `messages`, or a function in a workflow defined in code. Each matched incoming step's output adds to its keys, in edge declaration order, and the step receives only the declared keys. `input` and `inputFrom` still win. |
+| `outputFrom` | `string` | No | — | A path into the child's final state to take the step's output from: `output` (the child's result), `nodes.<id>` (one child step's output) or `input`, such as `nodes.lookup.content`. When absent, the step's output is the child's result. |
+| `persistence` | `"per-invocation"` \| `"per-thread"` \| `"stateless"` | No | — | How the child persists. `"per-invocation"` (the default): each parent run starts the child afresh in the caller's session, and a resume or retry continues it from its checkpoint. `"per-thread"`: the child runs in its own thread, derived from the run's `sessionId` (required) and the step, so its agents' session memory carries over to the next parent run with the same `sessionId`. `"stateless"`: no child checkpoint is kept, a retry starts the child over, and the child cannot contain a wait or approval step. |
+| `inputFrom` | `string` | No | — | A path into the run's state to take the step's input from, such as `nodes.research.content`. It wins over `input`. |
+| `defer` | `boolean` | No | — | `true` holds the step, once it is ready, until a round in which no other step would start. Send instances count as other steps, and a run that pauses at an approval or a wait does not run it before the resume. A held approval, wait, agent, child workflow or map step is released ahead of the other held steps. `false` or omitted keeps today's order. |
+
+`cache` reuses the map step's whole successful output for the same resolved input list, rather than starting its per-item child runs. It is unset by default; set `cache: {}` with a runner `nodeCache` only when the whole result is determined by that input, or leave it unset when the children must run again. Without a store the map executes normally, and a cache hit records `cached: true` without `childRuns`; waiting and failed steps are not stored. A key or lookup error follows the step's retry policy and can fail it, while cache write errors are ignored unless the run was aborted. `packages/core/src/framework.ts:1348-1349`, `packages/core/src/framework.ts:7889-7899`, `packages/core/src/framework.ts:7937-7950`, `packages/core/src/framework.ts:5531-5542`, `packages/core/src/workflow.ts:2122-2196`, `packages/core/src/workflow.ts:2347-2365`, `packages/core/src/workflow.ts:2581-2589`.
 
 #### Fan out over a list
 
@@ -695,12 +860,12 @@ Output checked in CI
 
 Each item is one child run, as for [`subworkflowStep`](#how-a-child-runs), and `outputFrom` applies to each. The step's `childRuns` lists them with their `index`. Without `maxConcurrency`, the runner's `maxConcurrency` caps the items in flight, else every item starts at once. An input that is not a list fails the step with `Map step <id> needs a list as its input; got <type>.`
 
-Once an item fails, no new item starts, and the step fails with `Map step <id> failed at item <n> (child workflow <child id>): <error>` when the running items finish. Resuming the parent from that `failed` checkpoint reuses the items that succeeded and resumes the others. A map step that times out or is cancelled records no items, so a resume starts every item again. An approval or a wait inside an item pauses the run under that item's own id, such as `each[2]/approve` or `each[2]/reply`, so each item is answered on its own, with `--resume-key each[2]/reply` for `omega workflow resume --value`.
+Once an item fails, no new item starts, and the step fails with `Map step <id> failed at item <n> (child workflow <child id>): <error>` when the running items finish. Resuming the parent from that `failed` checkpoint reuses the items that succeeded and resumes the others. A map step that times out or is cancelled keeps each finished item's output and each running item's last checkpoint, so a resume reuses the finished items and continues the others ([details](#how-a-child-runs)). An approval or a wait inside an item pauses the run under that item's own id, such as `each[2]/approve` or `each[2]/reply`, so each item is answered on its own, with `--resume-key each[2]/reply` for `omega workflow resume --value`.
 
 <details>
 <summary>Source</summary>
 
-The options and the builders: `packages/core/src/framework.ts:6867-6938`. What the steps do at run time: `packages/core/src/workflow-nested.ts:67-162`, `packages/core/src/workflow-nested.ts:183-299`. The runner runs and resumes children: `packages/core/src/workflow.ts:1109-1124`, `packages/core/src/workflow.ts:1314-1331`, `packages/core/src/workflow.ts:2043-2070`. Validation: `packages/core/src/workflow-validation.ts:160-186`.
+The options and the builders: `packages/core/src/framework.ts:7860-7950`. What the steps do at run time: `packages/core/src/workflow-nested.ts:108-191`, `packages/core/src/workflow-nested.ts:236-323`. The runner runs and resumes children: `packages/core/src/workflow.ts:1026-1029`, `packages/core/src/workflow.ts:2951-3013`, `packages/core/src/workflow.ts:2525-2590`. Validation: `packages/core/src/workflow-validation.ts:528-556`.
 
 </details>
 
@@ -713,7 +878,7 @@ The options and the builders: `packages/core/src/framework.ts:6867-6938`. What t
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `id` | `string` | No | — | The edge id. When absent, `<source>-<target>` (each part lowercased, other characters turned into `-`). |
-| `kind` | `"next"` \| `"branch"` \| `"fallback"` | No | — | `"next"` or `"branch"` edges are taken when their condition holds (always, without one); `"fallback"` edges are taken only when no other edge from the node is. |
+| `kind` | `"next"` \| `"branch"` \| `"fallback"` \| `"error"` | No | — | `"next"` or `"branch"` edges are taken when their condition holds (always, without one); `"fallback"` edges are taken only when no other edge from the node is; `"error"` edges leave an agent or tool step and are taken only when it fails, with no condition and no loop. |
 | `label` | `string` | No | — | A display label for the edge. |
 | `condition` | [`AgentWorkflowCondition`](#agentworkflowcondition) | No | — | A test on the source step's output that decides whether the edge is taken. |
 | `config` | `JsonObject` | No | — | Extra settings kept on the edge; a `condition` object here is used when `condition` is not set. |
@@ -742,7 +907,7 @@ Source: `examples/docs/orchestration/workflows/options/omega-workflow-edge-optio
 1. The derived id: `check-stock-ship-order`. Checkpoints name matched edges by id, so two edges between the same steps need distinct `id`s.
 2. A condition kept in `config`, used because `condition` is not set; the other keys are kept as given.
 
-`kind` is `next` (the default), `branch` or `fallback`. `next` and `branch` behave alike: each is taken when its condition holds, or always when it has none, and several can be taken at once. A `fallback` edge is taken only when no other edge out of the step was; one with a condition also needs that condition to hold. `label` is for display. [Edges and conditions](/docs/omega/orchestration/workflows#edges-and-conditions) shows a router.
+`kind` is `next` (the default), `branch` or `fallback`. `next` and `branch` behave alike: each is taken when its condition holds, or always when it has none, and several can be taken at once. A `fallback` edge is taken only when no other edge out of the step was; one with a condition also needs that condition to hold. An `error` edge leaves an agent or tool step, has no condition and is not a loop edge; each rule throws at validation, as in `Error edge "<id>" cannot have a condition.` It is not taken in ordinary selection. When the step fails and has no `onError`, the runner takes all its `error` edges. `label` is for display. [Edges and conditions](/docs/omega/orchestration/workflows#edges-and-conditions) shows a router.
 
 ### AgentWorkflowCondition
 
@@ -750,6 +915,14 @@ Source: `examples/docs/orchestration/workflows/options/omega-workflow-edge-optio
 | --- | --- | --- | --- | --- |
 | `path` | `string` | No | — | Dotted path into `{ output }` to test, for example `output.approved`. When omitted, the whole output is tested. |
 | `equals` | `string` \| `number` \| `boolean` \| `null` \| `JsonValue[]` \| `{ [key: string]: JsonValue }` | No | — | Matches when the value equals this (compared as JSON). |
+| `gt` | `number` | No | — | Matches when the value is a number, or a numeric string, above this. |
+| `gte` | `number` | No | — | Matches when the value is a number, or a numeric string, at or above this. |
+| `lt` | `number` | No | — | Matches when the value is a number, or a numeric string, below this. |
+| `lte` | `number` | No | — | Matches when the value is a number, or a numeric string, at or below this. |
+| `ignoreCase` | `boolean` | No | — | With `equals`, compares strings without regard to case. |
+| `coerce` | `boolean` | No | — | With `equals`, matches a string against a number or boolean by its text, so `"5"` equals `5`. |
+| `all` | [`AgentWorkflowCondition[]`](#agentworkflowcondition) | No | — | Matches when every part matches. Each part is a condition and may carry its own `not`. |
+| `any` | [`AgentWorkflowCondition[]`](#agentworkflowcondition) | No | — | Matches when at least one part matches. Each part is a condition and may carry its own `not`. |
 | `exists` | `boolean` | No | — | `true` matches when the value is present; `false` when it is absent. |
 | `truthy` | `boolean` | No | — | Matches when the value's truthiness equals this. |
 | `not` | `boolean` | No | — | Inverts the result. |
@@ -781,12 +954,12 @@ Source: `examples/docs/orchestration/workflows/options/agent-workflow-condition/
 3. No test: the value's truthiness decides. An empty array is truthy.
 4. `2` is not `"2"`: JSON equality is strict about types.
 
-For `{ currency: "EUR", vip: 0, items: [], quantity: 2 }` the edges to `noCoupon`, `euro` and `anyItems` are taken. `path` reads from `{ output }`, the source step's output; without a path, the whole output is tested. Only one test runs: `exists` if set, else `truthy`, else `equals`. There is no AND, OR or comparison; compute a richer decision in a tool step and branch on its output.
+For `{ currency: "EUR", vip: 0, items: [], quantity: 2 }` the edges to `noCoupon`, `euro` and `anyItems` are taken. `path` reads from `{ output }`, the source step's output; without a path, the whole output is tested. With `all` or `any` set, those parts decide and the other tests are not read: `{ all: [{ path: "output.score", gte: 5 }, { path: "output.tier", equals: "urgent", ignoreCase: true }] }`. Otherwise `exists` runs if set, else `truthy`, else `equals` and the comparisons together, which must all hold. A comparison (`gt`, `gte`, `lt` or `lte`: above, at or above, below, or at or below its bound) reads a number or a numeric string and fails for anything else; `equals` stays case- and type-exact unless `ignoreCase` or `coerce` is set. There is no substring or pattern test; compute that decision in a tool step and branch on its output.
 
 <details>
 <summary>Source</summary>
 
-`workflowEdge`: `packages/core/src/framework.ts:3435-3445`. Edge matching, the fallback rule and the tests: `packages/core/src/workflow-scheduling.ts:85-120`, `packages/core/src/workflow-scheduling.ts:142-148`.
+`workflowEdge`: `packages/core/src/framework.ts:4237-4247`. Edge matching, the fallback rule and the tests: `packages/core/src/workflow-scheduling.ts:90-162`, `packages/core/src/workflow-scheduling.ts:217-223`.
 
 </details>
 
@@ -798,18 +971,115 @@ For `{ currency: "EUR", vip: 0, items: [], quantity: 2 }` the edges to `noCoupon
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
+| `nodeCache` | `WorkflowNodeCache` \| `false` | No | — | The cache for a step that sets `cache`, for this run only: a cache you pass is used as given, and `false` runs every step without one. When absent, the app's cache (`workflowNodeCache`, by default an in-memory cache per app) is used. |
+| `childCheckpoints` | `import("./workflow-child-checkpoints.js").WorkflowChildCh…` | No | — | Where a descendant's checkpoints are kept, by child run id (see `WorkflowChildCheckpointStore`). Without it nothing changes. |
 | `agents` | `OmegaAgentLike[]` | No | — | Extra agents for this run. The tools of an `agent({ tools: [...] })` given here are registered on the app. |
 | `maxSupersteps` | `number` | No | `64` | The most supersteps (rounds of ready nodes) the run may take; the run fails past it. |
 | `onEvent` | `AgentWorkflowStreamEventHandler` | No | — | Called with each workflow event (such as `workflow.step.finished`) and awaited, so a slow handler slows the run. A handler that throws on a step event fails the run. |
-| `breakpoints` | `WorkflowBreakpoints` \| `() => WorkflowBreakpoints` | No | — | Nodes to pause before or after: the run returns `waiting` with output `{ waiting: { kind: "breakpoint", ... } }`, never `failed` and never an approval, and `OmegaApp.resumeWorkflow` continues it from its last checkpoint. A breakpoint that could never fire (`before` an entry node, `after` a node with no outgoing edge, an unknown node) throws a `WorkflowBreakpointError` before any step runs or any tool is registered. A function is read at every checkpoint, so the breakpoints can change while the run is live. |
+| `breakpoints` | `WorkflowBreakpoints` \| `() => WorkflowBreakpoints` | No | — | Nodes to pause before or after: the run returns `waiting` with output `{ waiting: { kind: "breakpoint", ... } }`, distinct from a failure or approval, and `OmegaApp.resumeWorkflow` continues it from its last checkpoint. An `after` pause on the last step retains its output; resume completes without running it again. An unknown node throws a `WorkflowBreakpointError` before any step runs or any tool is registered. A function is read at every checkpoint, so the breakpoints can change while the run is live. |
 | `stepHooks` | `WorkflowStepHooks` | No | — | Hooks into each step of the run (see `WorkflowStepHooks`): run options added to agent steps, and a look at tool steps' calls before and after they run. Without them, nothing changes. |
+| `askedRunObserver` | `AskedAgentRunObserver` | No | — | Called once per admitted app ask with the asked run and trace ids, the sending call and the asking run. Returned hooks see the asked run's model and tool events separately. Unset by default. The asked run can finish after this run returns. A thrown observer error does not affect the ask or its answer. |
+| `askAgentHandleScope` | `() => AskAgentServerScope \| undefined` | No | — | Resolves the execution host's trusted partition for ask handles. Called when a tool needs to store or collect a handle. Omit to use library scoping; returning `undefined` denies handle storage and collection. |
+| `now` | `() => number` | No | `Date.now` | The clock, in epoch milliseconds, that a wait or approval step sets its `expiresAfterMs` deadline from and checks it against. Child workflow runners inherit it, so a test can pass a constant clock instead of waiting on real time. |
+| `threadId` | `string` | No | — | The thread this run belongs to, as LangGraph's `thread_id`. The run continues the thread's newest run: a waiting run resumes with this call's input as its answer, a run stopped mid-way resumes from its last saved checkpoint, and after a finished run a new run starts with the state channels where that run left them. Every checkpoint is saved to `checkpointer`, or to the app's own in-memory one. Absent, together with `checkpointer`: nothing is saved. |
+| `checkpointer` | `WorkflowCheckpointer` | No | — | Where the run's checkpoints are saved as it runs, from `createWorkflowCheckpointer({ store })`. Without a `threadId`, each run is saved as its own record, which `resumeWorkflow` can continue after a crash. |
 | `orgId` | `string` | No | — | Organization (tenant) every step runs under; agent steps recall memory and journal tool calls under it. |
 | `workspaceId` | `string` | No | — | Workspace every step runs in; agent steps recall and write `workspace`-scoped memory under it. |
-| `sessionId` | `string` | No | — | Session every agent step runs in, so session-scoped memory is shared across steps. When omitted, agent steps run without one and tool steps use the workflow run id. |
+| `sessionId` | `string` | No | — | Session every agent step runs in, so session-scoped memory is shared across steps. Nested nodes can opt into `config.childSession: "isolated"` instead. When omitted, agent steps run without an explicit session and tool steps use the workflow run id; isolated children use a checkpointed run-derived seed, carried privately through shared ancestors with each node/map-item address. Public run/resume inputs starting with `workflow_child_session_` throw `ReservedSessionIdError`; that namespace is internal. |
 | `metadata` | `JsonObject` | No | — | Free-form JSON passed to every agent step's run and every tool step's context, and copied onto the run result. A `subagentBudget.maxDurationMs` or `workflowBudget.maxDurationMs` entry is one of the duration limits handed to tool steps as `subagentBudget` (the smallest limit wins). |
 | `userId` | `string` | No | — | User every step runs for; agent steps recall and write `user`-scoped memory under it. |
 | `signal` | `AbortSignal` | No | — | Cancels the run. Once it fires, the step in flight is aborted (its agent run and tool context get the signal), no step is retried and no further step starts; the run ends `failed`. It is not stored with the run. |
+| `traceParent` | `NonNullable<RunInput["traceParent"]>` | No | — | Validated W3C caller context, shared by this workflow and its agent steps. |
+| `drain` | `AbortSignal` | No | — | Asks the run to stop cleanly. Once it fires, the run starts no new superstep: the current superstep finishes, including steps still queued under `maxConcurrency`, and the run returns `waiting` at that superstep's `after_superstep` checkpoint with `output.waiting.drained` set. `resume` continues it. It is not stored with the run, not passed to child runs, and `signal` wins over it. |
 | `maxConcurrency` | `number` | No | — | Most steps of one superstep that run at once; the others start, in node order, as running ones finish. It is also the default for how many items of a `map` step run at once, and child workflows inherit it. When absent, every ready step starts at once. Must be a positive integer. |
+| `maxSendItems` | `number` | No | `1000` | Most Send instances (`omegaCommand.send` items) one superstep of a run may reserve, counted across every step of that superstep. Past it the run fails with a `WorkflowSendLimitError` before any of that superstep's instances is reserved. Child workflows inherit it. Must be a positive integer. |
+| `subgraphs` | `boolean` | No | `true` | Forward nested workflow/map events to onEvent with enclosing node-id paths; this runner's own events carry `path: []`. A child's checkpoint emits `workflow.subgraph.checkpointed`, not `workflow.checkpointed`, so a handler that saves `workflow.checkpointed` events saves only this run's checkpoints. `false` sends only this runner's own events, without `path`. |
+| `childCheckpointsRunId` | `string` | No | — | The id the child checkpoint store records this runner's run under, in place of the run's own id: the links from its checkpoints, and the parent of its direct children's entries. A caller that continues a run it already holds (Studio) names the id the run keeps, since each attempt gets an id of its own; deleting that run then deletes what every attempt wrote. It applies to the one top-level run of this runner; nested runs are recorded under their own ids. Needs `childCheckpoints`. |
+
+`askAgentHandleScope` lets the execution host supply a trusted partition for ask handles. Omega calls the resolver when an ask tool needs to store or collect a handle. Omit it to use the library's scoping rules. Returning `undefined` denies handle storage and collection.
+
+Pass a store as `childCheckpoints` to look up a nested run's checkpoints by child run id or follow a parent checkpoint to its children. The app supplies no child checkpoint store by default. If you resume the same workflow run across attempts, pass its stable id as `childCheckpointsRunId` on each call. The store then uses that id for the top-level run's links instead of the attempt's run id; children keep their own ids. See [the runner options](#agentworkflowrunneroptions) for validation and write failures.
+
+`OmegaWorkflowRunOptions.traceParent` passes a caller's W3C context through `app.runWorkflow` so the workflow and its agent steps share the supplied `traceId`, with exported root spans parented to the caller's `spanId`. There is no default context: without it the workflow and agent runs generate their own trace ids, so set it when connecting work to an upstream request trace. The caller's `sampled` flag and optional `traceState` also reach outgoing tool headers, without overriding trace-sink sampling. These SDK paths do not validate W3C syntax; validate the context first, because malformed supplied ids can be recorded or exported rather than rejected at the options boundary.
+
+`OmegaWorkflowRunOptions.nodeCache` sets the cache for the steps of this run that set `cache`. When absent, the run uses the app's cache (`OmegaAppOptions.workflowNodeCache`), an in-memory cache per app that holds each entry apart per `orgId`, `userId`, `workspaceId` and explicit `sessionId`. A cache you pass is used as given and keys by workflow id, step id and input only; each read and write hands it the run's `orgId`, `userId`, `workspaceId` and explicit `sessionId` as `scope` when the run names any. The built-in caches hold entries apart by `scope`: `InMemoryWorkflowNodeCache`, `sqliteWorkflowNodeCache` and `workflowNodeCacheFromByteStore` without a `namespace`. A cache you write yourself gets the same `scope` and holds entries apart only if it uses it; share a cache that ignores `scope` only across runs that may see each other's outputs. A `workflow` or `map` step's child runs use the scope of the run that started them. `false` runs every step without a cache. A value that is neither `false` nor an object with `get` and `set` is a TypeError. A `workflow` or `map` step resumed with child runs already recorded neither reads nor writes the cache. A `workflow` step that sets `config.shareState` cannot also set `cache`: its state update depends on the parent's shared values, which the cache key does not include, so validation reports an error.
+
+<details>
+<summary>Source</summary>
+
+The app passes the child checkpoint store and run id to the runner (`packages/core/src/framework.ts:2399-2400`).
+
+The inherited declaration is `packages/core/src/framework.ts:740`, `packages/core/src/workflow.ts:332-334` and `packages/core/src/types.ts:1430-1436`. The app forwards it at `packages/core/src/framework.ts:5352` and `packages/core/src/framework.ts:7970`; the runner consumes and forwards it at `packages/core/src/workflow.ts:1197-1198` and `packages/core/src/workflow.ts:3658-3666`. Agent trace ids, export parenting and tool headers are `packages/core/src/runtime.ts:2619-2620`, `packages/core/src/otel-genai-spans.ts:92-109` and `packages/core/src/trace-context/active-trace-headers.ts:83-88`.
+
+</details>
+
+`subgraphs` forwards nested workflow and map events to the `onEvent` you pass to `app.runWorkflow`; it is on by default. Root events have `path: []`, and nested events carry the enclosing step ids, with map items sharing their map step id. A child's own checkpoints arrive as `workflow.subgraph.checkpointed`, so a saver of `workflow.checkpointed` events keeps only the parent's checkpoints. Set `subgraphs: false` to leave child events out of that callback; events then carry no `path`. Studio runs set it to `false` and stream child runs from their traces. It has no listener to notify without `onEvent`; forwarded callbacks are awaited, so a slow handler slows the child and a thrown error propagates into the child's event handling rather than being ignored. `packages/core/src/framework.ts:740`, `packages/core/src/framework.ts:2390-2404`, `packages/core/src/workflow.ts:509-510`, `packages/core/src/workflow.ts:516-520`, `packages/core/src/workflow.ts:621-629`, `packages/core/src/workflow.ts:2966-2983`, `packages/core/src/workflow.ts:3199-3205`.
+
+#### Persistent node cache: `sqliteWorkflowNodeCache`
+
+The app's default node cache lives in one process. To keep entries across restarts, or to share them between processes that open the same database file, pass `sqliteWorkflowNodeCache(database)` as `nodeCache`:
+
+<CodeBlock title={"examples/docs/orchestration/workflows/options/omega-workflow-run-options/node-cache-sqlite.ts"} language="ts">
+
+```ts title="examples/docs/orchestration/workflows/options/omega-workflow-run-options/node-cache-sqlite.ts#L3-L30"
+import { DatabaseSync } from "node:sqlite";
+import { createOmega, defineWorkflow, inputStep, outputStep, sqliteWorkflowNodeCache, tool, toolStep } from "@future-agi/omega-core";
+
+export async function main(file = ":memory:") {
+  const database = new DatabaseSync(file);
+  let lookups = 0;
+  const lookup = tool({
+    name: "lookup_rate",
+    description: "Look up an exchange rate.",
+    inputSchema: { type: "object", properties: { currency: { type: "string" } } },
+    execute: (input: { currency?: string }) => ({ currency: input.currency ?? "", rate: 1.1, lookup: ++lookups })
+  });
+  const flow = defineWorkflow({
+    id: "rates",
+    name: "Rates",
+    steps: [
+      inputStep(),
+      toolStep("rate", lookup, { cache: { ttlMs: 60_000 } }),
+      outputStep("final", { inputFrom: "nodes.rate.content" })
+    ]
+  });
+
+  const nodeCache = sqliteWorkflowNodeCache(database, { namespace: "rates" });
+  const first = await createOmega().runWorkflow(flow, { currency: "EUR" }, { nodeCache });
+  const second = await createOmega().runWorkflow(flow, { currency: "EUR" }, { nodeCache });
+  database.close();
+  return { first, second, lookups };
+}
+```
+
+</CodeBlock>
+
+<div class="omega-code-caption text-xs -mt-3 mb-4">
+
+Source: `examples/docs/orchestration/workflows/options/omega-workflow-run-options/node-cache-sqlite.ts#L3-L30` · Tested by: `examples/docs/orchestration/workflows/options/omega-workflow-run-options/node-cache-sqlite.test.ts`
+
+</div>
+
+1. You open and close the database. Use a file path for entries that outlive the process.
+2. Opt the step in with `cache`. `ttlMs` limits how long an entry lives.
+3. Give each trust scope its own `namespace`, because the cache keys only by workflow id, step id and input. Without one, each workflow id has its own default namespace, `node-cache.` plus a digest of the id, and a run that names an `orgId`, `userId`, `workspaceId` or explicit `sessionId` adds a digest of those ids and binds the ids themselves into each entry's key, so two workflows, or two organizations that run the same workflow, do not share entries; two apps that run the same workflow id with the same ids, or with none, still do. A `namespace` you pass is used as given whatever the ids, so a multi-tenant app whose runs name no ids sets one `namespace` per tenant.
+4. The second run takes the first run's output, so the tool runs once. A later process that opens the same database file hits too.
+
+The cache stores each entry as JSON in one table, `omega_node_cache` unless you set `table`. Expiry is checked on read against the clock of the reading process, so processes that share a database should have agreeing clocks. An expired or unreadable entry is a miss and is deleted, and a read that fails, such as one that finds the database busy, is a miss too, so the node runs. `workflowNodeCacheFromByteStore(store, { namespace })` does the same over any `ByteStore`, such as `RedisByteStore`, which gives you a shared cache with its own `ttlSeconds` expiry on top of the entry's. A cache on a byte store holds only JSON values. Entries are stored as given, in plaintext JSON, so wrap the byte store in one that encrypts on write and decrypts on read when outputs are sensitive.
+
+#### `threadId`
+
+`threadId` names a thread of runs, as LangGraph's `thread_id` does. It is a non-empty string of at most 256 characters with no NUL. Any other value throws a `TypeError` before a tool is registered or a step runs. When omitted, and no `checkpointer` is set, nothing is saved.
+
+With a `threadId`, the call continues the newest run of that thread:
+
+- A waiting run resumes, and this call's input is its answer.
+- A run that stopped part way resumes from its last saved checkpoint.
+- After a finished run, a new run starts with the state channels where that run left them.
+
+Each checkpoint is saved to `checkpointer`. When you pass none, the app keeps an in-memory checkpointer of its own, so threads last as long as the process. Pass `createWorkflowCheckpointer({ store })` with a durable store to keep them across restarts. Read a thread back with `app.getWorkflowState(threadId)` and `app.getWorkflowStateHistory(threadId)`.
+
+`OmegaWorkflowResumeOptions` leaves `threadId` out. `app.resumeWorkflow` continues one checkpoint, and `runWorkflow` with a `threadId` picks the checkpoint itself.
 
 #### Identity: `sessionId`, `userId`, `orgId`, `workspaceId`, `metadata`
 
@@ -853,20 +1123,38 @@ An `orgId` counts when the options object holds it itself or through its own cla
 
 `breakpoints` is unset by default, and the run never pauses on its own. Set `{ before: ["final"] }` or `{ after: ["draft"] }` while you debug a workflow. At the checkpoint after each superstep, the run stops when a `before` node is scheduled next or an `after` node has finished.
 
+An entry node can also be named in `before`. The run creates an initial `after_superstep` checkpoint at superstep `-1`, with the input and initial shared-state defaults, no completed or scheduled nodes, and the whole entry frontier in `nextNodeIds`. Nothing executes, including sibling entries. Resuming this checkpoint with the same breakpoints runs the entries once, starting at superstep `0`, then checks later breakpoints normally. No initial checkpoint is added when no entry breakpoint fires. With `AgentWorkflowRunner.onCheckpoint`, the initial checkpoint follows the configured durability mode and is persisted before the pause is returned; without persistence it remains in `run.checkpoints`.
+
+Studio offers entry-node `before` breakpoints too and reports these runs as `paused`. Its checkpoint JSON and history retain the `-1` sentinel even after continuation. That sentinel is valid only for an `after_superstep` checkpoint with empty `completedNodeIds`, `scheduledNodeIds`, and `matchedEdgeIds`, and nonempty `nextNodeIds`; ordinary checkpoints remain nonnegative. A signal already aborted, or aborted by `workflow.started`, fails the run before the initial pause.
+
 The paused run is `waiting`. Its output is `{ waiting: { kind: "breakpoint", checkpointId, before, after, nextNodeIds, reason } }`, and its last checkpoint is the one it stopped at. The pause is not a failure: the trace records `workflow.waiting`, never `workflow.failed`. It is not an approval either, so `workflowApprovalQueue` leaves it out. `workflowRunBreakpointPause(run)` reads the pause back from a stored run.
 
 Continue it, in the same process or a new one, with `app.resumeWorkflow(workflow, input, { checkpoint, previousSteps, previousCheckpoints })`. It brings the workflow's tools and guardrails the way `runWorkflow` does. Pass a function instead of an object to change the breakpoints while the run is live: the run reads it at every checkpoint. `AgentWorkflowRunner` takes the same option.
 
-A breakpoint that could never fire throws a `WorkflowBreakpointError` before any step runs or any tool is registered:
+An `after` breakpoint can name a terminal node. Its step and output are already in the `after_superstep` checkpoint. If there are no nodes left (`nextNodeIds: []`), resuming completes the workflow with the saved output, without executing the terminal node again.
 
-- `breakpoint_before_entry`: `before` an entry node.
-- `breakpoint_after_terminal`: `after` a node with no outgoing edge.
+Invalid breakpoints throw a `WorkflowBreakpointError` before any step runs or any tool is registered:
+
 - `breakpoint_unknown_node`: a node the workflow does not have.
 - `breakpoint_invalid`: a value that is not a list of node ids.
 
 #### `stepHooks`
 
 `stepHooks` is unset by default, and every step runs as it is. Set it when something outside the workflow has to see or steer each step without changing the graph, as Omega Studio does to show every call of a run: `agentRunOptions(ctx)` returns run options (stream and tool listeners, a journal) added to one agent step's run, after the runner's own listeners for the same events; `beforeToolNode(ctx)` sees a tool step's call before it runs and may return other `arguments`, or a `result` that stands for the call so the tool never runs; `afterToolNode(ctx, result, outcome)` sees the result before the step settles; `onToolNodeProgress(ctx, update)` hears each update the tool reports with `reportToolProgress`. A `beforeToolNode` or `afterToolNode` that throws fails that tool step with its error.
+
+`beforeNode(ctx)` sees every step of any kind (agent, tool, `workflow`, `map`, a loop's steps) once before it runs. Returning `{ output }` skips the step: its agents and child runs never start, and the output flows to its successors and is checkpointed, so a resume does not ask again. `afterNode(ctx, outcome)` sees a step's output once it ran and may return `{ output }` to replace it. A replacement stands for the whole step output, so it also replaces any command (`goto`, state `update`) that output carried. On a tool step the command comes from the tool's result, which a replacement does not change: use `beforeToolNode` or `afterToolNode` to change it. A `beforeNode` or `afterNode` that throws fails the step once with a `WorkflowStepHookError`. The step is never retried, so its side effects are not repeated; a hook failure inside a `workflow` or `map` step's child is not retried by that step either. A run abort settles a hook that is still running.
+
+##### `onToolResult` precedence and hook return value
+
+When `stepHooks.agentRunOptions(ctx)` returns an `onToolResult` listener that the runner also sets, the step awaits the runner's listener first, then the hook's. The hook return value applies only if the runner's listener returns `undefined`.
+
+If the hook return value has no effect, log the awaited return of the runner's `onToolResult` before returning it, then rerun the agent step with the same input. A non-`undefined` return explains why the step used the runner's value instead.
+
+#### `askedRunObserver`
+
+`askedRunObserver` is unset by default, so no asked run is observed. Omega calls it once per admitted app ask with the asked agent's run and trace ids, the sending call and the asking run. The returned hooks receive the asked run's model and tool events separately from the caller's events.
+
+An asked run can finish after the workflow returns. If the observer throws, the ask and its answer are unaffected.
 
 #### `agents`
 
@@ -890,7 +1178,7 @@ Source: `examples/docs/orchestration/workflows/options/omega-workflow-run-option
 
 </div>
 
-1. `agents` adds agents for this run only; their tool objects are registered on the app, and stay registered.
+1. `agents` adds agents for this run only. New tool names stay registered on the app; a different tool under a name an earlier workflow registered is scoped to this run only.
 
 `graph` is a bare graph whose step names `classifier`: the first run, without `agents`, fails with `references unknown agent`. A run knows the app's agents, the agents the `defineWorkflow` result carries, and these. Use `agents` for a graph loaded from a file. A tool is registered only when the app has no tool of that name yet.
 
@@ -924,14 +1212,52 @@ Source: `examples/docs/orchestration/workflows/options/omega-workflow-run-option
 
 `maxConcurrency` caps how many steps of one round run at once: the others start in node order as running ones finish. It is also the default cap of a map step's items, and child workflows inherit it. It caps each round and each map step separately, not the whole run. A value that is not a positive integer throws `maxConcurrency must be a positive integer; got <value>.`
 
-`maxSupersteps` (default 64) stops a run that would start more rounds, with `Workflow exceeded max supersteps: <n>`. Round numbers continue across resumes, so a run that waits many times counts all its rounds. `onEvent` receives every event and is awaited, so a slow handler slows the run. A handler that throws fails the run with its error; one that throws on `workflow.failed` makes the call reject. [Streaming a workflow](/docs/omega/orchestration/workflows#streaming-a-workflow) and [Checkpoints, retry and resume](/docs/omega/orchestration/workflows#checkpoints-retry-and-resume) use it.
+`maxSupersteps` (default 64) stops a run that would start more rounds, with `Workflow exceeded max supersteps: <n>`. Round numbers continue across resumes, so a run that waits many times counts all its rounds. `maxSendItems` (default 1000) caps the Send instances one round reserves, across all its steps; child workflows inherit it. A wider round fails with `Workflow Send items in one superstep exceed maxSendItems: <items> > <cap>` before any instance runs. A value that is not a positive integer throws `maxSendItems must be a positive integer.` `onEvent` receives every event and is awaited, so a slow handler slows the run. A handler that throws fails the run with its error; one that throws on `workflow.failed` makes the call reject. [Streaming a workflow](/docs/omega/orchestration/workflows-execution#streaming-a-workflow) and [Checkpoints, retry and resume](/docs/omega/orchestration/workflows-execution#checkpoints-retry-and-resume) use it.
 
 <details>
 <summary>Source</summary>
 
-`app.runWorkflow`: `packages/core/src/framework.ts:1698-1714`, `packages/core/src/framework.ts:1739-1777`. Tool registration: `packages/core/src/framework-tool-registration.ts:57-93`. Identity for agent and tool steps: `packages/core/src/workflow.ts:1352-1370`, `packages/core/src/workflow.ts:1753-1762`. The event handler outside the attempt loop: `packages/core/src/workflow.ts:897-1035`.
+`app.runWorkflow`: `packages/core/src/framework.ts:2300-2309`, `packages/core/src/framework.ts:2362-2388`. Tool registration: `packages/core/src/framework-tool-registration.ts:58-95`. Identity for agent and tool steps: `packages/core/src/workflow.ts:3048-3077`, `packages/core/src/workflow.ts:3657-3667`. The event handler outside the attempt loop: `packages/core/src/workflow.ts:2387-2400`.
 
 </details>
+
+### OmegaWorkflowResumeOptions
+
+`app.resumeWorkflow(workflow, input, options)` continues a specific checkpoint. It accepts [workflow run options](#omegaworkflowrunoptions) except `threadId` and `checkpointer`, and adds the [runner's resume options](#agentworkflowresumeoptions).
+
+| Name | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `orgId` | `string` | No | — | Organization (tenant) every step runs under; agent steps recall memory and journal tool calls under it. |
+| `workspaceId` | `string` | No | — | Workspace every step runs in; agent steps recall and write `workspace`-scoped memory under it. |
+| `sessionId` | `string` | No | — | Session every agent step runs in, so session-scoped memory is shared across steps. Nested nodes can opt into `config.childSession: "isolated"` instead. When omitted, agent steps run without an explicit session and tool steps use the workflow run id; isolated children use a checkpointed run-derived seed, carried privately through shared ancestors with each node/map-item address. Public run/resume inputs starting with `workflow_child_session_` throw `ReservedSessionIdError`; that namespace is internal. |
+| `metadata` | `JsonObject` | No | — | Free-form JSON passed to every agent step's run and every tool step's context, and copied onto the run result. A `subagentBudget.maxDurationMs` or `workflowBudget.maxDurationMs` entry is one of the duration limits handed to tool steps as `subagentBudget` (the smallest limit wins). |
+| `breakpoints` | `WorkflowBreakpoints` \| `() => WorkflowBreakpoints` | No | — | Nodes to pause before or after: the run returns `waiting` with output `{ waiting: { kind: "breakpoint", ... } }`, distinct from a failure or approval, and `OmegaApp.resumeWorkflow` continues it from its last checkpoint. An `after` pause on the last step retains its output; resume completes without running it again. An unknown node throws a `WorkflowBreakpointError` before any step runs or any tool is registered. A function is read at every checkpoint, so the breakpoints can change while the run is live. |
+| `userId` | `string` | No | — | User every step runs for; agent steps recall and write `user`-scoped memory under it. |
+| `now` | `() => number` | No | `Date.now` | The clock, in epoch milliseconds, that a wait or approval step sets its `expiresAfterMs` deadline from and checks it against. Child workflow runners inherit it, so a test can pass a constant clock instead of waiting on real time. |
+| `signal` | `AbortSignal` | No | — | Cancels the run. Once it fires, the step in flight is aborted (its agent run and tool context get the signal), no step is retried and no further step starts; the run ends `failed`. It is not stored with the run. |
+| `traceParent` | `NonNullable<RunInput["traceParent"]>` | No | — | Validated W3C caller context, shared by this workflow and its agent steps. |
+| `agents` | `OmegaAgentLike[]` | No | — | Extra agents for this run. The tools of an `agent({ tools: [...] })` given here are registered on the app. |
+| `drain` | `AbortSignal` | No | — | Asks the run to stop cleanly. Once it fires, the run starts no new superstep: the current superstep finishes, including steps still queued under `maxConcurrency`, and the run returns `waiting` at that superstep's `after_superstep` checkpoint with `output.waiting.drained` set. `resume` continues it. It is not stored with the run, not passed to child runs, and `signal` wins over it. |
+| `maxConcurrency` | `number` | No | — | Most steps of one superstep that run at once; the others start, in node order, as running ones finish. It is also the default for how many items of a `map` step run at once, and child workflows inherit it. When absent, every ready step starts at once. Must be a positive integer. |
+| `maxSendItems` | `number` | No | `1000` | Most Send instances (`omegaCommand.send` items) one superstep of a run may reserve, counted across every step of that superstep. Past it the run fails with a `WorkflowSendLimitError` before any of that superstep's instances is reserved. Child workflows inherit it. Must be a positive integer. |
+| `subgraphs` | `boolean` | No | `true` | Forward nested workflow/map events to onEvent with enclosing node-id paths; this runner's own events carry `path: []`. A child's checkpoint emits `workflow.subgraph.checkpointed`, not `workflow.checkpointed`, so a handler that saves `workflow.checkpointed` events saves only this run's checkpoints. `false` sends only this runner's own events, without `path`. |
+| `childCheckpointsRunId` | `string` | No | — | The id the child checkpoint store records this runner's run under, in place of the run's own id: the links from its checkpoints, and the parent of its direct children's entries. A caller that continues a run it already holds (Studio) names the id the run keeps, since each attempt gets an id of its own; deleting that run then deletes what every attempt wrote. It applies to the one top-level run of this runner; nested runs are recorded under their own ids. Needs `childCheckpoints`. |
+| `nodeCache` | `WorkflowNodeCache` \| `false` | No | — | The cache for a step that sets `cache`, for this run only: a cache you pass is used as given, and `false` runs every step without one. When absent, the app's cache (`workflowNodeCache`, by default an in-memory cache per app) is used. |
+| `childCheckpoints` | `import("./workflow-child-checkpoints.js").WorkflowChildCh…` | No | — | Where a descendant's checkpoints are kept, by child run id (see `WorkflowChildCheckpointStore`). Without it nothing changes. |
+| `maxSupersteps` | `number` | No | `64` | The most supersteps (rounds of ready nodes) the run may take; the run fails past it. |
+| `onEvent` | `AgentWorkflowStreamEventHandler` | No | — | Called with each workflow event (such as `workflow.step.finished`) and awaited, so a slow handler slows the run. A handler that throws on a step event fails the run. |
+| `stepHooks` | `WorkflowStepHooks` | No | — | Hooks into each step of the run (see `WorkflowStepHooks`): run options added to agent steps, and a look at tool steps' calls before and after they run. Without them, nothing changes. |
+| `askedRunObserver` | `AskedAgentRunObserver` | No | — | Called once per admitted app ask with the asked run and trace ids, the sending call and the asking run. Returned hooks see the asked run's model and tool events separately. Unset by default. The asked run can finish after this run returns. A thrown observer error does not affect the ask or its answer. |
+| `askAgentHandleScope` | `() => AskAgentServerScope \| undefined` | No | — | Resolves the execution host's trusted partition for ask handles. Called when a tool needs to store or collect a handle. Omit to use library scoping; returning `undefined` denies handle storage and collection. |
+| `checkpoint` | `AgentWorkflowCheckpoint` | Yes | — | The checkpoint to continue from; it must reference only nodes and edges of the workflow. |
+| `previousSteps` | `AgentWorkflowStepResult[]` | No | — | Step results of the run so far, carried into the resumed output. Defaults to those the checkpoint records. |
+| `previousCheckpoints` | `AgentWorkflowCheckpoint[]` | No | `[checkpoint]` | Checkpoints of the run so far, carried into the resumed output. Defaults to `[checkpoint]`. |
+| `pauseAtStart` | `boolean` | No | — | Stop at `checkpoint` itself, before any node it schedules runs, as a resumable `waiting` run at a breakpoint (as `before` on every node it schedules would): a state write lands as a run that executed nothing. A resume from it runs on. |
+| `runId` | `string` | No | — | The id of the run `checkpoint` belongs to. Supply it to verify a displayed approval ID for that run. Resume warnings name this run or, if omitted, the checkpoint. The resumed output has its own fresh id. |
+| `allowGraphChange` | `boolean` | No | — | `true` resumes under a graph that differs from the checkpoint's; finished steps are not re-run and keep their outputs. Only `true` or `false`; anything else throws a `TypeError`. |
+| `allowUnfingerprintedCheckpoint` | `boolean` | No | — | `true` accepts a checkpoint written before graph fingerprints, unchecked, with a warning on each resume. Only `true` or `false`; anything else throws a `TypeError`. |
+
+Pass `checkpoint` from the workflow being resumed. To carry the full recorded history into the resumed output, include `previousSteps` and `previousCheckpoints`. The result gets a fresh run id even if you pass the previous `runId` to identify the stored run in warnings.
 
 ### AgentWorkflowRunnerOptions
 
@@ -940,12 +1266,57 @@ Source: `examples/docs/orchestration/workflows/options/omega-workflow-run-option
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `runtime` | `OmegaRuntime` | No | — | Runtime that runs agent steps and provides memory, tools, sandbox and trace. Defaults to a new `OmegaRuntime()`. |
+| `journal` | [`RuntimeJournalOptions`](/docs/omega/components/runtime-and-context-options#crash-recovery-journal) \| `false` | No | — | The tool journal for `tool` nodes. Defaults to the runtime's `journal`. A tool node writes the same journal records an agent-step tool call does, so a resume replays a succeeded one and refuses a started or failed one of a tool that is not read-only or idempotent. `false` turns it off. With none, tool nodes re-run on resume, and the first run of a workflow with a tool node warns once. |
+| `runStoreJournal` | [`RuntimeJournalOptions`](/docs/omega/components/runtime-and-context-options#crash-recovery-journal) | No | — | The journal a durable run store implies, used when neither `journal` nor a process default (`setDefaultToolJournal`, `OMEGA_TOOL_JOURNAL_DIR`) supplies one. The graph workflow provider sets it for a file run store. |
+| `nodeCache` | `WorkflowNodeCache` | No | — | Store used only by nodes with cache enabled; child workflow runners inherit it. |
 | `agents` | [`AgentSpec[]`](/docs/omega/components/agents-options#agentspec) | No | `[]` | Agents the workflow's agent steps can name (by `config.agentId` or `config.agent`). A step that names none uses the only registered agent, and fails when there is more than one. |
 | `maxSupersteps` | `number` | No | `64` | Most supersteps (rounds of ready nodes) one run may take; the run fails past it. |
+| `superstepBudget` | `"cumulative"` \| `"per-invocation"` | No | `"cumulative"` | What `maxSupersteps` counts. `"cumulative"` (the default) bounds the superstep number itself, so a run that is resumed many times spends one budget across all resumes. `"per-invocation"` counts from the superstep where the run or resume starts, so each `run` and each `resume` gets a fresh budget, as `recursion_limit` does in LangGraph. `{{remainingSteps}}` follows the same count. Any other value throws. |
 | `onEvent` | `AgentWorkflowStreamEventHandler` | No | — | Awaited for each event, so a slow handler slows the run. A throw on `workflow.step.finished` or `workflow.step.waiting` fails the run once with the handler's error: the node already ran and is not retried. A throw on `workflow.failed` makes `run()` reject. |
+| `durability` | `"sync"` \| `"async"` \| `"exit"` | No | — | Persistence timing for onCheckpoint: sync (default) waits at each superstep, async writes in order alongside execution, exit writes only the latest checkpoint on exit. All writes are awaited before terminal delivery; a write failure rejects run/resume. Child runners inherit it. Without onCheckpoint this has no effect; trace and onEvent remain awaited in every mode. |
+| `childCheckpoints` | `WorkflowChildCheckpointStore` | No | — | Where a descendant's checkpoints are kept, by child run id (see `WorkflowChildCheckpointStore`). With it, each child run's own checkpoint list is written at each of its checkpoints and again when it ends or pauses, and each of a run's checkpoints is linked to the child runs it holds. A parent snapshot still keeps only its direct child's history. Without it nothing changes. |
+| `childCheckpointsRunId` | `string` | No | — | The id the child checkpoint store records this runner's run under, in place of the run's own id: the links from its checkpoints, and the parent of its direct children's entries. A caller that continues a run it already holds (Studio) names the id the run keeps, since each attempt gets an id of its own; deleting that run then deletes what every attempt wrote. It applies to the one top-level run of this runner; nested runs are recorded under their own ids. Needs `childCheckpoints`. |
+| `onCheckpoint` | `(checkpoint, context) => …` | No | — | Opt-in persistence of full snapshots, separate from trace/onEvent and caller-owned run stores. Child workflow/map runners inherit this hook with their own identities and write queues. |
+| `subgraphs` | `boolean` | No | `true` | Forward nested workflow/map events to onEvent with enclosing node-id paths; this runner's own events carry `path: []`. A child's checkpoint emits `workflow.subgraph.checkpointed`, not `workflow.checkpointed`, so a handler that saves `workflow.checkpointed` events saves only this run's checkpoints. `false` sends only this runner's own events, without `path`. |
 | `maxConcurrency` | `number` | No | — | Most steps of one superstep that run at once; the others start, in node order, as running ones finish. It is also the default for how many items of a `map` step run at once, and child workflows inherit it. When absent, every ready step starts at once. Must be a positive integer. |
-| `breakpoints` | `WorkflowBreakpoints` \| `() => WorkflowBreakpoints` | No | — | Nodes of this workflow to pause before or after (see `WorkflowBreakpoints`). A pause returns a resumable `waiting` run whose output is `{ waiting: { kind: "breakpoint", ... } }` and whose last checkpoint is where a resume continues; it is never `failed` and never an approval. `run` and `resume` throw a `WorkflowBreakpointError` before any step when a breakpoint could never fire. Child workflows do not inherit them. |
+| `maxSendItems` | `number` | No | `1000` | Most Send instances (`omegaCommand.send` items) one superstep of a run may reserve, counted across every step of that superstep. Past it the run fails with a `WorkflowSendLimitError` before any of that superstep's instances is reserved. Child workflows inherit it. Must be a positive integer. |
+| `breakpoints` | `WorkflowBreakpoints` \| `() => WorkflowBreakpoints` | No | — | Nodes of this workflow to pause before or after (see `WorkflowBreakpoints`). A pause returns a resumable `waiting` run whose output is `{ waiting: { kind: "breakpoint", ... } }` and whose last checkpoint is where a resume continues; it is never `failed` and never an approval. `run` and `resume` throw a `WorkflowBreakpointError` before any step when a breakpoint could never fire. Child workflows receive only the qualified ids of their direct nodes. |
 | `stepHooks` | `WorkflowStepHooks` | No | — | Hooks into each step (see `WorkflowStepHooks`): run options added to agent steps, and a look at tool steps' calls before and after they run. Child workflows inherit them. Without them, nothing changes. |
+| `now` | `() => number` | No | `Date.now` | The clock, in epoch milliseconds, that a wait or approval step sets its `expiresAfterMs` deadline from and checks it against. Child workflow runners inherit it, so a test can pass a constant clock instead of waiting on real time. |
+
+- Pass a store as `childCheckpoints` to keep nested checkpoint history by child run id and link each parent checkpoint to the children it holds. A stateless child keeps no checkpoints of its own. Without a store the runner skips these writes. If a write fails, the runner warns on the first such failure and continues; the stored history can be incomplete.
+- Set `childCheckpointsRunId` to a stable id when several attempts belong to one top-level run. The store uses it for that run's checkpoint links and as the parent id of its direct children. Omit it to use the run's own id. It does not change nested run ids or enable storage. The runner rejects an empty string or a non-string value even without a store.
+
+<details>
+<summary>Source</summary>
+
+Store writes, warnings and id validation: `packages/core/src/workflow.ts:849-863`, `packages/core/src/workflow.ts:911-914`. Child history and parent links: `packages/core/src/workflow.ts:1289-1320`, `packages/core/src/workflow.ts:2986-3011`.
+
+</details>
+
+`subgraphs` is on by default, so your `onEvent` handler receives its child workflows' events as well as this runner's own: root events carry `path: []`, and forwarded events prepend each enclosing step id (map items share the map step id). A child's checkpoint arrives as `workflow.subgraph.checkpointed`, never `workflow.checkpointed`. Set `subgraphs: false` to receive only this runner's events, without `path`. Without `onEvent`, enabling it has no listener to notify; with a handler, forwarded calls are awaited and handler errors propagate into the child's event handling rather than being ignored. `packages/core/src/workflow.ts:509-510`, `packages/core/src/workflow.ts:516-520`, `packages/core/src/workflow.ts:621-629`, `packages/core/src/workflow.ts:2966-2983`, `packages/core/src/workflow.ts:3199-3205`.
+
+`AgentWorkflowRunnerOptions.runStoreJournal` is the journal a durable run store implies, for a host that builds the runner itself. It is unset by default. The runner uses it only when `journal`, the runtime's own journal and the process default (`setDefaultToolJournal`, or a file journal in `OMEGA_TOOL_JOURNAL_DIR`) give none, so a process default outranks it. Pass the journal that sits beside your run store; the graph workflow provider does this for a file or file-backed SQLite run store. With no journal from any source, a workflow with `tool` nodes warns once that a resume runs those tools again. `toolJournalSource(runner)` reports which source applies.
+
+`nodeCache` supplies the store for steps that opt in with `cache`, and child workflow runners inherit the same store. It is unset by default: without a store, even a step with `cache` runs normally. Supply one when you want to reuse outputs determined by step input; a hit skips execution and records `cached: true`. A cache lookup error enters the step's retry policy and fails the step if attempts are exhausted, while a cache write error is ignored unless the run was aborted. `packages/core/src/workflow.ts:392-393`, `packages/core/src/workflow.ts:565-566`, `packages/core/src/workflow.ts:2122-2196`, `packages/core/src/workflow.ts:2401-2411`, `packages/core/src/workflow.ts:2966-2983`.
+
+`AgentWorkflowRunnerOptions.durability` defaults to `"sync"`, awaiting each checkpoint write before execution advances; `"async"` queues writes in order alongside execution, while `"exit"` writes only the latest checkpoint when execution exits. Choose asynchronous writes to overlap persistence with work, or exit-only writes when losing intermediate progress on a crash is acceptable. Without `onCheckpoint` it changes nothing, and trace and `onEvent` remain awaited in every mode. Unknown modes throw at construction; every mode drains writes before terminal delivery, and a persistence failure rejects `run` or `resume`.
+
+<details>
+<summary>Source</summary>
+
+Declaration (`packages/core/src/workflow.ts:595-601`); default and validation (`packages/core/src/workflow.ts:905-908`); ordered queue and drains (`packages/core/src/workflow.ts:1257-1339`); terminal handling (`packages/core/src/workflow.ts:1950-1985`, `packages/core/src/workflow.ts:2024-2026`).
+
+</details>
+
+`AgentWorkflowRunnerOptions.onCheckpoint` is an optional hook for saving full checkpoint snapshots, with the workflow id, workflow-run id and trace id; it is unset by default and does not save a run store automatically. Supply it when an external persistence layer needs resumable snapshots, and choose its timing with `durability` rather than relying on event callbacks for persistence. Child workflow and map runners inherit the hook but use their own identities and ordered write queues. A thrown or rejected write stops later queued writes and rejects execution with the first persistence error, including a descendant's failure, rather than reporting successful completion.
+
+<details>
+<summary>Source</summary>
+
+Declaration (`packages/core/src/workflow.ts:615-620`); per-execution identity, queue and first-error propagation (`packages/core/src/workflow.ts:1256-1284`); child inheritance (`packages/core/src/workflow.ts:2951-2983`); failure drain (`packages/core/src/workflow.ts:1985-1986`).
+
+</details>
 
 <CodeBlock title={"examples/docs/orchestration/workflows/options/agent-workflow-runner-options/runner.ts"} language="ts">
 
@@ -996,6 +1367,10 @@ Source: `examples/docs/orchestration/workflows/options/agent-workflow-runner-opt
 
 `runtime` defaults to a new `OmegaRuntime()` with no tools and the offline `echo` model. To resume a run that `app.runWorkflow` started, pass `app.runtime`, which holds the app's providers and every tool the workflow registered. `agents` are the specs steps may name by `agentId`. A step that names none runs the only agent, and fails when there are several. `maxSupersteps`, `maxConcurrency` and `onEvent` work as on [OmegaWorkflowRunOptions](#omegaworkflowrunoptions). A runner has no persistence of its own: it writes nothing but the runtime's trace.
 
+`superstepBudget` sets what `maxSupersteps` counts. The default, `"cumulative"`, bounds the round number itself. A resume continues from its checkpoint's round, so a run that waits and resumes many times spends one budget across all of them. The other value, `"per-invocation"`, counts from the round where each `run` or `resume` starts, so each invocation gets `maxSupersteps` rounds of its own, as LangGraph's `recursion_limit` does. The run as a whole then has no round cap across resumes. `{{remainingSteps}}` follows the same count, and child workflow and map steps inherit the setting.
+
+Choose `"per-invocation"` for a loop that pauses for a person on each pass, which reaches a cumulative limit after enough resumes. An invocation that would start a round past its budget returns a `failed` run whose `output.error` is `Workflow exceeded max supersteps: <n>`, with a `stopReason` of kind `"step_limit"`. Both `<n>` and `stopReason.stepLimit` are `maxSupersteps`. A value other than the two throws `superstepBudget must be cumulative or per-invocation` when the runner is built. `app.runWorkflow` has no such option; build an `AgentWorkflowRunner` to set it.
+
 `stepHooks` (unset by default) are the same hooks as in [OmegaWorkflowRunOptions](#stephooks) for every run of this runner, and child workflows inherit them; a hook that throws fails its step.
 
 ### AgentWorkflowRunInput
@@ -1004,13 +1379,24 @@ Source: `examples/docs/orchestration/workflows/options/agent-workflow-runner-opt
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
+| `traceParent` | `NonNullable<RunInput["traceParent"]>` | No | — | Validated W3C caller context, shared by this workflow and its agent steps. |
 | `input` | `string` \| `number` \| `boolean` \| `null` \| `JsonValue[]` \| `{ [key: string]: JsonValue }` \| `ContentPart[]` | Yes | — | The workflow input: JSON, or content parts. Input nodes pass it to the first steps. |
-| `sessionId` | `string` | No | — | Session every agent step runs in, so session-scoped memory is shared across steps. When omitted, agent steps run without one and tool steps use the workflow run id. |
+| `sessionId` | `string` | No | — | Session every agent step runs in, so session-scoped memory is shared across steps. Nested nodes can opt into `config.childSession: "isolated"` instead. When omitted, agent steps run without an explicit session and tool steps use the workflow run id; isolated children use a checkpointed run-derived seed, carried privately through shared ancestors with each node/map-item address. Public run/resume inputs starting with `workflow_child_session_` throw `ReservedSessionIdError`; that namespace is internal. |
 | `userId` | `string` | No | — | User every step runs for; agent steps recall and write `user`-scoped memory under it. |
 | `orgId` | `string` | No | — | Organization (tenant) every step runs under; agent steps recall memory and journal tool calls under it. |
 | `workspaceId` | `string` | No | — | Workspace every step runs in; agent steps recall and write `workspace`-scoped memory under it. |
 | `metadata` | `JsonObject` | No | — | Free-form JSON passed to every agent step's run and every tool step's context, and copied onto the run result. A `subagentBudget.maxDurationMs` or `workflowBudget.maxDurationMs` entry is one of the duration limits handed to tool steps as `subagentBudget` (the smallest limit wins). |
 | `signal` | `AbortSignal` | No | — | Cancels the run. Once it fires, the step in flight is aborted (its agent run and tool context get the signal), no step is retried and no further step starts; the run ends `failed`. It is not stored with the run. |
+| `drain` | `AbortSignal` | No | — | Asks the run to stop cleanly. Once it fires, the run starts no new superstep: the current superstep finishes, including steps still queued under `maxConcurrency`, and the run returns `waiting` at that superstep's `after_superstep` checkpoint with `output.waiting.drained` set. `resume` continues it. It is not stored with the run, not passed to child runs, and `signal` wins over it. |
+
+`AgentWorkflowRunInput.traceParent` supplies the same upstream trace context directly to `runner.run` or `runner.resume`, sharing its `traceId` with agent steps and recording the caller's parent context. It has no default; omit it for fresh trace ids, or set it when the workflow must remain attached to an upstream request. As with the app option, `sampled` and optional `traceState` propagate to tool requests but do not change sink sampling. The runner trusts supplied ids instead of validating W3C syntax, so malformed context can propagate into tracing; validate it before calling the runner.
+
+<details>
+<summary>Source</summary>
+
+The declarations are `packages/core/src/workflow.ts:332-334` and `packages/core/src/types.ts:1430-1436`; workflow trace creation and recording are `packages/core/src/workflow.ts:1197-1198`, agent forwarding is `packages/core/src/workflow.ts:2592-2595` and `packages/core/src/workflow.ts:3658-3666`, and tool-header propagation is `packages/core/src/trace-context/active-trace-headers.ts:83-88`.
+
+</details>
 
 <CodeBlock title={"examples/docs/orchestration/workflows/options/agent-workflow-run-input/budgets.ts"} language="ts">
 
@@ -1054,7 +1440,7 @@ A tool step's context carries `metadata`, plus `metadata.workflow` with the work
 - the workflow's `subagentBudget` or `budget`,
 - the step's `subagentBudget`, `budget` or `timeoutMs`.
 
-The budget is information for the tool. A step's own `config.timeoutMs` is also enforced: an attempt that runs longer fails with `Workflow node <id> timed out after <ms> ms.` (a retry policy may run it again), and its abort signal fires. `signal` cancels the whole run, as described under [OmegaWorkflowRunOptions](#omegaworkflowrunoptions).
+The budget is information for the tool. A step's own `config.timeoutMs` is also enforced: an attempt that runs longer fails with `Workflow node <id> timed out after <ms> ms.` (a retry policy may run it again), and its abort signal fires. The retry does not wait for a tool call that ignores that signal, so both can run at once. When the step's `config.timeout` sets no run limit, `timeoutMs` sets it: `timeout: { idleMs: 50 }` with `timeoutMs: 100` gives a 50 ms idle limit and a 100 ms run limit. `signal` cancels the whole run, as described under [OmegaWorkflowRunOptions](#omegaworkflowrunoptions).
 
 ### AgentWorkflowResumeOptions
 
@@ -1063,6 +1449,12 @@ The budget is information for the tool. A step's own `config.timeoutMs` is also 
 | `checkpoint` | `AgentWorkflowCheckpoint` | Yes | — | The checkpoint to continue from; it must reference only nodes and edges of the workflow. |
 | `previousSteps` | `AgentWorkflowStepResult[]` | No | — | Step results of the run so far, carried into the resumed output. Defaults to those the checkpoint records. |
 | `previousCheckpoints` | `AgentWorkflowCheckpoint[]` | No | `[checkpoint]` | Checkpoints of the run so far, carried into the resumed output. Defaults to `[checkpoint]`. |
+| `pauseAtStart` | `boolean` | No | — | Stop at `checkpoint` itself, before any node it schedules runs, as a resumable `waiting` run at a breakpoint (as `before` on every node it schedules would): a state write lands as a run that executed nothing. A resume from it runs on. |
+| `runId` | `string` | No | — | The id of the run `checkpoint` belongs to. Supply it to verify a displayed approval ID for that run. Resume warnings name this run or, if omitted, the checkpoint. The resumed output has its own fresh id. |
+| `allowGraphChange` | `boolean` | No | — | `true` resumes under a graph that differs from the checkpoint's; finished steps are not re-run and keep their outputs. Only `true` or `false`; anything else throws a `TypeError`. |
+| `allowUnfingerprintedCheckpoint` | `boolean` | No | — | `true` accepts a checkpoint written before graph fingerprints, unchecked, with a warning on each resume. Only `true` or `false`; anything else throws a `TypeError`. |
+
+`pauseAtStart: true` returns a resumable `waiting` run at the supplied checkpoint before any scheduled node runs; leave it unset (the default) or `false` to continue execution. Use it when you want to record a state change without executing the next steps, then omit it on the next resume to continue. It does not bypass graph, checkpoint or breakpoint validation, and a `failed` or `waiting` checkpoint with no node left to run still produces a failed run rather than a pause. `packages/core/src/workflow.ts:667-671`, `packages/core/src/workflow.ts:1159-1181`, `packages/core/src/workflow.ts:1453-1458`.
 
 <CodeBlock title={"examples/docs/orchestration/workflows/options/agent-workflow-resume-options/history.ts"} language="ts">
 
@@ -1101,12 +1493,22 @@ Source: `examples/docs/orchestration/workflows/options/agent-workflow-resume-opt
 2. The run's full history, carried into the resumed run's output.
 3. A checkpoint that names a step the workflow lacks is refused before anything runs.
 
-`checkpoint` decides where the resume starts, and it must belong to the workflow you pass. `previousSteps` defaults to the steps the checkpoint recorded, which already covers the run up to it. `previousCheckpoints` defaults to `[checkpoint]`. Pass the run's earlier checkpoints to keep the whole history in one output; the pattern in [Run stores](/docs/omega/orchestration/workflows#run-stores) does it with `workflowRunCheckpointsThrough`.
+`checkpoint` decides where the resume starts, and it must belong to the workflow you pass. `previousSteps` defaults to the steps the checkpoint recorded, which already covers the run up to it. `previousCheckpoints` defaults to `[checkpoint]`. Pass the run's earlier checkpoints to keep the whole history in one output; the pattern in [Run stores](/docs/omega/orchestration/workflows-execution#run-stores) does it with `workflowRunCheckpointsThrough`.
+
+#### `allowGraphChange` and `allowUnfingerprintedCheckpoint`
+
+Both are switches for a resume that the graph check would refuse. Both default to off, and each takes only `true` or `false`. Any other value throws a `TypeError` such as `OmegaApp.resumeWorkflow: allowGraphChange must be true or false.` before anything runs.
+
+A checkpoint records a fingerprint of the graph it was written under. A resume under a graph with another fingerprint throws `WorkflowGraphChangedError` with the code `workflow_graph_changed`. Set `allowGraphChange: true` to run the checkpoint under the new graph. Steps that finished are not run again and keep the outputs they had. Use it after a deploy that changed the graph while runs were waiting, and only when you have checked that the finished steps still make sense in the new graph.
+
+A checkpoint written before fingerprints existed has none to compare. A resume throws `WorkflowGraphChangedError` with the code `workflow_graph_unfingerprinted`. Set `allowUnfingerprintedCheckpoint: true` to accept it unchecked. Each such resume logs a warning, and changes to the graph since the checkpoint are not detected. A checkpoint with a fingerprint is compared as usual, whatever this switch says.
+
+`app.resumeWorkflow` and `AgentWorkflowRunner.resume` take both switches. [Checkpoints, retry and resume](/docs/omega/orchestration/workflows-execution#checkpoints-retry-and-resume) lists the other places that accept them.
 
 <details>
 <summary>Source</summary>
 
-The runner's options and defaults: `packages/core/src/workflow.ts:322-437`, `packages/core/src/runtime.ts:1480-1482`. Run, resume and the checkpoint check: `packages/core/src/workflow.ts:447-529`, `packages/core/src/workflow.ts:1974-1987`. Budgets for tool steps: `packages/core/src/workflow.ts:2202-2262`.
+The runner's options and defaults: `packages/core/src/workflow.ts:550-657`, `packages/core/src/runtime.ts:2260-2262`. Run, resume and the checkpoint check: `packages/core/src/workflow.ts:957-1011`, `packages/core/src/workflow.ts:4303-4316`. Budgets for tool steps: `packages/core/src/workflow.ts:4774-4834`.
 
 </details>
 
@@ -1125,7 +1527,7 @@ The runner's options and defaults: `packages/core/src/workflow.ts:322-437`, `pac
 | `streamEvents` | `JsonObject[]` | No | — | Events the continuation streamed, appended after the record's own `streamEvents`. |
 | `checkpointId` | `string` | Yes | — | The checkpoint the run resumed from. Recorded as `resumedFromCheckpointId` and on the continuation entry. |
 | `source` | `string` | Yes | — | Which command continued the run, such as `"omega-cli-approval"`. Recorded in the metadata and on the continuation entry. |
-| `approval` | `WorkflowRunApprovalDecision` | No | — | The approval decision that let the run continue. Its id, verdict and reason are copied into the metadata. |
+| `approval` | `WorkflowRunApprovalDecision` | No | — | The approval decision that let the run continue. Its id, verdict and reason (when set) are copied into the metadata. A reject with neither a reason nor a non-blank `response` throws `WorkflowDecisionError`, and so does one stored in `input.metadata.workflowApprovals` when this is set. |
 | `metadata` | `JsonObject` | No | — | Extra metadata, merged over the record's own. The lineage keys this function writes win over both. |
 | `continuedAt` | `string` | No | — | When the continuation happened, as an ISO timestamp. Default: now. |
 
@@ -1173,7 +1575,7 @@ Without this call, saving the resumed run would add a second record and leave th
 <details>
 <summary>Source</summary>
 
-`packages/core/src/workflow-run-lineage.ts:45-119`.
+`packages/core/src/workflow-run-lineage.ts:79-162`.
 
 </details>
 
@@ -1191,7 +1593,7 @@ A workflow's agents send each other messages, context leases and tasks, and each
 <details>
 <summary>Source</summary>
 
-The subcommands and the default store: `packages/cli/src/cli-main.ts:1530-1544`, `packages/cli/src/cli-main.ts:1980-2061`, `packages/cli/src/cli-main.ts:8316`. Each agent-to-agent edge records a context lease, a message and, into an agent, a task: `packages/core/src/workflow.ts:1383-1485`.
+The subcommands and the default store: `packages/cli/src/cli-main.ts:1825-1839`, `packages/cli/src/cli-main.ts:2322-2349`, `packages/cli/src/cli-main.ts:8822`. Each agent-to-agent edge records a context lease, a message and, into an agent, a task: `packages/core/src/workflow.ts:3079-3181`.
 
 </details>
 
@@ -1279,6 +1681,10 @@ The commands: `packages/cli/src/workflow-dispatch-policy-receipt-command.ts`. Th
 
 </details>
 
+#### `onError` on a tool step
+
+`onError` works as on an agent step: it runs once after the last attempt and may return `{ goto, update }`. A tool's error reaches it masked, so the summary has `name: "Error"` and no `code`. With `failOnError: false` a failed result is the step's output, the step does not fail, and `onError` does not run. See [`onError`](#onerror).
+
 ## Related
 
 <CardGroup cols={3}>
@@ -1297,6 +1703,23 @@ the options of the agents your steps run.
 
 </CardGroup>
 
+#### `onError`
+
+`onError(error, input)` runs once, after the step's last retry attempt fails. `error` is `{ nodeId, kind, attempts, name, code? }`, with no message text. Return `{ goto?, update? }` to handle the failure, or `undefined` to let it stand. It is unset by default, and then a failed step takes its `error` edges, or fails the run. A non-function throws a `TypeError` when you build the step.
+
+`goto` lists targets of the step's non-loop outgoing edges. `update` is a JSON object that becomes the step's output and, in a workflow with state channels, its state write. The handled step ends `succeeded` with `errorHandled`, and writes nothing to its `outputKey`. A throw fails the step with `error_handler_failed`, and a bad return with `error_handler_invalid`. [Error handlers and compensation](/docs/omega/orchestration/workflows-execution#error-handlers-and-compensation) covers routing, scope and resume.
+
+### OmegaWorkflowStepDefaults
+
+`defineWorkflow({ stepDefaults })` takes these fields; see [Shared defaults](/docs/omega/orchestration/workflows#shared-defaults-stepdefaults).
+
+| Name | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `retry` | `OmegaWorkflowRetryOptions` \| `JsonObject` | No | — | The `retry` for every `agent`, `tool`, `workflow` and `map` step with no `retry`, `retryOn`, `maxAttempts`, `retries` or `backoffMs` of its own. |
+| `onError` | `AgentWorkflowErrorHandler` | No | — | The `onError` handler for every `agent` and `tool` step without one. |
+
+`retry` is the retry for every agent, tool, workflow and map step with no retry of its own. `onError` is the handler for every agent and tool step without one. A step's own value replaces the default whole. Both are unset by default, so steps keep what they set. Other keys throw a `TypeError`.
+
 ---
 
-*Generated from `docs/public-docs/orchestration/workflows-options.md` in the Omega repository (future-agi/omega) at commit `4d16729fa9ad`.*
+*Generated from `docs/public-docs/orchestration/workflows-options.md` in the Omega repository (future-agi/omega) at commit `d86d2aa5f187`.*
