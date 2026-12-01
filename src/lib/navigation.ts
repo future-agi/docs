@@ -925,6 +925,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Scenarios & Trials', href: '/docs/environments/concepts/scenarios-and-trials' },
               { title: 'Chat orchestration', href: '/docs/environments/concepts/chat-orchestration' },
               { title: 'Epoch', href: '/docs/environments/concepts/epoch' },
+              { title: 'RL training', href: '/docs/environments/concepts/rl-training' },
             ]
           },
           {
@@ -941,12 +942,15 @@ export const tabNavigation: NavTab[] = [
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
               { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
               { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
+              { title: 'Train with RL', href: '/docs/environments/guides/train-with-rl' },
+              { title: "Train your hosted agent's model", href: '/docs/environments/guides/train-hosted-agent-model' },
             ]
           },
           {
             title: 'References',
             items: [
               { title: 'Supported agents', href: '/docs/environments/reference/supported-agents' },
+              { title: 'RL rewards and errors', href: '/docs/environments/reference/rl-rewards-and-errors' },
             ]
           },
           {

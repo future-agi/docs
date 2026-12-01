@@ -1,0 +1,215 @@
+---
+title: "Train with RL"
+description: "Run training episodes on a locked environment with the fi.alk.trainer SDK and collect rewards you can train on"
+---
+
+## About
+
+This guide runs the full RL training loop on a locked retail environment: list the train tasks, open an episode, talk to the simulated customer, call the environment's tools, and collect the reward. Your agent runs on your side. [RL training](/docs/environments/concepts/rl-training) explains the two ways to train and what a reward means.
+
+You need an environment with a [lock](/docs/environments/guides/lock-versions) that is published for RL.
+
+## Set up
+
+<Steps>
+  <Step title="Install the SDK">
+    ```bash
+    pip install agent-learning-kit
+    ```
+  </Step>
+  <Step title="Set your key pair">
+    The RL routes need both halves of a key pair: the API key and its secret key. An API key alone is refused.
+
+    ```bash
+    export FI_API_KEY="YOUR_API_KEY"
+    export FI_SECRET_KEY="YOUR_SECRET_KEY"
+    ```
+
+    A key you create on the dashboard's Keys page works. To limit a key to the RL routes, create an `rl_trainer` key: it works on the RL routes and is refused everywhere else, so a key copied off a training machine can't read your traces or settings. Create it through the keys API with `"type": "rl_trainer"`:
+
+    ```bash
+    curl -X POST https://api.futureagi.com/accounts/key/generate_secret_key/ \
+      -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"key_name": "gpu-cluster-trainer", "type": "rl_trainer"}'
+    ```
+
+    The response holds `api_key` and `secret_key`. Use them as `FI_API_KEY` and `FI_SECRET_KEY`.
+  </Step>
+  <Step title="Find the environment's name">
+    The name a trainer uses is the name of the environment release the lock is published as.
+
+    ```bash
+    curl https://api.futureagi.com/simulate/api/rl/v1/list_environments \
+      -H "X-API-Key: $FI_API_KEY:$FI_SECRET_KEY"
+    ```
+
+    ```json
+    ["retail"]
+    ```
+  </Step>
+</Steps>
+
+## Run one episode
+
+```python
+import fi.alk as alk
+
+ENVIRONMENT = "retail"
+
+handles = alk.trainer.tasks(ENVIRONMENT, split="train")
+
+with alk.trainer.episode(ENVIRONMENT, task=handles[0]) as episode:
+    print(episode.prompt())   # the customer's first message
+    print(episode.tools())    # the tools this task permits, including "say"
+
+    heard = episode.say("Sure. Which order is it, and can you confirm your email?")
+    print(heard.output["customer"])
+
+    order = episode.call("get_order", order_id="O31")
+    if not order.ok:
+        print(order.error)  # a refusal is a result your model can read, not an exception
+
+    result = episode.finish()
+
+if result.usable:
+    print("reward", result.reward)  # 1.0 or 0.0
+else:
+    print("no label:", result.grading_code, result.grading_detail)
+```
+
+What each call does:
+
+| Call | What it does |
+|---|---|
+| `alk.trainer.tasks(environment, split="train")` | Lists the opaque task handles in the train split. Asking for `split="test"` is refused. |
+| `alk.trainer.episode(environment, task=...)` | Opens a session and an episode on one task. Pass `split=` and `index=` instead of `task=` to pick by position. The block closes the episode however it ends. |
+| `episode.prompt()` | The customer's opening message, and anything said since. |
+| `episode.tools()` | The published tools, each as `{name, description, input_schema}`. |
+| `episode.say(message)` | Speaks to the customer. `output["customer"]` is their answer. `output["conversation_ended"]` is true when they left. |
+| `episode.call(tool, **arguments)` | Runs one tool in the episode's world. A refused call returns `ok=False` with `error`. |
+| `episode.finish()` | Ends the episode, grades it, releases the world and returns an `EpisodeResult`. |
+
+The first episode on a new session waits while its sandbox starts. The SDK retries for up to ten minutes when the service answers that the sandbox is still starting, so you don't handle that yourself.
+
+## When the conversation ends
+
+The customer can end the conversation, for example once their order is cancelled. The conversation also ends after the scenario's turn limit, as it does in a simulation. Either way, that `say` comes back with `finished=True`, and the reward is already decided:
+
+```python
+heard = episode.say("Your order O31 is cancelled.")
+if heard.finished:
+    result = episode.finish()  # returns the reward decided on that line
+```
+
+After that, `call` and `say` raise `TrainerError` and tell you to call `finish()`.
+
+## Read the result
+
+| Field | Meaning |
+|---|---|
+| `reward` | `1.0` passed, `0.0` failed, `None` when the episode could not be graded |
+| `graded` | Whether the episode was judged at all |
+| `usable` | `graded` and a reward is present. Branch on this, not on `reward is not None`. |
+| `status` | `passed`, `failed` or `errored` |
+| `grading_code`, `grading_detail` | Why an errored episode carries no reward, for example `judge_undecided` |
+| `reward_definition` | The rules that produced the reward, currently `futureagi.reward.v1` |
+| `provenance` | The environment and suite releases with their digests, the task and its split |
+| `sub_goals` | Each sub-goal's outcome: `True`, `False`, or `None` when undecided |
+
+<Warning>
+`None` is not `0.0`. A judge outage or unreadable evidence returns no reward. Training on it as a zero teaches your model that behaviour nobody judged was wrong. Drop those samples.
+</Warning>
+
+`sub_goals` shows which parts of the task passed, for shaping your own signal. It never changes `reward`. [Rewards and errors](/docs/environments/reference/rl-rewards-and-errors) lists every code.
+
+## A training loop
+
+```python
+import fi.alk as alk
+
+ENVIRONMENT = "retail"
+
+
+def run_policy(episode):
+    """Replace with your model: read the prompt and tools, then call tools and speak."""
+    episode.say("Hi, how can I help with your order today?")
+
+
+handles = alk.trainer.tasks(ENVIRONMENT, split="train")
+rewards, dropped = [], 0
+
+for step in range(100):
+    try:
+        with alk.trainer.episode(ENVIRONMENT, task=handles[step % len(handles)]) as episode:
+            run_policy(episode)
+            result = episode.finish()
+    except alk.trainer.ActionAmbiguous:
+        dropped += 1  # a write may or may not have landed: drop the sample
+        continue
+    except alk.trainer.TrainerError:
+        dropped += 1  # the session ended, for example its sandbox was lost
+        continue
+    if result.usable:
+        rewards.append(result.reward)
+    else:
+        dropped += 1
+
+print(f"{len(rewards)} labelled, {dropped} dropped")
+```
+
+## Retry a dropped action
+
+Each action carries an id. If a connection drops before the result arrives, the SDK raises `ActionAmbiguous`, because a write such as a cancellation may already have happened. Call `reconnect()` to send the same action under the same id. The service replays the result if the action ran, or runs it once if it never arrived, so the action happens exactly once.
+
+```python
+try:
+    episode.call("cancel_order", order_id="O31", customer_id="C13", confirmed=True,
+                 reason="Customer asked to cancel", request_key="REQ-C13-O31")
+except alk.trainer.ActionAmbiguous:
+    result = episode.reconnect()
+```
+
+The SDK never retries a write under a new id: a second cancellation under a new id is a second cancellation.
+
+## Session limits
+
+| Limit | Value |
+|---|---|
+| Idle time before a session expires | 15 minutes |
+| Longest a session lives | 4 hours |
+| Sessions running an episode at once, per organization | 20 |
+
+A call to an ended session is refused with `410`. That includes a session whose sandbox stopped answering (`sandbox_lost`): the episode ends with no reward, so open a new one.
+
+## Use any ORS client
+
+The RL routes follow the Open Reward Standard, so a stock ORS client works too. Point it at `https://api.futureagi.com/simulate/api/rl/v1`, send `X-API-Key: <api key>:<secret key>`, and send the environment's name as `X-Deployment`. The SDK adds what ORS leaves undefined: it reads the `futureagi_grading` block, so it can tell a missing reward from a zero. With a stock client, read that block yourself.
+
+```bash
+BASE=https://api.futureagi.com/simulate/api/rl/v1
+AUTH="X-API-Key: $FI_API_KEY:$FI_SECRET_KEY"
+
+# The session id is the data of the stream's task_id event
+curl -N -X POST "$BASE/create_session" -H "$AUTH"
+
+curl -X POST "$BASE/create" -H "$AUTH" -H "X-Session-ID: SESSION_ID" \
+  -H "Content-Type: application/json" \
+  -d '{"env_name": "retail", "split": "train", "index": 0}'
+
+curl "$BASE/retail/task_tools" -H "$AUTH" -H "X-Session-ID: SESSION_ID"
+
+# end_conversation is the terminal tool: it grades the episode and returns the reward
+curl -N -X POST "$BASE/retail/call" -H "$AUTH" -H "X-Session-ID: SESSION_ID" \
+  -H "Content-Type: application/json" -d '{"name": "end_conversation", "input": {}}'
+
+curl -X POST "$BASE/delete" -H "$AUTH" -H "X-Session-ID: SESSION_ID"
+```
+
+The terminal tool is advertised as `terminal_tool` in the `task_tools` listing. Its name is `end_conversation` unless a tool of the environment already has that name.
+
+## Next Steps
+
+- [Rewards and errors](/docs/environments/reference/rl-rewards-and-errors): the `futureagi_grading` block and every code
+- [Train your hosted agent's model](/docs/environments/guides/train-hosted-agent-model): when your agent runs in our sandbox
+- [RL training](/docs/environments/concepts/rl-training): what stays the same between episodes
