@@ -1,0 +1,89 @@
+---
+title: "Trace IBM watsonx.ai model calls"
+description: "Trace text generation, chat and embedding calls made with the ibm-watsonx-ai Python SDK in Future AGI using traceAI-watsonx: setup, captured attributes, streaming and privacy."
+---
+
+`traceAI-watsonx` traces model calls made with IBM's `ibm-watsonx-ai` Python SDK: text generation and chat on `ModelInference`, and `Embeddings`, including their streaming and asynchronous variants.
+
+This page is about watsonx.ai model calls from Python. For agents built with the watsonx Orchestrate Agent Development Kit, use [watsonx Orchestrate ADK](/docs/integrations/frameworks/watsonx-orchestrate-adk). For watsonx.ai model calls from Java, use [IBM Watsonx for Java](/docs/integrations/traceai/java/llm-providers#ibm-watsonx).
+
+## Install
+
+Use Python 3.10–3.13 and `ibm-watsonx-ai` 1.3.0 up to, but not including, 2.0.
+
+```bash
+pip install traceAI-watsonx==0.1.0 "ibm-watsonx-ai>=1.3.0,<2"
+```
+
+## Set environment variables
+
+```bash
+export WATSONX_APIKEY="your-ibm-cloud-api-key"
+export WATSONX_URL="https://us-south.ml.cloud.ibm.com"
+export WATSONX_PROJECT_ID="your-watsonx-project-id"
+export FI_API_KEY="your-futureagi-api-key"
+export FI_SECRET_KEY="your-futureagi-secret-key"
+```
+
+Set `WATSONX_URL` to the watsonx.ai endpoint for your region. For a self-hosted Future AGI installation, also set `FI_BASE_URL` to your collector origin.
+
+## Trace a chat call
+
+Register the tracer and instrument the SDK, then call it as usual. Replace the model ID with one available in your project.
+
+```python
+import os
+
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from ibm_watsonx_ai import Credentials
+from ibm_watsonx_ai.foundation_models import ModelInference
+from traceai_watsonx import WatsonxInstrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="watsonx-app")
+WatsonxInstrumentor().instrument(tracer_provider=trace_provider)
+
+model = ModelInference(
+    model_id="ibm/granite-3-8b-instruct",
+    credentials=Credentials(api_key=os.environ["WATSONX_APIKEY"], url=os.environ["WATSONX_URL"]),
+    project_id=os.environ["WATSONX_PROJECT_ID"],
+)
+answer = model.chat(messages=[{"role": "user", "content": "What is the capital of Japan?"}])
+print(answer["choices"][0]["message"]["content"])
+trace_provider.force_flush()
+```
+
+## View the trace
+
+In Future AGI, open **Observe**, select `watsonx-app`, and open the latest trace. The `watsonx.chat` span shows the model, the conversation, the answer and the token counts.
+
+## What is captured
+
+| Span | Kind | SDK methods |
+| --- | --- | --- |
+| `watsonx.text_completion` | `LLM` | `ModelInference.generate`, `generate_text`, `generate_text_stream`, `agenerate`, `agenerate_stream` |
+| `watsonx.chat` | `LLM` | `ModelInference.chat`, `chat_stream`, `achat`, `achat_stream` |
+| `watsonx.embeddings` | `EMBEDDING` | `Embeddings.generate`, `embed_documents`, `embed_query`, `agenerate`, `aembed_documents`, `aembed_query` |
+
+Each span records `gen_ai.provider.name` = `ibm.watsonx.ai`, the request model or deployment id, the request parameters (those passed to the call, over those the `ModelInference` or `Embeddings` object was created with), input and output messages with `input.value` and `output.value`, token usage and finish reasons.
+
+- **One span per call.** SDK methods that call each other (`generate_text` calls `generate`, `embed_query` calls `generate`) are not traced twice; the outer span takes its usage, finish reason and response model from the inner response.
+- **Tokens.** Usage comes from `input_token_count` and `generated_token_count`, the embeddings `input_token_count`, or the chat `usage`. A plain-text `generate_text_stream` yields text only, so it has no token counts; pass `raw_response=True` to get them. For `generate(prompt=[...])`, each answer is recorded under its own prompt's message index and usage is summed.
+- **Prompt templates.** `prompt_variables` are recorded as `gen_ai.prompt.template.variables`, not as a request parameter.
+- **Streams.** A stream's span ends when the stream is fully consumed or closed. A stream abandoned without closing is marked `watsonx.stream.incomplete` and carries no partial output.
+- **Errors.** Exceptions are re-raised unchanged. The span is `ERROR` with `error.type` set to the exception class.
+
+Do not also instrument HTTPX for the same requests, or you get duplicate spans. The package sends no requests to IBM of its own.
+
+## Privacy
+
+Content capture follows the standard traceAI `TraceConfig`. Set `FI_HIDE_INPUTS=true` and `FI_HIDE_OUTPUTS=true` before `instrument()`, or pass `config=TraceConfig(hide_inputs=True, hide_outputs=True)` to `instrument()`, to remove prompt and response content. The input settings also remove `prompt_variables`.
+
+Exception messages, stack traces, credentials and embedding vectors are never exported. Non-text parts of chat messages, such as images, are not captured.
+
+## Troubleshooting
+
+- **No span.** Call `WatsonxInstrumentor().instrument(...)` before the first SDK call, and pass `tracer_provider=trace_provider`.
+- **No traces in Future AGI.** Check both Future AGI keys and call `trace_provider.force_flush()` before a short script exits. See [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
+- **No token counts on a text stream.** Use `generate_text_stream(..., raw_response=True)`.
+- **Duplicate spans.** Another instrumentor is also tracing the HTTP requests the SDK makes; keep one.
