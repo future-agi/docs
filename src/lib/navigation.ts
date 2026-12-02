@@ -985,6 +985,7 @@ export const tabNavigation: NavTab[] = [
           { title: 'Your First Evaluation', href: '/docs/cookbook/quickstart/first-eval' },
           { title: 'Dataset Management', href: '/docs/cookbook/quickstart/dataset-management' },
           { title: 'Dataset SDK Batch Eval', href: '/docs/cookbook/quickstart/batch-eval' },
+          { title: 'Platform SDK Automation', href: '/docs/cookbook/quickstart/platform-sdk-automation' },
           { title: 'Evaluator SDK Basics', href: '/docs/cookbook/using-futureagi-evals' },
           { title: 'Datasets with the SDK', href: '/docs/cookbook/using-futureagi-dataset' },
           { title: 'Knowledge Base SDK', href: '/docs/cookbook/using-futureagi-kb' },
