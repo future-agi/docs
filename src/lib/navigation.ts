@@ -221,6 +221,7 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Supported providers', href: '/docs/command-center/features/providers' },
                   { title: 'Self-hosted models', href: '/docs/command-center/features/self-hosted-models' },
                   { title: 'Decision models', href: '/docs/command-center/features/decision-models' },
+                  { title: 'Google Vertex AI', href: '/docs/command-center/features/vertex-ai' },
                 ]
               },
               {
@@ -646,6 +647,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
               { title: 'Instant eval', href: '/docs/observe/features/instant-eval' },
               { title: 'Insights', href: '/docs/observe/features/insights' },
+              { title: 'Query', href: '/docs/observe/features/query' },
               { title: 'Voice Observability', href: '/docs/observe/features/voice' },
             ]
           },
@@ -937,6 +939,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
+              { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
               { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
               { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
