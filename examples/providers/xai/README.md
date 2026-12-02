@@ -18,7 +18,7 @@ collector, never against xAI or Future AGI, and CI runs them with loopback netwo
 
 ## How CI runs it
 
-`.github/workflows/openai-compatible-providers-w2.yml` has two legs per provider:
+`.github/workflows/openai-compatible-providers-docs.yml` has two legs per provider:
 
 - **documented-page** installs only the page's pinned install line and runs `tests/test_page.py`.
 - **migration** also installs the page's migration install line and runs `tests/test_migration.py`.
