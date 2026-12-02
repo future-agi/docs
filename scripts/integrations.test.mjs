@@ -419,11 +419,19 @@ test('Envoy guide keeps native tracing and content-safe trace-only defaults', ()
 
 test('Together OpenAI guide requires the released provider mapping without claiming native SDK coverage', () => {
   const page = read('src/pages/docs/integrations/traceai/togetherai.mdx');
-  assert.match(page, /pip install --upgrade "traceAI-openai>=0\.1\.11" "fi-instrumentation-otel>=1\.2\.2"/);
-  assert.match(page, /base_url="https:\/\/api\.together\.ai\/v1"/);
-  assert.match(page, /gen_ai\.provider\.name=together/);
-  assert.match(page, /does not instrument an existing `together\.Together` client/);
+  const [openaiGuide, nativeSection] = page.split('## Trace the native Together client');
+  assert.ok(nativeSection, 'The native Together section is missing');
+  assert.match(openaiGuide, /pip install --upgrade "traceAI-openai>=0\.1\.11" "fi-instrumentation-otel>=1\.2\.2"/);
+  assert.match(openaiGuide, /base_url="https:\/\/api\.together\.ai\/v1"/);
+  assert.match(openaiGuide, /gen_ai\.provider\.name=together/);
+  assert.match(openaiGuide, /does not instrument an existing `together\.Together` client/);
   assert.doesNotMatch(page, /can be labeled \*\*OpenAI\*\*|Do not rely on that field/);
+  const native = nativeSection.split('\n## ')[0];
+  assert.match(native, /pip install "traceAI-together>=0\.1\.3" together/);
+  assert.match(native, /from traceai_together import TogetherInstrumentor/);
+  assert.match(native, /TogetherInstrumentor\(\)\.instrument\(tracer_provider=trace_provider\)/);
+  assert.match(native, /together\.stream\.incomplete/);
+  assert.doesNotMatch(native, /```(?:python|bash)\n/, 'Native blocks need a title so the OpenAI recipe check does not run them');
 });
 
 test('Cloudflare AI Chat distinguishes span identity from trace-level session grouping', () => {
