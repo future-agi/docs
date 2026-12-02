@@ -8,7 +8,7 @@ description: "What a self-hosted Future AGI install sends to Future AGI and to o
 A self-hosted install makes one kind of call home on its own: deployment telemetry to Future AGI, on by default. An install with an Enterprise licence makes a second: licence activation and a licence heartbeat, which carries the same instance id and usage counts. This page covers what it sends and when, what it never sends, how to turn it off, how to see what your install sent, and every other outbound connection the platform and the browser UI make. It applies to Standalone, Distributed and Helm. The exact payloads are under [Registration](#registration) and [Heartbeat](#heartbeat).
 
 <TLDR>
-After the first account is created, the install registers once with `api.futureagi.com`, including the email addresses of its owner, admin, staff and superuser accounts, then sends usage counts every 6 hours. It never sends traces, prompts, outputs, datasets or keys. Turn it off with `./bin/install --no-telemetry` or `FUTURE_AGI_TELEMETRY_DISABLED=true`; one minimal registration without email addresses still goes out, so block `api.futureagi.com` to send nothing. The only other connections made by default are litellm's price-list download, the pricing catalogue syncs of the LLM gateway and the trace collector, the model server's downloads from the Hugging Face Hub, and the assets users' browsers load from public hosts. An Enterprise licence adds its own heartbeat. Every other outside service stays off until you give it a key.
+After the first account is created, the install registers once with `api.futureagi.com`, including the email addresses of its owner, admin, staff and superuser accounts, then sends usage counts every 6 hours and content-free customer journey events within about a minute of each one (sign-ups, logins, API keys created, and each authenticated API request: method, route pattern, status and duration). It never sends traces, prompts, outputs, datasets or keys. Turn it off with `./bin/install --no-telemetry` or `FUTURE_AGI_TELEMETRY_DISABLED=true`; one minimal registration without email addresses still goes out, so block `api.futureagi.com` to send nothing. The only other connections made by default are litellm's price-list download, the pricing catalogue syncs of the LLM gateway and the trace collector, the model server's downloads from the Hugging Face Hub, and the assets users' browsers load from public hosts. An Enterprise licence adds its own heartbeat. Every other outside service stays off until you give it a key.
 </TLDR>
 
 ## At a glance
@@ -46,7 +46,20 @@ Future AGI uses deployment telemetry to count the installs that are running, whi
 
 **Heartbeats**, every `FUTURE_AGI_TELEMETRY_INTERVAL_HOURS` (6 by default), started by a recurring Temporal schedule with up to `FUTURE_AGI_TELEMETRY_JITTER_SECONDS` (30 minutes by default) of random delay. Each heartbeat covers the previous fixed UTC window, for example 06:00 to 12:00, and holds counts only, across the whole install.
 
-Nothing is sent at startup or on login.
+**Customer journey events**, content-free records of what happens on the install. Each is written to a local outbox when it happens, and a background flush sends it right away; a recurring Temporal schedule retries what is left every `FUTURE_AGI_TELEMETRY_EVENT_FLUSH_SECONDS` (60 by default), in batches of up to 50. Nothing leaves the outbox until the install has registered. The events:
+
+- `deployment_booted`: once per install, queued the first time the schedule runs.
+- `telemetry_registered`: after each successful registration.
+- `user_created`: an account created through the sign-up page or `create_user`.
+- `user_logged_in`: each login, including the automatic login after a sign-up.
+- `api_key_created`: an API key created on the API keys page, and the system key a sign-up creates.
+- `actor_request_completed`: each request by a signed-in user, an API key, or a client that sends an `X-Agent-Id` or `X-MCP-Client` header. Anonymous requests and `/health`, `/ready`, `/static/`, `/admin/` and `/telemetry/` paths are skipped.
+
+`first_project_created` and `first_trace_received` are defined but not recorded in this release.
+
+Each event carries `schema_version`, a random `event_id`, `instance_id`, `event_name`, `occurred_at`, `actor_type` (`human_user`, `api_key`, `agent`, `mcp_client` or `system_worker`), `actor_id`, `source` (`web`, `api`, `cli`, `mcp` or `system`), `organization_id`, `workspace_id`, `operation_id`, `version`, `deployment_type`, `outcome` (`success` or `error`), `duration_ms` and `properties`. `actor_id` is a SHA-256 hash of the user id, API key id or header value, salted with the instance id, never an email address or a key. `organization_id` and `workspace_id` are the raw ids, not names. For requests, `properties` holds the HTTP method, the route pattern the request matched (not its URL), the status code and the auth method; no request or response body is read.
+
+Apart from journey events, nothing is sent at startup or on login.
 
 ### Registration
 
@@ -147,9 +160,9 @@ unavailable), so a failure is never reported as zero.
 
 ### How it is sent
 
-- Each payload is an HTTPS `POST` of JSON to `FUTURE_AGI_TELEMETRY_URL` (`https://api.futureagi.com` by default) plus `/telemetry/register/` or `/telemetry/heartbeat/`, with a `FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS` timeout (5 by default), tried up to 3 times. A payload over 512 KiB is not sent.
-- The registration response carries a per-install secret. Heartbeats are signed with it (HMAC-SHA256, in the `X-FAGI-Telemetry-Signature` header), so the receiver can reject forged ones.
-- A heartbeat that cannot be delivered is kept as a JSON file in `FUTURE_AGI_TELEMETRY_BUFFER_DIR`, a directory only the app's user can read, and sent on a later run, oldest first. Files older than 30 days are deleted.
+- Each payload is an HTTPS `POST` of JSON to `FUTURE_AGI_TELEMETRY_URL` (`https://api.futureagi.com` by default) plus `/telemetry/register/`, `/telemetry/heartbeat/` or `/telemetry/events/`, with a `FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS` timeout (5 by default), tried up to 3 times. A payload over 512 KiB is not sent.
+- The registration response carries a per-install secret. Heartbeats and journey events are signed with it (HMAC-SHA256, in the `X-FAGI-Telemetry-Signature` header), so the receiver can reject forged ones.
+- A heartbeat that cannot be delivered is kept as a JSON file in `FUTURE_AGI_TELEMETRY_BUFFER_DIR`, a directory only the app's user can read, and sent on a later run, oldest first. Journey events wait as JSON files in its `events` sub-directory until delivered. Files older than 30 days are deleted.
 - Telemetry failures are logged as warnings and never stop the app, a sign-up or a login.
 
 The receiving server sees the IP address the request comes from, as any HTTPS server does; the payload does not contain it. On Future AGI's side, the receiving service stores registrations and heartbeats and can pass registrations on to Future AGI's own CRM, product-analytics and team-chat tools.
