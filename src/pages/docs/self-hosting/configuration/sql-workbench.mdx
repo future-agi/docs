@@ -1,0 +1,227 @@
+---
+title: "SQL workbench setup"
+description: "Give a self-hosted Future AGI install the read-only ClickHouse accounts, the sql_workbench worker and the query limits the SQL workbench needs."
+---
+
+## In this page
+
+The SQL workbench runs users' read-only queries against a project's traces in ClickHouse. It never uses the app's own ClickHouse account: it needs a separate, locked read-only account that a ClickHouse administrator creates from DDL the app prints. This page covers that account, the optional estimate account, the worker that runs the queries, the per-user and per-organization limits, and an optional project-scoped account for BI tools. It applies to Standalone, Distributed and Helm.
+
+<TLDR>
+Set `SQL_WORKBENCH_CH_USER` and `SQL_WORKBENCH_CH_PASSWORD` (at least 24 characters), apply the configuration, then run `python manage.py provision_sql_service --client-cidr <subnet>` in the backend container. It prints DDL and changes nothing: a ClickHouse administrator reviews and applies it. Without the two credentials, queries fail with "Configure the dedicated read-only SQL connection first." A second account, made with `--estimate`, turns on pre-run estimates. Every setup already runs the `sql_workbench` worker.
+</TLDR>
+
+## Settings
+
+Every key is read from `.env` on Standalone and Distributed. On Helm, see [Set the credentials on Helm](#set-the-credentials-on-helm).
+
+### Credentials
+
+| Key | Default | Read by | What it does |
+|---|---|---|---|
+| `SQL_WORKBENCH_CH_USER` | unset | Backend and SQL worker | The read-only ClickHouse account queries run as. Required to run queries. It cannot be `default` or the account the app itself uses. |
+| `SQL_WORKBENCH_CH_PASSWORD` | unset | Backend and SQL worker | Password of that account. At least 24 characters when you provision it. Never the admin password. |
+| `SQL_WORKBENCH_CH_SECURE` | `false` | Backend and SQL worker | `true` connects over native TLS with certificate verification. |
+| `SQL_WORKBENCH_ESTIMATE_CH_USER` | unset | Backend | Optional, separate account for pre-run estimates. Missing estimate credentials turn estimates off, never queries. |
+| `SQL_WORKBENCH_ESTIMATE_CH_PASSWORD` | unset | Backend | Password of the estimate account. At least 24 characters when you provision it. Never reuse the query account. |
+
+The workbench connects to the same ClickHouse host, native port and database as the rest of the app; only the account differs. With `SQL_WORKBENCH_CH_SECURE=true`, that native port must be a TLS listener.
+
+### Limits
+
+| Key | Default | Read by | What it does |
+|---|---|---|---|
+| `SQL_WORKBENCH_RESULT_CACHE_SECONDS` | `60` | Backend and SQL worker | How long a person's identical query in the same project and exact time window reuses their earlier result. Integer from 0 to 3600; `0` turns reuse off. |
+| `SQL_WORKBENCH_MAX_ACTOR_QUERIES_24H` | `1500` | Backend | Most queries one person can submit in a rolling 24 hours. Positive integer. |
+| `SQL_WORKBENCH_MAX_ORG_QUERIES_24H` | `30000` | Backend | Most queries one organization can submit in a rolling 24 hours. Positive integer. |
+| `SQL_WORKBENCH_MAX_ACTOR_RESULT_BYTES_24H` | `134217728` (128 MiB) | Backend | Result bytes one person's queries can return in a rolling 24 hours. A query in progress, and the new one, each count as the 8 MB maximum result. Positive integer. |
+| `SQL_WORKBENCH_MAX_ORG_RESULT_BYTES_24H` | `536870912` (512 MiB) | Backend | The same budget for a whole organization. Positive integer. |
+| `SQL_WORKBENCH_ESTIMATES_PER_MINUTE` | `30` | Backend | Most estimates one person can request per minute. Positive integer. |
+| `SQL_WORKBENCH_AUDIT_RETENTION_DAYS` | unset | Retention job | Unset keeps query audit records (who ran what, on which project and window) forever. A positive integer deletes finished records older than that many days. Result bodies always expire after 24 hours. |
+| `SQL_WORKBENCH_DERIVED_METRICS_ENABLED` | `false` | Backend and SQL worker | `true` adds the derived metrics dataset. Turn it on only after its tables exist and the query account has the grants from [Derived metrics](#derived-metrics). |
+
+A value that is not an integer, or is outside its range, stops the backend and workers at start with `<KEY> must be an integer.` or `<KEY> is outside its supported range.`
+
+These limits protect your ClickHouse; they are not tied to an edition or plan. Separately, the database account caps every query at 30 seconds, 10 million rows and 1 GB read, 256 MiB of memory and 2 threads, and lets the account run 2 queries at once, shared by every organization on the install. Estimates are capped at 5 seconds, 1 thread and 1 at a time. The account's settings may be stricter than these, never looser.
+
+## The sql_workbench worker
+
+Query scans run on the Temporal queue `sql_workbench`, with two concurrent scans per worker. Every setup polls it by default, so there is nothing to turn on:
+
+- **Standalone.** The worker inside the `app` container polls `sql_workbench` with 2 slots. Do not add `sql_workbench` to `TEMPORAL_EXCLUDED_QUEUES`, or nothing runs the queries.
+- **Distributed.** `docker-compose.distributed.yml` defines `worker-sql-workbench` (queue `sql_workbench`, 2 activities and 2 workflow tasks). Unlike most per-queue workers it has no Compose profile, so it starts with the stack. It reads `.env` like the other workers.
+- **Helm.** The chart always adds the Deployment `futureagi-worker-sql-workbench`: 1 replica, `--task-queue sql_workbench`, 2 activities and 2 workflow tasks, with the resources of `worker.exactAggregation.resources` (by default requests `100m`/`512Mi`, limits `1`/`1536Mi`). It is added even when `worker.exactAggregation.enabled` is `false`.
+
+The short workflow that dispatches each query runs on the queue named by `EXACT_AGGREGATION_TASK_QUEUE` (default `exact_aggregation`; on Helm with `worker.exactAggregation.enabled: false`, `tasks_xl`), which every setup also polls. The scan itself always runs on `sql_workbench` and never takes the exact-aggregation worker's single activity slot.
+
+## Create the query account
+
+The workbench account must exist in ClickHouse with a locked read-only profile. `provision_sql_service` prints the DDL for it and executes nothing; a ClickHouse administrator applies it. The app never receives admin credentials.
+
+<Steps>
+<Step title="Set the credentials">
+Generate a password of at least 24 characters, for example with `openssl rand -hex 32`. On Standalone and Distributed, add to `.env`:
+
+```bash
+SQL_WORKBENCH_CH_USER=futureagi_sql_service
+SQL_WORKBENCH_CH_PASSWORD=<generated-secret>
+```
+
+`futureagi_sql_service` is the command's default account name. To use another, pass the same name to `--principal` in the next step. Account names are lowercase letters, digits and underscores, start with a letter, and are at most 48 characters.
+
+Run `docker compose up -d` so the containers get the new values. On Helm, see [Set the credentials on Helm](#set-the-credentials-on-helm).
+</Step>
+
+<Step title="Print the DDL">
+Run the command in the container that runs the API. It reads `SQL_WORKBENCH_CH_PASSWORD` from that container's environment:
+
+```bash
+docker compose exec -T app python manage.py provision_sql_service --client-cidr <subnet> > sql-service.sql       # Standalone
+docker compose exec -T backend python manage.py provision_sql_service --client-cidr <subnet> > sql-service.sql   # Distributed
+kubectl -n futureagi exec deploy/futureagi-backend -c backend -- \
+  python manage.py provision_sql_service --client-cidr <subnet> > sql-service.sql                               # Helm
+```
+
+Leave out `-t`/`-it` so the file holds only the command's output.
+
+| Flag | Required | Meaning |
+|---|---|---|
+| `--client-cidr` | Yes | The network the backend and SQL worker connect to ClickHouse from, such as `10.20.0.0/24`. The account can sign in only from it. Write it as a network, with no host bits set; `0.0.0.0/0` and `::/0` are refused. |
+| `--principal` | No | Account name. Default `futureagi_sql_service`. |
+| `--include-derived-metrics` | No | Also grants read access to the derived metrics tables. |
+| `--estimate` | No | Prints the estimate account instead. See [Turn on estimates](#turn-on-estimates). |
+
+The command stops with "Use a restricted application subnet and a password of at least 24 characters." when the password is shorter or the network is open to all.
+</Step>
+
+<Step title="Review and apply it">
+After a comment line, the file holds one `CREATE USER` statement and one `GRANT SELECT` per table:
+
+- The account is created `IDENTIFIED WITH sha256_hash` with a fresh random salt, so the file holds the password's hash and salt, not the password. Protect it like a credential and delete it once applied.
+- It may connect only from `--client-cidr`.
+- Its settings are fixed with `READONLY`: `readonly = 1`, the query ceilings above, and at most 2 concurrent queries. The one setting it may change is `additional_table_filters`, which the workbench sends with every query to limit reads to one project's rows.
+- It gets `SELECT` on `spans`, `traces`, `trace_sessions`, `end_users`, the evaluation table and `model_hub_score` in the app's ClickHouse database, plus the three derived metrics tables with `--include-derived-metrics`.
+
+Apply the file with your ClickHouse client, as an account allowed to create users and grant privileges. `CREATE USER` has no `IF NOT EXISTS`, so it fails if the name is taken rather than reuse an account with unknown privileges.
+</Step>
+
+<Step title="Check it">
+Run a query in a project's SQL workbench. Before each run the workbench reads the account's settings back. An account without the printed profile, with a looser ceiling, or that cannot set `additional_table_filters` is refused with "The SQL service account needs the documented locked read-only resource profile." The workbench never falls back to the app's own ClickHouse account.
+</Step>
+</Steps>
+
+Never give this account to a person, notebook or BI tool. It can read every project, and only the workbench limits each query to one. For direct BI access, use [Give a BI tool read access to one project](#give-a-bi-tool-read-access-to-one-project).
+
+### Turn on estimates
+
+Before a run, the workbench can show how much data a query will scan. Estimates need a second account with its own password, so they never take one of the 2 query slots. Without it, estimates are off ("Configure a separate read-only SQL estimate connection.") and queries still run.
+
+1. Set `SQL_WORKBENCH_ESTIMATE_CH_USER` (for example `futureagi_sql_estimate`) and `SQL_WORKBENCH_ESTIMATE_CH_PASSWORD` (at least 24 characters, not the query account's) and apply the configuration as above. Only the backend reads them.
+2. Print the DDL with `--estimate` and a `--principal` that matches `SQL_WORKBENCH_ESTIMATE_CH_USER`:
+
+   ```bash
+   docker compose exec -T backend python manage.py provision_sql_service \
+     --estimate --principal futureagi_sql_estimate --client-cidr <subnet> > sql-estimate.sql
+   ```
+
+   On Standalone use `app` in place of `backend`; on Helm, use the `kubectl exec` form above. It reads `SQL_WORKBENCH_ESTIMATE_CH_PASSWORD`. The command refuses `--estimate` with `futureagi_sql_service` or the name in `SQL_WORKBENCH_CH_USER`: "Choose a distinct --principal for advisory estimates."
+3. Review and apply it as above. The estimate account gets the same grants with a 5-second ceiling, 1 thread and 1 concurrent query. Create it on each ClickHouse coordinator the backend connects to.
+
+### Derived metrics
+
+To query derived metrics, the query account also needs `SELECT` on `derived_metrics`, `derived_metric_results` and `derived_metric_commits`. Run `provision_sql_service` with `--include-derived-metrics`. For an account that already exists, apply only the three new `GRANT SELECT` lines from the output, not its `CREATE USER`. Then set `SQL_WORKBENCH_DERIVED_METRICS_ENABLED=true` and apply the configuration. If the tables or grants are missing, the dataset is shown as unavailable and queries on it fail; the other datasets keep working.
+
+### Change a password
+
+The command reads the password from its environment, so give it the new one on standard input, as in [Give a BI tool read access to one project](#give-a-bi-tool-read-access-to-one-project):
+
+```bash
+printf '%s\n' "$NEW_PASSWORD" | docker compose exec -T backend sh -c \
+  'read -r SQL_WORKBENCH_CH_PASSWORD; export SQL_WORKBENCH_CH_PASSWORD; exec python manage.py provision_sql_service \
+     --client-cidr <subnet>' > sql-service-rotate.sql
+```
+
+For the estimate account, set `SQL_WORKBENCH_ESTIMATE_CH_PASSWORD` instead and add `--estimate --principal <estimate-account>`. From the output, use only the `IDENTIFIED WITH sha256_hash BY '...' SALT '...'` clause, in an `ALTER USER <account> IDENTIFIED WITH ...` statement that a ClickHouse administrator applies. Do not run `CREATE USER` again or change the grants. Then put the new password in `.env` or your Secret and apply the configuration.
+
+## Set the credentials on Helm
+
+The chart does not read `.env`. Keep the passwords out of values files you commit. Either put them in a Secret you manage and reference it from `config.extraEnvFrom`, which reaches the backend, every worker and the bootstrap job:
+
+```bash
+kubectl -n futureagi create secret generic futureagi-sql-workbench --from-env-file=sql-workbench.env
+```
+
+where `sql-workbench.env` holds `SQL_WORKBENCH_CH_USER=...` and `SQL_WORKBENCH_CH_PASSWORD=...` lines (and the estimate pair, if you use it), then:
+
+```yaml
+config:
+  extraEnvFrom:
+    - secretRef:
+        name: futureagi-sql-workbench
+  extraEnv:
+    SQL_WORKBENCH_CH_SECURE: "true"   # only when ClickHouse's native port is a TLS listener
+```
+
+or set them under `secrets.extra`, which the chart stores in `futureagi-secrets`. Set non-secret keys, such as `SQL_WORKBENCH_CH_SECURE` and the limits, in `config.extraEnv`. Apply with `helm upgrade` and your values file, as in [Configure](/docs/self-hosting/helm#configure).
+
+## Give a BI tool read access to one project
+
+`provision_sql_reader` prints DDL for a ClickHouse account that a notebook or BI tool can use directly, limited to one Observe project and a rolling time window. Like `provision_sql_service`, it executes nothing.
+
+| Flag | Required | Meaning |
+|---|---|---|
+| `--organization` | Yes | Organization ID (UUID). |
+| `--workspace` | Yes | Workspace ID (UUID). The workspace must be active. |
+| `--project` | Yes | Project ID (UUID) of an Observe project in that organization and workspace. |
+| `--principal` | Yes | Name of the account to create. Lowercase letters, digits and underscores, starting with a letter. The command also creates `sqld_<principal>` and the database `sql_<principal>`, so keep it to 43 characters. |
+| `--client-cidr` | Yes | The network the BI tool connects from. `0.0.0.0/0` and `::/0` are refused. |
+| `--window-days` | No | Days of data the views show, counted back from now at query time. Default `31`. |
+
+It reads the account's password, at least 24 characters, from `SQL_DIRECT_PASSWORD`. `.env.example` does not list it, so pass it to the command on standard input to keep it off command lines:
+
+```bash
+printf '%s\n' "$SQL_DIRECT_PASSWORD" | docker compose exec -T backend sh -c \
+  'read -r SQL_DIRECT_PASSWORD; export SQL_DIRECT_PASSWORD; exec python manage.py provision_sql_reader \
+     --organization <org-uuid> --workspace <workspace-uuid> --project <project-uuid> \
+     --principal analyst_team --client-cidr <subnet>' > sql-reader.sql
+```
+
+On Standalone use `app` in place of `backend`. On Helm, use `kubectl -n futureagi exec -i deploy/futureagi-backend -c backend -- sh -c '...'` with the same quoted command.
+
+The output creates:
+
+- `sqld_<principal>`, an account that cannot sign in (`HOST NONE`), with `SELECT` on the source tables and a restrictive row policy on each that keeps only the project's rows.
+- The database `sql_<principal>` with one view per dataset, each running as `sqld_<principal>` (`SQL SECURITY DEFINER`) over the rolling window.
+- `<principal>`, the account the BI tool signs in with: password hash and salt, only from `--client-cidr`, the same locked read-only limits, at most 2 concurrent queries, and `SELECT` on those views only.
+
+Review it before applying. Row policies can change what other ClickHouse accounts without matching policies see, depending on your server's configuration, so try it on a separate instance first. The evaluation configurations in scope are fixed when you run the command; run it again for a new account when they change.
+
+This account does not follow project memberships in Future AGI. When someone's access should end, drop or rotate it yourself, for example with `DROP USER analyst_team`.
+
+## Troubleshooting
+
+| Message | Cause |
+|---|---|
+| Configure the dedicated read-only SQL connection first. | `SQL_WORKBENCH_CH_USER` or `SQL_WORKBENCH_CH_PASSWORD` is empty where the query runs, or the user is `default` or the app's own ClickHouse account. |
+| The SQL service account needs the documented locked read-only resource profile. | The account lacks the settings in the `provision_sql_service` output, has a looser ceiling than they set, or cannot set `additional_table_filters`. |
+| Configure a separate read-only SQL estimate connection. | Estimates only: the estimate account is not set, or it is `default`, the app's account or the query account. Queries still run. |
+| SQL service is busy. Try again shortly. | The query account's 2 concurrent queries are in use. Every organization shares them. |
+| A query is already running. Cancel it or wait for completion. | Each person can have one query in progress (queued or running) and each organization two. |
+| Query audit submission limit reached for the last 24 hours. | `SQL_WORKBENCH_MAX_ACTOR_QUERIES_24H` or `SQL_WORKBENCH_MAX_ORG_QUERIES_24H` is reached. |
+| Result storage budget reached for the last 24 hours. Retry after older results expire. | `SQL_WORKBENCH_MAX_ACTOR_RESULT_BYTES_24H` or `SQL_WORKBENCH_MAX_ORG_RESULT_BYTES_24H` is reached. |
+| Derived metrics schema is not enabled. | `SQL_WORKBENCH_DERIVED_METRICS_ENABLED` is not `true`. |
+| Query deadline expired. Run the query again. | No worker started the query in time. A scan no `sql_workbench` worker picks up within 45 seconds fails, and any query not started 90 seconds after submission fails too. If every query ends this way, nothing polls `sql_workbench`. Check `worker-sql-workbench` (Distributed), `futureagi-worker-sql-workbench` (Helm) or `TEMPORAL_EXCLUDED_QUEUES` (Standalone). |
+
+## Dive deeper
+
+<CardGroup cols={3}>
+  <Card title="Environment variables" icon="list-check" href="/docs/self-hosting/configuration/environment#how-env-is-read">
+    How `.env` is read and how to apply a change
+  </Card>
+  <Card title="Helm (Kubernetes)" icon="server" href="/docs/self-hosting/helm#configure">
+    Secrets, `config.extraEnv` and upgrades on the chart
+  </Card>
+  <Card title="Security & TLS" icon="shield" href="/docs/self-hosting/production/security-tls">
+    TLS and network hardening for production installs
+  </Card>
+</CardGroup>
