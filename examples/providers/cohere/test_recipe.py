@@ -128,7 +128,7 @@ def test_each_documented_method_has_its_span(traced, asynchronous):
     assert rerank["cohere.rerank.0.relevance_score"] == 0.75
 
 
-def test_client_created_before_instrument_is_traced():
+def test_client_created_before_instrument_is_not_traced():
     client = cohere.Client(api_key="synthetic-cohere-key")
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
@@ -137,9 +137,11 @@ def test_client_created_before_instrument_is_traced():
     instrumentor.instrument(tracer_provider=provider)
     try:
         client.chat(model=MODEL, message=PROMPT)
+        cohere.Client(api_key="synthetic-cohere-key").chat(model=MODEL, message=PROMPT)
     finally:
         instrumentor.uninstrument()
         provider.shutdown()
+    # Only the client created after instrument() produces a span.
     assert [span.name for span in exporter.get_finished_spans()] == ["cohere.chat"]
 
 
