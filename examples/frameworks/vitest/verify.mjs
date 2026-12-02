@@ -32,6 +32,7 @@ try {
   assert.ok(received.length > 0, 'No OTLP export');
   assert.ok(received.every(batch => batch.path === '/v1/traces' && batch.headers['x-api-key'] === 'synthetic-api-key' && batch.headers['x-secret-key'] === 'synthetic-secret-key'));
   assert.ok(records.every(({resource}) => resource.project_name === 'vitest-synthetic' && resource.project_type === 'observe'));
+  assert.ok(records.every(({resource}) => !('host.name' in resource) && !('process.owner' in resource) && !('process.command' in resource)), 'Host, OS user or command line exported');
   const names = new Set(records.map(({span}) => span.name));
   assert.ok([...names].some(name => name.includes('vitest.worker')), `No worker span: ${[...names]}`);
   assert.ok([...names].some(name => name.includes('vitest.test')), `No test span: ${[...names]}`);

@@ -856,6 +856,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
               { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
+              { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
               { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
@@ -865,6 +866,7 @@ export const tabNavigation: NavTab[] = [
             title: 'References',
             items: [
               { title: 'Supported agents', href: '/docs/environments/reference/supported-agents' },
+              { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
             ]
           },
           {
@@ -1080,11 +1082,20 @@ export const tabNavigation: NavTab[] = [
       // Generated from the SDK repository (scripts/sync-sdk-reference.mjs); one page per resource.
       sdkReferenceNavigation,
       {
+        group: 'Agent Learning Kit',
+        icon: 'flask',
+        items: [
+          { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
+          { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
+        ]
+      },
+      {
         group: 'Evaluation',
         icon: 'chart',
         items: [
           { title: 'Overview', href: '/docs/sdk/evals' },
           { title: 'Running Evaluations', href: '/docs/sdk/evals/evaluate' },
+          { title: 'Saved Runs and Regression Tests', href: '/docs/sdk/agent-learning-kit/eval-suites' },
           { title: 'AutoEval', href: '/docs/sdk/evals/autoeval' },
           { title: 'LLM-as-Judge', href: '/docs/sdk/evals/llm-judge' },
           { title: 'Guardrails', href: '/docs/sdk/evals/guardrails-module' },
@@ -1166,6 +1177,7 @@ export const tabNavigation: NavTab[] = [
         icon: 'gauge',
         items: [
           { title: 'Overview', href: '/docs/sdk/optimization' },
+          { title: 'Optimize from a manifest', href: '/docs/sdk/agent-learning-kit/optimization-manifests' },
         ]
       },
       {

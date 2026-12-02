@@ -7,6 +7,8 @@ for (const key of ['FI_API_KEY', 'FI_SECRET_KEY', 'FI_PROJECT_NAME']) {
 }
 
 const sdk = new NodeSDK({
+  // Skip the host, OS and process detectors: they export the host name, OS user and command line.
+  autoDetectResources: false,
   resource: resourceFromAttributes({
     'service.name': 'vitest-tests',
     project_name: process.env.FI_PROJECT_NAME,
