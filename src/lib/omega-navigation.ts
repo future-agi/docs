@@ -3923,6 +3923,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/help/background/memory-comparison"
           },
           {
+            "title": "Harnesses & Platform Compared",
+            "href": "/docs/omega/help/background/harness-platform-comparison"
+          },
+          {
             "title": "Memory documentation integrity",
             "href": "/docs/omega/help/background/memory-doc-integrity"
           }
