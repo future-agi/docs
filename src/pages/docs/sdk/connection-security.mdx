@@ -1,0 +1,232 @@
+---
+title: "Connection Security, Proxies and Errors: Future AGI SDK Reference"
+description: "How the futureagi Python SDK (0.8.1) and @future-agi/sdk TypeScript SDK (0.3.1) refuse to send API keys over plain HTTP, handle proxies and redirects, and report API errors."
+---
+
+<TLDR>
+- Since `futureagi` 0.8.1 and `@future-agi/sdk` 0.3.1, a request that carries your API key to a plain `http://` host that is not loopback is refused before it connects. The error has code `insecure_http_origin`.
+- Use an `https://` base URL. To send keys over plain HTTP anyway, pass `allow_insecure_http=True` (Python) or `allowInsecureHttp: true` (TypeScript), or set `FI_ALLOW_INSECURE_HTTP=1`.
+- A keyed plain-HTTP request that is allowed goes straight to the host, never through a proxy. In TypeScript, a keyed `https://` request goes through a proxy only inside a `CONNECT` tunnel.
+- Platform API errors carry `type`, `code` and `detail` from the error body of the response.
+</TLDR>
+
+This page applies to the `futureagi` Python package 0.8.1 and the `@future-agi/sdk` TypeScript package 0.3.1. The plain-HTTP and proxy rules were introduced in those versions. Every edge case is listed in the [Python changelog](https://github.com/future-agi/futureagi-sdk/blob/python-v0.8.1/python/CHANGELOG.md) and the [TypeScript changelog](https://github.com/future-agi/futureagi-sdk/blob/typescript-v0.3.1/typescript/futureagi/CHANGELOG.md).
+
+## Plain HTTP is refused for requests that carry keys
+
+A request carries a key when it sends your credentials. In Python, that means an `X-Api-Key` or `X-Secret-Key` header, an `Authorization` header with a Bearer or Basic value, or a cookie named `X-Api-Key` or `X-Secret-Key`. In TypeScript, it means an `X-Api-Key`, `X-Secret-Key` or `Authorization` header of any scheme, a `Cookie` header, a `Proxy-Authorization` header you set, any header whose name contains `api-key`, `secret`, `token`, `passw`, `credential`, `auth`, `session` or `cookie`, axios `auth` credentials, and a user name or password in the URL. Authenticated SDK calls send your keys, so these rules apply to them.
+
+| Request with a key | What happens |
+|---|---|
+| `https://` | Sent normally. The plain-HTTP rules do not apply. |
+| `http://` to a loopback host | Sent directly to the host, through no proxy. |
+| `http://` to any other host, no opt-in | Refused before a connection is made, with code `insecure_http_origin`. |
+| `http://` to any other host, with the opt-in | Sent directly to the host, through no proxy. |
+
+Loopback hosts are `localhost`, `127.0.0.0/8` and `::1`. The following are **not** loopback, so a keyed plain-HTTP request to them needs the opt-in: `0.0.0.0`, `localhost.localdomain`, names under `.localhost` (such as `app.localhost`), `host.docker.internal` and `::ffff:127.0.0.1`.
+
+In Python, the opt-in does not unlock some hosts. A plain-HTTP request with a key is always refused when the host is written with a user name (`user@host`), with non-ASCII characters or `%`, with a trailing dot (`localhost.`), or as an IPv4 address in a short, whole-number, hex, octal or zero-padded form (`127.1`, `2130706433`, `0x7f.0.0.1`, `0177.0.0.1`, `127.000.000.001`). Write the host in full, or use `https://`.
+
+### Use HTTPS first
+
+The fix that needs no opt-in is an `https://` base URL. Use the opt-in only for a network you trust, because your API key and secret key then travel unencrypted.
+
+### Opt in to plain HTTP
+
+<CodeGroup>
+
+```python Python
+from fi.platform import Client
+
+client = Client(
+    base_url="http://api.internal.example:8000",
+    allow_insecure_http=True,
+)
+```
+
+```typescript TypeScript
+import { Client } from "@future-agi/sdk";
+
+const client = new Client({
+  baseUrl: "http://api.internal.example:8000",
+  allowInsecureHttp: true,
+});
+```
+
+</CodeGroup>
+
+Or set the environment variable:
+
+```bash
+export FI_ALLOW_INSECURE_HTTP=1
+```
+
+How the two settings combine:
+
+- Only the exact value `1` turns on `FI_ALLOW_INSECURE_HTTP`.
+- In Python, `allow_insecure_http=True` turns the opt-in on. The default, `None`, uses `FI_ALLOW_INSECURE_HTTP`. Any other value, such as `False`, turns it off even when the variable is set. The variable is read at each request, not when the client is created.
+- In TypeScript, a given `allowInsecureHttp` option is used instead of the variable. `allowInsecureHttp: false` wins over `FI_ALLOW_INSECURE_HTTP=1`.
+
+Where you can pass the option:
+
+| SDK | Accepts the option |
+|---|---|
+| Python | `Client` and `AsyncClient` (`fi.platform`); `Gateway`, `AsyncGateway`, `AgentCC` and `AsyncAgentCC` (`fi.gateway`); `Dataset`, `KnowledgeBase`, `Annotation`, `AnnotationQueue` and `Prompt` (as a keyword argument); the `Prompt` classmethods `list_templates`, `delete_template_by_name`, `get_template_by_name`, `assign_label_to_template_version`, `remove_label_from_template_version`, `set_default_version` and `get_template_labels` |
+| TypeScript | `Client`; `HttpClient`, `APIKeyAuth`, `Dataset`, `Prompt` (and its static methods), `AnnotationQueue`, `KnowledgeBase` and `Annotation` (in their options); `ProviderAPIKeyClient` (an options argument after `fiBaseUrl`, and the options of its static methods); `APIKeyManager.getInstance` and `getAPIKeyManager` (for the call that creates the instance) |
+
+In Python, `health_check`, `check_valid_key` and `ProviderAPIKeyClient` read only `FI_ALLOW_INSECURE_HTTP`. Set the variable for those.
+
+In TypeScript, when you pass your own `fetch` to `Client`, a keyed request to a loopback host is passed to that `fetch`, and a keyed plain-HTTP request to a host that is not loopback is refused even with the opt-in.
+
+### Catch the refusal
+
+The platform `Client` raises the refusal when it sends a request, not when it is created.
+
+| SDK and module | Error raised |
+|---|---|
+| Python `fi.platform`, `fi.kb` and other modules | `ValueError` with `.code == "insecure_http_origin"`. `Prompt(template=...)` that looks a template up by name logs a refused lookup and keeps the template it was given. |
+| Python `fi.gateway` | `AgentCCError` with `.code == "insecure_http_origin"` |
+| Python `fi.datasets` | `DatasetError` from `get_dataset_config`, the calls built on it and `Dataset(dataset_config=...)`. `.code` and `get_error_code()` both return `"insecure_http_origin"`. `Dataset` instance methods that send raise the `ValueError`. |
+| TypeScript | `Error` with `.code === "insecure_http_origin"` |
+
+<CodeGroup>
+
+```python Python
+from fi.platform import Client
+
+client = Client(base_url="http://api.internal.example:8000")
+
+try:
+    for item in client.datasets.list():
+        print(item)
+except ValueError as err:
+    if getattr(err, "code", None) == "insecure_http_origin":
+        print("Use an https:// base URL, or opt in to plain HTTP.")
+    raise
+```
+
+```typescript TypeScript
+import { Client } from "@future-agi/sdk";
+
+const client = new Client({ baseUrl: "http://api.internal.example:8000" });
+
+try {
+  for await (const item of client.datasets.list()) {
+    console.log(item);
+  }
+} catch (err) {
+  if ((err as { code?: string }).code === "insecure_http_origin") {
+    console.error("Use an https:// base URL, or opt in to plain HTTP.");
+  }
+  throw err;
+}
+```
+
+</CodeGroup>
+
+## Proxies and redirects
+
+### TypeScript
+
+- **HTTPS through a proxy.** When a proxy applies to a keyed `https://` request, the SDK opens a `CONNECT` tunnel through the proxy and runs TLS to the host inside it.
+- **Which proxy.** For `HttpClient` and `APIKeyAuth`, the proxy is the axios `proxy` option when you give one (`proxy: false` means no proxy). Otherwise it comes from `HTTPS_PROXY`, `https_proxy`, `ALL_PROXY`, `all_proxy`, `npm_config_https_proxy` or `npm_config_proxy`, unless `NO_PROXY`, `no_proxy` or `npm_config_no_proxy` names the host. `NO_PROXY` is not read for a `proxy` option you pass. The platform `Client` that uses the runtime's `fetch` reads the same environment variables.
+- **Refused proxies.** A keyed request is refused with code `insecure_http_origin` before any connection is made when its proxy is not an HTTP or HTTPS proxy (for example `socks5://`), or when the proxy address in the environment cannot be read. The opt-in does not change this.
+- **Plain HTTP skips the proxy.** A keyed plain-HTTP request that is allowed (loopback, or with the opt-in) goes directly to its host. A `Proxy-Authorization` header you set is dropped from it.
+- **axios version.** Keyed requests through a proxy need axios 1.7 or later. With axios 1.6 they fail with an error.
+- **Redirects from the platform `Client`.** It follows a redirect only within the origin of its base URL. A redirect to another origin rejects with `APIConnectionError`, and so does a sixth redirect.
+- **Redirects from `HttpClient` and `APIKeyAuth`.** These follow redirects one hop at a time. A hop to another origin is sent without the key headers. When the first request carried a key, a hop that leaves its origin for plain HTTP is refused with `insecure_http_origin`, unless the hop's host is loopback and the opt-in is set. A keyed request with a body is not redirected to another origin when the redirect would resend that body.
+- **Your own adapter or transport.** A request sent through your own axios transport or adapter, for example one that follows redirects itself, is not checked again on redirect. Use the SDK's default transport, or turn redirects off in yours.
+
+### Python
+
+- **HTTPS is unchanged.** The SDK does not change how `https://` requests use proxies.
+- **Plain HTTP skips the proxy.** A keyed plain-HTTP request that is allowed goes directly to the host, not through `HTTP_PROXY`, `ALL_PROXY`, a session `proxies` setting or an `httpx` proxy.
+- **Your own `httpx` client.** When you pass `http_client` to `fi.platform.Client` or a `fi.gateway` client, a keyed plain-HTTP request is refused with `insecure_http_origin` unless the transport that client selects for the URL goes through no proxy. Clients whose transport is `httpx.MockTransport`, `WSGITransport` or `ASGITransport` are not checked. To send plain HTTP directly while keeping other settings, mount a plain transport for `http://`:
+
+  ```python
+  import httpx
+  from fi.platform import Client
+
+  http_client = httpx.Client(mounts={"http://": httpx.HTTPTransport()})
+  client = Client(base_url="http://localhost:8000", http_client=http_client)
+  ```
+
+- **Redirects from `fi.platform`.** `Client` and `AsyncClient` follow a redirect only to the origin of the base URL. A redirect to another origin, or a sixth redirect, raises `APIConnectionError`.
+- **Redirects from `fi.gateway`.** Gateway clients never follow redirects. A `3xx` response raises `APIStatusError` with its status code.
+- **Redirects from other modules.** `fi.kb`, `fi.datasets`, `fi.prompt`, `fi.annotations` and `fi.queues` follow a redirect of a keyed request only when the target may receive the key. A plain-HTTP target follows the rules above and is sent directly. A refused redirect raises `ValueError` with code `insecure_http_origin` and is not retried.
+- **Scope.** These rules cover the `fi` package in `futureagi`. `fi.evals` and `fi.integrations.otel` are not part of that package, so the rules do not cover them.
+
+## Error fields
+
+In 0.8.1 and 0.3.1, the platform client raises a typed error for API and connection failures.
+
+| Error | When |
+|---|---|
+| `APIConnectionError` | No response arrived (DNS, TLS, timeout, connection reset), or a redirect was refused. |
+| `APIError` | The API answered with an error status. Subclasses by status: `BadRequestError` (400), `AuthenticationError` (401), `PaymentRequiredError` (402), `PermissionDeniedError` (403), `NotFoundError` (404), `ConflictError` (409), `UnprocessableEntityError` (422), `RateLimitError` (429), `InternalServerError` (500 and above). |
+
+`APIError` reads the error body the API returns, `{"status": false, "type": ..., "code": ..., "detail": ...}`:
+
+| Python | TypeScript | Value |
+|---|---|---|
+| `status_code` | `status` | HTTP status code |
+| `type` | `type` | `type` from the error body, or `None` / `null` |
+| `code` | `code` | `code` from the error body, or `None` / `null` |
+| `detail` | `detail` | `detail` from the error body |
+| `body` | `body` | The decoded body, or the text when it is not JSON |
+| `request_id` | `requestId` | The `x-request-id` response header |
+
+`APIError.code` comes from the API response. It is not the `insecure_http_origin` code, which the SDK sets on a request it refuses to send.
+
+In Python, every platform error derives from `FutureAGIError`, which derives from `SDKException`. One `except SDKException` catches errors from `fi.platform` and from the older modules, such as `DatasetError`. It does not catch the plain-HTTP `ValueError` or `fi.gateway` errors (`AgentCCError`).
+
+<CodeGroup>
+
+```python Python
+from fi.platform import APIError, Client
+from fi.utils.errors import SDKException
+
+client = Client()
+
+try:
+    for item in client.datasets.list():
+        print(item)
+except APIError as err:
+    print(err.status_code, err.type, err.code, err.detail, err.request_id)
+except SDKException as err:
+    print(type(err).__name__, err)
+```
+
+```typescript TypeScript
+import { Client } from "@future-agi/sdk";
+import { APIError } from "@future-agi/sdk/platform";
+
+const client = new Client();
+
+try {
+  for await (const item of client.datasets.list()) {
+    console.log(item);
+  }
+} catch (err) {
+  if (err instanceof APIError) {
+    console.log(err.status, err.type, err.code, err.detail, err.requestId);
+  } else {
+    throw err;
+  }
+}
+```
+
+</CodeGroup>
+
+In Python, a response that does not match the API contract does not fail the call by default. The client returns the raw JSON and emits a `ResponseShapeWarning`. Pass `strict_responses=True` to `Client` to raise `ResponseValidationError` instead.
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="SDK Overview" icon="code" href="/docs/sdk">
+    Install the SDKs and set your keys
+  </Card>
+  <Card title="Platform API Reference" icon="book" href="/docs/sdk/reference">
+    Every method on the platform client
+  </Card>
+</CardGroup>
