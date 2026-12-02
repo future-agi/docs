@@ -1,0 +1,137 @@
+---
+title: "Environment versioning"
+description: "Turn on environment versioning on a self-hosted install: backfill the environments you already have, set HARNESS_VERSIONING_ENABLED, then the flags that build on it."
+---
+
+## In this page
+
+Environment versioning records agent, environment and scenario versions for new and edited environments and pins each run to them. It is off by default on a self-hosted install. This page covers what it turns on, how to give your existing environments their first versions, how to switch it on, and the three flags that build on it. It applies to Standalone, Distributed and Helm.
+
+<TLDR>
+Run `python manage.py harness_versions_backfill --check` and fix every error it reports. Run the backfill once as a one-off operator process, then set `HARNESS_VERSIONING_ENABLED=true` and apply it with `docker compose up -d` or `helm upgrade`. After that, turn on `HARNESS_VERSIONING_NUDGES_ENABLED` together with `HARNESS_BUNDLE_CERTIFY_ENABLED`, and `HARNESS_READINESS_FIX_ENABLED`, which works only while versioning is on. Setting `HARNESS_VERSIONING_ENABLED=false` again is a kill switch: new environments are created unversioned, and environments that already have versions keep them.
+</TLDR>
+
+## What versioning turns on
+
+With `HARNESS_VERSIONING_ENABLED=true`:
+
+- **Versions and pinned runs.** New and edited environments get agent, environment and scenario versions, and each run is pinned to the versions it used.
+- **The History tab.** An environment shows a **History** tab. Without versioning the tab is hidden.
+- **Locks and splits.** You can [lock an environment's versions](/docs/environments/guides/lock-versions), which gives its scenarios train and test splits. Without versioning, locking is refused.
+- **Versioned Epoch hold-backs.** An [Epoch](/docs/environments/guides/run-epoch) started from a run on locked versions holds back that lock's test split, and refuses a must-pass case from the test split, because the Epoch would learn from it. On versions that aren't locked, the Epoch picks its own held-back cases.
+
+## Before you start
+
+Upgrading creates the tables that hold versions, but it does not give the environments you already have any versions. The `harness_versions_backfill` management command does that. The migration does not run it; it is a manual step after the upgrade.
+
+Turn versioning on only after the backfill has run.
+
+## 1. Check what the backfill would do
+
+`--check` changes nothing. It lists what the backfill would do for each environment and any errors it finds, and exits with status 1 when any environment has an error. Fix every error it reports before you go on.
+
+Distributed:
+
+```bash
+docker compose exec backend python manage.py harness_versions_backfill --check
+```
+
+Standalone (use `app` in place of `backend`):
+
+```bash
+docker compose exec app python manage.py harness_versions_backfill --check
+```
+
+Helm:
+
+```bash
+kubectl -n futureagi exec deploy/futureagi-backend -c backend -- python manage.py harness_versions_backfill --check
+```
+
+## 2. Run the backfill
+
+The backfill writes to the database, so it runs as a one-off operator process. The three variables below apply to that process only, and the running services keep `NO_STARTUP_DB_MUTATIONS=true`.
+
+Distributed:
+
+```bash
+docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py harness_versions_backfill
+```
+
+Standalone:
+
+```bash
+docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false app python manage.py harness_versions_backfill
+```
+
+Helm:
+
+```bash
+kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py harness_versions_backfill
+```
+
+The backfill works through one environment at a time. An environment that fails is reported and skipped, and the command exits with status 1 if any environment failed, was changed while it was being read, or has an archive that cannot be split, or if an environment named with `--job` cannot be backfilled.
+
+The backfill is safe to run again, for example for environments that were busy the first time. Other options:
+
+| Option | What it does |
+|---|---|
+| `--job <environment_id>` | Limits the run, or the check, to these environments. Repeat it for more than one. |
+| `--json` | Prints the result as JSON on stdout, where application logs may also appear. |
+| `--output FILE` | Writes the same JSON to `FILE` alone, for a clean machine-readable copy. `FILE` must not exist yet; it is created before any work starts. |
+
+## 3. Turn versioning on
+
+On Docker Compose, add the flag to `.env`:
+
+```bash
+HARNESS_VERSIONING_ENABLED=true
+```
+
+Then apply it:
+
+```bash
+docker compose up -d
+```
+
+On Helm, set it in `config.extraEnv`, which sets environment variables on the backend, workers and bootstrap job:
+
+```yaml
+config:
+  extraEnv:
+    HARNESS_VERSIONING_ENABLED: "true"
+```
+
+Then run `helm upgrade` with your values.
+
+## 4. Turn on the follow-on flags
+
+Each flag defaults to `false` and is set the same way as `HARNESS_VERSIONING_ENABLED`: in `.env` on Docker Compose, in `config.extraEnv` on Helm.
+
+### Nudges and bundle certification
+
+Turn these two on together, after `HARNESS_VERSIONING_ENABLED`, once the sandbox template carries an agent-learning-kit release that supports versioning.
+
+- **`HARNESS_VERSIONING_NUDGES_ENABLED`**: `true` tells an environment when its agent or environment version changed and offers a rebuild. It takes effect only while `HARNESS_VERSIONING_ENABLED` is `true`.
+- **`HARNESS_BUNDLE_CERTIFY_ENABLED`**: `true` lets a run build and certify an environment bundle for a version combination that has none yet. `false` never builds a bundle: a run at the environment's default versions runs as before, a rerun whose versions have no ready bundle runs the defaults, and picking another combination with no ready bundle is refused, as is a default pair with no sealed bundle.
+
+```bash
+HARNESS_VERSIONING_NUDGES_ENABLED=true
+HARNESS_BUNDLE_CERTIFY_ENABLED=true
+```
+
+### Readiness fix
+
+- **`HARNESS_READINESS_FIX_ENABLED`**: `true` groups the **Ready to run** panel's rows by who fixes them and lets the builder chat fix an environment's rows, then save and re-check them. It takes effect only while `HARNESS_VERSIONING_ENABLED` is `true`.
+
+```bash
+HARNESS_READINESS_FIX_ENABLED=true
+```
+
+Setting it back to `false` stops a Fix already running at its next check: it ends as stopped with `feature_disabled`, and turning Fix on again resumes nothing. Test runs already started are left alone.
+
+## Turn versioning off
+
+`HARNESS_VERSIONING_ENABLED=false` is a kill switch. New environments are created unversioned. Environments that already have versions keep them, and keep recording new versions when they are edited, but new runs are not pinned to versions while the flag is off. Set it in `.env` and run `docker compose up -d`, or in `config.extraEnv` and run `helm upgrade`.
+
+The [Configuration reference](/docs/self-hosting/configuration/reference) lists every supported key.
