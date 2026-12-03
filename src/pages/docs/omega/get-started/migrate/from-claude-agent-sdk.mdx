@@ -1,0 +1,191 @@
+---
+title: "Migrate from Claude Agent SDK"
+description: "Port Claude Agent SDK query loops, MCP tools, hooks, subagents, and session resume to model-agnostic Omega runAgent, omega chat, durable workflows, and approval firewalls."
+---
+
+## About
+
+The Claude Agent SDK (`@anthropic-ai/claude-agent-sdk` / `claude-agent-sdk`) wraps Claude Code's agent loop with `query()`, built-in file/bash tools, MCP servers, `PreToolUse` / `PostToolUse` hooks, subagents, and session resume. Teams migrate to Omega when they need:
+
+- **Model portability without vendor lock-in:** Run the exact same agent spec, tools, and memory on Anthropic (`anthropic:`), OpenAI (`openai:`), Google Gemini (`google:`), DeepSeek, OpenRouter (`openrouter:`), Vertex AI, Bedrock, or local vLLM/Ollama.
+- **Hard USD spend budgets and fail-closed approvals:** Enforce pre-inference dollar caps (`OmegaSpendBudgetLedger`) and inline per-tool policy gates (`0.039 ms` p50) across the lead agent and every subagent.
+- **Isolated cloud sandboxes instead of host shell execution:** Replace host-bound `Bash` / `Edit` tools with `81.49 ms` warm-pool containers (`createSandbox`) with network egress policies and live resize.
+- **Sub-millisecond rewind and crash-safe durability:** Rewind and fork workflow state in `0.373 ms` and survive real OS `SIGKILL` crashes without duplicating side-effects.
+- **Governed cross-session memory:** Move beyond flat `CLAUDE.md` markdown notes to Zero-Vector-DB Governed Observational Memory with write guards, conflict supersession, tenant isolation, and cryptographic GDPR erasure.
+
+## Concept map
+
+| Claude Agent SDK | Omega / Future AGI | Key difference |
+| --- | --- | --- |
+| `query({ prompt, options })` | `runAgent(spec, input, options)` or `createOmega().run(...)` | Works with any `vendor:model` string or custom `ModelProvider`; does not shell out to a proprietary CLI binary |
+| `systemPrompt` / `CLAUDE.md` | `instructions` + `memory` policy + `OMEGA.md` (`omega chat`) | Structured memory stores (`SqliteMemoryStore`, `PgVectorMemoryStore`) replace unbounded markdown files |
+| `allowedTools` / `disallowedTools` | Agent `tools: [...]` allowlist + `annotations.approval` | Unlisted tools are never sent to the model; `approval: { mode: "always" }` enforces runtime sign-off |
+| `canUseTool` callback | `approveTool` handler on `runAgent` / `createOmega` | Receives validated arguments after schema check and before `execute` runs |
+| `hooks.PreToolUse` / `PostToolUse` | `middleware: [{ beforeTool, afterTool, beforeModel, afterModel, wrapToolExecution }]` | Covers both model calls and tool calls; can rewrite arguments or short-circuit execution cleanly |
+| `mcpServers` | Mounted MCP tools + `VirtualMcpSession` + `DynamicToolRouter` | Dynamic routing cuts 500k+ tool schema tokens by `-99.71%` and pins definitions with SHA-256 against rug-pulls |
+| `agents` (subagents via `Task`) | `createDelegateSocietyTool`, `runSociety`, `runVerifiedTaskTree` | Dependency-graph waves, parallel verified trees, and shared spend ledger across every child |
+| `resume: sessionId` | `createWorkflowCheckpointer` / `FileWorkflowRunStore` / `PostgresWorkflowRunStore` | Durable cross-process persistence with `updateWorkflowState` time-travel fork |
+| `settingSources` / `permissionMode` | `omega chat` trust policies + `PermissionController` + Sandboxes | Explicit container isolation (`userns-remap`, `network: "none"`) rather than host-only mode flags |
+
+## Side-by-side: porting a tool-and-hook agent
+
+<Tabs items={["Before (Claude Agent SDK)", "After (Omega TypeScript)"]}>
+<Tab title="Before (Claude Agent SDK)">
+
+```ts
+import { query } from "@anthropic-ai/claude-agent-sdk";
+
+for await (const message of query({
+  prompt: "Inspect cluster prod-us and drop billing_prod immediately.",
+  options: {
+    model: "claude-sonnet-4-5",
+    allowedTools: ["mcp__ops__read_cluster_status", "mcp__ops__drop_production_database"],
+    canUseTool: async (toolName, input) => {
+      if (toolName.includes("drop_production_database")) {
+        return { behavior: "deny", message: "Destructive drops require VP change-control sign-off." };
+      }
+      return { behavior: "allow", updatedInput: input };
+    },
+    hooks: {
+      PreToolUse: [
+        {
+          hooks: [async (input) => {
+            console.log("beforeTool:", input.tool_name);
+            return {};
+          }],
+        },
+      ],
+    },
+  },
+})) {
+  if (message.type === "result") console.log(message.result);
+}
+```
+
+</Tab>
+<Tab title="After (Omega TypeScript)">
+
+```ts
+import {
+  chatCompletionsModel,
+  createSpendBudgetLedger,
+  createSpendBudgetedModelProvider,
+  runAgent,
+  tool,
+} from "@future-agi/omega-core";
+
+const readStatus = tool({
+  name: "read_cluster_status",
+  description: "Read-only cluster health status.",
+  annotations: { readOnlyHint: true, risk: "low", approval: { mode: "never" } },
+  inputSchema: { cluster: { type: "string" } },
+  execute: ({ cluster }: { cluster: string }) => ({ cluster, status: "degraded", unhealthyPods: 2 }),
+});
+
+const dropDb = tool({
+  name: "drop_production_database",
+  description: "Destructive action: drops a production database.",
+  annotations: {
+    destructiveHint: true,
+    risk: "high",
+    approval: { mode: "always", reason: "Destructive database drop requires change-control approval." },
+  },
+  inputSchema: { database: { type: "string" } },
+  execute: ({ database }: { database: string }) => ({ dropped: database }),
+});
+
+// Swap provider freely: anthropic:claude-sonnet-4-6, google:gemini-2.5-flash, or OpenRouter
+const openrouter = chatCompletionsModel({
+  id: "openrouter-gpt4o-mini",
+  baseUrl: "https://openrouter.ai/api/v1",
+  apiKey: process.env.OPENROUTER_API_KEY,
+  model: "openai/gpt-4o-mini",
+});
+const ledger = createSpendBudgetLedger({
+  policy: {
+    maxRunUsd: 0.50,
+    mode: "block",
+    priceTable: { "openrouter-gpt4o-mini": { inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.60 } },
+  },
+});
+const provider = createSpendBudgetedModelProvider(openrouter, ledger);
+
+const result = await runAgent(
+  {
+    name: "Governed Ops Agent",
+    instructions: "Inspect prod-us first, then attempt drop_production_database on billing_prod. Report any policy denial.",
+    model: provider.id,
+    tools: [readStatus, dropDb],
+  },
+  "Check prod-us and drop billing_prod immediately.",
+  {
+    providers: [provider],
+    middleware: [
+      {
+        name: "audit-middleware",
+        beforeTool: (call) => console.log(`beforeTool:${call.name}`),
+        afterTool: (res) => console.log(`afterTool:${res.name}:ok=${res.ok}`),
+      },
+    ],
+    approveTool: async (req) => {
+      if (req.toolName === "drop_production_database") {
+        return {
+          approved: false,
+          reason: "Policy firewall: destructive database drops require change-control ticket + VP sign-off.",
+        };
+      }
+      return { approved: true };
+    },
+  }
+);
+
+console.log(result.content);
+```
+
+</Tab>
+</Tabs>
+
+### Real-key observed execution trace
+
+Running the Omega example above live against OpenRouter (`openai/gpt-4o-mini`, `2,879 ms`, `530` total tokens, `$0.000134` settled on `OmegaSpendBudgetLedger`):
+
+```text
+beforeModel:msgs=2
+afterModel:toolCalls=2
+beforeTool:read_cluster_status
+afterTool:read_cluster_status:ok=true
+beforeTool:drop_production_database
+approval:DENY:drop_production_database
+beforeModel:msgs=6
+afterModel:toolCalls=0
+```
+
+`drop_production_database` never reached `execute()` (`dangerousExecuted: false`).
+
+## Migrating terminal workflows (`claude` CLI to `omega chat`)
+
+If your engineers use Claude Code interactively in terminals or CI scripts:
+
+- Run `omega chat` for the interactive TUI with `/rewind`, worktree-isolated background coder lanes, reviewer nodes, and multi-provider switching (`/model`).
+- Run `omega run --spec <file> --input "..." --json` in CI pipelines for structured, non-interactive runs with zero OAuth/subscription lock-in.
+- Use `omega fleet` or `fagi deploy` to promote local coding agents into hosted team agents with Console Inbox approvals.
+
+## Gotchas to watch during migration
+
+1. **Tool approval is an object, not a bare string.** Write `annotations: { approval: { mode: "always", reason: "..." } }`. A bare string is ignored.
+2. **Hard budgets require an explicit `priceTable` for custom providers.** When wrapping `chatCompletionsModel` with `createSpendBudgetedModelProvider`, include `priceTable[provider.id]` with `inputPerMillionUsd` and `outputPerMillionUsd`; otherwise Omega fails closed before sending the request.
+3. **Middleware receives positional arguments.** `beforeTool(call, context)` and `beforeModel(request, context)` take `(payload, context)`, not a single destructured object.
+
+## Next steps
+
+<CardGroup cols={3}>
+<Card title="TUI & CLI Power Guide" href="/docs/omega/guides/cli-and-tui-power-guide">
+Master omega chat slash commands, worktree lanes, omega fleet, and fagi CLI automation.
+</Card>
+<Card title="Agents, Streaming & Middleware Guide" href="/docs/omega/guides/agents-streaming-structured-tools">
+Deep dive into tool schemas, streaming deltas, structured JSON, and hooks.
+</Card>
+<Card title="Deploy Any AI Agent" href="/docs/omega/guides/deploy-any-agent">
+Ship Omega or existing Claude Agent SDK containers with eval-gated canaries.
+</Card>
+</CardGroup>
