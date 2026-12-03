@@ -12,7 +12,7 @@ function sentences(link) {
   return [
     'Run Simulation and Scenarios, under Simulate in the sidebar, will be removed no earlier than 1 February 2027.',
     `Use ${link('/docs/environments', 'Environment')} (and Epochs, where your plan includes them), also under Simulate, to test your agent before release; they are not affected.`,
-    'Replay Sessions (Replay Calls in voice projects) in Observe, simulation from the Prompt Workbench and the simulation test mode in Evaluations are retired along with them and have no replacement.',
+    'Replay Sessions (Replay Calls in voice projects) in Observe and simulation from the Prompt Workbench are retired along with them and have no replacement.',
   ].join(' ');
 }
 
