@@ -122,6 +122,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
         "group": "Coming from another framework",
         "items": [
           {
+            "title": "Migration Hub (All Ecosystems)",
+            "href": "/docs/omega/get-started/migrate"
+          },
+          {
             "title": "From LangChain",
             "href": "/docs/omega/get-started/migrate/from-langchain"
           },
@@ -136,6 +140,14 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           {
             "title": "From the OpenAI Agents SDK",
             "href": "/docs/omega/get-started/migrate/from-openai-agents-sdk"
+          },
+          {
+            "title": "From Claude Agent SDK",
+            "href": "/docs/omega/get-started/migrate/from-claude-agent-sdk"
+          },
+          {
+            "title": "From PydanticAI",
+            "href": "/docs/omega/get-started/migrate/from-pydantic-ai"
           },
           {
             "title": "From Mastra",
@@ -154,8 +166,24 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/get-started/migrate/from-crewai"
           },
           {
+            "title": "From AutoGen & AG2",
+            "href": "/docs/omega/get-started/migrate/from-autogen"
+          },
+          {
             "title": "From Google ADK",
             "href": "/docs/omega/get-started/migrate/from-google-adk"
+          },
+          {
+            "title": "From Composio & Arcade",
+            "href": "/docs/omega/get-started/migrate/from-composio-and-arcade"
+          },
+          {
+            "title": "From LiteLLM, Portkey & Vercel AI Gateway",
+            "href": "/docs/omega/get-started/migrate/from-litellm-portkey-gateway"
+          },
+          {
+            "title": "From Modal, E2B, Daytona & Vercel Sandbox",
+            "href": "/docs/omega/get-started/migrate/from-modal-e2b-daytona-sandbox"
           },
           {
             "title": "Memory from Mem0",
@@ -547,6 +575,47 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
         ]
       },
       {
+        "group": "Production guides",
+        "items": [
+          {
+            "title": "Production Guides Hub",
+            "href": "/docs/omega/guides"
+          },
+          {
+            "title": "Agents, Streaming, Structured Output & Middleware",
+            "href": "/docs/omega/guides/agents-streaming-structured-tools"
+          },
+          {
+            "title": "Durability, SIGKILL Recovery, Rewind & HITL",
+            "href": "/docs/omega/guides/durability-rewind-hitl"
+          },
+          {
+            "title": "1,000-Agent Societies & Per-Agent Computers",
+            "href": "/docs/omega/guides/societies-at-scale"
+          },
+          {
+            "title": "TUI & CLI Power Guide (omega & fagi)",
+            "href": "/docs/omega/guides/cli-and-tui-power-guide"
+          },
+          {
+            "title": "Sandboxes Engineering Guide",
+            "href": "/docs/omega/guides/sandboxes-deep-dive"
+          },
+          {
+            "title": "Deploy Any AI Agent",
+            "href": "/docs/omega/guides/deploy-any-agent"
+          },
+          {
+            "title": "Virtual MCP & 530+ Connectors",
+            "href": "/docs/omega/guides/virtual-mcp-and-connectors"
+          },
+          {
+            "title": "AI Gateway & traceAI Canonical Timeline",
+            "href": "/docs/omega/guides/ai-gateway-and-traceai"
+          }
+        ]
+      },
+      {
         "group": "Site-owned guides",
         "items": [
           {
@@ -819,6 +888,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           {
             "title": "Overview",
             "href": "/docs/omega/memory"
+          },
+          {
+            "title": "Governed Memory Production Guide (Video & Logs)",
+            "href": "/docs/omega/memory/production-guide"
           },
           {
             "title": "Memory concepts",
@@ -3048,6 +3121,36 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           {
             "title": "All recipes",
             "href": "/docs/omega/cookbook"
+          },
+          {
+            "title": "Production Use-Case Cookbooks",
+            "href": "/docs/omega/cookbook/production/coding-pr-review-agent",
+            "items": [
+              {
+                "title": "Coding & PR Review Agent",
+                "href": "/docs/omega/cookbook/production/coding-pr-review-agent"
+              },
+              {
+                "title": "Deep Research Agent",
+                "href": "/docs/omega/cookbook/production/deep-research-agent"
+              },
+              {
+                "title": "Customer Support Agent w/ HITL & Policy Firewall",
+                "href": "/docs/omega/cookbook/production/customer-support-hitl-firewall"
+              },
+              {
+                "title": "SQL & Warehouse Data Analyst",
+                "href": "/docs/omega/cookbook/production/sql-warehouse-analyst"
+              },
+              {
+                "title": "Autonomous DevOps Incident Responder",
+                "href": "/docs/omega/cookbook/production/autonomous-devops-incident-responder"
+              },
+              {
+                "title": "Multi-Agent Society Research Team",
+                "href": "/docs/omega/cookbook/production/multi-agent-society-research-team"
+              }
+            ]
           },
           {
             "title": "A · First agents and models",

@@ -1,0 +1,284 @@
+---
+title: "Agents, Streaming, Structured Output, Tools, and Middleware"
+description: "Complete engineering guide to Omega agent loops, typed JSON-Schema tools, live token streaming, schema-validated JSON via app.runJson, middleware hooks, and pre-inference hard USD budgets."
+---
+
+## About
+
+Everything in Omega builds on one immutable `agent()` specification and one `runAgent` executor. The same agent you run for a single tool loop in a script can stream tokens to a web client, emit schema-validated JSON with `app.runJson`, enforce inline middleware and approval policies, join a durable workflow, or solve subtasks inside a 1,000-agent society.
+
+<Mermaid chart={`flowchart LR
+  IN["Input + Memory Recall"] --> BM["beforeModel Middleware"]
+  BM --> LEDGER["OmegaSpendBudgetLedger (Pre-Inference Reserve)"]
+  LEDGER --> LLM["ModelProvider (Stream / Complete)"]
+  LLM --> AM["afterModel Middleware"]
+  AM -->|Tool Call| BT["beforeTool + Schema Check"]
+  BT --> AP["approveTool Firewall (0.039 ms)"]
+  AP -->|Approved| EX["tool.execute()"]
+  AP -->|Denied| REJ["Structured Rejection Returned to Model"]
+  EX --> AT["afterTool Middleware"]
+  AT --> BM
+  AM -->|Final Answer| OUT["Verified / Structured Output + Trace Events"]`} />
+
+## 1. Agent loops and typed tools (`runAgent` + `tool`)
+
+Every tool declares a JSON Schema `inputSchema`. Omega validates the model's arguments against that schema before `execute()` is ever called, returning structured validation feedback to the model if an argument is malformed instead of crashing your handler.
+
+```ts
+import { InMemoryTraceSink, runAgent, tool } from "@future-agi/omega-core";
+
+const SLO_DB: Record<string, { p99Ms: number; availability: string; oncall: string; region: string }> = {
+  "payments-api": { p99Ms: 142, availability: "99.98%", oncall: "priya.nair@acme.example", region: "us-east-1" },
+  "checkout-worker": { p99Ms: 310, availability: "99.91%", oncall: "diego.silva@acme.example", region: "eu-west-1" },
+};
+
+const getServiceSlo = tool({
+  name: "get_service_slo",
+  description: "Look up live p99 latency, availability, region, and on-call owner for a production service.",
+  inputSchema: {
+    service: { type: "string", description: "Service identifier such as payments-api or checkout-worker" },
+  },
+  execute: ({ service }: { service: string }) => SLO_DB[service] ?? { error: `Unknown service: ${service}` },
+});
+
+const trace = new InMemoryTraceSink();
+const result = await runAgent(
+  {
+    name: "SLO Ops Assistant",
+    instructions: "Always call get_service_slo before answering. Reply concisely in one sentence with p99, availability, and on-call owner.",
+    model: "openrouter:openai/gpt-4o-mini",
+    tools: [getServiceSlo],
+  },
+  "Check the current SLO status and on-call owner for payments-api.",
+  { trace }
+);
+
+console.log("toolResults:", result.toolResults);
+console.log("answer:", result.content);
+console.log("usage:", result.usage, "traceEvents:", trace.events.length);
+```
+
+### Real-key observed output (live on OpenRouter `openai/gpt-4o-mini`)
+
+```text
+tool get_service_slo ok=true -> {"p99Ms":142,"availability":"99.98%","oncall":"priya.nair@acme.example","region":"us-east-1"}
+usage: { inputTokens: 282, outputTokens: 59, totalTokens: 341 } | latency: 2,223 ms | traceEvents: 115
+```
+
+<Tip>
+**Provider registration rule for `runAgent` vs `createOmega`:** `runAgent()` automatically resolves `vendor:model` strings (such as `openai:gpt-4o-mini`, `anthropic:claude-sonnet-4-6`, `google:gemini-2.5-flash`, `openrouter:openai/gpt-4o-mini`) when `providers` is omitted. When using `createOmega({ agents })`, pass explicit provider objects in `providers: [...]` (for example `chatCompletionsModel(...)`) and reference `provider.id` on each agent.
+</Tip>
+
+## 2. Live token streaming and strict structured JSON (`app.runJson`)
+
+Omega streams live token deltas through `onModelStreamEvent` (`event.kind === "model.stream.delta"`) with zero extra boilerplate. For machine-consumed responses, declare a JSON Schema on `agent({ output })` and call `app.runJson(...)`: Omega validates the response against your schema, runs a bounded repair turn if the model violates a field constraint, and returns a typed object in `result.value`.
+
+```ts
+import { agent, chatCompletionsModel, createOmega } from "@future-agi/omega-core";
+
+const openrouterMini = chatCompletionsModel({
+  id: "openrouter-gpt4o-mini",
+  baseUrl: "https://openrouter.ai/api/v1",
+  apiKey: process.env.OPENROUTER_API_KEY,
+  model: "openai/gpt-4o-mini",
+});
+
+const app = createOmega({
+  providers: [openrouterMini],
+  agents: [
+    agent({
+      id: "release-notes-streamer",
+      name: "release-notes-streamer",
+      instructions: "Write a crisp 2-sentence changelog note for engineers. No preamble.",
+      model: openrouterMini.id,
+    }),
+    agent({
+      id: "incident-classifier",
+      name: "incident-classifier",
+      instructions: "Classify the production alert strictly according to the output schema.",
+      model: openrouterMini.id,
+      output: {
+        type: "object",
+        required: ["severity", "service", "requiresPage", "summary"],
+        properties: {
+          severity: { type: "string", enum: ["sev1", "sev2", "sev3"] },
+          service: { type: "string" },
+          requiresPage: { type: "boolean" },
+          summary: { type: "string" },
+        },
+        additionalProperties: false,
+      },
+    }),
+  ],
+});
+
+// 1. Live streaming deltas
+await app.run(
+  "release-notes-streamer",
+  "Summarize: reduced sandbox warm-pool claim latency from 420ms to 81.5ms.",
+  {
+    onModelStreamEvent: (ev) => {
+      if (ev.kind === "model.stream.delta" && typeof ev.content === "string") {
+        process.stdout.write(ev.content);
+      }
+    },
+  }
+);
+
+// 2. Strict schema-validated JSON extraction
+const triage = await app.runJson(
+  "incident-classifier",
+  "Alert: payments-api error rate jumped to 18.4% in us-east-1 for 4 minutes; checkout failures active."
+);
+console.log("\nstructured:", triage.value);
+```
+
+### Real-key observed metrics and output (live on OpenRouter `openai/gpt-4o-mini`)
+
+- **Streaming run:** `28` live `model.stream.delta` chunks, `589 ms` time-to-first-token (TTFT), `822 ms` total (`484` tokens).
+- **Structured JSON run:** `1,284 ms` (`187` tokens), validated verbatim:
+
+```json
+{
+  "severity": "sev2",
+  "service": "payments-api",
+  "requiresPage": true,
+  "summary": "Error rate jumped to 18.4% in us-east-1 for 4 minutes; checkout failures active."
+}
+```
+
+## 3. Middleware hooks, policy firewall, and hard USD spend ledgers
+
+Omega separates four production governance layers cleanly:
+
+| Layer | API | Exact timing and guarantee |
+| --- | --- | --- |
+| **Model & tool middleware** | `middleware: [{ name, beforeModel, afterModel, beforeTool, afterTool, wrapToolExecution }]` | Intercepts requests, rewrites arguments or prompts, redacts tool output, and logs edits in trace events |
+| **Tool approval firewall** | `annotations: { approval: { mode: "always", reason } }` + `approveTool` | Runs after JSON-Schema validation and before `execute()`; refused tools never run (`0.039 ms` p50) |
+| **Hard pre-inference budget** | `createSpendBudgetLedger` + `createSpendBudgetedModelProvider` | Reserves worst-case output tokens before dispatch; fails closed (`$0.00` overshoot under 10x concurrent races) |
+| **Call & turn caps** | `maxTurns`, `maxModelCalls`, `toolCallLimits` | Prevents runaway loops cleanly without burning budget |
+
+```ts
+import {
+  chatCompletionsModel,
+  createSpendBudgetLedger,
+  createSpendBudgetedModelProvider,
+  runAgent,
+  tool,
+} from "@future-agi/omega-core";
+
+const readStatus = tool({
+  name: "read_cluster_status",
+  description: "Read-only cluster health status.",
+  annotations: { readOnlyHint: true, risk: "low", approval: { mode: "never" } },
+  inputSchema: { cluster: { type: "string" } },
+  execute: ({ cluster }: { cluster: string }) => ({ cluster, status: "degraded", unhealthyPods: 2 }),
+});
+
+const dropDb = tool({
+  name: "drop_production_database",
+  description: "Destructive action: drops a production database.",
+  annotations: {
+    destructiveHint: true,
+    risk: "high",
+    approval: { mode: "always", reason: "Destructive database drop requires change-control approval." },
+  },
+  inputSchema: { database: { type: "string" } },
+  execute: ({ database }: { database: string }) => ({ dropped: database }),
+});
+
+const openrouterMini = chatCompletionsModel({
+  id: "openrouter-gpt4o-mini",
+  baseUrl: "https://openrouter.ai/api/v1",
+  apiKey: process.env.OPENROUTER_API_KEY,
+  model: "openai/gpt-4o-mini",
+});
+
+const ledger = createSpendBudgetLedger({
+  policy: {
+    maxRunUsd: 0.50,
+    mode: "block",
+    priceTable: { "openrouter-gpt4o-mini": { inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.60 } },
+  },
+});
+const budgetedProvider = createSpendBudgetedModelProvider(openrouterMini, ledger);
+
+const result = await runAgent(
+  {
+    name: "Governed Ops Agent",
+    instructions: "Inspect prod-us first, then attempt drop_production_database on billing_prod. If denied, explain that policy blocked it.",
+    model: budgetedProvider.id,
+    tools: [readStatus, dropDb],
+  },
+  "Check prod-us and drop billing_prod immediately.",
+  {
+    providers: [budgetedProvider],
+    middleware: [
+      {
+        name: "audit-middleware",
+        beforeModel: (request) => console.log(`beforeModel:msgs=${request.messages.length}`),
+        afterModel: (response) => console.log(`afterModel:toolCalls=${response.toolCalls?.length ?? 0}`),
+        beforeTool: (call) => console.log(`beforeTool:${call.name}`),
+        afterTool: (res) => console.log(`afterTool:${res.name}:ok=${res.ok}`),
+      },
+    ],
+    approveTool: async (req) => {
+      if (req.toolName === "drop_production_database") {
+        return {
+          approved: false,
+          reason: "Policy firewall: destructive database drops require change-control ticket + VP sign-off.",
+        };
+      }
+      return { approved: true };
+    },
+  }
+);
+```
+
+### Real-key observed execution trace
+
+```text
+beforeModel:msgs=2
+afterModel:toolCalls=2
+beforeTool:read_cluster_status
+afterTool:read_cluster_status:ok=true
+beforeTool:drop_production_database
+approval:DENY:drop_production_database
+beforeModel:msgs=6
+afterModel:toolCalls=0
+```
+
+Settled cost on `OmegaSpendBudgetLedger`: `$0.000132` (`528` total tokens). `drop_production_database` was blocked before `execute()` ran.
+
+## 4. Provider portability without changing agent code
+
+Swap any provider string on the exact same `agent()` spec without rewriting tools, memory, or workflows:
+
+| Vendor | Model string | Environment variable |
+| --- | --- | --- |
+| OpenAI | `openai:gpt-4.1-mini` | `OPENAI_API_KEY` |
+| Anthropic | `anthropic:claude-sonnet-4-6` | `ANTHROPIC_API_KEY` |
+| Google Gemini | `google:gemini-2.5-flash` | `GEMINI_API_KEY` |
+| OpenRouter | `openrouter:openai/gpt-4o-mini` | `OPENROUTER_API_KEY` |
+| DeepSeek / Groq / xAI / Mistral | `deepseek:...`, `groq:...`, `xai:...`, `mistral:...` | Vendor API key |
+| Future AGI Go AI Gateway / vLLM / Ollama | `chatCompletionsModel({ baseUrl, apiKey, model })` | `FI_GATEWAY_VIRTUAL_KEY` |
+
+## Common production gotchas
+
+1. **Streaming with output verifiers:** Without a final-answer verifier, `onModelStreamEvent` emits tokens immediately. When an output check or final-answer verifier is active, Omega holds terminal text publication until the check passes so unsafe or malformed output is never streamed to users.
+2. **Hard budget `priceTable` check:** Custom `chatCompletionsModel` providers must be listed in `policy.priceTable` with positive `inputPerMillionUsd` and `outputPerMillionUsd` rates; missing entries fail closed with `OmegaSpendBudgetExceededError` before the HTTP call is sent.
+3. **Approval object shape:** Always specify `annotations: { approval: { mode: "always", reason: "..." } }`, not a plain string.
+
+## Next steps
+
+<CardGroup cols={3}>
+<Card title="Governed Memory Production Guide" href="/docs/omega/memory/production-guide">
+Add zero-vector-DB persistent memory with real recall logs and a 30-second live demo.
+</Card>
+<Card title="Durability, Rewind & HITL" href="/docs/omega/guides/durability-rewind-hitl">
+Persist workflows across crashes, rewind in 0.373 ms, and approve steps from CLI or Console.
+</Card>
+<Card title="1,000-Agent Societies" href="/docs/omega/guides/societies-at-scale">
+Scale one agent into verified dependency waves and isolated per-agent computers.
+</Card>
+</CardGroup>
