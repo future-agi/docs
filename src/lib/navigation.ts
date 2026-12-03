@@ -221,6 +221,7 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Supported providers', href: '/docs/command-center/features/providers' },
                   { title: 'Self-hosted models', href: '/docs/command-center/features/self-hosted-models' },
                   { title: 'Decision models', href: '/docs/command-center/features/decision-models' },
+                  { title: 'Google Vertex AI', href: '/docs/command-center/features/vertex-ai' },
                 ]
               },
               {
@@ -410,6 +411,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Add ground truth', href: '/docs/evaluation/guides/ground-truth' },
               { title: 'Collect feedback', href: '/docs/evaluation/guides/collect-feedback' },
               { title: 'Use custom models', href: '/docs/evaluation/guides/custom-models' },
+              { title: 'Use decision models', href: '/docs/evaluation/guides/decision-models' },
               { title: 'Evaluate in CI/CD', href: '/docs/evaluation/guides/cicd' },
               { title: 'Advanced usage', href: '/docs/evaluation/guides/advanced-usage' },
             ]
@@ -645,6 +647,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
               { title: 'Instant eval', href: '/docs/observe/features/instant-eval' },
               { title: 'Insights', href: '/docs/observe/features/insights' },
+              { title: 'Query', href: '/docs/observe/features/query' },
               { title: 'Voice Observability', href: '/docs/observe/features/voice' },
             ]
           },
@@ -935,7 +938,9 @@ export const tabNavigation: NavTab[] = [
               { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
               { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
+              { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
+              { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
               { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
               { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
@@ -949,6 +954,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Supported agents', href: '/docs/environments/reference/supported-agents' },
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
+              { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
             ]
           },
           {
@@ -1160,11 +1166,20 @@ export const tabNavigation: NavTab[] = [
       // Generated from the SDK repository (scripts/sync-sdk-reference.mjs); one page per resource.
       sdkReferenceNavigation,
       {
+        group: 'Agent Learning Kit',
+        icon: 'flask',
+        items: [
+          { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
+          { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
+        ]
+      },
+      {
         group: 'Evaluation',
         icon: 'chart',
         items: [
           { title: 'Overview', href: '/docs/sdk/evals' },
           { title: 'Running Evaluations', href: '/docs/sdk/evals/evaluate' },
+          { title: 'Saved Runs and Regression Tests', href: '/docs/sdk/agent-learning-kit/eval-suites' },
           { title: 'AutoEval', href: '/docs/sdk/evals/autoeval' },
           { title: 'LLM-as-Judge', href: '/docs/sdk/evals/llm-judge' },
           { title: 'Guardrails', href: '/docs/sdk/evals/guardrails-module' },
@@ -1246,6 +1261,7 @@ export const tabNavigation: NavTab[] = [
         icon: 'gauge',
         items: [
           { title: 'Overview', href: '/docs/sdk/optimization' },
+          { title: 'Optimize from a manifest', href: '/docs/sdk/agent-learning-kit/optimization-manifests' },
         ]
       },
       {
@@ -1283,6 +1299,56 @@ export const tabNavigation: NavTab[] = [
           { title: 'Overview', href: '/docs/sdk/protect' },
         ]
       }
+    ]
+  },
+  {
+    tab: 'CLI',
+    icon: 'zap',
+    href: '/docs/cli',
+    groups: [
+      {
+        group: 'CLI',
+        icon: 'zap',
+        items: [
+          { title: 'Overview', href: '/docs/cli' },
+          { title: 'Quickstart', href: '/docs/cli/quickstart' },
+          { title: 'Install and auth', href: '/docs/cli/install-and-auth' },
+          {
+            title: 'Observe and evaluate',
+            items: [
+              { title: 'Tracing', href: '/docs/cli/tracing' },
+              { title: 'Datasets', href: '/docs/cli/datasets' },
+              { title: 'Evals', href: '/docs/cli/evals' },
+              { title: 'Prompts and gateway', href: '/docs/cli/prompts-and-gateway' },
+            ]
+          },
+          {
+            title: 'Simulate',
+            items: [
+              { title: 'Simulate quickstart', href: '/docs/cli/simulate-quickstart' },
+              { title: 'Environments', href: '/docs/cli/environments' },
+              { title: 'Scenarios, suites and personas', href: '/docs/cli/scenarios-suites-and-personas' },
+              { title: 'Runs', href: '/docs/cli/runs' },
+              { title: 'Epoch', href: '/docs/cli/epoch' },
+              { title: 'Actors and evaluations', href: '/docs/cli/actors-and-evaluations' },
+            ]
+          },
+          {
+            title: 'Automate',
+            items: [
+              { title: 'Coding agents', href: '/docs/cli/coding-agents' },
+              { title: 'Skills', href: '/docs/cli/skills' },
+            ]
+          },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'Configuration and output', href: '/docs/cli/configuration-and-output' },
+              { title: 'Call any endpoint', href: '/docs/cli/api' },
+            ]
+          },
+        ]
+      },
     ]
   },
   {

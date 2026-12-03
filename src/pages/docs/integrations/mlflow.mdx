@@ -1,6 +1,6 @@
 ---
 title: "Export MLflow traces to Future AGI over OTLP"
-description: "Send native MLflow traces through a trusted local OpenTelemetry Collector, retaining timing, hierarchy, model metadata and token counts without forwarding recorded content."
+description: "Send native MLflow traces to Future AGI through a trusted local OpenTelemetry Collector, keeping timing, hierarchy, model and token data but not content."
 ---
 
 Send new MLflow traces to **Observe** using [MLflow's native OTLP export](https://mlflow.org/docs/latest/genai/tracing/opentelemetry/export/) and a local OpenTelemetry Collector. You do not need a traceAI MLflow instrumentor or custom Python privacy processors.
@@ -11,7 +11,7 @@ This setup sends **unfiltered traces from your application process to a separate
 
 **If your policy requires content never to leave the application process, do not enable this route.** A loopback connection does not satisfy that requirement. Keep tracing disabled until you have a maintained in-process redaction integration approved for your environment; do not bypass the collector or remove an existing in-process privacy control.
 
-Use a dedicated collector on a host you control. Its unauthenticated receiver listens only on `127.0.0.1:4318`; do not expose it through a proxy or change it to `0.0.0.0`. Do not add debug/file exporters, payload logging, an unfiltered pipeline or dual export to an MLflow tracking server. These would create additional destinations for recorded content.
+Use a dedicated collector on a host you control. Its unauthenticated receiver listens only on loopback, `127.0.0.1:4318` (or `127.0.0.1:4319` if you move it, see below); do not expose it through a proxy or change it to `0.0.0.0`. Do not add debug/file exporters, payload logging, an unfiltered pipeline or dual export to an MLflow tracking server. These would create additional destinations for recorded content.
 
 This is live trace export, not an import of traces already stored in MLflow, Databricks or Unity Catalog.
 
@@ -20,7 +20,7 @@ This is live trace export, not an import of traces already stored in MLflow, Dat
 Use Python 3.12 and install MLflow with the OTLP/HTTP exporter:
 
 ```bash
-pip install mlflow==3.17.2 opentelemetry-sdk==1.45.0 opentelemetry-exporter-otlp-proto-http==1.45.0
+pip install mlflow==3.18.0 opentelemetry-sdk==1.45.0 opentelemetry-exporter-otlp-proto-http==1.45.0
 ```
 
 Install the **Contrib** binary for your operating system from [OpenTelemetry Collector Contrib 0.164.0](https://github.com/open-telemetry/opentelemetry-collector-releases/releases/tag/v0.164.0). The core collector does not include the filtering processors used here. Run the binary directly on the application host so both processes share the same loopback interface.
@@ -39,21 +39,30 @@ In the collector's terminal, set your [Future AGI API keys](/docs/admin-settings
 export FI_API_KEY="your-futureagi-api-key"
 export FI_SECRET_KEY="your-futureagi-secret-key"
 export FI_PROJECT_NAME="my-mlflow-app"
-export FI_TRACES_ENDPOINT="https://YOUR_FI_COLLECTOR_ORIGIN/tracer/v1/traces"
+export FI_TRACES_ENDPOINT="https://api.futureagi.com/tracer/v1/traces"
 
 otelcol-contrib validate --config otelcol.yaml
 otelcol-contrib --config otelcol.yaml
 ```
 
-Replace `YOUR_FI_COLLECTOR_ORIGIN` with your Future AGI collector origin. For a local self-hosted deployment, for example, use `http://localhost:14338/tracer/v1/traces`. Keep the full path; the configuration uses `traces_endpoint` without appending a suffix. Header values come directly from the collector environment, so no comma-separated header encoding is needed.
+This is the Future AGI cloud traces URL. For a self-hosted Future AGI deployment, use its traces URL instead: `http://localhost:<port>/tracer/v1/traces`, where `<port>` is `FI_COLLECTOR_OTLP_HTTP_PORT` from your Future AGI `.env` (4318 when it is not set), or `FI_COLLECTOR_PUBLIC_URL` followed by `/tracer/v1/traces` when you set a public URL. Keep the full path; the configuration uses `traces_endpoint` without appending a suffix. Header values come directly from the collector environment, so no comma-separated header encoding is needed.
+
+<Warning>
+**Self-hosted Future AGI on the same machine.** Future AGI receives traces on `127.0.0.1:4318` by default, the same port this page's local collector listens on, and whichever starts second fails. Check which port Future AGI uses before you start the local collector: run `grep '^FI_COLLECTOR_OTLP_HTTP_PORT=' .env` in your Future AGI directory (no output means 4318).
+
+- **Future AGI is on another port, such as 4319.** `./bin/install` moves Future AGI to the next free port and writes it to `.env` when 4318 is busy during install, for example because this collector was already running. Keep the local collector on 4318 and use Future AGI's port in `FI_TRACES_ENDPOINT`.
+- **Future AGI is on 4318.** Move the local collector to 4319. First check that nothing else listens there: `lsof -nP -iTCP:4319 -sTCP:LISTEN` should print nothing. Then change the receiver's `endpoint` in `otelcol.yaml` to `127.0.0.1:4319`, and use `http://127.0.0.1:4319/v1/traces` for `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` in [Configure MLflow](#configure-mlflow).
+- **To move Future AGI instead,** set `FI_COLLECTOR_OTLP_HTTP_PORT` in its `.env` to a free port, run `docker compose up -d` in your Future AGI directory to apply the change (`docker compose -f docker-compose.distributed.yml up -d` on a distributed install), and use that port in `FI_TRACES_ENDPOINT`.
+</Warning>
 
 The configuration runs standard `filter` and `transform` processors **before** batching and export. Both use `error_mode: propagate`: a processing error rejects the payload instead of forwarding it unfiltered. A collector outage can lose traces; it does not cause MLflow to fall back to a direct Future AGI connection.
 
 ## Configure MLflow
 
-In a separate application terminal, set these variables **before importing MLflow or creating the first span**:
+In a separate application terminal, set these variables **before importing MLflow or creating the first span**. If you moved the local collector to 4319 for a self-hosted Future AGI on the same machine, use `http://127.0.0.1:4319/v1/traces` in the first line:
 
 ```bash
+# Use 4319 here if you moved the local collector to 4319.
 export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="http://127.0.0.1:4318/v1/traces"
 export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL="http/protobuf"
 export OTEL_SERVICE_NAME="my-mlflow-app"
@@ -91,7 +100,7 @@ print(answer_refund_question("headphones"))
 mlflow.flush_trace_async_logging()
 ```
 
-For an existing OpenAI application, install `openai==2.54.0` and call `mlflow.openai.autolog()` before making Chat Completions requests. Keep those requests inside a traced root function to preserve the parent/child relationship. Do not also instrument the same calls with a traceAI OpenAI instrumentor: that would create duplicate spans.
+For an existing OpenAI application, call `mlflow.openai.autolog()` before making Chat Completions requests. MLflow 3.18.0's OpenAI autologging needs `openai` 2.7.0 or later. Keep those requests inside a traced root function to preserve the parent/child relationship. Do not also instrument the same calls with a traceAI OpenAI instrumentor: that would create duplicate spans.
 
 ## What reaches Future AGI
 
@@ -112,7 +121,8 @@ Open **Observe** in Future AGI and select the project matching `FI_PROJECT_NAME`
 
 ## Troubleshooting
 
-- **No traces arrive.** Confirm the collector is running on the same host, the application uses `http/protobuf` and `http://127.0.0.1:4318/v1/traces`, and the HTTP exporter is installed. Check the collector's forwarding URL, credentials and `FI_PROJECT_NAME`. Restart the application after changing exporter variables.
+- **No traces arrive.** Confirm the collector is running on the same host, the application uses `http/protobuf` and the local collector's port (`http://127.0.0.1:4318/v1/traces`, or 4319 if you moved it), and the HTTP exporter is installed. Check the collector's forwarding URL, credentials and `FI_PROJECT_NAME`. Restart the application after changing exporter variables.
+- **The collector fails with `address already in use`.** Another process, often a self-hosted Future AGI on the same machine, holds the receiver port. Follow the self-hosted warning under [Start the local collector](#start-the-local-collector).
 - **Collector configuration fails.** Use the Contrib 0.164.0 binary, set all four `FI_*` variables above and run `validate` again. Do not disable the privacy processors to make export succeed.
 - **The collector rejects a payload.** Keep `error_mode: propagate`. Resolve the processor error before resuming export; do not enable debug payload logging to diagnose a trace containing sensitive data.
 - **Model or token metadata is missing.** Enable `MLFLOW_ENABLE_OTEL_GENAI_SEMCONV` before the first span and use MLflow's supported autologging integration. The collector retains these fields but does not invent missing metadata.
