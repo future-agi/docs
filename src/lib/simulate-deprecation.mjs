@@ -5,22 +5,20 @@
  * only here. Public sunset wording is fixed: "no earlier than 1 February 2027".
  */
 
-export const SIMULATE_DEPRECATION_TITLE = 'Simulations are deprecated';
+export const SIMULATE_DEPRECATION_TITLE = 'Run Simulation and Scenarios are deprecated';
 
 /** @param {(href: string, text: string) => string} link */
 function sentences(link) {
   return [
-    'Run Simulation and Scenarios, under Simulate in the sidebar, are deprecated and will be removed no earlier than 1 February 2027.',
-    `Use ${link('/docs/environments', 'Environments')} and Epochs, also under Simulate, to test your agent before release; they are not affected.`,
+    'Run Simulation and Scenarios, under Simulate in the sidebar, will be removed no earlier than 1 February 2027.',
+    `Use ${link('/docs/environments', 'Environment')} (and Epochs, where your plan includes them), also under Simulate, to test your agent before release; they are not affected.`,
     'Replay Sessions (Replay Calls in voice projects) in Observe, simulation from the Prompt Workbench and the simulation test mode in Evaluations are retired along with them and have no replacement.',
   ].join(' ');
 }
 
 /** HTML for the page notice. Only fixed text and one fixed internal link, so it is safe for set:html. */
 export function simulateDeprecationHtml() {
-  return sentences(
-    (href, text) => `<a href="${href}" class="text-[var(--color-accent-primary)] underline">${text}</a>`,
-  );
+  return sentences((href, text) => `<a href="${href}">${text}</a>`);
 }
 
 /** Markdown blockquote for /llms-full.txt, which strips JSX components. */
