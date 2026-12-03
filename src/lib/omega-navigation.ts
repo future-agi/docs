@@ -606,7 +606,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/guides/deploy-any-agent"
           },
           {
-            "title": "Virtual MCP & 530+ Connectors",
+            "title": "Virtual MCP & 400 Verified Connectors",
             "href": "/docs/omega/guides/virtual-mcp-and-connectors"
           },
           {

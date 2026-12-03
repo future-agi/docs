@@ -94,24 +94,37 @@ fagi sandbox warm-pool --json
 
 </CodeGroup>
 
-## 2. Live vertical resize and GPU profiles
+## 2. Live vertical resize, real OCI cgroup proof, and GPU profiles
 
-Long-running coding and ML agents start cheap (e.g., `1 vCPU / 1 GiB RAM` while cloning a repository or planning), burst vertically during compilation or model evaluation, and scale back down or pause to `$0.00/h` idle without losing `/workspace` files or open processes.
+Long-running coding and ML agents start cheap (for example, `1 vCPU / 1 GiB RAM` while cloning a repository or planning), burst vertically during compilation or test execution, and scale back down or pause to `$0.00/h` idle without losing `/workspace` files or running processes.
 
 ```bash
-# Start small, scale up for heavy build/test or GPU pass, then scale back down
+# Start small, scale up for heavy build/test, pause to $0.00/h idle, then scale back down
 fagi sandbox create --name build-agent --template python-ml --size small
 fagi sandbox resize <sandboxId> --cpu 4 --memory 8192
-fagi sandbox resize <sandboxId> --cpu 8 --memory 16384 --gpu L4
+fagi sandbox resize <sandboxId> --cpu 8 --memory 16384
 fagi sandbox pause <sandboxId>     # $0.00/h active compute while paused
 fagi sandbox resume <sandboxId>
-fagi sandbox resize <sandboxId> --cpu 1 --memory 1024 --gpu none
+fagi sandbox resize <sandboxId> --cpu 1 --memory 1024
 ```
 
-Supported GPU profile identifiers in CLI and SDK: `T4`, `L4`, `A10G`, `L40S`, `A100`, `H100`, and `none`. Exact per-second billing transitions switch on the transition second with zero double-billing across resize segments (verified penny-exact across `1 -> 4 -> 8+H100 -> pause -> 1` in Wave-9 billing tests).
+### Observed real OCI container benchmarks (GCP `n2d-standard-16`, Docker `29.9.3`, cgroup `v2`, `runc` + `userns-remap`)
+
+Every live resize invokes `docker container update --cpus ... --memory ...` on the running container and is verified directly against `/sys/fs/cgroup/cpu.max` and `/sys/fs/cgroup/memory.max` inside the sandbox:
+
+| Real OCI operation | Measured latency | Verification inside running container |
+| --- | --- | --- |
+| **Live resize `1 -> 4 vCPU` (`1 -> 8 GiB`)** | **`47.534 ms`** | `cpu.max="400000 100000"`, `memory.max="8589934592"`, PID & `/workspace` SHA-256 preserved |
+| **Live resize `4 -> 8 vCPU` (`8 -> 16 GiB`)** | **`43.287 ms`** | `cpu.max="800000 100000"`, `memory.max="17179869184"`, PID & `/workspace` SHA-256 preserved |
+| **Live resize `8 -> 1 vCPU` (`16 -> 1 GiB`)** | **`46.123 ms`** | `cpu.max="100000 100000"`, `memory.max="1073741824"`, PID & `/workspace` SHA-256 preserved |
+| **Pause / Resume (`n=50` real containers)** | **`62.714 ms` p50** pause / **`186.185 ms` p50** unpause + live exec | `160 -> 0` scale-to-zero in `2,119.3 ms`, `0` leaked containers or volumes |
+| **Horizontal burst (`0 -> 160` running containers)** | **`130.62 ms` p50** (`12x` concurrent warm hits) / **`446.27 ms` p50** cold spillover | `0` dropped claims; single-stream warm claim baseline: `81.49 ms` p50 |
+| **`SandboxImage` real `docker build`** | **`2,553.4 ms`** cold -> **`200.2 ms`** cached (**`12.75x` speedup**) | Byte-identical OCI image digest (`Python 3.12.13` live exec verified) |
+
+Supported GPU profile identifiers in CLI, SDK, and canonical billing rate cards: `T4`, `L4`, `A10G`, `L40S`, `A100-40GB`, `A100-80GB`, `H100`, and `none`. Per-second billing switches cleanly on the transition second with `$0.0000` delta and zero double-billing across resize segments.
 
 <Note>
-**Availability disclosure:** Managed CPU sandboxes (`81.49 ms` warm claim) run across self-hosted and staging fleets today; managed hosted GPU fleets remain infra-capacity gated per region. Check `fagi sandbox warm-pool --json` for available profiles in your workspace.
+**Availability & GPU disclosure:** Live CPU/RAM vertical resize, pause/resume, horizontal bursting (`0 -> 160` containers, `0` drops), and `SandboxImage` layer-cache builds are benchmarked end-to-end on real OCI containers (`runc` + `userns-remap`, cgroup `v2`). GPU resize (`--gpu T4|L4|A10G|L40S|A100|H100|none`) is **implemented in the control plane, SDK, and Console UI, and unit-verified against canonical billing rates, but not yet benchmarked on live GPU hardware** (managed hosted GPU fleets remain infra-capacity gated per region). Check `fagi sandbox warm-pool --json` for available profiles in your workspace.
 </Note>
 
 ## 3. Live previews, stateful code interpreter, and background daemons
