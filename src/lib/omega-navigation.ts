@@ -598,6 +598,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/guides/cli-and-tui-power-guide"
           },
           {
+            "title": "TUI Login & Gateway Credit Billing",
+            "href": "/docs/omega/guides/tui-login-and-credits"
+          },
+          {
             "title": "Sandboxes Engineering Guide",
             "href": "/docs/omega/guides/sandboxes-deep-dive"
           },
@@ -608,6 +612,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           {
             "title": "Virtual MCP & 400 Verified Connectors",
             "href": "/docs/omega/guides/virtual-mcp-and-connectors"
+          },
+          {
+            "title": "AI Gateway All Models & 2,235 Tools",
+            "href": "/docs/omega/guides/ai-gateway-models-and-2k-tools"
           },
           {
             "title": "AI Gateway & traceAI Canonical Timeline",
