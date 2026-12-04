@@ -1326,6 +1326,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Simulate',
             items: [
               { title: 'Simulate quickstart', href: '/docs/cli/simulate-quickstart' },
+              { title: 'Agents', href: '/docs/cli/agents' },
               { title: 'Environments', href: '/docs/cli/environments' },
               { title: 'Scenarios, suites and personas', href: '/docs/cli/scenarios-suites-and-personas' },
               { title: 'Runs', href: '/docs/cli/runs' },
