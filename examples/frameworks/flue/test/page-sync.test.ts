@@ -28,8 +28,8 @@ describe('flue.mdx', () => {
 
   test('names the Flue and OpenTelemetry versions the example installs', () => {
     const d = pkg.dependencies;
-    for (const name of ['@flue/runtime', '@flue/opentelemetry', '@flue/cli', '@flue/vite']) assert.equal(d[name], '2.3.0');
-    assert.match(page, /Flue 2\.3\.0/);
+    for (const name of ['@flue/runtime', '@flue/opentelemetry', '@flue/cli', '@flue/vite']) assert.equal(d[name], '2.3.1');
+    assert.match(page, /Flue 2\.3\.1/);
     for (const name of ['@opentelemetry/sdk-node', '@opentelemetry/exporter-trace-otlp-proto']) assert.match(page, new RegExp(`\`${name}\` ${d[name].replaceAll('.', '\\.')}`));
     assert.match(page, new RegExp(`\`@opentelemetry/sdk-trace-base\` ${d['@opentelemetry/sdk-trace-base'].replaceAll('.', '\\.')}`));
   });
@@ -41,10 +41,20 @@ describe('flue.mdx', () => {
     assert.doesNotMatch(current, /createOpenTelemetryObserv|exportContent|recording\.content/);
   });
 
+  test('keeps the content and resource privacy setup without a verification diary', () => {
+    assert.match(page, /content: false/);
+    assert.match(page, /exception_stacktrace/);
+    assert.match(page, /autoDetectResources: false/);
+    assert.match(page, /Use opaque ids/);
+    assert.doesNotMatch(page, /How this was checked:|In our run/);
+  });
+
   test('install line lists every OpenTelemetry package the example imports', () => {
     const imports = [...read('../src/telemetry.ts').matchAll(/from '(@opentelemetry\/[^']+)'/g)].map((m) => m[1]);
     const install = /```bash\nnpm install ([^\n]+)\n```/.exec(page)?.[1] ?? '';
-    for (const name of imports) assert.ok(install.includes(name), `${name} in the install line`);
-    assert.ok(install.includes('@flue/opentelemetry'));
+    const packages = install.split(/\s+/);
+    for (const name of [...imports, '@flue/runtime', '@flue/opentelemetry']) {
+      assert.ok(packages.includes(`${name}@${pkg.dependencies[name]}`), `${name} pinned to the example version`);
+    }
   });
 });
