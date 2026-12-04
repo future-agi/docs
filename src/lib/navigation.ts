@@ -934,6 +934,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Concepts',
             items: [
               { title: 'Understanding Environments', href: '/docs/environments/concepts/understanding-environments' },
+              { title: 'Ready environments', href: '/docs/environments/concepts/ready-environments' },
               { title: 'Agents & versions', href: '/docs/environments/concepts/agents-and-versions' },
               { title: 'Contracts', href: '/docs/environments/concepts/contracts' },
               { title: 'Scenarios & Trials', href: '/docs/environments/concepts/scenarios-and-trials' },
@@ -946,6 +947,8 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Connect your agent', href: '/docs/environments/guides/connect-your-agent' },
               { title: 'Build an environment', href: '/docs/environments/guides/build-an-environment' },
+              { title: 'Use a ready environment with your agent', href: '/docs/environments/guides/use-a-ready-environment-with-your-agent' },
+              { title: 'Customize a ready environment', href: '/docs/environments/guides/customize-a-ready-environment' },
               { title: 'Review the contract', href: '/docs/environments/guides/review-the-contract' },
               { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
               { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
@@ -965,6 +968,7 @@ export const tabNavigation: NavTab[] = [
             title: 'References',
             items: [
               { title: 'Supported agents', href: '/docs/environments/reference/supported-agents' },
+              { title: 'Ready environment catalog', href: '/docs/environments/reference/ready-environment-catalog' },
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
               { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
