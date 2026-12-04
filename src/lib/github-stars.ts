@@ -10,18 +10,26 @@
  */
 const cache = new Map<string, Promise<number | null>>();
 
+/** Canonical cross-surface star snapshot matching landing-page/public/stars.json (2.2k). */
+const PINNED_STARS: Record<string, number> = {
+  'future-agi/future-agi': 2200,
+};
+
 async function fetchStars(slug: string): Promise<number | null> {
   if ((process.env.GITHUB_STARS || '').toLowerCase() === 'off') return null;
+  if ((process.env.GITHUB_STARS_LIVE || '').toLowerCase() !== 'true' && slug in PINNED_STARS) {
+    return PINNED_STARS[slug];
+  }
   try {
     const headers: Record<string, string> = { accept: 'application/vnd.github+json', 'user-agent': 'futureagi-docs-build' };
     if (process.env.GITHUB_TOKEN) headers.authorization = `bearer ${process.env.GITHUB_TOKEN}`;
     const res = await fetch(`https://api.github.com/repos/${slug}`, { headers, signal: AbortSignal.timeout(4000) });
-    if (!res.ok) return null;
+    if (!res.ok) return PINNED_STARS[slug] ?? null;
     const body = (await res.json()) as { stargazers_count?: unknown; private?: unknown };
     const n = body.stargazers_count;
-    return body.private !== true && typeof n === 'number' && n > 0 ? n : null;
+    return body.private !== true && typeof n === 'number' && n > 0 ? n : (PINNED_STARS[slug] ?? null);
   } catch {
-    return null;
+    return PINNED_STARS[slug] ?? null;
   }
 }
 

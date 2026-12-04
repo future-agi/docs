@@ -497,6 +497,7 @@ export const redirectMap: Record<string, string> = {
   // until they land there. The memory comparison log is excluded by Omega's own builder, which
   // sends it to the reader's version of the comparison.
   '/docs/omega/reference/memory/06-comparison': '/docs/omega/help/background/memory-comparison',
+  '/docs/omega/guides/foundational-multimodal-and-living-memory': '/docs/omega/memory/foundational-multimodal-and-living-memory',
   '/docs/omega/tutorials/company-brain': '/docs/omega/tutorials',
   '/docs/omega/tutorials/content-builder': '/docs/omega/tutorials',
   '/docs/omega/tutorials/contract-review': '/docs/omega/tutorials',
