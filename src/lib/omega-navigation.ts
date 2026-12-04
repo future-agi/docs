@@ -602,6 +602,14 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/guides/tui-login-and-credits"
           },
           {
+            "title": "1-Command Migrate, 7 Themes & Multi-Provider OAuth",
+            "href": "/docs/omega/guides/tui-migrate-themes-oauth"
+          },
+          {
+            "title": "Swarm Command Center & Hardened Computer Use",
+            "href": "/docs/omega/guides/swarm-command-center-computer-use"
+          },
+          {
             "title": "Sandboxes Engineering Guide",
             "href": "/docs/omega/guides/sandboxes-deep-dive"
           },
@@ -900,6 +908,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           {
             "title": "Governed Memory Production Guide (Video & Logs)",
             "href": "/docs/omega/memory/production-guide"
+          },
+          {
+            "title": "Foundational Multimodal & Living Memory",
+            "href": "/docs/omega/memory/foundational-multimodal-and-living-memory"
           },
           {
             "title": "Memory concepts",
