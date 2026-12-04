@@ -1338,6 +1338,7 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Coding agents', href: '/docs/cli/coding-agents' },
               { title: 'Skills', href: '/docs/cli/skills' },
+              { title: 'Settings as code', href: '/docs/cli/settings-as-code' },
             ]
           },
           {
