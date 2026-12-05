@@ -87,6 +87,7 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Overview', href: '/docs/self-hosting/production' },
                   { title: 'Checklist', href: '/docs/self-hosting/production/checklist' },
                   { title: 'Security & TLS', href: '/docs/self-hosting/production/security-tls' },
+                  { title: 'Native HTTPS', href: '/docs/self-hosting/production/native-https' },
                   { title: 'Backups & restore', href: '/docs/self-hosting/production/backups-restore' },
                   { title: 'Monitoring', href: '/docs/self-hosting/production/monitoring' },
                   { title: 'Upgrades & rollback', href: '/docs/self-hosting/production/upgrades-rollback' },
