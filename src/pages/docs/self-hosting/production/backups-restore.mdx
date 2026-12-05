@@ -42,7 +42,7 @@ The Compose project name is `futureagi` unless `COMPOSE_PROJECT_NAME` in `.env` 
 </Tabs>
 
 <Note>
-The collector's dead-letter file is not a cache. It holds spans that failed to reach ClickHouse, usually while ClickHouse was briefly down, kept so they can be replayed once it is back. Deleting it drops that telemetry for good, so don't prune it with the rebuildable volumes.
+The collector's dead-letter file is not a cache. It holds spans that failed to reach ClickHouse, usually while ClickHouse was briefly down, kept so they can be replayed once it is back: see [Replay the dead-letter file](#replay-the-dead-letter-file). Deleting it drops that telemetry for good, so don't prune it with the rebuildable volumes.
 </Note>
 
 An upgraded install made before Standalone became the default may also still have `futureagi_rabbitmq-data` and, if it once ran the Kafka catalog sequencer, `futureagi_property-catalog-sequencer-data`. Nothing mounts them any more: see [Upgrading older installs](/docs/self-hosting/production/upgrades-rollback#upgrading-older-installs) for when to delete them.
@@ -169,6 +169,36 @@ Restore Postgres, then ClickHouse from a backup taken at or after the same point
     On Distributed, then check the PeerDB mirrors as [PeerDB replication](/docs/self-hosting/production/monitoring#peerdb-replication) describes. With the production overlay, the start-up jobs only check, so before this command run step 5 of the first-install initialization in [`deploy/README.md`](https://github.com/future-agi/future-agi/blob/main/deploy/README.md#performing-that-initialization-first-install) again: it re-creates the observed-attribute catalog's two ClickHouse users, which Standalone and Distributed without the overlay re-create on every start.
   </Step>
 </Steps>
+
+## Replay the dead-letter file
+
+The collector appends the span rows ClickHouse did not take to its dead-letter file (`FI_DEAD_LETTER_FILE`), one JSONEachRow line per row: `/data/collector/dead_letter.jsonl` in the `app` container on Standalone, `/var/lib/fi-collector/dead_letter.jsonl` in `fi-collector` on Distributed. The collector has no replay command. Once ClickHouse is back, copy the file out (on Distributed, `docker compose cp fi-collector:/var/lib/fi-collector/dead_letter.jsonl .`; on Standalone, `docker compose cp app:/data/collector/dead_letter.jsonl .`) and replay the copy with `clickhouse-client`. Set both input settings explicitly rather than relying on the server's or the user profile's defaults.
+
+On Standalone and Distributed, pipe the copy into the ClickHouse container (replace `default` with the collector's database if you changed it):
+
+```bash
+docker compose exec -T clickhouse clickhouse-client --database default \
+  --input_format_skip_unknown_fields=1 \
+  --input_format_null_as_default=1 \
+  -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
+```
+
+Against your own ClickHouse, or on Helm, run the same `clickhouse-client` command from a machine that reaches it:
+
+```bash
+clickhouse-client --database "$FI_CH_DATABASE" \
+  --input_format_skip_unknown_fields=1 \
+  --input_format_null_as_default=1 \
+  -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
+```
+
+Replace `$FI_CH_DATABASE` with the database the collector writes to, or set it in your shell first. Unless `FI_CH_DATABASE` is set, it follows `CH25_DATABASE`, which follows `CH_DATABASE` (`default`). On Helm it is `clickhouse.database`.
+
+Before you replay:
+
+- **Values that could not be encoded.** A row that could not be JSON-encoded (a NaN or infinite number, an unsupported value) is written with those values as null and an extra `_dead_letter_reason` field naming the columns. `input_format_skip_unknown_fields=1` makes ClickHouse skip that field instead of refusing the line, and `input_format_null_as_default=1` stores each null as the column's default.
+- **Missing columns.** With `input_format_skip_unknown_fields=1`, ClickHouse also drops, without an error, any column the `spans` table does not have. Check that the table has every column the dead-letter lines carry, apart from `_dead_letter_reason`.
+- **Duplicates.** Rows of an insert whose response was HTTP 200 but unconfirmed may already be stored. The lines carry no marker for that case, so reconcile the whole file against `spans` before you replay it.
 
 ## Dive deeper
 
