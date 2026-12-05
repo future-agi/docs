@@ -93,6 +93,10 @@ export const sdkReferenceNavigation = {
           "href": "/docs/sdk/reference/sessions"
         },
         {
+          "title": "Sql",
+          "href": "/docs/sdk/reference/sql"
+        },
+        {
           "title": "Dashboards",
           "href": "/docs/sdk/reference/dashboards"
         },
@@ -183,6 +187,31 @@ export const sdkReferenceNavigation = {
         {
           "title": "Response models",
           "href": "/docs/sdk/reference/gateway-models"
+        }
+      ]
+    },
+    {
+      "title": "Skills",
+      "items": [
+        {
+          "title": "Skills",
+          "href": "/docs/sdk/reference/skills"
+        },
+        {
+          "title": "Contexts",
+          "href": "/docs/sdk/reference/contexts"
+        },
+        {
+          "title": "Skill consumption",
+          "href": "/docs/sdk/reference/skill-consumption"
+        },
+        {
+          "title": "Context credentials",
+          "href": "/docs/sdk/reference/context-credentials"
+        },
+        {
+          "title": "Response models",
+          "href": "/docs/sdk/reference/skills-models"
         }
       ]
     }
