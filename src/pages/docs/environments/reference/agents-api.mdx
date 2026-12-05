@@ -52,6 +52,11 @@ Rows are grouped by area and, within each group, listed in the order you usually
 | Versions | [Discard a version](#discard) | POST | `/simulate/agent-definitions/{agent_id}/versions/{version_id}/discard/` |
 | Versions | [Check compatibility for an environment](#compatibility) | GET | `/simulate/agent-definitions/{agent_id}/versions/{version_id}/compatibility/` |
 | Versions | [Choose follow or pin for an environment](#environment-policy) | POST | `/simulate/api/harness-environments/{id}/agent-policy/` |
+| Environments | [Design an environment from scratch](#design-an-environment-from-scratch) | POST | `/simulate/api/harness-environment-designs/` |
+| Environments | [Connect an agent to an environment](#connect-an-agent-to-an-environment) | POST | `/simulate/api/harness-adaptations/` |
+| Environments | [Read what a connection will wire](#connect-an-agent-to-an-environment) | GET | `/simulate/api/harness-adaptations/{id}/design/` |
+| Environments | [Approve a connection](#connect-an-agent-to-an-environment) | POST | `/simulate/api/harness-adaptations/{id}/approve/` |
+| Environments | [Follow the connection on the environment](#follow-the-connection) | GET | `/simulate/api/harness-environments/{id}/` |
 | Code | [List a version's files](#tree) | GET | `/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/tree/` |
 | Code | [Read a version's file](#file) | GET | `/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/file/` |
 | Code | [List files changed from another version](#changes) | GET | `/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/changes/` |
@@ -480,13 +485,72 @@ Returns `200`:
 | `policy` | string | `follow` or `pinned` |
 | `agent_version` | object or null | The environment's default agent version, with `id`, `label` (such as `v3`), `status` (`draft`, `active` or `discarded`), `is_default`, `created_at`, `created_by`, `origin`, `summary`, `hash`, `parent_id`, `derived_from_agent_version_id`, `scenario_count`, `source`, `prompt`, `preflight_status`, `preflight_report`, `preflighted_at`, `check_started_at`, `credential_names`, `required_variable_names`, `activation_outcome`, `requested_here`, `pickable` and `discardable`, plus `name` (always null), `candidate_state` (null) and `saved_without_check` (false) |
 
-Domain errors on this route use a flat body, unlike the rest of this page:
+Domain errors on this route use a flat body:
 
 ```json
 { "error": "version_not_pickable", "message": "that version can't be this environment's default yet", "retryable": false }
 ```
 
 Validation errors, the Viewer refusal and authentication errors still use the common envelope.
+
+## Environments built from scratch
+
+An environment built from scratch is designed from your requirements, without an agent, and takes an agent once its build finishes. For the same steps in the app, see [Connect an agent to an environment built from scratch](/docs/environments/guides/connect-your-agent#connect-an-agent-to-an-environment-built-from-scratch).
+
+### Design an environment from scratch
+
+`POST /simulate/api/harness-environment-designs/` starts designing a new environment. It answers `202` with the build job.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | Up to 255 characters |
+| `requirements` | string | yes | The requirements to design from, up to 20,000 characters |
+| `modality` | string or null | no | `chat` or `voice`. Omitted or null leaves the agent type for the builder to decide, or takes the template's type when `template_suite_id` is set |
+| `template_suite_id` | UUID or null | no | The suite of a ready environment to start from. The environment must not extend another one; such a suite is refused with `422 design_template_invalid` |
+| `idempotency_key` | string | yes | Up to 255 characters |
+
+Other optional fields attach files and knowledge to design from. Domain errors use the flat body shown under [Environment policy](#environment-policy).
+
+The environment's `overview.agent_type` is null until the type is decided. Wait for the build to finish: while it is still building, connecting an agent is refused with `409 environment_not_connectable`. If the finished environment still has no type, connecting an agent returns `409 agent_type_undecided`.
+
+### Connect an agent to an environment
+
+`POST /simulate/api/harness-adaptations/` adapts an agent version to an environment's suite. With `environment_id`, the agent is connected onto that environment instead of a new one being made. It answers `202` with the adaptation job.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `suite_id` | UUID | one of the two | A ready environment's suite. With `environment_id`, it must be the suite that environment runs |
+| `environment_id` | UUID | one of the two | A finished environment built from scratch. The agent replaces the agent already on it, and the environment keeps its name and design |
+| `agent_version_id` | UUID | yes | The agent version to connect |
+| `name` | string | yes | Up to 255 characters |
+| `idempotency_key` | string | yes | Up to 255 characters. Sending the same request with the same key returns the same job. Reusing a key for a different request is a `409 idempotency_conflict`, so use a new key for each connection attempt |
+
+Other optional fields set how the agent is reached and how its tools pair with the environment's. Sending neither `suite_id` nor `environment_id` is a `400` with `suite_id or environment_id is required` on `suite_id`.
+
+By default the connection waits for your approval. For both routes below, `{id}` is `job.job_id` from the create response, not the environment's ID. Poll `GET /simulate/api/harness-adaptations/{id}/design/` while its `state` is `checking`, and stop if it reads `failed`. Once it reads `awaiting_approval`, review what it will wire and send `POST /simulate/api/harness-adaptations/{id}/approve/`. Approving earlier returns `409`.
+
+Domain errors use the flat body shown under [Environment policy](#environment-policy). With `environment_id`, the call can refuse:
+
+| Status | Code | Message |
+|---|---|---|
+| 404 | `environment_not_found` | `environment not found` |
+| 409 | `environment_not_connectable` | `only a finished Build from scratch environment takes an agent in place` |
+| 409 | `environment_run_in_progress` | `wait for this environment's run to finish before connecting an agent` |
+| 409 | `environment_suite_mismatch` | `suite_id is not the suite this environment runs` |
+| 409 | `environment_connect_in_progress` | `another agent is being connected to this environment; finish or cancel it first` |
+| 409 | `agent_type_undecided` | `this environment's agent type is not decided yet, so no agent can be connected` |
+| 409 | `agent_type_mismatch` | `this environment tests {type} agents` |
+
+### Follow the connection
+
+`GET /simulate/api/harness-environments/{id}/` returns the environment. Its `overview` carries `connect`, the newest connection of an agent onto the environment, finished or not. `connect` is null for an environment not built from scratch, or when it has no in-place connection job. Otherwise it describes the latest attempt, whether or not that attempt attached the agent.
+
+| Field | Type | Description |
+|---|---|---|
+| `job_id` | UUID | The connection's job |
+| `state` | string | `checking`, `awaiting_approval`, `building`, `ready` or `failed` |
+| `agent` | object or null | `{id, name, version_id, version}`, the agent and the version being connected. `name` can be null. Null when the version can't be found |
+| `failure` | object or null | Why the connection failed. Set only when `state` is `failed` |
 
 ## Code
 
@@ -620,7 +684,7 @@ The version delete route answers `410 Gone` with code `version_delete_removed` a
 
 ## Errors
 
-Every error is JSON with these fields, except the [environment policy](#environment-policy) domain errors. In the tables on this page, a message's closing period is left off.
+Most errors use the common envelope below. The exceptions are the domain errors of [environment policy](#environment-policy) and of the design and connect calls under [Environments built from scratch](#environments-built-from-scratch), which use a flat body, and two responses with only `detail`: reading a missing environment with `GET /simulate/api/harness-environments/{id}/` returns `404` with `{"detail": "Environment not found"}`, and a connect call that can't start its job can return `503` with a body holding only `detail`. In the tables on this page, a message's closing period is left off.
 
 | Field | Type | Description |
 |---|---|---|
@@ -803,6 +867,9 @@ The Viewer refusal carries an extra `action` field. `{action}` is the text for t
 | Discard | `discard an agent version` |
 | Found-check | `confirm what a reading found` |
 | Environment policy | `change whether an environment follows production` |
+| Design an environment from scratch | `create environment design` |
+| Connect an agent to an environment | `adapt an agent` |
+| Approve a connection | `approve an adaptation` |
 | Delete one agent | `delete an agent` |
 | Delete several agents | `delete agents` |
 
