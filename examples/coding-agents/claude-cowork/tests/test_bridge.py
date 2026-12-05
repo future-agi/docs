@@ -40,6 +40,7 @@ FIXTURE = HERE / "fixtures" / "cowork-documented-session.jsonl"
 P1 = "c0a8f3e2-41d7-4b9a-8e2c-7d1f5a6b3c90"
 P2 = "d1b9e4f3-52e8-4cab-9f3d-8e2a6b7c4da1"
 CONTENT_MARKERS = ("PROMPT_MARKER_COWORK", "RESPONSE_MARKER_COWORK", "TOOL_INPUT_MARKER_COWORK", "ERROR_MARKER_COWORK")
+IDENTITY_KEYS = ("user.email", "user.account_id", "workspace.host_paths", "enduser.id", "process.owner")
 NEVER = ("fixture.user@example.com", "/Users/fixture", "Q3-board-pack", "fixture-login", "cfo@example.com",
          "user_01BWBeN28fixture", "Number of requests", "tool_parameters")
 
@@ -165,6 +166,16 @@ class CoworkBridgeTest(unittest.TestCase):
         for marker in ("fixture.user@example.com", "/Users/fixture/Documents/Q3-board-pack\"", "fixture-login",
                        "user_01BWBeN28fixture", "tool_parameters"):
             self.assertNotIn(marker, dump)  # tool_parameters and identity stay out
+        # Content mode sends the fixture's file paths inside input.value, so check identity per attribute:
+        # no identity key, and no other attribute holds the workspace path, in any value shape.
+        for res, _, a in spans:
+            for attrs in (res, a):
+                for key in IDENTITY_KEYS:
+                    self.assertNotIn(key, attrs)
+                for key, value in attrs.items():
+                    if key not in ("input.value", "output.value"):
+                        self.assertNotIn("/Users/fixture", json.dumps(value), key)
+            self.assertNotEqual(a.get("user.id"), "5c1e9f0a2b3d4e5f")  # the device-level user.id
         root1 = [a for _, s, a in spans if s["traceId"] == P1.replace("-", "") and "parentSpanId" not in s][0]
         self.assertIn("PROMPT_MARKER_COWORK", root1["input.value"])
         self.assertIn("RESPONSE_MARKER_COWORK", root1["output.value"])
