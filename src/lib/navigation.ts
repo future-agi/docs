@@ -1348,6 +1348,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Reference',
             items: [
               { title: 'Configuration and output', href: '/docs/cli/configuration-and-output' },
+              { title: 'Tracing config file', href: '/docs/cli/config-file' },
               { title: 'Call any endpoint', href: '/docs/cli/api' },
             ]
           },
