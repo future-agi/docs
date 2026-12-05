@@ -79,6 +79,7 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Profiles', href: '/docs/self-hosting/configuration/profiles' },
                   { title: 'Users & sign-in', href: '/docs/self-hosting/user-management' },
                   { title: 'Telemetry', href: '/docs/self-hosting/configuration/telemetry' },
+                  { title: 'SQL workbench', href: '/docs/self-hosting/configuration/sql-workbench' },
                 ]
               },
               {
