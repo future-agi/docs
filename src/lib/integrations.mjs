@@ -175,7 +175,7 @@ export const integrations = [
   { id: 'pipecat', name: 'Pipecat', href: '/docs/integrations/traceai/pipecat', category: 'voice', summary: 'Capture spans from conversational voice pipelines.', method: 'traceAI SDK', logo: 'pipecat' },
   { id: 'elevenlabs-agents', name: 'ElevenLabs Agents', href: '/docs/integrations/traceai/elevenlabs-agents', category: 'voice', summary: 'Forward post-call conversation traces, turns and tool calls.', method: 'traceAI forwarder', logo: 'generic-framework' },
   { id: 'openai-realtime', name: 'OpenAI Realtime', href: '/docs/integrations/traceai/openai_realtime', category: 'voice', summary: 'Trace server-side OpenAI Realtime sessions from Python.', method: 'traceAI SDK', logo: 'openai' },
-  { id: 'vapi', name: 'Vapi', href: '/docs/observe/concepts/voice-observability', category: 'voice', summary: 'Connect calls using the shared voice observability guide.', method: 'Voice guide', logo: 'vapi', sharedGuide: true },
+  { id: 'vapi', name: 'Vapi', href: '/docs/integrations/voice/vapi', category: 'voice', summary: 'Import assistant calls with provider credentials, without an SDK.', method: 'Managed ingestion', logo: 'vapi' },
   { id: 'retell', name: 'Retell', href: '/docs/observe/concepts/voice-observability', category: 'voice', summary: 'Connect calls using the shared voice observability guide.', method: 'Voice guide', logo: 'retell', sharedGuide: true },
 
   { id: 'spring-boot', name: 'Spring Boot & Spring AI', href: '/docs/integrations/traceai/spring-boot', category: 'java', summary: 'Trace Spring AI model, embedding, and tool calls with native Micrometer observations.', method: 'OpenTelemetry', logo: 'spring', aliases: ['JVM', 'Micrometer', 'SpringAIObservationFilter'] },
