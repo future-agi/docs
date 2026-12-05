@@ -432,6 +432,7 @@ export const tabNavigation: NavTab[] = [
                       { title: 'Chunk Attribution', href: '/docs/evaluation/builtin/chunk-attribution' },
                       { title: 'Chunk Utilization', href: '/docs/evaluation/builtin/chunk-utilization' },
                       { title: 'Groundedness', href: '/docs/evaluation/builtin/groundedness' },
+                      { title: 'Citation Quality', href: '/docs/evaluation/builtin/citation-quality' },
                       { title: 'Detect Hallucination', href: '/docs/evaluation/builtin/detect-hallucination' },
                       { title: 'Eval Ranking', href: '/docs/evaluation/builtin/eval-ranking' },
                       { title: 'Recall@K', href: '/docs/evaluation/builtin/recall-at-k' },
@@ -532,6 +533,7 @@ export const tabNavigation: NavTab[] = [
                       { title: 'Audio Quality', href: '/docs/evaluation/builtin/audio-quality' },
                       { title: 'TTS Accuracy', href: '/docs/evaluation/builtin/tts-accuracy' },
                       { title: 'Audio & ASR Metrics', href: '/docs/evaluation/builtin/audio-asr-metrics' },
+                      { title: 'Audio Signal Metrics', href: '/docs/evaluation/builtin/audio-signal-metrics' },
                       { title: 'Dead Air Detection', href: '/docs/evaluation/builtin/dead-air-detection' },
                     ]
                   },
