@@ -1157,6 +1157,7 @@ export const tabNavigation: NavTab[] = [
         icon: 'code',
         items: [
           { title: 'SDK Overview', href: '/docs/sdk' },
+          { title: 'Client Lifecycle', href: '/docs/sdk/client-lifecycle' },
           {
             title: 'List of SDKs',
             items: [
