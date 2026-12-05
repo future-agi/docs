@@ -1,0 +1,119 @@
+---
+title: "Run Epoch from an issue with MCP"
+description: "Take an Error Feed issue from a plan to a running Epoch from your MCP client, with six tools in the Epoch tool group"
+---
+
+An MCP client such as Claude, Cursor or VS Code can take an Error Feed issue all the way to a running [Epoch](/docs/environments/concepts/epoch). It reads a plan for the issue, drafts scenarios from a sample of the issue's traces, and runs an Epoch on the drafts you keep. This page walks through the six tools that do this, in the order you call them.
+
+| Tool | Access | What it does |
+|---|---|---|
+| `get_issue_epoch_plan` | Read | What an Epoch from the issue starts with, and why a start would be refused now |
+| `start_issue_epoch` | Write | Imports the picked traces as evidence and drafts a scenario from each |
+| `get_issue_epoch` | Read | One Epoch from an issue: its phase, the drafts to review, its defaults, its baseline run and its Epoch |
+| `run_issue_epoch` | Write | Keeps the drafts you pick and starts the Epoch once the current version has run on them |
+| `list_issue_epochs` | Read | The newest Epoch from an issue for each issue you name |
+| `stop_issue_epoch` | Write | Stops an Epoch from an issue before its Epoch starts |
+
+## Before you begin
+
+- Your MCP client is connected to Future AGI. [Use the MCP Server in your IDE](/docs/falcon-ai/guides/use-the-mcp-server) covers the setup.
+- The **Epoch** tool group is on for your connection. It's on by default for a new connection, and an organization owner or admin can turn tool groups on and off at **Settings > MCP Server**.
+- Your plan includes Epoch.
+- You have an environment that tests the issue's agent and can run an Epoch. [Run Epoch](/docs/environments/guides/run-epoch) explains which agents an Epoch can change.
+
+## Run an Epoch from an issue
+
+<Steps>
+  <Step title="Read the plan">
+    Call `get_issue_epoch_plan` with the issue's `project_id` and its `cluster_id` (the issue's ID). Left out, `environment_id` is the environment the project's last Epoch from an issue used; pass it to pick another environment. The plan calls no model, so reading it costs nothing.
+
+    The plan returns:
+
+    - `issue` and `environment`: the issue, and the environment the Epoch would run in
+    - `blocked`: `null` when a start can go ahead, or a `code` and a `message` that says what to do. See [When a start is refused](#when-a-start-is-refused)
+    - `open_job_id`: an Epoch from this issue that's already in progress. When it's set, open that one with `get_issue_epoch` instead of starting another
+    - `sample`: the issue's traces picked to draft from, in `picks`, and `alternates` you can swap one for. Each has a `member_id`, a `unit` (`call`, `session` or `trace`), a `source_id`, a `reason` it was picked (`example`, `cited` or `recent`) and a `started_at` time
+    - `issue_scenarios`: how many scenarios from Error Feed issues the environment holds (`held`), against its `limit`
+    - `defaults`: what the Epoch starts from: `surfaces` (the parts of the agent it may change), `budget_credits`, `budget_credits_max`, `max_minutes_max`, `reply_latency_margin_pct` and `cost_margin_pct`
+    - `ship`: how the Epoch's winning version would ship
+  </Step>
+  <Step title="Start drafting">
+    Call `start_issue_epoch` with `project_id`, `cluster_id`, `environment_id` and `member_ids`: 1 to 20 `member_id` values from the plan's sample, after any swap. Each trace can be picked once. Pick at least 3: each trace drafts at most one scenario, and the Epoch needs at least 3 scenarios to run.
+
+    It imports the picked traces as evidence for the environment, and the environment's builder drafts a scenario from each. It returns the new Epoch from the issue, with its `id`.
+  </Step>
+  <Step title="Wait for the drafts">
+    Poll `get_issue_epoch` with that `id` until `phase` reads `review`. The drafts are in `evidence_import.cases`, each with an `id` and a `status`. If `phase` reads `blocked`, drafting produced no scenario that can run.
+  </Step>
+  <Step title="Run the Epoch">
+    Call `run_issue_epoch` with the `id` and `case_ids`: the cases to keep, up to 20, either drafted cases or repeats of scenarios the suite already holds. Keep at least 3 scenarios: with fewer, `run_issue_epoch` is refused with `fix_targets_too_few`. 3 is the default floor. On a self-hosted install it follows `AGENT_FIX_MIN_FAILING_CASES` (default `12`): a quarter of that, rounded up. Pass the launch settings too, taken from `get_issue_epoch`'s `defaults`:
+
+    - `surfaces`: at least one surface the Epoch may change, by its `id`
+    - `budget_credits`: the most credits the Epoch spends, up to `budget_credits_max`
+    - Optional: `locked_paths`, `max_minutes` (up to `max_minutes_max`), `allowed_models`, `reply_latency_margin_pct`, `cost_margin_pct` and `cost_limit_usd`
+
+    You don't pass a run or scenario keys. The kept drafts join the environment's suite, the current agent version runs on the kept scenarios, and that run is the Epoch's baseline.
+  </Step>
+  <Step title="Follow it to the Epoch">
+    Poll `get_issue_epoch`. `phase` reads `measuring` while the current version runs on the kept scenarios, and `baseline` shows that run: its `run_id`, `state`, `scenarios`, `completed_count` and `failed_count`. Once the run finishes, the Epoch starts and `phase` reads `launched`. If the run doesn't finish, or the Epoch can't start from it, `phase` reads `ended` instead, and `ending` gives a `code` and a `message` that says why.
+
+    From then on, `epoch` shows the Epoch: its `id`, `number`, `state`, `step`, `failure_code`, `retryable` and, once it's opened, `pull_request_url`. Follow it with `get_epoch` and that `id`, as for any other Epoch.
+  </Step>
+</Steps>
+
+## Check many issues at once
+
+Call `list_issue_epochs` with `cluster_ids`: 1 to 100 issue IDs, separated by commas. It returns the newest Epoch from an issue for each issue you named, with its phase, its baseline run and its Epoch. An issue with none is left out.
+
+`project_id` keeps the IDs to one project. Left out, the IDs are read in every project you can read, and each result names its project.
+
+## Stop before the Epoch starts
+
+`stop_issue_epoch` works only before the Epoch starts, and `phase` then reads `ended`. Before `run_issue_epoch`, the builder stops and the drafts are dropped. While the current version is running on the kept scenarios, that run is canceled. Scenarios already added to the suite stay there.
+
+Once `phase` reads `launched`, `stop_issue_epoch` refuses. Stop the Epoch with `stop_epoch` and the `epoch.id` instead.
+
+## What costs credits
+
+Only two of the six tools call models:
+
+- `start_issue_epoch`: the builder calls models to draft the scenarios, so it may incur usage charges
+- `run_issue_epoch`: the run and the Epoch call models, so it may incur usage charges, and the Epoch spends credits up to `budget_credits`
+
+`get_issue_epoch_plan`, `get_issue_epoch`, `list_issue_epochs` and `stop_issue_epoch` don't call models.
+
+## Phases
+
+`get_issue_epoch` and `list_issue_epochs` report where an Epoch from an issue is in `phase`:
+
+| Phase | What it means |
+|---|---|
+| `drafting` | The builder is drafting the picked traces into scenarios |
+| `review` | The drafts are waiting for review. `run_issue_epoch` goes on from here |
+| `blocked` | Drafting ended with no scenario that can run |
+| `measuring` | The current agent version is running on the kept scenarios |
+| `launched` | The Epoch started. Its own `state` says the rest |
+| `ended` | It ended before an Epoch started. `ending` says why |
+
+## When a start is refused
+
+When the plan's `blocked` is set, a start would be refused now. Its `message` says what to do:
+
+| Code | What it means |
+|---|---|
+| `environment_none` | None of your environments can run an Epoch yet. Build an environment for the issue's agent, then come back |
+| `environment_not_picked` | An environment can run it, but none is picked for the project yet. Pass `environment_id` to pick the one that tests the issue's agent |
+| `issue_epoch_open` | An Epoch from this issue is already in progress in an environment you can't open |
+
+Other codes describe the environment or its agent, such as unsaved changes in the environment. Their `message` says what to do.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Run Epoch" icon="play" href="/docs/environments/guides/run-epoch">
+    What an Epoch's limits do, and how to start one from a finished run
+  </Card>
+  <Card title="Review an Epoch" icon="magnifying-glass" href="/docs/environments/guides/review-an-epoch">
+    Read the candidates once the Epoch ends
+  </Card>
+</CardGroup>
