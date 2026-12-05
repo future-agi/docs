@@ -39,6 +39,7 @@ Rows are grouped by area and, within each group, listed in the order you usually
 | Connect | [Find agents in a source (poll)](#scan-result) | GET | `/simulate/agents/scan/{scan_id}/` |
 | Connect | [Connect a repository or upload](#connect-an-agent) | POST | `/simulate/agents/connect/` |
 | Connect | [Connect a Vapi, Retell, LiveKit or phone agent](#connect-a-hosted-agent) | POST | `/simulate/agent-definitions/create/` |
+| Connect | [Choose or change the tracing project](#tracing-project) | PUT | `/simulate/agent-definitions/{agent_id}/edit/` |
 | Connect | [Find a hosted agent that's already connected](#connected-lookup) | GET | `/simulate/agents/connected/` |
 | Connect | [Confirm what was found](#found-check) | POST | `/simulate/agent-definitions/{agent_id}/found-check/` |
 | Connect | [Check before building](#build-preflight) | GET | `/simulate/agent-definitions/{agent_id}/build-preflight/` |
@@ -161,7 +162,7 @@ A finished scan:
 
 ### Connect an agent
 
-`POST /simulate/agents/connect/` takes the same source fields as [Scan](#scan) (`kind`, `repository`, `ref`, `visibility`, `installation_id`, `repository_id`, `archive_artifact_id`) plus the fields below. Errors: [Connect, scan and GitHub](#connect-scan-and-github).
+`POST /simulate/agents/connect/` takes the same source fields as [Scan](#scan) (`kind`, `repository`, `ref`, `visibility`, `installation_id`, `repository_id`, `archive_artifact_id`) plus the fields below and the [tracing project](#tracing-project) fields. Errors: [Connect, scan and GitHub](#connect-scan-and-github).
 
 A complete request for a public GitHub repository:
 
@@ -202,7 +203,7 @@ When `commit_sha` is omitted and the branch can't be read, connect answers `422 
 
 ### Connect a hosted agent
 
-`POST /simulate/agent-definitions/create/` connects a voice agent that runs on Vapi, Retell, LiveKit or a phone number. Its body is the agent definition, see [Create agent definition](/docs/api/agent-definitions/createagentdefinition). The Agents page sends `agent_type` `voice`, `agent_name`, `provider` (`vapi`, `retell`, `livekit_bridge` or `others` for a phone number), the provider's fields (`assistant_id` and `api_key` with `authentication_method` `api_key`, or the `livekit_` fields), `contact_number` for a phone call, `inbound` and `target_speaks_first`.
+`POST /simulate/agent-definitions/create/` connects a voice agent that runs on Vapi, Retell, LiveKit or a phone number. Its body is the agent definition, see [Create agent definition](/docs/api/agent-definitions/createagentdefinition). The Agents page sends `agent_type` `voice`, `agent_name`, `provider` (`vapi`, `retell`, `livekit_bridge` or `others` for a phone number), the provider's fields (`assistant_id` and `api_key` with `authentication_method` `api_key`, or the `livekit_` fields), `contact_number` for a phone call, `inbound` and `target_speaks_first`. It also takes the [tracing project](#tracing-project) fields.
 
 | Status | Meaning |
 |---|---|
@@ -220,6 +221,36 @@ A Vapi or Retell agent with an assistant ID and an API key is read from its prov
 | 503 | `provider_response_invalid` | As under [Versions: change](#versions-change) |
 
 These answers carry no `retryable` field. The Viewer `{action}` text is `create an agent`.
+
+### Tracing project
+
+[Connect](#connect-an-agent), [connect a hosted agent](#connect-a-hosted-agent) and `PUT /simulate/agent-definitions/{agent_id}/edit/` take the same optional fields for the agent's tracing project, the Observe project that holds its live calls. This page covers only the edit call's tracing project fields and `observability_enabled`. Errors: [Tracing project errors](#tracing-project-errors). On edit, an agent that isn't found answers `404 not_found`, see [Versions: lookup](#versions-lookup).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `production_project_id` | UUID or null | no | An existing Observe project in the agent's workspace to link |
+| `production_project_name` | string or null | no | Creates an empty Observe project from this base name and links it. A taken name gets a numeric suffix |
+| `reserve_project` | boolean | no | `true` creates an empty Observe project named after the agent and links it. Defaults to `false` |
+| `confirm_move` | boolean | no | `true` moves a project that's linked to another agent. Defaults to `false` |
+
+Send either a non-null `production_project_id` or a new project (`production_project_name` or `reserve_project: true`), not both. Sending both is a `400` validation error on `production_project_id`. A `production_project_id` of `null` doesn't conflict with a new project request.
+
+Omitting all four fields doesn't request a project. The connect form on the Agents page creates one by default, but the API doesn't. If you also turn on observability for a hosted agent, Future AGI can create a project for its live calls.
+
+A project created without a name gets a base name from the agent: lowercased, with each run of characters other than `a`-`z` and `0`-`9` replaced by `-`, any leading or trailing `-` removed, and then cut to 245 characters. A name with no letters or digits gives `agent`. When the base name, derived or sent in `production_project_name`, is taken in the workspace, `-2`, `-3` and so on are added, for example `support-bot-2`. The base is shortened when needed so the whole name stays within 255 characters. An existing project with the same name is never linked this way.
+
+`production_project_name` must be valid UTF-8, contain at least one visible character, be at most 255 characters and contain no control characters. Names reserved for simulation projects are refused with `that project name is reserved`.
+
+When connect or connect a hosted agent finds the agent already connected (`200`), the agent keeps its linked project. Only a different `production_project_id` or a new `production_project_name` changes it. `reserve_project: true` on its own leaves the linked project in place.
+
+On edit, `production_project_id: null` on its own unlinks the project. Sent with `production_project_name` or `reserve_project: true`, it creates the new project and links it instead. While the agent's observability is on and it pulls live calls into its project, unlinking the project or creating a new one is refused. Send `observability_enabled: false` in the same edit: observability is turned off before the project changes. The Viewer `{action}` text for edit is `edit an agent`.
+
+Linking a project that another agent uses answers `409` with code `project_already_linked`. Besides the [common error fields](#errors), the body carries `linked_agent`, the `{id, name}` of the other agent, and `active_poller` (boolean):
+
+- `active_poller: false`: send the request again with `confirm_move: true` to move the project. The error names one linked agent, but confirming the move removes this project's link from every other agent that links it. If any of them pulls live calls into the project, the move is refused
+- `active_poller: true`: the other agent pulls live calls into the project. Turn off observability on that agent first. `confirm_move` doesn't override this
+
+The `create_agent`, `update_agent` and `connect_agent` tools of the [MCP server](/docs/falcon-ai/guides/use-the-mcp-server) take the same four fields.
 
 ### Connected lookup
 
@@ -250,7 +281,7 @@ Returns `200` with `agent_id` (UUID or null), `agent_name` (string or null) and 
 | `source` | string or null | The connector or source kind, for example `github` |
 | `environment_count` | integer | Count of environments |
 | `observability_enabled` | boolean | Whether observability is on for the agent |
-| `observe_project` | object or null | `{id, name}` of the observability project, or null |
+| `observe_project` | object or null | `{id, name, has_traces}` of the agent's [tracing project](#tracing-project), or null. `has_traces` is `true` if the project has traces, `false` if it is empty, and `null` if the check is unavailable |
 | `connected` | boolean | Whether the agent was connected on the Agents page |
 | `managed_by` | object or null | `{id, name}` of the environment that made and owns the agent. When set, that environment manages its versions and production |
 | `managed_by_environment` | boolean | `true` when an environment made the agent, even when `managed_by` can't name it |
@@ -657,16 +688,29 @@ The groups below match the sections above. Each endpoint section links to its gr
 
 `{N minute(s)}` renders as `1 minute` or `N minutes`.
 
+#### Tracing project errors
+
+These come from connect, connect a hosted agent and edit when they carry [tracing project](#tracing-project) fields. For the first two rows, the quoted text is the entry under that field in `details`. With one bad field, `message` is that text prefixed with the field name and `: `.
+
+| Status | Code | Message |
+|---|---|---|
+| 400 | `invalid` | `details.production_project_id`: `Choose either an existing production_project_id or reserve a new project, not both` |
+| 400 | `invalid` | `details.production_project_name`: `Project name must contain at least one visible character`, `Project name cannot contain control characters` or `that project name is reserved` |
+| 400 | `invalid` | `That Observe project was not found in this workspace` |
+| 400 | `invalid` | `Turn off observability before creating a new tracing project for this agent` or `Turn off observability before unlinking this agent's tracing project` |
+| 400 | `invalid` | `Could not reserve a unique tracing project name in this workspace` |
+| 409 | `project_already_linked` | `That tracing project is already linked to {agent}. Confirm to move it here` (`active_poller: false`), or `That tracing project is actively pulling calls for {agent}. Turn off observability on {agent} first` (`active_poller: true`) |
+
 #### Versions: lookup
 
-Read an agent, list versions and read a version answer `not_found`, not `agent_not_found` or `version_not_found`. Every other call that looks up an agent or version uses `agent_not_found` and `version_not_found`.
+Read an agent, list versions, read a version and edit an agent answer `not_found`, not `agent_not_found` or `version_not_found`. Every other call that looks up an agent or version uses `agent_not_found` and `version_not_found`.
 
 | Status | Code | Message |
 |---|---|---|
 | 404 | `agent_not_found` | `Agent definition not found` |
 | 404 | `version_not_found` | `Agent version not found` |
 | 404 | `environment_not_found` | `environment not found` |
-| 404 | `not_found` | `Agent definition not found` (read an agent, list versions, read a version) |
+| 404 | `not_found` | `Agent definition not found` (read an agent, list versions, read a version, edit an agent) |
 | 404 | `not_found` | `Agent version not found` (read a version) |
 | 500 | `server_error` | `Failed to retrieve agent definition: {error}` (read an agent) |
 | 500 | `server_error` | `Failed to retrieve agent versions: {error}` (list versions) |
@@ -797,6 +841,7 @@ The Viewer refusal carries an extra `action` field. `{action}` is the text for t
 | Scan | `scan a source for agents` |
 | Connect | `connect an agent` |
 | Connect a hosted agent | `create an agent` |
+| Edit | `edit an agent` |
 | Change | `create an agent version` |
 | Production | `change the production version` |
 | Retry | `retry an agent version check` |
