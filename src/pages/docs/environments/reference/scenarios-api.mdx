@@ -7,7 +7,7 @@ This page is the REST reference for organizing and reviewing an environment's sc
 
 ## Authenticate
 
-Base URL: `https://api.futureagi.com`. Every path on this page starts with `/simulate/api/`. Send the `X-Api-Key` and `X-Secret-Key` headers on every call, as [Agents API](/docs/environments/reference/agents-api#authenticate) describes. A workspace Viewer can't make the write calls on this page.
+Use the API host for your workspace or deployment. For `app.futureagi.com`, the base URL is `https://api.futureagi.com`. Every path on this page starts with `/simulate/api/`. Send the `X-Api-Key` and `X-Secret-Key` headers on every call, as [Agents API](/docs/environments/reference/agents-api#authenticate) describes. A workspace Viewer can't make the write calls on this page.
 
 ## Job to endpoint
 
@@ -29,7 +29,7 @@ Base URL: `https://api.futureagi.com`. Every path on this page starts with `/sim
 
 ## Named suites
 
-A named suite is a set of the environment's scenarios that you choose and name, such as `Refund release gate`. It pins each scenario at the revision it had when it joined.
+A named suite is a set of the environment's scenarios that you choose and name, such as `Refund release gate`. When a scenario joins, the suite pins its latest published revision if it has one.
 
 | Limit | Value |
 |---|---|
@@ -45,10 +45,12 @@ Each suite is returned in this shape:
 |---|---|---|
 | `id` | UUID | The suite |
 | `name`, `description` | string | Its name and description |
-| `version` | integer | Starts at `1` and goes up by one with each change that takes effect |
+| `version` | integer | Starts at `1` and goes up by one when a `PATCH` changes the suite |
 | `scenario_keys` | string[] | The scenarios in the suite |
-| `revs` | object | Scenario key to `{revision, digest, suite_version_id, behind_latest}`. `behind_latest` is `true` when the scenario was edited after it was pinned |
-| `updated_at` | datetime | Last change |
+| `revs` | object | Scenario key to `{revision, digest, suite_version_id, behind_latest}`. `behind_latest` is `true` when the latest published behavior doesn't match the pin |
+| `updated_at` | datetime | Last change to the suite itself |
+
+For a member with no published revision, `revision` and `suite_version_id` are `null`, `digest` is `""`, and `behind_latest` is `false`. After its first revision is published, `behind_latest` is `true` until you pin that revision.
 
 ### List suites
 
@@ -56,13 +58,13 @@ Each suite is returned in this shape:
 
 ### Create a suite
 
-`POST .../named-suites/` creates a suite at version `1`, pinning each scenario at its current revision. Returns `201` with the suite.
+`POST .../named-suites/` creates a suite at version `1`, pinning each scenario that has a published revision. Returns `201` with the suite.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | The suite's name |
 | `description` | string | no | Defaults to empty |
-| `scenario_keys` | string[] | no | The scenarios to start with. Defaults to none. A key given twice counts once |
+| `scenario_keys` | string[] | no | Up to 500 entries. Defaults to none. Repeated keys count toward the input limit but add only one member |
 
 ```json
 { "name": "Refund release gate", "description": "Cases that must pass before a refund change ships", "scenario_keys": ["refund-late-order", "refund-no-receipt"] }
@@ -80,11 +82,11 @@ Each suite is returned in this shape:
 |---|---|---|
 | `name` | string | A new name |
 | `description` | string | A new description |
-| `add_keys` | string[] | Scenarios to add, each pinned at its current revision |
+| `add_keys` | string[] | Scenarios to add, pinned at their current published revision if available |
 | `remove_keys` | string[] | Scenarios to take out. A key that isn't in the suite is ignored |
 | `pin_latest_keys` | string[] | Scenarios already in the suite to pin at their current revision |
 
-A key can appear in only one of `add_keys`, `remove_keys` and `pin_latest_keys`. A change that takes effect raises `version` by one. A request that changes nothing, such as the same name or a pin that's already current, leaves `version` as it was.
+Each list accepts up to 500 entries before duplicates are removed. A key can appear in only one of `add_keys`, `remove_keys` and `pin_latest_keys`. A `PATCH` that changes the suite raises `version` by one. A request that changes nothing, such as sending only the suite's existing name, leaves `version` unchanged.
 
 ```json
 { "add_keys": ["refund-partial-order"], "pin_latest_keys": ["refund-late-order"] }
@@ -94,20 +96,20 @@ A key can appear in only one of `add_keys`, `remove_keys` and `pin_latest_keys`.
 
 `DELETE .../named-suites/{suite_id}/` returns `204`. The suite's scenarios and past runs are kept.
 
-Archiving a scenario, or removing it from the environment, also takes it out of every suite it was in.
+Archiving a scenario or removing it from the environment takes its key out of each suite's `scenario_keys` without changing the suite's `version`.
 
 ### Named suite errors
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `named_suite_invalid` | A change that would leave more than 500 scenarios in the suite, or a key in more than one of the `PATCH` lists |
+| 400 | `named_suite_invalid` | A `PATCH` would leave more than 500 distinct members in the suite, or a key appears in more than one `PATCH` list |
 | 400 | `named_suite_limit_exceeded` | The environment already has 100 suites |
 | 404 | `named_suite_not_found` | `PATCH` or `DELETE` on a suite ID that isn't in the environment |
 | 404 | `named_suite_member_not_found` | A key in `pin_latest_keys` isn't in the suite |
 | 404 | `scenario_not_found` | A key in `scenario_keys` or `add_keys` isn't a scenario of the environment |
 | 409 | `named_suite_already_exists` | Another suite of the environment has that name |
 
-These errors carry `error` (the code), `message` and `retryable`. A blank name, or a field over its length limit, is a `400` validation error on that field.
+These errors carry `error` (the code), `message` and `retryable`. A blank name, a field over its length limit or any submitted list with more than 500 entries returns a `400` validation error on that field. List length is checked before duplicate keys are removed.
 
 ## Quality review
 
@@ -121,7 +123,7 @@ Each review is returned in this shape:
 | `note` | string | The reviewer's note, empty for none |
 | `reviewed_by` | object or null | `{id, name}` of the reviewer |
 | `reviewed_at` | datetime or null | When it was reviewed |
-| `stale` | boolean | `true` when the scenario changed after it was reviewed |
+| `stale` | boolean | `true` when the scenario's published behavior differs from what was reviewed. Changing only `must_pass` doesn't make the review stale |
 
 ### Review one scenario
 
@@ -133,15 +135,15 @@ Each review is returned in this shape:
 
 ### Review several scenarios
 
-`POST .../scenarios/quality-review/bulk/` gives the same review to several scenarios.
+`POST .../scenarios/quality-review/bulk/` sets the same status on several scenarios.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `scenario_keys` | string[] | yes | 1 to 50 keys |
 | `status` | string | yes | The status to set |
-| `note` | string | no | Up to 500 characters |
+| `note` | string | no | Up to 500 characters. Omit it to keep each scenario's existing note |
 
-Returns `200` with `reviews`, one `{scenario_key, quality_review}` per key.
+Returns `200` with `reviews`, one `{scenario_key, quality_review}` per distinct scenario key.
 
 ## Scenarios
 
@@ -151,7 +153,7 @@ Returns `200` with `reviews`, one `{scenario_key, quality_review}` per key.
 
 | Query | Type | Description |
 |---|---|---|
-| `must_pass` | boolean | `true` for must-pass scenarios only, `false` for the rest. On environments with environment versioning on |
+| `must_pass` | boolean | With versioning on, `true` lists marked scenarios and `false` lists unmarked ones. Neither value filters the `lifecycle=archived` list |
 | `named_suite_id` | UUID | Only the scenarios in this named suite |
 | `quality_review` | string, repeated | Only scenarios with one of these review statuses, such as `?quality_review=flagged&quality_review=set_aside` |
 
@@ -159,7 +161,7 @@ To list one scenarios version page by page, use the members page that [Work with
 
 ### History
 
-`GET .../scenarios/history/` returns the environment's history, newest first: scenarios versions, environment versions, evidence imports and runs.
+`GET .../scenarios/history/` lists evidence imports and runs, newest first. With environment versioning on, the same list includes scenarios versions and environment versions.
 
 | Query | Type | Description |
 |---|---|---|
@@ -170,18 +172,18 @@ To list one scenarios version page by page, use the members page that [Work with
 
 The response has `results`, `has_more`, `next_before` and `next_before_id`. For the next page, send `next_before` as `before` and `next_before_id` as `before_id`.
 
-Each entry has `id`, `kind`, `occurred_at`, `title`, `summary`, `actor` (`{id, name}` or null), `origin`, `version_label`, `status` and `scenario_count`. A run's entry also has `run_id`, `test_execution_id`, `run_number`, `pass_rate` and `outcome_status`. Fields that don't apply to an entry are null.
+Each entry has `id`, `kind`, `occurred_at`, `title`, `summary`, `actor` (`{id, name}` or null), `origin`, `version_label`, `status` and `scenario_count`. `summary` is a string and can be empty. The run fields `run_id`, `test_execution_id`, `run_number`, `pass_rate` and `outcome_status` are `null` on non-run entries.
 
 ### Scenario runs
 
-`GET .../scenarios/{scenario_key}/runs/` returns the scenario's results in recent runs, newest first.
+`GET .../scenarios/{scenario_key}/runs/` returns results from completed runs containing this scenario, newest first.
 
 | Query | Type | Description |
 |---|---|---|
 | `limit` | integer | 1 to 25. Defaults to 10 |
 | `suite_version_id` | UUID | Optional. The scenarios version to judge staleness against. Defaults to the environment's current one |
 
-The response has `scenario_key`, `runs` and `truncated`, which is `true` when there are more runs than `limit`. Each run has:
+The response has `scenario_key`, `runs` and `truncated`, which is `true` when more than `limit` completed runs contain this scenario. Each run has:
 
 | Field | Type | Description |
 |---|---|---|
@@ -189,9 +191,9 @@ The response has `scenario_key`, `runs` and `truncated`, which is `true` when th
 | `run_number` | integer or null | The run's number |
 | `outcome` | string | `passed`, `failed`, `flaky` or `inconclusive` |
 | `passed_trials`, `failed_trials`, `inconclusive_trials`, `total_trials` | integer | Trial counts |
-| `suite_version_id`, `suite_version_label` | UUID, string | The scenarios version the run used |
+| `suite_version_id`, `suite_version_label` | UUID or null, string or null | The ID and label of the scenarios version the run used |
 | `agent_version_label` | string or null | The agent version the run used |
-| `stale` | boolean | `true` when the scenario the run played differs from the one in the scenarios version you judge against |
+| `stale` | boolean | `true` when comparing two scenarios versions and the scenario's published behavior differs or the scenario is missing from either. Changing only `must_pass` doesn't make a run stale |
 | `completed_at` | datetime or null | When the run finished |
 | `trials` | array | `{trial_index, call_execution_id, outcome, comparable}` per trial. A trial with `comparable` `false` counts as inconclusive, not as passed or failed |
 
