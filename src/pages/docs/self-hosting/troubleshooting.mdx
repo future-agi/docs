@@ -1,11 +1,11 @@
 ---
 title: "Troubleshooting & FAQs"
-description: "Symptoms, causes and fixes for a self-hosted Future AGI install: installer and startup errors, sign-in, LLM gateway provider URLs, PeerDB, Temporal, upgrades."
+description: "Symptoms, causes and fixes for a self-hosted Future AGI install: installer and startup errors, SDK connections and trace ingestion limits, sign-in, LLM gateway provider URLs, PeerDB, Temporal, upgrades."
 ---
 
 ## In this page
 
-Symptoms, causes, and fixes for the errors most commonly hit when self-hosting with Docker Compose. Grouped by where they show up: startup and install, code evals, network and UI, sign-in, the LLM gateway, knowledge bases and filters, PeerDB, Temporal, performance, and after an upgrade. For Kubernetes, see [Helm troubleshooting](/docs/self-hosting/helm#troubleshooting).
+Symptoms, causes, and fixes for the errors most commonly hit when self-hosting with Docker Compose. Grouped by where they show up: startup and install, code evals, network and UI, SDKs and trace ingestion, sign-in, the LLM gateway, knowledge bases and filters, PeerDB, Temporal, performance, and after an upgrade. For Kubernetes, see [Helm troubleshooting](/docs/self-hosting/helm#troubleshooting).
 
 <TLDR>
 Start with `docker compose ps` and `docker compose logs -f app` (Distributed: `backend`): the log names most causes. Messages from `./bin/install` carry their own fix, and the first-run setup screen shows the fix for a service that is down.
@@ -164,6 +164,50 @@ A browser on another machine also needs the other public URLs, object storage's 
 
 ### API calls fail with 502
 The API isn't healthy. Check `docker compose ps` and `docker compose logs app` (Distributed: `docker compose logs backend`).
+
+---
+
+## SDKs and trace ingestion
+
+### SDK calls fail with `insecure_http_origin`
+From `futureagi` 0.8.1 (Python) and `@future-agi/sdk` 0.3.1 (TypeScript), the SDK's API clients refuse to send API keys over plain `http://` to a host that is not loopback (`localhost`, `127.0.0.0/8` or `::1`). The call fails before any connection is made, with an error whose `code` is `insecure_http_origin`. In Python that is usually a `ValueError` (`AgentCCError` from the gateway client, `DatasetError` from some dataset calls), with a message such as `API keys are not sent over http:// to <host>`; TypeScript rejects with an `Error` whose message starts `Requests that carry credentials are not sent over plain http to <host>`.
+
+It happens when `FI_BASE_URL`, `FI_GATEWAY_URL` (Python gateway client) or a client's base URL is an `http://` URL on another machine, a LAN address, `host.docker.internal`, `0.0.0.0` or a Kubernetes service name. Fix it in one of two ways:
+- Serve the API over TLS and use its `https://` URL: see [Security & TLS](/docs/self-hosting/production/security-tls).
+- On a network you trust, set `FI_ALLOW_INSECURE_HTTP=1` in the environment of the process that runs the SDK (exactly `1`), or pass `allow_insecure_http=True` (Python) or `allowInsecureHttp: true` (TypeScript) to a client that takes it. Keyed `http://` requests then go straight to the host, through no proxy.
+
+See [SDK clients over plain HTTP](/docs/self-hosting/configuration/environment#sdk-clients-over-plain-http).
+
+---
+
+### Spans rejected with `413`, `INVALID_ARGUMENT` or `payload too large`
+The trace collector refuses an OTLP request that is too large to accept as sent. OTLP/HTTP gets `413`, OTLP/gRPC gets `INVALID_ARGUMENT`, and exporters do not retry either, so those spans are lost. The message names the limit that was hit:
+- `payload too large: over the <n> MiB OTLP body cap (FI_OTLP_MAX_BODY_MIB)`: the body, as sent or after gzip decompression, is over the cap.
+- `message too large: over the <n> MiB OTLP/gRPC receive cap (FI_GRPC_MAX_RECV_MIB)`: the gRPC message is over the cap.
+- `payload too large: processing it needs about <n> MiB, over the <m> MiB this server can give one request; ...`: the batch needs more memory than the ingest budget (`FI_INGEST_BUDGET_MIB`) allows one request.
+- `payload too large: its row JSON before storage compression is about <n> MiB, ...`: the spans would be too large to store from one request. Send smaller batches.
+
+A collector that is only busy answers `503` with `Retry-After` (gRPC `UNAVAILABLE`), which exporters retry. `429` from the collector, or gRPC `RESOURCE_EXHAUSTED` with a message that starts `quota exceeded`, is a quota refusal, not a size limit.
+
+Send smaller batches first. With an OpenTelemetry Collector in front, start `send_batch_size` and `send_batch_max_size` at 4096 and lower them if refusals continue. For SDK exporters, see the batch size advice in [Ingestion request limits](/docs/observe/reference/export-formats#ingestion-request-limits); the limits and error codes in that section are Future AGI Cloud's.
+
+To accept larger batches instead, give the collector more memory or a larger budget:
+
+| Key | Default | What it does |
+|---|---|---|
+| `FI_INGEST_BUDGET_MIB` | Derived from the collector's memory limit | Memory, in MiB, that all OTLP requests may hold at once. Unset, about half of the collector's Go memory limit, less a fixed allowance. |
+| `FI_OTLP_MAX_BODY_MIB` | `16` | Largest OTLP/HTTP body, in MiB, as sent and after gzip decompression. Lowered at start to a sixth of the ingest budget when that is smaller. |
+| `FI_GRPC_MAX_RECV_MIB` | `FI_OTLP_MAX_BODY_MIB` | Largest OTLP/gRPC message, in MiB. Lowered like the body cap. |
+| `FI_OTLP_MAX_CONNECTIONS` | `0`: no cap | Open connections each OTLP listener (gRPC and HTTP) accepts. |
+| `FI_INGEST_MAX_WAIT` | `2s` | Longest a request waits for room in the budget before it gets `503`. Keep it well under your exporters' export timeout, 10 seconds in the OpenTelemetry SDKs. |
+| `FI_INSERT_CONCURRENCY` | `3` with a collector `GOMEMLIMIT` of 512 MiB or more, `2` from 384 MiB, else `1` | ClickHouse inserts of received spans the collector runs at once. More drains bursts faster; each insert takes about two 8 to 16 MiB buffers out of the ingest budget's allowance. |
+
+Where to set them depends on the setup:
+- **Standalone:** the collector runs inside `app` with `GOMEMLIMIT=512MiB`, which gives a 216 MiB budget, 144 MiB of it for decoding spans into rows, and three inserts at once. A batch of 8,192 spans with 50 short string attributes each can be too large for that. Set `FI_INGEST_BUDGET_MIB` in `.env` to override the budget, and run `docker compose up -d`.
+- **Distributed:** the budget follows the collector's memory limit, `FI_COLLECTOR_MEMORY` (default `1G`, a budget of about 402 MiB). `FI_INGEST_BUDGET_MIB`, `FI_OTLP_MAX_BODY_MIB`, `FI_GRPC_MAX_RECV_MIB` and `FI_OTLP_MAX_CONNECTIONS` are read from `.env`, and empty values keep the derived defaults. `FI_INGEST_MAX_WAIT` and `FI_INSERT_CONCURRENCY` reach the collector only through the `environment:` of `fi-collector` in a `docker-compose.override.yml`, listed in `COMPOSE_FILE`.
+- **Helm:** set `fiCollector.ingestBudgetMiB`, `fiCollector.maxBodyMiB`, `fiCollector.grpcMaxRecvMiB` and `fiCollector.maxConnections` (`0` keeps the default). The budget is derived from `fiCollector.goMemLimit` (`900MiB`, a budget of 391 MiB); keep it below the pod's memory limit in `fiCollector.resources`. Set the other keys in `fiCollector.extraEnv`.
+
+If the collector does not start and its log says `FI_MAX_PENDING_ROWS / server.max_pending_rows is obsolete`, remove `FI_MAX_PENDING_ROWS` and size ingestion with `FI_INGEST_BUDGET_MIB` instead. For other settings, see the [Configuration reference](/docs/self-hosting/configuration/reference).
 
 ---
 
