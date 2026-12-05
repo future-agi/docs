@@ -172,9 +172,13 @@ Restore Postgres, then ClickHouse from a backup taken at or after the same point
 
 ## Replay the dead-letter file
 
-The collector appends the span rows ClickHouse did not take to its dead-letter file (`FI_DEAD_LETTER_FILE`), one JSONEachRow line per row: `/data/collector/dead_letter.jsonl` in the `app` container on Standalone, `/var/lib/fi-collector/dead_letter.jsonl` in `fi-collector` on Distributed and in each collector pod on Helm. The collector has no replay command. Once ClickHouse is back, move the file away from the collector, replay it with `clickhouse-client`, then delete it. Set both input settings explicitly rather than relying on the server's or the user profile's defaults.
+The collector appends the span rows ClickHouse did not take to its dead-letter file (`FI_DEAD_LETTER_FILE`), one JSONEachRow line per row: `/data/collector/dead_letter.jsonl` in the `app` container on Standalone, `/var/lib/fi-collector/dead_letter.jsonl` in `fi-collector` on Distributed and in each collector pod on Helm. The collector has no replay command. On Standalone and Distributed, once ClickHouse is back, move the file away from the collector, replay it with `clickhouse-client`, then delete it. Set both input settings explicitly rather than relying on the server's or the user profile's defaults. On Helm the chart has no supported way to get the file out of the pod: see [On Helm](#on-helm).
 
-Replay a file the collector no longer writes to. The collector opens its dead-letter file on the first failed write and keeps appending to that open file until it stops. So a copy taken while it runs can miss rows written after it, and renaming or deleting the file under a running collector does not give it a new one: it goes on appending to the renamed file, or to the deleted one, whose rows are then lost. Stop the collector, move the file out of its volume, and start it again; it creates a new file on its next failed write. Spans sent while it is stopped are refused, and the OpenTelemetry SDKs give an export about 10 seconds in all, retries included, so keep the stop short. Stop it only once ClickHouse is back: on the way down it stores its pending rows, and dead-letters those ClickHouse still refuses.
+Replay a file the collector no longer writes to. The collector opens its dead-letter file on the first failed write and keeps appending to that open file until it stops. So a copy taken while it runs can miss rows written after it, and renaming or deleting the file under a running collector does not give it a new one: it goes on appending to the renamed file, or to the deleted one, whose rows are then lost. On Standalone and Distributed, stop the collector, move the file out of its volume, and start it again; it creates a new file on its next failed write. Spans sent while it is stopped are refused, and the OpenTelemetry SDKs give an export about 10 seconds in all, retries included, so keep the stop short. Stop it only once ClickHouse is back: on the way down it stores its pending rows, and dead-letters those ClickHouse still refuses.
+
+<Warning>
+Test this procedure in a non-production environment first. Stopping the collector pauses span ingestion while it is down.
+</Warning>
 
 <Tabs>
 <Tab title="Standalone">
@@ -201,20 +205,6 @@ docker compose up -d
 ```
 
 </Tab>
-<Tab title="Helm">
-
-Each collector pod has its own file, in the `data` volume mounted at `/var/lib/fi-collector` in its `fi-collector` container: a 1Gi `emptyDir` it shares with the observed-attribute spool. To list the collector pods:
-
-```bash
-kubectl -n <namespace> get pods \
-  -l app.kubernetes.io/instance=<release>,app.kubernetes.io/component=fi-collector
-```
-
-An `emptyDir` outlives a restart of the container but is deleted with its pod, so the file's rows are lost whenever the pod is replaced: by `kubectl rollout restart` or `kubectl delete pod`, by a `helm upgrade` that changes the pod (a changed secret does), by a node drain, or by the autoscaler scaling the collector down. Don't replace a pod whose file still holds rows.
-
-`kubectl cp` and `kubectl exec` can't read the file: they run `tar` or another command inside the container, and the `fi-collector` image is distroless, with no shell and no `tar`.
-
-</Tab>
 </Tabs>
 
 The volume names start with your Compose project name, `futureagi` unless `COMPOSE_PROJECT_NAME` says otherwise. `mv` replaces a `dead_letter.jsonl` already in the current directory, so replay or move that one first. If `mv` reports that the file does not exist, the collector has dead-lettered nothing since the file was last moved away.
@@ -228,7 +218,7 @@ docker compose exec -T clickhouse clickhouse-client --database default \
   -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
 ```
 
-Against your own ClickHouse, or on Helm, run the same `clickhouse-client` command from a machine that reaches it, adding `--host`, `--port`, `--user` and `--password` for that server:
+Against your own ClickHouse, run the same `clickhouse-client` command from a machine that reaches it, adding `--host`, `--port`, `--user` and `--password` for that server:
 
 ```bash
 clickhouse-client --database "$FI_CH_DATABASE" \
@@ -237,13 +227,7 @@ clickhouse-client --database "$FI_CH_DATABASE" \
   -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
 ```
 
-Replace `$FI_CH_DATABASE` with the database the collector writes to, or set it in your shell first. Unless `FI_CH_DATABASE` is set, it follows `CH25_DATABASE`, which follows `CH_DATABASE` (`default`). On Helm it is `clickhouse.database`.
-
-On Helm, with the chart's default `clickhouse.mode` of `external`, the collector writes to `clickhouse.external.host`; `clickhouse-client` connects to its native port, `clickhouse.external.nativePort` (`9000`). The bundled ClickHouse, for evaluation only, is the Service `<release>-futureagi-clickhouse` (`futureagi-clickhouse` for the release `futureagi`). Forward its native port, then run the command above with `--host 127.0.0.1 --port 9000 --user default` and the password in the `CH_PASSWORD` key of the Secret `<release>-futureagi-secrets`, or under `clickhouse.existingSecretPasswordKey` in `clickhouse.existingSecret` if you set one:
-
-```bash
-kubectl -n <namespace> port-forward svc/<release>-futureagi-clickhouse 9000:9000
-```
+Replace `$FI_CH_DATABASE` with the database the collector writes to, or set it in your shell first. Unless `FI_CH_DATABASE` is set, it follows `CH25_DATABASE`, which follows `CH_DATABASE` (`default`).
 
 Before you replay:
 
@@ -252,6 +236,20 @@ Before you replay:
 - **Duplicates.** Rows of an insert whose response was HTTP 200 but unconfirmed may already be stored. The lines carry no marker for that case, so reconcile the whole file against `spans` before you replay it.
 
 Once `clickhouse-client` exits without an error, delete `dead_letter.jsonl` from the directory you replayed it from, or move it where it won't be replayed again: replaying the same lines again inserts their rows a second time. The collector never reads the file back, so deleting the moved file changes nothing on its side. If the replay stops with an error, part of the file may already be stored: reconcile it against `spans`, as for duplicates, before you replay it again.
+
+### On Helm
+
+The chart has no supported way to get the dead-letter file out of a collector pod, so the steps above don't apply on Helm. With the chart's defaults, each collector pod keeps its own file in the `data` volume, mounted at `/var/lib/fi-collector` in its `fi-collector` container. That volume is a 1Gi `emptyDir` the file shares with the observed-attribute spool.
+
+`kubectl cp` and `kubectl exec` can't read the file. They run `tar` or another command inside the container, and the `fi-collector` image is distroless, with no shell and no `tar`.
+
+An `emptyDir` outlives a restart of the container but is deleted with its pod. The rows in the file are lost whenever the pod is replaced or removed:
+
+- by `kubectl rollout restart` or `kubectl delete pod`
+- by a `helm upgrade` that changes the pod (a changed secret does)
+- by a node drain
+- by scaling the collector down, by hand (including to 0) or by the autoscaler
+- by eviction when the `data` volume grows past its 1Gi `sizeLimit`
 
 ## Dive deeper
 
