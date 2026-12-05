@@ -582,6 +582,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/guides"
           },
           {
+            "title": "Omega 2.0 Foundational OS & Wave-14",
+            "href": "/docs/omega/guides/omega-2-0-foundational-os"
+          },
+          {
             "title": "Agents, Streaming, Structured Output & Middleware",
             "href": "/docs/omega/guides/agents-streaming-structured-tools"
           },
