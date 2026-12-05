@@ -41,6 +41,30 @@ curl -s http://localhost:9464/healthz
 
 Once the collector has sent more than 100 insert batches since it started, it answers 503 while more than half of them have failed. Its JSON body carries the insert counters. Alert on it rather than just checking it: a 503 means spans are failing to reach ClickHouse and landing in the collector's dead-letter file (in `futureagi_fi-collector-data`) instead of being queryable.
 
+The same port serves Prometheus metrics at `/metrics`. It answers 200 even while `/healthz` answers 503:
+
+```bash
+curl -s http://localhost:9464/metrics
+```
+
+The writer series are totals since the collector started:
+
+| Series | What it counts |
+|---|---|
+| `fi_collector_writer_rows_accepted_total` | Span rows acknowledged to the sender and queued for writing. A row counts here before its insert: until the queue drains, it is in no other counter. |
+| `fi_collector_writer_rows_inserted_total` | Span rows for which ClickHouse returned a successful insert response. With asynchronous inserts, that response means ClickHouse accepted the rows, not that it committed them. |
+| `fi_collector_writer_rows_dead_lettered_total` | Span rows written to the dead-letter file |
+| `fi_collector_writer_rows_lost_total` | Span rows in failed dead-letter writes. Actual loss can be lower: ClickHouse may have stored an unconfirmed insert, or the file may contain some lines from the failed write. |
+| `fi_collector_writer_dead_letter_write_failures_total` | Failed writes to the dead-letter file. One write can hold many rows. |
+| `fi_collector_writer_curated_rows_dead_lettered_total` | End-user, session and trace rows written to the curated dead-letter file |
+| `fi_collector_writer_curated_rows_lost_total` | End-user, session and trace rows whose insert and dead-letter write both failed |
+
+Accepted does not mean stored. Alert when `fi_collector_writer_rows_lost_total` or `fi_collector_writer_dead_letter_write_failures_total` is above 0.
+
+The collector writes end-user, session and trace rows to their own tables, apart from the spans. A transient failure (a network error or timeout, `429` or `5xx`) is retried within one request timeout. Rows whose insert is not confirmed go to a separate file beside the span dead-letter file, named with a `curated_` prefix (`curated_dead_letter.jsonl` by default). A line in this file does not prove the row is missing from its table. Each line names its destination table in `_dead_letter_table`. Do not replay this file into `spans`. A row that cannot be encoded as JSON is left out of both the insert and the file. Failed end-user, session and trace rows never change the `/healthz` status.
+
+The collector accepts uncompressed OTLP/gRPC messages only; OTLP/HTTP accepts gzip. A gRPC export sent with compression is refused with `UNIMPLEMENTED`, and its spans are not stored. The `/healthz` body counts each refusal under `ingest.rejected` as `grpc/grpc_encoding/Unimplemented`, and the log shows `OTLP request refused` with the reason `grpc_encoding`. Turn off gRPC compression in the exporter, or send over OTLP/HTTP with gzip.
+
 Standalone does not publish the admin port: the `app` container's health check covers the collector, and its dead-letter file sits in `futureagi_app-data`. See [Backups & restore](/docs/self-hosting/production/backups-restore#the-named-volumes).
 
 ## Setup checks
@@ -62,11 +86,25 @@ TOKEN=$(docker compose exec -T app printenv AGENTCC_ADMIN_TOKEN)   # Distributed
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8090/-/metrics
 ```
 
-After editing the config file, run `docker compose restart app` (Distributed: `agentcc-gateway`). The API and the collector serve no Prometheus endpoint; watch the data stores with their own exporters.
+After editing the config file, run `docker compose restart app` (Distributed: `agentcc-gateway`). The API serves no Prometheus endpoint, and the collector's is on its admin port (see [Collector health](#collector-health)); watch the data stores with their own exporters.
 
 ## PeerDB replication
 
-On Distributed with the `peerdb` or `all` profile, the Postgres-to-ClickHouse pipeline has its own console at [localhost:3001](http://localhost:3001). Mirror status there tells you whether trace analytics are keeping up with Postgres. A mirror in anything other than `running` means the dashboard is reading stale data. Re-running PeerDB init does not restart or resync a mirror: see [Analytics data is stale](/docs/self-hosting/troubleshooting#analytics-data-is-stale). Standalone and Helm sync through an outbox inside the app and have no PeerDB.
+On Distributed with the `peerdb` or `all` profile, the Postgres-to-ClickHouse pipeline has its own console at [localhost:3001](http://localhost:3001). Mirror status there tells you whether trace analytics are keeping up with Postgres. A mirror in anything other than `running` means the dashboard is reading stale data. On PeerDB landing tables with a current-time default, `_peerdb_synced_at` records the time a row arrived in ClickHouse, not the time of the change in Postgres. An upgrade does not backfill earlier timestamps. Re-running PeerDB init does not restart or resync a mirror: see [Analytics data is stale](/docs/self-hosting/troubleshooting#analytics-data-is-stale). Standalone and Helm sync through an outbox inside the app and have no PeerDB.
+
+## ClickHouse sync health
+
+On every setup, the API reports the health of the Postgres-to-ClickHouse sync as JSON, without authentication. On Helm, use your API URL, or forward the backend port first as in [Install for evaluation](/docs/self-hosting/helm#install-for-evaluation). With the default Compose address:
+
+```bash
+curl -s http://localhost:8000/api/health/clickhouse/ | jq '{status, cdc_lag}'
+```
+
+`status` is `healthy`, `degraded`, `unhealthy` or `disabled`. `cdc_lag` gives the lag in seconds for each monitored CDC table, or `-1` when the lag could not be verified. The map can be empty, and a table missing from it is not evidence of zero lag.
+
+Check both the HTTP response and the JSON body. Treat a failed request or a 503 as a failed check. On a 200, check `status`: the endpoint answers 200 even when `status` is `unhealthy`.
+
+In outbox mode (the default on Standalone and Helm), when no change is waiting to sync, each ready, monitored CDC table reports a lag of 0 only while its change capture in Postgres is in place and enabled. If, at that point, a table's capture is missing or disabled, for example after a restore, its lag is `-1` and `status` is `unhealthy`. The API also logs `CDC outbox capture triggers missing or disabled`.
 
 ## Helm
 
