@@ -206,6 +206,7 @@ export const integrations = [
 // Overview aids are links, not product-logo cards. Keep them in the same source.
 export const integrationAids = [
   { name: 'Coding agent overview', href: '/docs/integrations/coding-agents', category: 'coding' },
+  { name: 'Devin Desktop hook prototype', href: '/docs/integrations/coding-agents/devin-desktop', category: 'coding' },
   { name: 'Kiro IDE hook recipe (unconfirmed)', href: '/docs/integrations/coding-agents/kiro-ide', category: 'coding' },
   { name: 'Flowise support status', href: '/docs/integrations/no-code/flowise', category: 'apps' },
   { name: 'Inferable support status', href: '/docs/integrations/inferable', category: 'frameworks' },
