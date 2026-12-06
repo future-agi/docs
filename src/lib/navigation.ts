@@ -649,6 +649,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Insights', href: '/docs/observe/features/insights' },
               { title: 'Query', href: '/docs/observe/features/query' },
               { title: 'Voice Observability', href: '/docs/observe/features/voice' },
+              { title: 'Skill loads', href: '/docs/observe/features/skills' },
             ]
           },
           {
