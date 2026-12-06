@@ -1174,6 +1174,7 @@ export const tabNavigation: NavTab[] = [
         group: 'Agent Learning Kit',
         icon: 'flask',
         items: [
+          { title: 'Run locally', href: '/docs/sdk/agent-learning-kit/run-locally' },
           { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
           { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
         ]
