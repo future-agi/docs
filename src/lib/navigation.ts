@@ -943,6 +943,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
+              { title: 'Ask questions about a run', href: '/docs/environments/guides/ask-about-a-run' },
               { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
               { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
