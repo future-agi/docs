@@ -1157,6 +1157,7 @@ export const tabNavigation: NavTab[] = [
         icon: 'code',
         items: [
           { title: 'SDK Overview', href: '/docs/sdk' },
+          { title: 'Client Lifecycle', href: '/docs/sdk/client-lifecycle' },
           {
             title: 'List of SDKs',
             items: [
@@ -1342,6 +1343,7 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Coding agents', href: '/docs/cli/coding-agents' },
               { title: 'Skills', href: '/docs/cli/skills' },
+              { title: 'Settings as code', href: '/docs/cli/settings-as-code' },
             ]
           },
           {
