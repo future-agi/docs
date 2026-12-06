@@ -61,9 +61,9 @@ The ingestion endpoint is an **OTLP/traces** receiver — you don't call it dire
 | Protocol | OTLP over HTTP (protobuf) or gRPC — the [OpenTelemetry](https://opentelemetry.io/docs/) standard, not a proprietary API. |
 | Operation | Export spans (write-only). There is no read/query endpoint; reading happens in the trace explorer. |
 | Auth | `FI_API_KEY` + `FI_SECRET_KEY` from the [keys page](https://app.futureagi.com/dashboard/keys), sent by the SDK on every export. Keys are workspace-scoped. |
-| Success | The exporter batches spans and sends them in the background. On full success, the collector queues the batch for writing. HTTP `200` or gRPC `OK` can also carry an OTLP partial-success response: it reports how many spans the collector rejected, which can be the entire batch. Only accepted spans enter the write queue. Acceptance does not confirm insertion. |
-| Errors | A `401` means authentication failed. Check that the exporter sends both credentials and that the key is valid and unexpired. A `413` indicates a size limit; a `429` with `quota exceeded` indicates a usage quota refusal. The batch exporter retries transient `5xx` and network errors. |
-| Limits | Spans are sent by the **batch** span processor on an interval, so a short-lived process must call `trace_provider.force_flush()` before exit or the last batch is lost. Very large payloads (huge prompts/outputs) can be dropped: [cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size) or [mask](/docs/sdk/tracing/mask-span-attributes) them at the SDK. See [Ingestion request limits](#ingestion-request-limits). |
+| Success | With the SDK's batch span processor, the exporter sends batches in the background. On full success, the collector queues the batch for writing. HTTP `200` or gRPC `OK` can also carry an OTLP partial-success response. It reports how many spans the collector rejected, which can be the entire batch. Only accepted spans enter the write queue, and acceptance does not confirm insertion. |
+| Errors | A `401` means authentication failed. Check that the exporter sends both credentials and that the key is valid and unexpired. A `413` means the request hit a size or count limit. A `429` with `quota exceeded` means a usage quota refusal. The batch exporter retries transient `5xx` and network errors. |
+| Limits | The SDK's **batch** span processor sends spans on an interval, so a short-lived process using it must call `trace_provider.force_flush()` before exit or the last batch is lost. Very large payloads (huge prompts/outputs) can be dropped: [cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size) or [mask](/docs/sdk/tracing/mask-span-attributes) them at the SDK. See [Ingestion request limits](#ingestion-request-limits). |
 | Versioning | Pin `fi-instrumentation-otel` and each instrumentor to a tested version so a release can't change span shape under you; the wire format follows the OTLP version the SDK ships. |
 
 ### Ingestion request limits
@@ -72,20 +72,26 @@ The collector checks the request size for each transport:
 
 | Transport | Collector limit | Error when exceeded |
 |---|---|---|
-| OTLP/HTTP | HTTP body cap (default: 16 MiB) | `413 Request Entity Too Large` |
-| OTLP/gRPC | gRPC receive cap | `INVALID_ARGUMENT` |
+| OTLP/HTTP | HTTP body cap: 16 MiB by default, checked both on the wire and after gzip decompression | `413 Request Entity Too Large` |
+| OTLP/gRPC | gRPC receive cap: the HTTP body cap by default, unless configured separately | `INVALID_ARGUMENT` |
 
-When the collector rejects a request for exceeding its cap, it stores none of the spans. The collector's error message names the limit the request exceeded, so read it in your exporter logs before you change anything. For a per-request limit, send fewer spans per batch. If the error names resource attributes, reduce the size of those attributes instead: the 64 KiB limit applies to each resource, even in a one-span batch. An HTTP `429` or gRPC `RESOURCE_EXHAUSTED` with a message starting `quota exceeded` is a usage quota refusal, not a size limit, and a smaller batch does not help. OpenTelemetry's default maximum export batch size is 512 spans. To try a smaller batch, start with:
+When the collector rejects a request for exceeding its cap, it stores none of the spans. The error message names the limit the request exceeded, so read it in your exporter logs before you change anything.
+
+If the message names a request-wide limit, such as too many spans, resource groups, or attributes, split the batch. The SDK's batch span processor exports at most 512 spans per batch by default. To try a smaller batch, set this before starting the exporting application:
 
 ```bash
-OTEL_BSP_MAX_EXPORT_BATCH_SIZE=256
+export OTEL_BSP_MAX_EXPORT_BATCH_SIZE=256
 ```
 
-The collector can reject a batch that fits the transport limit. It also estimates the size of the row JSON before storage compression and the memory it needs to process the batch, and each estimate has its own limit. Large prompts and outputs raise both estimates, so a prompt-heavy batch can exceed them. For these checks the collector also returns HTTP `413` or gRPC `INVALID_ARGUMENT`, and the message names the limit the batch exceeded. Send fewer spans per batch, or [cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size) at the SDK.
+If the error names resource attributes, reduce the size of those attributes instead. Their keys and values together must fit in 64 KiB per resource. Splitting that resource's spans across batches does not shrink its attributes.
 
 <Note>
   The collector can lower either cap to fit its memory budget. A proxy in front of the collector can enforce a separate request limit.
 </Note>
+
+A batch that fits the transport limit can still be rejected. The collector also makes two estimates, each with its own limit: the size of the row JSON before storage compression, and the memory it needs to process the batch. Large prompts and outputs raise both estimates, so a prompt-heavy batch can exceed them. These checks return the same errors, HTTP `413` or gRPC `INVALID_ARGUMENT`, and the message names the limit the batch exceeded. To fix it, send fewer spans per batch, or [cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size) at the SDK.
+
+An HTTP `429` or gRPC `RESOURCE_EXHAUSTED` with a message starting `quota exceeded` is a usage quota refusal, not a size limit. A smaller batch does not help.
 
 <Warning>
   Span input and output can carry customer data before they leave your process. Redact at the SDK with `TraceConfig` or the `FI_HIDE_*` variables — see [Mask span attributes](/docs/sdk/tracing/mask-span-attributes).
