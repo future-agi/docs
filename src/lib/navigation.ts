@@ -1098,6 +1098,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Instrument and Verify a Voice Agent', href: '/docs/cookbook/quickstart/instrument-and-verify-voice' },
               { title: 'Manual Tracing', href: '/docs/cookbook/quickstart/manual-tracing' },
               { title: 'Distributed Tracing', href: '/docs/cookbook/quickstart/distributed-tracing' },
+              { title: 'A2A Multi-Agent Tracing', href: '/docs/cookbook/quickstart/a2a-multi-agent-trace' },
               { title: 'Inline Evals in Tracing', href: '/docs/cookbook/quickstart/inline-evals-tracing' },
               { title: 'Portkey Integration', href: '/docs/cookbook/portkey-integration' },
               { title: 'Debug Traces from IDE', href: '/docs/cookbook/mcp/debug-traces-from-ide' },
