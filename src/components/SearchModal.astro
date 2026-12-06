@@ -65,6 +65,7 @@ import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
 <script is:inline>
 (function() {
   var pagefind = null;
+  var pagefindPromise = null;
   var scope = 'all';
   var refLang = '';
   var symbolIndex = null;
@@ -226,22 +227,28 @@ import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
 
   async function initPagefind() {
     if (pagefind) return pagefind;
-    try {
-      pagefind = await import('/pagefind/pagefind.js');
-      await pagefind.options({ excerptLength: 20 });
-      await pagefind.init();
-      return pagefind;
-    } catch (e) {
-      // Pagefind not available (dev mode) — load JSON fallback
-      console.warn('Pagefind not available, using fallback search');
-      if (!fallbackPages) {
-        try {
-          var resp = await fetch('/search-data.json');
-          fallbackPages = await resp.json();
-        } catch (e2) { fallbackPages = []; }
+    if (pagefindPromise) return pagefindPromise;
+    pagefindPromise = (async function() {
+      try {
+        var mod = await import('/pagefind/pagefind.js');
+        await mod.options({ excerptLength: 20 });
+        await mod.init();
+        pagefind = mod;
+        return pagefind;
+      } catch (e) {
+        // Pagefind not available (dev mode) — load JSON fallback
+        console.warn('Pagefind not available, using fallback search');
+        pagefindPromise = null;
+        if (!fallbackPages) {
+          try {
+            var resp = await fetch('/search-data.json');
+            fallbackPages = await resp.json();
+          } catch (e2) { fallbackPages = []; }
+        }
+        return null;
       }
-      return null;
-    }
+    })();
+    return pagefindPromise;
   }
 
   // Fallback search for dev mode (searches title + description + headings)
@@ -562,8 +569,9 @@ import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
           // chunk. Preload those stem prefixes so multi-word queries like
           // "memory dreaming" always load the stemmed chunk before searching.
           if (typeof pf.preload === 'function') {
-            var stemHints = query.trim().split(/\s+/).reduce(function(acc, w) {
+            var stemHints = query.trim().split(/[\s-]+/).reduce(function(acc, w) {
               var clean = w.toLowerCase().replace(/[^a-z0-9]/g, '');
+              if (clean.length >= 2) acc.push(clean);
               if (clean.length >= 4 && clean.endsWith('y')) acc.push(clean.slice(0, -1) + 'i');
               if (clean.length >= 6 && clean.endsWith('ing')) acc.push(clean.slice(0, -3));
               if (clean.length >= 5 && clean.endsWith('ed')) acc.push(clean.slice(0, -2));
@@ -571,24 +579,27 @@ import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
             }, []);
             if (stemHints.length) await pf.preload(stemHints.join(' '));
           }
-          var search = await pf.search(query.trim(), pagefindOptions());
+          var cleanTerm = query.trim().replace(/[^a-zA-Z0-9_\s./:-]+/g, ' ').trim();
+          var search = cleanTerm ? await pf.search(query.trim(), pagefindOptions()) : { results: [] };
           var identHtml = await identifierHtml(query);
           if (stale()) return;
 
-          if (!search.results || search.results.length === 0) {
+          if (!search || !search.results || search.results.length === 0) {
             if (identHtml) { resultsEl.innerHTML = identHtml; rendered(); return; }
             resultsEl.innerHTML = '<div class="no-results">' +
               '<div class="no-results-text">No results for "<strong>' + escapeHtml(query) + '</strong>"</div>' +
               '<div class="no-results-hint">Try different keywords or ask the AI assistant below</div>' +
             '</div>';
+            rendered();
             return;
           }
 
           // Pagefind ranks by term frequency, so a product's overview page often
           // sits below pages that merely mention the product. Re-rank the top
           // results by how well their title matches the query, keeping
-          // Pagefind's order within each tier.
-          var HEAD = 50;
+          // Pagefind's order within each tier. Cap HEAD at 12 so initial results
+          // render rapidly without blocking on 50 parallel fragment fetches.
+          var HEAD = 12;
           var headData = await Promise.all(search.results.slice(0, HEAD).map(function(r) { return r.data(); }));
           if (stale()) return;
           var q = titleWords(query);
@@ -606,7 +617,7 @@ import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
             }).join('');
           };
 
-          var cap = scope === 'reference' && identHtml ? 5 : 20;
+          var cap = scope === 'reference' && identHtml ? 5 : HEAD;
           var html = identHtml + '<div class="results-count">' + (identHtml ? 'Docs' : search.results.length + ' result' + (search.results.length > 1 ? 's' : '')) + '</div>';
           html += renderItems(ranked.slice(0, cap));
           resultsEl.innerHTML = html;
