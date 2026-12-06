@@ -1,11 +1,13 @@
 ---
 title: "Webhooks and Event Notifications in Agent Command Center"
-description: "Receive real-time HTTP notifications for completed requests, guardrail triggers and errors. Build integrations and audit pipelines."
+description: "Receive HTTP notifications for completed requests, guardrail triggers and errors. Track delivery health, retry failed events and build integrations."
 ---
 
 ## About
 
-Agent Command Center can send real-time HTTP notifications to your endpoints when gateway events occur, such as completed requests, triggered guardrails and errors. Use webhooks to build integrations, trigger alerts, or log events in your own systems.
+Agent Command Center can send HTTP notifications to your endpoints when gateway events occur, such as completed requests, triggered guardrails and errors. Use webhooks to build integrations, trigger alerts, or log events in your own systems.
+
+Events are queued when a request reaches the request log and are sent separately, so a slow or failing endpoint does not hold up your request logs. See [How delivery works](#how-delivery-works).
 
 
 ---
@@ -51,9 +53,28 @@ Subscribe to only the events you need to reduce noise.
 
 ---
 
+## Request headers
+
+Each delivery is an HTTP POST with these headers:
+
+| Header | Sent | Value |
+|--------|------|-------|
+| `Content-Type` | Always | `application/json`. A custom header with the same name replaces it |
+| `X-Agentcc-Event-Id` | Always | An ID that stays the same for every attempt at the same event |
+| `X-Agentcc-Signature` | When the webhook has a **Secret** | `sha256=` followed by the HMAC-SHA256 of the payload (see [Payload verification](#payload-verification)) |
+| Your custom headers | When the webhook has custom headers | The values you set, sent as strings |
+
+Custom headers must be a JSON object of header names to values. Each value must be text or a number. Numbers are stored as text.
+
+<Tip>
+Store each `X-Agentcc-Event-Id` you process and skip any you have already seen. A worker can stop after your endpoint received an event but before the delivery was recorded. The event is then sent again with the same ID.
+</Tip>
+
+---
+
 ## Payload verification
 
-If you set a **Secret**, Agent Command Center signs each request with HMAC-SHA256 and includes the signature in the `X-AgentCC-Signature` header. Verify it on your server to confirm the payload came from Agent Command Center.
+If you set a **Secret**, Agent Command Center signs each request with HMAC-SHA256 and includes the signature in the `X-Agentcc-Signature` header. Verify it on your server to confirm the payload came from Agent Command Center.
 
 <Tabs items={["Python (FastAPI)", "Python (Flask)"]}>
 
@@ -70,7 +91,7 @@ WEBHOOK_SECRET = "your-webhook-secret"
 @app.post("/webhook")
 async def handle_webhook(request: Request):
     payload = await request.body()
-    signature = request.headers.get("X-AgentCC-Signature", "")
+    signature = request.headers.get("X-Agentcc-Signature", "")
 
     expected = hmac.new(
         WEBHOOK_SECRET.encode(),
@@ -104,7 +125,7 @@ WEBHOOK_SECRET = "your-webhook-secret"
 @app.route("/webhook", methods=["POST"])
 def handle_webhook():
     payload = request.get_data()
-    signature = request.headers.get("X-AgentCC-Signature", "")
+    signature = request.headers.get("X-Agentcc-Signature", "")
 
     expected = hmac.new(
         WEBHOOK_SECRET.encode(),
@@ -130,9 +151,163 @@ def handle_webhook():
 
 ---
 
+## How delivery works
+
+When a logged request produces an event, Agent Command Center records it as pending for each subscribed webhook. A delivery schedule runs every 10 seconds and starts a delivery run for each webhook that has events due. By default, at most 3 runs are in flight across the install and 1 per organization (see [Self-hosted settings](#self-hosted-settings)). A run sends that webhook's due events oldest first.
+
+Each delivery POST has these limits:
+
+| Limit | Value |
+|-------|-------|
+| Connect timeout | 3 seconds |
+| Read timeout | 10 seconds |
+| Total time for one POST | 13 seconds. If your endpoint has not finished its response by then, the error is `receiver did not finish its response in time` |
+| Redirects | Up to 5. Each redirect URL is checked again before it is followed |
+| Error response body | Only the first 4096 bytes are read. A success response body is not read |
+
+### Retries
+
+A failed attempt does not stop the run. The failed event is retried after 30 seconds, and the wait doubles after each further failure. After 5 attempts, the event is dead-lettered.
+
+A run stops early when your endpoint looks down:
+
+- There was no HTTP answer: the connection was refused, the request timed out, or the URL is not allowed
+- 3 deliveries failed in a row
+
+That webhook's next run then waits 10 seconds after the first failure of a streak. The wait doubles with each further failure in the streak, up to 5 minutes. A successful delivery resets the streak.
+
+Before each POST, the event is claimed for 120 seconds so that no other run can send it at the same time. If a worker stops mid-send, the event becomes due again once the claim ends. Use `X-Agentcc-Event-Id` to drop the repeat (see [Request headers](#request-headers)).
+
+Delivery runs are shared fairly. Free delivery slots go round robin over organizations, then over each organization's webhooks, least recently served first. A failing webhook waits out its pause and then takes its turn.
+
+---
+
+## Delivery health
+
+The webhook list shows a status badge for each webhook:
+
+| Badge | Meaning |
+|-------|---------|
+| Active | The webhook is on and receives events |
+| Inactive | The webhook is turned off |
+| Disabled | The health check turned the webhook off. The reason and how long ago it was disabled appear under the badge. Hover over that line to see the full text |
+
+Under the badge, you may also see:
+
+- **Failed deliveries**: an active webhook with failures shows the current streak, for example `3 failed deliveries in a row`
+- **Dropped events**: a webhook that lost events shows the count and when it last happened, for example `12 events dropped · 5 minutes ago`. Events are dropped when the webhook reaches its pending-event limit or when they wait longer than the maximum age. See [Event statuses](#event-statuses)
+
+### Automatic disabling
+
+Agent Command Center turns a webhook off only after a long run of failures. By default, that is 100 consecutive failed deliveries that span at least 60 minutes, so a short outage never disables a webhook. A successful delivery resets the count.
+
+The reason shown under the **Disabled** badge reads like this:
+
+```text
+Disabled after 100 consecutive failed deliveries over 60+ minutes; last error: HTTP 503: Service Unavailable
+```
+
+A disabled webhook's pending events stay pending. When you enable the webhook again, delivery resumes on the next run. Events that have been pending longer than the maximum age (24 hours by default) expire instead.
+
+---
+
+## Managing a webhook
+
+Each row in the webhook list has a **Webhook actions** menu with these items: **Test webhook**, **View events**, **Edit**, **Disable** or **Enable**, and **Delete**.
+
+| Action | What happens |
+|--------|--------------|
+| **Enable** | Clears the failure streak, the disable reason and any pause. Pending events go out on the next run. You see `Webhook enabled` |
+| **Disable** | Turns the webhook off. Its pending events stay pending until you enable it again or they expire. You see `Webhook disabled` |
+| **Edit** the URL, secret or headers | Ends a failing webhook's pause, so the next run delivers. Editing only the description keeps the pause |
+| **Delete** | Cancels the webhook's pending events at once, with the error `Webhook deleted`. Its failed and dead-lettered events are cancelled within about 10 minutes |
+
+If enabling or disabling fails, you see the error message from the server. If there is no message, you see `Failed to enable webhook` or `Failed to disable webhook`.
+
+---
+
 ## Delivery log
 
 The **Delivery Log** tab lists each webhook event with its event type, delivery status, attempt count, last HTTP status code, last-attempt time and last error. For a failed HTTP delivery, the error includes the first 200 characters of your endpoint's response. Each event has one row, not one per attempt. Use it to debug failed deliveries and retry them manually.
+
+### Event statuses
+
+Besides pending, delivered, failed and dead-lettered events, the log can show these final statuses. Events with these statuses are never sent:
+
+| Status | Why | Last error |
+|--------|-----|------------|
+| Cancelled | Its webhook was deleted | `Webhook deleted` |
+| Expired | It was pending longer than the maximum age, 24 hours by default | `Pending for more than 24 hours` |
+| Dropped | The webhook had more pending events than its limit, 10,000 by default. The oldest pending events are dropped first | `Pending cap of 10000 reached` |
+
+### Retrying an event
+
+You cannot retry an event when:
+
+- Its status is Cancelled, Expired or Dropped (`A cancelled event cannot be retried`, and so on)
+- Its webhook was deleted (`Webhook was deleted`)
+- Its webhook is turned off (`Enable the webhook before retrying`)
+
+When you retry an event, its maximum age counts from the moment you retry it.
+
+---
+
+## Self-hosted settings
+
+On a self-hosted install, set these environment variables on the backend and the worker. With [Helm](/docs/self-hosting/helm), set them through `config.extraEnv`. They apply to Standalone, Distributed and Helm installs.
+
+| Variable | Default | What it controls |
+|----------|---------|------------------|
+| `AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS` | `24` | Hours an event can stay pending before it expires. `0` means pending events never expire |
+| `AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK` | `10000` | Pending events kept per webhook. The oldest are dropped first. `0` means no limit |
+| `AGENTCC_WEBHOOK_DISABLE_AFTER_FAILURES` | `100` | Consecutive failed deliveries before a webhook is turned off. `0` means webhooks are never turned off automatically |
+| `AGENTCC_WEBHOOK_DISABLE_AFTER_MINUTES` | `60` | Minutes the failure streak must last before a webhook is turned off. `0` means the failure count alone decides |
+| `AGENTCC_WEBHOOK_MAX_CONCURRENT_DELIVERIES` | `3` | Delivery runs in flight across the install. `0` means no limit |
+| `AGENTCC_WEBHOOK_MAX_CONCURRENT_DELIVERIES_PER_ORG` | `1` | Delivery runs in flight for one organization. `0` means no per-organization limit |
+| `AGENTCC_WEBHOOK_RUN_BUDGET_SECONDS` | `60` | Seconds a delivery run works before it gives up its slot. Accepts 1 to 90 |
+
+A value that is not an integer fails with `<name> must be an integer.` A value out of range fails with `<name> is outside its supported range.`
+
+Delivery runs share the worker's `default` queue with evals, experiments and alert emails. `AGENTCC_WEBHOOK_MAX_CONCURRENT_DELIVERIES` counts against the same `TEMPORAL_MAX_CONCURRENT_ACTIVITIES` as the rest of that queue. For other settings, see the [configuration reference](/docs/self-hosting/configuration/reference).
+
+### Delivery schedules
+
+Two Temporal schedules run webhook delivery:
+
+| Schedule | Runs every | What it does |
+|----------|------------|--------------|
+| `agentcc-webhook-delivery` | 10 seconds | Starts a delivery run for each webhook with due events. If the previous run is still dispatching, that tick is skipped, not queued |
+| `agentcc-webhook-event-maintenance` | 600 seconds | Cancels events of deleted webhooks, expires old pending events and enforces the per-webhook pending limit |
+
+The bootstrap job registers both schedules by running `python manage.py register_temporal_schedules`. Normal service startup does not register them. When you upgrade, run migrations, then run the bootstrap job again so both schedules exist.
+
+### Delete old webhook events
+
+To delete old webhook events from the database, use the `purge_agentcc_webhook_events` management command. Start with `--dry-run` to see what it would delete:
+
+```bash
+SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false \
+  python manage.py purge_agentcc_webhook_events --delivered-older-than-days 30 --dry-run
+```
+
+| Option | What it does |
+|--------|--------------|
+| `--delivered-older-than-days N` | Deletes delivered events older than `N` days, for webhooks that still exist |
+| `--terminal-older-than-days N` | Deletes dead-lettered, failed, expired and dropped events older than `N` days, for webhooks that still exist |
+| `--deleted-webhooks` | Deletes every event of a deleted webhook, whatever its status. This is the only option that removes events of deleted webhooks, including cancelled events |
+| `--organization UUID` | Limits the command to one organization |
+| `--batch-size` | Rows deleted per batch. Default `5000` |
+| `--sleep-seconds` | Pause between batches. Default `0.1` |
+| `--dry-run` | Counts what would be deleted without deleting anything |
+
+- Pass at least one of `--delivered-older-than-days`, `--terminal-older-than-days` or `--deleted-webhooks`. Without one, the command stops and asks you to choose what to delete
+- The command never deletes pending events that can still be delivered
+- The command needs operator authorization. Set `SERVICE_TYPE=bootstrap`, `STARTUP_DB_MUTATION_MODE=operator` and `NO_STARTUP_DB_MUTATIONS=false` for that one command, as in the example above. Without them, the command is refused
+- After an upgrade, if your install has events left over from deleted webhooks, preview with `--deleted-webhooks --dry-run`, then run it with `--deleted-webhooks`
+
+<Warning>
+After autovacuum, PostgreSQL reuses the space of deleted events, but it does not return that space to the operating system. To get the disk space back, run `VACUUM FULL agentcc_webhook_event` or `pg_repack`. `VACUUM FULL` takes an exclusive lock on the table, so schedule a maintenance window. The purge command does not run either for you.
+</Warning>
 
 ---
 
