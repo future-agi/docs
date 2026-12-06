@@ -1478,6 +1478,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Test Executions',
             items: [
               { title: 'Get Execution Details', href: '/docs/api/test-executions/gettestexecutiondetails' },
+              { title: 'Get Execution Status', href: '/docs/api/test-executions/gettestexecutionstatus' },
               { title: 'Get Execution KPIs', href: '/docs/api/test-executions/getkpis' },
               { title: 'Get Performance Summary', href: '/docs/api/test-executions/getperformancesummary' },
               { title: 'Cancel Execution', href: '/docs/api/test-executions/cancelexecution' },
