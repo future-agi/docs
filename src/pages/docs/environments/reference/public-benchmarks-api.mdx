@@ -1,0 +1,317 @@
+---
+title: "Public benchmarks API"
+description: "List public benchmarks, choose a revision and tasks, check score parity, and lock a release with the REST API. Includes fields and errors."
+---
+
+## About
+
+This page is the REST reference for public benchmarks: listing the catalog and importing a benchmark as a locked release. For a walkthrough of the same steps in the dashboard, see [Import a public benchmark](/docs/environments/guides/import-public-benchmarks). For what a locked release freezes, see [Locked benchmark releases](/docs/environments/guides/lock-versions#locked-benchmark-releases).
+
+## Authenticate
+
+Base URL: `https://api.futureagi.com`. Every path on this page starts with `/simulate/api/`; the catalog and import paths start with `/simulate/api/harness-benchmarks/`. Send the `X-Api-Key` and `X-Secret-Key` headers on every call, as described in the [Agents API](/docs/environments/reference/agents-api#authenticate).
+
+```bash
+curl https://api.futureagi.com/simulate/api/harness-benchmarks/ \
+  -H "X-Api-Key: $API_KEY" \
+  -H "X-Secret-Key: $SECRET_KEY"
+```
+
+A workspace Viewer can list the catalog and read an import, but can't make the write calls. The refusal's `{action}` text is listed under [Errors](#errors).
+
+## Job to endpoint
+
+Rows are listed in the order you usually call them.
+
+| Job | Method | Path | Success |
+|---|---|---|---|
+| [List the catalog](#list-the-catalog) | GET | `/simulate/api/harness-benchmarks/` | `200` |
+| [Create an import](#create-an-import) | POST | `/simulate/api/harness-benchmarks/imports/` | `201` |
+| [Read an import](#read-an-import) | GET | `/simulate/api/harness-benchmarks/imports/{import_id}/` | `200` |
+| [Run the parity check](#run-the-parity-check) | POST | `/simulate/api/harness-benchmarks/imports/{import_id}/parity-check/` | `202` |
+| [Apply a parity fix](#apply-a-parity-fix) | POST | `/simulate/api/harness-benchmarks/imports/{import_id}/parity-fix/` | `202` |
+| [Lock the release](#lock-the-release) | POST | `/simulate/api/harness-benchmarks/imports/{import_id}/lock/` | `202` |
+
+`{import_id}` is a UUID. Every import call that takes a body rejects unknown **top-level** fields with `400`. An import is visible only to its own organization and workspace. For an import that belongs to another organization or workspace, the call answers `404 benchmark_import_not_found`, as if the import did not exist.
+
+The parity check, parity fix and lock run in the background. Save `parity_job_id` (check or fix) or `lock_job_id` (lock) from the import returned in the `202` response. Poll [Read an import](#read-an-import) with a timeout. On each read, compare the job ID with the one you saved before you interpret `parity_job_status` or `lock_job_status`. While the ID matches, stop on `completed`, `failed` or `canceled`. Also stop if the ID changes or the timeout expires; neither tells you how your job ended. If you read the import again after a timeout, compare the job ID first.
+
+## List the catalog
+
+`GET /simulate/api/harness-benchmarks/` returns `200` with `{"results": [...]}`, where `results` is an array of catalog entries. It lists every public benchmark, then your organization's private benchmark listings. The default public catalog has 22 entries. Use the returned public entries and their `access_status` to see which benchmarks you can import. Private listings can't be imported through this API, even when their status is `available`.
+
+Main fields of each entry:
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | string | The value to send as `benchmark_id`, such as `swe-rebench-v2` |
+| `name` | string | Display name, such as `SWE-rebench v2` |
+| `description`, `summary` | string | What the benchmark is |
+| `family`, `domain` | string | The benchmark family and domain |
+| `category` | string | The catalog category; see below. Optional and may be empty |
+| `runner_kind` | string | Optional and may be empty. How the benchmark runs, such as `stateful_tool_world`, `function_calling`, `verifiable_reasoning`, `container_shell` or `repo_patch_swe` |
+| `upstream`, `upstream_url`, `license` | string | Where it comes from and its license |
+| `default_revision`, `latest_revision` | string | The revision used when none is sent, and the newest one |
+| `available_revisions` | array | `{revision, label, release_prefix, released_at}`, the revisions you can pin |
+| `grader_kind`, `grader_label` | string | The benchmark's own grader |
+| `metric_name` | string | The grader's metric, `pass@1` or `pass^k` |
+| `default_repeats` | integer | The repeats used when none are sent |
+| `upstream_total_tasks` | integer | The upstream task count recorded in the catalog entry. It is not always the sum of `default_splits` |
+| `default_splits` | object | `{train, test}` task counts in the catalog, and `validation` when present |
+| `test_only`, `rl_allowed`, `rl_message` | boolean, boolean, string or null | Whether the benchmark only scores agents, never trains them, and whether reinforcement learning may use its train tasks |
+| `access_status` | string | `available`, or `needs_access` when the entry is listed but can't be imported yet |
+| `access_label` | string | The card's access badge in the dashboard |
+| `access_note` | string or null | Optional access note. The dashboard card shows it only when `access_status` is `needs_access` |
+| `default_runtime_config`, `upstream_runtime_config` | object | The runtime settings used here, and upstream's |
+| `known_failure_task` | string | The task the reference run is known to fail |
+| `sample_tasks` | string[] | Task IDs you can pick for a subset |
+| `subset_presets` | array | `{id, label, size, count, splits}`, the ready-made quick subsets |
+| `determinism` | string | `deterministic` or `pinned_nondeterministic` |
+| `deterministic_checks`, `llm_judged_checks` | string[] | What the grader checks deterministically, and what a pinned judge checks |
+| `source_mode`, `world_runtime` | string or null | Where the benchmark's tasks come from, and the runtime it runs in |
+
+The default public catalog uses five categories: `customer_service`, `function_calling`, `coding_swe`, `terminal_cli` and `reasoning_math`. They match the **Customer & Tool Worlds**, **Function Calling**, **Coding & SWE**, **Terminal & CLI** and **Reasoning & Math** filters in the dashboard. Private listings use `custom` and appear under **All**, with no category filter of their own.
+
+### Benchmark ID aliases
+
+The benchmark ID `tau2-bench-telecom` resolves to `tau2-bench`. The alias does not add an entry to the default public catalog. In that catalog, `tau2-bench` is `needs_access`, so creating an import with either ID returns `403 benchmark_needs_access`.
+
+## Create an import
+
+`POST /simulate/api/harness-benchmarks/imports/` configures an import. Nothing runs yet. Returns `201` with the [import](#the-import).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `benchmark_id` | string | yes | A catalog `id` or [alias](#benchmark-id-aliases), up to 128 characters |
+| `upstream_revision` | string or null | no | One of the benchmark's `available_revisions`, up to 128 characters. Omit it, leave it blank or send `null` to use `default_revision` |
+| `task_selection_mode` | string | no | `all` (default) or `subset` |
+| `subset_size` | integer or null | no | At least 1. When `selected_task_ids` is omitted, the maximum is the combined size of the train and test pools used to create the import |
+| `selected_task_ids` | string[] | no | Specific task IDs, up to 5,000, each up to 255 characters. The list must be nonempty, use recognized IDs and not be train-only |
+| `repeats` | integer or null | no | Trials requested per selected task, from 1 to 16. Defaults to the benchmark's `default_repeats`. Runs must use the locked release's repeat count |
+| `runtime_config` | object | no | See [Runtime config](#runtime-config) |
+| `name` | string or null | no | The environment's name, up to 255 characters. Defaults to the benchmark name and release ID |
+| `supersedes_environment_id` | UUID or null | no | The `environment_id` of an earlier locked release of the same benchmark that this import replaces. Use it when you import a newer revision as an update, as **Import new release** does in the dashboard |
+
+How tasks are chosen:
+
+- With no `subset_size` and no `selected_task_ids`, `all` takes every task.
+- To choose tasks, send either `selected_task_ids` or `subset_size`. If you send both and both pass field validation, the IDs determine the selection. If `selected_task_ids` includes every task in the train and test pools, the import uses `all`.
+- Without explicit IDs, a `subset_size` that matches one of `subset_presets` takes that preset's train and test mix. For other sizes within the pool limit, the API selects up to `subset_size` test tasks only.
+- `subset` with neither field takes the first preset. A benchmark with no presets takes up to 20 test tasks.
+
+A subset's scores are for that subset, not the full benchmark. An import with no train tasks is test-only.
+
+A complete request:
+
+```json
+{
+  "benchmark_id": "tau-bench-airline",
+  "task_selection_mode": "subset",
+  "subset_size": 20,
+  "repeats": 4,
+  "runtime_config": { "max_turns": 30 }
+}
+```
+
+A quick subset of `swe-rebench-v2`:
+
+```json
+{ "benchmark_id": "swe-rebench-v2", "task_selection_mode": "subset", "subset_size": 40 }
+```
+
+For `swe-rebench-v2`, the 40-task quick subset above gives 20 train tasks and 20 test tasks. A `subset_size` of 250 is not a preset, so it gives the 200 test tasks and no train tasks.
+
+Importing all tasks of a benchmark with a training split starts with its declared train and test counts. For `swe-rebench-v2`, that is 100 train tasks and 200 test tasks. The parity check can replace these initial counts with the tasks it loads from the selected revision. After the check, `splits`, `selected_task_ids` and `selected_task_count` describe the current selection. Once `status` is `locked`, these fields describe the tasks selected at lock time.
+
+### Runtime config
+
+All `runtime_config` fields are optional. When you create an import, the fields you send override the benchmark's `default_runtime_config`. When you run a parity check, they override the import's current `runtime_config`. Omitted fields keep their values.
+
+| Field | Type | Description |
+|---|---|---|
+| `max_turns` | integer | 1 to 500 |
+| `timeout_seconds` | integer | 1 to 3600 |
+| `sandbox` | string | `subprocess` or `docker` |
+
+## Read an import
+
+`GET /simulate/api/harness-benchmarks/imports/{import_id}/` returns `200` with the [import](#the-import). Poll it while a parity check or a lock runs.
+
+<span id="start-the-reference-check"></span>
+
+## Run the parity check
+
+`POST /simulate/api/harness-benchmarks/imports/{import_id}/parity-check/` runs the benchmark's pinned reference run here and scores it with the benchmark's grader. The body is optional and takes `runtime_config`, as on [Create an import](#create-an-import). Returns `202` with the import in `checking_parity`. [Poll with a timeout](#job-to-endpoint). When `parity_job_id` matches the ID in the `202` response, interpret `parity_job_status` as follows:
+
+- `completed`: read `parity.is_matched` to see whether the check matched. If it didn't, inspect `parity` for the mismatch, even if `job_failure` contains a lock failure.
+- `failed` or `canceled`: stop polling. `parity` can be null or hold an earlier report. Read `job_failure` for import-level failure details; it can refer to a later dispatch even when `parity_job_id` matches.
+
+A completed check sets `status` to `parity_passed` or `parity_failed`. If the worker reports a match, you can [request a lock](#lock-the-release); the lock checks the known failure separately.
+
+<span id="apply-a-check-fix"></span>
+
+## Apply a parity fix
+
+`POST /simulate/api/harness-benchmarks/imports/{import_id}/parity-fix/` applies the fix that `parity.mismatch` offers. Either `action` value resets `runtime_config` to the benchmark's upstream settings and starts a fresh check. Returns `202` with the [import](#the-import). Poll it as for [Run the parity check](#run-the-parity-check).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `action` | string | yes | `raise_limit_to_match` or `match_upstream_config` |
+
+For an unlocked import with no check or lock in progress, the call returns `409 no_parity_fix_available` if the last report's `parity.mismatch.config_key` does not name a setting.
+
+## Lock the release
+
+`POST /simulate/api/harness-benchmarks/imports/{import_id}/lock/` seals a matched import as a locked release. Returns `202` with the import in `locking`. [Poll with a timeout](#job-to-endpoint). When `lock_job_id` matches the ID in the `202` response, interpret `lock_job_status` as follows:
+
+- `completed`: `status` is `locked` and `locked_release` describes the release. Open the new environment identified by `environment_id` only once the import is `locked`.
+- `failed` or `canceled`: stop polling. The import usually returns to `parity_passed`. Even when `lock_job_id` matches, `job_failure` can describe a later parity check rather than the lock.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string or null | no | The environment's name, up to 255 characters |
+
+The lock checks that the parity report matches the import's exact `upstream_revision`, reports a match including the known failure, and uses a valid `verification_mode`. If any check fails, it returns `409 parity_not_matched`. For the edits the lock blocks, see [What can't change](/docs/environments/guides/lock-versions#what-cant-change).
+
+## The import
+
+Every import call returns the import. Its main fields:
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | UUID | The import |
+| `benchmark_id`, `benchmark_name` | string | The catalog ID and name of the benchmark |
+| `upstream`, `upstream_url`, `license` | string | Where it comes from |
+| `upstream_revision`, `latest_revision` | string | The pinned revision, and the newest one |
+| `release_id` | string | The release's ID |
+| `name` | string | The import's name, which the environment takes when it locks |
+| `status` | string | See below |
+| `grader_kind`, `grader_label`, `metric_name` | string | The benchmark's grader and its metric |
+| `category`, `runner_kind` | string | As on the [catalog entry](#list-the-catalog). Optional and may be empty |
+| `source_mode`, `world_runtime` | string or null | As on the catalog entry |
+| `task_selection_mode` | string | `all` or `subset` |
+| `is_subset`, `subset_label` | boolean, string or null | Whether this is a subset, and its label |
+| `selected_task_ids`, `selected_task_count` | string[], integer | The task IDs in this import and their count |
+| `upstream_total_tasks` | integer | Starts at the catalog's upstream count. For an all-task import, it can change to the test count at check or lock. Use `selected_task_count` for the number of selected tasks and `splits` for the count in each pool |
+| `repeats` | integer | Trials requested per selected task in each run |
+| `splits` | object | `{train, test}` counts in the import, and `validation` when present |
+| `test_only`, `rl_allowed`, `rl_message` | boolean, boolean, string or null | Whether the release only scores agents |
+| `runtime_config` | object | The runtime settings |
+| `parity` | object or null | The last available parity report, see below |
+| `parity_matched` | boolean | Whether the last check passed |
+| `parity_job_id`, `lock_job_id` | UUID or null | The check or lock job currently linked to the import |
+| `parity_job_status`, `lock_job_status` | string or null | The state of the corresponding job |
+| `job_failure` | object or null | Failure details (`{code, message, stage}`) for the import, shared by the parity check and the lock |
+| `locked_release` | object or null | Once locked: `release_id`, `environment_release_id`, `suite_release_id`, their digests, `environment_id` and `locked_at` |
+| `environment_id` | UUID or null | The environment, once locked |
+| `supersedes_environment_id` | UUID or null | The `environment_id` of the earlier locked release of the same benchmark that this import replaces |
+| `locked_at`, `created_at` | string or null | ISO 8601 timestamps |
+
+| `status` | Meaning |
+|---|---|
+| `configured` | Created. No check has run |
+| `checking_parity` | The parity check has started. Follow `parity_job_status` for progress |
+| `parity_failed` | The check didn't match or didn't finish successfully. Use `parity_job_status` to decide whether to read `parity` or `job_failure`, as described under [Run the parity check](#run-the-parity-check) |
+| `parity_passed` | The worker reported a match. You can request a lock. A failed lock can also return here with `job_failure` set |
+| `locking` | The lock has started. Follow `lock_job_status` for progress |
+| `locked` | The release is locked |
+
+Main fields of `parity`:
+
+| Field | Type | Description |
+|---|---|---|
+| `upstream_revision` | string | The revision the check ran on |
+| `matched`, `total` | integer | Tasks that scored the same as upstream, out of all checked |
+| `is_matched` | boolean | Whether every task matched |
+| `known_failures`, `known_failure_task`, `known_failure_matched` | integer, string, boolean | The known failure and whether it matched |
+| `verification_mode` | string | How the check ran. A matched report uses either `live_upstream_world_replay` or `bundled_reference_suite` |
+| `rows` | array | `{task, upstream, hosted, match, known_failure}`, with `upstream` and `hosted` each `pass` or `fail` |
+| `mismatch` | object or null | `{task, why, fix_action, fix_label, config_key, current_value, upstream_value}` for the reported mismatch, when present |
+
+## Benchmark data on environments and releases
+
+A locked benchmark keeps its benchmark data in a `benchmark_release` object, which is null for any other environment:
+
+- on each row of the environment list, `GET /simulate/api/harness-environments/`
+- on each entry of the release list, `GET /simulate/api/harness-releases/`
+
+Both carry the benchmark ID, release ID, upstream revision, grader, metric, repeats, splits and parity summary. They also carry `category` and `runner_kind` as optional strings that may be empty.
+
+## SWE trial verdicts
+
+When a SWE-bench Verified or SWE-rebench v2 trial has a benchmark verdict, read it from `GET /simulate/api/test-executions/` at `results[].calls[].call_metadata.benchmark_grader`, not from the import or its parity report. Check that `benchmark_grader` is present before reading either field:
+
+| Field | Type | Description |
+|---|---|---|
+| `fail_to_pass_matched` | boolean | Optional. Whether the tests the fix should repair pass |
+| `pass_to_pass_matched` | boolean | Optional. Whether the regression tests still pass |
+
+Either field can be absent. An absent field is not `false`.
+
+## Errors
+
+Domain errors on the catalog and import calls use a flat body:
+
+```json
+{ "error": "parity_not_matched", "message": "Parity check must pass for this exact upstream revision (including the known failure trajectory and a valid verification mode) before locking.", "retryable": false }
+```
+
+Validation errors, the Viewer refusal and authentication errors use the common envelope described in the [Agents API](/docs/environments/reference/agents-api#errors). An API key without an organization fails authentication before any catalog or import endpoint handles the request. A message's closing period is left off in the tables below.
+
+| Status | Code | When | Message | Calls |
+|---|---|---|---|---|
+| 404 | `benchmark_not_found` | No catalog entry, alias or private listing of your organization has this ID | `Public benchmark '{id}' was not found` | Create |
+| 403 | `benchmark_needs_access` | The entry's `access_status` is `needs_access` | The benchmark's `access_note`, or `Private repository benchmark. Connect repository access before importing` | Create |
+| 403 | `private_benchmark_grader_unconfigured` | The import names a private listing that is not `needs_access`. Private listings can't be imported through this API | `Private repository benchmark requires a verified repository grader configuration before importing` | Create |
+| 400 | `invalid_upstream_revision` | A nonblank revision passes field validation but isn't in the entry's `available_revisions` | `Unknown upstream revision '{revision}' for {id}; available: ...` | Create |
+| 400 | `invalid_task_selection` | `selected_task_ids` contains only train tasks | `Select at least one test task`. An empty `selected_task_ids` array or a blank ID in it fails field validation in the common envelope instead | Create |
+| 400 | `invalid_task_ids` | A selected task ID passes field validation but isn't recognized by the benchmark | `Unknown benchmark task IDs: ...` | Create |
+| 400 | `invalid_subset_size` | `selected_task_ids` is omitted and `subset_size` exceeds the combined size of the import's train and test pools | `subset_size must be between 1 and {n}` | Create |
+| 404 | `environment_not_found` | The replaced environment does not exist in this workspace | `Superseded environment not found` | Create |
+| 400 | `supersedes_benchmark_mismatch` | The replaced environment is not a locked release of the same benchmark | `Superseded environment must be a locked release of the same benchmark` | Create |
+| 404 | `benchmark_import_not_found` | No import with this ID in your workspace | `Benchmark import not found` | Read, check, fix, lock |
+| 409 | `benchmark_import_locked` | The import is already locked | `This benchmark import is already locked and immutable` | Check, fix, lock |
+| 409 | `parity_check_in_progress` | You request a parity check or a lock while a parity check runs. Wait for it to finish | `A parity check is already running for this benchmark import`, or on lock `Wait for the active parity check to complete before locking` | Check, lock |
+| 409 | `benchmark_lock_in_progress` | A lock is already running | `This benchmark import is currently locking`, or on lock `A lock job is already running for this benchmark import` | Check, lock |
+| 409 | `benchmark_job_in_progress` | You request a parity fix while a parity check or lock runs. Wait for it to finish | `A benchmark worker job is already in progress for this import` | Fix |
+| 409 | `no_parity_fix_available` | The import is unlocked, no check or lock is in progress, and `parity.mismatch.config_key` does not name a setting | `No parity mismatch fix is available for this benchmark import` | Fix |
+| 409 | `parity_not_matched` | The import doesn't meet the [lock's parity requirements](#lock-the-release) | As above | Lock |
+| 400 | `invalid_task_selection` | The import has no selected tasks | `Benchmark import has no selected tasks to lock` | Lock |
+| 503 | `benchmark_scheduler_unavailable` | The scheduler doesn't confirm the job started. `retryable` is `true`. [Read the import](#read-an-import) first. If the requested job started, follow its status. Retry only if the operation still needs to run | `Hosted harness scheduler is unavailable` | Check, fix, lock |
+
+Calls on a locked benchmark release's environment answer these:
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `benchmark_repeats_locked` | A run asks for an otherwise valid `trials` count that differs from the release's repeats |
+| 403 | `benchmark_test_only` | A caller allowed to select a split requests a train-split run on a test-only release |
+| 422 | `split_not_for_coding_agent` | A run with a coding-agent key specifies a split. Omit `split` when using this key |
+| 409 | `benchmark_release_immutable` | Unlocking, renaming or deleting the environment |
+| 409 | `benchmark_release_immutable` | When environment versioning is enabled: saving drafts with a `drafts` payload, or archiving or restoring a single scenario |
+| 404 | `versioning_disabled` | Archiving or restoring a single scenario when environment versioning is disabled |
+
+The Viewer refusal names the call's action:
+
+| Call | `{action}` text |
+|---|---|
+| Create | `import a public benchmark` |
+| Check | `run a benchmark parity check` |
+| Fix | `apply a benchmark parity fix` |
+| Lock | `lock a benchmark release` |
+
+## Keep exploring
+
+<CardGroup cols={2}>
+  <Card title="Import a public benchmark" icon="book" href="/docs/environments/guides/import-public-benchmarks">
+    The same steps in the dashboard
+  </Card>
+  <Card title="Lock versions" icon="shield" href="/docs/environments/guides/lock-versions#locked-benchmark-releases">
+    What a benchmark release freezes
+  </Card>
+  <Card title="Read run results" icon="chart-mixed" href="/docs/environments/guides/read-run-results">
+    Inspect a finished run's calls and verdicts
+  </Card>
+  <Card title="Agents API" icon="code" href="/docs/environments/reference/agents-api">
+    Authentication, the common error envelope and agent endpoints
+  </Card>
+</CardGroup>
