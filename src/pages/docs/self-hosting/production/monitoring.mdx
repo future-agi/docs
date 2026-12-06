@@ -39,13 +39,22 @@ On Distributed, the collector serves `/healthz` on its admin port, `127.0.0.1:94
 curl -s http://localhost:9464/healthz
 ```
 
-`/healthz` answers 503 only when the span counters `BatchesInserted` and `BatchesFailed` add up to more than 100 and `BatchesFailed` exceeds `BatchesInserted`. Its JSON body carries the insert counters. Read them together with the writer series below.
+`/healthz` answers 503 only when the span counters `BatchesInserted` and `BatchesFailed` add up to more than 100 and `BatchesFailed` exceeds `BatchesInserted`.
 
 Alert on a 503. Treat it as a signal about batch totals since start-up, not about which rows are in ClickHouse. If both an insert and its dead-letter write fail, the rows count as lost, but the batch does not count toward the 503 threshold. The endpoint can still answer 200.
 
-The collector's dead-letter file (in `futureagi_fi-collector-data`) can hold rows from an insert the collector could not confirm. ClickHouse may already have stored those rows, and nothing in the file marks them. Reconcile the dead-letter rows with ClickHouse before you replay the file.
+The JSON body carries the insert counters under `stats`. Read them together with the writer series below. Besides a 503, watch these:
 
-The same port serves Prometheus metrics at `/metrics`. It answers 200 even while `/healthz` answers 503:
+- `RowsDeadLettered`: span rows written to the dead-letter file.
+- `RowsUnencodable`: span rows that could not be JSON-encoded, such as one with a NaN or infinite number. Such rows are left out of their insert and dead-lettered together in one write, with those values as null and a `_dead_letter_reason` field naming the columns, while the other spans of the batch are sent as usual. Once that write succeeds, they also count in `RowsDeadLettered`. They never count as failed batches, so on their own they never cause a 503.
+- `DeadLetterWriteFailures`: writes to the dead-letter file that failed. One write can hold many rows.
+- `RowsLost`: span rows neither confirmed inserted nor kept in the dead-letter file.
+
+While `RowsLost` or `DeadLetterWriteFailures` is above zero, the body also carries `"degraded": true` and `degraded_reasons`, a list of `rows_lost` and/or `dead_letter_write_failures`. Without loss, both keys are absent. The counters are totals since the collector started, so the body stays degraded until the collector restarts. Lost rows never change the status code: it stays 200 unless more than half of over 100 batches failed.
+
+The collector's dead-letter file (in `futureagi_fi-collector-data`) can hold rows from an insert the collector could not confirm. ClickHouse may already have stored those rows, and nothing in the file marks them. Reconcile the dead-letter rows with ClickHouse before you replay the file. To replay the dead-letter file, see [Replay the dead-letter file](/docs/self-hosting/production/backups-restore#replay-the-dead-letter-file).
+
+The admin port also serves Prometheus metrics at `/metrics`, always with HTTP 200, even while `/healthz` answers 503. The series have no labels:
 
 ```bash
 curl -s http://localhost:9464/metrics
@@ -53,15 +62,18 @@ curl -s http://localhost:9464/metrics
 
 The writer series are totals since the collector started:
 
-| Series | What it counts |
-|---|---|
-| `fi_collector_writer_rows_accepted_total` | Span rows the collector accepts into its write queue. This count does not confirm that the exporter received a response or that ClickHouse stored the rows. A row counts here before its insert, and it is in no other counter until the queue drains. |
-| `fi_collector_writer_rows_inserted_total` | Span rows for which ClickHouse returned a successful insert response. With asynchronous inserts, that response means ClickHouse accepted the rows, not that it committed them. |
-| `fi_collector_writer_rows_dead_lettered_total` | Span rows written to the dead-letter file |
-| `fi_collector_writer_rows_lost_total` | Span rows in failed dead-letter writes. Actual loss can be lower: ClickHouse may have stored an unconfirmed insert, or the file may contain some lines from the failed write. |
-| `fi_collector_writer_dead_letter_write_failures_total` | Failed writes to the span dead-letter file. One write can hold many span rows. |
-| `fi_collector_writer_curated_rows_dead_lettered_total` | End-user, session and trace rows written to the curated dead-letter file |
-| `fi_collector_writer_curated_rows_lost_total` | End-user, session and trace rows whose insert and dead-letter write both failed |
+| Series | Type | What it counts |
+|---|---|---|
+| `fi_collector_writer_rows_accepted_total` | counter | Span rows the collector accepts into its write queue. This count does not confirm that the exporter received a response or that ClickHouse stored the rows. A row counts here before its insert, and it is in no other counter until the queue drains. |
+| `fi_collector_writer_rows_inserted_total` | counter | Span rows for which ClickHouse returned a successful insert response. With asynchronous inserts, that response means ClickHouse accepted the rows, not that it committed them. |
+| `fi_collector_writer_rows_dead_lettered_total` | counter | Span rows written to the dead-letter file |
+| `fi_collector_writer_dead_letter_write_failures_total` | counter | Writes to the dead-letter file that failed (one write can hold many rows). Always present |
+| `fi_collector_writer_rows_lost_total` | counter | Span rows in failed dead-letter writes. Always present. Actual loss can be lower: ClickHouse may have stored an unconfirmed insert, or the file may contain some lines from the failed write. |
+| `fi_collector_writer_curated_rows_dead_lettered_total` | counter | End-user, session and trace rows written to the curated dead-letter file |
+| `fi_collector_writer_curated_rows_lost_total` | counter | End-user, session and trace rows whose insert and dead-letter write both failed |
+| `fi_collector_start_time_seconds` | gauge | Process start, Unix seconds. Always present |
+| `fi_collector_usage_events_enabled` | gauge | 1 when usage events are written, 0 when they are off. Always present |
+| `fi_collector_usage_events_written_total`, `fi_collector_usage_events_dropped_total`, `fi_collector_usage_events_failed_total`, `fi_collector_usage_queue_depth` | counters, gauge | Usage events, only while they are on |
 
 The collector writes end-user, session and trace rows (the curated rows) to their own tables, apart from the spans. Each insert into one of these tables has a timeout. Within it, the collector can retry if a network error or timeout prevents it from receiving an HTTP status. It can also retry a `429` or `5xx` response. If ClickHouse returns `200` but the response body is incomplete, the collector does not retry, because the insert may have committed.
 
@@ -69,12 +81,29 @@ When the collector cannot confirm an insert of curated rows, it tries to save th
 
 Before you replay the curated file, check each row against the table named in its `_dead_letter_table`. Do not replay this file into `spans`.
 
-Alert on three counters:
+Alert on the two span loss counters and the curated row loss counter, with one rule per counter:
 
-- `fi_collector_writer_rows_lost_total` and `fi_collector_writer_dead_letter_write_failures_total`, for spans
-- `fi_collector_writer_curated_rows_lost_total`, for the curated file
+```yaml
+- alert: FiCollectorRowsLost
+  expr: increase(fi_collector_writer_rows_lost_total[5m]) > 0
+- alert: FiCollectorDeadLetterWriteFailures
+  expr: increase(fi_collector_writer_dead_letter_write_failures_total[5m]) > 0
+- alert: FiCollectorCuratedRowsLost
+  expr: increase(fi_collector_writer_curated_rows_lost_total[5m]) > 0
+```
 
-Alert when any of them increases. Also alert when any of them is greater than zero. That second rule catches a nonzero count on the first Prometheus scrape of a collector process.
+`increase()` needs two samples of a series. A pod that is already losing rows before its first scrape, for example one that starts during a rollout while ClickHouse is down, first appears with a counter above zero, so `increase()` reports nothing for that loss. Add a rule per counter on the raw value as well. It fires for new series too and, like the degraded body, keeps firing until the collector restarts:
+
+```yaml
+- alert: FiCollectorRowsLostSinceStart
+  expr: fi_collector_writer_rows_lost_total > 0
+- alert: FiCollectorDeadLetterWriteFailuresSinceStart
+  expr: fi_collector_writer_dead_letter_write_failures_total > 0
+- alert: FiCollectorCuratedRowsLostSinceStart
+  expr: fi_collector_writer_curated_rows_lost_total > 0
+```
+
+A `for:` clause does not close this gap for the `increase()` rules. Use it, if at all, on the raw-value rules.
 
 The collector accepts only uncompressed OTLP/gRPC messages. OTLP/HTTP accepts gzip. When the collector refuses a gRPC export for unsupported compression, it answers `UNIMPLEMENTED` and stores none of its spans. The `/healthz` body counts the refusal under `ingest.rejected` as `grpc/grpc_encoding/Unimplemented`. The collector also logs `OTLP request refused` with the reason `grpc_encoding`. It logs this line at most once a second, so the log is not a record of each request. On each `grpc_encoding` log line, `suppressed` counts the compression refusals omitted since the previous `grpc_encoding` line. To stop the refusals, turn off gRPC compression in the exporter, or send over OTLP/HTTP with gzip.
 
@@ -99,7 +128,7 @@ TOKEN=$(docker compose exec -T app printenv AGENTCC_ADMIN_TOKEN)   # Distributed
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8090/-/metrics
 ```
 
-After editing the config file, run `docker compose restart app` (Distributed: `agentcc-gateway`). The API serves no Prometheus endpoint. The collector serves its metrics on its admin port: see [Collector health](#collector-health). Watch the data stores with their own exporters.
+After editing the config file, run `docker compose restart app` (Distributed: `agentcc-gateway`). The API serves no Prometheus endpoint, and the collector's is described in [Collector health](#collector-health). Watch the data stores with their own exporters.
 
 ## PeerDB replication
 
