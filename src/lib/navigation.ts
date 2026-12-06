@@ -959,7 +959,6 @@ export const tabNavigation: NavTab[] = [
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
               { title: 'Evidence imports API', href: '/docs/environments/reference/evidence-imports-api' },
-              { title: 'Scenarios API', href: '/docs/environments/reference/scenarios-api' },
               { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
             ]
           },
