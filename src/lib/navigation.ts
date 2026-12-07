@@ -936,6 +936,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Build an environment', href: '/docs/environments/guides/build-an-environment' },
               { title: 'Use a ready environment with your agent', href: '/docs/environments/guides/use-a-ready-environment-with-your-agent' },
               { title: 'Customize a ready environment', href: '/docs/environments/guides/customize-a-ready-environment' },
+              { title: 'Import a public benchmark', href: '/docs/environments/guides/import-a-public-benchmark' },
               { title: 'Review the contract', href: '/docs/environments/guides/review-the-contract' },
               { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
               { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
@@ -956,6 +957,7 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Supported agents', href: '/docs/environments/reference/supported-agents' },
               { title: 'Ready environment catalog', href: '/docs/environments/reference/ready-environment-catalog' },
+              { title: 'Public benchmark catalog', href: '/docs/environments/reference/public-benchmark-catalog' },
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
               { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
