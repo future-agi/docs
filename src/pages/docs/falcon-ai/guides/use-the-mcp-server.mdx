@@ -102,13 +102,21 @@ async def main():
 asyncio.run(main())
 ```
 
+## Check a tracing project
+
+Use `get_project` with the project ID, or call `GET /tracer/project/{id}/`. The result includes `linked_agent`: an object with the agent's `id` and `name`, or `null` if no agent is linked.
+
+To check whether an Observe project contains traces, set `include_has_traces` to `true` in the tool call or REST query. The `has_traces` field is `true` if traces are present, `false` if the project is empty, or `null` if the check can't tell. The field is omitted when you don't request the check (the default) or the project isn't an Observe project.
+
+To see the linked agent for each Observe project in a list, use `GET /tracer/project/list_projects/?project_type=observe`. Each row includes the same nullable `linked_agent` field. The MCP tool `list_projects` calls `GET /tracer/project/`, not this list action.
+
 ## When a tool is missing
 
 For OAuth, a tool's group must be **both** enabled in the connection settings **and** granted to this client. `tools/list` omits tools outside that intersection. It also excludes tools disabled individually on the connection, unavailable on your deployment, or hidden because your organization's plan doesn't include them. Other plan-limited tools stay listed and return an `HTTP_402` error when called, so a tool in `tools/list` isn't proof that your plan includes that operation. Calling an omitted tool by name does not grant access: `tools/call` checks the same permissions before running it.
 
 | What you see | What to do |
 | --- | --- |
-| One IDE can list `list_projects`; another, authorized only for **Context & Navigation**, cannot. A direct call returns `FORBIDDEN` with `required_scope: observability` in the error details. | Start a new authorization from the second IDE. Select **Observability / Traces**, authorize, then request the tool list again. Changing a dashboard switch does not expand an existing access token. |
+| One IDE can list `list_projects`; another, authorized only for **Context & Navigation**, cannot. A direct call returns `FORBIDDEN` with `required_scope: observability` in the error details. | Start a new authorization from the second IDE. Select **Observability / Traces**, authorize, then request the tool list again. Dashboard changes do not add groups to a Streamable HTTP OAuth grant. With the legacy `/mcp/oauth/token/` endpoint, authorizing replaces the connection's **Tool Groups** with the groups you approve, and each token refresh takes its groups from the current **Tool Groups** settings. |
 | The IDE was granted observability, but a call returns `Tool is disabled: list_projects`. | Check **Tool Groups** for your user and workspace (Owner or Admin only). If the group is off, turn it on, save, and refresh the tool list. You do not need a broader grant if it already includes the group. |
 | A new group is absent after an upgrade, or `tools/list` is empty. | Existing connections keep their saved choices, even if all groups were off. The exception is Epoch: the upgrade that adds it turns it on for connections that already have Simulation enabled. Enable the group you need; if your client was never granted it, authorize again. Discovery only includes tools available on your deployment. |
 
@@ -155,22 +163,41 @@ For an agent in a GitHub repository, such as `acme/support-bot` (private reposit
 
 Reuse an `Idempotency-Key` only to retry the same `create_environment_build` request if you didn't receive the first response: it returns the build already started instead of starting another. `get_environment_build` reports the build's status and stage, so poll it until it pauses for design review or finishes.
 
-An environment built from a connected agent pauses at design review (`awaiting_approval`) before writing the world or scenarios. Review and edit the design before starting the billed build:
+An environment built from a connected agent can pause at design review (`awaiting_approval`) before writing the world or scenarios. Whether it pauses depends on how the agent was added and on your deployment. When a build doesn't pause, `get_environment_design_review` has no design to return. When it pauses, review and edit the design before starting the billed build:
 
 | Tool | What it does |
 |---|---|
-| `get_environment_design_review` | Return the proposed tables, tools, rules, use cases, actors, sources and pending edits |
+| `get_environment_design_review` | Return the proposed design with its status (`awaiting_approval`, `approved` or `discarded`), tables, tools, rules, use cases, actors, sources, pending edits and the `revision` that approval takes. Writes nothing |
 | `get_environment_design_impact` | Show which tools and rules depend on a table or tool before you remove it |
-| `edit_environment_design` | Remove a table, tool, rule or use case, or reword a rule |
+| `edit_environment_design` | Remove a table, tool, rule or use case by its ID, or reword a rule. At least one use case must stay |
 | `undo_environment_design_edit` | Undo one pending edit by its `edit_id` |
-| `retry_environment_design_source` | Retry reading a failed knowledge source attached to the design |
-| `remove_environment_design_source` | Remove a knowledge source from the design |
-| `approve_environment_design` | Approve the design (and any source review) and start the build |
-| `discard_environment_design` | Discard the unbuilt design |
+| `retry_environment_design_source` | Retry reading a failed knowledge source attached to the design. Use this when the selected files or Knowledge Base could not be prepared and there is no preview to review |
+| `remove_environment_design_source` | Remove a knowledge source from the design and read the rest again. With none left, the build is designed from the agent alone |
+| `approve_environment_design` | Approve the design (and any source review) and start the build. Pass the design review's `revision` as a top-level argument. If the build uses files or Knowledge Base sources, review them and pass their acceptance in `sources`, including the source review's `expected_revision` |
+| `discard_environment_design` | Discard the unbuilt design and delete the environment with it, even while the agent is still being read. Nothing is built |
 
-An environment designed from a description in builder chat uses the matching scratch design tools: `get_scratch_design_edits`, `get_scratch_design_impact`, `edit_scratch_design`, `undo_scratch_design_edit` and `approve_scratch_design`.
+If the revision is stale, read the review again. If the review reports `agent_changed: true`, discard the design and start a new build. If you omit `sources` when approving a design with selected files or Knowledge Base sources, `approve_environment_design` is refused with `design_sources_unreviewed`. Review the sources and submit the approval again.
+
+An environment designed from a description in builder chat uses the matching scratch design tools:
+
+| Tool | What it does |
+|---|---|
+| `get_scratch_design_edits` | Return the edits to the design the builder asks to approve, with its status, whether it takes edits, the longest rule allowed (`max_rule_chars`) and its revision. Writes nothing |
+| `edit_scratch_design` | Remove one item, or reword a rule within `max_rule_chars`. At least one use case must stay |
+| `get_scratch_design_impact` | Show the tools and rules that mention one record or tool |
+| `undo_scratch_design_edit` | Undo one edit by its `edit_id` |
+| `approve_scratch_design` | When the builder offers approval, check `accepted` in `get_scratch_design_edits`. If it's false, approve in chat instead. If it's true, settle any dependencies and pass the revision you reviewed to start the build. If the revision has changed, review the design again |
+
+For edits and impact checks, pass the item's `section` and its zero-based `index` in that section. Edit only the sections the builder offers for the proposal. These can include `records`, `tools`, `rules`, `people` or `use_cases`. Impact checks accept only `records` or `tools`.
 
 `cancel_environment_build` stops a build that is still running. A failed or canceled build whose design was already approved can be started again with `retry_environment_build` (resuming from the last completed step when possible, or starting over otherwise). A build whose design was never approved must be started again with `create_environment_build` using a fresh `Idempotency-Key` (reusing the previous key returns the existing failed or canceled build).
+
+Before calling `retry_environment_build`, check `status.retry_from` in `get_environment_build`. If it's null, you can't retry the build. As with design approval, a build whose sources were never accepted can't be retried. A retryable failure while reading the agent is the exception: it can be retried before approval. A retry makes model calls, so it may incur usage charges.
+
+| `retry_from` | What a retry does |
+|---|---|
+| `checks` | Resumes at the release checks, because the build already froze its world and scenarios |
+| `start` | Starts the build over. After a retryable failure to read the agent, it reads the agent and any selected sources again, then waits for design approval |
 
 ### Inspect and edit environments and scenarios
 
@@ -183,11 +210,13 @@ To look up an existing environment, get scenario IDs or edit scenarios after the
 
 ### Tag scenarios
 
-Tags organize scenarios for filtering and run selection without creating a new suite version. Use `list_harness_scenarios` to get scenario IDs first:
+Tags are free-text labels that organize scenarios for filtering and run selection without creating a new suite version. Use `list_harness_scenarios` to get scenario IDs first:
 
 - `list_environment_scenario_tags` lists every distinct tag carried by scenarios in the environment
 - `change_environment_scenario_tags` adds or removes tags across one or more scenarios
-- `set_scenario_tags` replaces every tag on one scenario
+- `set_scenario_tags` replaces every tag on one scenario. An empty list clears them
+
+A bulk change takes 1 to 1,000 `scenario_keys`, with up to 20 tags to add and 20 to remove. Supply at least one nonblank tag in `add` or `remove`. A tag is at most 64 characters. When you replace a scenario's tags or include tags in `add`, each affected scenario must end up with at most 20 tags. If a scenario already has more than 20, you can remove tags without getting down to 20 in one change.
 
 ### Run the environment and read the results
 
