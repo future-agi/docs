@@ -30,13 +30,17 @@ Agent Command Center supports rate limits at three levels: global, per-org, and 
 
 When both per-key and per-org RPM limits are set, the gateway returns `429` if either limit is reached.
 
+When you run more than one gateway replica, set `redis.enabled: true` and `redis.address` (a Redis instance that every replica connects to) in `config.yaml` so that the replicas count RPM against shared counters. Without Redis, each replica keeps its own counters, and per-key and per-org RPM limits apply to the requests each replica handles. Token (TPM) limits are always counted by each gateway replica separately, including when Redis is enabled.
+
 ### Configuration
+
+Creating an org config saves a new version of the organization's configuration and makes it the active version. The new version contains only the sections in the request; sections you leave out are not carried over from the active version. The SDK examples below are for initial setup of an organization with no configuration yet. For an organization that already has a configuration, start from its active configuration, change the `rate_limiting` section, and send every section in the new version.
 
 <Tabs items={["Dashboard", "Python (Agent Command Center SDK)", "TypeScript (Agent Command Center SDK)"]}>
 
 <Tab title="Dashboard">
 
-Go to **Agent Command Center > Rate Limits** in the Future AGI dashboard to set global and per-org limits.
+Go to **Agent Command Center > Rate Limits** in the Future AGI dashboard to set per-org limits. The global default RPM is set in `config.yaml`.
 
 Per-key limits are set when creating or editing a key in **Settings > API Keys**.
 
@@ -53,14 +57,15 @@ client = AgentCC(
     control_plane_url="https://api.futureagi.com",
 )
 
-# Set per-org rate limits
+# Initial setup: the new version contains only rate_limiting
 client.org_configs.create(
     org_id="your-org-id",
     config={
         "rate_limiting": {
             "enabled": True,
-            "global_rpm": 500,     # requests per minute for this org
-            "global_tpm": 100000,  # tokens per minute for each key in this org
+            "global_rpm": 500,     # requests per minute shared by all keys in this org
+            "global_tpm": 100000,  # default tokens per minute per key, per gateway replica,
+                                   # for keys without their own TPM limit
         }
     }
 )
@@ -79,13 +84,15 @@ const client = new AgentCC({
     controlPlaneUrl: "https://api.futureagi.com",
 });
 
+// Initial setup: the new version contains only rate_limiting
 await client.orgConfigs.create({
     orgId: "your-org-id",
     config: {
         rate_limiting: {
             enabled: true,
-            global_rpm: 500,
-            global_tpm: 100000,
+            global_rpm: 500,     // requests per minute shared by all keys in this org
+            global_tpm: 100000,  // default tokens per minute per key, per gateway replica,
+                                 // for keys without their own TPM limit
         },
     },
 });
@@ -114,27 +121,30 @@ auth:
 
 ### Response headers
 
-Every response includes rate limit headers:
+Responses to requests admitted under an RPM limit can include these headers. A rate-limit `429` can include a `Retry-After` header; when present, use it to schedule the retry.
 
 | Header | Description |
 |---|---|
 | `X-Ratelimit-Limit-Requests` | Maximum requests allowed per minute |
 | `X-Ratelimit-Remaining-Requests` | Requests remaining in the current window |
-| `X-Ratelimit-Reset-Requests` | Unix timestamp when the window resets |
+| `X-Ratelimit-Reset-Requests` | A number of seconds, relative to the response. Not a Unix timestamp. See the [headers reference](/docs/command-center/api/headers). |
 
 ### Error response (429)
 
-When a rate limit is exceeded:
+When an RPM limit is exceeded, the gateway returns `429` with a `Retry-After` header that gives the number of seconds to wait before retrying, for example `Retry-After: 30`:
 
 ```json
 {
   "error": {
-    "type": "rate_limit_exceeded",
-    "code": "rate_limit_exceeded",
-    "message": "Rate limit exceeded. Please retry after the window resets."
+    "message": "Rate limit exceeded. Please retry after 30 seconds.",
+    "type": "rate_limit_error",
+    "param": null,
+    "code": "rate_limit_exceeded"
   }
 }
 ```
+
+A refusal from a token (TPM) limit also has `type` `rate_limit_error` and a `Retry-After` header, with `code` `token_rate_limit_exceeded`.
 
 ### Retry logic
 
@@ -222,13 +232,15 @@ curl -i -X POST https://gateway.futureagi.com/v1/chat/completions \
 
 Set spending limits per org, per key, per user, or per model. Budgets can be daily, weekly, monthly, or total.
 
-On startup, the gateway requests a spend summary from the control plane for its default budget period. Once an organization's budget settings are loaded, the gateway can restore recorded spend for each org, user, or key budget that uses that period. The summary must start at the beginning of the current UTC budget window. The gateway matches per-key spend by key name.
+When budgets are enabled in the gateway's `config.yaml` (`budgets.enabled: true`) and `control_plane.url` is set, the gateway requests a spend summary from the control plane on startup for its default budget period (`budgets.default_period`, `monthly` if unset). Once an organization's budget settings are loaded, the gateway can restore recorded spend for each org, user, or key budget that uses that period. The summary must start at the beginning of the current UTC budget window. The gateway matches per-key spend by key name.
 
 | Setting | Description |
 |---|---|
 | `period` | `daily`, `weekly`, `monthly`, or `total` |
 | `limit` | USD amount |
 | `action` | `block` (hard limit, reject requests) or `warn` (soft limit, log warning) |
+
+As with rate limits, creating an org config replaces the active version, so the SDK examples below are for initial setup. For an organization that already has a configuration, start from its active configuration, change the `budgets` section, and send every section in the new version.
 
 <Tabs items={["Dashboard", "Python (Agent Command Center SDK)", "TypeScript (Agent Command Center SDK)"]}>
 
@@ -241,6 +253,7 @@ Go to **Agent Command Center > Budgets** in the Future AGI dashboard to set org-
 <Tab title="Python (Agent Command Center SDK)">
 
 ```python
+# Initial setup: the new version contains only budgets
 client.org_configs.create(
     org_id="your-org-id",
     config={
@@ -261,6 +274,7 @@ client.org_configs.create(
 <Tab title="TypeScript (Agent Command Center SDK)">
 
 ```typescript
+// Initial setup: the new version contains only budgets
 await client.orgConfigs.create({
     orgId: "your-org-id",
     config: {
@@ -291,17 +305,20 @@ budgets:
     action: block
 ```
 
-When a budget is exceeded with `action: block`, new requests return:
+When a budget is exceeded with `action: block`, new requests return `429` with `type` `rate_limit_error`. The `code` is `org_budget_exceeded` for a budget in the organization's config and `budget_exceeded` for a budget in the gateway's `config.yaml`:
 
 ```json
 {
   "error": {
-    "type": "budget_exceeded",
-    "code": "rate_limit_exceeded",
-    "message": "Organization monthly budget of $500.00 exceeded"
+    "message": "org budget exceeded: spent $500.00 of $500.00 monthly limit",
+    "type": "rate_limit_error",
+    "param": null,
+    "code": "org_budget_exceeded"
   }
 }
 ```
+
+A budget refusal lasts until the budget period resets or the limit is raised, so check `code` before retrying a `429`.
 
 ---
 
