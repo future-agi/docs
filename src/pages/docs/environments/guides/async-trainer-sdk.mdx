@@ -45,7 +45,7 @@ async def run_one() -> None:
 asyncio.run(run_one())
 ```
 
-Exiting the `async with` block without calling `ep.finish()` or cancelling the task still triggers `/delete_session`, and ungraded episodes report `usable=False` (`subgoal_mean(result)` returns `None` rather than `0.0`).
+Exiting the `async with` block without calling `ep.finish()` or cancelling the task still triggers `/delete_session`, and ungraded episodes report `usable=False` (`subgoal_mean(result)` returns `None` rather than `0.0`). Both `ep.call(tool, /, **arguments)` and its sync counterpart take `tool` as a positional-only parameter so tool payloads containing a `tool` key never collide and internal `_action_id` fields cannot be spoofed.
 
 ## Plug into TRL, veRL, or Tinker (`fi.alk.trainer_adapters`)
 
@@ -62,13 +62,19 @@ All three adapters share the same failure and concurrency rules in `fi.alk.train
 
 | Adapter module | Main entry points | Concurrency & error behavior |
 |---|---|---|
-| `fi.alk.trainer_adapters.trl` | `train_dataset`, `environment_factory` | `SessionGate.for_process(12)` raises `TrainerError(code="max_concurrent_sessions_exceeded")` immediately on a 13th concurrent claim to prevent single-thread deadlock |
-| `fi.alk.trainer_adapters.verl` | `FutureAgiAgentLoop` (`"futureagi"`), `compute_fi_grpo_advantage` (`"fi_grpo"`) | Splits the 12-session process cap across workers and drops unlabelled samples cleanly via `Dropped` |
-| `fi.alk.trainer_adapters.tinker` | `FutureAgiMessageEnv`, `FutureAgiEnvGroupBuilder`, `group_builders` | `FutureAgiEnvGroupBuilder.cleanup()` closes all group sessions even when a rollout truncates |
+| `fi.alk.trainer_adapters.trl` | `train_dataset`, `environment_factory` | `SessionGate.for_process(12)` raises `TrainerError(code="max_concurrent_sessions_exceeded")` immediately on a 13th concurrent claim; `get_reward()` re-raises fatal tool-call errors |
+| `fi.alk.trainer_adapters.verl` | `FutureAgiAgentLoop` (`"futureagi"`), `register_verl`, `AGENT_LOOP_CONFIG_PATH`, `compute_fi_grpo_advantage` (`"fi_grpo"`), `reward_fn` | Splits the 12-session process cap across workers, fails fast unless `algorithm.adv_estimator=fi_grpo`, and strips `<think>` / `<tool_call>` markup in `speech_tool` mode |
+| `fi.alk.trainer_adapters.tinker` | `FutureAgiMessageEnv`, `FutureAgiEnvGroupBuilder`, `group_builders` | Passes `system_prompt=` to `create_conversation_prefix_with_tools`, sends simulated person replies as `"user"`, strips `<think>` / `<tool_call>` markup, and cleans up all group sessions on truncation |
+
+### veRL 0.9.0 and Tinker configuration
+
+For **veRL 0.9.0**, register the loop and advantage estimator in Ray workers with `+ray_kwargs.ray_init.runtime_env.worker_process_setup_hook=fi.alk.trainer_adapters.verl.register_verl` (the leading `+` is required in Hydra) and point Hydra at `AGENT_LOOP_CONFIG_PATH` (the bundled `agent_loop_config.yaml`) with `default_agent_loop=futureagi`. `FutureAgiAgentLoop` fails fast unless `algorithm.adv_estimator=fi_grpo`, leaves `response_logprobs=None` when omitted, and supports conversational `speech_tool` and `reward_fn` rollouts.
+
+For **Tinker**, `FutureAgiMessageEnv` passes `system_prompt=` to `renderer.create_conversation_prefix_with_tools(...)`, feeds simulated person replies back as `"user"` messages, and strips reasoning (`<think>`) and unparsed `<tool_call>` markup before forwarding plain text to `speech_tool`.
 
 ### Classify failures and inspect task difficulty
 
-Use `classify(error)` to separate transient episode losses from fatal run errors, and `difficulty_report(attempts)` to track per-task pass rates across a batch:
+Use `classify(error, gate=gate)` to separate transient episode losses from fatal run errors, and `difficulty_report(attempts)` to track per-task pass rates across a batch. Transient mid-flight network errors and uncoded `502`/`503`/`504` responses drop as `Dropped("transport_error")`, bounded by `SessionGate`'s consecutive-drop breaker (`TrainerError` with `code="consecutive_drops_exceeded"`). Configuration, TLS/SSL, `400`/`401`/`403`/`404` errors, and coded `503 rl_admissions_closed` raise `TrainerError` immediately:
 
 ```python
 from fi.alk.trainer import EpisodeResult, TrainerError
