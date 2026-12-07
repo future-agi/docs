@@ -945,6 +945,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
               { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
+              { title: 'Read sandbox logs', href: '/docs/environments/guides/read-sandbox-logs' },
               { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
               { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
               { title: 'Manage agent versions', href: '/docs/environments/guides/manage-agent-versions' },
