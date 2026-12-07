@@ -30,41 +30,38 @@ Agent Command Center's routing layer distributes requests across multiple provid
 
 ### Configuration parameters
 
-These parameters appear in the JSON configuration blocks throughout this page.
+These keys go inside a routing policy's `config`. Durations are strings such as `"500ms"` or `"30s"`. A policy with any other key is refused with `400`.
 
-**Failover:**
+**Failover (`failover`):**
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `enabled` | boolean | Turn failover on or off |
-| `providers` | string[] | Ordered list of providers to try when one fails |
-| `failover_on` | number[] | HTTP status codes that trigger failover (e.g., 429, 500, 502, 503, 504) |
+| `max_attempts` | integer | Maximum number of providers to try |
+| `on_status_codes` | integer[] | Provider status codes that trigger failover (e.g., 429, 500, 502, 503, 504) |
+| `on_timeout` | boolean | Also fail over when a provider times out |
+| `per_attempt_timeout` | duration | Time limit for each attempt |
 
-**Retries:**
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `max_retries` | number | 2 | Maximum number of retry attempts before giving up |
-| `initial_backoff_ms` | number | 100 | Wait time (ms) before the first retry |
-| `max_backoff_ms` | number | 10000 | Upper limit on wait time between retries |
-| `backoff_multiplier` | number | 2 | Multiplier applied to backoff after each retry (e.g., 100ms → 200ms → 400ms) |
-
-**Circuit breaker:**
+**Retries (`retry`):**
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `enabled` | boolean | Turn circuit breaking on or off |
-| `error_threshold_percent` | number | Error rate (%) that trips the circuit open |
-| `min_requests` | number | Minimum request count before the error threshold is evaluated |
-| `open_duration_seconds` | number | How long (seconds) the circuit stays open before testing recovery |
-| `half_open_max_requests` | number | Number of trial requests allowed during the half-open recovery test |
+| `enabled` | boolean | Turn retries on or off |
+| `max_retries` | integer | Maximum number of retries per provider |
+| `initial_delay` | duration | Wait before the first retry |
+| `max_delay` | duration | Upper limit on the wait between retries |
+| `multiplier` | number | Factor applied to the wait after each retry |
+| `on_status_codes` | integer[] | Provider status codes that trigger a retry |
+| `on_timeout` | boolean | Also retry when a provider times out |
 
-**Timeouts:**
+**Model fallbacks and timeouts:**
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `request_timeout_seconds` | number | Maximum total time for the entire request (including retries and failovers) |
-| `provider_timeout_seconds` | number | Maximum time to wait for a single provider response |
+| `model_fallbacks` | object | Map from a model to the models to try instead, in order, e.g. `{"gpt-4o": ["gpt-4o-mini"]}` |
+| `model_timeouts` | object | Map from a model to its timeout, e.g. `{"gpt-4o": "30s"}` |
+
+Circuit breaking is a gateway setting: on a self-hosted gateway, set `routing.circuit_breaker` in `config.yaml` (see [Circuit breaking](#circuit-breaking)). A `circuit_breaker` block in a policy does not change the gateway's breakers.
 
 ---
 
@@ -83,7 +80,7 @@ These parameters appear in the JSON configuration blocks throughout this page.
 
 ## Configuring a routing strategy
 
-Active routing policies override the settings sent to the gateway without changing what you saved in **Gateway > Fallbacks**. For each setting, the first policy by name wins (ignoring case). Ties go to the higher version, then the lower policy ID.
+Active routing policies override the settings sent to the gateway without changing what you saved in **Gateway > Fallbacks**. For each setting, the policy whose name comes first alphabetically wins (ignoring case). Ties go to the higher version, then the lower policy ID.
 
 Fallback chains and timeouts are resolved per model, and access groups per group name. Failover and retry settings come from one source: the first policy that sets a value in that group, or the saved settings if none does. An empty block does not count; `enabled: false` does.
 
@@ -93,7 +90,7 @@ An automatic push skips an older policy whose configuration is no longer valid. 
   <Tab title="Dashboard">
 
     1. Go to **Agent Command Center > Routing** in the Future AGI dashboard
-    2. Select a strategy from the dropdown and configure provider weights, failover, retries, etc.
+    2. Select a strategy and configure routing settings
     3. Click **Save**
 
     **Fallbacks, retries, and circuit breaking:**
@@ -115,7 +112,7 @@ An automatic push skips an older policy whose configuration is no longer valid. 
     }
     ```
 
-    Use `GET /agentcc/routing-policies/` to list policies. To change a policy, post a new version with the same name. If the policy's `config` fails validation on creation or activation, the API returns `400` and leaves the previously active version unchanged.
+    Authenticate with your API key and secret key in the `X-Api-Key` and `X-Secret-Key` headers. Use `GET /agentcc/routing-policies/` to list policies. To change a policy, post a new version with the same name; `PUT` and `PATCH` return `400`. Activate a version with `POST /agentcc/routing-policies/{id}/activate/`, and push all active policies to the gateway with `POST /agentcc/routing-policies/sync/`. If the policy's `config` fails validation on creation or activation, the API returns `400` and leaves the previously active version unchanged.
 
     A successful save does not guarantee that the gateway received the change. Check `result.gateway_synced` in the response. If it is `false`, read `result.gateway_warning`.
   </Tab>
@@ -125,51 +122,44 @@ An automatic push skips an older policy whose configuration is no longer valid. 
 
 ## Failover
 
-Failover triggers on specific HTTP status codes and error conditions: 429 (rate limit), 5xx (server errors), timeouts, and connection errors. The providers array defines the failover order. When the primary provider fails, Agent Command Center automatically routes to the next provider in the list.
+Failover moves a request to another provider when the current one returns one of the listed status codes or, with `on_timeout`, times out.
 
 ```json
 {
   "failover": {
     "enabled": true,
-    "providers": ["openai", "anthropic", "gemini"],
-    "failover_on": [429, 500, 502, 503, 504]
+    "max_attempts": 3,
+    "on_status_codes": [429, 500, 502, 503, 504],
+    "on_timeout": true
   }
 }
 ```
-
-<Note>
-The providers array defines the failover order. Agent Command Center will attempt each provider in sequence until one succeeds.
-</Note>
 
 ---
 
 ## Retries
 
-Agent Command Center uses exponential backoff for retries. This means it waits progressively longer between each retry attempt. For example, 100ms, then 200ms, then 400ms. This gives struggling providers time to recover instead of flooding them with rapid retry requests.
-
-| Setting | Description | Default |
-|---------|-------------|---------|
-| max_retries | Maximum number of retry attempts | 2 |
-| initial_backoff_ms | Initial backoff duration in milliseconds | 100 |
-| max_backoff_ms | Maximum backoff duration in milliseconds | 10000 |
-| backoff_multiplier | Multiplier for exponential backoff | 2 |
+Retries resend a request to the same provider with exponential backoff: the wait starts at `initial_delay`, grows by `multiplier` after each retry, and never exceeds `max_delay`.
 
 ```json
 {
-  "retries": {
+  "retry": {
+    "enabled": true,
     "max_retries": 2,
-    "initial_backoff_ms": 100,
-    "max_backoff_ms": 10000,
-    "backoff_multiplier": 2
+    "initial_delay": "500ms",
+    "max_delay": "10s",
+    "multiplier": 2
   }
 }
 ```
+
+A policy that sets `failover` or `retry` supplies both groups, so if your policy sets only `failover`, add a `retry` block to keep retries on.
 
 ---
 
 ## Circuit breaking
 
-Circuit breaking stops sending requests to a provider that is failing repeatedly. After a cooldown, Agent Command Center tests the provider with a few trial requests. If those succeed, normal routing resumes. This prevents a single failing provider from degrading your entire application.
+Circuit breaking stops sending requests to a provider that is failing repeatedly. After a cooldown, Agent Command Center tests the provider with a few trial requests. If those succeed, normal routing resumes.
 
 The circuit breaker has three states:
 
@@ -179,33 +169,32 @@ The circuit breaker has three states:
 | Open | Requests rejected immediately, no calls to provider |
 | Half-Open | Limited requests allowed to test if provider recovered |
 
-```json
-{
-  "circuit_breaker": {
-    "enabled": true,
-    "error_threshold_percent": 50,
-    "min_requests": 10,
-    "open_duration_seconds": 60,
-    "half_open_max_requests": 3
-  }
-}
+On a self-hosted gateway, configure it in `config.yaml`:
+
+```yaml
+routing:
+  circuit_breaker:
+    enabled: true
+    failure_threshold: 5   # consecutive failures that open the circuit
+    success_threshold: 2   # successes in half-open that close it
+    cooldown: 30s          # time before the half-open test
 ```
 
 <Tip>
-Circuit breaking works seamlessly with failover. When a circuit opens, Agent Command Center automatically routes to the next available provider.
+Circuit breaking works with failover. When a circuit opens, Agent Command Center routes to the next available provider.
 </Tip>
 
 ---
 
 ## Timeouts
 
-Configure per-request and per-provider timeouts to prevent hanging requests.
+Set a timeout per model with `model_timeouts`:
 
 ```json
 {
-  "timeouts": {
-    "request_timeout_seconds": 30,
-    "provider_timeout_seconds": 25
+  "model_timeouts": {
+    "gpt-4o": "30s",
+    "o1": "300s"
   }
 }
 ```
@@ -300,7 +289,7 @@ You can also combine conditions with `$and`, `$or`, and `$not`:
 
 ### Gradual provider migration
 
-On a self-hosted gateway, set weights on the model's routing targets in `config.yaml`, not in a saved policy. For a gradual migration, use the `weighted` strategy and start with target weights of 90 for the existing provider and 10 for the new one. Increase the new provider's weight as you verify its responses.
+On a self-hosted gateway, set weights on the model's routing targets in `config.yaml`, not in a saved policy. For a gradual migration, set `routing.default_strategy: weighted` and give each entry under `routing.targets.<model>` a `provider` and a `weight`, starting with 90 for the existing provider and 10 for the new one. Increase the new provider's weight as you verify its responses.
 
 ### Cost optimization across tiers
 
