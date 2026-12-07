@@ -117,7 +117,134 @@ For OAuth, a tool's group must be **both** enabled in the connection settings **
 | A client using the legacy `/mcp/oauth/token/` endpoint receives HTTP `429` and `slow_down`. | Wait the number of seconds in `Retry-After` before retrying. Repeated invalid exchanges can cause a temporary lockout. The Streamable HTTP OAuth flow uses the advertised `/token` endpoint instead. |
 | The Python example receives HTTP `401` with `api_key_expired` or `Invalid credentials`. | Replace an expired key pair. For `Invalid credentials`, check that both keys belong to the same enabled pair. Use a workspace API key pair, not an ingest-only or coding-agent key. An ingest-only key can send spans to the collector but cannot authenticate to MCP. |
 
+## Test an agent in an environment
+
+Ask your assistant something like "Build an environment for the agent in `acme/support-bot` and run it", and the tools it calls come from the **Simulation** tool group, in the order below. Each tool's description on the server carries the exact request body, which your assistant reads before calling it. Building an environment and running it both make model calls and calls to your agent, which may incur usage charges, so check what the assistant is about to send before you let it build or run. [Build an environment](/docs/environments/guides/build-an-environment) walks through the same steps on the Environment page.
+
+<Note>
+The server never keeps sensitive values you pass to tools, such as `credential_values` for provider keys or `env_values` for agent environment variables, in its tool-call logs. It keeps only the key names. If one of these arguments is malformed, the error names the argument and the check it failed, never the value.
+</Note>
+
+### Build from a Vapi, Retell, LiveKit or phone agent
+
+- `find_connected_agent` checks whether a Vapi, Retell, Retell Chat or LiveKit agent is already connected in the workspace (skip this for a plain phone agent). If it's already connected, reuse its existing environment from `list_harness_environments`, or update it with `change_agent_version` and build from an existing agent version via `get_build_preflight` and `create_environment_build` instead of connecting it again
+- `preflight_environment_build` checks a new hosted or phone agent (verifying provider keys for hosted platforms) and lists each failed check with its fix. Build only when it reports `ready_to_submit`
+- `create_environment_build`, with the same body and a fresh UUID as `Idempotency-Key`, starts the build. When building from a hosted or phone payload, the build creates the agent and its first version itself
+
+For Vapi, Retell, Retell Chat and LiveKit agents, provider keys go in `credential_values`, such as `VAPI_API_KEY` for a Vapi assistant (a plain phone agent needs no provider keys). They're write-only: the preflight uses them for its check, the build stores them with the environment's first agent version, and neither returns them.
+
+Don't register the agent with `create_agent` first. `create_agent` only registers an agent, and an agent registered that way can't be built into an environment.
+
+### Build from a code agent
+
+For an agent in a GitHub repository, such as `acme/support-bot` (private repositories require the GitHub App connected in **Settings** > **Integrations**), or in a local folder you uploaded from the dashboard or CLI:
+
+- `get_agent_connect_availability` checks whether connecting code agents is turned on for the workspace
+- `scan_agent_source` reads the source, and `get_agent_scan` returns the agents it found, each with its subfolder, entry file and the names of the values its code reads
+- `connect_agent` connects the agent you pick and makes its first version. Pass the values its code needs in `env_values`
+- `get_agent_version` reports the version's check. Poll it until the check has passed; when a check fails and can be retried, `retry_agent_version` runs it again
+- `get_agent_reading` shows what the platform found in the code. Once you've reviewed it, `confirm_agent_found_check` confirms it, and only then can the agent be built
+- `get_build_preflight` reports whether a build from the version would be refused. Build only when it returns `ok`
+- `create_environment_build`, with the agent version body and a fresh UUID as `Idempotency-Key`, starts the build
+
+### Review the design and follow the build
+
+Reuse an `Idempotency-Key` only to retry the same `create_environment_build` request if you didn't receive the first response: it returns the build already started instead of starting another. `get_environment_build` reports the build's status and stage, so poll it until it pauses for design review or finishes.
+
+An environment built from a connected agent pauses at design review (`awaiting_approval`) before writing the world or scenarios. Review and edit the design before starting the billed build:
+
+| Tool | What it does |
+|---|---|
+| `get_environment_design_review` | Return the proposed tables, tools, rules, use cases, actors, sources and pending edits |
+| `get_environment_design_impact` | Show which tools and rules depend on a table or tool before you remove it |
+| `edit_environment_design` | Remove a table, tool, rule or use case, or reword a rule |
+| `undo_environment_design_edit` | Undo one pending edit by its `edit_id` |
+| `retry_environment_design_source` | Retry reading a failed knowledge source attached to the design |
+| `remove_environment_design_source` | Remove a knowledge source from the design |
+| `approve_environment_design` | Approve the design (and any source review) and start the build |
+| `discard_environment_design` | Discard the unbuilt design |
+
+An environment designed from a description in builder chat uses the matching scratch design tools: `get_scratch_design_edits`, `get_scratch_design_impact`, `edit_scratch_design`, `undo_scratch_design_edit` and `approve_scratch_design`.
+
+`cancel_environment_build` stops a build that is still running. A failed or canceled build whose design was already approved can be started again with `retry_environment_build` (resuming from the last completed step when possible, or starting over otherwise). A build whose design was never approved must be started again with `create_environment_build` using a fresh `Idempotency-Key` (reusing the previous key returns the existing failed or canceled build).
+
+### Inspect and edit environments and scenarios
+
+To look up an existing environment, get scenario IDs or edit scenarios after the build:
+
+- `list_harness_environments` lists the environments in your workspace with their IDs
+- `get_harness_environment` reads one environment's details
+- `list_harness_scenarios` lists an environment's scenarios with their IDs
+- `amend_environment_scenarios` edits an environment's scenarios after the build
+
+### Tag scenarios
+
+Tags organize scenarios for filtering and run selection without creating a new suite version. Use `list_harness_scenarios` to get scenario IDs first:
+
+- `list_environment_scenario_tags` lists every distinct tag carried by scenarios in the environment
+- `change_environment_scenario_tags` adds or removes tags across one or more scenarios
+- `set_scenario_tags` replaces every tag on one scenario
+
+### Run the environment and read the results
+
+- `get_environment_run_plan` shows the agent, environment and scenarios versions a run would use, and whether it can start. If it reports that the run can't start, resolve the blocker it reports (for example, finish or approve the build, or switch to a compatible agent version) and check again before calling `run_environment`
+- `run_environment` starts a run. Pass `scenario_ids` (picking matching scenarios from `list_harness_scenarios` when you want to run a tagged subset) to run selected scenarios, or leave `scenario_ids` out to run the whole suite
+- `list_run_calls` returns the run's status and one page of its calls. Poll it until the run finishes (or stops on failure or cancellation) before reading full analytics, and use `get_call_execution` to open one call with its transcript, tool calls and checks
+- `get_run_analytics` returns the finished run's summary, reliability, evaluations and failure breakdown
+
+For runs you started earlier, `list_environment_runs` lists one environment's runs, and `list_agent_runs` lists an agent's latest runs across all its environments: 5 unless you set `limit`, and at most 20. [Read run results](/docs/environments/guides/read-run-results) covers the same results on the run page.
+
+
+## Change an agent or an environment's versions
+
+### Manage an agent and its versions
+
+`update_agent` and `change_agent_version` both change an agent, but only `change_agent_version` makes a new version. These five tools manage an agent and its versions:
+
+- `update_agent` updates the agent itself, such as its name, description or observability, without making a version
+- `change_agent_version` creates a new version for a prompt or settings edit, a sync from the agent's branch or provider, a new upload, or updated values. Sending the same content again returns the version that already holds it
+- `set_production_version` sets which version is the agent's production version, the one a build uses by default. It's refused until the version's check has passed
+- `check_agent_version_compatibility` checks whether an agent version is compatible with an environment before you pin or run it; it's read-only and changes nothing
+- `discard_agent_version` sets a version aside so it's never built or made production. The production version can't be discarded
+
+### Inspect an agent version's code
+
+For a code agent connected from GitHub or an uploaded folder, five read tools inspect the stored files and compare versions:
+
+- `get_agent_version_code_tree` lists the files stored with a version, with sizes and file kinds
+- `get_agent_version_code_file` reads one file by relative path. Over MCP, `content` is capped at 2,000 characters; use `fagi agents versions code file` or the REST API when you need the full file
+- `list_agent_version_code_changes` lists changed files and prompt or model metadata against the parent or another version
+- `compare_agent_version_code` returns the file-level diff summary and line counts between two versions
+- `get_agent_version_code_patches` returns unified patches for the file paths you request
+
+### Manage an environment's versions
+
+An environment keeps its own agent, environment and scenarios versions. `list_environment_versions` lists them with the default of each, and three tools work on them:
+
+- `get_environment_version_diff` shows what one version changed, against its parent or against another version you name in `against`
+- `set_environment_default_version` makes a version the default, the one a run uses when it names none. Pass the current default as `expected_default_id`; if the default moved since you read it, the change is refused
+- `discard_environment_draft` throws away the unsaved changes to the environment or its scenarios
+
+In these tools, `piece` names the kind of version: `agent`, `environment` or `suite`, where `suite` is the scenarios. `discard_environment_draft` takes only `environment` or `suite`.
+
+
+## Tools that replaced the older simulation tools
+
+The current agent, environment and scenario tools replace the older agent version, scenario and simulation test tools. The server no longer lists the older ones, and a call to one is refused with `Tool not found`. If a prompt, skill or script of yours still names one, switch it over:
+
+| Older tool | Use instead |
+|---|---|
+| `create_agent_version` | `change_agent_version` |
+| `list_simulation_tests`, `get_simulation_test` | `list_harness_environments`, `get_harness_environment` (list or read environments) |
+| `create_simulation_test` | `create_environment_build`, after `preflight_environment_build` or `get_build_preflight` |
+| `list_scenarios`, `get_scenario` | `list_harness_scenarios` (list an environment's scenarios) |
+| `create_scenario`, `update_scenario` | The build writes the scenarios. Edit them with `amend_environment_scenarios` |
+| `run_simulation` | `run_environment` |
+| `get_test_execution` | `list_run_calls` |
+| `get_test_execution_analytics` | `get_run_analytics` |
+
 ## Next steps
 
 - [Debug traces from your IDE](/docs/cookbook/mcp/debug-traces-from-ide) once you have found your tracing project.
 - [Choose connector tools](/docs/falcon-ai/guides/choose-connector-tools) to control what Falcon can call on an external server instead.
+- [Build an environment](/docs/environments/guides/build-an-environment) in the dashboard, then run and read it with the tools above.
