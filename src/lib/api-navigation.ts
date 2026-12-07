@@ -1,5 +1,7 @@
 /**
- * Auto-generated API navigation from OpenAPI spec
+ * API navigation groups. Base groups originated from the OpenAPI spec; the
+ * Simulation Live View group is maintained by hand alongside existing curated
+ * groups and items.
  */
 
 export interface ApiNavItem {
@@ -275,6 +277,76 @@ export const apiNavigation: ApiNavGroup[] = [
       {
         "title": "Get call execution details",
         "href": "/docs/api/test-executions/getcallexecutiondetails",
+        "method": "GET"
+      }
+    ]
+  },
+  {
+    "title": "Simulation Live View",
+    "items": [
+      {
+        "title": "Get Live Run Snapshot",
+        "href": "/docs/api/live-view/get-live-run-snapshot",
+        "method": "GET"
+      },
+      {
+        "title": "List Live Run Events",
+        "href": "/docs/api/live-view/list-live-run-events",
+        "method": "GET"
+      },
+      {
+        "title": "Get Live Trial Evidence",
+        "href": "/docs/api/live-view/get-live-trial-evidence",
+        "method": "GET"
+      },
+      {
+        "title": "Stream Live Run Events",
+        "href": "/docs/api/live-view/stream-live-run-events",
+        "method": "GET"
+      },
+      {
+        "title": "Get Run Cost",
+        "href": "/docs/api/live-view/get-run-cost",
+        "method": "GET"
+      },
+      {
+        "title": "Get Resume Plan",
+        "href": "/docs/api/live-view/get-resume-plan",
+        "method": "GET"
+      },
+      {
+        "title": "Find Submitted Run",
+        "href": "/docs/api/live-view/find-submitted-run",
+        "method": "GET"
+      },
+      {
+        "title": "Get Run Share Link",
+        "href": "/docs/api/live-view/get-run-share-link",
+        "method": "GET"
+      },
+      {
+        "title": "Create Run Share Link",
+        "href": "/docs/api/live-view/create-run-share-link",
+        "method": "POST"
+      },
+      {
+        "title": "Revoke Run Share Link",
+        "href": "/docs/api/live-view/revoke-run-share-link",
+        "method": "DELETE"
+      },
+      {
+        "title": "Get Shared Run Report",
+        "href": "/docs/api/live-view/get-shared-run-report",
+        "method": "GET"
+      },
+      {
+        "title": "Create Run Group",
+        "href": "/docs/api/live-view/create-run-group",
+        "method": "POST"
+      },
+      {
+        "title": "Get Run Group",
+        "href": "/docs/api/live-view/get-run-group",
         "method": "GET"
       }
     ]

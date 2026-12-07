@@ -1,0 +1,186 @@
+---
+title: "Stream Live Run Events"
+description: "Subscribe to a run's live events over a WebSocket, authenticate with a subprotocol, and recover from gaps with the events endpoint"
+---
+
+Subscribe to server-pushed live events for a running simulation over WebSocket. Authenticated organization and workspace members, including viewers, can open a stream and pair it with [List Live Run Events](/docs/api/live-view/list-live-run-events) to recover any missed sequence numbers.
+
+## Connect
+
+Open a WebSocket connection to:
+
+```text
+wss://<platform-host>/ws/simulate/runs/{test_execution_id}/
+```
+
+You can append an optional `?workspace_id=<uuid>` query parameter to scope the connection to a specific active workspace in your organization. A blank, repeated, or malformed `workspace_id` closes the connection with code `1008`.
+
+The stream is server-to-client push only.
+
+## Authenticate
+
+Authenticate with a JWT by offering the `fi.auth.v1` and `bearer.<jwt>` WebSocket subprotocols:
+
+```javascript
+const platformHost = "<platform-host>";
+const testExecutionId = "11111111-1111-4111-8111-111111111111";
+const jwt = "<jwt>";
+
+const socket = new WebSocket(
+  `wss://${platformHost}/ws/simulate/runs/${testExecutionId}/`,
+  ["fi.auth.v1", `bearer.${jwt}`]
+);
+```
+
+<Warning>
+  Treat your JWT (`<jwt>`) as a secret. Never log it or pass it in URLs you share.
+</Warning>
+
+Query-string token authentication (`?token=<jwt>`) is ignored on `/ws/simulate/runs/` and rejected with close code `4401`. Always offer the `fi.auth.v1` and `bearer.<jwt>` subprotocols.
+
+This WebSocket accepts JWT authentication only. Integrations that authenticate with `X-Api-Key` and `X-Secret-Key` should poll [List Live Run Events](/docs/api/live-view/list-live-run-events) using its cursor instead.
+
+## Frames
+
+The server sends two JSON frame types: `event` and `resync`.
+
+### Event frame
+
+Each `event` frame wraps one live-view event item with the same shape and 13-type catalog as [List Live Run Events](/docs/api/live-view/list-live-run-events). `log` events are excluded.
+
+```json
+{
+  "type": "event",
+  "seq": 19,
+  "event": {
+    "seq": 19,
+    "type": "scenario_turn",
+    "at": "2026-12-04T10:15:31.200Z",
+    "scenario_key": "cancel-subscription__t1",
+    "payload": {}
+  }
+}
+```
+
+### Resync frame
+
+When the server asks the client to catch up over REST, it sends a `resync` frame:
+
+```json
+{
+  "type": "resync"
+}
+```
+
+### Client pings
+
+Send the plain text `ping` or the JSON object `{"type": "ping"}` to check connection liveness. The server replies with `{"type": "pong"}`. Any other client text or binary frame is ignored.
+
+### Redaction of live audio handles
+
+The server never sends Listen live URLs, LiveKit server origins, room names, or viewer tokens over WebSocket. `call_monitor` events arrive redacted (`{scenario_key, provider, expires_at, redacted: true}`). To fetch a Listen live handle for an active Vapi or LiveKit call, call [Get Live Trial Evidence](/docs/api/live-view/get-live-trial-evidence).
+
+## Stay in sync
+
+WebSocket delivery is an accelerator, not the source of truth. Because `seq` is a 1-based platform-assigned counter that stays contiguous across live-view events, gap detection is exact:
+
+- On initial connect, reconnect, a sequence gap (`frame.seq > lastSeq + 1`), or a `{"type": "resync"}` frame, call [List Live Run Events](/docs/api/live-view/list-live-run-events) with `?after=<last_seq>` (passing the cursor string verbatim), or call [Get Live Run Snapshot](/docs/api/live-view/get-live-run-snapshot) if you do not have a cursor yet
+- If the WebSocket cannot connect, fall back to polling [Get Live Run Snapshot](/docs/api/live-view/get-live-run-snapshot) every 3 seconds
+
+```javascript
+const platformHost = "<platform-host>";
+const testExecutionId = "11111111-1111-4111-8111-111111111111";
+const jwt = "<jwt>";
+const restHeaders = {
+  "X-Api-Key": "YOUR_API_KEY",
+  "X-Secret-Key": "YOUR_SECRET_KEY",
+};
+
+let lastSeq = 0;
+let cursor = "";
+
+function handleEvent(event) {
+  console.log(event.seq, event.type, event.scenario_key);
+}
+
+async function catchUp() {
+  if (!cursor) {
+    const snapshotResponse = await fetch(
+      `https://api.futureagi.com/simulate/v3/test-executions/${testExecutionId}/live/`,
+      { headers: restHeaders }
+    );
+    const snapshot = await snapshotResponse.json();
+    cursor = snapshot.cursor;
+    lastSeq = cursor ? Number(cursor) : 0;
+    return;
+  }
+
+  let hasMore = true;
+  while (hasMore) {
+    const eventsResponse = await fetch(
+      `https://api.futureagi.com/simulate/v3/test-executions/${testExecutionId}/live/events/?after=${encodeURIComponent(cursor)}`,
+      { headers: restHeaders }
+    );
+    const page = await eventsResponse.json();
+    for (const item of page.events) {
+      handleEvent(item);
+      lastSeq = item.seq;
+    }
+    if (page.cursor) {
+      cursor = page.cursor;
+    }
+    hasMore = page.has_more;
+  }
+}
+
+const socket = new WebSocket(
+  `wss://${platformHost}/ws/simulate/runs/${testExecutionId}/`,
+  ["fi.auth.v1", `bearer.${jwt}`]
+);
+
+socket.addEventListener("open", () => {
+  catchUp();
+});
+
+socket.addEventListener("message", (message) => {
+  const frame = JSON.parse(message.data);
+  if (frame.type === "resync") {
+    catchUp();
+    return;
+  }
+  if (frame.type !== "event") {
+    return;
+  }
+  if (frame.seq <= lastSeq) {
+    return;
+  }
+  if (frame.seq > lastSeq + 1) {
+    catchUp();
+    return;
+  }
+  handleEvent(frame.event);
+  lastSeq = frame.seq;
+  cursor = String(frame.seq);
+});
+```
+
+## Close codes
+
+| Code | Meaning | Client behavior |
+|---|---|---|
+| `4401` | Not signed in, JWT is missing or invalid, or `?token=` was used without the `fi.auth.v1` subprotocol | Do not retry |
+| `4001` | SAML session was refused on connect or revoked mid-connection | Do not retry |
+| `4403` | No access to the organization, workspace, or run on connect, or membership or run access was revoked mid-connection | Do not retry |
+| `1008` | Live View is off for the organization (on connect or turned off mid-connection), `test_execution_id` is invalid, or `workspace_id` is malformed | Do not retry |
+| `1011` | Temporary server error during connection setup (non-SAML setup errors close before `accept`, so browsers observe `1006`; when SAML validation is unavailable at connect, the server accepts first and then closes with `1011`, so browsers observe `1011`) or prolonged SAML validation outage mid-connection | Retry with backoff |
+
+## Dive deeper
+
+<CardGroup cols={2}>
+  <Card title="List Live Run Events" icon="list" href="/docs/api/live-view/list-live-run-events">
+    Catch up after a cursor and inspect the 13-type event catalog
+  </Card>
+  <Card title="Get Live Run Snapshot" icon="eye" href="/docs/api/live-view/get-live-run-snapshot">
+    Read run status, trial counts, banners, and per-trial state in one call
+  </Card>
+</CardGroup>
