@@ -1,0 +1,133 @@
+---
+title: "Blind test evaluations"
+description: "Score a policy checkpoint against held-out test tasks using the blind test evaluation API without leaking task prompts or grading criteria"
+---
+
+A **blind test evaluation** scores your model checkpoint against an environment's held-out `test` split and returns aggregate pass rates without exposing task prompts, transcripts, or judge criteria. This guide shows how to start an evaluation, poll for completion, interpret Wilson confidence intervals and coverage gates, and handle preflight retries, rate limits, and caps.
+
+<Note>
+Blind test evaluations require an `rl_trainer` API key (`X-Api-Key` and `X-Secret-Key` headers) and a locked or ready catalog environment that has `test` split tasks, such as `retail@retail_base`. Trainer episode endpoints reject `split="test"` with `403 test_split_refused`.
+</Note>
+
+## How blind evaluation works
+
+<Mermaid chart={`
+flowchart LR
+    T["Trainer<br/>(rl_trainer key)"] -->|"POST /evaluations"| P["Preflight check<br/>(HTTPS + model probe)"]
+    P -->|"unreachable"| F1(["failed: checkpoint_unreachable<br/>0 sandboxes"])
+    P -->|"429 Retry-After"| P
+    P -->|"200 OK"| Q["Test trial pool<br/>(up to 8 live sandboxes/org)"]
+    Q --> G["Grade conversations<br/>and aggregate"]
+    G -->|"graded / total >= 90%"| C1(["completed<br/>pass_rate + Wilson 95%"])
+    G -->|"graded / total < 90%"| C2(["completed<br/>coverage_too_low: true, pass_rate: null"])
+`} />
+
+Every trial runs in its own isolated sandbox copy and is graded against the held-out suite. Unlike [Run a simulation](/docs/environments/guides/run-a-simulation), the API never returns per-task breakdowns, conversation transcripts, or [evaluation criteria](/docs/environments/guides/add-evaluations).
+
+## Start a `policy_only` evaluation
+
+Send a `POST` request to `/simulate/api/rl/v1/evaluations` with an `Idempotency-Key` header, the target `env_name`, a `checkpoint_id` label, `trials` (`1` to `3` per test task), and your public `https://` OpenAI-compatible `policy` endpoint.
+
+```bash
+curl -sS -X POST "https://api.futureagi.com/simulate/api/rl/v1/evaluations" \
+  -H "Content-Type: application/json" \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -d '{
+    "env_name": "retail@retail_base",
+    "checkpoint_id": "ckpt-step-1200",
+    "mode": "policy_only",
+    "trials": 1,
+    "policy": {
+      "base_url": "https://your-checkpoint.example.com/v1",
+      "api_key": "'"$CHECKPOINT_API_KEY"'",
+      "model": "your-model-name"
+    }
+  }'
+```
+
+The endpoint returns `202 Accepted` with the initial counters (`waiting`, `running`, `graded`, `total`):
+
+```json
+{
+  "evaluation_id": "24ef123a-9875-47e7-81e6-1c3a70216934",
+  "env_name": "retail@retail_base",
+  "checkpoint_id": "ckpt-step-1200",
+  "mode": "policy_only",
+  "split": "test",
+  "state": "running",
+  "stop_reason": null,
+  "trials_per_task": 1,
+  "test_tasks": 30,
+  "total": 30,
+  "graded": 0,
+  "passed": 0,
+  "failed": 0,
+  "ungraded": 0,
+  "running": 0,
+  "waiting": 30,
+  "pass_rate": null,
+  "pass_rate_wilson_95": null,
+  "coverage_too_low": true,
+  "test_exposures": 1,
+  "reward_definition": "futureagi.reward.v1"
+}
+```
+
+<Tip>
+Reuse the same `Idempotency-Key` if a client request times out: repeating the exact payload returns `200 OK` with the original `evaluation_id`, while changing any field with the same key returns `409 idempotency_key_reused`. Repeating `(env_name, checkpoint_id)` with a new key while an evaluation is active or completed also deduplicates to the existing evaluation without burning a daily cap slot.
+</Tip>
+
+## Poll for results
+
+Poll `GET /simulate/api/rl/v1/evaluations/{evaluation_id}` until `state` becomes `completed`, `failed`, or `canceled`:
+
+```json
+{
+  "evaluation_id": "24ef123a-9875-47e7-81e6-1c3a70216934",
+  "env_name": "retail@retail_base",
+  "checkpoint_id": "ckpt-step-1200",
+  "mode": "policy_only",
+  "split": "test",
+  "state": "completed",
+  "stop_reason": null,
+  "trials_per_task": 1,
+  "test_tasks": 30,
+  "total": 30,
+  "graded": 30,
+  "passed": 20,
+  "failed": 10,
+  "ungraded": 0,
+  "running": 0,
+  "waiting": 0,
+  "ungraded_by": {},
+  "pass_rate": 0.6667,
+  "pass_rate_wilson_95": [0.4878, 0.8077],
+  "coverage_too_low": false,
+  "test_exposures": 1,
+  "reward_definition": "futureagi.reward.v1"
+}
+```
+
+When at least 90% of trials are graded, `coverage_too_low` is `false` and the response includes `pass_rate` and `pass_rate_wilson_95`. If more than 10% of trials fail to grade, `coverage_too_low` is `true` and both `pass_rate` and `pass_rate_wilson_95` stay `null` so partial runs are never misread as full scores.
+
+## Preflight, security, and blindness guarantees
+
+Before launching sandboxes, the evaluator runs a lightweight preflight against `policy.base_url`:
+
+| Check | Behavior | Status / code |
+|---|---|---|
+| Public HTTPS only | Rejects `http://`, loopback, and private or link-local metadata IPs without probing | `400 policy_invalid` / `policy_endpoint_private` |
+| Unreachable host | Fails before launching sandboxes (`0` sandboxes created) | `failed` (`stop_reason: checkpoint_unreachable`) |
+| `429` rate limit | Honors `Retry-After` and returns the trial to `pending` without failing the evaluation | Stays `running` (`ungraded: 0`) |
+| Key revoked mid-flight | Disabling the `rl_trainer` key cancels in-flight sessions and pending trials | `canceled` (`stop_reason: key_revoked`) |
+| Fixed test split | Rejects `task_specs`, `split`, unknown fields, or `trials` outside `1..3` | `400 evaluation_tasks_fixed` / `unknown_field` / `trials_invalid` |
+| Key scope | Rejects `coding_agent` keys and cross-organization `GET` lookups | `403 coding_agent_route_refused` / `404 evaluation_not_found` |
+| Blindness | Querying `/simulate/api/rl/v1/runs/{evaluation_id}/episodes` is denied | `404 run_not_found` |
+
+## Quotas and sandbox concurrency
+
+Each organization can hold up to `20` live sandboxes across training and evaluation, with up to `8` concurrent sandboxes reserved for test evaluation trials while training continues in parallel. Evaluations are also capped at `10` counted evaluations per 24 hours (`429 evaluation_daily_cap` with `retry_after` in seconds) and `50` per locked target.
+
+For training loops that run against the `train` split, see [Async trainer SDK](/docs/environments/guides/async-trainer-sdk) and [Understand environments](/docs/environments/concepts/understanding-environments).

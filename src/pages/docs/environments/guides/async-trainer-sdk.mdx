@@ -1,0 +1,94 @@
+---
+title: "Async trainer SDK"
+description: "Run concurrent training episodes against Future AGI environments with fi.alk.trainer_async and plug into TRL, veRL, or Tinker"
+---
+
+The **async trainer SDK** (`fi.alk.trainer_async`) and **trainer adapters** (`fi.alk.trainer_adapters`) let reinforcement learning frameworks run concurrent training episodes against [environments](/docs/environments/concepts/understanding-environments) without leaking sandboxes or turning ungraded failures into `0.0` rewards.
+
+<Note>
+Use an `rl_trainer` API key (`FI_API_KEY` and `FI_SECRET_KEY`). Training endpoints only serve `split="train"`; passing `split="test"` raises `TrainerError` (`403 test_split_refused`). To score held-out tasks, use [Blind test evaluations](/docs/environments/guides/blind-test-evaluations).
+</Note>
+
+## Install the SDK and optional adapter extras
+
+Install `agent-learning-kit` with the extra for your trainer (`trainer-trl`, `trainer-verl`, or `trainer-tinker`):
+
+```bash
+pip install "agent-learning-kit[trainer-trl]"
+# or trainer-verl / trainer-tinker
+```
+
+Importing `fi.alk.trainer_adapters.verl` or `fi.alk.trainer_adapters.tinker` without its extra raises an `ImportError` naming the exact extra to install.
+
+## Run an async episode (`fi.alk.trainer_async`)
+
+`async_tasks` lists task handles in the `train` split, and `async_episode` opens one isolated sandbox session, runs a background `/ping` keepalive loop, and guarantees cleanup via a shielded release path even if the `asyncio.Task` is cancelled mid-episode.
+
+```python
+import asyncio
+from fi.alk.trainer_async import async_episode, async_tasks
+
+async def run_one() -> None:
+    tasks = await async_tasks("retail@retail_base", split="train")
+    async with async_episode(
+        "retail@retail_base",
+        split="train",
+        index=0,
+        keepalive_seconds=60.0,
+    ) as ep:
+        system_prompt = await ep.prompt()
+        available_tools = await ep.tools()
+        # Drive your policy with ep.say(...) / ep.call(tool, args)
+        result = await ep.finish()
+        print(result.usable, result.graded, result.reward, result.sub_goals)
+
+asyncio.run(run_one())
+```
+
+Exiting the `async with` block without calling `ep.finish()` or cancelling the task still triggers `/delete_session`, and ungraded episodes report `usable=False` (`subgoal_mean(result)` returns `None` rather than `0.0`).
+
+## Plug into TRL, veRL, or Tinker (`fi.alk.trainer_adapters`)
+
+<Mermaid chart={`
+flowchart LR
+    A["Trainer batch<br/>(TRL / veRL / Tinker)"] --> G["SessionGate.for_process(12)<br/>(20 max/org minus 8 test)"]
+    G --> E["async_episode<br/>(split=train)"]
+    E -->|"graded"| R["subgoal_mean / reward"]
+    E -->|"ungraded / expired / lost"| D["Dropped<br/>(masked 0 advantage)"]
+    E -->|"401 / 403 / test_split / session_cancelled"| S(["RunStopped / TrainerError<br/>(halt training)"])
+`} />
+
+All three adapters share the same failure and concurrency rules in `fi.alk.trainer_adapters._core`:
+
+| Adapter module | Main entry points | Concurrency & error behavior |
+|---|---|---|
+| `fi.alk.trainer_adapters.trl` | `train_dataset`, `environment_factory` | `SessionGate.for_process(12)` raises `TrainerError(code="max_concurrent_sessions_exceeded")` immediately on a 13th concurrent claim to prevent single-thread deadlock |
+| `fi.alk.trainer_adapters.verl` | Agent loop & group-advantage estimator | Splits the 12-session process cap across workers and drops unlabelled samples cleanly via `Dropped` |
+| `fi.alk.trainer_adapters.tinker` | `MessageEnv`, `FutureAgiEnvGroupBuilder` | `FutureAgiEnvGroupBuilder.cleanup()` closes all group sessions even when a rollout truncates |
+
+### Classify failures and inspect task difficulty
+
+Use `classify(error)` to separate transient episode losses from fatal run errors, and `difficulty_report(attempts)` to track per-task pass rates across a batch:
+
+```python
+from fi.alk.trainer import EpisodeResult, TrainerError
+from fi.alk.trainer_adapters import Dropped, RunStopped, classify, difficulty_report, subgoal_mean
+
+# 1. Partial credit vs ungraded
+partial = subgoal_mean(EpisodeResult(reward=0.5, graded=True, status="completed", sub_goals={"g1": True, "g2": False}))  # 0.5
+ungraded = subgoal_mean(EpisodeResult(reward=0.0, graded=False, status="ungraded", sub_goals={}))  # None
+
+# 2. Fatal vs droppable errors
+try:
+    dropped = classify(TrainerError("expired", status=410, code="session_expired"))  # Dropped('session_expired')
+except (RunStopped, TrainerError):
+    raise  # 401/403/test_split_refused or 410 session_cancelled stops the run
+
+# 3. Hardest-first difficulty report (ungraded attempts count in attempts, not pass_rate)
+report = difficulty_report([
+    ("task-a", EpisodeResult(reward=0.0, graded=True, status="completed")),
+    ("task-a", EpisodeResult(reward=None, graded=False, status="ungraded")),
+])
+```
+
+For environment setup and contract rules, see [Build an environment](/docs/environments/guides/build-an-environment), [Contracts](/docs/environments/concepts/contracts), and [Scenarios & Trials](/docs/environments/concepts/scenarios-and-trials).

@@ -950,6 +950,8 @@ export const tabNavigation: NavTab[] = [
               { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
               { title: 'Manage agent versions', href: '/docs/environments/guides/manage-agent-versions' },
               { title: 'Sync a hosted agent', href: '/docs/environments/guides/sync-a-hosted-agent' },
+              { title: 'Blind test evaluations', href: '/docs/environments/guides/blind-test-evaluations' },
+              { title: 'Async trainer SDK', href: '/docs/environments/guides/async-trainer-sdk' },
             ]
           },
           {
