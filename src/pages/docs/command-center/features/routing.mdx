@@ -83,7 +83,13 @@ These parameters appear in the JSON configuration blocks throughout this page.
 
 ## Configuring a routing strategy
 
-<Tabs items={["Dashboard", "Python (Agent Command Center SDK)", "TypeScript (Agent Command Center SDK)"]}>
+Active routing policies override the settings sent to the gateway without changing what you saved in **Gateway > Fallbacks**. For each setting, the first policy by name wins (ignoring case). Ties go to the higher version, then the lower policy ID.
+
+Fallback chains and timeouts are resolved per model, and access groups per group name. Failover and retry settings come from one source: the first policy that sets a value in that group, or the saved settings if none does. An empty block does not count; `enabled: false` does.
+
+An automatic push skips an older policy whose configuration is no longer valid. A manual policy sync returns `400` instead, without sending changes.
+
+<Tabs items={["Dashboard", "Policy API"]}>
   <Tab title="Dashboard">
 
     1. Go to **Agent Command Center > Routing** in the Future AGI dashboard
@@ -96,59 +102,22 @@ These parameters appear in the JSON configuration blocks throughout this page.
     3. Toggle it on, set your values, and click **Save**
 
   </Tab>
-  <Tab title="Python (Agent Command Center SDK)">
-    ```python
-    from agentcc import AgentCC
+  <Tab title="Policy API">
+    Send `POST /agentcc/routing-policies/` to the control plane. Put routing settings inside `config`. This example sets a fallback model for `gpt-4o` and enables failover on a provider `429`:
 
-    client = AgentCC(
-        api_key="sk-agentcc-your-key",
-        base_url="https://gateway.futureagi.com",
-        control_plane_url="https://api.futureagi.com",
-    )
-
-    # Create a weighted routing policy
-    policy = client.routing.create(
-        name="Production routing",
-        strategy="weighted",
-        config={"weights": {"openai": 70, "anthropic": 30}},
-        description="70/30 split between OpenAI and Anthropic",
-    )
-
-    # List all routing policies
-    policies = client.routing.list()
-
-    # Update an existing policy
-    client.routing.update(
-        policy["id"],
-        strategy="least-latency",
-        config={"providers": ["openai", "anthropic", "gemini"], "failover_on": [429, 500, 502, 503, 504]},
-    )
+    ```json
+    {
+      "name": "Production routing",
+      "config": {
+        "failover": { "enabled": true, "on_status_codes": [429] },
+        "model_fallbacks": { "gpt-4o": ["gpt-4o-mini"] }
+      }
+    }
     ```
-  </Tab>
-  <Tab title="TypeScript (Agent Command Center SDK)">
-    ```typescript
-    import { AgentCC } from "@futureagi/agentcc";
 
-    const client = new AgentCC({
-      apiKey: "sk-agentcc-your-key",
-      baseUrl: "https://gateway.futureagi.com",
-      controlPlaneUrl: "https://api.futureagi.com",
-    });
+    Use `GET /agentcc/routing-policies/` to list policies. To change a policy, post a new version with the same name. If the policy's `config` fails validation on creation or activation, the API returns `400` and leaves the previously active version unchanged.
 
-    const policy = await client.routing.create({
-      name: "Production routing",
-      strategy: "weighted",
-      config: { weights: { openai: 70, anthropic: 30 } },
-      description: "70/30 split between OpenAI and Anthropic",
-    });
-
-    const policies = await client.routing.list();
-
-    await client.routing.update(policy.id, {
-      strategy: "least-latency",
-      config: { providers: ["openai", "anthropic", "gemini"], failoverOn: [429, 500, 502, 503, 504] },
-    });
-    ```
+    A successful save does not guarantee that the gateway received the change. Check `result.gateway_synced` in the response. If it is `false`, read `result.gateway_warning`.
   </Tab>
 </Tabs>
 
@@ -245,40 +214,24 @@ Configure per-request and per-provider timeouts to prevent hanging requests.
 
 ## Example: High-availability setup
 
-This configuration combines weighted routing, failover, retries, and circuit breaking for a production setup:
+This policy configures provider failover, retries on routed targets, and a fallback model:
 
 ```json
 {
   "name": "Production HA",
-  "strategy": "weighted",
   "config": {
-    "weights": {
-      "openai": 60,
-      "anthropic": 30,
-      "gemini": 10
-    },
     "failover": {
       "enabled": true,
-      "providers": ["openai", "anthropic", "gemini"],
-      "failover_on": [429, 500, 502, 503, 504]
+      "on_status_codes": [429, 500, 502, 503, 504]
     },
-    "retries": {
-      "max_retries": 2,
-      "initial_backoff_ms": 100,
-      "max_backoff_ms": 10000,
-      "backoff_multiplier": 2
-    },
-    "circuit_breaker": {
+    "retry": {
       "enabled": true,
-      "error_threshold_percent": 50,
-      "min_requests": 10,
-      "open_duration_seconds": 60,
-      "half_open_max_requests": 3
+      "max_retries": 2,
+      "initial_delay": "100ms",
+      "max_delay": "10s",
+      "multiplier": 2
     },
-    "timeouts": {
-      "request_timeout_seconds": 30,
-      "provider_timeout_seconds": 25
-    }
+    "model_fallbacks": { "gpt-4o": ["gpt-4o-mini"] }
   }
 }
 ```
@@ -347,22 +300,7 @@ You can also combine conditions with `$and`, `$or`, and `$not`:
 
 ### Gradual provider migration
 
-Migrate from one provider to another without a big-bang switch. Start with 10% traffic to the new provider and increase over time:
-
-```json
-{
-  "name": "Gradual migration to Anthropic",
-  "strategy": "weighted",
-  "config": {
-    "weights": {
-      "openai": 90,
-      "anthropic": 10
-    }
-  }
-}
-```
-
-Increase the Anthropic weight over days or weeks. If issues arise, dial it back immediately.
+On a self-hosted gateway, set weights on the model's routing targets in `config.yaml`, not in a saved policy. For a gradual migration, use the `weighted` strategy and start with target weights of 90 for the existing provider and 10 for the new one. Increase the new provider's weight as you verify its responses.
 
 ### Cost optimization across tiers
 
@@ -392,24 +330,17 @@ routing:
 
 ### Rate limit absorption
 
-Spread load across providers so a single rate limit doesn't block your application:
+If a provider returns `429` for a chat completion, the gateway can try another model. List the fallback models in the order you want the gateway to try them, and use models available on your gateway:
 
 ```json
 {
   "name": "Rate limit absorption",
-  "strategy": "round-robin",
   "config": {
-    "providers": ["openai", "anthropic", "gemini"],
-    "failover": {
-      "enabled": true,
-      "providers": ["openai", "anthropic", "gemini"],
-      "failover_on": [429, 500, 502, 503, 504]
-    }
+    "failover": { "enabled": true, "on_status_codes": [429] },
+    "model_fallbacks": { "gpt-4o": ["claude-sonnet-4-6", "gemini-2.0-pro"] }
   }
 }
 ```
-
-When OpenAI rate-limits you, traffic automatically shifts to Anthropic and Gemini.
 
 ---
 
