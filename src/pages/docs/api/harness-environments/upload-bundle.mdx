@@ -12,13 +12,13 @@ description: "Upload a locally built, certified environment bundle as multipart 
     bundle_artifact_id: "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
     digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     source_digest: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
-    generator_version: "1"
+    generator_version: "2"
   }}
   responseStatus={201}
   responseStatusText="Created"
 />
 
-Use this endpoint to send the platform an environment bundle you already built and certified on your machine. `alk harness auto --on platform` calls it when you choose a bundle. It uploads the bundle, then starts a build whose source has `kind` set to `bundle`. See [Run on the platform](/docs/sdk/agent-learning-kit/platform-runs).
+Use this endpoint to send the platform an environment bundle you already built and certified on your machine. `alk harness auto --on platform --path ./returns-agent` calls it when you choose a bundle for a new environment, after uploading agent source. See [Run on the platform](/docs/sdk/agent-learning-kit/platform-runs) for secret confirmations and the submission order.
 
 <ApiSection title="Authentication">
   <ParamField name="X-Api-Key" type="API Key" required>
@@ -35,9 +35,9 @@ Use this endpoint to send the platform an environment bundle you already built a
   <ParamField body="file" type="file" required>
     The environment authoring archive, as a `.tar.gz` file. It must contain `contract.json` at the top level and `environment-bundle/manifest.json` with `schema_version` set to `futureagi.environment-bundle.v2`. Every other file under `environment-bundle/` must be listed in the manifest with a matching `sha256` and `size`; `manifest.json` and `runtime-validation.json` need not be listed. The archive must not have a top-level `runs/` or `generic-harness/` folder.
 
-    The default size limit is 200 MiB. The unpacked archive may hold at most 200,000 files, 1,000,000 entries and 512 MiB. A larger upload is refused with `422` and the error code `bundle_too_large`.
+    `HARNESS_BUNDLE_UPLOAD_MAX_BYTES` limits the compressed upload to 200 MiB (209,715,200 bytes) by default. `HARNESS_BUNDLE_UPLOAD_MAX_INFLATED_BYTES` limits total unpacked file bytes, defaults to the compressed limit, and cannot exceed it. The archive may hold at most 200,000 regular files and 1,000,000 entries, including directories. Exceeding any limit returns `422` with `bundle_too_large`.
 
-    The platform removes every `runtime-validation.json` file before it stores the bundle.
+    Before storage, the platform removes every file named `runtime-validation.json`, plus the root-level `scenario-proofs.json`, `proofs.json`, and `coverage.json` files. Uploaded proofs do not replace platform certification.
   </ParamField>
 </ApiSection>
 
@@ -46,6 +46,35 @@ Use this endpoint to send the platform an environment bundle you already built a
   <ResponseField name="digest" type="string">The bundle digest from the manifest, in the form `sha256:` followed by 64 hex characters.</ResponseField>
   <ResponseField name="source_digest" type="string">The source digest from the manifest provenance, as 64 hex characters.</ResponseField>
   <ResponseField name="generator_version" type="string">The bundle generator version from the manifest provenance. The build checks this version, not the upload.</ResponseField>
+</ApiSection>
+
+<ApiSection title="Create a build from the uploaded bundle">
+  Upload the agent source through `POST /simulate/api/harness-jobs/sources/` and keep its returned `source_id`. A bundle build needs both that ID as `source.archive_artifact_id` and the bundle upload's `bundle_artifact_id` as `source.bundle_artifact_id`, even though the bundle archive already contains authoring files.
+
+  Send `POST /simulate/api/harness-jobs/` with both authentication headers, `Content-Type: application/json`, and an `Idempotency-Key`. Replace the example key with a fresh UUID for each distinct build and reuse it only to retry the same request. Replace both artifact IDs with IDs from uploads in the same organization and workspace:
+
+  ```bash
+  curl --request POST 'https://api.futureagi.com/simulate/api/harness-jobs/' \
+    --header "X-Api-Key: $FI_API_KEY" \
+    --header "X-Secret-Key: $FI_SECRET_KEY" \
+    --header 'Content-Type: application/json' \
+    --header 'Idempotency-Key: 8d50db4f-c91d-4cd8-86f0-a7aba0eb23e6' \
+    --data '{
+      "source": {
+        "kind": "bundle",
+        "bundle_artifact_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+        "archive_artifact_id": "f7a8b9c0-d1e2-4356-889a-bcdef0123456"
+      },
+      "agent": {"connector": "auto"},
+      "artifacts": {"level": "full"},
+      "scenario_count": 10,
+      "metadata": {"agent_name": "ridgeline-returns"}
+    }'
+  ```
+
+  A successful create returns `202`. Add your agent's declared credentials in `credential_values` or `agent.secret_refs` when needed. For the dashboard workflow, see [Build an environment](/docs/environments/guides/build-an-environment).
+
+  Generator compatibility is checked when you create the build, not when you upload. The default accepted generator version is `"2"`. An unsupported version returns `409` with `error: "bundle_version_mismatch"`, `expected` as a list of accepted strings (for example, `["2"]`), and `got` as the uploaded version string. ALK prints `Bundle version mismatch` and retries with the agent source as a fresh build.
 </ApiSection>
 
 <ApiSection title="Errors">
@@ -67,11 +96,15 @@ Use this endpoint to send the platform an environment bundle you already built a
     The bundle was refused. The `error` field is one of:
 
     - `bundle_too_large`: the upload or the unpacked archive is over the limit.
-    - `bundle_unsafe_path`: the archive could not be read, or it holds an unsafe member such as an absolute path, a `..` path, or a symbolic link.
-    - `bundle_unexpected_path`: the archive contains a `runs/` or `generic-harness/` folder.
+    - `bundle_archive_invalid`: the archive is malformed or cannot be read as a `.tar.gz` archive.
+    - `bundle_unsafe_path`: an unsafe archive member, such as an absolute path, a `..` path, a symbolic or hard link, a device, or a duplicate file path.
+    - `bundle_unexpected_path`: an archive member has the top-level path `runs` or `generic-harness`.
     - `bundle_authoring_missing`: `contract.json` is missing.
     - `bundle_schema_unsupported`: `environment-bundle/manifest.json` is missing, is not valid JSON, or is not a `futureagi.environment-bundle.v2` manifest.
     - `bundle_file_mismatch`: the manifest digest, provenance, or file list does not match the files in the archive.
     - `bundle_unlisted_file`: a file under `environment-bundle/` is not listed in the manifest.
+  </ParamField>
+  <ParamField name="429" type="Too Many Requests">
+    The per-user bundle-upload limit is 6 requests per minute. Wait for the number of seconds in the `Retry-After` header before retrying.
   </ParamField>
 </ApiSection>
