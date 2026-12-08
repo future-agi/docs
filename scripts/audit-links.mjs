@@ -20,6 +20,8 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { integrationNavigation } from '../src/lib/integrations.mjs';
+import { sdkReferenceNavigation } from '../src/lib/sdk-reference.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -68,6 +70,16 @@ for (const { file, regex } of [
     if (!navHrefs.has(match[1])) navHrefs.set(match[1], `${path.basename(file)}:${lineNum}`);
   }
 }
+
+// Dynamic catalog links (integrations & Platform SDK reference) are imported into navigation.ts.
+function addCatalogLinks(items, label) {
+  for (const item of items) {
+    if (item.href && !navHrefs.has(item.href)) navHrefs.set(item.href, label);
+    if (item.items) addCatalogLinks(item.items, label);
+  }
+}
+addCatalogLinks(integrationNavigation, 'integrations.mjs');
+addCatalogLinks(sdkReferenceNavigation.items, 'sdk-reference.mjs');
 
 // Pages hidden on purpose: `unlisted: true` in frontmatter, or listed in nav-hidden.json.
 function pageFile(route) {

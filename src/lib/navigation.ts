@@ -7,6 +7,8 @@
  */
 
 import { filterNavigation, isHiddenRoute } from './hidden-routes.mjs';
+import { integrationNavigation } from './integrations.mjs';
+import { sdkReferenceNavigation } from './sdk-reference.mjs';
 
 export interface NavItem {
   title: string;
@@ -865,6 +867,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Concepts',
             items: [
               { title: 'Understanding Environments', href: '/docs/environments/concepts/understanding-environments' },
+              { title: 'Ready environments', href: '/docs/environments/concepts/ready-environments' },
+              { title: 'Agents & versions', href: '/docs/environments/concepts/agents-and-versions' },
               { title: 'Contracts', href: '/docs/environments/concepts/contracts' },
               { title: 'Scenarios & Trials', href: '/docs/environments/concepts/scenarios-and-trials' },
               { title: 'Chat orchestration', href: '/docs/environments/concepts/chat-orchestration' },
@@ -874,23 +878,34 @@ export const tabNavigation: NavTab[] = filterNavigation([
           {
             title: 'Guides',
             items: [
+              { title: 'Connect your agent', href: '/docs/environments/guides/connect-your-agent' },
               { title: 'Build an environment', href: '/docs/environments/guides/build-an-environment' },
+              { title: 'Review the design', href: '/docs/environments/guides/review-the-design' },
+              { title: 'Use a ready environment with your agent', href: '/docs/environments/guides/use-a-ready-environment-with-your-agent' },
+              { title: 'Customize a ready environment', href: '/docs/environments/guides/customize-a-ready-environment' },
               { title: 'Review the contract', href: '/docs/environments/guides/review-the-contract' },
               { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
               { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
               { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
+              { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
               { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
               { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
               { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
+              { title: 'Manage agent versions', href: '/docs/environments/guides/manage-agent-versions' },
+              { title: 'Sync a hosted agent', href: '/docs/environments/guides/sync-a-hosted-agent' },
             ]
           },
           {
             title: 'References',
             items: [
               { title: 'Supported agents', href: '/docs/environments/reference/supported-agents' },
+              { title: 'Ready environment catalog', href: '/docs/environments/reference/ready-environment-catalog' },
+              { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
+              { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
+              { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
             ]
           },
           {
@@ -1001,122 +1016,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
     groups: [
       {
         group: 'Integrations',
-        items: [
-          { title: 'Overview', href: '/docs/integrations' },
-          { title: 'Omega', href: '/docs/integrations/omega', badge: 'New' },
-          { title: 'OpenTelemetry (OTLP)', href: '/docs/integrations/opentelemetry' },
-          {
-            title: 'LLM Providers',
-            items: [
-              { title: 'OpenAI', href: '/docs/integrations/traceai/openai' },
-              { title: 'Anthropic', href: '/docs/integrations/traceai/anthropic' },
-              { title: 'AWS Bedrock', href: '/docs/integrations/traceai/bedrock' },
-              { title: 'Vertex AI', href: '/docs/integrations/traceai/vertexai' },
-              { title: 'Google GenAI', href: '/docs/integrations/traceai/google_genai' },
-              { title: 'Google ADK', href: '/docs/integrations/traceai/google_adk' },
-              { title: 'Groq', href: '/docs/integrations/traceai/groq' },
-              { title: 'MistralAI', href: '/docs/integrations/traceai/mistralai' },
-              { title: 'Together AI', href: '/docs/integrations/traceai/togetherai' },
-              { title: 'Ollama', href: '/docs/integrations/traceai/ollama' },
-              { title: 'Cerebras', href: '/docs/integrations/traceai/cerebras' },
-              { title: 'Cohere', href: '/docs/integrations/traceai/cohere' },
-              { title: 'DeepSeek', href: '/docs/integrations/traceai/deepseek' },
-              { title: 'Fireworks AI', href: '/docs/integrations/traceai/fireworks' },
-              { title: 'Hugging Face', href: '/docs/integrations/traceai/huggingface' },
-              { title: 'MiniMax', href: '/docs/integrations/traceai/minimax' },
-              { title: 'vLLM', href: '/docs/integrations/traceai/vllm' },
-              { title: 'xAI', href: '/docs/integrations/traceai/xai' },
-              { title: 'Portkey', href: '/docs/integrations/traceai/portkey' },
-            ]
-          },
-          {
-            title: 'Frameworks & Agents',
-            items: [
-              { title: 'LangChain', href: '/docs/integrations/traceai/langchain' },
-              { title: 'LangGraph', href: '/docs/integrations/traceai/langgraph' },
-              { title: 'LlamaIndex', href: '/docs/integrations/traceai/llamaindex' },
-              { title: 'LlamaIndex Workflows', href: '/docs/integrations/traceai/llamaindex-workflows' },
-              { title: 'LiteLLM', href: '/docs/integrations/traceai/litellm' },
-              { title: 'CrewAI', href: '/docs/integrations/traceai/crewai' },
-              { title: 'AutoGen', href: '/docs/integrations/traceai/autogen' },
-              { title: 'Haystack', href: '/docs/integrations/traceai/haystack' },
-              { title: 'DSPy', href: '/docs/integrations/traceai/dspy' },
-              { title: 'OpenAI Agents', href: '/docs/integrations/traceai/openai_agents' },
-              { title: 'Smol Agents', href: '/docs/integrations/traceai/smol_agents' },
-              { title: 'Instructor', href: '/docs/integrations/traceai/instructor' },
-              { title: 'PromptFlow', href: '/docs/integrations/traceai/promptflow' },
-              { title: 'Guardrails', href: '/docs/integrations/traceai/guardrails' },
-              { title: 'MCP', href: '/docs/integrations/traceai/mcp' },
-              { title: 'Mastra', href: '/docs/integrations/traceai/mastra' },
-              { title: 'Vercel AI SDK', href: '/docs/integrations/traceai/vercel' },
-              { title: 'A2A', href: '/docs/integrations/traceai/a2a' },
-              { title: 'Agno', href: '/docs/integrations/traceai/agno' },
-              { title: 'BeeAI', href: '/docs/integrations/traceai/beeai' },
-              { title: 'Claude Agent SDK', href: '/docs/integrations/traceai/claude-agent-sdk' },
-              { title: 'Pydantic AI', href: '/docs/integrations/traceai/pydantic-ai' },
-              { title: 'Strands Agents', href: '/docs/integrations/traceai/strands' },
-            ]
-          },
-          {
-            title: 'Vector Databases',
-            items: [
-              { title: 'Chroma', href: '/docs/integrations/traceai/chromadb' },
-              { title: 'LanceDB', href: '/docs/integrations/traceai/lancedb' },
-              { title: 'Milvus', href: '/docs/integrations/traceai/milvus' },
-              { title: 'MongoDB Atlas', href: '/docs/integrations/traceai/mongodb' },
-              { title: 'pgvector', href: '/docs/integrations/traceai/pgvector' },
-              { title: 'Pinecone', href: '/docs/integrations/traceai/pinecone' },
-              { title: 'Qdrant', href: '/docs/integrations/traceai/qdrant' },
-              { title: 'Redis', href: '/docs/integrations/traceai/redis' },
-              { title: 'Weaviate', href: '/docs/integrations/traceai/weaviate' },
-            ]
-          },
-          {
-            title: 'Voice & Realtime',
-            items: [
-              { title: 'LiveKit', href: '/docs/integrations/traceai/livekit' },
-              { title: 'Pipecat', href: '/docs/integrations/traceai/pipecat' },
-            ]
-          },
-          {
-            title: 'Java',
-            items: [
-              { title: 'Overview', href: '/docs/integrations/traceai/java' },
-              { title: 'Spring Boot', href: '/docs/integrations/traceai/spring-boot' },
-              { title: 'OpenAI', href: '/docs/integrations/traceai/java/openai' },
-              { title: 'Anthropic', href: '/docs/integrations/traceai/java/anthropic' },
-              { title: 'AWS Bedrock', href: '/docs/integrations/traceai/java/bedrock' },
-              { title: 'Cohere', href: '/docs/integrations/traceai/java/cohere' },
-              { title: 'Pinecone', href: '/docs/integrations/traceai/java/pinecone' },
-              { title: 'LLM Providers', href: '/docs/integrations/traceai/java/llm-providers' },
-              { title: 'Vector Databases', href: '/docs/integrations/traceai/java/vector-databases' },
-              { title: 'Frameworks', href: '/docs/integrations/traceai/java/frameworks' },
-            ]
-          },
-          {
-            title: 'Other',
-            items: [
-              { title: 'n8n', href: '/docs/integrations/traceai/n8n' },
-            ]
-          },
-          {
-            title: 'Import Traces',
-            items: [
-              { title: 'Langfuse', href: '/docs/integrations/import/langfuse' },
-            ]
-          },
-          {
-            title: 'Export & Alerts',
-            items: [
-              { title: 'Datadog', href: '/docs/integrations/export/datadog' },
-              { title: 'PostHog', href: '/docs/integrations/export/posthog' },
-              { title: 'Mixpanel', href: '/docs/integrations/export/mixpanel' },
-              { title: 'PagerDuty', href: '/docs/integrations/export/pagerduty' },
-              { title: 'Cloud Storage', href: '/docs/integrations/export/cloud-storage' },
-              { title: 'Message Queues', href: '/docs/integrations/export/message-queues' },
-            ]
-          },
-        ]
+        items: integrationNavigation
       }
     ]
   },
@@ -1295,6 +1195,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
         icon: 'code',
         items: [
           { title: 'SDK Overview', href: '/docs/sdk' },
+          { title: 'Client Lifecycle', href: '/docs/sdk/client-lifecycle' },
           {
             title: 'List of SDKs',
             items: [
@@ -1305,12 +1206,23 @@ export const tabNavigation: NavTab[] = filterNavigation([
           },
         ]
       },
+      // Generated from the SDK repository; one page per resource.
+      sdkReferenceNavigation,
+      {
+        group: 'Agent Learning Kit',
+        icon: 'flask',
+        items: [
+          { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
+          { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
+        ]
+      },
       {
         group: 'Evaluation',
         icon: 'chart',
         items: [
           { title: 'Overview', href: '/docs/sdk/evals' },
           { title: 'Running Evaluations', href: '/docs/sdk/evals/evaluate' },
+          { title: 'Saved Runs and Regression Tests', href: '/docs/sdk/agent-learning-kit/eval-suites' },
           { title: 'AutoEval', href: '/docs/sdk/evals/autoeval' },
           { title: 'LLM-as-Judge', href: '/docs/sdk/evals/llm-judge' },
           { title: 'Guardrails', href: '/docs/sdk/evals/guardrails-module' },
@@ -1394,6 +1306,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
         icon: 'gauge',
         items: [
           { title: 'Overview', href: '/docs/sdk/optimization' },
+          { title: 'Optimize from a manifest', href: '/docs/sdk/agent-learning-kit/optimization-manifests' },
         ]
       },
       {
@@ -1431,6 +1344,58 @@ export const tabNavigation: NavTab[] = filterNavigation([
           { title: 'Overview', href: '/docs/sdk/protect' },
         ]
       }
+    ]
+  },
+  {
+    tab: 'CLI',
+    icon: 'zap',
+    href: '/docs/cli',
+    groups: [
+      {
+        group: 'CLI',
+        icon: 'zap',
+        items: [
+          { title: 'Overview', href: '/docs/cli' },
+          { title: 'Quickstart', href: '/docs/cli/quickstart' },
+          { title: 'Install and auth', href: '/docs/cli/install-and-auth' },
+          {
+            title: 'Observe and evaluate',
+            items: [
+              { title: 'Tracing', href: '/docs/cli/tracing' },
+              { title: 'Datasets', href: '/docs/cli/datasets' },
+              { title: 'Evals', href: '/docs/cli/evals' },
+              { title: 'Prompts and gateway', href: '/docs/cli/prompts-and-gateway' },
+            ]
+          },
+          {
+            title: 'Simulate',
+            items: [
+              { title: 'Simulate quickstart', href: '/docs/cli/simulate-quickstart' },
+              { title: 'Agents', href: '/docs/cli/agents' },
+              { title: 'Environments', href: '/docs/cli/environments' },
+              { title: 'Scenarios, suites and personas', href: '/docs/cli/scenarios-suites-and-personas' },
+              { title: 'Runs', href: '/docs/cli/runs' },
+              { title: 'Epoch', href: '/docs/cli/epoch' },
+              { title: 'Actors and evaluations', href: '/docs/cli/actors-and-evaluations' },
+            ]
+          },
+          {
+            title: 'Automate',
+            items: [
+              { title: 'Coding agents', href: '/docs/cli/coding-agents' },
+              { title: 'Skills', href: '/docs/cli/skills' },
+              { title: 'Settings as code', href: '/docs/cli/settings-as-code' },
+            ]
+          },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'Configuration and output', href: '/docs/cli/configuration-and-output' },
+              { title: 'Call any endpoint', href: '/docs/cli/api' },
+            ]
+          },
+        ]
+      },
     ]
   },
   {
@@ -1534,9 +1499,11 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'List Test Runs', href: '/docs/api/run-tests/listruntests' },
               { title: 'Create Run Test', href: '/docs/api/run-tests/createruntest' },
               { title: 'Get Test Run Details', href: '/docs/api/run-tests/getruntestdetails' },
+              { title: 'Update Run Test Components', href: '/docs/api/run-tests/updatetestcomponents' },
               { title: 'Delete Test Run', href: '/docs/api/run-tests/deleteruntest' },
               { title: 'Execute Run Test', href: '/docs/api/run-tests/executeruntest' },
               { title: 'Get Test Executions', href: '/docs/api/run-tests/gettestexecutions' },
+              { title: 'List Call Executions', href: '/docs/api/run-tests/getcallexecutions' },
               { title: 'Get Test Scenarios', href: '/docs/api/run-tests/gettestscenarios' },
               { title: 'Get Eval Summary', href: '/docs/api/run-tests/getevalsummary' },
               { title: 'Compare Eval Summaries', href: '/docs/api/run-tests/compareevalsummaries' },
@@ -2096,10 +2063,11 @@ const productItems: (MenuItem | undefined)[] = [
     id: 'sdk-api',
     item: 'SDKs and API',
     icon: 'code',
-    description: 'Python and TypeScript SDKs, REST API reference',
+    description: 'Python and TypeScript SDKs, CLI, and REST API reference',
     lifecycle: 'products',
     tabs: [
       makeTab('SDK reference', tabNavigation.find((t) => t.tab === 'SDK')?.groups ?? []),
+      makeTab('CLI', [platformGroup('CLI', 'CLI')]),
       makeTab('API reference', [platformGroup('API', 'API Reference')]),
     ],
   }),
