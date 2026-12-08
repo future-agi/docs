@@ -35,12 +35,14 @@ const envId = "YOUR_ENVIRONMENT_ID";
   </Tab>
 </Tabs>
 
-The TypeScript client has the same methods under `client.simulation`, named in camelCase (`actors.setLimits`, `executions.listCalls`), with the keyword arguments passed as one object. The longer blocks below show both.
+The TypeScript client has the same methods under `client.simulation`, named in camelCase (`actors.setLimits`, `scenarios.validationStatus`, `executions.listCalls`), with keyword arguments passed as one object (`id` instead of `new_id` on `actors.validate` and `actors.create`, and `idempotencyKey` on `environments.run`).
 
 ## Add an actor to the draft
 
 An **actor** is someone in a scenario besides your agent and the caller, such as a manager who approves refunds. Changes to actors go into the environment's **draft**, its unsaved changes. Runs keep using the saved version until you save the draft, so trying a change never affects a run in progress.
 
+<Tabs>
+  <Tab title="Python">
 ```python
 actors = client.simulation.environments.actors
 
@@ -52,6 +54,22 @@ if check.problems:
     raise SystemExit(check.problems)
 actors.create(env_id, changes=new, new_id="dana_brooks", expected_revision=cast.revision)
 ```
+  </Tab>
+  <Tab title="TypeScript">
+```ts
+const actors = client.simulation.environments.actors;
+
+const cast = await actors.list(envId);
+const nextActor = { name: "Dana Brooks", role: "Store manager", side: "world" };
+
+const check = await actors.validate(envId, { op: "create", changes: nextActor, id: "dana_brooks" });
+if (check.problems?.length) {
+  throw new Error(JSON.stringify(check.problems));
+}
+await actors.create(envId, { changes: nextActor, id: "dana_brooks", expected_revision: cast.revision });
+```
+  </Tab>
+</Tabs>
 
 `side` is `world` for someone who acts on your agent's data, such as a manager who approves, or `caller` for someone with the caller, such as a partner in the chat. `validate` says what a create, change or removal would do, writing nothing and costing nothing. It names the field at fault, such as an ID with a hyphen (actor IDs take lowercase letters, digits and underscores). Pass `expected_revision` from the last `list`, so a draft someone else changed in the meantime is refused instead of overwritten.
 
@@ -60,7 +78,7 @@ The other actor methods follow the same pattern:
 - `actors.get(env_id, "dana_brooks")`: what one actor sees and may do, and what it never sees
 - `actors.update` and `actors.delete`: change or remove one actor. A scenario that includes an actor blocks its removal
 - `actors.set_limits(env_id, limits={"max_active": 3})`: replace the cast's limits. A limit you leave out takes the default for the environment's channel, voice or chat
-- `actors.accept_unresolved`: accept the cast as written for one point the builder, the agent that built the environment, couldn't turn into an actor. Name the point as `list` returns it under `unresolved`
+- `actors.accept_unresolved`: accept the cast as written for a policy point listed under `unresolved` in `actors.list` (for example, a point you would otherwise resolve under **Needs your decision** in [Review the contract](/docs/environments/guides/review-the-contract))
 
 ## Validate the draft
 
@@ -120,6 +138,8 @@ let review = await startValidation();
 
 Each validation makes model calls, so this loop validates at most three times:
 
+<Tabs>
+  <Tab title="Python">
 ```python
 tries = 1
 while True:
@@ -133,6 +153,27 @@ while True:
     else:
         break
 ```
+  </Tab>
+  <Tab title="TypeScript">
+```ts
+let tries = 1;
+let listed: Awaited<ReturnType<typeof drafts.list>>;
+let state: string;
+while (true) {
+  listed = await drafts.list(envId);
+  state = listed.validation?.state ?? "unavailable";
+  if (state === "validating") {
+    await new Promise((done) => setTimeout(done, 20_000));
+  } else if (["retry", "outdated", "superseded"].includes(state) && tries < 3) {
+    review = await startValidation();
+    tries += 1;
+  } else {
+    break;
+  }
+}
+```
+  </Tab>
+</Tabs>
 
 When the state is `ready` or `check_unavailable`, save the candidates. The save becomes the environment's new default version, and `name` labels it in the version history. Sending the same `idempotency_key` twice saves once.
 
@@ -154,15 +195,17 @@ if state in ("ready", "check_unavailable"):
   </Tab>
   <Tab title="TypeScript">
 ```ts
-await drafts.save(envId, {
-  candidates: {
-    environment_version_id: listed.candidates.environment_version_id,
-    suite_version_id: listed.candidates.suite_version_id,
-  },
-  expected_review_digest: review.review_digest,
-  name: "Add Dana Brooks",
-  idempotency_key: "add-dana-brooks",
-});
+if (state === "ready" || state === "check_unavailable") {
+  await drafts.save(envId, {
+    candidates: {
+      environment_version_id: listed.candidates?.environment_version_id,
+      suite_version_id: listed.candidates?.suite_version_id,
+    },
+    expected_review_digest: review.review_digest,
+    name: "Add Dana Brooks",
+    idempotency_key: "add-dana-brooks",
+  });
+}
 ```
   </Tab>
 </Tabs>
@@ -171,6 +214,8 @@ await drafts.save(envId, {
 
 With `unavailable`, there are no candidates. Save the draft itself instead: name each **piece** you changed (`environment` here, since actors belong to the environment, or `suite` for scenario changes) and its `expected_parent_id`, the saved version the draft was made from, as `drafts.list` returns it. A save on top of a version that has moved since is refused.
 
+<Tabs>
+  <Tab title="Python">
 ```python
 if state == "unavailable":
     drafts.save(
@@ -181,6 +226,20 @@ if state == "unavailable":
 elif state not in ("ready", "check_unavailable"):
     raise SystemExit(f"Not saved: {state}")
 ```
+  </Tab>
+  <Tab title="TypeScript">
+```ts
+if (state === "unavailable") {
+  await drafts.save(envId, {
+    drafts: [{ piece: "environment", expected_parent_id: listed.environment?.parent_id }],
+    idempotency_key: "add-dana-brooks",
+  });
+} else if (state !== "ready" && state !== "check_unavailable") {
+  throw new Error(`Not saved: ${state}`);
+}
+```
+  </Tab>
+</Tabs>
 
 ## Prove one scenario again (optional)
 
@@ -188,6 +247,8 @@ Validating the draft proves the scenarios against your changed cast. To prove na
 
 A scenario is named by its **key**, its identifier such as `refund-needs-manager-approval`, shown on its row in a run's results. Use your own scenario's key in place of the placeholder below.
 
+<Tabs>
+  <Tab title="Python">
 ```python
 scenarios = client.simulation.environments.scenarios
 key = "YOUR_SCENARIO_KEY"
@@ -200,6 +261,23 @@ while True:
     time.sleep(20)
 print(status.proved, "of", status.total, "proved")
 ```
+  </Tab>
+  <Tab title="TypeScript">
+```ts
+const scenarios = client.simulation.environments.scenarios;
+const key = "YOUR_SCENARIO_KEY";
+
+const started = await scenarios.validate(envId, { keys: [key] });
+let status: Awaited<ReturnType<typeof scenarios.validationStatus>>;
+while (true) {
+  status = await scenarios.validationStatus(envId, { job_id: started.job_id! });
+  if (status.state !== "validating") break;
+  await new Promise((done) => setTimeout(done, 20_000));
+}
+console.log(status.proved, "of", status.total, "proved");
+```
+  </Tab>
+</Tabs>
 
 If fewer are proved than you named, read why on the scenario's **Status** in the app, fix the scenario or your agent, and validate again. A run plays only proved scenarios.
 
@@ -214,10 +292,20 @@ These are useful alongside it:
 
 **Run readiness** says whether a **pairing**, one agent version with one environment and suite version, is ready to run. Leave a version out to use the environment's default, or pass one, such as `agent_version_id="..."`:
 
+<Tabs>
+  <Tab title="Python">
 ```python
 report = client.simulation.environments.readiness.get(env_id, keys=[key], trials=1)
 print(report.answer.kind, report.blockers)
 ```
+  </Tab>
+  <Tab title="TypeScript">
+```ts
+const report = await client.simulation.environments.readiness.get(envId, { keys: [key], trials: 1 });
+console.log(report.answer?.kind, report.blockers);
+```
+  </Tab>
+</Tabs>
 
 | Answer | What it means | What to do |
 |---|---|---|
@@ -261,12 +349,19 @@ const run = await client.simulation.environments.run(envId, {
   idempotencyKey: "after-adding-dana",
 });
 
-let rows: any[] = [];
+let rows: Array<{ id: string; scenario: string; outcome: string }> = [];
 while (true) {
   rows = [];
-  for await (const row of client.simulation.executions.listCalls(run.test_execution_id)) rows.push(row);
-  if (rows.length >= run.total_calls && rows.every((row) => row.outcome)) break;
+  for await (const row of client.simulation.executions.listCalls(run.test_execution_id!)) {
+    rows.push(row as { id: string; scenario: string; outcome: string });
+  }
+  if (rows.length >= (run.total_calls ?? 0) && rows.every((row) => row.outcome)) break;
   await new Promise((done) => setTimeout(done, 30_000));
+}
+
+for (const row of rows) {
+  console.log(row.scenario, row.outcome);
+  const call = await client.simulation.calls.get(row.id);
 }
 ```
   </Tab>
@@ -278,6 +373,8 @@ Each row is one call, one trial of one scenario, with its `outcome` once it has 
 
 When your agent is a multi-agent app, a coordinator that hands work to other agents, `calls.workers` returns which participants acted in one call and what each did, read from the traces your app sent. While the traces are still arriving it returns `pending` and `next_read_at`, so read it again then:
 
+<Tabs>
+  <Tab title="Python">
 ```python
 while True:
     workers = client.simulation.calls.workers(row["id"])
@@ -285,13 +382,39 @@ while True:
         break
     time.sleep(30)
 ```
+  </Tab>
+  <Tab title="TypeScript">
+```ts
+for (const row of rows) {
+  while (true) {
+    const workers = await client.simulation.calls.workers(row.id);
+    if (!workers || !workers.pending) break;
+    await new Promise((done) => setTimeout(done, 30_000));
+  }
+}
+```
+  </Tab>
+</Tabs>
 
-For a call that handed nothing to another agent, it returns `None`.
+For a call that handed nothing to another agent, it returns `None` in Python (`null` or empty in TypeScript).
+
+## From MCP
+
+You can drive the same workflow from your IDE with the [Future AGI MCP server](/docs/falcon-ai/guides/use-the-mcp-server). Enable the **simulation** tool group under **Settings** > **MCP Server** > **Tool Groups** first, then ask your assistant to run the steps in order:
+
+1. `list_harness_environments` and `get_harness_environment` to find your environment and its ID, or `create_environment_build` to start a new environment builder job (may incur usage charges)
+2. `list_environment_actors`, `validate_environment_actor`, and `create_environment_actor` to check and add an actor in the draft (`get_environment_actor`, `update_environment_actor`, `delete_environment_actor`, `set_environment_actor_limits`, and `accept_environment_actor_unresolved` cover the other actor changes)
+3. `list_environment_drafts`, `review_environment_drafts`, `validate_environment_drafts` (makes model calls; see the Usage page in the app), and `save_environment_drafts` to prove and save the draft
+4. `validate_environment_scenarios` (makes model calls; poll `get_scenario_validation`), `archive_environment_scenario`, and `restore_environment_scenario` to manage scenario proofs and lifecycle
+5. `get_environment_readiness` and `recheck_environment_readiness` (makes model calls when checking an uncertified pairing) to check that a run will start
+6. `get_environment_run_plan`, `run_environment` (may incur usage charges), `get_call_execution`, and `get_call_workers` to preview, run, and inspect calls
 
 ## The whole script
 
-<Accordion title="Every section except the optional ones, in one Python file">
+<Accordion title="Every section except the optional ones, in Python or TypeScript">
 
+<Tabs>
+  <Tab title="Python">
 ```python
 import time
 from fi import Client
@@ -374,7 +497,107 @@ while True:
     time.sleep(30)
 for row in rows:
     print(row["scenario"], row["outcome"])
+    call = client.simulation.calls.get(row["id"])
 ```
+  </Tab>
+  <Tab title="TypeScript">
+```ts
+import { Client } from "@future-agi/sdk";
+
+const client = new Client();
+const envId = "YOUR_ENVIRONMENT_ID";
+const key = "YOUR_SCENARIO_KEY";
+
+// Add an actor to the draft
+const actors = client.simulation.environments.actors;
+const cast = await actors.list(envId);
+const nextActor = { name: "Dana Brooks", role: "Store manager", side: "world" };
+const check = await actors.validate(envId, { op: "create", changes: nextActor, id: "dana_brooks" });
+if (check.problems?.length) {
+  throw new Error(JSON.stringify(check.problems));
+}
+await actors.create(envId, { changes: nextActor, id: "dana_brooks", expected_revision: cast.revision });
+
+// Validate the draft
+const drafts = client.simulation.environments.drafts;
+
+async function startValidation() {
+  const listed = await drafts.list(envId);
+  const review = await drafts.review(envId);
+  await drafts.validate(envId, {
+    expected_revisions: { environment: listed.environment?.revision },
+    expected_review_digest: review.review_digest,
+  });
+  return review;
+}
+
+let review = await startValidation();
+
+// Wait for the result and save
+let tries = 1;
+let listed: Awaited<ReturnType<typeof drafts.list>>;
+let state: string;
+while (true) {
+  listed = await drafts.list(envId);
+  state = listed.validation?.state ?? "unavailable";
+  if (state === "validating") {
+    await new Promise((done) => setTimeout(done, 20_000));
+  } else if (["retry", "outdated", "superseded"].includes(state) && tries < 3) {
+    review = await startValidation();
+    tries += 1;
+  } else {
+    break;
+  }
+}
+
+if (state === "ready" || state === "check_unavailable") {
+  await drafts.save(envId, {
+    candidates: {
+      environment_version_id: listed.candidates?.environment_version_id,
+      suite_version_id: listed.candidates?.suite_version_id,
+    },
+    expected_review_digest: review.review_digest,
+    name: "Add Dana Brooks",
+    idempotency_key: "add-dana-brooks",
+  });
+} else if (state === "unavailable") {
+  await drafts.save(envId, {
+    drafts: [{ piece: "environment", expected_parent_id: listed.environment?.parent_id }],
+    idempotency_key: "add-dana-brooks",
+  });
+} else {
+  throw new Error(`Not saved: ${state}`);
+}
+
+// Check that a run will start
+const report = await client.simulation.environments.readiness.get(envId, { keys: [key], trials: 1 });
+if (report.answer?.kind !== "ready") {
+  throw new Error(`Not ready: ${report.answer?.kind}, ${report.blockers} blockers`);
+}
+
+// Run with a seed and read the calls
+const run = await client.simulation.environments.run(envId, {
+  scenario_ids: [key],
+  trials: 1,
+  seed: "7",
+  idempotencyKey: "after-adding-dana",
+});
+let rows: Array<{ id: string; scenario: string; outcome: string }> = [];
+while (true) {
+  rows = [];
+  for await (const row of client.simulation.executions.listCalls(run.test_execution_id!)) {
+    rows.push(row as { id: string; scenario: string; outcome: string });
+  }
+  if (rows.length >= (run.total_calls ?? 0) && rows.every((row) => row.outcome)) break;
+  await new Promise((done) => setTimeout(done, 30_000));
+}
+for (const row of rows) {
+  console.log(row.scenario, row.outcome);
+  const call = await client.simulation.calls.get(row.id);
+}
+```
+  </Tab>
+</Tabs>
 
 </Accordion>
 
