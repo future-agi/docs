@@ -86,31 +86,41 @@ A refusal from a token (TPM) limit also has `type` `rate_limit_error` and a `Ret
 
 ### Retry logic
 
-<Tabs items={["Python (Agent Command Center SDK)", "Python (OpenAI SDK)", "cURL"]}>
+Both rate limits and [budgets](#budgets) return `429`, so read `code` before retrying. Retry a rate-limit refusal (`rate_limit_exceeded` or `token_rate_limit_exceeded`) after the `Retry-After` delay when the header is present. Don't retry a budget refusal (`budget_exceeded` or `org_budget_exceeded`) on a timer.
 
-<Tab title="Python (Agent Command Center SDK)">
+<Tabs items={["Python (requests)", "Python (OpenAI SDK)", "cURL"]}>
+
+<Tab title="Python (requests)">
 
 ```python
 import time
-from agentcc import AgentCC, RateLimitError
+import requests
 
-client = AgentCC(
-    api_key="sk-agentcc-your-key",
-    base_url="https://gateway.futureagi.com",
-)
+BUDGET_CODES = {"budget_exceeded", "org_budget_exceeded"}
 
-def call_with_retry(max_retries=3):
-    for attempt in range(max_retries):
-        try:
-            return client.chat.completions.create(
-                model="gpt-4o",
-                messages=[{"role": "user", "content": "Hello"}],
-            )
-        except RateLimitError:
-            if attempt < max_retries - 1:
-                time.sleep(2 ** attempt)  # 1s, 2s, 4s
-                continue
-            raise
+def call_with_retry(max_attempts=4):
+    for attempt in range(max_attempts):
+        response = requests.post(
+            "https://gateway.futureagi.com/v1/chat/completions",
+            headers={"Authorization": "Bearer sk-agentcc-your-key"},
+            json={
+                "model": "gpt-4o",
+                "messages": [{"role": "user", "content": "Hello"}],
+            },
+        )
+        if response.status_code != 429:
+            response.raise_for_status()
+            return response.json()
+
+        code = response.json().get("error", {}).get("code")
+        if code in BUDGET_CODES or attempt == max_attempts - 1:
+            response.raise_for_status()  # surface the refusal
+
+        retry_after = response.headers.get("Retry-After")
+        if retry_after and retry_after.isdigit():
+            time.sleep(int(retry_after))
+        else:
+            time.sleep(2 ** attempt)  # no header: 1s, 2s, 4s
 
 result = call_with_retry()
 ```
@@ -126,20 +136,26 @@ from openai import OpenAI, RateLimitError
 client = OpenAI(
     base_url="https://gateway.futureagi.com/v1",
     api_key="sk-agentcc-your-key",
+    max_retries=0,  # the SDK retries 429s itself by default; let the handler decide
 )
 
-def call_with_retry(max_retries=3):
-    for attempt in range(max_retries):
+BUDGET_CODES = {"budget_exceeded", "org_budget_exceeded"}
+
+def call_with_retry(max_attempts=4):
+    for attempt in range(max_attempts):
         try:
             return client.chat.completions.create(
                 model="gpt-4o",
                 messages=[{"role": "user", "content": "Hello"}],
             )
-        except RateLimitError:
-            if attempt < max_retries - 1:
-                time.sleep(2 ** attempt)
-                continue
-            raise
+        except RateLimitError as e:
+            if e.code in BUDGET_CODES or attempt == max_attempts - 1:
+                raise  # surface the refusal
+            retry_after = e.response.headers.get("retry-after")
+            if retry_after and retry_after.isdigit():
+                time.sleep(int(retry_after))
+            else:
+                time.sleep(2 ** attempt)  # no header: 1s, 2s, 4s
 
 result = call_with_retry()
 ```
@@ -149,7 +165,7 @@ result = call_with_retry()
 <Tab title="cURL">
 
 ```bash
-# Check rate limit headers with -i flag
+# Include response headers with the -i flag
 curl -i -X POST https://gateway.futureagi.com/v1/chat/completions \
   -H "Authorization: Bearer sk-agentcc-your-key" \
   -H "Content-Type: application/json" \
@@ -157,7 +173,7 @@ curl -i -X POST https://gateway.futureagi.com/v1/chat/completions \
     "model": "gpt-4o",
     "messages": [{"role": "user", "content": "Hello"}]
   }'
-# Look for X-Ratelimit-Remaining-Requests in the response headers
+# On a 429, read "code" in the response body and, when present, the Retry-After header
 ```
 
 </Tab>
@@ -176,7 +192,7 @@ When budgets are enabled in the gateway's `config.yaml` (`budgets.enabled: true`
 |---|---|
 | `org_limit` | Organization-wide spend limit in USD |
 | `org_period` | `daily`, `weekly`, `monthly`, or `total` |
-| `hard_limit` | `true` refuses requests once the limit is reached; `false` warns without refusing |
+| `hard_limit` | `true` refuses requests once the organization-wide limit is reached; `false` warns without refusing. Per-team, per-user and per-key budgets in an org config use `hard` instead, which defaults to `true` |
 
 Go to **Agent Command Center > Budgets** in the Future AGI dashboard to set org-level budgets and alerts.
 
@@ -187,13 +203,16 @@ Through the API, creating an org config saves a new active version that contains
 ```yaml
 budgets:
   enabled: true
-  org_budget:
-    period: monthly
+  default_period: monthly
+  org:
     limit: 500.00
-    action: block
+    period: monthly
+    hard: true
 ```
 
-When a budget is exceeded with `action: block`, new requests return `429` with `type` `rate_limit_error`. The `code` is `org_budget_exceeded` for a budget in the organization's config and `budget_exceeded` for a budget in the gateway's `config.yaml`:
+In `config.yaml`, `hard` defaults to `true`; set it to `false` on a budget level to warn without refusing.
+
+When a hard budget is exhausted, the gateway refuses later requests with `429` and `type` `rate_limit_error`. A refusal from the budget check that runs before the provider call has `code` `org_budget_exceeded` for a budget in the organization's config and `budget_exceeded` for a budget in the gateway's `config.yaml`:
 
 ```json
 {
@@ -206,7 +225,9 @@ When a budget is exceeded with `action: block`, new requests return `429` with `
 }
 ```
 
-A budget refusal lasts until the budget period resets or the limit is raised, so check `code` before retrying a `429`.
+A video generation request reserves its estimated cost against each applicable budget. If that reservation would exceed a hard budget, the request returns `budget_exceeded`, including when the budget is in the organization's config. The `code` therefore does not identify where a budget is configured; check the remaining budget, including amounts reserved by video jobs that have not finished.
+
+A budget refusal is not a per-minute limit, so check `code` before retrying a `429`.
 
 ---
 
