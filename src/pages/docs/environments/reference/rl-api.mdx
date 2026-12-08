@@ -1,0 +1,233 @@
+---
+title: "RL API"
+description: "Endpoints, request fields, response shapes, and error codes for RL runs, blind test evaluations, sessions, and Open Reward Standard episodes over REST"
+---
+
+This page is the REST reference for reinforcement learning (RL) training runs, blind test evaluations, session management, and Open Reward Standard (ORS) episode calls. For a step-by-step guide to blind evaluations, see [Blind test evaluations](/docs/environments/guides/blind-test-evaluations). For Python training loops, see [Async trainer SDK](/docs/sdk/agent-learning-kit/async-trainer-sdk), and for CLI or SDK wrappers, see [CLI: fagi sim rl](/docs/cli/rl) and [SDK reference: RL](/docs/sdk/reference/rl).
+
+## Authenticate
+
+Base URL: `https://api.futureagi.com`. Every path on this page starts with `/simulate/api/rl/v1/`.
+
+| Header | Type | Required | Description |
+|---|---|---|---|
+| `X-Api-Key` | API Key | yes | Your `rl_trainer` API key |
+| `X-Secret-Key` | Secret Key | yes | Your `rl_trainer` secret key |
+| `X-Session-ID` | UUID | for session/episode routes | The session ID returned by `create_session` |
+| `X-Deployment` | string | optional | Target `env_name` when not bound to the key or passed in the path |
+| `Idempotency-Key` | string | optional | Client-supplied key for safe retries on `POST /runs/` and `POST /evaluations/` |
+
+API keys of type `coding_agent` are refused with `403 coding_agent_route_refused`. Another organization's runs, evaluations, or sessions answer `404` as if they did not exist.
+
+```bash
+curl https://api.futureagi.com/simulate/api/rl/v1/check_key/ \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY"
+```
+
+## Job to endpoint
+
+| Group | Job | Method | Path |
+|---|---|---|---|
+| Runs | [Start a train-split run](#start-a-run) | POST | `/simulate/api/rl/v1/runs/` |
+| Runs | [Read run episodes](#read-run-episodes) | GET | `/simulate/api/rl/v1/runs/{run_id}/episodes/` |
+| Evaluations | [Start a blind test evaluation](#start-an-evaluation) | POST | `/simulate/api/rl/v1/evaluations/` |
+| Evaluations | [Read evaluation status](#read-an-evaluation) | GET | `/simulate/api/rl/v1/evaluations/{evaluation_id}/` |
+| Sessions | [Verify trainer key access](#check-key) | GET | `/simulate/api/rl/v1/check_key/` |
+| Sessions | [List playable environments](#list-environments) | GET | `/simulate/api/rl/v1/list_environments/` |
+| Sessions | [Open a session](#open-a-session) | POST | `/simulate/api/rl/v1/create_session/` |
+| Sessions | [List sessions](#list-sessions) | GET | `/simulate/api/rl/v1/sessions/` |
+| Sessions | [Read one session](#read-a-session) | GET | `/simulate/api/rl/v1/sessions/{session_id}/` |
+| Sessions | [Keep a session alive](#keep-a-session-alive) | POST | `/simulate/api/rl/v1/ping/` |
+| Sessions | [Close a session](#close-a-session) | POST | `/simulate/api/rl/v1/delete_session/` |
+| Episodes | [List splits](#list-splits) | GET | `/simulate/api/rl/v1/{env_name}/splits/` |
+| Episodes | [List train tasks](#list-tasks) | POST | `/simulate/api/rl/v1/{env_name}/tasks/` |
+| Episodes | [Start an episode](#start-an-episode) | POST | `/simulate/api/rl/v1/create/` |
+| Episodes | [List tools or task tools](#tools-and-prompt) | GET | `/simulate/api/rl/v1/{env_name}/tools/` |
+| Episodes | [Read the episode prompt](#tools-and-prompt) | GET | `/simulate/api/rl/v1/{env_name}/prompt/` |
+| Episodes | [Call a tool or speak](#call-a-tool-or-speak) | POST | `/simulate/api/rl/v1/{env_name}/call/` |
+| Episodes | [End an episode](#end-an-episode) | POST | `/simulate/api/rl/v1/delete/` |
+
+`{run_id}`, `{evaluation_id}`, and `{session_id}` are UUIDs. On ORS episode routes (`splits`, `tasks`, `tools`, `task_tools`, `prompt`, `call`), `{env_name}/` is optional when `X-Deployment` or `X-Session-ID` identifies the environment.
+
+## Runs
+
+### Start a run
+
+`POST /simulate/api/rl/v1/runs/` starts a train-split run on a locked environment where the platform's agent calls your external policy endpoint. Unknown fields are rejected with `400 unknown_field` (including `split`, which is always fixed to `train`).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `policy` | object | yes | `{ "base_url": "https://...", "api_key": "..." }` and nothing else |
+| `env_name` | string | optional | Target locked environment name (defaults to key-bound environment or `X-Deployment`) |
+| `task_specs` | string[] | optional | Subset of train task specs to run (`null` runs all train tasks) |
+| `trials` | integer | optional | Repeats per task (default `1`) |
+
+`policy.base_url` must be a public `https://` URL. Private, loopback, or link-local hosts are rejected with `400 policy_endpoint_private`. Ready catalog environments cannot be used with `POST /runs/` (`409 environment_not_runnable`); use a locked environment or open ORS sessions directly.
+
+Success returns `201 Created` (or `200 OK` when deduplicated by `Idempotency-Key`):
+
+```json
+{
+  "run_id": "7f3c1a8b-2d4e-4b9a-9c12-1e5f8a9b0c3d",
+  "env_name": "support-env@v1",
+  "split": "train",
+  "task_specs": ["refund-over-limit"],
+  "trials": 2,
+  "episodes": 2,
+  "policy": { "base_url": "https://your-policy.example.com/v1" },
+  "state": "running"
+}
+```
+
+### Read run episodes
+
+`GET /simulate/api/rl/v1/runs/{run_id}/episodes/` returns `200 OK` with the run metadata plus its `episodes` array.
+
+Each episode item includes `episode_id`, `task_spec`, `trial_index`, `finished`, `reward`, `grading` (`graded`, `status`, `code`, `detail`, `reward_definition`, `provenance`, `observations.sub_goals`), `transcript`, and `policy_calls`. Querying a blind evaluation ID through this route returns `404 run_not_found`.
+
+## Evaluations
+
+### Start an evaluation
+
+`POST /simulate/api/rl/v1/evaluations/` starts a blind evaluation of a checkpoint against an environment's held-out `test` split. Unknown fields are rejected with `400 unknown_field` (including `task_specs` and `split`).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `checkpoint_id` | string | yes | Checkpoint identifier (`1` to `128` characters) |
+| `mode` | string | yes | `policy_only` or `hosted_agent` |
+| `policy` | object | yes | `{ "base_url": "https://...", "api_key": "...", "model": "..." }` (`model` required for `policy_only`) |
+| `env_name` | string | optional | Target environment name (defaults to key-bound environment or `X-Deployment`) |
+| `trials` | integer | optional | Trials per test task, `1` to `3` (default `1`) |
+| `agent_prompt` | string | optional | System prompt override for `policy_only` (rejected for `hosted_agent`) |
+
+Success returns `202 Accepted` (or `200 OK` on idempotent retry or `(env_name, checkpoint_id)` deduplication):
+
+```json
+{
+  "evaluation_id": "24ef123a-9875-47e7-81e6-1c3a70216934",
+  "env_name": "retail@retail_base",
+  "checkpoint_id": "ckpt-step-1200",
+  "mode": "policy_only",
+  "split": "test",
+  "state": "running",
+  "stop_reason": null,
+  "trials_per_task": 1,
+  "test_tasks": 30,
+  "total": 30,
+  "graded": 0,
+  "passed": null,
+  "failed": null,
+  "ungraded": 0,
+  "running": 0,
+  "waiting": 30,
+  "ungraded_by": {},
+  "pass_rate": null,
+  "pass_rate_wilson_95": null,
+  "coverage_too_low": true,
+  "limited_validation": false,
+  "test_exposures": 1,
+  "reward_definition": "futureagi.reward.v1",
+  "provenance": {
+    "environment": { "name": "retail", "digest": "sha256:..." },
+    "suite": { "name": "retail_base", "digest": "sha256:..." }
+  },
+  "created_at": "2026-12-07T13:30:00+00:00",
+  "ended_at": null
+}
+```
+
+### Read an evaluation
+
+`GET /simulate/api/rl/v1/evaluations/{evaluation_id}/` returns `200 OK` with the same evaluation object. `passed` and `failed` stay `null` while `state` is non-terminal. When `state` reaches `completed` and at least `90%` of trials are graded, `coverage_too_low` becomes `false` and `pass_rate` and `pass_rate_wilson_95` are populated. Never returns per-task breakdowns or transcripts.
+
+## Sessions
+
+### Check key
+
+`GET /simulate/api/rl/v1/check_key/` (optional `?env_name=`) returns `200 OK` with `ok`, `bound_environment_id`, and `environment` (`env_name`, `ready`, `train_tasks`, `lock`, `reward_version`) without opening a sandbox or spending credits.
+
+### List environments
+
+`GET /simulate/api/rl/v1/list_environments/` returns `200 OK` with a JSON array of playable environments (`env_name`). Withheld ready releases are omitted.
+
+### Open a session
+
+`POST /simulate/api/rl/v1/create_session/` opens a session for `env_name` (from `X-Deployment` or key binding) and returns a `text/event-stream` response with `event: task_id` containing the new `session_id` UUID. Pass that UUID in `X-Session-ID` on subsequent session and episode calls.
+
+### List sessions
+
+`GET /simulate/api/rl/v1/sessions/` (optional `?env_name=`) returns `200 OK` with `{ "sessions": [...] }`, ordered newest first.
+
+### Read a session
+
+`GET /simulate/api/rl/v1/sessions/{session_id}/` returns `200 OK` with the session's record (`task`, `split`, `release`, `reward_version`, `status`, `reward`, `moves`). Readable even after the session is closed and its sandbox is deleted.
+
+### Keep a session alive
+
+`POST /simulate/api/rl/v1/ping/` with `X-Session-ID` resets the idle deadline and returns `200 OK` (`{ "status": "ok" }`).
+
+### Close a session
+
+`POST /simulate/api/rl/v1/delete_session/` with `X-Session-ID` tears down the session's sandbox and returns `200 OK` (`{ "sid": "..." }`).
+
+## Episodes
+
+Episode routes follow the Open Reward Standard (ORS) and require `X-Session-ID`.
+
+### List splits
+
+`GET /simulate/api/rl/v1/{env_name}/splits/` returns `[{"name": "train", "type": "train"}]`. The held-out `test` split is never listed.
+
+### List tasks
+
+`POST /simulate/api/rl/v1/{env_name}/tasks/` with `{"split": "train"}` returns `{"tasks": [...], "env_name": "..."}`. Passing `split="test"` returns `403 test_split_refused`.
+
+### Start an episode
+
+`POST /simulate/api/rl/v1/create/` with `X-Session-ID` and `{"task": "<task_id>", "split": "train"}` boots the sandbox if needed and starts an episode, returning `200 OK` (`{"sid": "..."}`). Passing `split="test"` returns `403 test_split_refused`.
+
+### Tools and prompt
+
+- `GET /simulate/api/rl/v1/{env_name}/tools/` (optional `?format=openai`): list all tools for the environment
+- `GET /simulate/api/rl/v1/{env_name}/task_tools/` (optional `?format=openai`): list tools available for the active episode's task
+- `GET /simulate/api/rl/v1/{env_name}/prompt/`: read the active episode's initial prompt
+
+Calling any of these before `POST /create/` returns `400 episode_missing`.
+
+### Call a tool or speak
+
+`POST /simulate/api/rl/v1/{env_name}/call/` relays a tool call or agent reply into the active episode's sandbox and streams the observation or reward back.
+
+### End an episode
+
+`POST /simulate/api/rl/v1/delete/` with `X-Session-ID` releases the current episode while keeping the session's sandbox alive for the next episode, returning `200 OK` (`{"sid": "..."}`).
+
+## Errors
+
+All RL endpoints return errors as JSON `{ "error": { "code": "...", "message": "..." } }`:
+
+| Status | Code | Endpoints | Meaning |
+|---|---|---|---|
+| `400` | `unknown_field` | `runs`, `evaluations` | Request body included an unsupported field |
+| `400` | `policy_invalid` / `policy_endpoint_private` | `runs`, `evaluations` | `policy.base_url` is not a public `https://` URL |
+| `400` | `policy_model_required` / `policy_model_not_used` | `evaluations` | `policy.model` missing for `policy_only` or supplied for `hosted_agent` |
+| `400` | `agent_prompt_not_used` / `evaluation_too_large` | `evaluations` | `agent_prompt` sent with `hosted_agent`, or `test_tasks * trials` exceeds the limit |
+| `400` | `policy_agent_not_source` / `policy_agent_not_chat` / `policy_agent_modality_unknown` | `runs` | Environment's agent is hosted, voice, or has an unrecorded modality |
+| `400` | `episode_missing` | `tools`, `task_tools`, `prompt`, `call` | Episode has not been started with `POST /create/` |
+| `402` | `out_of_credits` | `create_session`, `create`, `runs`, `evaluations` | Organization credit limit reached |
+| `403` | `coding_agent_route_refused` | All RL routes | Caller used a `coding_agent` key instead of an `rl_trainer` key |
+| `403` | `test_split_refused` | `tasks`, `create` | Trainer attempted to access `split="test"` |
+| `404` | `environment_not_found` | All RL routes | Unknown environment, withheld ready release, or missing lock |
+| `404` | `run_not_found` / `evaluation_not_found` | `runs`, `evaluations` | Unknown ID or cross-organization lookup |
+| `409` | `environment_not_runnable` | `runs` | Ready catalog environments cannot run `POST /runs/` |
+| `409` | `evaluation_no_test_tasks` | `evaluations` | Target lock has zero test tasks |
+| `409` | `idempotency_key_reused` | `runs`, `evaluations` | `Idempotency-Key` reused with a different request payload |
+| `410` | `session_expired` | `ping`, `create`, `episode` routes | Session expired before completion |
+| `410` / `503` | `sandbox_isolation_unavailable` | `create_session`, `create`, `evaluations` | Required per-user sandbox isolation could not be provided |
+| `422` | `evaluation_mode_unavailable` | `evaluations` | Mode or target type is not enabled for the caller |
+| `422` | `policy_endpoint_unavailable` | `runs` | Stored trainer endpoint key is no longer available |
+| `429` | `rl_session_limit` | `create_session` | Organization live sandbox cap reached (includes `Retry-After`) |
+| `429` | `evaluation_daily_cap` / `evaluation_target_cap` | `evaluations` | `10` per 24h (`Retry-After`) or `50` per locked target reached |
+| `502` | `sandbox_unavailable` / `response_too_large` | `ping`, `create`, `call` | Sandbox unreachable or response exceeded relay limit |
+| `503` | `rl_admissions_closed` / `sandbox_start_unavailable` / `scheduler_unavailable` | `create_session`, `create`, `runs`, `evaluations` | Admissions paused, sandbox failed to start, or scheduler unavailable |
