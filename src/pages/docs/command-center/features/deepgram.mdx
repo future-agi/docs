@@ -25,12 +25,12 @@ Go to **Gateway > Providers**, click **Add Provider** and select **Deepgram**. T
 
 Deepgram has no **API Path Prefix** field.
 
-Future AGI validates the key and loads the model list for you. Deepgram's `/v1/models` is public, so the dashboard first checks the key against `GET /v1/projects` with `Authorization: Token <api_key>`, and only then reads `GET /v1/models`. The model picker lists the sorted, deduplicated union of:
+Future AGI validates the key and loads the model list for you. Deepgram's `/v1/models` is public, so the dashboard first checks the key against `GET /v1/projects` with `Authorization: Token <api_key>`, and only then reads `GET /v1/models`. Deepgram returns HTTP `403` for valid keys that lack `project:read` (such as least-privilege `usage:write` keys), and the dashboard treats `403` as authenticated alongside `200`; `401` and other error responses stop model loading. The model picker lists the sorted, deduplicated union of:
 
 - Speech-to-text models that support batch transcription, by `canonical_name`, such as `nova-3`, `nova-3-general`, `nova-3-medical` and `nova-2`. Streaming-only models (`batch: false`) are left out
 - Text-to-speech architectures, such as `aura` and `aura-2`
 
-Select at least one model from the picker, or type model IDs and press Enter, to enable **Add Provider**. Organization keys can only call models saved on the provider; requests for unlisted models fail with `model_not_found` or an access error. If Deepgram rejects the key, the dialog never calls `/v1/models` and shows "Couldn't load any models with this key. Check that it is valid for this provider, or add model IDs manually below."
+Select at least one model from the picker, or type model IDs and press Enter, to enable **Add Provider**. Organization keys can only call models saved on the provider; requests for unlisted models fail with HTTP 403 `permission_denied` (`model "<model>" is not available for this API key`). If Deepgram rejects the key (for example with `401`), the dialog never calls `/v1/models` and shows "Couldn't load any models with this key. Check that it is valid for this provider, or add model IDs manually below."
 
 Click **Add Provider** to save. The key is stored encrypted and the provider is pushed to the gateway automatically.
 
@@ -67,7 +67,7 @@ Call `POST /v1/audio/transcriptions` with `Authorization: Bearer <gateway_key>` 
 - `file`: the audio file, up to 25 MB
 - `model`: `deepgram/nova-3` or `deepgram/nova-3-general`. The gateway strips the `deepgram/` prefix before it calls Deepgram
 
-<Tabs items={["Python (OpenAI SDK)", "cURL"]}>
+<Tabs items={["Python (OpenAI SDK)", "TypeScript (OpenAI SDK)", "cURL"]}>
 
 <Tab title="Python (OpenAI SDK)">
 
@@ -87,6 +87,34 @@ with open("support-call.mp3", "rb") as audio:
     )
 
 print(transcript.text)
+```
+
+</Tab>
+
+<Tab title="TypeScript (OpenAI SDK)">
+
+```typescript
+import { readFile } from "node:fs/promises";
+import OpenAI, { toFile } from "openai";
+
+const client = new OpenAI({
+  baseURL: "https://gateway.futureagi.com/v1",
+  apiKey: "sk-agentcc-your-key",
+});
+
+const audio = await toFile(
+  await readFile("support-call.mp3"),
+  "support-call.mp3",
+  { type: "audio/mpeg" },
+);
+
+const transcript = await client.audio.transcriptions.create({
+  model: "deepgram/nova-3",
+  file: audio,
+  language: "en",
+});
+
+console.log(transcript.text);
 ```
 
 </Tab>
@@ -123,12 +151,12 @@ Two endpoints serve Aura:
 
 | Endpoint | Response |
 |---|---|
-| `POST /v1/audio/speech` | Raw audio bytes with Deepgram's `Content-Type`, up to 50 MB |
-| `POST /v1/audio/speech/stream` | Server-sent events (`text/event-stream`). Each event is a JSON chunk with base64 `data`, `content_type` and `index`. The last chunk has `done: true`, followed by `data: [DONE]` |
+| `POST /v1/audio/speech` | Raw audio bytes with Deepgram's `Content-Type` (defaults to `audio/mpeg` when omitted) |
+| `POST /v1/audio/speech/stream` | Server-sent events (`text/event-stream`), streamed incrementally as Deepgram sends audio. Each event is a JSON chunk with base64 `data`, `content_type` (defaults to `audio/mpeg` when omitted) and `index`. The last chunk has `done: true`, followed by `data: [DONE]` |
 
 Put the Aura family in `model` (`deepgram/aura-2` or `deepgram/aura`) and the voice in `voice`, for example `thalia-en`. The gateway joins them, so Deepgram receives `model=aura-2-thalia-en`. If `model` already ends with the voice, the gateway does not add it twice. It calls `POST {base_url}/v1/speak` with the JSON body `{"text": "<input>"}` and `Authorization: Token <api_key>`.
 
-<Tabs items={["Python (OpenAI SDK)", "cURL", "Streaming (cURL)"]}>
+<Tabs items={["Python (OpenAI SDK)", "TypeScript (OpenAI SDK)", "cURL", "Streaming (cURL)"]}>
 
 <Tab title="Python (OpenAI SDK)">
 
@@ -147,6 +175,30 @@ with client.audio.speech.with_streaming_response.create(
     response_format="mp3",
 ) as response:
     response.stream_to_file("order-update.mp3")
+```
+
+</Tab>
+
+<Tab title="TypeScript (OpenAI SDK)">
+
+```typescript
+import { writeFile } from "node:fs/promises";
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "https://gateway.futureagi.com/v1",
+  apiKey: "sk-agentcc-your-key",
+});
+
+const response = await client.audio.speech.create({
+  model: "deepgram/aura-2",
+  voice: "thalia-en",
+  input: "Thanks for calling. Your order shipped this morning.",
+  response_format: "mp3",
+});
+
+const audioBuffer = Buffer.from(await response.arrayBuffer());
+await writeFile("order-update.mp3", audioBuffer);
 ```
 
 </Tab>
@@ -198,7 +250,12 @@ curl -N -X POST https://gateway.futureagi.com/v1/audio/speech/stream \
 | `pcm` | `encoding=linear16&container=none` |
 | Any other value | HTTP 400 `unsupported_response_format`, with no call to Deepgram |
 
-The optional `speed` field is sent to Deepgram as `speed`.
+Two Aura fields have stricter limits than OpenAI's (the gateway forwards both unchanged with no client-side cap or range check):
+
+| Field | Deepgram limit | Out-of-range error |
+|---|---|---|
+| `input` | Up to 2,000 characters per request | HTTP 413 `provider_413` from Deepgram |
+| `speed` | `0.5` to `1.5` (`0.7` to `1.5` for Aura-2 voices), sent as `speed` | HTTP 400 `provider_400` from Deepgram |
 
 ## Cost tracking and limitations
 
@@ -219,17 +276,20 @@ What Deepgram does not serve through the gateway:
 | What you see | Cause | Fix |
 |---|---|---|
 | 400 `unsupported_response_format` | Transcription asked for a format other than `json` or `text`, or speech asked for one not in the table above | Use a supported `response_format` |
+| 400 `provider_400` | Deepgram rejected a parameter, such as an Aura `speed` outside `0.5` to `1.5` (`0.7` to `1.5` for Aura-2) | Check the request parameters against Deepgram's limits |
+| 413 `provider_413` | Aura `input` exceeded Deepgram's 2,000-character limit | Split the text into chunks of at most 2,000 characters |
 | 501 `not_supported` on `/v1/audio/translations` or `/v1/chat/completions` | Deepgram serves transcription and speech only | Send translation and chat to another provider |
 | 401 `authentication_error` | Deepgram rejected the API key | Create a new key in Deepgram and update the provider |
-| 403 `permission_error` | The key cannot use the requested model or feature | Check the key's permissions in Deepgram |
+| 403 `permission_denied` | An organization key called a model not saved on the organization's Deepgram provider | Add the model ID to the provider in **Gateway > Providers** |
+| 403 `permission_error` | Deepgram rejected the key for the requested model or feature | Check the key's permissions in Deepgram |
 | 404 `not_found` | Deepgram does not know the model, or the voice joined to an Aura family | Check the model ID and `voice` |
 | 429 `rate_limit_error` | Deepgram rate-limited the request | Retry with backoff, or raise your Deepgram limits |
 | 502 `upstream_error` | Deepgram returned a 5xx error, returned any error without a JSON `err_msg` body, or a transcript response had no channels or alternatives | Retry; if it persists, check Deepgram's status |
 | 504 `gateway_timeout` | The call ran past the provider timeout, or waited too long for a free slot under the concurrency cap | Raise the provider timeout or `max_concurrent` |
-| "Couldn't load any models with this key" in the dialog | The key failed on `/v1/projects`, or the **Base URL** ends in `/v1` | Check the key, and set **Base URL** to `https://api.deepgram.com` |
+| "Couldn't load any models with this key" in the dialog | Deepgram returned `401` or another error (besides `403`) on `/v1/projects`, or the **Base URL** ends in `/v1` | Check the key, and set **Base URL** to `https://api.deepgram.com` |
 | 403 on `/deepgram/v1/*` | The WebSocket relay was called with an organization key | Use the HTTP endpoints at `/v1/audio/transcriptions` and `/v1/audio/speech` |
 
-The 401, 403, 404, and 429 rows apply when Deepgram sends its usual JSON error body. The error `code` is `provider_<status>`, such as `provider_401`, with the Deepgram HTTP status. For error shapes and handling, see [Error handling](/docs/command-center/guides/errors).
+The 400 `provider_400`, 401, 403 `permission_error`, 404, 413, and 429 rows apply when Deepgram sends its usual JSON error body. The error `code` is `provider_<status>`, such as `provider_401`, with the Deepgram HTTP status. For error shapes and handling, see [Error handling](/docs/command-center/guides/errors).
 
 ## Dive deeper
 
