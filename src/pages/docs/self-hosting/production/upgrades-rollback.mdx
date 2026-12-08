@@ -97,12 +97,61 @@ Spans stored before the collector indexed their attributes stay out of attribute
 
 To roll back an overlay install, go back only to a predecessor you have rehearsed, with its exact images and configuration. Changing the tags alone does not undo schema or mirror changes.
 
+## Turn on trajectory deduplication
+
+Trajectory deduplication stores each message and tool definition of a multi-turn trace once, and later spans point at it. It is off by default (`FI_TRAJECTORY_DEDUP_MODE=off`), and an upgrade keeps it off. It runs on Distributed and Helm once the trajectory store upgrade (`native:040_trajectory_store`) is complete. On Standalone the gate below cannot be opened, so spans are always stored in full there.
+
+A collector set to `canary` or `on` deduplicates only while the operator gate is open:
+
+1. Set the collector's settings. On Distributed, set `FI_TRAJECTORY_DEDUP_MODE` in `.env`: `on` for every project, or `canary` for the projects you list. Pass the rest to `fi-collector` in a `docker-compose.override.yml`, and list the override in `COMPOSE_FILE` as [Choices the installer records](/docs/self-hosting/configuration/environment#choices-the-installer-records) describes:
+
+   ```yaml
+   services:
+     fi-collector:
+       environment:
+         FI_TRAJECTORY_SEEN_REDIS_MAX_MB: "<MiB>"        # required with the bundled Redis
+         FI_TRAJECTORY_DEDUP_PROJECTS: "<uuid>,<uuid>"   # canary only
+   ```
+
+   `FI_TRAJECTORY_SEEN_REDIS_MAX_MB` is the most Redis memory, in MiB, the collector may use to remember which items are stored. Then run `docker compose up -d`. On Helm, set `fiCollector.trajectory.dedupMode` and, for `canary`, `fiCollector.trajectory.canaryProjects`. With an external Redis that has no `maxmemory`, also pass `FI_TRAJECTORY_SEEN_REDIS_MAX_MB` in `fiCollector.extraEnv`.
+2. Once every backend and worker runs the upgraded release, and at least 15 seconds after the trajectory store upgrade finished, check the gate:
+
+   ```bash
+   docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+     backend python manage.py trajectory_store_gate --status
+   ```
+
+   On Helm, run it in the backend pod:
+
+   ```bash
+   kubectl -n futureagi exec deploy/futureagi-backend -c backend -- \
+     env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator \
+     python manage.py trajectory_store_gate --status
+   ```
+
+   `--status` changes nothing. It prints one JSON report. Before you open the gate, check that `read_state_ready` is `true`, that `contract_writers` lists every running collector (each one registers when it starts and again every hour), and that `redis_target`, the Redis host, port and database the command uses, matches the collectors' `FI_AUTH_REDIS_ADDR`. The gate takes effect only on the Redis the collectors use.
+3. Open the gate, giving the number of collectors running: 1 on Distributed, and on Helm the number of collector pods.
+
+   ```bash
+   docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+     backend python manage.py trajectory_store_gate --open --expect-collectors 1
+   ```
+
+   On Helm, run `trajectory_store_gate --open --expect-collectors <pods>` through the same `kubectl exec` command. `--open` opens the gate only when the read state is ready and at least that many collectors registered in the last 75 minutes. Otherwise it exits with an error that names each failed check and leaves the gate as it was. Within 60 seconds, the collectors start deduplicating the projects their mode selects.
+4. To stop deduplicating, run the same command with `--close` in place of `--open --expect-collectors 1`. Within 60 seconds every collector stores spans in full again, with no restart, and spans already stored with references stay readable.
+
+Once the gate has been opened, a rollback has limits: see [Roll back a bad release](#roll-back-a-bad-release).
+
 ## Roll back a bad release
 
 <Warning>
 A rollback does not undo a migration that already ran. If the release you're leaving applied one, restore Postgres from the backup you took before the upgrade *before* you start the old images, or you'll be running an old binary against a newer schema.
 
 A partial ClickHouse schema upgrade also blocks a rollback. On an existing install, the trajectory store upgrade (`native:040_trajectory_store`) adds six columns to the `spans` table when the release starts, and the previous release refuses a `spans` table that has only some of them. If that upgrade stopped part-way, finish it with the release you're leaving before you restore Postgres or start the old images: start that release again and wait until it is ready (on Distributed, `docker compose logs clickhouse-native-bootstrap` shows `"ready": true`). Starting that release runs its migrations again, so restore Postgres only after this. Otherwise, restore ClickHouse from the backup you took before the upgrade. To go back further than the previous release, restore that backup in any case: older releases do not accept the six columns.
+
+Once the [trajectory deduplication gate](#turn-on-trajectory-deduplication) has been opened, stored spans can reference trajectory items. Roll back only to a release that can read those references. Turning deduplication off or closing the gate changes how spans are stored from then on; it does not rewrite spans already stored.
+
+If the release you go back to requires deduplication to be off, set `FI_TRAJECTORY_DEDUP_MODE=off`, clear `FI_TRAJECTORY_DEDUP_PROJECTS` and remove `FI_BILL_DEDUPED_BYTES=true` before you start it: its collector refuses to start with any of them set. On Helm, set `fiCollector.trajectory.dedupMode: off` and drop `canaryProjects` and `billDedupedBytes: true` in the same change. This also applies if you configured deduplication but never opened the gate.
 </Warning>
 
 Roll back the files and the images together. The old images on the new compose files work only while the two releases share the compose layout, which changed when Standalone became the default: to roll back across that change, see [Roll back to a release before Standalone became the default](#roll-back-to-a-release-before-standalone-became-the-default).
