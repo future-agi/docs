@@ -6,7 +6,7 @@ description: "Score a policy checkpoint against held-out test tasks using the bl
 A **blind test evaluation** scores your model checkpoint against an environment's held-out `test` split and returns aggregate pass rates without exposing task prompts, transcripts, or judge criteria. This guide shows how to start an evaluation, poll for completion, interpret Wilson confidence intervals and coverage gates, and handle preflight retries, rate limits, and caps.
 
 <Note>
-Blind test evaluations and MCP RL tools require an `rl_trainer` API key (`X-Api-Key` and `X-Secret-Key` headers; callers without an RL API key are refused) and a locked or ready catalog environment that has `test` split tasks, such as `retail@retail_base`. Trainer episode endpoints reject `split="test"` with `403 test_split_refused`.
+Blind test evaluations require an `rl_trainer` API key (`X-Api-Key` and `X-Secret-Key` headers; callers without an RL API key are refused) and a locked or ready catalog environment that has `test` split tasks, such as `retail@retail_base`. Trainer episode endpoints reject `split="test"` with `403 test_split_refused`. MCP RL tools (`create_rl_run`, `list_rl_run_episodes`) also require an API key (`requires_api_key: true`; hidden from OAuth `tools/list` and Falcon AI, and return `403` without an API key). Note that `hosted_agent` evaluations return `422 evaluation_mode_unavailable` until enabled for the target.
 </Note>
 
 ## How blind evaluation works
@@ -14,12 +14,14 @@ Blind test evaluations and MCP RL tools require an `rl_trainer` API key (`X-Api-
 <Mermaid chart={`
 flowchart TD
     T["Trainer<br/>(rl_trainer key)"] -->|"POST /evaluations"| P["Preflight check<br/>(HTTPS + checkpoint probe)"]
-    P -->|"unreachable"| F1(["failed: checkpoint_unreachable<br/>0 sandboxes"])
-    P -->|"429 Retry-After"| P
+    P -->|"unreachable / refused"| F1(["failed: checkpoint_unreachable / checkpoint_refused<br/>0 sandboxes, cap kept"])
+    P -->|"429 Retry-After (<= 2 waits)"| P
+    P -->|"429 > 2 waits"| F2(["failed: checkpoint_busy<br/>0 sandboxes, cap refunded"])
     P -->|"200 OK"| Q["Test trial pool<br/>(up to 8 live sandboxes/org)"]
     Q --> G["Grade conversations<br/>and aggregate"]
     G -->|"graded / total >= 90%"| C1(["completed<br/>pass_rate + Wilson 95%"])
-    G -->|"graded / total < 90%"| C2(["completed<br/>coverage_too_low: true, pass_rate: null"])
+    G -->|"graded / total < 90% (trainer errors)"| C2(["completed<br/>coverage_too_low: true, pass_rate: null"])
+    G -->|"0 graded or platform errors < 90%"| F3(["failed<br/>cap refunded"])
 `} />
 
 Every trial runs in its own isolated sandbox copy and is graded against the held-out suite. Unlike [Run a simulation](/docs/environments/guides/run-a-simulation), the API never returns per-task breakdowns, conversation transcripts, or [evaluation criteria](/docs/environments/guides/add-evaluations).
@@ -127,7 +129,7 @@ Poll `GET /simulate/api/rl/v1/evaluations/{evaluation_id}` until `state` becomes
 
 When at least 90% of trials are graded, `coverage_too_low` is `false` and the response includes `pass_rate` and `pass_rate_wilson_95`. Both `passed` and `failed` remain `null` while `state` is non-terminal (`running`) so partial counts are never inferred mid-run.
 
-If more than 10% of trials fail to grade due to trainer-side errors, `coverage_too_low` is `true` and both `pass_rate` and `pass_rate_wilson_95` stay `null`. If `0` trials are graded, or if platform-side failures alone push graded coverage below `90%`, both `policy_only` and `hosted_agent` evaluations finalize as `failed` instead of `completed`. When polling with the CLI `--wait` flag, the command exits `8` when a run or evaluation ends `failed` or `canceled`.
+If more than 10% of trials fail to grade due to trainer-side errors, `coverage_too_low` is `true` and both `pass_rate` and `pass_rate_wilson_95` stay `null`. If `0` trials are graded, or if platform-side failures alone push graded coverage below `90%`, both `policy_only` and `hosted_agent` evaluations finalize as `failed` instead of `completed`. When polling with the CLI `--wait` flag, the command exits `8` when a run or evaluation ends `failed` or `canceled`, or when an evaluation completes without a score (`coverage_too_low: true` or `pass_rate: null`).
 
 ## Preflight, security, and blindness guarantees
 
@@ -136,9 +138,9 @@ Before launching sandboxes, the evaluator runs a lightweight preflight against `
 | Check | Behavior | Status / code |
 |---|---|---|
 | Public HTTPS only | Rejects `http://`, loopback, and private or link-local metadata IPs without probing | `400 policy_invalid` / `policy_endpoint_private` |
-| Unreachable host | Fails before launching sandboxes (`0` sandboxes created) | `failed` (`stop_reason: checkpoint_unreachable`) |
-| `429` rate limit | During preflight, honors `Retry-After` (5 to 300 seconds, default 30s) and returns the trial to `pending` without failing the evaluation | Stays `running` (`ungraded: 0`) |
-| Key revoked mid-flight | Disabling the `rl_trainer` key cancels in-flight sessions and pending trials | `canceled` (`stop_reason: key_revoked`) |
+| Unreachable or refused host | Fails before launching sandboxes (`0` sandboxes created) and keeps the cap slot | `failed` (`stop_reason: checkpoint_unreachable` / `checkpoint_refused`) |
+| `429` rate limit | Honors `Retry-After` (5 to 300 seconds, default 30s) up to `MAX_CHECKPOINT_WAITS = 2` waits; a preflight `429` exhausting the wait budget fails `checkpoint_busy` and refunds the cap slot | `running` during waits, then `failed` (`checkpoint_busy`) |
+| Key revoked or release removed | Revoking the `rl_trainer` key or removing a catalog suite release cancels in-flight sessions and pending trials on the next 30-second scheduler beat | `canceled` (`stop_reason: key_revoked` / `release_removed`) |
 | Fixed test split | Rejects `task_specs`, `split`, unknown fields, or `trials` outside `1..3` | `400 evaluation_tasks_fixed` / `unknown_field` / `trials_invalid` |
 | Key scope | Rejects `coding_agent` keys and cross-organization `GET` lookups | `403 coding_agent_route_refused` / `404 evaluation_not_found` |
 | No episode correlation | Never sends `X-FI-Episode-Id` to `policy.base_url`, preventing per-trial tracking | Header omitted |
@@ -151,9 +153,11 @@ Daily and per-target caps, `test_exposures` accounting, and deduplication across
 Each organization can hold up to `20` live sandboxes across training and evaluation, with up to `8` concurrent sandboxes reserved for test evaluation trials while training continues in parallel. Evaluations are also capped at `10` counted evaluations per 24 hours (`429 evaluation_daily_cap` with `retry_after` in seconds) and `50` per locked target.
 
 - **Cap refunds on platform failures:** When a `policy_only` or `hosted_agent` evaluation finalizes as `failed` solely due to platform-side failures (`0` graded trials or a platform-caused coverage shortfall below `90%`, with no trainer-side error codes), its daily and per-target cap slots are refunded so you can retry immediately (`test_exposures` still increments)
+- **Preflight cap rules:** A preflight `429` that exhausts `MAX_CHECKPOINT_WAITS = 2` before any test prompt is sent (`checkpoint_busy` before any ask) refunds its daily and per-target cap slots. By contrast, `checkpoint_unreachable` and `checkpoint_refused` before any ask keep the cap slot.
+- **Isolation outage and release removal refunds:** Evaluations ending with `sandbox_isolation_unavailable` or `release_removed` refund daily and per-target cap slots only when graded coverage is below the `90%` coverage floor and no trainer-side error codes occurred.
 - **Usage billing:** A trial is billed (at least `1` `text_call`, even if `0` simulator tokens were recorded) once a simulated customer turn ran (including mid-run stops or checkpoint faults after a customer turn) or a judge call ran; trials lost to platform or sandbox infrastructure faults (such as `worker_lost`) are never billed
 
-For sandbox isolation errors (`410 sandbox_isolation_unavailable`) and withheld catalog environments, see [Ready environments](/docs/environments/concepts/ready-environments#locked-ready-releases) and [Environment troubleshooting](/docs/environments/troubleshooting#fixes-while-running).
+For fatal sandbox isolation errors (`410 sandbox_isolation_unavailable`, such as an older template lacking per-user OS isolation; do not treat as a transient retryable error) and withheld catalog environments, see [Ready environments](/docs/environments/concepts/ready-environments#locked-ready-releases) and [Environment troubleshooting](/docs/environments/troubleshooting#fixes-while-running).
 
 ## Dive deeper
 
