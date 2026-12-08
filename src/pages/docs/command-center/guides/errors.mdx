@@ -42,7 +42,7 @@ The `type` field groups errors into categories. The `code` field identifies the 
 | 403 | `content_blocked` | A guardrail whose action is `block` stopped the request. Guardrails set to `warn` or `log` return 200 instead |
 | 404 | `model_not_found` | Model not configured for any provider. Check `model_map` or use `provider/model` format. |
 | 429 | `rate_limit_exceeded` | Per-key or per-org rate limit exceeded |
-| 429 | `org_budget_exceeded`, `budget_exceeded` | A hard spend budget is exhausted. See [Budgets](/docs/command-center/features/rate-limiting#budgets) |
+| 429 | `org_budget_exceeded`, `budget_exceeded` | A hard spend budget has been reached, or a video request's reserved cost would exceed what remains of a hard budget. See [Budgets](/docs/command-center/features/rate-limiting#budgets) |
 
 ### Server errors (5xx)
 
@@ -95,7 +95,7 @@ The `type` field groups errors into categories. The `code` field identifies the 
 }
 ```
 
-The response can include a `Retry-After` header giving the number of seconds to wait, for example `Retry-After: 30`. When it is present, use `Retry-After`, not `x-ratelimit-reset-requests`, to schedule the retry. A refusal from a token (TPM) limit has `code` `token_rate_limit_exceeded`. See [retry strategies](#retry-strategies) below and the [headers reference](/docs/command-center/api/headers#rate-limit-headers).
+The response can include a `Retry-After` header giving the number of seconds to wait, for example `Retry-After: 30`. When it is present, use `Retry-After`, not `x-ratelimit-reset-requests`, to schedule the retry. A refusal from a token (TPM) limit has `code` `token_rate_limit_exceeded`. See [Retry logic](/docs/command-center/features/rate-limiting#retry-logic) for handlers that check `code` and wait for `Retry-After`, and the [headers reference](/docs/command-center/api/headers#rate-limit-headers).
 
 ### Budget exceeded (429)
 
@@ -154,7 +154,7 @@ Configure [failover](/docs/command-center/features/routing#failover) to automati
 
 ### Exponential backoff
 
-The standard pattern for handling transient errors (429, 5xx):
+The standard pattern for handling transient server errors (5xx) is below. A `429` needs its `code` checked first: retry only a rate-limit refusal, after the `Retry-After` delay, as the handlers in [Retry logic](/docs/command-center/features/rate-limiting#retry-logic) do. The examples read your gateway key from the `AGENTCC_API_KEY` environment variable.
 
 <Tabs items={["Agent Command Center SDK", "OpenAI SDK", "Python (manual)"]}>
 
@@ -163,15 +163,16 @@ The standard pattern for handling transient errors (429, 5xx):
 The Agent Command Center SDK retries automatically when you configure `RetryConfig`:
 
 ```python
+import os
 from agentcc import AgentCC, GatewayConfig, RetryConfig
 
 client = AgentCC(
-    api_key="sk-agentcc-your-key",
+    api_key=os.environ["AGENTCC_API_KEY"],
     base_url="https://gateway.futureagi.com",
     config=GatewayConfig(
         retry=RetryConfig(
             max_retries=3,
-            on_status_codes=[429, 500, 502, 503, 504],
+            on_status_codes=[500, 502, 503, 504],
             backoff_factor=0.5,
         ),
     ),
@@ -188,15 +189,16 @@ response = client.chat.completions.create(
 
 <Tab title="Python (OpenAI SDK)">
 
-The OpenAI SDK has built-in retry logic with exponential backoff:
+The OpenAI SDK's built-in retries repeat every `429`, whatever its `code`, so turn them off and use the OpenAI SDK handler in [Retry logic](/docs/command-center/features/rate-limiting#retry-logic), which retries only rate-limit refusals after `Retry-After`:
 
 ```python
+import os
 from openai import OpenAI
 
 client = OpenAI(
     base_url="https://gateway.futureagi.com/v1",
-    api_key="sk-agentcc-your-key",
-    max_retries=3,  # built-in retry with backoff
+    api_key=os.environ["AGENTCC_API_KEY"],
+    max_retries=0,  # the SDK retries 429s itself by default; let the handler decide
 )
 
 response = client.chat.completions.create(
@@ -210,6 +212,7 @@ response = client.chat.completions.create(
 <Tab title="Python (manual)">
 
 ```python
+import os
 import time
 import requests
 
@@ -218,7 +221,7 @@ def call_with_retry(max_attempts=4):
         response = requests.post(
             "https://gateway.futureagi.com/v1/chat/completions",
             headers={
-                "Authorization": "Bearer sk-agentcc-your-key",
+                "Authorization": f"Bearer {os.environ['AGENTCC_API_KEY']}",
                 "Content-Type": "application/json",
             },
             json={
@@ -230,7 +233,9 @@ def call_with_retry(max_attempts=4):
         if response.status_code == 200:
             return response.json()
 
-        if response.status_code in (429, 500, 502, 503, 504):
+        # A 429 is raised below; to retry rate-limit refusals by "code",
+        # use the handler in Retry logic on the rate limiting page
+        if response.status_code in (500, 502, 503, 504):
             if attempt < max_attempts - 1:
                 wait = min(2 ** attempt, 30)  # 1s, 2s, 4s, capped at 30s
                 print(f"Attempt {attempt + 1} failed ({response.status_code}), retrying in {wait}s")
@@ -255,7 +260,7 @@ def call_with_retry(max_attempts=4):
 | 401 | No | Bad credentials, fix the API key |
 | 403 | No | Blocked by guardrail or RBAC |
 | 404 | No | Model not found, fix the model name |
-| 429 | Yes | Rate limit, back off and retry |
+| 429 | Only `rate_limit_exceeded` or `token_rate_limit_exceeded` | Rate limit: retry after `Retry-After`. Budget, quota and usage-pause refusals also return 429 and need a budget, quota or plan change instead. See [Retry logic](/docs/command-center/features/rate-limiting#retry-logic) |
 | 500 | Yes | Internal error, may be transient |
 | 502 | Yes | Provider error, may recover |
 | 503 | Yes | Service unavailable, may recover |
@@ -285,7 +290,7 @@ try:
         messages=[{"role": "user", "content": "Hello"}],
     )
 except RateLimitError:
-    print("Rate limited, back off and retry")
+    print("429: read the error code before retrying; retry only a rate limit")
 except AuthenticationError:
     print("Bad API key")
 except APIStatusError as e:

@@ -38,7 +38,7 @@ Go to **Agent Command Center > Rate Limits** in the Future AGI dashboard to set 
 
 Per-key limits are set when creating or editing a key in **Settings > API Keys**.
 
-Through the API, creating an org config saves a new active version built only from the request: each section you leave out is set to its default, which for most sections is empty, instead of being kept from the active configuration. To change an existing configuration, use the dashboard, which keeps the sections you don't edit.
+Through the API, creating an org config saves a new active version built only from the request: each section you leave out is set to its default, which for most sections is empty, instead of being kept from the active configuration. To change an existing configuration, go to **Gateway > Settings > Org Config** in the dashboard, check that the panel shows your active configuration and its version number, and click **Edit Config**. The editor starts from the version that is active when you open it and saves all of its sections together, so the sections you don't edit carry over. If another administrator saves a version while your editor is open, close the editor, reload the page so that the panel shows the latest version number, and open **Edit Config** again before you make your change.
 
 **Self-hosted config.yaml:**
 
@@ -86,23 +86,26 @@ A refusal from a token (TPM) limit also has `type` `rate_limit_error` and a `Ret
 
 ### Retry logic
 
-Both rate limits and [budgets](#budgets) return `429`, so read `code` before retrying. Retry a rate-limit refusal (`rate_limit_exceeded` or `token_rate_limit_exceeded`) after the `Retry-After` delay when the header is present. Don't retry a budget refusal (`budget_exceeded` or `org_budget_exceeded`) on a timer.
+Rate limits, [budgets](#budgets) and other usage limits all return `429`, so read `code` before retrying. Retry only a rate-limit refusal (`rate_limit_exceeded` or `token_rate_limit_exceeded`), after the `Retry-After` delay when the header is present. Surface any other `429` straight away, including one without a `code`. A budget refusal (`budget_exceeded` or `org_budget_exceeded`), an exhausted request quota (`quota_exceeded`) or paused usage (`usage_paused`) needs a budget, quota or plan change, not another attempt.
+
+The Python examples read your gateway key from the `AGENTCC_API_KEY` environment variable instead of keeping it in the source.
 
 <Tabs items={["Python (requests)", "Python (OpenAI SDK)", "cURL"]}>
 
 <Tab title="Python (requests)">
 
 ```python
+import os
 import time
 import requests
 
-BUDGET_CODES = {"budget_exceeded", "org_budget_exceeded"}
+RETRYABLE_CODES = {"rate_limit_exceeded", "token_rate_limit_exceeded"}
 
 def call_with_retry(max_attempts=4):
     for attempt in range(max_attempts):
         response = requests.post(
             "https://gateway.futureagi.com/v1/chat/completions",
-            headers={"Authorization": "Bearer sk-agentcc-your-key"},
+            headers={"Authorization": f"Bearer {os.environ['AGENTCC_API_KEY']}"},
             json={
                 "model": "gpt-4o",
                 "messages": [{"role": "user", "content": "Hello"}],
@@ -112,8 +115,11 @@ def call_with_retry(max_attempts=4):
             response.raise_for_status()
             return response.json()
 
-        code = response.json().get("error", {}).get("code")
-        if code in BUDGET_CODES or attempt == max_attempts - 1:
+        try:
+            code = response.json().get("error", {}).get("code")
+        except ValueError:
+            code = None
+        if code not in RETRYABLE_CODES or attempt == max_attempts - 1:
             response.raise_for_status()  # surface the refusal
 
         retry_after = response.headers.get("Retry-After")
@@ -130,16 +136,17 @@ result = call_with_retry()
 <Tab title="Python (OpenAI SDK)">
 
 ```python
+import os
 import time
 from openai import OpenAI, RateLimitError
 
 client = OpenAI(
     base_url="https://gateway.futureagi.com/v1",
-    api_key="sk-agentcc-your-key",
+    api_key=os.environ["AGENTCC_API_KEY"],
     max_retries=0,  # the SDK retries 429s itself by default; let the handler decide
 )
 
-BUDGET_CODES = {"budget_exceeded", "org_budget_exceeded"}
+RETRYABLE_CODES = {"rate_limit_exceeded", "token_rate_limit_exceeded"}
 
 def call_with_retry(max_attempts=4):
     for attempt in range(max_attempts):
@@ -149,7 +156,7 @@ def call_with_retry(max_attempts=4):
                 messages=[{"role": "user", "content": "Hello"}],
             )
         except RateLimitError as e:
-            if e.code in BUDGET_CODES or attempt == max_attempts - 1:
+            if e.code not in RETRYABLE_CODES or attempt == max_attempts - 1:
                 raise  # surface the refusal
             retry_after = e.response.headers.get("retry-after")
             if retry_after and retry_after.isdigit():
@@ -188,15 +195,20 @@ Set spending limits per org, per key, per user, or per model. Budgets can be dai
 
 When budgets are enabled in the gateway's `config.yaml` (`budgets.enabled: true`) and `control_plane.url` is set, the gateway requests a spend summary from the control plane on startup for its default budget period (`budgets.default_period`, `monthly` if unset). Once an organization's budget settings are loaded, the gateway can restore recorded spend for each org, user, or key budget that uses that period. The summary must start at the beginning of the current UTC budget window. The gateway matches per-key spend by key name.
 
+An organization configuration, edited in the dashboard or sent through the admin API, sets its organization-wide budget with these fields in its `budgets` section. They are not `config.yaml` keys: in `config.yaml`, the organization-wide budget is `budgets.org` with `limit`, `period` and `hard`, as in the example below.
+
 | Setting | Description |
 |---|---|
-| `org_limit` | Organization-wide spend limit in USD |
+| `enabled` | Must be `true` for the organization's budgets to apply |
+| `org_limit` | Organization-wide spend limit in USD. `0` or unset means no organization-wide cap |
 | `org_period` | `daily`, `weekly`, `monthly`, or `total` |
-| `hard_limit` | `true` refuses requests once the organization-wide limit is reached; `false` warns without refusing. Per-team, per-user and per-key budgets in an org config use `hard` instead, which defaults to `true` |
+| `hard_limit` | What happens when spend reaches a positive `org_limit`: `true` refuses requests; `false` warns without refusing. Per-team, per-user and per-key budgets in an org config use `hard` instead, which defaults to `true` |
+
+An `action` setting on a budget in the organization's `budgets` section decides enforcement in place of `hard_limit` or `hard`: `action: block` refuses requests at the limit. Use one enforcement setting per budget: if a budget already has `action`, remove it or set it to match when you change `hard_limit` or `hard`.
 
 Go to **Agent Command Center > Budgets** in the Future AGI dashboard to set org-level budgets and alerts.
 
-Through the API, creating an org config saves a new active version built only from the request: each section you leave out is set to its default, which for most sections is empty, instead of being kept from the active configuration. To change an existing configuration, use the dashboard, which keeps the sections you don't edit.
+Through the API, creating an org config saves a new active version built only from the request: each section you leave out is set to its default, which for most sections is empty, instead of being kept from the active configuration. To change an existing configuration, go to **Gateway > Settings > Org Config** in the dashboard, check that the panel shows your active configuration and its version number, and click **Edit Config**. The editor starts from the version that is active when you open it and saves all of its sections together, so the sections you don't edit carry over. If another administrator saves a version while your editor is open, close the editor, reload the page so that the panel shows the latest version number, and open **Edit Config** again before you make your change.
 
 **Self-hosted config.yaml:**
 
