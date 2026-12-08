@@ -1,0 +1,249 @@
+---
+title: "Deepgram"
+description: "Add Deepgram to Agent Command Center for Nova speech-to-text and Aura text-to-speech on the OpenAI audio endpoints"
+---
+
+Send audio files to Deepgram Nova for transcripts and text to Deepgram Aura for speech, with your gateway key and the OpenAI SDK. The gateway rewrites each call for Deepgram's listen and speak APIs and signs it with your Deepgram key.
+
+<Mermaid chart={`flowchart LR
+  accTitle: How a Deepgram request flows through Agent Command Center
+  accDescr: Your app calls /v1/audio/transcriptions, /v1/audio/speech, or /v1/audio/speech/stream with a Bearer gateway key. Agent Command Center strips the deepgram prefix and calls Deepgram /v1/listen or /v1/speak using Token authentication with your Deepgram API key.
+  App["Your app (OpenAI SDK)"] -->|"POST /v1/audio/transcriptions, Bearer gateway key"| GW["Agent Command Center"]
+  App -->|"POST /v1/audio/speech and /v1/audio/speech/stream, Bearer gateway key"| GW
+  GW -->|"POST /v1/listen, Token Deepgram key"| Listen["Deepgram /v1/listen"]
+  GW -->|"POST /v1/speak, Token Deepgram key"| Speak["Deepgram /v1/speak"]`} />
+
+## Add Deepgram in the dashboard
+
+Go to **Gateway > Providers**, click **Add Provider** and select **Deepgram**. The preset fills in most fields:
+
+| Field | What to enter |
+|---|---|
+| **Base URL** | `https://api.deepgram.com`. Use the host root with no `/v1`; the gateway appends `/v1/listen` and `/v1/speak` |
+| **API Format** | `deepgram`, fixed on the Deepgram preset |
+| **API Key** | Your Deepgram API key |
+
+Deepgram has no **API Path Prefix** field.
+
+Future AGI validates the key and loads the model list for you. Deepgram's `/v1/models` is public, so the dashboard first checks the key against `GET /v1/projects` with `Authorization: Token <api_key>`, and only then reads `GET /v1/models`. The model picker lists the sorted, deduplicated union of:
+
+- Speech-to-text models that support batch transcription, by `canonical_name`, such as `nova-3`, `nova-3-general`, `nova-3-medical` and `nova-2`. Streaming-only models (`batch: false`) are left out
+- Text-to-speech architectures, such as `aura` and `aura-2`
+
+Select at least one model from the picker, or type model IDs and press Enter, to enable **Add Provider**. Organization keys can only call models saved on the provider; requests for unlisted models fail with `model_not_found` or an access error. If Deepgram rejects the key, the dialog never calls `/v1/models` and shows "Couldn't load any models with this key. Check that it is valid for this provider, or add model IDs manually below."
+
+Click **Add Provider** to save. The key is stored encrypted and the provider is pushed to the gateway automatically.
+
+## Configure Deepgram in config.yaml
+
+On a self-hosted gateway you can declare the provider in `config.yaml` instead:
+
+```yaml
+providers:
+  deepgram:
+    base_url: "https://api.deepgram.com"
+    api_key: "${DEEPGRAM_API_KEY}"
+    api_format: "deepgram"
+    models:
+      - nova-3
+      - nova-3-general
+      - aura-2
+```
+
+Keep `base_url` at the host root, without `/v1`. When you leave them unset, the provider uses these defaults:
+
+| Setting | Default |
+|---|---|
+| `default_timeout` | `60s` |
+| `max_concurrent` | `100` |
+| `conn_pool_size` | `100` |
+
+For providers your organization adds, the private and loopback URL checks still apply; see [Private and local provider URLs](/docs/command-center/features/self-hosted-models#private-and-local-provider-urls).
+
+## Transcribe audio
+
+Call `POST /v1/audio/transcriptions` with `Authorization: Bearer <gateway_key>` and a multipart body:
+
+- `file`: the audio file, up to 25 MB
+- `model`: `deepgram/nova-3` or `deepgram/nova-3-general`. The gateway strips the `deepgram/` prefix before it calls Deepgram
+
+<Tabs items={["Python (OpenAI SDK)", "cURL"]}>
+
+<Tab title="Python (OpenAI SDK)">
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://gateway.futureagi.com/v1",
+    api_key="sk-agentcc-your-key",
+)
+
+with open("support-call.mp3", "rb") as audio:
+    transcript = client.audio.transcriptions.create(
+        model="deepgram/nova-3",
+        file=audio,
+        language="en",
+    )
+
+print(transcript.text)
+```
+
+</Tab>
+
+<Tab title="cURL">
+
+```bash
+curl -X POST https://gateway.futureagi.com/v1/audio/transcriptions \
+  -H "Authorization: Bearer sk-agentcc-your-key" \
+  -F file=@support-call.mp3 \
+  -F model=deepgram/nova-3 \
+  -F language=en
+```
+
+</Tab>
+
+</Tabs>
+
+The gateway calls `POST {base_url}/v1/listen?model=<bare>&smart_format=true` with `Authorization: Token <api_key>` and the raw audio bytes as `application/octet-stream`. Request fields map like this:
+
+| Field | Sent to Deepgram |
+|---|---|
+| `model` | `model`, without the `deepgram/` prefix |
+| (always) | `smart_format=true`, for punctuation and casing |
+| `language` | `language`, when set |
+| `response_format` | Not sent. `json` (the default) returns `{"text": "..."}` as `application/json`; `text` returns the transcript as `text/plain; charset=utf-8` |
+| `prompt`, `temperature` | Not sent |
+
+Any other `response_format`, including `verbose_json`, `srt` and `vtt`, returns HTTP 400 `unsupported_response_format` and Deepgram is not called. The gateway reads at most 10 MB of Deepgram's response. Audio with no speech returns `{"text": ""}`.
+
+## Synthesize speech with Aura
+
+Two endpoints serve Aura:
+
+| Endpoint | Response |
+|---|---|
+| `POST /v1/audio/speech` | Raw audio bytes with Deepgram's `Content-Type`, up to 50 MB |
+| `POST /v1/audio/speech/stream` | Server-sent events (`text/event-stream`). Each event is a JSON chunk with base64 `data`, `content_type` and `index`. The last chunk has `done: true`, followed by `data: [DONE]` |
+
+Put the Aura family in `model` (`deepgram/aura-2` or `deepgram/aura`) and the voice in `voice`, for example `thalia-en`. The gateway joins them, so Deepgram receives `model=aura-2-thalia-en`. If `model` already ends with the voice, the gateway does not add it twice. It calls `POST {base_url}/v1/speak` with the JSON body `{"text": "<input>"}` and `Authorization: Token <api_key>`.
+
+<Tabs items={["Python (OpenAI SDK)", "cURL", "Streaming (cURL)"]}>
+
+<Tab title="Python (OpenAI SDK)">
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://gateway.futureagi.com/v1",
+    api_key="sk-agentcc-your-key",
+)
+
+with client.audio.speech.with_streaming_response.create(
+    model="deepgram/aura-2",
+    voice="thalia-en",
+    input="Thanks for calling. Your order shipped this morning.",
+    response_format="mp3",
+) as response:
+    response.stream_to_file("order-update.mp3")
+```
+
+</Tab>
+
+<Tab title="cURL">
+
+```bash
+curl -X POST https://gateway.futureagi.com/v1/audio/speech \
+  -H "Authorization: Bearer sk-agentcc-your-key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "deepgram/aura-2",
+    "voice": "thalia-en",
+    "input": "Thanks for calling. Your order shipped this morning.",
+    "response_format": "mp3"
+  }' \
+  --output order-update.mp3
+```
+
+</Tab>
+
+<Tab title="Streaming (cURL)">
+
+```bash
+curl -N -X POST https://gateway.futureagi.com/v1/audio/speech/stream \
+  -H "Authorization: Bearer sk-agentcc-your-key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "deepgram/aura-2",
+    "voice": "thalia-en",
+    "input": "Thanks for calling. Your order shipped this morning.",
+    "response_format": "mp3"
+  }'
+```
+
+</Tab>
+
+</Tabs>
+
+`response_format` sets the encoding Deepgram returns:
+
+| `response_format` | Sent to Deepgram |
+|---|---|
+| `mp3` (default) | `encoding=mp3` |
+| `opus` | `encoding=opus` |
+| `aac` | `encoding=aac` |
+| `flac` | `encoding=flac` |
+| `wav` | `encoding=linear16&container=wav` |
+| `pcm` | `encoding=linear16&container=none` |
+| Any other value | HTTP 400 `unsupported_response_format`, with no call to Deepgram |
+
+The optional `speed` field is sent to Deepgram as `speed`.
+
+## Cost tracking and limitations
+
+For transcription, the gateway reads Deepgram's `metadata.duration` as the audio length. MP3, WebM and OGG uploads are metered as well as WAV, so the `x-agentcc-cost` header is set for models in the price catalog, such as `deepgram/nova-3`, `deepgram/nova-3-general` and `deepgram/nova-2`. See [Cost tracking](/docs/command-center/features/cost-tracking).
+
+For Aura speech, the gateway records the input character count in the request metadata. Deepgram Aura pricing is not yet in the default price catalog, so `x-agentcc-cost` is omitted for Aura calls. On a self-hosted gateway, you can supply per-character rates under `model_database.overrides.<model>.pricing.input_per_character` in `config.yaml` (`cost_tracking.custom_pricing` applies to token-based endpoints only).
+
+What Deepgram does not serve through the gateway:
+
+| Request | Result |
+|---|---|
+| `POST /v1/audio/translations` | 501 `not_supported` |
+| `POST /v1/chat/completions` | 501 `not_supported` |
+| WebSocket relay at `GET /deepgram/v1/listen` and `GET /deepgram/v1/speak` | Runs on the platform's Deepgram credentials only. Standard organization keys that use your own Deepgram key cannot call it |
+
+## Troubleshooting
+
+| What you see | Cause | Fix |
+|---|---|---|
+| 400 `unsupported_response_format` | Transcription asked for a format other than `json` or `text`, or speech asked for one not in the table above | Use a supported `response_format` |
+| 501 `not_supported` on `/v1/audio/translations` or `/v1/chat/completions` | Deepgram serves transcription and speech only | Send translation and chat to another provider |
+| 401 `authentication_error` | Deepgram rejected the API key | Create a new key in Deepgram and update the provider |
+| 403 `permission_error` | The key cannot use the requested model or feature | Check the key's permissions in Deepgram |
+| 404 `not_found` | Deepgram does not know the model, or the voice joined to an Aura family | Check the model ID and `voice` |
+| 429 `rate_limit_error` | Deepgram rate-limited the request | Retry with backoff, or raise your Deepgram limits |
+| 502 `upstream_error` | Deepgram returned a 5xx error, returned any error without a JSON `err_msg` body, or a transcript response had no channels or alternatives | Retry; if it persists, check Deepgram's status |
+| 504 `gateway_timeout` | The call ran past the provider timeout, or waited too long for a free slot under the concurrency cap | Raise the provider timeout or `max_concurrent` |
+| "Couldn't load any models with this key" in the dialog | The key failed on `/v1/projects`, or the **Base URL** ends in `/v1` | Check the key, and set **Base URL** to `https://api.deepgram.com` |
+| 403 on `/deepgram/v1/*` | The WebSocket relay was called with an organization key | Use the HTTP endpoints at `/v1/audio/transcriptions` and `/v1/audio/speech` |
+
+The 401, 403, 404, and 429 rows apply when Deepgram sends its usual JSON error body. The error `code` is `provider_<status>`, such as `provider_401`, with the Deepgram HTTP status. For error shapes and handling, see [Error handling](/docs/command-center/guides/errors).
+
+## Dive deeper
+
+<CardGroup cols={2}>
+  <Card title="Media endpoints" icon="microphone" href="/docs/command-center/api/media">
+    Request and response shapes for the audio endpoints
+  </Card>
+  <Card title="Supported providers" icon="plug" href="/docs/command-center/features/providers">
+    Every provider you can connect
+  </Card>
+  <Card title="Cost tracking" icon="chart-line" href="/docs/command-center/features/cost-tracking">
+    How the gateway prices each request
+  </Card>
+  <Card title="Error handling" icon="circle-exclamation" href="/docs/command-center/guides/errors">
+    Error codes and how to handle them
+  </Card>
+</CardGroup>
