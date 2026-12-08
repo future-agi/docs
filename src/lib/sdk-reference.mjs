@@ -143,10 +143,6 @@ export const sdkReferenceNavigation = {
           "href": "/docs/sdk/reference/simulation"
         },
         {
-          "title": "RL",
-          "href": "/docs/sdk/reference/rl"
-        },
-        {
           "title": "Response models",
           "href": "/docs/sdk/reference/simulation-models"
         }
