@@ -70,6 +70,8 @@ docker compose exec -T clickhouse clickhouse-client --query \
 
 If `BACKUP` reports that `property_catalog` does not exist, as on some installs made before Standalone became the default, leave it out of the command.
 
+If you've turned on [trajectory deduplication](/docs/self-hosting/production/upgrades-rollback#turn-on-trajectory-deduplication), spans can point at rows of the `trajectory_items` table, so the two tables belong in the same backup set. Stop the collectors, then back up `spans` first and `trajectory_items` after it (`BACKUP TABLE spans ...`, then `BACKUP TABLE trajectory_items ...`), so the items backup holds every item the spans backup points at.
+
 `clickhouse-client` inside the container signs in with the `CH_PASSWORD` that Compose hands the container, so the commands work whether or not your install has a ClickHouse password. The options of `BACKUP` and `RESTORE` are in ClickHouse's [Backup and Restore](https://clickhouse.com/docs/en/operations/backup) docs.
 
 <Warning>
@@ -161,6 +163,17 @@ Restore Postgres, then ClickHouse from a backup taken at or after the same point
     mc mirror s3/your-bucket/ local/
     ```
   </Step>
+  <Step title="Reset the trajectory seen-store (Distributed, after deduplication was on)">
+    Skip this step if trajectory deduplication has never been on. Otherwise, no collector may run between the ClickHouse restore and this reset: a collector that still trusts its record of stored items would write spans that point at items the restore removed. Start Redis and the backend only, then run the reset as a one-off operator command:
+
+    ```bash
+    docker compose up -d redis backend
+    docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+      backend python manage.py trajectory_seen_reset
+    ```
+
+    The reset clears the collectors' record of which items are stored and prints counts only. It removes no stored item; collectors write each active item once more. On Helm, scale the collector Deployment to 0 before you restore, run the same command with `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py trajectory_seen_reset`, then scale the collectors back. Standalone needs no reset: its Redis keeps nothing on disk, so its collector starts with an empty record.
+  </Step>
   <Step title="Start the stack">
     ```bash
     docker compose up -d
@@ -173,6 +186,8 @@ Restore Postgres, then ClickHouse from a backup taken at or after the same point
 </Steps>
 
 To check one restored project for missing or stale trajectory item references, run `docker compose exec app python manage.py trajectory_audit --project <project-uuid>` (on Distributed, use `backend` instead of `app`). The audit is read-only. A JSON `status` of `ok` means it checked every day with stored spans for that project and found no violations.
+
+After a restore of an install where deduplication was on, also run `docker compose exec backend python manage.py trajectory_audit --since <backup time>` and expect `"violations": 0`. Then delete again any traces, sessions or projects you deleted after the backup time: the restore brings them back.
 
 ## Dive deeper
 
