@@ -1375,6 +1375,12 @@ export const tabNavigation: NavTab[] = [
             ]
           },
           {
+            title: 'Audit Logs',
+            items: [
+              { title: 'List Audit Log Events', href: '/docs/api/audit-logs/listauditlogs' },
+            ]
+          },
+          {
             title: 'Eval Tasks',
             items: [
               { title: 'List Eval Tasks', href: '/docs/api/eval-tasks/list-eval-tasks-filtered' },
