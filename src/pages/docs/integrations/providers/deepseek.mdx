@@ -1,0 +1,124 @@
+---
+title: "Trace DeepSeek chat completions"
+description: "Trace DeepSeek chat completions made with the OpenAI Python client in Future AGI using traceAI-openai, including reasoning and cache token fields."
+---
+
+Trace DeepSeek in Future AGI using the OpenAI Python client and [traceAI-openai](/docs/integrations/traceai/openai). DeepSeek serves an OpenAI-compatible API, so the shared `OpenAIInstrumentor` traces it and labels each span with provider `deepseek`. You do not need a separate DeepSeek instrumentor for new applications.
+
+## Install
+
+Use Python 3.10 to 3.13 and OpenAI SDK 1.69 or later. Install the versions used by the [companion example](https://github.com/future-agi/docs/tree/main/examples/providers/deepseek):
+
+```bash
+pip install traceAI-openai==0.1.16 fi-instrumentation-otel==1.5.1 openai==3.57.0
+```
+
+## Trace a chat completion
+
+Set your DeepSeek key and model for the client and your Future AGI keys for tracing. Get a key from the [DeepSeek platform](https://platform.deepseek.com/) and set `DEEPSEEK_MODEL` to a model available to your account. For self-hosted Future AGI, also set `FI_BASE_URL` to your collector URL.
+
+```bash
+export DEEPSEEK_API_KEY="YOUR_DEEPSEEK_API_KEY"
+export DEEPSEEK_MODEL="YOUR_DEEPSEEK_MODEL"
+export FI_API_KEY="YOUR_API_KEY"
+export FI_SECRET_KEY="YOUR_SECRET_KEY"
+```
+
+Register the tracer and instrument before creating the client:
+
+```python
+import os
+
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from openai import OpenAI
+from traceai_openai import OpenAIInstrumentor
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="deepseek-app",
+)
+OpenAIInstrumentor().instrument(tracer_provider=trace_provider)
+
+try:
+    with OpenAI(
+        api_key=os.environ["DEEPSEEK_API_KEY"],
+        base_url="https://api.deepseek.com",
+    ) as client:
+        response = client.chat.completions.create(
+            model=os.environ["DEEPSEEK_MODEL"],
+            messages=[{"role": "user", "content": "What is 15% of 240?"}],
+        )
+        print(response.choices[0].message.content)
+finally:
+    trace_provider.force_flush()
+    trace_provider.shutdown()
+```
+
+In a long-running application, shut down the provider only when the application stops.
+
+## View the trace
+
+In Future AGI, open **Observe**, select `deepseek-app`, and open the recent `ChatCompletion` span. Its provider is `deepseek`, and it shows the model, timing, and token counts when the API returns them.
+
+Provider attribution uses the client's API host, not the model name. Requests to `api.deepseek.com` are labelled `deepseek`; a custom proxy or gateway in front of DeepSeek keeps the `openai` label.
+
+## What is captured
+
+`OpenAIInstrumentor` wraps OpenAI SDK requests process-wide, including clients configured for other providers. For DeepSeek it records:
+
+- Request messages, the response text and tool-call arguments, the model, and token usage.
+- DeepSeek fields when the API returns them: `deepseek.reasoning_content`, `deepseek.output_reasoning`, `deepseek.prompt_cache_hit_tokens`, `deepseek.prompt_cache_miss_tokens` and `deepseek.reasoning_tokens`, plus the response ID and finish reason. Token and cache counters are span attributes, not a separate metrics stream.
+- Synchronous and asynchronous clients (`AsyncOpenAI`) and streamed responses. For token counts on a stream, pass `stream_options={"include_usage": True}` and consume the stream through its final usage chunk. Keep the stream in a `with` block so an early exit still closes the response and finishes the span.
+- DeepSeek's Responses API through the same client and base URL, with spans named `Response`.
+
+## Privacy
+
+Tracing captures request and response content by default. To keep content out of Future AGI while retaining model and usage metadata, pass a `TraceConfig` when you instrument, instead of the plain call above:
+
+```python
+from fi_instrumentation import TraceConfig
+
+OpenAIInstrumentor().instrument(
+    tracer_provider=trace_provider,
+    config=TraceConfig(
+        hide_inputs=True,
+        hide_outputs=True,
+        hide_llm_invocation_parameters=True,
+        hide_error_details=True,
+    ),
+)
+```
+
+Reasoning content follows the output setting. With `hide_inputs` or `FI_HIDE_INPUTS`, tool definitions are redacted along with the other request content. You can also set `FI_HIDE_INPUTS`, `FI_HIDE_OUTPUTS`, `FI_HIDE_LLM_INVOCATION_PARAMETERS` and `FI_HIDE_ERROR_DETAILS` to `true` in the environment. These settings change telemetry only; DeepSeek still receives the content you send.
+
+## Migrate from DeepSeekInstrumentor
+
+`DeepSeekInstrumentor` from `traceAI-deepseek` is deprecated, not removed. It emits a `DeprecationWarning` when enabled and still traces Chat Completions for existing applications, including those on OpenAI SDK 1.0 to 1.68. It does not trace the Responses API.
+
+1. Upgrade the OpenAI SDK to 1.69 or later and install `traceAI-openai`.
+2. Replace the `traceai_deepseek` import and the `DeepSeekInstrumentor().instrument(...)` call with the `OpenAIInstrumentor` setup above. Keep your `tracer_provider` and `TraceConfig` arguments.
+3. Uninstall `traceAI-deepseek` once no application in the environment imports it.
+
+<Warning>
+If you keep both instrumentors enabled during migration, upgrade both packages first. With an older traceAI-openai, the deprecated instrumentor keeps its legacy behavior, including a duplicate span for each call. If you cannot upgrade both, enable only `OpenAIInstrumentor`.
+</Warning>
+
+```bash
+pip install traceAI-openai==0.1.16 traceAI-deepseek==0.1.4
+```
+
+With traceAI-deepseek 0.1.2 or later and traceAI-openai 0.1.13 or later, the deprecated instrumentor checks on every call whether `OpenAIInstrumentor` is active and steps aside. Each request then produces one `ChatCompletion` span, and the shared instrumentor's tracer provider and privacy settings apply.
+
+traceAI-deepseek 0.1.4 also declares `DEFERS_TO_SHARED_OPENAI`, which the traceAI core reads before turning the DeepSeek integration on by default; an older release stays off by default.
+
+On the shared route, span names are `ChatCompletion` and `Response`, `output.value` holds the response text and tool-call summary instead of the raw response JSON, and request tools use the shared tool attributes instead of `deepseek.tools_count`.
+
+## Troubleshooting
+
+- **No traces:** instrument before creating the client, check your Future AGI keys and `FI_BASE_URL` if self-hosted, and flush the provider before a short-lived process exits. See [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
+- **Provider shows `openai`:** use the exact `api.deepseek.com` host. A proxy host is not attributed to DeepSeek.
+- **Two spans per call:** both instrumentors are enabled with an older package. Upgrade both as shown above or remove `DeepSeekInstrumentor`.
+- **Streaming span has no token counts:** request `stream_options={"include_usage": True}` and read the stream to the end.
+- **401 or model error:** check your DeepSeek key and model access in the [DeepSeek API documentation](https://api-docs.deepseek.com/).
+- **Python 3.14 installation fails:** traceAI-openai 0.1.16 requires Python 3.10 to 3.13.
