@@ -1,0 +1,146 @@
+---
+title: "Agno tracing with Future AGI"
+description: "Trace Agno agent runs, model calls, tools, teams, knowledge retrieval and workflows in Future AGI with traceai-agno."
+---
+
+Trace [Agno](https://github.com/agno-agi/agno) applications in a Future AGI Observe project. `traceai-agno` sends agent, model, tool, team, knowledge-retrieval and workflow spans as one span tree. It maintains wrappers based on the [OpenInference Agno instrumentor](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-agno), so the spans use OpenInference attribute names.
+
+## 1. Install
+
+`traceai-agno` 0.2.3 needs Python 3.10 or later and Agno 2.7.2 or later. The `agno` extra installs Agno and the FastAPI import that Agno's workflow module needs.
+
+```bash
+pip install "traceai-agno[agno]==0.2.3" openai
+```
+
+## 2. Set environment variables
+
+Set your [Future AGI API and secret keys](/docs/admin-settings/api-keys) and your OpenAI key:
+
+```bash
+export FI_API_KEY="your-futureagi-api-key"
+export FI_SECRET_KEY="your-futureagi-secret-key"
+export OPENAI_API_KEY="your-openai-api-key"
+```
+
+For self-hosted Future AGI, also set `FI_BASE_URL` to your server's origin, without `/tracer/v1/traces`. The default is `https://api.futureagi.com`.
+
+## 3. Trace an agent
+
+Configure tracing once per process, before running agents. This example exports OTLP/HTTP protobuf with both Future AGI authentication headers, and hides captured inputs and outputs while keeping model, token usage and the span hierarchy. Save it as `agent.py` and run `python agent.py`.
+
+```python title="agent.py"
+import os
+
+from agno.agent import Agent
+from agno.models.openai import OpenAIChat
+from openinference.instrumentation import TraceConfig
+from traceai_agno import configure_agno_tracing
+
+
+def weather(city: str) -> str:
+    """Look up example weather data for a city (not a live weather service)."""
+    return {"paris": "Sunny", "london": "Cloudy"}.get(city.lower(), "No example data")
+
+
+# Configure tracing once, before running agents.
+tracing = configure_agno_tracing(
+    otlp_endpoint=os.getenv("FI_BASE_URL", "https://api.futureagi.com").rstrip("/")
+    + "/tracer/v1/traces",
+    otlp_headers={
+        "X-Api-Key": os.environ["FI_API_KEY"],
+        "X-Secret-Key": os.environ["FI_SECRET_KEY"],
+    },
+    project_name="agno-agent",
+    config=TraceConfig(hide_inputs=True, hide_outputs=True),
+)
+
+try:
+    agent = Agent(
+        name="Weather assistant",
+        model=OpenAIChat(id="gpt-4o-mini"),
+        tools=[weather],
+        instructions=["Use the weather tool to answer weather questions."],
+        telemetry=False,
+    )
+    print(agent.run("What is the weather in Paris?").content)
+    tracing.tracer_provider.force_flush()
+finally:
+    tracing.uninstrument()
+```
+
+`TraceConfig` here is OpenInference's `openinference.instrumentation.TraceConfig`, not the one from `fi_instrumentation`. `uninstrument()` closes the provider that `configure_agno_tracing` created from the endpoint.
+
+## 4. Look at the trace
+
+Open **Observe** and select `agno-agent`. One run is one trace. The agent run is the root (`AGENT`), with a model span (`LLM`) for each model call and a tool span (`TOOL`) for the `weather` call beneath it. In this example the agent makes two model calls: one that asks for the tool, and one that writes the answer.
+
+The resource attributes identify the project as `observe` and its semantic convention as `openinference`. Automatic spans keep OpenInference attribute names, such as `openinference.span.kind`, `llm.model_name` and `llm.token_count.prompt`. With the configuration above, inputs and outputs are hidden.
+
+Teams, knowledge retrieval and workflows add their own spans to the same tree. `Knowledge.search` and `Knowledge.asearch` emit a `RETRIEVER` span with the query, the knowledge name (`gen_ai.data_source.id`), the document count and the returned document IDs and content. Embeddings and arbitrary document metadata are not serialized. The package does not wrap vector-store clients: if you enable a vector-store instrumentor separately, its client span stays a single child of the retrieval span.
+
+## Use an existing provider
+
+If your application already owns a tracer provider, pass it in and configure export and the project on that provider, not again on `configure_agno_tracing`. The provider does not need to be the global OpenTelemetry provider.
+
+```python
+from agno.agent import Agent
+from agno.models.openai import OpenAIChat
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from fi_instrumentation.otel import SemanticConvention
+from openinference.instrumentation import TraceConfig
+from traceai_agno import configure_agno_tracing
+
+provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="agno-agent",
+    semantic_convention=SemanticConvention.OPENINFERENCE,
+)
+tracing = configure_agno_tracing(
+    tracer_provider=provider,
+    config=TraceConfig(hide_inputs=True, hide_outputs=True),
+)
+try:
+    agent = Agent(model=OpenAIChat(id="gpt-4o-mini"), telemetry=False)
+    print(agent.run("What is the capital of France?").content)
+    provider.force_flush()
+finally:
+    tracing.uninstrument()
+    provider.shutdown()
+```
+
+`register()` reads `FI_BASE_URL` for self-hosted Future AGI. If it is plain `http://` on a host other than `localhost`, `127.0.0.1` or `::1`, also set `FI_ALLOW_INSECURE_HTTP=1`: with `fi-instrumentation-otel` 1.5.2 and later, `register()` otherwise raises instead of sending the keys.
+
+`uninstrument()` does **not** close a provider you supplied. Shut a shared provider down when the application exits and in-flight runs have finished.
+
+## Privacy
+
+Text content is captured by default when no hide flag is set. Base64 images are not: to export them up to a length cap, set `FI_BASE64_IMAGE_MAX_LENGTH` or pass `base64_image_max_length` in OpenInference's `TraceConfig`. The two are not independent: with a `TraceConfig`, `FI_BASE64_IMAGE_MAX_LENGTH` can only lower its cap, so if both are set the lower cap applies. If the `TraceConfig` cap equals OpenInference's own default, which is also what it holds when you do not pass `base64_image_max_length`, and `OPENINFERENCE_BASE64_IMAGE_MAX_LENGTH` is not set to a non-negative integer, images are exported only up to the lower of that default and `FI_BASE64_IMAGE_MAX_LENGTH`, which is 0 when unset. Choose what to capture with OpenInference's `TraceConfig`, the `OPENINFERENCE_*` environment variables, or the shared `FI_HIDE_*` variables. Both families apply, and a hide flag enabled in either one wins: `TraceConfig(hide_inputs=False)` cannot undo `FI_HIDE_INPUTS=true`.
+
+| Setting | Effect |
+| --- | --- |
+| `FI_HIDE_INPUTS=true` / `FI_HIDE_OUTPUTS=true` | Hides inputs and outputs, including tool arguments and retrieved documents. The shared message, text, image, invocation-parameter and embedding-vector hide flags are also applied. |
+| `FI_HIDE_ERROR_DETAILS=true` | Removes error status descriptions, exception messages and stack traces, and error-message attributes. Error status and exception type remain. It is also on by default when input/output or message/text hiding is on. Set it to `false` only if you want error details despite hidden content. |
+
+Model invocation attributes redact authentication parameters and header containers whatever the content settings. Hiding is not a general secret scrubber: agent and tool names, data-source identities and custom metadata are exported as written. These controls apply to Agno spans, not to other instrumentation on a shared provider.
+
+## Rules for one span tree
+
+- Call `configure_agno_tracing` once per process. Repeating the same settings is safe; different settings need `uninstrument()` first.
+- Do not combine it with `agno.tracing.setup_tracing`, a separate `AgnoInstrumentor().instrument()`, or a model instrumentor (such as the OpenAI one) for the same calls. Use one instrumentation path to avoid duplicate spans.
+- `get_agent_attributes`, `get_tool_attributes`, `get_team_attributes`, `get_model_provider` and `create_trace_context` return values for manual use. They do not change automatically emitted spans.
+
+## Troubleshooting
+
+| What you see | What to check |
+| --- | --- |
+| Setup raises an import or dependency error | Install the `agno` extra, and check that Agno and OpenInference meet the package requirements. Setup does not report success when the instrumentor is missing. |
+| No spans | Supply either a configured provider or a complete OTLP traces URL. Exporter environment variables alone do not create a provider. Flush before the process exits. |
+| Authentication fails | Use the `/tracer/v1/traces` path with both `X-Api-Key` and `X-Secret-Key`. The project name belongs in resource attributes, not in a header. |
+| Already instrumented | Remove the other Agno setup call. |
+
+## Next steps
+
+- [Example application and tests](https://github.com/future-agi/docs/tree/main/examples/traceai/agno)
+- [Future AGI integrations](/docs/integrations/traceai) for other frameworks and providers.
