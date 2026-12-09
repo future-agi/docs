@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 
-DOCS_DIR = Path("/Users/nikhilpareek/Documents/futureAGI/code/landing-page/src/pages/docs")
+DOCS_DIR = Path(os.environ.get("DOCS_DIR", Path(__file__).resolve().parent.parent / "src/pages/docs"))
 
 def fix_mdx_file(file_path):
     """Fix stray --- delimiters in a single MDX file."""

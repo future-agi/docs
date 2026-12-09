@@ -12,9 +12,9 @@ import re
 import shutil
 from pathlib import Path
 
-SOURCE_DIR = Path("/Users/nikhilpareek/Documents/futureAGI/code/futureagi-docs-source")
-DOCS_DIR = Path("/Users/nikhilpareek/Documents/futureAGI/code/landing-page/src/pages/docs")
-PUBLIC_DIR = Path("/Users/nikhilpareek/Documents/futureAGI/code/landing-page/public")
+SOURCE_DIR = Path(os.environ.get("DOCS_SOURCE_DIR", Path(__file__).resolve().parent.parent.parent / "futureagi-docs-source"))
+DOCS_DIR = Path(os.environ.get("DOCS_DIR", Path(__file__).resolve().parent.parent / "src/pages/docs"))
+PUBLIC_DIR = Path(os.environ.get("PUBLIC_DIR", Path(__file__).resolve().parent.parent / "public"))
 
 # Path mapping from destination MDX to source directory
 PATH_MAP = {

@@ -204,7 +204,7 @@ export const integrations = [
   { id: 'message-queues', name: 'Message queues', href: '/docs/integrations/export/message-queues', category: 'export', summary: 'Stream events to Amazon SQS or Google Pub/Sub.', method: 'Data export', logo: 'generic-queue', aliases: ['AWS', 'SQS', 'PubSub', 'Pub/Sub'] },
 
   // Unified-docs preserved integrations (Omega, direct OTLP, traceAI providers, frameworks & vector DBs)
-  { id: 'omega', name: 'Omega', href: '/docs/integrations/omega', category: 'frameworks', summary: 'Send Omega agent traces to Observe and route Omega model calls through Future AGI.', method: 'Native OTLP', logo: 'generic-framework', aliases: ['Omega 2.0', 'Omega OS'] },
+  { id: 'omega', name: 'Omega', href: '/docs/integrations/omega', category: 'frameworks', summary: 'Send Omega agent traces to Observe and route Omega model calls through Future AGI.', method: 'Native OTLP', logo: 'generic-framework', aliases: ['Omega v1.0', 'Omega OS'] },
   { id: 'opentelemetry', name: 'OpenTelemetry (OTLP)', href: '/docs/integrations/opentelemetry', category: 'frameworks', summary: 'Export traces to Future AGI from any OpenTelemetry SDK or Collector.', method: 'Native OTLP', logo: 'generic-framework', aliases: ['OTLP', 'OTel'] },
   { id: 'a2a', name: 'A2A (traceAI)', href: '/docs/integrations/traceai/a2a', category: 'frameworks', summary: 'Propagate trace context across Agent2Agent calls with traceAI-a2a.', method: 'traceAI SDK', logo: 'generic-framework', aliases: ['Agent2Agent'] },
   { id: 'agno', name: 'Agno', href: '/docs/integrations/traceai/agno', category: 'frameworks', summary: 'Trace Agno agents, model calls and tools with traceAI-agno.', method: 'traceAI SDK', logo: 'generic-framework' },

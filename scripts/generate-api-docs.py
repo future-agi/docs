@@ -10,8 +10,8 @@ import re
 from pathlib import Path
 
 # Paths
-OPENAPI_PATH = Path("/Users/nikhilpareek/Documents/futureAGI/code/landing-page/src/data/openapi.json")
-API_DOCS_DIR = Path("/Users/nikhilpareek/Documents/futureAGI/code/landing-page/src/pages/docs/api")
+OPENAPI_PATH = Path(os.environ.get("OPENAPI_PATH", Path(__file__).resolve().parent.parent / "src/data/openapi.json"))
+API_DOCS_DIR = Path(os.environ.get("API_DOCS_DIR", Path(__file__).resolve().parent.parent / "src/pages/docs/api"))
 
 def slugify(text: str) -> str:
     """Convert text to URL-friendly slug."""
@@ -395,7 +395,7 @@ export interface ApiNavGroup {
 export const apiNavigation: ApiNavGroup[] = '''
     nav_ts += json.dumps(nav_items, indent=2) + ';\n'
 
-    nav_file = Path("/Users/nikhilpareek/Documents/futureAGI/code/landing-page/src/lib/api-navigation.ts")
+    nav_file = Path(os.environ.get("API_NAV_FILE", Path(__file__).resolve().parent.parent / "src/lib/api-navigation.ts"))
     with open(nav_file, 'w') as f:
         f.write(nav_ts)
 

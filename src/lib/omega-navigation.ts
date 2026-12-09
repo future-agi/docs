@@ -582,7 +582,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/guides"
           },
           {
-            "title": "Omega 2.0 Foundational OS & Wave-14",
+            "title": "Omega Foundational OS & Enterprise Architecture",
             "href": "/docs/omega/guides/omega-2-0-foundational-os"
           },
           {
@@ -4017,7 +4017,11 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/help/whats-new"
           },
           {
-            "title": "Omega 0.1.0 release notes",
+            "title": "Omega 1.0.0 release notes",
+            "href": "/docs/omega/releases/1.0.0"
+          },
+          {
+            "title": "Omega 0.1.0 release notes (pre-release)",
             "href": "/docs/omega/releases/0.1.0"
           },
           {

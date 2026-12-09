@@ -9,8 +9,8 @@ import re
 from pathlib import Path
 
 # Paths
-SOURCE_DIR = Path("/Users/nikhilpareek/Documents/futureAGI/code/futureagi-docs-source")
-DEST_DIR = Path("/Users/nikhilpareek/Documents/futureAGI/code/landing-page/src/pages/docs")
+SOURCE_DIR = Path(os.environ.get("DOCS_SOURCE_DIR", Path(__file__).resolve().parent.parent.parent / "futureagi-docs-source"))
+DEST_DIR = Path(os.environ.get("DOCS_DIR", Path(__file__).resolve().parent.parent / "src/pages/docs"))
 
 # Cookbook mappings
 COOKBOOK_MAPPINGS = {

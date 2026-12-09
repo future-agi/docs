@@ -6,7 +6,7 @@ import { allMenuPages } from './navigation';
 // 275 redirects from futureagi.mintlify.app
 export const redirectMap: Record<string, string> = {
   ...omegaRedirects,
-  // Wave-14 guessable Omega 2.0 guide routes
+  // Short-path aliases to the Omega Foundational OS guide
   '/docs/omega/concepts/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
   '/docs/omega/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
   '/docs/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
