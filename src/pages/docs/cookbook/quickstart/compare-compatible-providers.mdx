@@ -1,0 +1,226 @@
+---
+title: "Compare OpenAI-Compatible Providers Side by Side with One traceAI Setup"
+slug: "compare-compatible-providers"
+description: "Send the same prompts to DeepSeek, Fireworks and xAI through the OpenAI client, trace every call with one OpenAIInstrumentor, and compare latency, tokens and answers by provider in Observe."
+date: "2026-12-02"
+author: "futureagi-engineering"
+products:
+  - "traceAI"
+frameworks:
+  - "OpenAI"
+difficulty: "beginner"
+time-to-complete: "15 minutes"
+tags:
+  - "tracing"
+  - "observability"
+  - "model-comparison"
+canonical: "https://docs.futureagi.com/docs/cookbook/quickstart/compare-compatible-providers"
+page-type: "cookbook"
+---
+
+<TLDR>
+DeepSeek, Fireworks and xAI all accept the OpenAI client with a different `base_url`. One `OpenAIInstrumentor` traces all of them, and it labels each span with the provider it reached, taken from the API host. Send one prompt set to each provider, then filter by **Provider** in Observe to compare latency, tokens and answers.
+</TLDR>
+
+| Time | Difficulty | Package |
+|------|-----------|---------|
+| 15 min | Beginner | `traceAI-openai` |
+
+<Prerequisites>
+- Future AGI account → [app.futureagi.com](https://app.futureagi.com)
+- API keys: `FI_API_KEY` and `FI_SECRET_KEY` (see [Get your API keys](/docs/admin-settings))
+- An API key and a model ID for each provider you want to compare. The script skips a provider whose key is not set.
+- Python 3.10–3.13
+</Prerequisites>
+
+## Install
+
+Install or upgrade the OpenAI instrumentor, its tracing core and the OpenAI client together. `traceAI-openai` 0.1.16 instruments OpenAI SDK 1.69.0 or later.
+
+```bash
+pip install --upgrade "traceAI-openai>=0.1.16" "fi-instrumentation-otel>=1.5.2" "openai>=1.69.0"
+```
+
+Set your Future AGI keys and, for each provider you want to compare, an API key and a model ID that your account can use:
+
+```bash
+export FI_API_KEY="your-futureagi-api-key"
+export FI_SECRET_KEY="your-futureagi-secret-key"
+
+export DEEPSEEK_API_KEY="your-deepseek-api-key"
+export DEEPSEEK_MODEL="a-deepseek-model-id"
+export FIREWORKS_API_KEY="your-fireworks-api-key"
+export FIREWORKS_MODEL="a-fireworks-model-id"
+export XAI_API_KEY="your-xai-api-key"
+export XAI_MODEL="an-xai-model-id"
+```
+
+## How the provider label is chosen
+
+The OpenAI instrumentor sets `gen_ai.provider.name` on every span from the host of the client's `base_url`. The model name plays no part. These are the hosts this guide uses:
+
+| Provider | `base_url` | Host | `gen_ai.provider.name` |
+|---|---|---|---|
+| DeepSeek | `https://api.deepseek.com` | `api.deepseek.com` | `deepseek` |
+| Fireworks | `https://api.fireworks.ai/inference/v1` | `api.fireworks.ai` | `fireworks` |
+| xAI | `https://api.x.ai/v1` | `api.x.ai` | `xai` |
+
+The mapping is an explicit list of documented vendor API hosts. Other OpenAI-compatible routes use the same mechanism, for example [Together AI](/docs/integrations/traceai/togetherai). A host that is not on the list, such as a proxy, a self-hosted server or a loopback address, is labelled `openai`. See [Label a host that is not on the list](#label-a-host-that-is-not-on-the-list).
+
+## Tutorial
+
+<Steps>
+
+<Step title="Register a project and instrument the OpenAI client once">
+
+One instrumentor covers every OpenAI client in the process, whatever its `base_url`.
+
+```python
+import os
+import time
+
+from fi_instrumentation import register, using_tags
+from fi_instrumentation.fi_types import ProjectType
+from openai import APIError, OpenAI
+from traceai_openai import OpenAIInstrumentor
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="provider-comparison",
+)
+OpenAIInstrumentor().instrument(tracer_provider=trace_provider)
+```
+
+The instrumentor records request messages and responses by default, which is what you need to compare answers. To keep prompt or answer text out of traces, pass `config=TraceConfig(hide_inputs=True, hide_outputs=True)` (from `fi_instrumentation import TraceConfig`) to `instrument()`. Model, latency and token counts stay on the span.
+
+</Step>
+
+<Step title="List the providers and the prompt set">
+
+Each provider is a `base_url` plus the environment variables that hold its key and model. Every provider receives the same prompts.
+
+```python
+PROVIDERS = {
+    "deepseek": ("https://api.deepseek.com", "DEEPSEEK_API_KEY", "DEEPSEEK_MODEL"),
+    "fireworks": ("https://api.fireworks.ai/inference/v1", "FIREWORKS_API_KEY", "FIREWORKS_MODEL"),
+    "xai": ("https://api.x.ai/v1", "XAI_API_KEY", "XAI_MODEL"),
+}
+
+PROMPTS = [
+    "What is 15% of 240?",
+    "Suggest two names for a weather app.",
+    "Explain prompt caching in one sentence.",
+]
+
+RUN_TAG = "comparison-run-1"
+```
+
+Change `RUN_TAG` for each run, so you can tell runs apart in Observe.
+
+</Step>
+
+<Step title="Send every prompt to every provider">
+
+`using_tags` adds the run tag to every span created inside the block. Each call becomes its own trace with one LLM span. A failed call still produces a span with the provider label and an error status. The script prints the failure and moves on to the next prompt.
+
+```python
+results = []
+try:
+    with using_tags([RUN_TAG]):
+        for name, (base_url, key_var, model_var) in PROVIDERS.items():
+            if not os.environ.get(key_var):
+                print(f"Skipping {name}: {key_var} is not set")
+                continue
+            with OpenAI(api_key=os.environ[key_var], base_url=base_url) as client:
+                for prompt in PROMPTS:
+                    started = time.perf_counter()
+                    try:
+                        response = client.chat.completions.create(
+                            model=os.environ[model_var],
+                            messages=[{"role": "user", "content": prompt}],
+                        )
+                    except APIError as error:
+                        print(f"{name} failed on {prompt!r}: {type(error).__name__}")
+                        continue
+                    usage = response.usage
+                    results.append(
+                        {
+                            "provider": name,
+                            "prompt": prompt,
+                            "seconds": round(time.perf_counter() - started, 2),
+                            "total_tokens": usage.total_tokens if usage else None,
+                            "answer": response.choices[0].message.content,
+                        }
+                    )
+finally:
+    trace_provider.shutdown()
+
+for row in results:
+    print(f"{row['provider']:<10} {row['seconds']:>6}s {row['total_tokens']!s:>6} tokens  {row['prompt']}")
+```
+
+`trace_provider.shutdown()` sends any spans still queued before the script exits. In a long-running application, shut down the provider only when the application stops.
+
+</Step>
+
+<Step title="Compare the providers in Observe">
+
+Open **Observe** and select the `provider-comparison` project.
+
+- Add a **Provider** filter, for example `fireworks`, to see one provider's calls. Switch the value to compare another.
+- Add a **Tag** filter for `comparison-run-1` to limit the view to one run.
+- The **Provider** column is hidden by default. Show it to read the label next to **Latency**, **Tokens** and **Model** in the trace list.
+
+Open a trace to read the prompt and the answer side by side with its model, token counts and duration.
+
+</Step>
+
+</Steps>
+
+## Label a host that is not on the list
+
+A gateway, a self-hosted server or a regional endpoint that is not on the list is labelled `openai`. To give such a client its own label, call `set_client_provider` on it before its first request:
+
+```python
+from openai import OpenAI
+from traceai_openai import set_client_provider
+
+local = OpenAI(api_key="not-used", base_url="http://localhost:8000/v1")
+set_client_provider(local, provider="vllm")
+```
+
+The label must be a lowercase identifier of 1–64 characters that starts with a letter, not a URL or a credential. It applies only to that client instance and takes precedence over host detection, and `provider=None` restores host detection. A copy made with `copy()` or `with_options()` is a separate client and needs its own call.
+
+## Moving from per-provider instrumentors
+
+You do not need a separate instrumentor for DeepSeek, Fireworks or xAI when you call them through the OpenAI client. `OpenAIInstrumentor` traces them and labels each provider.
+
+- `DeepSeekInstrumentor` (`traceAI-deepseek`) and `FireworksInstrumentor` (`traceAI-fireworks`) are deprecated but not removed. Replace their import and `instrument()` call with the `OpenAIInstrumentor` setup above, and move your `tracer_provider` and `TraceConfig` arguments to that call. `DeepSeekInstrumentor` does not instrument the Responses API.
+- If you keep a provider instrumentor enabled next to `OpenAIInstrumentor` while you migrate, upgrade the packages together first:
+
+  ```bash
+  pip install --upgrade "traceAI-openai>=0.1.16" "traceAI-deepseek>=0.1.4" "traceAI-fireworks>=0.1.4" "traceAI-xai>=0.1.3"
+  ```
+
+  Install only the provider packages you already use. With these releases, `OpenAIInstrumentor` owns each request and its tracer provider and privacy settings apply. The provider instrumentor does not add a second span. An older `traceAI-openai` without the provider extensions leaves `DeepSeekInstrumentor` on its legacy behaviour, including duplicate spans, and `traceAI-xai` defers only to a `traceAI-openai` that has those extensions.
+- Zero-code tracing in `fi-instrumentation-otel` turns the DeepSeek, Fireworks and xAI integrations on by default only when the installed provider package declares `DEFERS_TO_SHARED_OPENAI` and, for DeepSeek and xAI, the installed `traceAI-openai` has the provider extensions. The provider releases above, published on 2026-11-19, declare it. With an older mix, those integrations stay off, so the `openai` integration traces each call once.
+- Uninstall a deprecated package only after nothing in your application imports it.
+
+## Troubleshooting
+
+**A provider's spans show `openai` as the provider:** Check that the client uses the exact `base_url` from the table above, and that `traceAI-openai` is 0.1.16 or later. Calls through a proxy or a self-hosted endpoint keep `openai`. Use [`set_client_provider`](#label-a-host-that-is-not-on-the-list) for those.
+
+**Each call appears twice:** A per-provider instrumentor is enabled next to `OpenAIInstrumentor`, and the package mix is older than the releases named in the migration section. Remove the per-provider instrumentor, or upgrade the packages together as described in [Moving from per-provider instrumentors](#moving-from-per-provider-instrumentors).
+
+**No traces arrive:** Make sure the script reaches `trace_provider.shutdown()`, which sends the spans still queued for export.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="OpenAI tracing" icon="code" href="/docs/integrations/traceai/openai">
+    Set up the OpenAI instrumentor and trace streamed chat completions
+  </Card>
+  <Card title="Instrument and Verify" icon="server" href="/docs/cookbook/quickstart/instrument-and-verify">
+    Prove that an instrumented app sends complete traces
+  </Card>
+</CardGroup>
