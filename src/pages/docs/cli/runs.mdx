@@ -38,20 +38,24 @@ On these pages `RUN_ID` always means the Run ID: the `job_id` field (`--json` co
 | `--environment-version VERSION_ID` | Environment version (default: the environment's default) |
 | `--scenario KEY` | Run only this scenario key of the suite; repeatable. A key not in the suite exits 2 |
 | `--trials N` | Calls per scenario, 1 to 20 (default 1) |
-| `--max-credits N` | Per-run credit limit at list rates, from 1 to 2,147,483,647; omit to inherit the workspace maximum if set. Exits 2 with `--dry-run`, above the workspace maximum, or when pricing or billing is unavailable |
+| `--max-credits N` | Per-run credit limit at list rates, 1 or higher; omit to inherit the workspace maximum if set. Exits 2 with `--dry-run`, above the workspace maximum, or when pricing or billing is unavailable |
 | `--dry-run` | Preview the run and its history-based credit estimate without starting it |
-| `--idempotency-key KEY` | Key for the run. After exit 6, rerun with the same key to get the run already started; a different selection needs a new key |
+| `--idempotency-key KEY` | Key for the run. After exit 6 (timeout or network error), rerun with the same key to get the run already started; a different selection needs a new key |
 | `--wait` | Wait until the run and its grading end |
 | `--interval N` | Seconds between polls with `--wait` (default 2, at least 1) |
 | `--fail-under X` | With `--wait`, exit 5 when the pass rate is below X, from 0.0 to 1.0 |
 
 A run is charged, so it asks for confirmation; `--yes`, `--wait-timeout` and idempotency keys work as [`fagi sim` flags](/docs/cli/configuration-and-output#fagi-sim-flags) describes.
 
-A draft or discarded version, or an agent version that isn't ready for this environment (see `fagi sim env versions list ENV_ID`), exits 2 with `no run was started` and the reason. `--dry-run` shows it as blocked: `version_not_pickable` (can't be picked) or `version_not_runnable` (not runnable yet).
+A draft or discarded version, or an agent version that isn't ready for this environment (see `fagi sim env versions list ENV_ID`), exits 2 with `no run was started` and the reason.
 
 ### Preview with `--dry-run`
 
-`--dry-run` shows the run a selection would start: the agent, environment and suite versions it would pin, each scenario, the server's warnings, whether the selection is blocked, and a history-based credit estimate at list rates for the chosen `--trials`. When billing is active, the preview prints the estimated credit range, its assumptions, and the workspace maximum (`max_allowed`) if an admin configured one, or prints `Can't estimate` with the reason (`no_history` when no earlier finalized runs exist, or `no_price` when pricing is not set). Self-hosted deployments without billing omit the cost estimate block. There is no separate `--estimate` flag.
+`--dry-run` previews what a selection would start: the agent, environment and suite versions it would pin, each scenario, the server's warnings, whether the selection is blocked, and a history-based credit estimate at list rates for the chosen `--trials`. There is no separate `--estimate` flag.
+
+- **Active cloud billing**: prints the estimated credit range, its assumptions, and the workspace maximum (`max_allowed`) if an admin configured one
+- **Missing history or pricing**: prints `Can't estimate` with `no_history` (no earlier finalized runs) or `no_price` (pricing not set)
+- **Self-hosted without billing**: omits the cost estimate block
 
 `--dry-run` creates nothing and uses no credits. It exits 0 even when the selection is blocked, so check the `blocked` field instead:
 
@@ -59,7 +63,14 @@ A draft or discarded version, or an agent version that isn't ready for this envi
 fagi sim run --env ENV_ID --suite SUITE_VERSION_ID --dry-run --json | jq -e '.blocked == false'
 ```
 
-The readiness checks in the preview show `unavailable`; you can ignore them. `--max-credits`, `--wait`, `--interval`, `--fail-under` and `--idempotency-key` apply only to a started run and exit 2 with `--dry-run`.
+When a selection cannot run, `--dry-run` sets `blocked: true` and `total_calls: 0`, and records the reason on the `version_pick` check and each blocked case using the server's **run readiness** checks (pre-run checks that verify whether the chosen versions and scenarios can execute):
+
+- `version_not_pickable`: the chosen version is not selectable for runs (`PICKABLE` is false in `fagi sim env versions list ENV_ID`, such as a draft, discarded or unready version); choose a pickable version from `versions list`
+- `version_not_runnable`: the chosen version is not ready to execute yet (for example, its build or agent check has not finished or passed yet); check `fagi sim env versions list ENV_ID` or `fagi sim env status ENV_ID`, or re-check a failed or pending agent version with `fagi sim env agent retry ENV_ID VERSION_ID`
+- `production_only`: every selected scenario depends on a tool blocked in controlled testing (naming only tools used by those scenarios); select scenarios that don't depend on those tools or adjust the environment
+- `all_cases_blocked`: run readiness checks block every selected scenario; inspect the readiness check output and select unblocked scenarios
+
+On servers that expose run readiness, the preview shows each readiness check and marks blocked scenarios; older servers without the readiness read, or runs with a coding agent key, show readiness checks as `unavailable`. `--max-credits`, `--wait`, `--interval`, `--fail-under` and `--idempotency-key` apply only to a started run and exit 2 with `--dry-run`.
 
 ## Wait and gate on the pass rate
 
@@ -106,7 +117,7 @@ fagi sim runs list --env ENV_ID --status failed --json
 The `ID` column of `fagi sim runs list` is the test execution ID, not the Run ID (see [Start a run](#start-a-run)); commands that take RUN_ID exit 4 if you pass it.
 </Warning>
 
-`fagi sim runs logs` sees only the latest attempt's newest 100 events. Its flags:
+`fagi sim runs logs` sees only the latest attempt's newest 100 events (retries create new attempts; see [Act on a run](#act-on-a-run)). Its flags:
 
 | Flag | What it does |
 |---|---|
@@ -138,7 +149,11 @@ fagi sim runs results RUN_ID --status failed,error --limit 20 --json
 | `--limit N`, `--page-size N` | Calls per page, 1 to 500 (default 50); `--page-size` is an alias of `--limit` |
 | `--fail-under X` | Gate the whole run as in [Wait and gate on the pass rate](#wait-and-gate-on-the-pass-rate); exits 2 when combined with `--status`, `--status-not`, `--goal-outcome` or `--search` |
 
-The header always counts the whole run; `matched` is how many calls the filters kept. Unmeasured tokens and cost show `pending` (or `unknown` after the run ends). When cloud billing is active, both `fagi sim runs status` and `fagi sim runs results` also print the run's credit usage at list rates: `running (provisional)` or `provisional` until all calls and evaluations settle, then `final` (or `unavailable` if pricing cannot be read, never `0`), alongside the configured limit (`max_credits`) and any stop reason (`Stopped at limit` with unstarted calls not billed when the per-run limit stopped the run, or workspace allowance when the organization's allowance stopped it). `--json` prints `run`, `results`, `count`, `page`, `page_size` and `total_pages` with the raw `cost` object on the run header; `-o jsonl` prints one call per line, so use `--json` when you need the run header.
+The header always counts the whole run; `matched` is how many calls the filters kept. Unmeasured tokens and cost show `pending` (or `unknown` after the run ends).
+
+- **Cloud billing**: both `fagi sim runs status` and `fagi sim runs results` print credit usage at list rates: `running (provisional)` or `provisional` until all calls and evaluations settle, then `final` (or `unavailable` if pricing cannot be read, never `0`)
+- **Limits and stop reasons**: when configured, output includes `max_credits` and any stop reason (`Stopped at limit` with unstarted calls not billed when the per-run limit stopped the run, or workspace allowance when the organization's allowance stopped it)
+- **Machine output**: `--json` prints `run`, `results`, `count`, `page`, `page_size` and `total_pages` with the raw `cost` object on the run header; `-o jsonl` prints one call per line, so use `--json` when you need the run header
 
 ### Verdicts
 
@@ -154,7 +169,7 @@ Each call has the platform's outcome and a `result_state` that separates a measu
 
 [`fagi sim runs trial show`](#inspect-one-call) can also report `infrastructure` for an errored call that hit an infrastructure, connectivity or platform-sync failure; `results` shows that call as `errored`.
 
-The pass rate counts outcomes `passed` and `failed`. A passed call whose grading failed shows `grader_error`; it still counts as passed but makes the run partial, so a `--fail-under` gate exits 8. A call's `final` is true once the run ended and the call's scoring is done.
+The pass rate counts outcomes `passed` and `failed`. A passed call whose grading failed shows `grader_error`; it still counts as passed but makes the run partial, so it can't pass a `--fail-under` gate (exiting 8 when the pass rate is at or above X, or 5 when it is below X). A call's `final` is true once the run ended and the call's scoring is done.
 
 ## Inspect one call
 
@@ -188,7 +203,13 @@ fagi sim runs insights RUN_ID --yes --wait --json
 | `fagi sim runs insights RUN_ID` | Ask for Insights on a completed run (exit 1 otherwise); asking again keeps analysis already done and analyzes only failed calls again |
 | `fagi sim runs insights show RUN_ID` | Show the Insights state and findings; `not_requested` until you ask |
 
-`retry`, `cancel` and `insights` ask for confirmation (retry and Insights are charged), so pass `--yes` in scripts. They all take `--wait` and `--interval`; `insights --wait` exits 0 when the analysis completed and 8 when it failed. Retry and Insights take no idempotency key: after exit 6, check `fagi sim runs status RUN_ID` before you repeat them. A repeated cancel is harmless.
+`retry`, `cancel` and `insights` ask for confirmation (retry and Insights are charged), so pass `--yes` in scripts. They all take `--wait` and `--interval`, and follow the [shared exit codes](/docs/cli/configuration-and-output#exit-codes) (including exit 6 on `--wait-timeout`, Ctrl-C, or a network or server error):
+
+- `retry --wait` follows the retried run to completion: exits 0 when the run and its grading completed, or 8 when the run or its grading failed or was canceled
+- `cancel --wait` waits until the run has stopped and exits 0 once it has stopped (or had already ended)
+- `insights --wait` exits 0 when the analysis completed and 8 when it failed
+
+Retry and Insights take no idempotency key. After exit 6, check `fagi sim runs status RUN_ID` before you repeat `retry`, and check `fagi sim runs insights show RUN_ID` before you repeat `insights`. A repeated cancel is harmless.
 
 ## Compare two runs
 
@@ -214,7 +235,11 @@ fagi sim verify --env ENV_ID --agent-version AGENT_VERSION_ID --yes
 fagi sim verify --env ENV_ID --agent-version AGENT_VERSION_ID --trials 3 --yes --wait --fail-under 0.9 --json
 ```
 
-`fagi sim verify` runs an agent version on the environment's held-back cases: scenarios hidden from coding agents, so a version can't be tuned to them. A verify doesn't show up in `fagi sim runs list`, and it reports only counts, never the cases or their checks: `passed`, `failed`, `total`, `trials`, the 95% range of the pass rate (`held_back_pass_rate`), and `limited_validation`, which warns that too few cases are held back to call a version verified. The platform's verify result also has `read_cases_left_out`, the cases of the lock's Test split that already count as read and are left out of the held-back cases (`0` when the held-back cases are a sample rather than a lock's Test split). A case counts as read when it is read through a coding-agent API key, or through an MCP sign-in granted no tool groups other than Epoch and Context. A call through a dedicated MCP key, or through an MCP sign-in granted any other tool group, counts every case that exists in the organization at that time as read, whatever the call returns.
+`fagi sim verify` runs an agent version on the environment's held-back cases: scenarios hidden from coding agents, so a version can't be tuned to them. A verify doesn't show up in `fagi sim runs list`, and it reports only counts, never the cases or their checks: `passed`, `failed`, `total`, `trials`, the 95% range of the pass rate (`held_back_pass_rate`), and `limited_validation`, which warns that too few cases are held back to call a version verified.
+
+The platform's verify result also has `read_cases_left_out`. It counts cases in the lock's Test split that verify left out because they already counted as read. The count is `0` when the held-back cases are a sample rather than a lock's Test split.
+
+Reading a case through a coding-agent API key or an MCP sign-in granted no tool groups other than Epoch and Context counts that case as read. A call through a dedicated MCP key or an MCP sign-in granted any other tool group counts every case that exists in the organization at the time of the call as read, whatever the call returns.
 
 | Flag | What it does |
 |---|---|
@@ -230,7 +255,7 @@ A completed verify is final: asking again for the same version starts nothing an
 
 ## Dive deeper
 
-<CardGroup cols={3}>
+<CardGroup cols={2}>
   <Card title="Epoch" icon="wand-magic-sparkles" href="/docs/cli/epoch">
     Fix the failing scenarios of a finished run; it takes the test execution ID
   </Card>

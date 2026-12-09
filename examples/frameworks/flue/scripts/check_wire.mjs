@@ -113,7 +113,7 @@ export function checkRun({ requests, markers, identity, envelope, down }, env = 
   check("on: exception message exported, stack trace dropped",
     oeTool?.status.code === 2 && String(oeEvent?.attributes["exception.message"] ?? "").includes(markers.on) && !("exception.stacktrace" in (oeEvent?.attributes ?? {})), oe?.submissionId ?? "no envelope");
 
-  // Shutdown paths. OTEL_BSP_SCHEDULE_DELAY is far above the run time, so only a flush on shutdown delivers.
+  // Shutdown paths: the batch timer does not keep a process alive, so the recipe's flushes deliver.
   const srv = envelope("server.ok");
   const srvSpans = bySubmission(srv?.submissionId);
   check("server: spans of the last message arrived after SIGTERM",
