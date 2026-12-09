@@ -76,9 +76,11 @@ export const tabNavigation: NavTab[] = [
                   { title: 'System configuration', href: '/docs/self-hosting/configuration/system' },
                   { title: 'Environment variables', href: '/docs/self-hosting/configuration/environment' },
                   { title: 'Configuration reference', href: '/docs/self-hosting/configuration/reference' },
+                  { title: 'Environment versioning', href: '/docs/self-hosting/configuration/environment-versioning' },
                   { title: 'Profiles', href: '/docs/self-hosting/configuration/profiles' },
                   { title: 'Users & sign-in', href: '/docs/self-hosting/user-management' },
                   { title: 'Telemetry', href: '/docs/self-hosting/configuration/telemetry' },
+                  { title: 'SQL workbench', href: '/docs/self-hosting/configuration/sql-workbench' },
                 ]
               },
               {
@@ -87,9 +89,11 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Overview', href: '/docs/self-hosting/production' },
                   { title: 'Checklist', href: '/docs/self-hosting/production/checklist' },
                   { title: 'Security & TLS', href: '/docs/self-hosting/production/security-tls' },
+                  { title: 'Native HTTPS', href: '/docs/self-hosting/production/native-https' },
                   { title: 'Backups & restore', href: '/docs/self-hosting/production/backups-restore' },
                   { title: 'Monitoring', href: '/docs/self-hosting/production/monitoring' },
                   { title: 'Upgrades & rollback', href: '/docs/self-hosting/production/upgrades-rollback' },
+                  { title: 'Upgrade with bin/update', href: '/docs/self-hosting/production/upgrade-with-bin-update' },
                 ]
               },
               { title: 'Local development', href: '/docs/self-hosting/development' },
@@ -101,6 +105,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Release notes',
             items: [
               { title: "What's new", href: '/docs/release-notes' },
+              { title: 'Deprecations', href: '/docs/deprecations' },
             ]
           },
         ]
@@ -222,6 +227,7 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Self-hosted models', href: '/docs/command-center/features/self-hosted-models' },
                   { title: 'Decision models', href: '/docs/command-center/features/decision-models' },
                   { title: 'Google Vertex AI', href: '/docs/command-center/features/vertex-ai' },
+                  { title: 'Deepgram', href: '/docs/command-center/features/deepgram' },
                 ]
               },
               {
@@ -247,6 +253,7 @@ export const tabNavigation: NavTab[] = [
                 title: 'Safety & Policy',
                 items: [
                   { title: 'Guardrails', href: '/docs/command-center/features/guardrails' },
+                  { title: 'Key guardrail policies', href: '/docs/command-center/features/guardrail-policies' },
                 ]
               },
               {
@@ -432,6 +439,7 @@ export const tabNavigation: NavTab[] = [
                       { title: 'Chunk Attribution', href: '/docs/evaluation/builtin/chunk-attribution' },
                       { title: 'Chunk Utilization', href: '/docs/evaluation/builtin/chunk-utilization' },
                       { title: 'Groundedness', href: '/docs/evaluation/builtin/groundedness' },
+                      { title: 'Citation Quality', href: '/docs/evaluation/builtin/citation-quality' },
                       { title: 'Detect Hallucination', href: '/docs/evaluation/builtin/detect-hallucination' },
                       { title: 'Eval Ranking', href: '/docs/evaluation/builtin/eval-ranking' },
                       { title: 'Recall@K', href: '/docs/evaluation/builtin/recall-at-k' },
@@ -532,6 +540,7 @@ export const tabNavigation: NavTab[] = [
                       { title: 'Audio Quality', href: '/docs/evaluation/builtin/audio-quality' },
                       { title: 'TTS Accuracy', href: '/docs/evaluation/builtin/tts-accuracy' },
                       { title: 'Audio & ASR Metrics', href: '/docs/evaluation/builtin/audio-asr-metrics' },
+                      { title: 'Audio Signal Metrics', href: '/docs/evaluation/builtin/audio-signal-metrics' },
                       { title: 'Dead Air Detection', href: '/docs/evaluation/builtin/dead-air-detection' },
                     ]
                   },
@@ -648,6 +657,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Instant eval', href: '/docs/observe/features/instant-eval' },
               { title: 'Insights', href: '/docs/observe/features/insights' },
               { title: 'Query', href: '/docs/observe/features/query' },
+              { title: 'Metrics', href: '/docs/observe/features/metrics' },
               { title: 'Voice Observability', href: '/docs/observe/features/voice' },
             ]
           },
@@ -939,6 +949,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Customize a ready environment', href: '/docs/environments/guides/customize-a-ready-environment' },
               { title: 'Review the contract', href: '/docs/environments/guides/review-the-contract' },
               { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
+              { title: 'Review and save changes', href: '/docs/environments/guides/review-and-save-changes' },
               { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
               { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
@@ -948,7 +959,9 @@ export const tabNavigation: NavTab[] = [
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
               { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
+              { title: 'Environment history', href: '/docs/environments/guides/environment-history' },
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
+              { title: 'Read sandbox logs', href: '/docs/environments/guides/read-sandbox-logs' },
               { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
               { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
               { title: 'Manage agent versions', href: '/docs/environments/guides/manage-agent-versions' },
@@ -1102,6 +1115,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Instrument and Verify a Voice Agent', href: '/docs/cookbook/quickstart/instrument-and-verify-voice' },
               { title: 'Manual Tracing', href: '/docs/cookbook/quickstart/manual-tracing' },
               { title: 'Distributed Tracing', href: '/docs/cookbook/quickstart/distributed-tracing' },
+              { title: 'A2A Multi-Agent Tracing', href: '/docs/cookbook/quickstart/a2a-multi-agent-trace' },
               { title: 'Inline Evals in Tracing', href: '/docs/cookbook/quickstart/inline-evals-tracing' },
               { title: 'Portkey Integration', href: '/docs/cookbook/portkey-integration' },
               { title: 'Debug Traces from IDE', href: '/docs/cookbook/mcp/debug-traces-from-ide' },
