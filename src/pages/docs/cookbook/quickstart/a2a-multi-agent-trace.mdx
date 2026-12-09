@@ -1,0 +1,288 @@
+---
+title: "A2A Multi-Agent Tracing: Follow One Request Across Two Agents"
+slug: "a2a-multi-agent-trace"
+description: "Run a client agent and a remote agent that talk over the A2A protocol, register both with Future AGI, and see the client call and the remote agent's work in one trace."
+date: "2026-12-02"
+author: "futureagi-engineering"
+products:
+  - "traceAI"
+frameworks:
+  - "A2A"
+  - "OpenTelemetry"
+difficulty: "intermediate"
+time-to-complete: "15 minutes"
+tags:
+  - "distributed-tracing"
+  - "multi-agent"
+  - "a2a"
+  - "observability"
+canonical: "https://docs.futureagi.com/docs/cookbook/quickstart/a2a-multi-agent-trace"
+page-type: "cookbook"
+---
+
+<TLDR>
+A client agent calls a remote agent over the Agent2Agent (A2A) protocol. Both are separate Python processes registered with Future AGI. `traceAI-a2a` adds the W3C trace context to the client's A2A request, and its server middleware continues that context on the remote side, so the client call and the remote agent's work land in one trace in Observe.
+</TLDR>
+
+| Time | Difficulty | Package |
+|------|-----------|---------|
+| 15 min | Intermediate | `traceAI-a2a` |
+
+<Prerequisites>
+- Future AGI account: [app.futureagi.com](https://app.futureagi.com)
+- API keys: `FI_API_KEY` and `FI_SECRET_KEY` (see [Get your API keys](/docs/admin-settings))
+- Python 3.10 to 3.13
+- No model-provider account: the remote agent uses a stub model you replace with your own
+</Prerequisites>
+
+## Install
+
+```bash
+pip install "a2a-sdk[http-server]==1.3.0" "traceAI-a2a[a2a]==0.1.1" "fi-instrumentation-otel==1.5.2" "uvicorn==0.54.0"
+```
+
+The `http-server` extra of the A2A SDK adds Starlette, which the remote agent uses to serve its routes.
+
+```bash
+export FI_API_KEY="your-fi-api-key"
+export FI_SECRET_KEY="your-fi-secret-key"
+```
+
+Set both variables in each terminal you run an agent in.
+
+## How the two sides join
+
+| Side | What `traceAI-a2a` does | Span you see |
+|---|---|---|
+| Client agent | `A2AInstrumentor().instrument(tracer_provider=provider)` routes the A2A SDK's own client span to your provider, adds A2A attributes, and writes `traceparent` into the outgoing A2A request | The SDK's client span, for example `a2a.client.transports.jsonrpc.JsonRpcTransport.send_message`, with `gen_ai.span.kind` = `A2A_CLIENT` |
+| Remote agent | `A2ATracingMiddleware` reads the incoming trace headers and starts a server span as a child of the client span | `A2AServer.request`, with `gen_ai.span.kind` = `A2A_SERVER` |
+
+The adapter does not add a second client span: it enriches the A2A SDK's native one. Work the remote agent does while handling the request, such as the stub model span in this guide, nests beneath `A2AServer.request`.
+
+## Tutorial
+
+<Steps>
+
+<Step title="Build the remote agent">
+
+The remote agent registers with Future AGI, answers each message with a stub model inside its own span, and serves its agent card and JSON-RPC endpoint on `127.0.0.1:9999`. `A2ATracingMiddleware` wraps the whole A2A application so every incoming request continues the caller's trace.
+
+```python title="remote_agent.py"
+"""Remote agent: answers A2A messages and joins the caller's trace."""
+
+import os
+
+import uvicorn
+from a2a.helpers import new_text_message
+from a2a.server.agent_execution import AgentExecutor, RequestContext
+from a2a.server.events import EventQueue
+from a2a.server.request_handlers import DefaultRequestHandler
+from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
+from a2a.server.tasks import InMemoryTaskStore
+from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
+from a2a.utils.errors import UnsupportedOperationError
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from starlette.applications import Starlette
+from traceai_a2a import A2ATracingMiddleware
+
+PORT = int(os.environ.get("REMOTE_AGENT_PORT", "9999"))
+URL = f"http://127.0.0.1:{PORT}"
+
+provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="a2a-multi-agent",
+)
+tracer = provider.get_tracer("remote_agent")
+
+
+def stub_model(question: str) -> str:
+    # Replace with your model call and its traceAI instrumentor.
+    return f"Summary of a {len(question.split())}-word request."
+
+
+class SummaryAgent(AgentExecutor):
+    async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
+        with tracer.start_as_current_span("remote-agent.answer"):
+            answer = stub_model(context.get_user_input())
+        await event_queue.enqueue_event(
+            new_text_message(answer, context_id=context.context_id)
+        )
+
+    async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
+        raise UnsupportedOperationError()
+
+
+card = AgentCard(
+    name="Summary agent",
+    description="Summarizes the text it receives.",
+    version="1.0.0",
+    supported_interfaces=[
+        AgentInterface(url=URL, protocol_binding="JSONRPC", protocol_version="1.0")
+    ],
+    capabilities=AgentCapabilities(streaming=False),
+    default_input_modes=["text/plain"],
+    default_output_modes=["text/plain"],
+    skills=[
+        AgentSkill(
+            id="summarize",
+            name="Summarize",
+            description="Summarizes text.",
+            tags=["summary"],
+        )
+    ],
+)
+handler = DefaultRequestHandler(
+    agent_executor=SummaryAgent(),
+    task_store=InMemoryTaskStore(),
+    agent_card=card,
+)
+a2a_app = Starlette(
+    routes=[*create_agent_card_routes(card), *create_jsonrpc_routes(handler, rpc_url="/")]
+)
+app = A2ATracingMiddleware(a2a_app, tracer_provider=provider)
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=PORT)
+```
+
+The agent card's interface URL must be the address the client can reach. Change `URL` if you serve the agent anywhere other than `127.0.0.1`.
+
+The remote agent does not call `A2AInstrumentor`: that instrumentor patches the A2A client, and the middleware is what continues the trace on the receiving side. If your ASGI server already has OpenTelemetry HTTP server middleware, its existing `SERVER` span is reused instead of starting `A2AServer.request`.
+
+</Step>
+
+<Step title="Build the client agent">
+
+The client agent registers under the same project, instruments the A2A client, and sends one message inside its own `client-agent.plan` span. It discovers the remote agent from its agent card, then prints the answer and the trace ID.
+
+```python title="client_agent.py"
+"""Client agent: calls the remote agent over A2A inside its own span."""
+
+import asyncio
+import os
+from uuid import uuid4
+
+import httpx
+from a2a.client import ClientConfig, create_client
+from a2a.helpers import get_stream_response_text
+from a2a.types import SendMessageRequest
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_a2a import A2AInstrumentor
+
+provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="a2a-multi-agent",
+)
+A2AInstrumentor().instrument(tracer_provider=provider)
+tracer = provider.get_tracer("client_agent")
+
+
+async def main() -> None:
+    with tracer.start_as_current_span("client-agent.plan") as span:
+        async with httpx.AsyncClient() as http:
+            client = await create_client(
+                os.environ.get("A2A_AGENT_URL", "http://127.0.0.1:9999"),
+                client_config=ClientConfig(httpx_client=http, streaming=False),
+            )
+            try:
+                request = SendMessageRequest(
+                    message={
+                        "message_id": str(uuid4()),
+                        "role": 1,  # ROLE_USER
+                        "parts": [{"text": "Summarize the latest release notes."}],
+                    }
+                )
+                async for event in client.send_message(request):
+                    print("Answer:", get_stream_response_text(event))
+            finally:
+                await client.close()
+        print("Trace ID:", format(span.get_span_context().trace_id, "032x"))
+
+
+try:
+    asyncio.run(main())
+finally:
+    provider.force_flush()
+```
+
+Call `A2AInstrumentor().instrument(...)` once at startup, before you create A2A clients.
+
+</Step>
+
+<Step title="Run both agents">
+
+```bash
+# Terminal 1
+python remote_agent.py
+
+# Terminal 2
+python client_agent.py
+```
+
+Start the remote agent first. Each agent prints an OpenTelemetry tracing-details block from `register()` when it starts. After that block, the client prints:
+
+```text
+Answer: Summary of a 5-word request.
+Trace ID: <32 hexadecimal characters>
+```
+
+Stop the remote agent with Ctrl+C when you are done. `register()` flushes the remote agent's remaining spans when the process exits normally.
+
+</Step>
+
+<Step title="Read the cross-service trace in Observe">
+
+In Future AGI, open **Observe**, select the `a2a-multi-agent` project, and open the latest trace that starts with `client-agent.plan`. It holds spans from both processes:
+
+```text
+client-agent.plan                                   client process
+└── a2a.client.transports.jsonrpc.JsonRpcTransport.send_message   (A2A_CLIENT)
+    └── A2AServer.request                           remote process (A2A_SERVER)
+        └── remote-agent.answer                     remote process
+```
+
+The trace ID of every span in this tree is the one the client printed.
+
+Agent-card discovery is a plain HTTP request that `traceAI-a2a` does not instrument, so it carries no trace context. On the remote agent it appears as a separate, single-span `A2AServer.request` trace.
+
+</Step>
+
+</Steps>
+
+## What each span records
+
+| Span | Attributes |
+|---|---|
+| Client (`A2A_CLIENT`) | `gen_ai.span.kind`, `rpc.system` (`a2a`), `rpc.method` (for example `send_message`), `gen_ai.a2a.streaming`, `gen_ai.a2a.message.role`, `gen_ai.a2a.message.parts.count`, `gen_ai.a2a.agent.url` (endpoint origin only), `gen_ai.a2a.propagated_trace_id` |
+| Client, when the response or a streamed status update carries task status | `gen_ai.a2a.task.id`, `gen_ai.a2a.task.state` |
+| Client, when a streamed artifact update arrives | `gen_ai.a2a.artifact.type` (`text`, `file` or `data`) |
+| Server (`A2AServer.request`) | `gen_ai.span.kind`, `http.response.status_code`, and `gen_ai.a2a.agent.url` when you pass `agent_url=` to the middleware |
+
+The remote agent in this guide answers with a message rather than a task, so the client span has no task attributes. A2A itself makes no model call, so these spans carry no token usage or model cost; instrument the model inside each agent for that.
+
+## Privacy settings
+
+- **What the A2A spans leave out.** The adapter does not capture message bodies, artifacts, authentication headers, credentials, paths or queries in URLs, or exception messages and stack traces. It records task IDs and endpoint origins, and a failed call records only the exception type in `error.type`.
+- **Model and framework spans.** `A2AInstrumentor` takes only `tracer_provider`. To hide inputs and outputs, or redact PII, in the model spans inside an agent, pass a `TraceConfig` to that model's instrumentor. See [TraceConfig](/docs/sdk/tracing/trace-config).
+- **Your own spans.** Spans you create, like `remote-agent.answer`, carry only the attributes you set. This guide sets none, so neither the question nor the answer is exported to Future AGI.
+- **Keep native A2A tracing on.** Leave `OTEL_INSTRUMENTATION_A2A_SDK_ENABLED` unset or `true`. If it is `false`, `A2AInstrumentor().instrument()` raises an error instead of silently instrumenting nothing.
+- **Remote agent provider.** The remote agent keeps `register()`'s default of not setting the global OpenTelemetry provider. If you make it global, the A2A SDK's own server spans start recording too, and on failure those spans include the exception message in their status.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Client and remote spans in two separate traces | The remote application is not wrapped in `A2ATracingMiddleware` and has no other OpenTelemetry HTTP server middleware | Wrap the A2A application as `remote_agent.py` does |
+| No client A2A span at all | `A2AInstrumentor().instrument(tracer_provider=provider)` was not called in the client process | Instrument once at startup, as `client_agent.py` does |
+| `RuntimeError` mentioning `OTEL_INSTRUMENTATION_A2A_SDK_ENABLED` | Native A2A tracing is disabled | Unset the variable or set it to `true` |
+| Client cannot connect after discovery | The agent card advertises a URL the client cannot reach | Set `URL` in `remote_agent.py` to the address clients use |
+| A streaming client span stays open | The loop broke out of `send_message` early without closing the stream | Wrap the stream in `contextlib.aclosing` |
+| Remote spans missing after you stop the agent | The process was killed rather than stopped | Stop it with Ctrl+C so `register()` can flush on exit |
+
+## Next steps
+
+- [A2A Go tracing](/docs/integrations/traceai/go/a2a): the same client and server pattern for Go agents.
+- [Distributed Tracing](/docs/cookbook/quickstart/distributed-tracing): propagate trace context by hand between services that do not speak A2A.
+- [TraceConfig](/docs/sdk/tracing/trace-config): masking and redaction for the model spans inside each agent.
