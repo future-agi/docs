@@ -1,0 +1,345 @@
+---
+title: "SDK, MCP and API"
+description: "Reference for the Skills MCP tools, the management API, context credentials, the consumption API, the SDKs and the installer commands."
+---
+
+## About
+
+You can work with skills from code in three ways:
+
+| Surface | What you use it for | Authentication | Status |
+|---|---|---|---|
+| MCP tools | Let an agent list, read, publish and label skills, and inspect agent contexts and usage | API key | On by default |
+| Management API | The same operations from your own scripts, plus listing and revoking context credentials. Issuing a context credential is Preview | API key | On by default |
+| Consumption API, SDKs and installer | Fetch one released skill or agent context with a read-only key that can read nothing else | Context credential | Preview |
+
+All Skills routes are under `/model-hub/skills/`. Every MCP tool calls a management route with your API key. No MCP tool uses a context credential or a consumption route.
+
+<Note>
+Preview: this may not be enabled in your workspace. This covers context credentials, the consumption API, the Python and TypeScript SDKs, the `python -m fi.skills` and `python -m fi.context` installers, and the `fagi skills` CLI. When consumption is off, issuing a context credential, and every request made with an issued context credential whose secret matches, gets `503 skills_unavailable` "Context credential consumption is not enabled." This includes revoked and expired credentials. A malformed or unknown credential, or one combined with an API key, still gets `401 context_credential_invalid`. The MCP tools and the management API are not Preview.
+</Note>
+
+## MCP tools
+
+The Skills tools form one MCP tool group, **Skills**, described as "Discover, publish, promote and read versioned agent skills". The group is on by default. If your MCP connection already selects tool groups explicitly, that selection stays as it is: add the Skills group to it to get these tools.
+
+| Tool | Access | Route | What it does |
+|---|---|---|---|
+| `list_skills` | Read | `GET /model-hub/skills/` | Lists the skills in your workspace with `release_revision`, `protected_label_names` and current label targets, which you need before a protected release. Up to 100 per page |
+| `get_skill` | Read | `GET /model-hub/skills/resolve/` | Resolves a skill manifest without file contents or frontmatter. See [Resolve and read a skill](#resolve-and-read-a-skill-through-mcp) |
+| `read_skill_file` | Read | `GET /model-hub/skills/{skill_id}/versions/{number}/files/` | Reads a text chunk from one immutable version |
+| `publish_skill` | Write | `POST /model-hub/skills/publish/` | Publishes files as a new immutable version. See [Publish and label](#publish-and-label-through-mcp) |
+| `set_skill_label` | Write | `PUT /model-hub/skills/{skill_id}/labels/{label}/` | Moves a label to a published version |
+| `update_skill_tags` | Write | `PATCH /model-hub/skills/{skill_id}/` | Replaces the skill's discovery tags with the complete list you send. An empty list removes all tags. Versions and labels don't change |
+| `list_skill_versions` | Read | `GET /model-hub/skills/{skill_id}/versions/` | Lists one skill's immutable versions, newest first, with number, id, digest, note, file count and current labels. `page_size` is at most 25, which is also the default |
+| `list_agent_contexts` | Read | `GET /model-hub/skills/contexts/` | Lists the agent contexts in your workspace. Filter by search, tag or label. `page_size` is at most 25 |
+| `get_agent_context` | Read | `GET /model-hub/skills/contexts/{context_id}/` | Returns one context's release state (latest version, label targets, `release_revision`, `security_revision`, `protected_label_names` and your permissions), the latest version summary, and whether you have a draft |
+| `list_agent_context_versions` | Read | `GET /model-hub/skills/contexts/{context_id}/versions/` | Lists a context's immutable versions, newest first. `page_size` is at most 25 |
+| `get_agent_context_snapshot` | Read | `GET /model-hub/skills/contexts/{context_id}/versions/{number}/inspection/` | Inspects one context version: its descriptor (entrypoint and pinned skill versions) and a paged file manifest, 1 to 25 files per page |
+| `get_skill_usage` | Read | `GET /model-hub/skills/usage/` | Returns runtime usage from traced agent runs, grouped by version (the default), skill, agent or context |
+| `get_latest_skill_load` | Read | `GET /model-hub/skills/loads/` | Checks whether a skill or agent context has loaded since a given time |
+
+An agent context is a versioned bundle that an agent loads as a whole: an entrypoint such as `AGENTS.md`, its files, and pinned links to skill versions. Use context IDs only with the context tools, never with the skill tools.
+
+The last seven tools are inspection reads. None of them resolves, fetches or records a load.
+
+### Resolve and read a skill through MCP
+
+1. Call `get_skill` with a `name` and either a `label` or a `version`. With neither, it uses `production`. A missing label is an error and never falls back to `latest`.
+2. The manifest lists files sorted by path, 25 per page by default (`file_limit` 1 to 25). To get the next page, call `get_skill` again with `file_offset` set to `next_file_offset` and the returned version pinned. Stop when `next_file_offset` is null.
+3. Call `read_skill_file` for `SKILL.md` first, with `max_bytes` 24000. Follow `next_offset` until `eof`, join the text, and check its UTF-8 sha256 against the manifest.
+4. Read the other files only when you need them.
+
+Every MCP response stays within the 64 KiB MCP limit. Through MCP, a file read returns at most 24,000 bytes even if you ask for more. The same routes called directly allow larger reads: see [Limits](/docs/skills/reference/limits#reading-skill-files).
+
+### Publish and label through MCP
+
+`publish_skill`:
+
+- Creates the skill from the `SKILL.md` frontmatter if it doesn't exist yet.
+- Blocks on errors. Warnings need `acknowledge_warnings`.
+- Returns the existing version unchanged when the content is identical.
+- Moves labels only when you supply them.
+- Accepts an optional `expected_digest` and `evidence_run_id`.
+
+`set_skill_label` uses compare-and-swap. Send `expected_release_revision` from `list_skills` and `expected_version`, the version the label points to now. A null `expected_version` means the label must not exist yet. `latest` is virtual and can't be assigned. Moving `production` changes what every consumer that follows the label receives.
+
+Protected labels can be moved only by a workspace admin, or by an organization admin or owner. For a protected label, both preconditions are required, even when the move changes nothing. When you publish with a protected label, send `expected_release_revision` from `list_skills`, or `0` for a new skill. See [Versions and labels](/docs/skills/concepts/versions-and-labels).
+
+### Usage and loads
+
+`get_skill_usage` needs `from` and `to`, a window of at most 30 days that ends now or earlier. `kind=agent_context` needs `resource_id`. Filtering by agent or service needs `project_id`. `limit` defaults to 100 and can't be higher.
+
+`get_latest_skill_load` takes `resource_id`, `kind` (`skill` or `agent_context`) and `since`. It returns the newest traced load, or null, and separately the newest SDK fetch.
+
+A fetch is not a load. A load is reported by the client that delivered the skill. It never proves that the agent used the skill.
+
+## Management API
+
+The management API is the set of routes the MCP tools call, listed in the table above. Authenticate with your API key in the `X-Api-Key` and `X-Secret-Key` headers.
+
+The routes behave as described for the MCP tools, with these differences when you call them directly:
+
+| Route | Called directly | Through MCP |
+|---|---|---|
+| `GET /model-hub/skills/resolve/` | Lists every file unless you set `file_limit` | 25 files per page by default |
+| `GET /model-hub/skills/resolve/` | Set `include_content=true` to return file contents | Never returns file contents or frontmatter |
+| `GET /model-hub/skills/{skill_id}/versions/{number}/files/` | `max_bytes` up to 49,152, default 32,768 | At most 24,000 bytes per read |
+| `GET /model-hub/skills/{skill_id}/versions/`, `GET /model-hub/skills/contexts/` and `GET /model-hub/skills/contexts/{context_id}/versions/` | `page_size` up to 100, default 25 | See the `page_size` notes in the tool table |
+
+Issuing, listing and revoking context credentials are also management routes: see the next section. Issuing is Preview.
+
+## Context credentials
+
+<Note>
+Preview: this may not be enabled in your workspace. While consumption is off, issuing a context credential, and every request made with an issued credential whose secret matches, returns `503 skills_unavailable`. A malformed or unknown credential still gets `401 context_credential_invalid`.
+</Note>
+
+A context credential is a key that can only read the skills or agent contexts it names, or only report receipts for the bindings it names. It can't use the management API.
+
+| Method | Route | What it does |
+|---|---|---|
+| `POST` | `/model-hub/skills/contexts/credentials/` | Issues a credential. Requires an `Idempotency-Key` header with a UUID |
+| `GET` | `/model-hub/skills/contexts/credentials/` | Lists credentials. `page` and `page_size`, up to 100, default 25 |
+| `DELETE` | `/model-hub/skills/contexts/credentials/{credential_id}/` | Revokes a credential |
+
+These routes use your API key, not the context credential. Only a workspace admin, or an organization admin or owner, can issue, list or revoke credentials. Anyone else gets `403 credential_operation_forbidden` "A current administrator is required."
+
+### Request body
+
+| Field | Description |
+|---|---|
+| `purpose` | `consume` to read releases, or `report` to send receipts |
+| `grants` | For `consume` only, at least one and up to 100. Each grant has `kind` (`skill` or `agent_context`), `resource_id`, `labels` (up to 20) and `version_ids` (up to 100), with at least one label or version. `version_ids` are version UUIDs (the `id` that `list_skill_versions` or `list_agent_context_versions` returns), not version numbers |
+| `binding_ids` | For `report` only, at least one and up to 100 |
+| `expires_at` | A time in the future, at most 90 days ahead |
+
+A `consume` credential must have `grants` and an empty `binding_ids`. A `report` credential must have `binding_ids` and an empty `grants`. Send all four fields and no others.
+
+A request that breaks these rules gets one of two errors:
+
+| Status and code | When |
+|---|---|
+| `400 invalid_selector` | A field is missing, unknown or malformed. `grants` or `binding_ids` doesn't match the purpose. There are more than 100 grants or binding IDs, or a grant has more than 20 labels or 100 version IDs. A grant has no label and no version, or repeats a label or version |
+| `400 invalid_credential_scope` | `expires_at` isn't in the future or is more than 90 days ahead. A `resource_id` isn't in your workspace or appears in two grants. A version ID isn't a version of that resource. A binding ID is unknown, retired or not in your workspace |
+
+### Response
+
+The response body holds these fields under `result`: `id`, `secret`, `secret_available` and `metadata`. The secret has the form `<credential-id>.<random>` and is returned once, with status `201`. Store it in your secret manager.
+
+If you repeat the request with the same `Idempotency-Key` and the same body, you get `200` with `secret` set to null and `secret_available` false. The same key with a different body gets `409 idempotency_conflict`.
+
+### Create a key in the app
+
+The key step on a skill's **Install** tab issues a simpler credential: consume only, for one skill, covering one label or one exact version. **Expires after** offers 1 day, 7 days (the default) or 30 days. The app shows the secret once, under **Copy key secret**. For the full flow, see [Use a skill in your agent](/docs/skills/guides/use-a-skill-in-your-agent#create-a-read-only-key).
+
+## Consumption API
+
+<Note>
+Preview: this may not be enabled in your workspace.
+</Note>
+
+The consumption API reads released skills and agent contexts with a `consume` credential. Send the credential in the `Authorization` header:
+
+```text
+Authorization: Context <credential-id>.<secret>
+```
+
+- Never combine it with an API key. A request that also sends `X-Api-Key`, `X-Secret-Key`, or an `api_key`, `secret_key` or `token` query parameter gets `401 context_credential_invalid` "Use only one authentication scheme."
+- A malformed header, or one longer than 256 characters, gets `401 context_credential_invalid` "Invalid Context credential."
+- `X-Workspace-Id` and `X-Organization-Id` (or the `workspace_id` and `organization_id` query parameters) are optional. If you send them, they must match the credential's workspace and organization, or you get `403 invalid_credential_scope`.
+
+### Routes
+
+| Method | Skill route | Agent context route |
+|---|---|---|
+| `GET` | `/model-hub/skills/consumption/resolve/` | `/model-hub/skills/contexts/resolve/` |
+| `GET` | `/model-hub/skills/consumption/{resource_id}/versions/{number}/manifest/` | `/model-hub/skills/contexts/{resource_id}/versions/{number}/manifest/` |
+| `GET` | `/model-hub/skills/consumption/{resource_id}/versions/{number}/files/` | `/model-hub/skills/contexts/{resource_id}/versions/{number}/files/` |
+| `POST` | `/model-hub/skills/consumption/{resource_id}/versions/{number}/access-check/` | `/model-hub/skills/contexts/{resource_id}/versions/{number}/access-check/` |
+
+### Resolve
+
+Start with `resolve`. Its query parameters:
+
+| Parameter | Description |
+|---|---|
+| `name` | Required. Up to 64 characters of lowercase letters, numbers and single hyphens |
+| `label` | Optional. A label the credential grants. Without `label` or `version`, `production` is used |
+| `version` | Optional. A version number, 1 or higher. The grant must list that version's UUID in `version_ids`. Send `label` or `version`, not both |
+
+`latest` resolves to the newest version if the credential grants it. A label the credential doesn't grant gets `403 credential_operation_forbidden` "The credential does not grant this selector." A version the grant doesn't cover, or a missing release, gets `404 version_not_found` or `404 label_not_found`. A skill or context the credential doesn't name gets `404 resource_not_found`.
+
+The response body holds the manifest under `result`: `resource_id`, `kind`, `name`, `description`, `version`, `version_id`, `digest`, `requested`, `entrypoint`, `descriptor_path`, `files` (each with `path`, `sha256`, `size_bytes` and `origin`), `file_count`, `file_offset`, `next_file_offset`, `created_at`, `resolution_id` and `resolution_expires_at`. The `ETag` header is the digest, and `Cache-Control` is `private, no-store`. Each resolve is recorded as a fetch.
+
+### Read with the resolution
+
+Each resolve starts a lease, `resolution_id`, that lasts 15 minutes or until the credential expires, whichever comes first. Send it as `X-Context-Resolution` on every `manifest`, `files` and `access-check` call for that version. Labels that move later don't change what the lease reads.
+
+| Route | Parameters | Returns |
+|---|---|---|
+| `manifest` | `file_offset` (default 0) and `file_limit` (1 to 25, default 25). An `If-None-Match` that matches the digest returns `304` | The manifest, one page of files at a time |
+| `files` | `path` (up to 255 characters), `offset` (default 0) and `max_bytes` (4 to 49,152, default 32,768) | A chunk of the file, with `resource_id`, `version_id` and `digest` |
+| `access-check` | Empty body | `allowed`, `version_id`, `digest` and `checked_at` |
+
+### Errors
+
+| Status and code | When |
+|---|---|
+| `400 invalid_selector` | Both `label` and `version` were sent, the manifest page is out of range, or `X-Context-Resolution` isn't a UUID |
+| `401 context_credential_invalid` | The header is malformed, the credential is unknown, or two authentication schemes are combined |
+| `401 context_credential_expired` | The credential has expired |
+| `403 context_credential_revoked` | The credential was revoked |
+| `403 credential_operation_forbidden` | The credential doesn't grant the selector, or its purpose doesn't allow the request. On a call with `X-Context-Resolution`, also "The original grant is no longer available." |
+| `403 invalid_credential_scope` | A workspace or organization header or parameter doesn't match the credential |
+| `404 resource_not_found`, `label_not_found`, `version_not_found` | The resource, label or version isn't available to the credential |
+| `404 resource_not_found` "Resolution not found." | The `X-Context-Resolution` lease is unknown, or was issued to another credential or for another resource or version |
+| `404 dependency_unavailable` | A skill version that an agent context pins is no longer available |
+| `409 candidate_changed` | The version no longer matches the identity the lease resolved |
+| `410 resolution_expired` | The lease expired. "Resolve again and replan; this resolution expired." |
+| `422 context_quarantined` | The release, or a skill version it pins, is quarantined |
+| `428 context_precondition_required` | `X-Context-Resolution` is missing |
+| `503 skills_unavailable` | Context credential consumption isn't enabled |
+
+### Binding sessions and receipts
+
+These routes are for runtimes that deliver an agent context through a binding.
+
+| Method | Route | Credential purpose |
+|---|---|---|
+| `POST` | `/model-hub/skills/contexts/bindings/{binding_id}/sessions/` | `consume` |
+| `POST` | `/model-hub/skills/contexts/bindings/{binding_id}/sessions/{session_id}/access-check/` | `consume` |
+| `POST` | `/model-hub/skills/contexts/bindings/{binding_id}/receipts/` | `report` |
+
+- **Open a session**: send an `Idempotency-Key` header with a UUID. The body has `client_session_key` (up to 200 characters), `incarnation_id`, `resume_session_id` (can be null), `adapter_version`, `runtime_version` and `runtime_config_digest`.
+- **Check session access**: send an empty body. The response has the same fields as `access-check` above.
+- **Send a receipt**: the body has `event_id`, `session_id` (can be null), `instance_id`, `sequence`, `stage`, `version_id`, `digest`, `materialization_digest`, `observed_at` and `details`. `stage` is one of `resolved`, `installed`, `discovered`, `instructions_delivered`, `skill_file_delivered`, `failed` or `closed`. `details` has `path`, `sha256`, `ranges` (up to 200), `runtime_version`, `adapter_version`, `diagnostic_codes` (up to 20) and `trace_ref`. A receipt can be up to 64 KiB. A larger receipt gets `413 payload_too_large`.
+
+## SDKs
+
+<Note>
+Preview: this may not be enabled in your workspace.
+</Note>
+
+The Python SDK (`futureagi`) and the TypeScript SDK (`@future-agi/sdk`) fetch a skill with a `consume` credential and check every file against the manifest digest. These are the snippets the **Application** flow on the **Install** tab shows, for a skill named `code-review` that follows `production`. Set these in your environment first, and never put the key in code:
+
+```bash
+export FI_CONTEXT_ORIGIN='YOUR_API_ORIGIN'
+export FI_CONTEXT_ORGANIZATION_ID='YOUR_ORGANIZATION_ID'
+export FI_CONTEXT_WORKSPACE_ID='YOUR_WORKSPACE_ID'
+# needs your read-only key in FI_CONTEXT_CREDENTIAL
+```
+
+<CodeGroup titles={["Python", "TypeScript", "cURL"]}>
+
+```python Python
+import os
+
+from fi.platform import Client, ContextAuth
+from fi.skills import SkillsClient
+
+client = Client(
+    auth=ContextAuth(os.environ["FI_CONTEXT_CREDENTIAL"]),
+    base_url=os.environ["FI_CONTEXT_ORIGIN"],
+    workspace_id=os.environ["FI_CONTEXT_WORKSPACE_ID"],
+    default_headers={"X-Organization-Id": os.environ["FI_CONTEXT_ORGANIZATION_ID"]},
+)
+
+skill = SkillsClient(client).resolve("code-review", label="production")
+print(skill.identity.version_id, skill.identity.digest)
+print(skill.read_file("SKILL.md"))
+```
+
+```typescript TypeScript
+import { Client, SkillsClient } from "@future-agi/sdk";
+
+const client = new Client({
+  auth: { type: "context", credential: process.env.FI_CONTEXT_CREDENTIAL! },
+  baseUrl: process.env.FI_CONTEXT_ORIGIN!,
+  workspaceId: process.env.FI_CONTEXT_WORKSPACE_ID!,
+  defaultHeaders: { "X-Organization-Id": process.env.FI_CONTEXT_ORGANIZATION_ID! },
+});
+
+const skill = await new SkillsClient(client).resolve("code-review", { label: "production" });
+console.log(skill.identity.versionId, skill.identity.digest);
+console.log(await skill.readFile("SKILL.md"));
+```
+
+```bash cURL
+curl -fsS -G -H "Authorization: Context $FI_CONTEXT_CREDENTIAL" -H "X-Organization-Id: $FI_CONTEXT_ORGANIZATION_ID" -H "X-Workspace-Id: $FI_CONTEXT_WORKSPACE_ID" --data-urlencode 'name=code-review' --data-urlencode 'label=production' "$FI_CONTEXT_ORIGIN/model-hub/skills/consumption/resolve/"
+```
+
+</CodeGroup>
+
+For a pinned version, pass `version=3` in Python, `{ version: 3 }` in TypeScript or `--data-urlencode "version=3"` in cURL instead of the label.
+
+If the **Install** tab says "This workspace has no public HTTPS API address configured. Ask an admin to set VITE_PUBLIC_API_ORIGIN.", the app has no public API address. `VITE_PUBLIC_API_ORIGIN` is a deployment setting of the app, not a workspace setting: on a self-hosted install, set it in the frontend configuration. The origin must use HTTPS, except on loopback.
+
+## Installer commands
+
+<Note>
+Preview: this may not be enabled in your workspace. The app marks the installer Preview for the tool you choose (no test coverage yet), and every plan passes `--allow-preview`. The `fagi skills` CLI ([CLI skills](/docs/cli/skills)) is also Preview.
+</Note>
+
+The installer writes a skill or agent context into a coding agent's folder: `.claude/skills/` for Claude Code, `.agents/skills/` for Codex. The app generates commands only for the `claude-code` and `codex` clients. It reads the key from `FI_CONTEXT_CREDENTIAL` and the same environment variables as the SDKs. The app never runs these commands for you.
+
+<Steps>
+  <Step title="Write a plan">
+    ```bash
+    export FI_CONTEXT_ORIGIN='YOUR_API_ORIGIN'
+    export FI_CONTEXT_ORGANIZATION_ID='YOUR_ORGANIZATION_ID'
+    export FI_CONTEXT_WORKSPACE_ID='YOUR_WORKSPACE_ID'
+    # needs your read-only key in FI_CONTEXT_CREDENTIAL
+    python -m fi.skills plan --name 'code-review' --label 'production' --client 'claude-code' --project '.' --allow-preview --out 'skill-plan.json'
+    ```
+
+    For a pinned version, use `--version 3` instead of `--label`.
+  </Step>
+  <Step title="Check the changes">
+    ```bash
+    python -m fi.skills inspect --plan 'skill-plan.json' --diff
+    ```
+  </Step>
+  <Step title="Apply">
+    Stop the coding tool first.
+
+    ```bash
+    python -m fi.skills apply --plan 'skill-plan.json' --quiescent
+    ```
+  </Step>
+</Steps>
+
+To update an installed skill after its label moves, check for a newer release, then write a new plan and inspect and apply it the same way:
+
+```bash
+python -m fi.skills update --project '.' --name 'code-review' --check --allow-preview
+python -m fi.skills update --project '.' --name 'code-review' --allow-preview --plan 'skill-plan.json'
+python -m fi.skills inspect --plan 'skill-plan.json' --diff
+```
+
+For an agent context, use `python -m fi.context` with `context-plan.json`. A context plan always pins an exact version:
+
+```bash
+python -m fi.context plan --name 'support-agent' --version 3 --client 'claude-code' --project '.' --allow-preview --out 'context-plan.json'
+python -m fi.context inspect --plan 'context-plan.json' --diff
+python -m fi.context apply --plan 'context-plan.json' --quiescent
+```
+
+To pin skills for a whole repository and check the installed files in CI, use the `fagi skills` CLI instead: see [CLI skills](/docs/cli/skills).
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Use a skill in your agent" icon="rocket" href="/docs/skills/guides/use-a-skill-in-your-agent">
+    Create a read-only key and install a skill from the app
+  </Card>
+  <Card title="Versions and labels" icon="book" href="/docs/skills/concepts/versions-and-labels">
+    How labels, pinned versions and protected labels work
+  </Card>
+  <Card title="Limits" icon="gauge" href="/docs/skills/reference/limits">
+    File read sizes, page sizes and other limits
+  </Card>
+  <Card title="CLI skills" icon="code" href="/docs/cli/skills">
+    Pin skills for a repository and verify them in CI
+  </Card>
+</CardGroup>
