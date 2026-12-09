@@ -586,6 +586,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/guides/omega-2-0-foundational-os"
           },
           {
+            "title": "TrajectDB v1.12.0 — Database for Super Intelligence",
+            "href": "/docs/omega/guides/trajectdb"
+          },
+          {
             "title": "Agents, Streaming, Structured Output & Middleware",
             "href": "/docs/omega/guides/agents-streaming-structured-tools"
           },
