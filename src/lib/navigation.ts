@@ -362,6 +362,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Investigate an issue', href: '/docs/error-feed/guides/investigate-an-issue' },
               { title: 'Run a root cause analysis', href: '/docs/error-feed/guides/run-root-cause-analysis' },
               { title: 'Create a Linear issue', href: '/docs/error-feed/guides/create-linear-issue' },
+              { title: 'Set up Slack alerts', href: '/docs/error-feed/guides/set-up-slack-alerts' },
             ]
           },
           {
@@ -652,6 +653,7 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Display options', href: '/docs/observe/guides/explore-dashboard/display-options' },
                 ]
               },
+              { title: 'Buffer bursty trace traffic', href: '/docs/observe/guides/buffer-bursty-traces' },
               { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
               { title: 'Instant eval', href: '/docs/observe/features/instant-eval' },
@@ -992,6 +994,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Build an environment', href: '/docs/environments/guides/build-an-environment' },
               { title: 'Review the design', href: '/docs/environments/guides/review-the-design' },
               { title: 'Build a world from a container image', href: '/docs/environments/guides/build-a-world-from-a-container-image' },
+              { title: 'Browse the environment catalog', href: '/docs/environments/guides/browse-the-environment-catalog' },
               { title: 'Use a ready environment with your agent', href: '/docs/environments/guides/use-a-ready-environment-with-your-agent' },
               { title: 'Customize a ready environment', href: '/docs/environments/guides/customize-a-ready-environment' },
               { title: 'Run the repository harness', href: '/docs/environments/guides/alk-harness' },
@@ -1003,6 +1006,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
               { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
+              { title: 'Check run readiness', href: '/docs/environments/guides/check-run-readiness' },
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
               { title: 'Run outbound calls and voicemail cases', href: '/docs/environments/guides/outbound-voice' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
@@ -1024,6 +1028,9 @@ export const tabNavigation: NavTab[] = [
               { title: 'Ready environment catalog', href: '/docs/environments/reference/ready-environment-catalog' },
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
+              { title: 'Scenarios API', href: '/docs/environments/reference/scenarios-api' },
+              { title: 'Evidence imports API', href: '/docs/environments/reference/evidence-imports-api' },
+              { title: 'Public benchmarks API', href: '/docs/environments/reference/public-benchmarks-api' },
               { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
               { title: 'Call receipts and voice metrics', href: '/docs/environments/reference/call-metrics' },
               { title: 'Run call scoring', href: '/docs/environments/reference/run-call-scoring' },
