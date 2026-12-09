@@ -39,7 +39,50 @@ On Distributed, the collector serves `/healthz` on its admin port, `127.0.0.1:94
 curl -s http://localhost:9464/healthz
 ```
 
-Once the collector has sent more than 100 insert batches since it started, it answers 503 while more than half of them have failed. Its JSON body carries the insert counters. Alert on it rather than just checking it: a 503 means spans are failing to reach ClickHouse and landing in the collector's dead-letter file (in `futureagi_fi-collector-data`) instead of being queryable.
+Once more than 100 insert batches have finished since the collector started, it answers 503 while more than half of them have failed. Alert on it rather than just checking it: a 503 means spans are failing to reach ClickHouse and landing in the collector's dead-letter file (in `futureagi_fi-collector-data`) instead of being queryable.
+
+The JSON body carries the insert counters under `stats`. Besides a 503, watch these:
+
+- `RowsDeadLettered`: span rows written to the dead-letter file.
+- `RowsUnencodable`: span rows that could not be JSON-encoded, such as one with a NaN or infinite number. Such rows are left out of their insert and dead-lettered together in one write, with those values as null and a `_dead_letter_reason` field naming the columns, while the other spans of the batch are sent as usual. Once that write succeeds, they also count in `RowsDeadLettered`. They never count as failed batches, so on their own they never cause a 503.
+- `DeadLetterWriteFailures`: writes to the dead-letter file that failed. One write can hold many rows.
+- `RowsLost`: span rows neither confirmed inserted nor kept in the dead-letter file.
+
+While `RowsLost` or `DeadLetterWriteFailures` is above zero, the body also carries `"degraded": true` and `degraded_reasons`, a list of `rows_lost` and/or `dead_letter_write_failures`. Without loss, both keys are absent. The counters are totals since the collector started, so the body stays degraded until the collector restarts. Lost rows never change the status code: it stays 200 unless more than half of over 100 batches failed. To replay the dead-letter file, see [Replay the dead-letter file](/docs/self-hosting/production/backups-restore#replay-the-dead-letter-file).
+
+The admin port also serves Prometheus metrics at `/metrics`, always with HTTP 200, even while `/healthz` answers 503. The series have no labels:
+
+```bash
+curl -s http://localhost:9464/metrics
+```
+
+| Series | Type | What it counts |
+|---|---|---|
+| `fi_collector_writer_dead_letter_write_failures_total` | counter | Writes to the dead-letter file that failed (one write can hold many rows). Always present |
+| `fi_collector_writer_rows_lost_total` | counter | Span rows neither confirmed inserted nor kept in the dead-letter file. Always present. It may overcount rows of an unconfirmed insert that ClickHouse did store |
+| `fi_collector_start_time_seconds` | gauge | Process start, Unix seconds. Always present |
+| `fi_collector_usage_events_enabled` | gauge | 1 when usage events are written, 0 when they are off. Always present |
+| `fi_collector_usage_events_written_total`, `fi_collector_usage_events_dropped_total`, `fi_collector_usage_events_failed_total`, `fi_collector_usage_queue_depth` | counters, gauge | Usage events, only while they are on |
+
+Alert on the two writer counters, with one rule per counter:
+
+```yaml
+- alert: FiCollectorRowsLost
+  expr: increase(fi_collector_writer_rows_lost_total[5m]) > 0
+- alert: FiCollectorDeadLetterWriteFailures
+  expr: increase(fi_collector_writer_dead_letter_write_failures_total[5m]) > 0
+```
+
+`increase()` needs two samples of a series. A pod that is already losing rows before its first scrape, for example one that starts during a rollout while ClickHouse is down, first appears with a counter above zero, so `increase()` reports nothing for that loss. Add a rule per counter on the raw value as well. It fires for new series too and, like the degraded body, keeps firing until the collector restarts:
+
+```yaml
+- alert: FiCollectorRowsLostSinceStart
+  expr: fi_collector_writer_rows_lost_total > 0
+- alert: FiCollectorDeadLetterWriteFailuresSinceStart
+  expr: fi_collector_writer_dead_letter_write_failures_total > 0
+```
+
+A `for:` clause does not close this gap for the `increase()` rules. Use it, if at all, on the raw-value rules.
 
 Standalone does not publish the admin port: the `app` container's health check covers the collector, and its dead-letter file sits in `futureagi_app-data`. See [Backups & restore](/docs/self-hosting/production/backups-restore#the-named-volumes).
 
@@ -62,7 +105,7 @@ TOKEN=$(docker compose exec -T app printenv AGENTCC_ADMIN_TOKEN)   # Distributed
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8090/-/metrics
 ```
 
-After editing the config file, run `docker compose restart app` (Distributed: `agentcc-gateway`). The API and the collector serve no Prometheus endpoint; watch the data stores with their own exporters.
+After editing the config file, run `docker compose restart app` (Distributed: `agentcc-gateway`). The API serves no Prometheus endpoint, and the collector's is described in [Collector health](#collector-health). Watch the data stores with their own exporters.
 
 ## PeerDB replication
 
