@@ -1,0 +1,157 @@
+---
+title: "Cohere tracing with Future AGI"
+description: "Trace Cohere chat, streaming chat, embedding and rerank calls in Future AGI with traceAI-cohere for Python and @traceai/cohere for TypeScript."
+---
+
+Trace calls made with the Cohere SDK in Future AGI: chat, streaming chat, embeddings and rerank. Use `traceAI-cohere` for Python and `@traceai/cohere` for TypeScript. The two packages cover different Cohere clients; see [What is traced](#what-is-traced).
+
+## 1. Install
+
+<CodeGroup titles={["Python", "JS/TS"]}>
+
+```bash Python
+pip install "traceAI-cohere>=0.1.3" cohere
+```
+
+```bash JS/TS
+npm install @traceai/cohere @traceai/fi-core cohere-ai
+```
+
+</CodeGroup>
+
+Python: use Python 3.10 to 3.13 and `cohere` 5.0.0 or later. TypeScript: use Node.js 18 or later and `cohere-ai` 7.x or 8.x. The TypeScript example below uses the v2 client, `CohereClientV2`, from `cohere-ai` 8.
+
+## 2. Set environment variables
+
+Set `COHERE_MODEL` to a chat model available to your Cohere account.
+
+```bash
+export FI_API_KEY="YOUR_FI_API_KEY"
+export FI_SECRET_KEY="YOUR_FI_SECRET_KEY"
+export COHERE_API_KEY="YOUR_COHERE_API_KEY"
+export COHERE_MODEL="YOUR_CHAT_MODEL_ID"
+```
+
+## 3. Initialize tracing
+
+Register a tracer provider and instrument Cohere before you create a client. In both languages, a client created before `instrument()` or `manuallyInstrument()` is not traced.
+
+<CodeGroup titles={["Python", "JS/TS"]}>
+
+```python Python
+import os
+
+import cohere
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_cohere import CohereInstrumentor
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="cohere_project",
+)
+CohereInstrumentor().instrument(tracer_provider=trace_provider)
+```
+
+```typescript JS/TS
+import * as Cohere from "cohere-ai";
+import { register, ProjectType } from "@traceai/fi-core";
+import { CohereInstrumentation } from "@traceai/cohere";
+
+const tracerProvider = register({
+  projectType: ProjectType.OBSERVE,
+  projectName: "cohere_project",
+});
+
+const instrumentation = new CohereInstrumentation();
+instrumentation.setTracerProvider(tracerProvider);
+instrumentation.manuallyInstrument(Cohere);
+```
+
+</CodeGroup>
+
+## 4. Make a request
+
+Run these snippets in the same file as the setup above. Shutting down the provider flushes pending spans before the script exits.
+
+<CodeGroup titles={["Python", "JS/TS"]}>
+
+```python Python
+client = cohere.Client(api_key=os.environ["COHERE_API_KEY"])
+
+try:
+    response = client.chat(
+        model=os.environ["COHERE_MODEL"],
+        message="Explain semantic search in one sentence.",
+    )
+    print(response.text)
+finally:
+    trace_provider.shutdown()
+```
+
+```typescript JS/TS
+const client = new Cohere.CohereClientV2({ token: process.env.COHERE_API_KEY });
+const model = process.env.COHERE_MODEL;
+if (!model) throw new Error("Set COHERE_MODEL");
+
+try {
+  const response = await client.chat({
+    model,
+    messages: [{ role: "user", content: "Explain semantic search in one sentence." }],
+  });
+  console.log(response.message?.content?.[0]?.text);
+} finally {
+  instrumentation.disable();
+  await tracerProvider.shutdown();
+}
+```
+
+</CodeGroup>
+
+## 5. View the trace
+
+In Future AGI, open **Observe**, select `cohere_project`, and open the trace. The Python chat call appears as a `cohere.chat` span and the TypeScript call as a `Cohere Chat` span, with the provider set to `cohere`.
+
+## What is traced
+
+| | Python (`traceAI-cohere`) | TypeScript (`@traceai/cohere`) |
+|---|---|---|
+| Clients | `cohere.Client` and `cohere.AsyncClient` | `CohereClient`, its `v2` client, and `CohereClientV2` |
+| Chat | `chat` → `cohere.chat` | `chat` → `Cohere Chat` |
+| Streaming chat | `chat_stream` → `cohere.chat_stream` | `chatStream` → `Cohere Chat Stream` |
+| Embeddings | `embed` → `cohere.embed` | `embed` → `Cohere Embed` |
+| Rerank | `rerank` → `cohere.rerank` | `rerank` → `Cohere Rerank` |
+
+Chat spans have the `LLM` span kind, embedding spans `EMBEDDING`, and rerank spans `RERANKER`. Other SDK methods are not traced.
+
+**Python.** The instrumentor patches `cohere.Client` and `cohere.AsyncClient` only. Calls through `cohere.ClientV2` or `cohere.AsyncClientV2` are not traced. Create the client after `instrument()`: a client created earlier is not traced.
+
+- Chat spans record input and output token counts when Cohere returns them in the response metadata.
+- Embedding spans record the input token count, the number of texts and vectors, and the vector size. They also record the first five input texts and the first 10 values of the first vector.
+- Rerank spans record the query, `top_n`, the result indexes and relevance scores, and Cohere's search units.
+- A streaming span ends when you read the stream to the end. A failed call is recorded as an `ERROR` span.
+
+**TypeScript.** Install the instrumentation before constructing clients. Chat and streaming chat spans record input, output and total token counts when Cohere sends usage, and cached prompt tokens as `gen_ai.usage.cache_read_tokens`.
+
+- A streaming span ends at the final event, when the stream finishes or fails, when you break out of the loop, or when you abort it. Breaking out or aborting sets `cohere.stream.cancelled` and leaves the span status unset.
+- A chat response that finishes with `ERROR`, `ERROR_TOXIC`, `ERROR_LIMIT` or `TIMEOUT` marks the span as an error. The response returned to your code is unchanged.
+
+## Privacy
+
+Both packages record prompts and responses by default. To hide prompt and response text, set these variables before starting your process:
+
+```bash
+export FI_HIDE_INPUTS=true
+export FI_HIDE_OUTPUTS=true
+```
+
+In Python, these settings do not remove tool calls. When Cohere answers with tool calls, spans from `Client.chat`, `AsyncClient.chat` and `Client.chat_stream` keep the name and parameters of up to five of them in `cohere.tool_calls.N.name` and `cohere.tool_calls.N.parameters`. Only `AsyncClient.chat_stream` drops them. If tool parameters can carry private data, don't trace those calls with `traceAI-cohere`. Python embedding spans also keep the first 10 values of the first vector unless you set `FI_HIDE_EMBEDDING_VECTORS=true`.
+
+In TypeScript you can also pass `traceConfig: { hideInputs: true, hideOutputs: true, hideEmbeddingVectors: true }` to `new CohereInstrumentation()`. Model names, span kinds and token counts are still recorded. Keep secrets out of prompts and documents: Cohere still receives the content you send.
+
+## Troubleshooting
+
+- **No spans:** make sure the instrumentor runs before you construct the Cohere client. Shut down the provider before the script exits.
+- **No spans from a Python `ClientV2`:** this package traces `cohere.Client` and `cohere.AsyncClient`. Use one of those clients.
+- **A Python streaming span never finishes:** read the stream to the end.
+- **Duplicate spans:** use one Cohere instrumentor per application.
