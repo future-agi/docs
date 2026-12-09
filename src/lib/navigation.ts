@@ -585,7 +585,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Concepts',
             items: [
               { title: 'Understanding Falcon AI', href: '/docs/falcon-ai/concepts/understanding-falcon-ai' },
-              { title: 'Skills', href: '/docs/falcon-ai/concepts/skills' },
+              { title: 'Falcon AI skills', href: '/docs/falcon-ai/concepts/skills' },
               { title: 'MCP Connectors', href: '/docs/falcon-ai/concepts/mcp-connectors' },
             ]
           },
@@ -594,7 +594,7 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Chat with Falcon AI', href: '/docs/falcon-ai/guides/chat-with-falcon-ai' },
               { title: 'Manage conversations', href: '/docs/falcon-ai/guides/manage-conversations' },
-              { title: 'Create a skill', href: '/docs/falcon-ai/guides/create-skill' },
+              { title: 'Create a Falcon AI skill', href: '/docs/falcon-ai/guides/create-skill' },
               { title: 'Connect an MCP server', href: '/docs/falcon-ai/guides/connect-mcp-server' },
               { title: 'Choose connector tools', href: '/docs/falcon-ai/guides/choose-connector-tools' },
               { title: 'Use the MCP Server in your IDE', href: '/docs/falcon-ai/guides/use-the-mcp-server' },
@@ -762,6 +762,51 @@ export const tabNavigation: NavTab[] = [
             title: 'Troubleshooting',
             items: [
               { title: 'Prompt FAQ & fixes', href: '/docs/prompt/troubleshooting' },
+            ]
+          },
+        ]
+      },
+      {
+        group: 'Skills',
+        icon: 'puzzle',
+        items: [
+          { title: 'Overview', href: '/docs/skills' },
+          {
+            title: 'Concepts',
+            items: [
+              { title: 'Understanding skills', href: '/docs/skills/concepts/understanding-skills' },
+              { title: 'Versions & labels', href: '/docs/skills/concepts/versions-and-labels' },
+            ]
+          },
+          {
+            title: 'Guides',
+            items: [
+              { title: 'Create a skill', href: '/docs/skills/guides/create-a-skill' },
+              { title: 'Publish & move labels', href: '/docs/skills/guides/publish-and-move-labels' },
+              { title: 'Compare & restore versions', href: '/docs/skills/guides/compare-and-restore-versions' },
+              { title: 'Import skills', href: '/docs/skills/guides/import-skills' },
+              { title: 'Use a skill in your agent', href: '/docs/skills/guides/use-a-skill-in-your-agent' },
+              { title: 'Track skill usage', href: '/docs/skills/guides/track-skill-usage' },
+              { title: 'Find, archive and restore skills', href: '/docs/skills/guides/manage-the-library' },
+              { title: 'Agent contexts', href: '/docs/skills/guides/agent-contexts' },
+              { title: 'Reviews', href: '/docs/skills/guides/reviews' },
+              { title: 'Workspace allowance', href: '/docs/skills/guides/workspace-allowance' },
+              { title: 'Repository rollouts (Preview)', href: '/docs/skills/guides/repository-rollouts' },
+              { title: 'Draft with AI (Preview)', href: '/docs/skills/guides/draft-with-ai' },
+              { title: 'Skill loads in traces (Preview)', href: '/docs/skills/guides/skill-loads-in-traces' },
+            ]
+          },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'Limits', href: '/docs/skills/reference/limits' },
+              { title: 'SDK, MCP & API', href: '/docs/skills/reference/sdk-mcp-and-api' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'Skills FAQ & fixes', href: '/docs/skills/troubleshooting' },
             ]
           },
         ]
