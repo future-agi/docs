@@ -1,0 +1,342 @@
+---
+title: "Native HTTPS"
+description: "Serve HTTPS directly from the dashboard and LLM gateway on Distributed Compose and Helm, with hot certificate reload and no reverse proxy."
+---
+
+From v1.60.0, the `frontend` (dashboard) and `agentcc-gateway` (LLM gateway) images can terminate TLS themselves, so neither needs a reverse proxy in front of it. Each one reads a certificate and private key from a mounted directory, picks up renewed files without a restart, and can run its HTTP and HTTPS listeners side by side while you move clients over. This page covers Distributed Compose and the Helm chart. Standalone is not covered.
+
+<Warning>
+Native HTTPS covers the dashboard and the gateway only. The backend API has no native TLS listener, and the dashboard's nginx does not proxy the API. The browser calls the API directly, so you still serve the API over HTTPS yourself, for example with the reverse proxy in [Security & TLS](/docs/self-hosting/production/security-tls). Set `VITE_HOST_API` to that `https://` URL, and set `AGENTCC_GATEWAY_PUBLIC_URL` to the gateway's HTTPS URL on the backend, `serving` and every worker. `SQL_WORKBENCH_CH_SECURE` is a separate setting: it turns on TLS for the SQL workbench's connection to ClickHouse, not for the API.
+</Warning>
+
+## Certificates and key permissions
+
+Both setups use the same files:
+
+- `tls.crt` holds the full certificate chain, and `tls.key` holds the matching private key.
+- Mount the **directory** that holds them, not each file. An atomic file replacement, or Kubernetes swapping a Secret's symlinks, does not show up through a single-file bind mount, so reload would never see the new certificate.
+- The gateway certificate must include the name that in-cluster callers use: `agentcc-gateway` on Compose, or the gateway's Service names on Helm (see below).
+- An expired certificate stops startup, and the error names the file. A missing, empty or unreadable certificate or key also stops startup, and the gateway also refuses a key that does not match its certificate. Neither image falls back to HTTP.
+
+Keep the private key readable only by its owner, or by its owner and group: mode `0400` or `0600`, or `0440` from a Kubernetes Secret mounted with an `fsGroup`. If the key's group can write it, or other users have any access to it, the image still loads it but logs a warning with the file's path and mode (never its contents). The warning appears at startup and on each certificate rotation, so a mode change alone is checked at the next rotation. Neither image refuses a key because of its mode.
+
+## Distributed Compose
+
+Do not edit `docker-compose.distributed.yml`. Put the TLS settings in a local override next to it.
+
+<Steps>
+  <Step title="Put the certificates in place">
+    Create one directory per service, each with a `tls.crt` and a `tls.key`. The gateway runs as uid and gid `65532`, so give it ownership of its key. The dashboard's nginx master process reads its key as root before it starts the workers.
+
+    ```bash
+    chown 65532:65532 certs/gateway/tls.key
+    chmod 0400 certs/gateway/tls.key
+    ```
+  </Step>
+  <Step title="Run both listeners">
+    Create `docker-compose.native-tls.yml` next to `docker-compose.distributed.yml`. This override keeps HTTP on and adds HTTPS on `8443` for the gateway and `443` for the dashboard:
+
+    ```yaml
+    # docker-compose.native-tls.yml, next to docker-compose.distributed.yml
+    x-gateway-urls: &gateway-urls
+      environment:
+        AGENTCC_GATEWAY_PUBLIC_URL: https://gateway.example.com
+    services:
+      agentcc-gateway:
+        ports:
+          - "8443:8443"
+        volumes:
+          - ./certs/gateway:/run/futureagi-tls:ro
+        environment:
+          AGENTCC_HTTP_ENABLED: "true"
+          AGENTCC_TLS_ENABLED: "true"
+          AGENTCC_TLS_PORT: "8443"
+          AGENTCC_TLS_CERT_FILE: /run/futureagi-tls/tls.crt
+          AGENTCC_TLS_KEY_FILE: /run/futureagi-tls/tls.key
+          AGENTCC_TLS_MIN_VERSION: "1.2"
+          AGENTCC_TLS_RELOAD_INTERVAL: 30s
+      frontend:
+        ports:
+          - "443:443"
+        volumes:
+          - ./certs/dashboard:/run/futureagi-tls:ro
+        environment:
+          FRONTEND_HTTP_ENABLED: "true"
+          FRONTEND_HTTP_PORT: "80"
+          FRONTEND_TLS_ENABLED: "true"
+          FRONTEND_TLS_PORT: "443"
+          FRONTEND_TLS_CERT_FILE: /run/futureagi-tls/tls.crt
+          FRONTEND_TLS_KEY_FILE: /run/futureagi-tls/tls.key
+          FRONTEND_TLS_RELOAD_INTERVAL: "30"
+          VITE_HOST_API: https://api.example.com
+      # Every service of docker-compose.distributed.yml that calls the gateway.
+      backend: *gateway-urls
+      serving: *gateway-urls
+      worker: *gateway-urls
+      worker-default: *gateway-urls
+      worker-tasks-s: *gateway-urls
+      worker-tasks-l: *gateway-urls
+      worker-tasks-xl: *gateway-urls
+      worker-sql-workbench: *gateway-urls
+      worker-exact-aggregation: *gateway-urls
+      worker-trace-ingestion: *gateway-urls
+      worker-agent-compass: *gateway-urls
+      worker-simulation-runner: *gateway-urls
+    ```
+
+    Start the stack with both files, from the repository root:
+
+    ```bash
+    docker compose -f docker-compose.distributed.yml -f docker-compose.native-tls.yml up -d
+    ```
+
+    The ports in `docker-compose.distributed.yml` still publish HTTP: by default the dashboard on `3000` and the gateway on `8090`.
+  </Step>
+  <Step title="Move callers to HTTPS">
+    Point browsers at the dashboard's HTTPS address (host port `443` in this override), and SDKs and applications at the gateway's HTTPS address (host port `8443`).
+
+    Before the in-stack services call the gateway over HTTPS, they must trust its issuer. Mount a CA bundle directory into them and set `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` to the bundle file. The bundle replaces the image's trust store, so when the backend also calls public providers, build it from the system bundle with your issuing CA appended.
+
+    Then switch the in-stack callers: add `AGENTCC_INTERNAL_URL` and `AGENTCC_GATEWAY_INTERNAL_URL` to the `x-gateway-urls` block of the same override file, so the backend, `serving` and every worker call the gateway over HTTPS. By default they get the HTTP address from the base file.
+
+    ```yaml
+    x-gateway-urls: &gateway-urls
+      environment:
+        AGENTCC_GATEWAY_PUBLIC_URL: https://gateway.example.com
+        AGENTCC_INTERNAL_URL: https://agentcc-gateway:8443
+        AGENTCC_GATEWAY_INTERNAL_URL: https://agentcc-gateway:8443
+    ```
+  </Step>
+  <Step title="Turn HTTP off">
+    Once no client uses HTTP:
+
+    - set `AGENTCC_HTTP_ENABLED` and `FRONTEND_HTTP_ENABLED` to `"false"`;
+    - set `HEALTHCHECK_URL: https://127.0.0.1:8443/healthz` in the gateway's environment in the override, so its container health check probes the HTTPS listener. The dashboard's health check switches to HTTPS on its own;
+    - stop publishing the HTTP ports with a separate override that replaces the `ports` lists. Replacing a list needs the `!override` tag, which requires Docker Compose v2.24.4 or newer.
+
+    Setting both `*_HTTP_ENABLED` and `*_TLS_ENABLED` to `false` on one service stops it at startup.
+  </Step>
+</Steps>
+
+### Read-only root filesystem
+
+To run the `frontend` image with its built-in configuration on a read-only root filesystem (Compose, `docker run`, or another orchestrator), keep these paths writable. The same mounts work for HTTP and native HTTPS:
+
+| Path | Written by | Mount |
+|---|---|---|
+| `/tmp` | the entrypoint on every start: `/tmp/futureagi-nginx/listen.conf` holds the HTTP and HTTPS `listen` lines | tmpfs |
+| `/var/cache/nginx` | nginx temporary files | tmpfs |
+| `/run` | `nginx.pid` | tmpfs |
+| `/usr/share/nginx/html/config.js` | the entrypoint on every start: the browser settings (`VITE_*`) | a writable bind mount of that one file |
+
+```yaml
+# docker-compose.read-only.yml, next to docker-compose.distributed.yml
+services:
+  frontend:
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /run
+    volumes:
+      - ./frontend-runtime/config.js:/usr/share/nginx/html/config.js
+```
+
+Create the file before the first start, because Docker creates a directory when the source is missing:
+
+```bash
+mkdir -p frontend-runtime && touch frontend-runtime/config.js
+```
+
+Do not mount over `/usr/share/nginx/html`: that hides the app. For HTTPS, add the certificate directory mount and `FRONTEND_TLS_*` settings from the override above.
+
+- Without a writable `/tmp`, the container exits with `[entrypoint] cannot write /tmp/futureagi-nginx/listen.conf`.
+- Without a writable `config.js`, it starts but logs `[entrypoint] warning: cannot write /usr/share/nginx/html/config.js` and serves the image's empty placeholder, so the browser gets none of the `VITE_*` settings.
+- Moving `config.js` elsewhere with `CONFIG_PATH` needs your own nginx configuration that serves `/config.js` from that path.
+
+The Helm chart already runs the frontend on a read-only root with its own nginx configuration, so this section does not apply to Helm.
+
+## Helm
+
+The chart serves HTTPS on separate Service ports: the gateway on `8443` and the dashboard on `443`. Each needs a Secret of type `kubernetes.io/tls`.
+
+<Steps>
+  <Step title="Create the TLS Secrets">
+    Create two `kubernetes.io/tls` Secrets, for example with cert-manager. The API and workers call the gateway inside the cluster, so its certificate must cover the gateway's Service names as well as its public name. For release `futureagi` in namespace `futureagi`:
+
+    ```yaml
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      name: futureagi-gateway
+      namespace: futureagi
+    spec:
+      secretName: gateway-tls
+      issuerRef:
+        name: your-ca-issuer
+        kind: ClusterIssuer
+      dnsNames:
+        - futureagi-agentcc-gateway
+        - futureagi-agentcc-gateway.futureagi
+        - futureagi-agentcc-gateway.futureagi.svc
+        - futureagi-agentcc-gateway.futureagi.svc.cluster.local
+        - gateway.example.com
+    ---
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      name: futureagi-dashboard
+      namespace: futureagi
+    spec:
+      secretName: frontend-tls
+      issuerRef:
+        name: your-ca-issuer
+        kind: ClusterIssuer
+      dnsNames:
+        - futureagi-frontend
+        - futureagi-frontend.futureagi
+        - futureagi-frontend.futureagi.svc
+        - futureagi-frontend.futureagi.svc.cluster.local
+        - app.example.com
+    ```
+
+    The Services are named `<prefix>-agentcc-gateway` and `<prefix>-frontend`, and `<prefix>` is not always the release name:
+
+    - `fullnameOverride`, when set;
+    - otherwise the release name, when it already contains the chart name (`futureagi`, or `nameOverride` when set);
+    - otherwise `<release>-futureagi` (or `<release>-<nameOverride>`);
+
+    cut to 40 characters, with one trailing `-` removed. Each certificate then lists `<service>`, `<service>.<namespace>`, `<service>.<namespace>.svc` and `<service>.<namespace>.svc.cluster.local`. Read the exact names from your values before you issue the certificates, with `VERSION` set to your chart version:
+
+    ```bash
+    helm template <release> oci://ghcr.io/future-agi/charts/futureagi --version "$VERSION" \
+      -n <namespace> -f values.yaml \
+      --show-only templates/agentcc-gateway/service.yaml \
+      --show-only templates/frontend/service.yaml | grep -E '^  (name|namespace):'
+    ```
+
+    On an installed release, `kubectl get svc -n <namespace> -l app.kubernetes.io/instance=<release>` lists them. Use a trusted issuer, or distribute the gateway's CA with `global.caBundle` (see the last step). Point your DNS at the Services, or set their types to `LoadBalancer`.
+  </Step>
+  <Step title="Run both listeners">
+    Turn TLS on for both components with HTTP still on:
+
+    ```yaml
+    agentccGateway:
+      tls:
+        enabled: true
+        existingSecret: gateway-tls
+        # port: 8443, servicePort: 8443, certKey: tls.crt, keyKey: tls.key
+        # minVersion: "1.2", reloadInterval: 30s
+        httpEnabled: true
+    frontend:
+      tls:
+        enabled: true
+        existingSecret: frontend-tls
+        # port: 8443, servicePort: 443, certKey: tls.crt, keyKey: tls.key
+        # reloadInterval: 30 (seconds)
+        httpEnabled: true
+    urls:
+      app: https://app.example.com
+      api: https://api.example.com
+      gateway: https://gateway.example.com
+    config:
+      # Only while frontend.tls.httpEnabled is true, for users still on HTTP.
+      extraCsrfOrigins: http://app.example.com
+    ```
+
+    - `urls.app` must be the HTTPS dashboard URL. The API accepts browser calls (CORS and CSRF) from that one origin, and the chart refuses frontend TLS with a non-local `http://` `urls.app`.
+    - `urls.api` must be an `https://` URL for any non-local HTTPS dashboard, or the browser's API calls become mixed content; the chart rejects that setup.
+    - `urls.gateway` sets `AGENTCC_GATEWAY_PUBLIC_URL` on the API and workers, so the dashboard shows a reachable HTTPS gateway address.
+    - `config.extraCsrfOrigins` lets users who still open the HTTP dashboard keep calling the API.
+
+    On Helm the dashboard's HTTP listener is container port `8080`; while `frontend.tls.httpEnabled` is true, the Service keeps HTTP on `frontend.service.port`.
+  </Step>
+  <Step title="Move callers to HTTPS">
+    Move browsers, SDKs and applications to the HTTPS URLs. Open the dashboard and check that its `/config.js` points to `urls.api` over HTTPS.
+  </Step>
+  <Step title="Turn HTTP off">
+    Set both `httpEnabled` values to `false`, clear `config.extraCsrfOrigins`, and give the backend and worker pods a CA bundle that trusts the gateway's issuer:
+
+    ```yaml
+    agentccGateway:
+      tls:
+        httpEnabled: false
+    frontend:
+      tls:
+        httpEnabled: false
+    config:
+      extraCsrfOrigins: ""
+    global:
+      caBundle:
+        secret: gateway-ca
+        key: ca.crt
+    ```
+
+    The chart refuses to turn gateway HTTP off without `global.caBundle`, because the backend and workers call the gateway inside the cluster and must trust its certificate.
+
+    `global.caBundle` (a `secret` or a `configMap`, not both) **replaces** the pods' trust store: it becomes `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE`. It must hold the public roots as well as the gateway's CA, or every public HTTPS call from those pods fails (LLM providers, webhooks, object storage, the license check). Build it from the system bundle:
+
+    ```bash
+    cat /etc/ssl/certs/ca-certificates.crt gateway-ca.pem > ca.crt
+    ```
+
+    With gateway HTTP off, the chart switches the internal `AGENTCC_INTERNAL_URL` and `AGENTCC_GATEWAY_INTERNAL_URL` to the HTTPS Service port. The chart also refuses an HTTP-only Ingress or Gateway API route that targets a listener you turned off: remove the route or keep HTTP on. `helm test` probes whichever listeners are active; its TLS checks skip identity verification, so they do not prove that application clients trust your CA.
+  </Step>
+</Steps>
+
+### Key permissions on Helm
+
+When the pod has an `fsGroup`, as it does by default (`65532` for the gateway, `101` for the frontend), the chart mounts both private keys with mode `0440`: owned by root and readable by that group only, so a default install logs no key warning. When no `fsGroup` is rendered, because OpenShift security-context adaptation leaves the pod's groups to the SCC or you removed it through `agentccGateway.podSecurityContext` or `frontend.podSecurityContext`, the chart keeps the Secret default `0644` so the key stays readable, and the key-mode warning is expected.
+
+In your own manifests, Kubernetes mounts Secret files `0644` unless the volume sets `defaultMode` (or the item a `mode`). Set `0440` there together with an `fsGroup` that the container runs in.
+
+## Rotate certificates
+
+Replace the files in the mounted directory, or update the Secret in place. No restart is needed:
+
+- Both images check the certificate files every 30 seconds by default (`AGENTCC_TLS_RELOAD_INTERVAL`, `FRONTEND_TLS_RELOAD_INTERVAL`, or `reloadInterval` on Helm).
+- New connections get the new chain, and in-flight requests stay connected. The dashboard's nginx reloads without dropping active connections.
+- A bad renewal, such as a mismatched pair or an expired certificate, is logged and the last good certificate stays in use.
+- On Kubernetes, kubelet Secret propagation can add about 60 to 90 seconds on top of the poll interval. Measure from when the files change inside the pod, not from when cert-manager updates the Secret.
+- Do not let stakater Reloader watch these TLS Secrets: it restarts the pods, which defeats hot reload. Keep `reloader.enabled: false` (its default auto-watch annotation includes mounted TLS Secrets), or exclude the TLS Secrets in your Reloader configuration.
+
+Confirm a rotation by checking that the container did not restart and that new connections present the new certificate. The gateway logs `TLS certificate reloaded` with the new certificate's subject, serial, expiry and SHA-256 fingerprint.
+
+## Settings
+
+| Variable | Helm value | Default | Notes |
+|---|---|---|---|
+| `AGENTCC_HTTP_ENABLED` | `agentccGateway.tls.httpEnabled` | `true` | Gateway HTTP listener. The gateway refuses to start if neither listener is on, or if the value is not a boolean such as `true` or `false`. |
+| `AGENTCC_TLS_ENABLED` | `agentccGateway.tls.enabled` | `false` | Gateway HTTPS listener. Helm requires `existingSecret`. |
+| `AGENTCC_TLS_PORT` | `agentccGateway.tls.port` | `8443` | Container port, distinct from the HTTP port while both are on. Helm Service port: `agentccGateway.tls.servicePort` (`8443`). |
+| `AGENTCC_TLS_CERT_FILE` | Secret key `agentccGateway.tls.certKey` | empty; Helm `tls.crt` | Full-chain certificate path. |
+| `AGENTCC_TLS_KEY_FILE` | Secret key `agentccGateway.tls.keyKey` | empty; Helm `tls.key` | Matching private key path. |
+| `AGENTCC_TLS_MIN_VERSION` | `agentccGateway.tls.minVersion` | `1.2` | `1.2` or `1.3`. Older versions are refused. |
+| `AGENTCC_TLS_RELOAD_INTERVAL` | `agentccGateway.tls.reloadInterval` | `30s` | A Go duration, greater than zero and at most `60s`. |
+| `FRONTEND_HTTP_ENABLED` | `frontend.tls.httpEnabled` | `true` | Dashboard HTTP listener. Turning it off without TLS stops startup. |
+| `FRONTEND_HTTP_PORT` | none | `80`; Helm `8080` with native HTTPS | Dashboard HTTP container port. |
+| `FRONTEND_TLS_ENABLED` | `frontend.tls.enabled` | `false` | Dashboard HTTPS listener. Helm requires `existingSecret` and an HTTPS `urls.api` (except localhost). |
+| `FRONTEND_TLS_PORT` | `frontend.tls.port` | `443`; Helm `8443` | Container port. Helm Service port: `frontend.tls.servicePort` (`443`). |
+| `FRONTEND_TLS_CERT_FILE` | Secret key `frontend.tls.certKey` | empty; Helm `tls.crt` | Full-chain certificate path. |
+| `FRONTEND_TLS_KEY_FILE` | Secret key `frontend.tls.keyKey` | empty; Helm `tls.key` | Matching private key path, readable by nginx (Helm uid and fsGroup `101`). |
+| `FRONTEND_TLS_RELOAD_INTERVAL` | `frontend.tls.reloadInterval` | `30` | Whole seconds, from 1 to 60. |
+
+The deploy files this page draws on, at v1.60.0:
+
+- [Compose native HTTPS and read-only root](https://github.com/future-agi/future-agi/blob/v1.60.0/deploy/README.md#native-https-for-the-gateway-and-dashboard-compose)
+- [Helm chart: Native HTTPS](https://github.com/future-agi/future-agi/blob/v1.60.0/deploy/helm/futureagi/README.md#native-https-no-proxy)
+- [`values.yaml`](https://github.com/future-agi/future-agi/blob/v1.60.0/deploy/helm/futureagi/values.yaml), with example values in [`ci/tls.yaml`](https://github.com/future-agi/future-agi/blob/v1.60.0/deploy/helm/futureagi/ci/tls.yaml) (both listeners) and [`ci/tls-https-only.yaml`](https://github.com/future-agi/future-agi/blob/v1.60.0/deploy/helm/futureagi/ci/tls-https-only.yaml) (HTTPS only, applied over the first)
+
+## Dive deeper
+
+<CardGroup cols={3}>
+  <Card title="Security & TLS" icon="shield" href="/docs/self-hosting/production/security-tls">
+    Terminate TLS with a reverse proxy instead, and serve the API over HTTPS
+  </Card>
+  <Card title="Helm (Kubernetes)" icon="server" href="/docs/self-hosting/helm">
+    Install and upgrade the chart
+  </Card>
+  <Card title="Configuration reference" icon="table" href="/docs/self-hosting/configuration/reference">
+    The CA bundle variables `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE`, and the other settings
+  </Card>
+</CardGroup>
