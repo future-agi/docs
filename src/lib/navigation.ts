@@ -50,6 +50,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             items: [
               { title: 'Send your first trace', href: '/docs/get-started/send-your-first-trace' },
               { title: 'Route your first LLM request', href: '/docs/get-started/route-your-first-llm-request' },
+              { title: 'Omega Docker quickstart', href: '/docs/get-started/omega-docker-quickstart' },
               { title: 'Connect no code agents', href: '/docs/get-started/connect-no-code-agents' },
               { title: 'Create your first prompt', href: '/docs/get-started/create-your-first-prompt' },
             ]
@@ -234,6 +235,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
                 title: 'Providers',
                 items: [
                   { title: 'Supported providers', href: '/docs/command-center/features/providers' },
+                  { title: 'Connected accounts', href: '/docs/command-center/features/connected-accounts' },
                   { title: 'Google Vertex AI', href: '/docs/command-center/features/vertex-ai' },
                   { title: 'Decision models', href: '/docs/command-center/features/decision-models' },
                   { title: 'Self-hosted models', href: '/docs/command-center/features/self-hosted-models' },
