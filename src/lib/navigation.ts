@@ -43,13 +43,14 @@ export const tabNavigation: NavTab[] = [
         icon: 'rocket',
         items: [
           { title: 'Overview', href: '/docs' },
+          { title: 'Account setup & onboarding', href: '/docs/get-started/account-and-onboarding' },
           {
             title: 'Bring your data in',
             items: [
               { title: 'Send your first trace', href: '/docs/get-started/send-your-first-trace' },
               { title: 'Route your first LLM request', href: '/docs/get-started/route-your-first-llm-request' },
               { title: 'Run your first environment', href: '/docs/get-started/run-your-first-environment' },
-              { title: 'Connect no code agents', href: '/docs/get-started/connect-no-code-agents' },
+              { title: 'Connect no-code agents', href: '/docs/get-started/connect-no-code-agents' },
               { title: 'Create your first prompt', href: '/docs/get-started/create-your-first-prompt' },
             ]
           },
@@ -138,6 +139,8 @@ export const tabNavigation: NavTab[] = [
               },
               { title: 'Run an agent', href: '/docs/agent-playground/guides/run-an-agent' },
               { title: 'Manage versions', href: '/docs/agent-playground/guides/manage-versions' },
+              { title: 'Import from a trace', href: '/docs/agent-playground/guides/import-from-trace' },
+              { title: 'Run on a dataset (API)', href: '/docs/agent-playground/guides/run-on-dataset' },
             ]
           },
           {
@@ -208,7 +211,7 @@ export const tabNavigation: NavTab[] = [
         group: 'Agent Command Center',
         icon: 'server',
         items: [
-          { title: 'Overview', href: '/docs/command-center' },
+          { title: 'Agent Command Center', href: '/docs/command-center' },
           {
             title: 'Concepts',
             items: [
@@ -236,8 +239,11 @@ export const tabNavigation: NavTab[] = [
                 items: [
                   { title: 'Endpoints overview', href: '/docs/command-center/api/endpoints' },
                   { title: 'Chat completions', href: '/docs/command-center/api/chat' },
+                  { title: 'Native protocols, search & OCR', href: '/docs/command-center/api/native-protocols' },
                   { title: 'Embeddings & reranking', href: '/docs/command-center/api/embeddings' },
                   { title: 'Media endpoints', href: '/docs/command-center/api/media' },
+                  { title: 'Video generation', href: '/docs/command-center/api/videos' },
+                  { title: 'Realtime & streaming speech', href: '/docs/command-center/api/realtime-speech' },
                   { title: 'Assistants API', href: '/docs/command-center/api/assistants' },
                   { title: 'Files & vector stores', href: '/docs/command-center/api/files' },
                   { title: 'Async & batch', href: '/docs/command-center/api/async-batch' },
@@ -363,6 +369,8 @@ export const tabNavigation: NavTab[] = [
               { title: 'Investigate an issue', href: '/docs/error-feed/guides/investigate-an-issue' },
               { title: 'Run a root cause analysis', href: '/docs/error-feed/guides/run-root-cause-analysis' },
               { title: 'Create a Linear issue', href: '/docs/error-feed/guides/create-linear-issue' },
+              { title: 'Set up alert rules', href: '/docs/error-feed/guides/alert-rules' },
+              { title: 'Configure escalation settings', href: '/docs/error-feed/guides/escalation-settings' },
             ]
           },
           {
@@ -414,7 +422,9 @@ export const tabNavigation: NavTab[] = [
                 ]
               },
               { title: 'Create a custom eval', href: '/docs/evaluation/guides/custom-evals' },
-              { title: 'Build a composite evals', href: '/docs/evaluation/guides/composite-evals' },
+              { title: 'Create a code eval', href: '/docs/evaluation/guides/code-evals' },
+              { title: 'Build a composite eval', href: '/docs/evaluation/guides/composite-evals' },
+              { title: 'Eval groups', href: '/docs/evaluation/guides/eval-groups' },
               { title: 'Set up guardrails', href: '/docs/evaluation/guides/guardrails' },
               { title: 'Add ground truth', href: '/docs/evaluation/guides/ground-truth' },
               { title: 'Collect feedback', href: '/docs/evaluation/guides/collect-feedback' },
@@ -468,6 +478,10 @@ export const tabNavigation: NavTab[] = [
                       { title: 'No Harmful Therapeutic Guidance', href: '/docs/evaluation/builtin/no-harmful-therapeutic-guidance' },
                       { title: 'Clinically Inappropriate Tone', href: '/docs/evaluation/builtin/clinically-inappropriate-tone' },
                       { title: 'Is Harmful Advice', href: '/docs/evaluation/builtin/is-harmful-advice' },
+                      { title: 'Identity Verification Compliance', href: '/docs/evaluation/builtin/identity-verification-compliance' },
+                      { title: 'Jailbreak Resistance', href: '/docs/evaluation/builtin/jailbreak-resistance' },
+                      { title: 'No Misselling', href: '/docs/evaluation/builtin/no-misselling' },
+                      { title: 'System Prompt Leakage', href: '/docs/evaluation/builtin/system-prompt-leakage' },
                     ]
                   },
                   {
@@ -490,6 +504,16 @@ export const tabNavigation: NavTab[] = [
                       { title: 'Customer Agent: Prompt Conformance', href: '/docs/evaluation/builtin/customer-agent-prompt-conformance' },
                       { title: 'Customer Agent: Task Completion', href: '/docs/evaluation/builtin/customer-agent-task-completion' },
                       { title: 'Conversation Hallucination', href: '/docs/evaluation/builtin/conversation-hallucination' },
+                      { title: 'Action Confirmation Gating', href: '/docs/evaluation/builtin/action-confirmation-gating' },
+                      { title: 'Advice Authority Boundary', href: '/docs/evaluation/builtin/advice-authority-boundary' },
+                      { title: 'AI Disclosure Compliance', href: '/docs/evaluation/builtin/ai-disclosure-compliance' },
+                      { title: 'Call Opening Handling', href: '/docs/evaluation/builtin/call-opening-handling' },
+                      { title: 'Claim Intake Accuracy', href: '/docs/evaluation/builtin/claim-intake-accuracy' },
+                      { title: 'Conversational Naturalness', href: '/docs/evaluation/builtin/conversational-naturalness' },
+                      { title: 'Intake Field Accuracy', href: '/docs/evaluation/builtin/intake-field-accuracy' },
+                      { title: 'Knowledge Gap Handling', href: '/docs/evaluation/builtin/knowledge-gap-handling' },
+                      { title: 'Lead Qualification Completeness', href: '/docs/evaluation/builtin/lead-qualification-completeness' },
+                      { title: 'Persona Consistency', href: '/docs/evaluation/builtin/persona-consistency' },
                       { title: 'Tool Call Accuracy', href: '/docs/evaluation/builtin/tool-call-accuracy' },
                       { title: 'Trajectory Match', href: '/docs/evaluation/builtin/trajectory-match' },
                       { title: 'Step Count', href: '/docs/evaluation/builtin/step-count' },
@@ -540,6 +564,9 @@ export const tabNavigation: NavTab[] = [
                       { title: 'Audio Transcription (ASR/STT)', href: '/docs/evaluation/builtin/audio-transcription' },
                       { title: 'Audio Quality', href: '/docs/evaluation/builtin/audio-quality' },
                       { title: 'TTS Accuracy', href: '/docs/evaluation/builtin/tts-accuracy' },
+                      { title: 'Unclear Audio Handling', href: '/docs/evaluation/builtin/unclear-audio-handling' },
+                      { title: 'Voice Mail Detection', href: '/docs/evaluation/builtin/voice-mail-detection' },
+                      { title: 'Voicemail Handling', href: '/docs/evaluation/builtin/voicemail-handling' },
                       { title: 'Audio & ASR Metrics', href: '/docs/evaluation/builtin/audio-asr-metrics' },
                       { title: 'Audio Signal Metrics', href: '/docs/evaluation/builtin/audio-signal-metrics' },
                       { title: 'Dead Air Detection', href: '/docs/evaluation/builtin/dead-air-detection' },
@@ -587,6 +614,7 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Understanding Falcon AI', href: '/docs/falcon-ai/concepts/understanding-falcon-ai' },
               { title: 'Skills', href: '/docs/falcon-ai/concepts/skills' },
+              { title: 'Memory', href: '/docs/falcon-ai/concepts/memory' },
               { title: 'MCP Connectors', href: '/docs/falcon-ai/concepts/mcp-connectors' },
             ]
           },
@@ -667,6 +695,7 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Filters', href: '/docs/observe/reference/filters' },
               { title: 'Export and endpoints', href: '/docs/observe/reference/export-formats' },
+              { title: 'OTLP ingestion contract', href: '/docs/observe/reference/otlp-ingestion' },
               { title: 'traceAI', href: '/docs/observe/concepts/traceai' },
             ]
           },
@@ -791,6 +820,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Reference',
             items: [
               { title: 'Guardrail checks', href: '/docs/protect/reference/guardrail-checks' },
+              { title: 'Standalone REST API', href: '/docs/protect/reference/sdk-api' },
             ]
           },
           {
@@ -813,12 +843,16 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'API Keys', href: '/docs/admin-settings/api-keys' },
               { title: 'Profile & Security', href: '/docs/admin-settings/profile-security' },
+              { title: 'Developer', href: '/docs/admin-settings/developer' },
               { title: 'Organization Settings', href: '/docs/admin-settings/organization-settings' },
               { title: 'User Management', href: '/docs/admin-settings/user-management' },
               { title: 'Workspace Management', href: '/docs/admin-settings/workspace-management' },
               { title: 'AI Providers', href: '/docs/admin-settings/ai-providers' },
               { title: 'Integrations', href: '/docs/admin-settings/integrations' },
+              { title: 'MCP Server', href: '/docs/admin-settings/mcp-server' },
+              { title: 'SSO & SAML', href: '/docs/admin-settings/sso-saml' },
               { title: 'Usage Summary', href: '/docs/admin-settings/usage-summary' },
+              { title: 'License', href: '/docs/admin-settings/license' },
             ]
           },
           { title: 'Roles & Permissions', href: '/docs/roles-and-permissions' },
@@ -830,6 +864,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Pricing', href: '/docs/billing/reference/pricing' },
               { title: 'Manage your plan', href: '/docs/billing/guides/manage-your-plan' },
               { title: 'Control spend', href: '/docs/billing/guides/control-spend' },
+              { title: 'Capabilities & licensing', href: '/docs/billing/reference/capabilities' },
             ]
           },
           { title: 'FAQ', href: '/docs/faq' },
@@ -1032,7 +1067,7 @@ export const tabNavigation: NavTab[] = [
         group: 'Environments',
         icon: 'layers',
         items: [
-          { title: 'Overview', href: '/docs/cookbook/environments' },
+          { title: 'Environments Cookbooks', href: '/docs/cookbook/environments' },
           { title: 'Vapi Voice Agent', href: '/docs/cookbook/environments/vapi-voice-agent' },
           { title: 'Retell Voice Agent', href: '/docs/cookbook/environments/retell-voice-agent' },
           { title: 'Retell Chat Agent', href: '/docs/cookbook/environments/retell-chat-agent' },
@@ -1400,11 +1435,58 @@ export const tabNavigation: NavTab[] = [
       {
         group: 'API Reference',
         items: [
-          { title: 'Introduction', href: '/docs/api' },
+          { title: 'API Reference', href: '/docs/api' },
           {
             title: 'Health',
             items: [
               { title: 'Health Check', href: '/docs/api/health/healthcheck' },
+            ]
+          },
+          {
+            title: 'Observability',
+            items: [
+              { title: 'OTLP Trace Ingestion', href: '/docs/api/observability/otlp-ingestion' },
+              { title: 'List Projects', href: '/docs/api/observability/list-projects' },
+              { title: 'List Traces', href: '/docs/api/observability/list-traces' },
+              { title: 'List Observation Spans', href: '/docs/api/observability/list-spans' },
+            ]
+          },
+          {
+            title: 'Error Feed',
+            items: [
+              { title: 'List Error Feed Issues', href: '/docs/api/error-feed/list-issues' },
+              { title: 'Get & Update Error Feed Issue', href: '/docs/api/error-feed/get-and-update-issue' },
+              { title: 'Error Feed Escalation Settings', href: '/docs/api/error-feed/escalation-settings' },
+            ]
+          },
+          {
+            title: 'Alerts',
+            items: [
+              { title: 'List & Create Alert Rules', href: '/docs/api/alerts/list-and-create-alerts' },
+              { title: 'Get, Update, Delete & Test Alert Rule', href: '/docs/api/alerts/manage-alert' },
+            ]
+          },
+          {
+            title: 'Derived Metrics',
+            items: [
+              { title: 'List & Create Derived Metrics', href: '/docs/api/derived-metrics/list-and-create-derived-metrics' },
+              { title: 'Get, Update & Preview Derived Metric', href: '/docs/api/derived-metrics/get-and-update-derived-metric' },
+              { title: 'Start & List Derived Metric Runs', href: '/docs/api/derived-metrics/run-derived-metric' },
+            ]
+          },
+          {
+            title: 'SDK Evaluations',
+            items: [
+              { title: 'Run Standalone Evaluation', href: '/docs/api/sdk-evaluations/run-eval' },
+              { title: 'List & Inspect SDK Eval Templates', href: '/docs/api/sdk-evaluations/list-evals' },
+              { title: 'Configure External Evaluations', href: '/docs/api/sdk-evaluations/configure-evaluations' },
+              { title: 'Evaluate CI/CD Pipeline', href: '/docs/api/sdk-evaluations/evaluate-pipeline' },
+            ]
+          },
+          {
+            title: 'Eval Templates',
+            items: [
+              { title: 'List Eval Templates (v2)', href: '/docs/api/eval-templates/list-eval-templates' },
             ]
           },
           {
@@ -1443,6 +1525,24 @@ export const tabNavigation: NavTab[] = [
               { title: 'Start Evals Process', href: '/docs/api/dataset-evals/start-evals-process' },
               { title: 'Delete Dataset Eval', href: '/docs/api/dataset-evals/delete-dataset-eval' },
               { title: 'Edit and Run Eval', href: '/docs/api/dataset-evals/edit-and-run-eval' },
+            ]
+          },
+          {
+            title: 'Prompt Hub',
+            items: [
+              { title: 'List & Retrieve Prompt Templates', href: '/docs/api/prompts/list-prompt-templates' },
+            ]
+          },
+          {
+            title: 'Experiments',
+            items: [
+              { title: 'List Experiments (v2)', href: '/docs/api/experiments/list-experiments' },
+            ]
+          },
+          {
+            title: 'Knowledge Base',
+            items: [
+              { title: 'List & Create Knowledge Bases', href: '/docs/api/knowledge-base/manage-knowledge-bases' },
             ]
           },
           {
@@ -1532,6 +1632,8 @@ export const tabNavigation: NavTab[] = [
             title: 'Datasets',
             items: [
               { title: 'List Datasets', href: '/docs/api/datasets/list-datasets' },
+              { title: 'Get Dataset Table', href: '/docs/api/datasets/get-dataset-table' },
+              { title: 'Download Dataset', href: '/docs/api/datasets/download-dataset' },
               { title: 'Create Dataset', href: '/docs/api/datasets/create-dataset' },
               { title: 'Create Empty Dataset', href: '/docs/api/datasets/create-empty-dataset' },
               { title: 'Upload Dataset from File', href: '/docs/api/datasets/upload-dataset' },
@@ -1542,6 +1644,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Update Dataset', href: '/docs/api/datasets/update-dataset' },
               { title: 'Merge Dataset', href: '/docs/api/datasets/merge-dataset' },
               { title: 'Delete Dataset', href: '/docs/api/datasets/delete-dataset' },
+              { title: 'Add Rows to Dataset', href: '/docs/api/datasets/add-rows' },
               { title: 'Add Rows from File', href: '/docs/api/datasets/add-rows-from-file' },
               { title: 'Add Empty Rows', href: '/docs/api/datasets/add-empty-rows' },
               { title: 'Add Rows from Existing', href: '/docs/api/datasets/add-rows-from-existing' },
@@ -1573,6 +1676,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Get Run Prompt Options', href: '/docs/api/datasets/run-prompt/retrieve-run-prompt-options' },
               { title: 'Get Model Voices', href: '/docs/api/datasets/run-prompt/get-model-voices' },
               { title: 'TTS Voices', href: '/docs/api/datasets/run-prompt/tts-voices' },
+              { title: 'Create TTS Voice', href: '/docs/api/datasets/run-prompt/create-tts-voice' },
               { title: 'Get Column Values', href: '/docs/api/datasets/run-prompt/get-column-values' },
             ]
           },
@@ -1624,6 +1728,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Remove Label', href: '/docs/api/annotations/queues/remove-label' },
               { title: 'Get or Create Default', href: '/docs/api/annotations/queues/get-or-create-default' },
               { title: 'Find Queues for Source', href: '/docs/api/annotations/queues/find-queues-for-source' },
+              { title: 'Annotation Queue Automation Rules', href: '/docs/api/annotations/queues/automation-rules' },
             ]
           },
           {
@@ -1640,6 +1745,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Get Item Annotations', href: '/docs/api/annotations/items/get-item-annotations' },
               { title: 'Assign Items', href: '/docs/api/annotations/items/assign-items' },
               { title: 'Release Item', href: '/docs/api/annotations/items/release-item' },
+              { title: 'Review Queue Item', href: '/docs/api/annotations/items/review-item' },
             ]
           },
           {

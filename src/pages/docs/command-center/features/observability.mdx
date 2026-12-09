@@ -39,7 +39,7 @@ These are not logged:
 - Realtime WebSocket sessions (`/v1/realtime`) and MCP tool calls
 - Calls made with internal service keys
 
-A logged request appears under **Agent Command Center > Logs** only after the gateway delivers it to the Future AGI app (the control plane) and the app matches it to an organization:
+A logged request appears under **Gateway > Request Logs** only after the gateway delivers it to the Future AGI app (the control plane) and the app matches it to an organization:
 
 - A self-hosted gateway sends entries only when `control_plane.url` is set. It batches them and sends every 5 seconds.
 - Entries are dropped, not retried forever: when the gateway's in-memory buffers are full, after more than 3 consecutive failed sends, or when the app rejects a batch with a `4xx` status, which it does when the gateway's `control_plane.webhook_secret` (or `AGENTCC_WEBHOOK_SECRET`) does not match the app's `AGENTCC_WEBHOOK_SECRET`.
@@ -83,35 +83,24 @@ logging:
 
 Use `x-agentcc-trace-id` to correlate requests with gateway log records. W3C trace parenting is separate and is configured with `otel.trace_propagation` on a self-hosted gateway.
 
-<Tabs items={["Agent Command Center SDK", "OpenAI SDK", "cURL"]}>
-
-<Tab title="Python (Agent Command Center SDK)">
-
-```python
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello"}],
-    trace_id="trace-from-my-app-abc123",
-    user_id="user-42",
-)
-
-print(response.agentcc.trace_id)    # trace-from-my-app-abc123
-print(response.agentcc.provider)    # openai
-print(response.agentcc.latency_ms)  # 342
-print(response.agentcc.cost)        # 0.00015
-```
-
-</Tab>
+<Tabs items={["Python (OpenAI SDK)", "cURL"]}>
 
 <Tab title="Python (OpenAI SDK)">
 
 ```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://gateway.futureagi.com/v1",
+    api_key="sk-agentcc-your-key",
+)
+
 raw = client.chat.completions.with_raw_response.create(
     model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello"}],
+    messages=[{"role": "user", "content": "What is the capital of France?"}],
     extra_headers={
         "x-agentcc-trace-id": "trace-from-my-app-abc123",
-        "x-agentcc-user-id": "user-42",
+        "x-agentcc-metadata": '{"user_id":"user-42"}',
     },
 )
 print(raw.headers.get("x-agentcc-trace-id"))
@@ -126,9 +115,9 @@ print(raw.headers.get("x-agentcc-cost"))
 curl -i https://gateway.futureagi.com/v1/chat/completions \
   -H "Authorization: Bearer sk-agentcc-your-key" \
   -H "x-agentcc-trace-id: trace-from-my-app-abc123" \
-  -H "x-agentcc-user-id: user-42" \
+  -H 'x-agentcc-metadata: {"user_id":"user-42"}' \
   -H "Content-Type: application/json" \
-  -d '{"model": "gpt-4o", "messages": [{"role": "user", "content": "Hello"}]}'
+  -d '{"model": "gpt-4o", "messages": [{"role": "user", "content": "What is the capital of France?"}]}'
 # Look for x-agentcc-trace-id in response headers
 ```
 
@@ -309,16 +298,25 @@ scrape_configs:
 Group related requests into sessions for conversation-level analytics. Set `x-agentcc-session-id` on each request in a conversation:
 
 ```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://gateway.futureagi.com/v1",
+    api_key="sk-agentcc-your-key",
+)
+
 session_id = "user-123-conversation-456"
 messages = []
 
-# Each turn in the conversation shares the same session_id
+# Each turn in the conversation shares the same x-agentcc-session-id header
 messages.append({"role": "user", "content": "What's the capital of France?"})
 response = client.chat.completions.create(
     model="gpt-4o",
     messages=messages,
-    session_id=session_id,
-    user_id="user-123",
+    extra_headers={
+        "x-agentcc-session-id": session_id,
+        "x-agentcc-metadata": '{"user_id":"user-123"}',
+    },
 )
 messages.append({"role": "assistant", "content": response.choices[0].message.content})
 
@@ -326,12 +324,14 @@ messages.append({"role": "user", "content": "What's its population?"})
 response = client.chat.completions.create(
     model="gpt-4o",
     messages=messages,
-    session_id=session_id,
-    user_id="user-123",
+    extra_headers={
+        "x-agentcc-session-id": session_id,
+        "x-agentcc-metadata": '{"user_id":"user-123"}',
+    },
 )
 ```
 
-Sessions appear in the dashboard under **Agent Command Center > Sessions** and show:
+Sessions appear in the dashboard under **Gateway > Sessions** and show:
 - Total requests in the session
 - Cumulative cost
 - Models and providers used
@@ -339,16 +339,65 @@ Sessions appear in the dashboard under **Agent Command Center > Sessions** and s
 
 ---
 
+## Privacy log redaction
+
+When prompt/response body capture is enabled (`logging.request_logging.include_bodies: true` or `otel.include_bodies: true`), configure the `privacy` block (in `config.yaml` or **Gateway > Settings > Org Config > Security**) to redact sensitive content before logs or spans are written:
+
+```yaml
+privacy:
+  enabled: true
+  mode: patterns          # "full" (redact all bodies), "patterns" (regex redaction), or "none"
+  redact_patterns:
+    - name: internal-ticket
+      pattern: "PROJ-[0-9]{4,}"
+```
+
+---
+
+## Audit log sinks
+
+Enable structured audit logging in `config.yaml` or **Gateway > Settings > Org Config > Audit** to emit audit events to `stdout`, a local `file`, or an HTTP `webhook`:
+
+```yaml
+audit:
+  enabled: true
+  buffer_size: 1024
+  min_severity: info      # info | warn | error | critical
+  categories: []          # empty = all categories
+  sinks:
+    - type: stdout
+    - type: file
+      path: "/var/log/agentcc/audit.jsonl"
+    - type: webhook
+      url: "https://audit.example.com/ingest"
+      headers:
+        Authorization: "Bearer ${AUDIT_WEBHOOK_TOKEN}"
+```
+
+---
+
 ## Alerting
 
-Configure alerts to get notified about issues. See [Cost tracking > Budget alerts](/docs/command-center/features/cost-tracking#budget-alerts) for alert configuration.
+Configure gateway alerting rules under **Gateway > Monitoring** or **Gateway > Settings > Org Config > Alerting**, and email notifications under **Gateway > Settings** (see [Cost tracking > Budget and email alerts](/docs/command-center/features/cost-tracking#budget-and-email-alerts)).
 
-| Event | When it fires |
-|---|---|
-| Budget threshold crossed | Spend exceeds configured percentage |
-| Error rate spike | Error rate exceeds threshold over a time window |
-| Latency spike | P95 latency exceeds threshold |
-| Guardrail triggered | A guardrail blocks or flags a request |
+On a self-hosted gateway, `alerting` evaluates rolling-window rules over `error_count`, `request_count`, `cost_total`, `latency_avg`, and `tokens_total`, delivering to `webhook`, `slack`, or `log` channels:
+
+```yaml
+alerting:
+  enabled: true
+  channels:
+    - name: ops-slack
+      type: slack          # webhook | slack | log
+      url: "${SLACK_WEBHOOK_URL}"
+  rules:
+    - name: high-error-count
+      metric: error_count  # error_count | request_count | cost_total | latency_avg | tokens_total
+      condition: ">="      # >= | > | <= | < | ==
+      threshold: 25
+      window: 5m
+      cooldown: 15m
+      channels: [ops-slack]
+```
 
 An organization's webhook and Slack channel URLs follow the gateway's [address policy](/docs/command-center/features/self-hosted-models#private-and-local-provider-urls). A URL on a loopback, link-local or cloud metadata address is always refused. A private or LAN URL works only on a self-hosted gateway with `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS=true`.
 
