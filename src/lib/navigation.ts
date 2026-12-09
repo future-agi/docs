@@ -983,6 +983,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Contracts', href: '/docs/environments/concepts/contracts' },
               { title: 'Scenarios & Trials', href: '/docs/environments/concepts/scenarios-and-trials' },
               { title: 'Chat orchestration', href: '/docs/environments/concepts/chat-orchestration' },
+              { title: 'Multi-agent apps', href: '/docs/environments/concepts/multi-agent-apps' },
               { title: 'Actors', href: '/docs/environments/concepts/actors' },
               { title: 'Epoch', href: '/docs/environments/concepts/epoch' },
             ]
@@ -1010,6 +1011,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Check run readiness', href: '/docs/environments/guides/check-run-readiness' },
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
+              { title: 'Ask about a run', href: '/docs/environments/guides/ask-about-a-run' },
               { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
               { title: 'Environment history', href: '/docs/environments/guides/environment-history' },
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
@@ -1067,6 +1069,7 @@ export const tabNavigation: NavTab[] = [
           { title: 'Your First Evaluation', href: '/docs/cookbook/quickstart/first-eval' },
           { title: 'Dataset Management', href: '/docs/cookbook/quickstart/dataset-management' },
           { title: 'Dataset SDK Batch Eval', href: '/docs/cookbook/quickstart/batch-eval' },
+          { title: 'Platform SDK Automation', href: '/docs/cookbook/quickstart/platform-sdk-automation' },
           { title: 'Evaluator SDK Basics', href: '/docs/cookbook/using-futureagi-evals' },
           { title: 'Datasets with the SDK', href: '/docs/cookbook/using-futureagi-dataset' },
           { title: 'Knowledge Base SDK', href: '/docs/cookbook/using-futureagi-kb' },
@@ -1328,6 +1331,7 @@ export const tabNavigation: NavTab[] = [
         icon: 'play',
         items: [
           { title: 'Overview', href: '/docs/sdk/simulate' },
+          { title: 'Change and re-test an environment', href: '/docs/sdk/simulate/change-and-re-test-an-environment' },
         ]
       },
       {
