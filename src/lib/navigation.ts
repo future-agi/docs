@@ -998,6 +998,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Browse the environment catalog', href: '/docs/environments/guides/browse-the-environment-catalog' },
               { title: 'Use a ready environment with your agent', href: '/docs/environments/guides/use-a-ready-environment-with-your-agent' },
               { title: 'Customize a ready environment', href: '/docs/environments/guides/customize-a-ready-environment' },
+              { title: 'Import a public benchmark', href: '/docs/environments/guides/import-a-public-benchmark' },
               { title: 'Review the contract', href: '/docs/environments/guides/review-the-contract' },
               { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
               { title: 'Add actors and test conditions', href: '/docs/environments/guides/add-actors-and-test-conditions' },
@@ -1027,6 +1028,7 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Supported agents', href: '/docs/environments/reference/supported-agents' },
               { title: 'Ready environment catalog', href: '/docs/environments/reference/ready-environment-catalog' },
+              { title: 'Public benchmark catalog', href: '/docs/environments/reference/public-benchmark-catalog' },
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
               { title: 'Scenarios API', href: '/docs/environments/reference/scenarios-api' },
