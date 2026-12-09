@@ -128,27 +128,88 @@ The ingestion endpoint is an **OTLP/traces** receiver — you don't call it dire
 
 | Aspect | Detail |
 |---|---|
-| Protocol | OTLP over HTTP (protobuf) or gRPC — the [OpenTelemetry](https://opentelemetry.io/docs/) standard, not a proprietary API. |
+| Protocol | OTLP over HTTP (protobuf or JSON) or gRPC: the [OpenTelemetry](https://opentelemetry.io/docs/) standard, not a proprietary API. |
+| Compression | gzip or none over OTLP/HTTP; none over gRPC. See [Compression](#compression). |
+| Project | The `project_name` resource attribute, or the `X-Project-Name` header when the exporter cannot set resource attributes. See [Naming the project](#naming-the-project). |
 | Operation | Export spans. The OTLP receiver is write-only. To read spans, use the trace explorer or the [span API](#export-spans-through-the-api). |
 | Auth | `FI_API_KEY` + `FI_SECRET_KEY` from the [keys page](https://app.futureagi.com/dashboard/keys), sent by the SDK on every export. Keys are workspace-scoped. |
 | Success | With the SDK's batch span processor, the exporter sends batches in the background. On full success, the collector queues the batch for writing. HTTP `200` or gRPC `OK` can also carry an OTLP partial-success response. It reports how many spans the collector rejected, which can be the entire batch. Only accepted spans enter the write queue, and acceptance does not confirm insertion. |
-| Errors | An HTTP `401` means authentication failed. Check that the exporter sent both keys and that the pair is valid and unexpired. A malformed or oversized HTTP batch can return a `4xx`; `413` means the request hit a size or count limit. A `429` with `quota exceeded` means a usage quota refusal. The batch exporter can retry network errors and transient HTTP `5xx` responses such as `503` while its retry policy and export deadline allow. |
+| Errors | HTTP `401` means authentication failed. Check that both keys are present, valid for the workspace, and unexpired. A missing project name or corrupt gzip body returns `400`; `413` means the request exceeded a size or count limit; an unsupported content type or encoding returns `415`. A `429` with `quota exceeded` (gRPC `RESOURCE_EXHAUSTED`) means the key has exceeded its usage quota. It has no `Retry-After` header. A busy collector can return `503` with `Retry-After: 1` (gRPC `UNAVAILABLE`) for compressed or uncompressed requests. The exporter can retry network errors and transient `5xx` responses within its retry policy and export deadline. |
 | During shutdown | The HTTP and gRPC listeners share a deadline halfway through the collector's drain timeout. If the collector cuts an unanswered gRPC export at that deadline, retrying it can duplicate spans the collector already queued. |
-| Limits | The SDK's **batch** span processor buffers spans between exports. In a short-lived process, call `trace_provider.force_flush()` before exit to give pending spans a chance to export. Very large payloads (huge prompts/outputs) can be dropped: [cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size) or [mask](/docs/sdk/tracing/mask-span-attributes) them at the SDK. See [Ingestion request limits](#ingestion-request-limits). |
+| Limits | The SDK's **batch** span processor buffers spans between exports. In a short-lived process, call `trace_provider.force_flush()` before exit to give pending spans a chance to export. For large prompts or outputs, [cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size) or [mask span attributes](/docs/sdk/tracing/mask-span-attributes) at the SDK. The default request limit is 16 MiB over HTTP or gRPC. A smaller request can still exceed a processing limit. See [Ingestion request limits](#ingestion-request-limits). |
 | Versioning | Pin `fi-instrumentation-otel` and each instrumentor to a tested version so a release can't change span shape under you; the wire format follows the OTLP version the SDK ships. |
+
+### Compression
+
+OTLP/HTTP accepts gzip-compressed requests, as the [OTLP specification](https://opentelemetry.io/docs/specs/otlp/) requires. OTLP/gRPC accepts uncompressed requests only. Uncompressed requests keep working on both.
+
+| Transport | gzip | Other encodings |
+|---|---|---|
+| OTLP/HTTP | Send `Content-Encoding: gzip`, with a protobuf or JSON body | `415 Unsupported Media Type`, with `Accept-Encoding: gzip, identity` |
+| OTLP/gRPC | Not supported: a call with `grpc-encoding: gzip` fails with `UNIMPLEMENTED` | `UNIMPLEMENTED` |
+
+- **Turning gzip on.** In an OpenTelemetry SDK, use the HTTP exporter (`OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`) with `OTEL_EXPORTER_OTLP_COMPRESSION=gzip`. In the OpenTelemetry Collector, the `otlphttp` exporter sends gzip by default and needs no `compression` setting. The `otlp` (gRPC) exporter also defaults to gzip, so keep `compression: none` on it.
+- **Encoding must match the body.** A body labelled `Content-Encoding: gzip` must be gzip: a plain body with that label, or a gzip body that is truncated or fails its checksum, is rejected with `400`. `x-gzip` is treated as `gzip`, and only one gzip layer is accepted (`gzip, gzip` is rejected with `415`). Any encoding other than `gzip` or `identity`, such as `deflate`, `br` or `zstd`, is rejected with `415`, even when the body is actually uncompressed. Earlier collector versions ignored `Content-Encoding`, so an uncompressed body sent with one of these labels used to be accepted; make sure the exporter's compression setting matches what it sends.
+- **Request size.** An OTLP/HTTP request gets `413` if its body exceeds the request limit (16 MiB by default) as sent. A gzip request also gets `413` if its body exceeds that limit after decompression. As in the OpenTelemetry Collector's `max_request_body_size`, one limit applies to both sizes.
+- **Busy collector.** Each collector process has one memory budget, shared by every OTLP request it receives: OTLP/HTTP and OTLP/gRPC, compressed or not. A request reserves its share before its body is read, and a further share for processing once the body is in. If the budget is full, the request waits its turn, in arrival order, for up to 2 seconds in total by default. If the collector is still busy, or its memory use is already high when the request arrives, the request gets `503 Service Unavailable` with `Retry-After: 1` over OTLP/HTTP, or `UNAVAILABLE` over OTLP/gRPC. OpenTelemetry exporters retry both.
+
+### Naming the project
+
+When sending spans to an Observe project with collector auth enabled, every batch must name the project. The collector looks for the name in this order, separately for each resource in the batch:
+
+| Order | Source | Set by |
+|---|---|---|
+| 1 | Resource attribute `project_name` | traceAI's `register()`, or `OTEL_RESOURCE_ATTRIBUTES=project_name=<name>` |
+| 2 | Request header `X-Project-Name` (gRPC metadata key `x-project-name`) | Any exporter that can set headers, for example `OTEL_EXPORTER_OTLP_HEADERS` or a vendor's "custom headers" field |
+| 3 | Neither | The batch is rejected with `400` (gRPC `INVALID_ARGUMENT`), `no project_name` |
+
+The header is for senders that can set headers but not resource attributes, such as hosted gateways and telemetry drains. A non-empty string `project_name` resource attribute wins, even when the header names a different project; the header fills only missing, empty or non-string attributes. A name from the header is trimmed and then handled like the attribute: when auth is enabled, it is looked up in the workspace of your API key, and an Observe project is created with that name if none exists. The collector stores the name it used in the span's resource attributes.
+
+The production collector requires PostgreSQL auth configuration. In auth-disabled test harnesses only, the header still fills `project_name` in the stored resource attributes, but there is no key/workspace lookup or project auto-creation.
+
+These settings send traces over OTLP/HTTP. Set the protocol explicitly: some SDKs, the Python one included, default to gRPC.
+
+```bash
+OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://api.futureagi.com/tracer/v1/traces
+OTEL_EXPORTER_OTLP_TRACES_HEADERS="X-Api-Key=<FI_API_KEY>,X-Secret-Key=<FI_SECRET_KEY>,X-Project-Name=checkout-agent"
+OTEL_EXPORTER_OTLP_TRACES_COMPRESSION=gzip
+```
+
+Over gRPC, send the same name as the `x-project-name` metadata key, without compression.
+
+The collector reads the header only when a resource in the batch has no `project_name`. The checks below never reject a batch whose resources all name their project.
+
+| Header detail | Behaviour |
+|---|---|
+| Whitespace | Trimmed. A blank value counts as no header. |
+| `FI-Project-Name` | Read as the same header. traceAI's Java and C# exporters send it. |
+| Values that disagree between `X-Project-Name` and `FI-Project-Name` | `400`, gRPC `INVALID_ARGUMENT`. The two spellings may both be sent if they agree. |
+| Header sent more than once (including repeated lines with the same value) | `400`, gRPC `INVALID_ARGUMENT`. Send one field line. |
+| Comma in the header value | `400`, gRPC `INVALID_ARGUMENT`. A proxy may join repeated lines into a comma-separated value, so lists are rejected. |
+| Value that is not valid UTF-8 | `400`, gRPC `INVALID_ARGUMENT`. |
+| Value longer than 255 characters | `400`, gRPC `INVALID_ARGUMENT`. Project names hold at most 255 characters. |
+| Control characters, such as a tab or newline, inside the value | `400`, gRPC `INVALID_ARGUMENT`. |
+| Line or paragraph separators (U+2028, U+2029) inside the value | `400`, gRPC `INVALID_ARGUMENT`. |
+| Invisible Unicode characters: format characters (category `Cf`), such as U+200B or U+202E, and other default-ignorable characters, such as the Hangul filler U+3164 or the variation selector U+FE0F | `400`, gRPC `INVALID_ARGUMENT`. |
+| Value with no visible character: only combining marks, or symbols that display as blank space, such as U+2800 | `400`, gRPC `INVALID_ARGUMENT`. Inside a name that has visible characters, these are kept. |
+| Spaces in `OTEL_EXPORTER_OTLP_HEADERS` | Percent-encode spaces, for example `X-Project-Name=checkout%20agent`. The SDK decodes percent-encoding before sending. |
+| Project type | There is no header for it. A project the header names that does not exist yet is created as an Observe project. |
 
 ### Ingestion request limits
 
-The collector checks the request size for each transport:
+The collector limits the size of each OTLP request. The default limit is 16 MiB for both OTLP transports. For gzip OTLP/HTTP, the limit applies to the body as sent and again after decompression:
 
-| Transport | Collector limit | Error when exceeded |
-|---|---|---|
-| OTLP/HTTP | HTTP body cap: 16 MiB by default, checked both on the wire and after gzip decompression | `413 Request Entity Too Large` |
-| OTLP/gRPC | gRPC receive cap: the HTTP body cap by default, unless configured separately | `INVALID_ARGUMENT` |
+| Transport | Default maximum request size | Error when exceeded |
+|---|---:|---|
+| OTLP/HTTP | 16 MiB | `413 Request Entity Too Large` |
+| OTLP/gRPC | 16 MiB | `INVALID_ARGUMENT` |
 
-When the collector rejects a request for exceeding its cap, it stores none of the spans. The error message names the limit the request exceeded, so read it in your exporter logs before you change anything.
+Each request can contain up to 65,536 spans, 10,000 `ResourceSpans`, and 1,048,576 attributes. The estimated size of the row JSON before storage compression must fit within eight times the OTLP/HTTP request limit. Processing must also fit within the collector's memory budget for one request.
 
-If the message names a request-wide limit, such as too many spans, resource groups, or attributes, split the batch. The SDK's batch span processor exports at most 512 spans per batch by default. To try a smaller batch, set this before starting the exporting application:
+The collector rejects an oversized request as a whole. It stores none of its spans, and exporters do not retry it. Nesting has a separate limit: an attribute value can nest arrays or key-value lists up to 64 levels deep in protobuf or JSON. An OTLP/JSON body can nest up to 512 levels deep anywhere. Exceeding either nesting limit returns HTTP `400` or gRPC `INVALID_ARGUMENT`.
+
+Check the error message in your exporter logs. If it names a request-wide size or count limit, split the batch. The SDK's batch span processor exports at most 512 spans per batch by default. To try a smaller batch, set this before starting the exporting application:
 
 ```bash
 export OTEL_BSP_MAX_EXPORT_BATCH_SIZE=256
@@ -157,7 +218,16 @@ export OTEL_BSP_MAX_EXPORT_BATCH_SIZE=256
 If the error names resource attributes, reduce the size of those attributes instead. Their keys and values together must fit in 64 KiB per resource. Splitting that resource's spans across batches does not shrink its attributes.
 
 <Note>
-  The collector can lower either cap to fit its memory budget. A proxy in front of the collector can enforce a separate request limit.
+  These are the collector's default limits. A deployment's settings can change them, and a small memory budget lowers them automatically. For a self-hosted deployment, the configured collector and proxy limits apply. The collector reads these settings:
+
+  | Setting | Default | What it controls |
+  |---|---|---|
+  | `FI_INGEST_BUDGET_MIB` | Derived from the Go memory limit; 256 MiB when there is no memory limit | The memory budget, in MiB, shared by all OTLP/HTTP and OTLP/gRPC requests, from reading a body until its spans are stored. |
+  | `FI_OTLP_MAX_BODY_MIB` | 16 | The largest OTLP/HTTP body, in MiB, as sent and after gzip decompression. Lowered at startup when the budget is too small to hold a body that size: a 16 MiB body needs a budget of about 96.4 MiB or more. |
+  | `FI_GRPC_MAX_RECV_MIB` | The OTLP/HTTP body limit, after any lowering | The largest OTLP/gRPC message, in MiB. Lowered at startup, separately, when the budget is too small to hold a message that size: a 16 MiB message needs a budget of at least 108 MiB. With a smaller budget, the OTLP/gRPC limit can be lower than the OTLP/HTTP limit. The collector logs each limit it lowers at startup. |
+  | `FI_INGEST_MAX_WAIT` | `2s` | The longest a request waits for the budget before it gets `503` with `Retry-After: 1` (gRPC `UNAVAILABLE`). A duration such as `1500ms` or `3s`. Keep it well under your exporters' export timeout. |
+
+  The Go memory limit is `GOMEMLIMIT` or, when that is unset, 90% of the container's memory limit. The default budget is half of what is left of that limit after a fixed 32 MiB allowance and two insert buffers for each concurrent database insert, and never less than an eighth of the limit. Each insert buffer is a sixty-fourth of the limit, kept between 2 MiB and 16 MiB. With a limit of 512 MiB or more, the collector runs up to three inserts at once; from 384 MiB, up to two; below that, one. For example, with `GOMEMLIMIT=512MiB` and `FI_INSERT_CONCURRENCY` unset, the insert buffers are 8 MiB and up to three inserts run at once, so the budget is (512 − 32 − 2 × 8 × 3) ÷ 2 = 216 MiB. `FI_GZIP_INFLIGHT_MIB` is no longer read: setting it only logs a warning.
 </Note>
 
 A batch that fits the transport limit can still be rejected. The collector also makes two estimates, each with its own limit: the size of the row JSON before storage compression, and the memory it needs to process the batch. Large prompts and outputs raise both estimates, so a prompt-heavy batch can exceed them. These checks return the same errors, HTTP `413` or gRPC `INVALID_ARGUMENT`, and the message names the limit the batch exceeded. To fix it, send fewer spans per batch, or [cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size) at the SDK.
