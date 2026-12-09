@@ -226,6 +226,7 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Self-hosted models', href: '/docs/command-center/features/self-hosted-models' },
                   { title: 'Decision models', href: '/docs/command-center/features/decision-models' },
                   { title: 'Google Vertex AI', href: '/docs/command-center/features/vertex-ai' },
+                  { title: 'Deepgram', href: '/docs/command-center/features/deepgram' },
                 ]
               },
               {
