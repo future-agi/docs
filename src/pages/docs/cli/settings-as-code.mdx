@@ -1,0 +1,149 @@
+---
+title: "Settings as code"
+description: "Keep workspace prompts in a YAML file, review explicit diffs before applying, promote approved settings across workspaces, and roll back reversible changes"
+---
+
+Workspace settings as code lets your team declare platform settings in a `futureagi.settings.yaml` file, preview an explicit diff against one workspace (`plan`), apply that exact reviewed diff (`apply`), copy applied settings from staging to production (`promote`), and undo applied changes where possible (`rollback`).
+
+<Note>
+**Profile = workspace.** A `--profile` selects a Future AGI workspace such as `staging` or `production`, never a simulation environment. These commands never deploy your agent, change agent versions, or train a model.
+</Note>
+
+<Prerequisites>
+- Signed in to the CLI with named profiles pointing at your workspaces (see [Install and auth](/docs/cli/install-and-auth#sign-in))
+- Workspace **Member** role or higher to create plans, and **Workspace Admin** or **Organization Admin** role to apply them
+- Settings as code is optional and never required for your first run
+</Prerequisites>
+
+## Supported settings in v1
+
+Version 1 manages **prompts** (each prompt template and its default version content). Sections for `evals`, `alerts`, `datasets`, and `integrations` are refused in v1 with a clear message naming the release that adds them.
+
+## The settings file
+
+Create `futureagi.settings.yaml` at your repository root. Omit any `workspace` key so the same file plans against staging and promotes to production unchanged:
+
+```yaml
+# futureagi.settings.yaml
+version: 1
+
+prompts:
+  support-greeting:
+    description: First reply on a support chat
+    model: gpt-4o-mini
+    configuration:
+      temperature: 0.2
+      max_tokens: 400
+    messages:
+      - role: system
+        content_file: prompts/support-greeting.system.md
+      - role: user
+        content: "{{question}}"
+```
+
+| Rule | Detail |
+|---|---|
+| Prompt content, not version labels | Prompts declare messages, model, and configuration so the same file promotes cleanly across workspaces whose version numbers differ |
+| `content_file` | The CLI inlines relative paths inside the repository root before sending JSON to the server; the server never reads local files |
+| Model | Set a nonblank model name for each prompt in `model` or `configuration.model`. If you set both, they must match |
+| Only managed resources are touched | Prompts created only in the console are never modified or deleted unless your file names them, which shows as `~ Adopt` |
+| Limits | At most 1 MiB per request and 200 resources per kind; keys match `^[A-Za-z0-9][A-Za-z0-9 _.-]{0,199}$`; a prompt `description` holds at most 2,000 characters |
+
+## Plan, apply, promote, and roll back
+
+```bash
+# 1. Preview what would change in the staging workspace (nothing is applied)
+fagi settings plan --profile staging -f futureagi.settings.yaml
+
+# 2. Apply that reviewed plan by ID
+fagi settings apply --profile staging --plan plan-7f3a9c21
+
+# 3. Copy the last applied settings from staging to production
+fagi settings promote --from staging --to production
+
+# 4. Undo an applied plan where changes can be reversed
+fagi settings rollback --profile staging --plan plan-7f3a9c21
+
+# Bootstrap a file from settings already managed in a workspace
+fagi settings pull --profile staging -f futureagi.settings.yaml
+```
+
+### Plan
+
+`fagi settings plan` sends the normalized document to `POST /workspace-config/plans/`. The server computes the diff, stores a pending plan with a short reference (`plan-xxxxxxxx`), and answers `201` with the plan: its `ref`, a summary, and the planned changes. To review the plan, see the Review in Settings → Developer section below.
+
+A request without `origin` is a file plan and needs `document`. A promote preview is a request to the target workspace that sends `origin: promote` and `source_workspace_id`.
+
+- Pass `--exit-code` in CI to exit `5` when the plan has pending changes (drift gate)
+- Applying a plan and running `plan` again with the same file reports **No changes**
+- Two live prompts sharing the same name in a workspace cause `plan` to refuse (`409`) and list both UUIDs so you can rename one first
+
+### Apply
+
+`fagi settings apply` executes the exact stored plan via `POST /workspace-config/plans/{ref}/apply/`. It never re-plans silently:
+
+- **Stale plans are blocked:** if any planned or managed prompt changed in the workspace after planning, apply refuses (`409`) without writing anything and asks you to run `fagi settings plan` again
+- **One apply at a time:** a workspace runs at most one apply concurrently (`409` if another apply is active); any apply left running past 15 minutes recovers to `failed`
+- **Partial applies stop at the first failure:** each change commits in its own transaction, records per-item status (`applied`, `failed`, or `not_started`), and stops on the first error so a subsequent `plan` shows only the remaining items
+
+### Promote
+
+`fagi settings promote --from staging --to production` reads the source workspace's **last applied** managed settings and creates a promote plan on the target workspace:
+
+- Source and target must belong to the same organization
+- If the source workspace has console edits that no plan applied (**Drift**), promote refuses and lists the drifted settings so you plan the source workspace first
+- An empty source workspace with no managed settings is refused so promote can never wipe a target workspace
+- Both the CLI and UI require typing the exact target workspace name to confirm
+
+### Roll back
+
+`fagi settings rollback --plan plan-xxxxxxxx` requests a rollback plan (`POST /workspace-config/plans/{ref}/rollback/`). Rollback plans go through the same review and stale check as other plans.
+
+- **Changed prompt:** sets the previous default version back without creating a new version
+- **Removed prompt:** restores the prompt and only the versions deleted at that exact removal timestamp, and refuses if a new live prompt already took that name
+- **Added prompt:** removes the prompt again
+- **Adopted prompt:** stops managing the prompt, and reverts its default version only if the adopt also changed content
+- **Superseded plan:** if a later applied plan changed the same setting, rollback refuses and names the later plan. Roll back that plan first. If it is a rollback plan that already changed the setting, run `fagi settings plan` instead
+- **Partially applied plan:** a rollback plan includes only changes that applied successfully and are still reversible. If none qualify, the request returns `409` and creates no plan
+- **Rollback plan:** cannot itself be rolled back (`409`); run `fagi settings plan` instead
+
+### Read state and plans
+
+| Request | Returns |
+|---|---|
+| `GET /workspace-config/state/` | The managed items with their state (`in_sync`, `drift`, or `missing`) and a settings document you can pull into a file |
+| `GET /workspace-config/plans/` | Plan history as `count` and `results`. Filter with `applied=true` (applied and partially applied plans) or `status`. Page with `limit` (1–100, default 20) and `offset` (default 0) |
+| `GET /workspace-config/plans/{ref}/` | One plan, by UUID or short reference. When you fetch a pending plan, the server checks whether it is stale |
+
+## Review in Settings → Developer
+
+Select the target workspace in the dashboard. To open one plan directly, use its `ref` in `/dashboard/settings/developer?plan=plan-xxxxxxxx`. To review pending plans and recent changes, open **Settings → Developer → Workspace settings as code**:
+
+- Inspect pending plans in **Plans waiting**, see `+ Add`, `~ Change`, `~ Adopt`, and `− Remove` rows with rollback limits in the **Undo** column, and apply directly
+- See **Out of date** and **Partial apply** banners when a plan cannot proceed cleanly
+- Open **Promote from…** to preview differences from another workspace and confirm by typing the target workspace name
+- Track console edits in **Settings the file manages** (`In sync`, `Drift`, or `Missing`) and trigger **Roll back** from **Recent changes**
+
+## Permissions and API keys
+
+| Role | State & plan read | Create plan / promote / rollback | Apply plan |
+|---|---|---|---|
+| Workspace Viewer | Yes | No | No |
+| Workspace Member | Yes | Yes | No |
+| Workspace Admin | Yes | Yes | Yes (own workspace) |
+| Organization Admin / Owner | Yes | Yes | Yes (all workspaces) |
+
+<Warning>
+For CI `plan` and `apply` jobs, use a **workspace-bound API key** scoped to one workspace (see [API keys](/docs/admin-settings/api-keys)) so credentials cannot target another workspace by mistake. For `promote`, use a **user API key that is not workspace-bound** with at least Viewer access in the source workspace and Member (or Admin to apply) access in the target workspace, because workspace-bound keys are refused on promote.
+</Warning>
+
+## Dive deeper
+
+<CardGroup cols={2}>
+  <Card title="Prompts and gateway" icon="code" href="/docs/cli/prompts-and-gateway">
+    Pull and diff individual prompt snapshots from the CLI
+  </Card>
+  <Card title="Workspace management" icon="layer-group" href="/docs/admin-settings/workspace-management">
+    Organize teams, staging and production workspaces, and roles
+  </Card>
+</CardGroup>
