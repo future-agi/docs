@@ -951,7 +951,6 @@ export const tabNavigation: NavTab[] = [
               { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
               { title: 'Review and save changes', href: '/docs/environments/guides/review-and-save-changes' },
               { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
-              { title: 'Import a public benchmark', href: '/docs/environments/guides/import-public-benchmarks' },
               { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
@@ -974,6 +973,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
               { title: 'Scenarios API', href: '/docs/environments/reference/scenarios-api' },
+              { title: 'Evidence imports API', href: '/docs/environments/reference/evidence-imports-api' },
               { title: 'Public benchmarks API', href: '/docs/environments/reference/public-benchmarks-api' },
               { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
             ]
