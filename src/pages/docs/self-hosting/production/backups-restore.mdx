@@ -3,7 +3,7 @@ title: "Backups & restore"
 description: "Back up and restore a self-hosted Future AGI instance: Postgres, ClickHouse, object storage and the secrets in .env, for Standalone and Distributed."
 ---
 
-A self-hosted instance keeps its state in three stores and one file: Postgres for application data, ClickHouse for the observability records (spans and traces), object storage for uploads, exports and media, and `.env` for the secrets. Back up all four. Redis holds caches, locks and live updates, so there is nothing in it to back up.
+A self-hosted instance keeps its state in three stores and one file: Postgres for application data, ClickHouse for the observability records (spans and traces), object storage for uploads, exports and media, and `.env` for the secrets. Back up all four. Redis holds caches, locks, live updates and the trajectory deduplication gate, so there is nothing in it to back up. If Redis starts empty after a restore and you use deduplication, open the gate again as [Turn on trajectory deduplication](/docs/self-hosting/production/upgrades-rollback#turn-on-trajectory-deduplication) describes. Until then, collectors store spans in full, and spans stored before stay readable from ClickHouse.
 
 Where object storage lives depends on the setup. In Standalone it runs inside the `app` container and keeps its files in the `app-data` volume; in Distributed it is the `minio` container. On Kubernetes, see [Back up and restore](/docs/self-hosting/helm#back-up-and-restore) for the Helm chart.
 
@@ -34,7 +34,7 @@ The Compose project name is `futureagi` unless `COMPOSE_PROJECT_NAME` in `.env` 
 | `futureagi_minio-data` | MinIO objects | Yes |
 | `futureagi_fi-collector-data` | The collector's dead-letter file (`/var/lib/fi-collector/dead_letter.jsonl`) and its observation spool | Don't delete it |
 | `futureagi_property-catalog-kafka-data` | Kafka topics of the observed-attribute catalog | Don't delete it |
-| `futureagi_redis-data` | Redis cache, locks and live updates | No |
+| `futureagi_redis-data` | Redis cache, locks, live updates and the trajectory deduplication gate | No. With an empty volume, open the gate again if you use deduplication. |
 | `futureagi_peerdb-catalog-data` | PeerDB replication catalog: its peers and mirrors | Don't delete it: `peerdb-init` refuses to create a mirror again into ClickHouse tables that already hold data |
 | `futureagi_peerdb-minio-data` | PeerDB staging objects | No, transient |
 
@@ -69,6 +69,8 @@ docker compose exec -T clickhouse clickhouse-client --query \
 ```
 
 If `BACKUP` reports that `property_catalog` does not exist, as on some installs made before Standalone became the default, leave it out of the command.
+
+If you've turned on [trajectory deduplication](/docs/self-hosting/production/upgrades-rollback#turn-on-trajectory-deduplication), spans can point at rows of the `trajectory_items` table, so the two tables belong in the same backup set. Stop the collectors, then back up `spans` first and `trajectory_items` after it (`BACKUP TABLE spans ...`, then `BACKUP TABLE trajectory_items ...`), so the items backup holds every item the spans backup points at.
 
 `clickhouse-client` inside the container signs in with the `CH_PASSWORD` that Compose hands the container, so the commands work whether or not your install has a ClickHouse password. The options of `BACKUP` and `RESTORE` are in ClickHouse's [Backup and Restore](https://clickhouse.com/docs/en/operations/backup) docs.
 
@@ -161,6 +163,25 @@ Restore Postgres, then ClickHouse from a backup taken at or after the same point
     mc mirror s3/your-bucket/ local/
     ```
   </Step>
+  <Step title="Reset the trajectory seen-store (Distributed, after deduplication was on)">
+    Skip this step if trajectory deduplication has never been on. Otherwise, no collector may run between the ClickHouse restore and this reset: a collector that still trusts its record of stored items would write spans that point at items the restore removed. With Postgres and ClickHouse already up from the first step, start Redis on its own and check that no collector is running. Then run the reset in a one-off backend container that bypasses the image's startup script and starts nothing else. On Distributed the backend service depends on `fi-collector`, so don't start the backend service itself here:
+
+    ```bash
+    docker compose up -d --no-deps redis
+    docker compose ps fi-collector          # must list no running container
+    docker compose run --rm --no-deps --entrypoint '' -w /app/backend \
+      -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+      backend python manage.py trajectory_seen_reset
+    ```
+
+    The reset has run only when it prints `New seen-store epoch set; removed <n> seen-set keys.` If you don't see that line, don't start the stack.
+
+    The reset clears the collectors' record of which items are stored and prints counts only. It removes no stored item; collectors write each active item once more.
+
+    With the default Helm chart, scaling the collectors to 0 permanently deletes any span rows still in their dead-letter files. If you need those rows, pause before scaling down: the chart has no supported way to export them. See [On Helm](#on-helm).
+
+    On Helm, scale the collector Deployment to 0 before you restore, run the same command with `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py trajectory_seen_reset`, then scale the collectors back. Standalone needs no reset: its Redis keeps nothing on disk, so its collector starts with an empty record.
+  </Step>
   <Step title="Start the stack">
     ```bash
     docker compose up -d
@@ -173,6 +194,8 @@ Restore Postgres, then ClickHouse from a backup taken at or after the same point
 </Steps>
 
 To check one restored project for missing or stale trajectory item references, run `docker compose exec app python manage.py trajectory_audit --project <project-uuid>` (on Distributed, use `backend` instead of `app`). The audit is read-only. A JSON `status` of `ok` means it checked every day with stored spans for that project and found no violations.
+
+If deduplication was on before the restore, also run `docker compose exec backend python manage.py trajectory_audit --since <backup time>`. Check that the report shows `"violations": 0`. The restore brings back traces, sessions and projects deleted after the backup time. Delete those again.
 
 ## Replay the dead-letter file
 
