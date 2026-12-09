@@ -981,6 +981,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Contracts', href: '/docs/environments/concepts/contracts' },
               { title: 'Scenarios & Trials', href: '/docs/environments/concepts/scenarios-and-trials' },
               { title: 'Chat orchestration', href: '/docs/environments/concepts/chat-orchestration' },
+              { title: 'Actors', href: '/docs/environments/concepts/actors' },
               { title: 'Epoch', href: '/docs/environments/concepts/epoch' },
             ]
           },
@@ -995,6 +996,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Customize a ready environment', href: '/docs/environments/guides/customize-a-ready-environment' },
               { title: 'Review the contract', href: '/docs/environments/guides/review-the-contract' },
               { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
+              { title: 'Add actors and test conditions', href: '/docs/environments/guides/add-actors-and-test-conditions' },
               { title: 'Review and save changes', href: '/docs/environments/guides/review-and-save-changes' },
               { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
               { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
