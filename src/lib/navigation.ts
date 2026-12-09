@@ -953,6 +953,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
               { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
+              { title: 'Environment history', href: '/docs/environments/guides/environment-history' },
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
               { title: 'Read sandbox logs', href: '/docs/environments/guides/read-sandbox-logs' },
               { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
