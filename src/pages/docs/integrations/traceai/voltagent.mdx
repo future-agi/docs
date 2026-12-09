@@ -1,0 +1,177 @@
+---
+title: "Trace VoltAgent with Future AGI"
+description: "Trace a VoltAgent tool call in Future AGI, hide its arguments and result, and check which names, IDs and token counts remain on the exported spans."
+---
+
+## About
+
+You can trace which tools a [VoltAgent](https://github.com/VoltAgent/voltagent) agent used without sending their arguments or results to Future AGI. `FIVoltAgentSpanProcessor` exports a mapped copy of VoltAgent's native spans. Its privacy settings affect that copy, not VoltOps or other exporters receiving the originals.
+
+## 1. Install the processor
+
+Use Node.js 22 or later in an npm project. Pin `@traceai/voltagent` to `0.1.1`: `0.1.0` does not hide all tool and request fields when input or output hiding is on.
+
+```bash
+npm install --save-exact @traceai/voltagent@0.1.1 @traceai/fi-core@1.4.1 @voltagent/core@2.11.0 \
+  ai@6.0.309 @ai-sdk/openai@3.0.130 zod@4.6.7
+```
+
+## 2. Set credentials and hide payloads
+
+Set your [Future AGI key pair](/docs/admin-settings/api-keys) and OpenAI API key in the shell that runs the agent. If you self-host, replace the `FI_TRACES_URL` value below with your HTTP collector origin. The processor captures prompts, answers, tool arguments and tool results by default. Set both flags to `true` **before starting the process** to hide that content; one flag alone is not enough, as [Privacy](#privacy) explains.
+
+```bash
+export FI_API_KEY="YOUR_API_KEY"
+export FI_SECRET_KEY="YOUR_SECRET_KEY"
+export OPENAI_API_KEY="YOUR_OPENAI_API_KEY"
+export FI_TRACES_URL="https://api.futureagi.com"
+export FI_PROJECT_NAME="ridgeline-support"
+export FI_HIDE_INPUTS=true
+export FI_HIDE_OUTPUTS=true
+```
+
+## 3. Run an order lookup
+
+Save this as `voltagent.mjs`. The Ridgeline Outfitters support agent uses a synthetic order number to look up a pickup code. The model call is real, but the lookup needs no order-management account.
+
+<CodeGroup titles={["JavaScript"]}>
+
+```javascript
+import { ProjectType, register } from "@traceai/fi-core";
+import { FIVoltAgentSpanProcessor } from "@traceai/voltagent";
+import { Agent, VoltAgent, VoltAgentObservability, createTool } from "@voltagent/core";
+import { openai } from "@ai-sdk/openai";
+import { z } from "zod";
+
+const tracerProvider = register({
+  projectName: process.env.FI_PROJECT_NAME,
+  projectType: ProjectType.OBSERVE,
+  // VoltAgent must register its own provider globally.
+  setGlobalTracerProvider: false,
+});
+
+const observability = new VoltAgentObservability({
+  spanProcessors: [new FIVoltAgentSpanProcessor({ tracerProvider })],
+});
+
+const lookupPickup = createTool({
+  name: "lookup_pickup",
+  description: "Look up a Ridgeline Outfitters pickup code by order number.",
+  parameters: z.object({ orderNumber: z.string() }),
+  execute: async ({ orderNumber }) =>
+    orderNumber === "RIDGE-DEMO-1042" ? { pickupCode: "DEMO-PINE-42" } : { found: false },
+});
+
+const agent = new Agent({
+  name: "pickup-support",
+  instructions: "Use lookup_pickup to find the pickup code. Tell the customer the code the tool returns.",
+  model: openai.chat(process.env.SUPPORT_MODEL ?? "gpt-4.1-nano"),
+  tools: [lookupPickup],
+});
+
+const app = new VoltAgent({ agents: { pickupSupport: agent }, observability });
+
+try {
+  const result = await agent.generateText("What is the pickup code for order RIDGE-DEMO-1042?", {
+    userId: "demo-shopper",
+    conversationId: "demo-pickup",
+    maxSteps: 2,
+  });
+  console.log(result.text);
+} finally {
+  try {
+    await app.shutdown();
+  } finally {
+    // This script owns the Future AGI provider; close it after VoltAgent.
+    await tracerProvider.shutdown();
+  }
+}
+```
+
+</CodeGroup>
+
+```bash
+node voltagent.mjs
+```
+
+Keep `setGlobalTracerProvider: false`: if the Future AGI provider is global instead, VoltAgent spans bypass the mapping and privacy rules in `spanProcessors`. Add this processor alongside any existing processors, not in place of them. VoltAgent's scope filter applies to every processor; its VoltOps sampling setting does not sample the Future AGI copy.
+
+VoltAgent emits its own model spans, so you do not need a separate Vercel AI SDK processor for these calls.
+
+## 4. Verify the masked trace
+
+1. Check the agent's terminal answer for `DEMO-PINE-42`. Hiding content on export does not change the result your application receives.
+2. Under **Observe**, open **Tracing** and select `ridgeline-support`. On the **Trace** tab, open the latest `pickup-support` trace and select `tool.execution:lookup_pickup`. If there is no tool span, the run cannot verify tool masking.
+3. On the tool span’s **Preview** tab, find the **Attributes** table. Look for `gen_ai.tool.name` (`lookup_pickup`) and `gen_ai.tool.call.id`. Neither the order number `RIDGE-DEMO-1042` nor the pickup code `DEMO-PINE-42` should appear in the tool, model, agent or `memory.write` attributes. The trace still identifies session `demo-pickup` and user `demo-shopper`; the model span still reports token usage.
+
+![The pickup-support trace with tool.execution:lookup_pickup selected. Its Attributes table shows gen_ai.tool.name as lookup_pickup and a call ID, but no order number or pickup code.](/images/docs/integrations/traceai/voltagent/masked-pickup-tool-attributes.png)
+
+## How native spans map to Future AGI
+
+| VoltAgent operation | Future AGI span kind |
+|---|---|
+| Agent or sub-agent | `AGENT` |
+| Model call | `LLM` |
+| Tool call | `TOOL` |
+| Memory read, retriever or vector search | `RETRIEVER` |
+| Embedding | `EMBEDDING` |
+| Memory write, workflow, guardrail or middleware | `CHAIN` |
+
+Model spans carry model, provider and token attributes when available. Tool spans include the tool name and, unless hidden, arguments and results. Failed model and tool calls retain `ERROR` status. Sub-agents appear inside their supervisor's trace under `delegate_task`.
+
+**Tokens are counted once, on model spans.** When an operation has exactly one successful `generateText` or `streamText` model span, the processor reconciles it with the agent's total usage across model steps. The agent total stays under `voltagent.usage.*` rather than being counted again. The trace list includes tokens from child model spans even when the root has no token count. Open the model span to inspect its usage.
+
+## Privacy
+
+Set **both** `FI_HIDE_INPUTS=true` and `FI_HIDE_OUTPUTS=true` to keep content out of the Future AGI copy. VoltAgent saves each user and assistant message to memory, and the processor exports those saves as `memory.write` spans whose *input* is the saved message. With only `FI_HIDE_OUTPUTS=true`, the answer, the tool result and any tool error text still reach Future AGI as `memory.write` input. With only `FI_HIDE_INPUTS=true`, the tool result and the answer are exported as outputs.
+
+| With both flags set to `true` | What the Future AGI copy contains |
+|---|---|
+| Hidden | Prompts, instructions, input and output messages, tool arguments and results (the tool span's `input`, `output`, `input.value` and `output.value`), saved memory messages, tool descriptions and parameter schemas, workflow state, and free-text error messages. |
+| Kept | Span hierarchy, agent, tool and model names, tool call IDs, model and provider, token counts, finish reasons, status, `error.type`, session and user IDs. |
+
+Use the value `true` (any letter case) for both flags. Other values such as `1` are applied inconsistently: the Future AGI exporter hides some fields, but VoltAgent's raw `input` and `output` attributes are still exported. To turn hiding off, unset the variables. Don't pass `false` in `traceConfig` to override an environment flag: the exporter still applies the environment variable to some fields while the raw ones are exported. To hide content without environment variables, pass `traceConfig: { hideInputs: true, hideOutputs: true }` alongside `tracerProvider` in the processor's constructor. The narrower `FI_HIDE_INPUT_MESSAGES`, `FI_HIDE_OUTPUT_MESSAGES`, `FI_HIDE_INPUT_TEXT` and `FI_HIDE_OUTPUT_TEXT` flags do not hide the raw `input` and `output` attributes, so the order number and pickup code are still exported with them.
+
+Use non-sensitive identifiers for `userId` and `conversationId`: the processor keeps both.
+
+- Credential-like **attribute keys** such as `api_key`, `secret`, `password`, `authorization`, `cookie` and `headers` are dropped. This is not a general secret scanner: JSON-valued attributes such as `llm.provider_options` can retain nested credentials. Do not put secrets in provider options, prompts or tool results.
+- Stack traces are removed and local file paths are rewritten. Error text also has emails and the local user and host names removed, but emails in captured prompts or tool results remain unless you hide that content or turn on PII redaction.
+- `FI_PII_REDACTION=true` applies to the Future AGI copy. Emails, phone numbers, card numbers, SSNs, IPv4 addresses and `sk_live_`/`pk_test_` style API keys in exported text are replaced with markers such as `<EMAIL_ADDRESS>`. It is pattern-based, so treat it as a backstop, not a replacement for the hide flags.
+- These settings affect only the Future AGI copy, not VoltOps or other exporters receiving the original spans.
+
+## Shutdown and serverless
+
+For a short-lived script, keep the `VoltAgent` instance and call `await app.shutdown()` in `finally`, then shut down the Future AGI tracer provider if your code owns it, as above. `observability.shutdown()` alone does not stop all application resources. The processor flushes its shared exporter but does not close the provider for you.
+
+For a long-running application, perform full shutdown only when stopping the application, not after each request. Before a serverless handler returns, call `await observability.forceFlush()` after agent work has finished; this exports ended spans without closing the application. On platforms with `waitUntil`, VoltAgent also supports `setWaitUntil(waitUntil)` from `@voltagent/core` for background flushing. A flush does not wait for unfinished work or guarantee delivery if the collector rejects a batch.
+
+**Resumed workflows in VoltAgent 2.11.0:** a completed resumed workflow can leave a 500 ms polling interval running even after `app.shutdown()`. Convert a workflow builder with `.toWorkflow()` once, register and reuse that instance. There is no supported public API to clear the orphaned interval in this version. Only in a short-lived script that still cannot exit, finish application and owned-provider shutdown first, then exit with the actual success or failure status. Do not force-exit a server or manipulate private timers. Ordinary, non-resumed workflows are not affected by this particular issue.
+
+## Options and limits
+
+| Processor option | Default | Purpose |
+|---|---|---|
+| `tracerProvider` | Required unless using `exporter` | Provider returned by `register()`; supplies the resource and exporter. |
+| `exporter`, `resource` | Unset | Alternative OpenTelemetry exporter and resource instead of a provider. |
+| `traceConfig` | Content captured | Input and output privacy flags. |
+| `batch` | `true` | Batch spans; `false` sends them individually. |
+| `batchConfig` | OTel SDK defaults | Queue size, batch size and export delay. |
+| `usageReconciliationTimeoutMs` | `30000` | Maximum wait for the agent's total usage before exporting a model span. |
+
+- `generateObject` and `streamObject` open no model span in VoltAgent 2.11.0, so their usage stays on the agent under `voltagent.usage.*` and does not contribute to trace token totals.
+- Provider-tool routing can create multiple successful model spans in one operation. In that case the processor does not reconcile usage, so earlier model steps can be missing from the total. A flush before the agent span ends, or a reconciliation timeout, can also leave last-step-only usage.
+- VoltAgent logs (`RemoteLogProcessor`) are not exported by this span processor. Use this setup in Node.js with VoltAgent 2.x, not edge runtimes or VoltAgent 3.x.
+
+## Troubleshooting
+
+- **No traces:** set `FI_PROJECT_NAME`, `FI_API_KEY` and `FI_SECRET_KEY` before initialization. `register()` requires a project name. Check exporter diagnostics for authentication or collector failures.
+- **Unmapped spans or unexpected content:** keep `setGlobalTracerProvider: false` so VoltAgent uses its own provider and the mapping processor runs.
+- **Last spans missing or a script stays open:** await completed agent work, then use the full application and owned-provider cleanup shown above. A flush alone is not application shutdown; resumed workflows have the separate 2.11.0 limitation described above.
+- **Duplicate spans:** register the processor only once and avoid sending the same VoltAgent spans through a second exporter to Future AGI.
+- **Content missing:** check `FI_HIDE_*` variables, `FI_PII_REDACTION` and explicit `traceConfig` options.
+- **Provider empty:** an OpenAI-compatible provider with a custom ID or a dynamic model may have no recognized provider mapping. Model and token fields can still be recorded.
+
+## Next steps
+
+- [Inspect sessions](/docs/observe/features/session) to follow several requests from the same conversation.
+- [Trace Vercel AI SDK calls](/docs/integrations/traceai/vercel) if your app also makes model calls outside VoltAgent.

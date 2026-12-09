@@ -61,11 +61,6 @@ export const apiNavigation: ApiNavGroup[] = [
         "title": "Add columns to a scenario",
         "href": "/docs/api/scenarios/addcolumns",
         "method": "POST"
-      },
-      {
-        "title": "Add empty rows to a scenario",
-        "href": "/docs/api/scenarios/addemptyrowstodataset",
-        "method": "POST"
       }
     ]
   },
@@ -178,6 +173,11 @@ export const apiNavigation: ApiNavGroup[] = [
         "method": "GET"
       },
       {
+        "title": "Update test run components",
+        "href": "/docs/api/run-tests/updatetestcomponents",
+        "method": "PATCH"
+      },
+      {
         "title": "Delete a test run",
         "href": "/docs/api/run-tests/deleteruntest",
         "method": "DELETE"
@@ -188,23 +188,18 @@ export const apiNavigation: ApiNavGroup[] = [
         "method": "POST"
       },
       {
-        "title": "Update test run components",
-        "href": "/docs/api/run-tests/updatetestcomponents",
-        "method": "PATCH"
-      },
-      {
         "title": "Get test executions",
         "href": "/docs/api/run-tests/gettestexecutions",
         "method": "GET"
       },
       {
-        "title": "Get scenarios for a test run",
-        "href": "/docs/api/run-tests/gettestscenarios",
+        "title": "Get call executions for a test run",
+        "href": "/docs/api/run-tests/getcallexecutions",
         "method": "GET"
       },
       {
-        "title": "Get call executions for a test run",
-        "href": "/docs/api/run-tests/getcallexecutions",
+        "title": "Get scenarios for a test run",
+        "href": "/docs/api/run-tests/gettestscenarios",
         "method": "GET"
       },
       {
@@ -294,7 +289,8 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Delete Eval Task", "href": "/docs/api/eval-tasks/delete-eval-task", "method": "DELETE" },
       { "title": "Bulk Delete Eval Tasks", "href": "/docs/api/eval-tasks/bulk-delete-eval-tasks", "method": "POST" },
       { "title": "Pause Eval Task", "href": "/docs/api/eval-tasks/pause-eval-task", "method": "POST" },
-      { "title": "Unpause Eval Task", "href": "/docs/api/eval-tasks/unpause-eval-task", "method": "POST" }
+      { "title": "Unpause Eval Task", "href": "/docs/api/eval-tasks/unpause-eval-task", "method": "POST" },
+      { "title": "Eval Task Aggregations", "href": "/docs/api/eval-tasks/eval-task-aggregations", "method": "GET" }
     ]
   },
   {

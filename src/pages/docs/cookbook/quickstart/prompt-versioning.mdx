@@ -1,337 +1,250 @@
 ---
-title: "Prompt Versioning: Create, Label, and Serve Prompt Versions"
-description: "Create prompt templates, commit numbered versions, assign labels like production, and serve the right version at runtime via SDK or dashboard."
+title: "Create, test, and serve prompt versions"
+slug: "prompt-versioning"
+description: "Compare two committed prompt versions on the same support tickets, score the routing decisions, and move a serving label without changing application code."
+date: "2026-08-18"
+author: "futureagi-engineering"
+products:
+  - "fi.prompt"
+  - "fi.evals"
+frameworks:
+  - "openai"
+difficulty: "beginner"
+time-to-complete: "15 minutes"
+tags:
+  - "prompt-management"
+  - "quickstart"
+canonical: "https://docs.futureagi.com/docs/cookbook/quickstart/prompt-versioning"
+code-repo-url: "https://github.com/future-agi/cookbooks/blob/main/quickstart/prompt-versioning.ipynb"
+page-type: "cookbook"
 ---
 
-<TLDR>
-Prompt Versioning lets you create prompt templates, commit numbered versions, assign labels (e.g. production), and serve the right version at runtime — all through the SDK and dashboard.
-</TLDR>
-
 <div style={{display: "flex", gap: "8px", flexWrap: "wrap", margin: "0.5rem 0 1rem"}}>
-<a href="https://colab.research.google.com/github/future-agi/cookbooks/blob/cookbook/quickstart-notebooks/quickstart/prompt-versioning.ipynb" target="_blank" style={{display: "inline-flex"}}><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab" style={{height: "28px"}} /></a>
-<a href="https://github.com/future-agi/cookbooks/blob/cookbook/quickstart-notebooks/quickstart/prompt-versioning.ipynb" target="_blank" style={{display: "inline-flex"}}><img src="https://img.shields.io/badge/View_on_GitHub-181717?logo=github&logoColor=white" alt="GitHub" style={{height: "28px"}} /></a>
+<a href="https://colab.research.google.com/github/future-agi/cookbooks/blob/main/quickstart/prompt-versioning.ipynb" target="_blank" style={{display: "inline-flex"}}><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab" style={{height: "28px"}} /></a>
+<a href="https://github.com/future-agi/cookbooks/blob/main/quickstart/prompt-versioning.ipynb" target="_blank" style={{display: "inline-flex"}}><img src="https://img.shields.io/badge/View_on_GitHub-181717?logo=github&logoColor=white" alt="GitHub" style={{height: "28px"}} /></a>
 </div>
 
-| Time | Difficulty | Package |
-|------|-----------|---------|
-| 15 min | Beginner | `futureagi` + `ai-evaluation` |
+## About
 
-<Prerequisites>
-- FutureAGI account → [app.futureagi.com](https://app.futureagi.com)
-- API keys: `FI_API_KEY` and `FI_SECRET_KEY` (see [Get your API keys](/docs/admin-settings))
-- Python 3.9+
-</Prerequisites>
+Ridgeline Outfitters is changing its support router. A sentence like “Send this to the returns team” helps a person, but the ticket system expects the exact code `RETURNS`. You'll keep the current prompt under the `ridgeline-live` label, test a second version on the same tickets, then switch the label or roll it back.
 
-## Install
+## Set up two Python environments
+
+Start in an empty directory with Python 3.12. Set `FI_API_KEY` and `FI_SECRET_KEY` from your [Future AGI account](/docs/admin-settings/api-keys) and set `OPENAI_API_KEY` for the model calls. Use a workspace where you can create a practice prompt. The setup command generates a fresh `PROMPT_NAME`. Keep using the same shell so the later commands refer to that prompt.
 
 ```bash
-pip install futureagi ai-evaluation litellm
+python3.12 -m venv .venv-platform
+.venv-platform/bin/python -m pip install futureagi==0.8.0
+python3.12 -m venv .venv-alk
+.venv-alk/bin/python -m pip install agent-learning-kit==0.3.7
+export PROMPT_NAME="ridgeline-ticket-router-$(python3.12 -c 'import uuid; print(uuid.uuid4().hex[:12])')"
+export CANDIDATE_VERSION="v2"
 ```
 
-```bash
-export FI_API_KEY="your-api-key"
-export FI_SECRET_KEY="your-secret-key"
-```
+<Warning>
+With `futureagi` 0.7.0 to 0.8.1, the prompt calls that read from the server fail on Future AGI Cloud, because the SDK sends a JSON body with its GET requests and Cloud rejects them with HTTP 400. In `futureagi==0.8.0`, `get_label_by_name()` raises `HTTPError: 400 Client Error`, `commit_current_version()`, `create_new_version()` and `Prompt.assign_label_to_template_version()` raise `JSONDecodeError`, and `Prompt.get_template_by_name()` raises `SDKException: Bad request`. `commit_current_version()` saves the version before it raises. Commit and label the versions in the Prompt Workbench instead, as in [Commit and compare versions](/docs/prompt/guides/commit-and-compare-versions).
+</Warning>
 
-## Tutorial
+Both distributions install files under `fi/`. Keep them apart: `.venv-platform` owns `fi.prompt`, while `.venv-alk` owns `fi.evals`. The commands below name the interpreter explicitly. The only thing the evaluation needs from the platform process is a file of test cases.
 
-<Steps>
-<Step title="Create a prompt via SDK">
+## 1. Commit a baseline and a candidate
+
+Save this as `create_versions.py`. Use the custom workspace label `ridgeline-live` for this example, not the system Production label. The first commit labels v1. The second commit saves v2 for comparison without moving that label.
+
+<CodeGroup titles={["Python"]}>
 
 ```python
 import os
 from fi.prompt import Prompt
-from fi.prompt.types import PromptTemplate, SystemMessage, UserMessage, ModelConfig
+from fi.prompt.types import ModelConfig, PromptTemplate, SystemMessage, UserMessage
 
-prompt_client = Prompt(
-    template=PromptTemplate(
-        name="support-response",
+name = os.environ["PROMPT_NAME"]
+routing = (
+    "Route tickets for Ridgeline Outfitters. Unused gear goes to returns. "
+    "Damaged gear goes to repairs. "
+)
+
+def template(instruction):
+    return PromptTemplate(
+        name=name,
         messages=[
-            SystemMessage(
-                content="You are a helpful customer support agent for TechStore. "
-                        "Answer the customer's question clearly and professionally."
-            ),
-            UserMessage(
-                content="Customer question: {{question}}"
-            ),
+            SystemMessage(content=routing + instruction),
+            UserMessage(content="Ticket: {{ticket}}"),
         ],
-        model_configuration=ModelConfig(
-            model_name="gpt-4o-mini",
-            temperature=0.7,
-            max_tokens=1000,
-        ),
-    ),
-    fi_api_key=os.environ["FI_API_KEY"],
-    fi_secret_key=os.environ["FI_SECRET_KEY"],
-)
+        model_configuration=ModelConfig(model_name="gpt-4o-mini", temperature=0),
+    )
 
-# Create the prompt as a draft and commit it as v1
-prompt_client.create()
-prompt_client.commit_current_version(
-    message="Initial support prompt",
-    label="production",
-)
-
-print(f"Created: {prompt_client.template.name} ({prompt_client.template.version})")
+if __name__ == "__main__":
+    prompt = Prompt(template=template("Recommend the right team in a sentence."))
+    prompt.create()
+    if not prompt.get_label_by_name("ridgeline-live"):
+        prompt.create_label("ridgeline-live")
+    prompt.commit_current_version(message="Route tickets for a support rep", label="ridgeline-live")
+    prompt.create_new_version(template=template("Return only the queue code: RETURNS or REPAIRS."))
+    prompt.commit_current_version(message="Return a code the ticket system can dispatch")
+    live = Prompt.get_template_by_name(name=name, label="ridgeline-live")
+    if live.template.version != "v1" or prompt.template.version != "v2":
+        raise RuntimeError("Check the baseline label and candidate before exporting")
+    print("ridgeline-live:", live.template.version, "candidate:", prompt.template.version)
 ```
 
-Expected output:
+</CodeGroup>
+
+```bash
+.venv-platform/bin/python create_versions.py
 ```
-Created: support-response (v1)
-```
 
-You can verify in the dashboard: **Prompts** (left sidebar) → open `support-response` → click the version chip → the **Versions** panel shows v1 with the production label.
+For a new template, check that `ridgeline-live` resolves to `v1` and the candidate is `v2`. You can also open the prompt's **History** drawer and select **Commit History** to see the two versions and which one has the label.
 
-<video autoPlay muted loop playsInline width="100%" style={{borderRadius: "8px"}}>
-  <source src="https://fi-cookbook-assets.s3.ap-south-1.amazonaws.com/quickstart/prompt-versioning/step-1-create-prompt.mp4" type="video/mp4" />
-</video>
+![Commit History for ridgeline-ticket-router shows v2 marked Default and v1 still labeled ridgeline-live.](/images/docs/cookbook/prompt-versioning/ticket-router-commit-history.png)
 
-</Step>
-<Step title="Serve the prompt in your application">
+## 2. Export the same tickets for both versions
+
+The SDK stores text in message parts. In `futureagi==0.8.0`, calling `compile()` on a fetched prompt can turn those parts into a string like `"[{'type': 'text', ...}]"`. Save this small renderer as `render_router.py`. It extracts the text and fills the router's one `{{ticket}}` field, so evaluation and serving send the same messages. It is for this text-only template, not for images or tools.
+
+<CodeGroup titles={["Python"]}>
 
 ```python
+def render_router(prompt, ticket):
+    messages = []
+    for message in prompt.template.model_dump()["messages"]:
+        content = message["content"]
+        if isinstance(content, list):
+            if any(part.get("type") != "text" for part in content):
+                raise ValueError("This router expects text parts only")
+            content = "".join(part["text"] for part in content)
+        messages.append({"role": message["role"], "content": content.replace("{{ticket}}", ticket)})
+    return messages
+```
+
+</CodeGroup>
+
+Save this as `export_cases.py`. Fetch each version **by number**, so a later label change cannot silently change the comparison. Neither fetching nor rendering calls a model.
+
+<CodeGroup titles={["Python"]}>
+
+```python
+import json
 import os
-import litellm
+from pathlib import Path
 from fi.prompt import Prompt
+from render_router import render_router
 
-
-def answer_question(question: str) -> str:
-    prompt = Prompt.get_template_by_name(
-        name="support-response",
-        label="production",
-        fi_api_key=os.environ["FI_API_KEY"],
-        fi_secret_key=os.environ["FI_SECRET_KEY"],
-    )
-
-    # compile() returns a list of message dicts; pass to any LLM
-    messages = prompt.compile(question=question)
-
-    response = litellm.completion(
-        model="gpt-4o-mini",  # swap for any litellm-supported model
-        messages=messages,
-    )
-    return response.choices[0].message.content
-
-
-print(answer_question("What is your return policy?"))
-```
-
-<Tip>
-`compile()` returns standard `[{"role": "system", "content": "..."}, ...]` message dicts — compatible with any LLM provider via litellm. Use `"groq/llama-3.3-70b-versatile"`, `"anthropic/claude-sonnet-4-20250514"`, or any other [litellm-supported model](https://docs.litellm.ai/docs/providers).
-</Tip>
-
-</Step>
-<Step title="Create v2 with chain-of-thought reasoning">
-
-Each version can have its own model configuration. Here v2 uses a lower temperature for more deterministic chain-of-thought responses.
-
-```python
-from fi.prompt.types import PromptTemplate, SystemMessage, UserMessage, ModelConfig
-
-# Create a new version with updated messages and model config
-prompt_client.create_new_version(
-    template=PromptTemplate(
-        name="support-response",
-        messages=[
-            SystemMessage(
-                content="You are a precise customer support agent for TechStore.\n\n"
-                        "Think through the customer's question step by step before answering:\n"
-                        "1. What is the customer asking?\n"
-                        "2. What information do I have that directly addresses this?\n"
-                        "3. What is the clearest, most helpful response?"
-            ),
-            UserMessage(
-                content="Customer question: {{question}}\n\nAnswer:"
-            ),
-        ],
-        model_configuration=ModelConfig(
-            model_name="gpt-4o-mini",
-            temperature=0.3,
-            max_tokens=1000,
-        ),
-    ),
-    commit_message="Add chain-of-thought reasoning",
-)
-
-# Save and commit v2
-prompt_client.save_current_draft()
-prompt_client.commit_current_version(message="v2: chain-of-thought prompt")
-
-print(f"v2 created: {prompt_client.template.version}")
-```
-
-![v2 created without production label](https://fi-cookbook-assets.s3.ap-south-1.amazonaws.com/quickstart/prompt-versioning/step-3-v2-created.png)
-
-</Step>
-<Step title="Test v2 before promoting it">
-
-We use `is_concise` here — for a support agent, concise answers are a key quality signal. You can swap in any of the 72+ [built-in eval metrics](/docs/evaluation/builtin) like `groundedness`, `tone`, `completeness`, or `instruction_adherence` depending on what you want to measure.
-
-```python
-import litellm
-from fi.evals import evaluate
-
-test_cases = [
-    "What is your return policy?",
-    "How long does standard shipping take?",
-    "Can I exchange a product instead of returning it?",
+cases = [
+    ("The unused pack is too small. Can I return it?", "RETURNS"),
+    ("The seam on my tent tore. Can you fix it?", "REPAIRS"),
 ]
+rows = []
+for version in ("v1", os.environ["CANDIDATE_VERSION"]):
+    prompt = Prompt.get_template_by_name(name=os.environ["PROMPT_NAME"], version=version)
+    for ticket, expected in cases:
+        rows.append({"version": version, "expected": expected,
+                     "messages": render_router(prompt, ticket)})
+Path("router-cases.json").write_text(json.dumps(rows, indent=2))
+print(f"Exported {len(rows)} cases")
+```
 
-# Fetch v2 by version number
-v2_prompt = Prompt.get_template_by_name(
-    name="support-response",
-    version="v2",
-    fi_api_key=os.environ["FI_API_KEY"],
-    fi_secret_key=os.environ["FI_SECRET_KEY"],
-)
+</CodeGroup>
 
-print(f"{'Question':<45} {'Concise':>8}")
-print("-" * 55)
+```bash
+.venv-platform/bin/python export_cases.py
+```
 
-for question in test_cases:
-    messages = v2_prompt.compile(question=question)
+`router-cases.json` contains four requests: two tickets for each version. It includes the prompt text and the tickets, so use synthetic tickets when sharing it.
 
-    response = litellm.completion(
-        model="gpt-4o-mini",
-        messages=messages,
+## 3. Score the replies before promotion
+
+Save this as `score_cases.py`. It makes four model calls through OpenAI. The `equals` metric runs locally in Agent Learning Kit. It checks whether the reply is usable **as the routing code**, including its case, rather than whether the model mentioned the right team somewhere in a sentence.
+
+<CodeGroup titles={["Python"]}>
+
+```python
+import json
+from pathlib import Path
+from fi.evals import evaluate
+from openai import OpenAI
+
+client = OpenAI()
+
+for row in json.loads(Path("router-cases.json").read_text()):
+    reply = client.chat.completions.create(
+        model="gpt-4o-mini", messages=row["messages"], temperature=0
     )
-    output = response.choices[0].message.content
-
-    result = evaluate(
-        "is_concise",
-        output=output,
-        model="turing_small",
-    )
-    print(f"{question[:43]:<45} {result.score:>8}")
+    text = reply.choices[0].message.content
+    if not isinstance(text, str):
+        raise RuntimeError("Model returned no text to score")
+    result = evaluate("equals", engine="local", output=text,
+                      expected_response=row["expected"], config={"case_sensitive": True})
+    if result.error:
+        raise RuntimeError(result.error)
+    print(row["version"], row["expected"], "PASS" if result.passed else "FAIL", repr(text))
 ```
 
-Expected output:
-```
-Question                                      Concise
--------------------------------------------------------
-What is your return policy?                     True
-How long does standard shipping take?           True
-Can I exchange a product instead of retur       True
+</CodeGroup>
+
+```bash
+.venv-alk/bin/python score_cases.py
 ```
 
-</Step>
-<Step title="Promote v2 to production">
+Example output from the two prompts:
+
+```text
+v1 RETURNS FAIL 'Route this ticket to returns, as the unused pack can be returned. Recommend the returns team for processing the return.'
+v1 REPAIRS FAIL 'Route this ticket to repairs for the damaged gear.'
+v2 RETURNS PASS 'RETURNS'
+v2 REPAIRS PASS 'REPAIRS'
+```
+
+Both v1 replies picked the right team but failed the ticket system's format check. If v2 produces a sentence, punctuation, or the wrong code, leave `ridgeline-live` on v1. Review the printed replies. To retry, commit the revised prompt as a new version in the workbench and set `CANDIDATE_VERSION` to its number (for example, `export CANDIDATE_VERSION="v3"`). Run `export_cases.py` and `score_cases.py` again before moving the label. Passing these two cases tests the output contract, not every routing decision.
+
+## 4. Promote, serve, or roll back
+
+Save this as `serve.py`. With a version argument, it moves the label on **this template**. Without an argument it only looks up the labeled version. Your application must request `label="ridgeline-live"` explicitly to follow this label. Pass the rendered `messages` to your chat model when serving a real ticket.
+
+<CodeGroup titles={["Python"]}>
 
 ```python
-Prompt.assign_label_to_template_version(
-    template_name="support-response",
-    version="v2",
-    label="production",
-    fi_api_key=os.environ["FI_API_KEY"],
-    fi_secret_key=os.environ["FI_SECRET_KEY"],
-)
+import os
+import sys
+from fi.prompt import Prompt
+from render_router import render_router
 
-print("v2 is now live in production.")
+name = os.environ["PROMPT_NAME"]
+if len(sys.argv) > 2:
+    raise SystemExit("Usage: serve.py [version]")
+if len(sys.argv) == 2:
+    Prompt.assign_label_to_template_version(template_name=name, version=sys.argv[1],
+                                            label="ridgeline-live")
+live = Prompt.get_template_by_name(name=name, label="ridgeline-live")
+if len(sys.argv) == 2 and live.template.version != sys.argv[1]:
+    raise SystemExit(f"Label resolved to {live.template.version}, not {sys.argv[1]}")
+messages = render_router(live, "The seam on my tent tore. Can you fix it?")
+print("Serving", live.template.version)
+print(messages[-1]["content"])
 ```
 
-Your application now serves v2 on the next request — no redeploy. The `get_template_by_name(label="production")` call in Step 2 automatically picks up the new version.
+</CodeGroup>
 
-![v2 promoted to production](https://fi-cookbook-assets.s3.ap-south-1.amazonaws.com/quickstart/prompt-versioning/step-5-v2-production-label.png)
+If the selected candidate passed, promote that same version and verify what the application fetches:
 
-</Step>
-<Step title="Rollback to v1">
-
-If v2 causes issues, reassign the production label back to v1. Your app picks up the change on the next request.
-
-```python
-Prompt.assign_label_to_template_version(
-    template_name="support-response",
-    version="v1",
-    label="production",
-    fi_api_key=os.environ["FI_API_KEY"],
-    fi_secret_key=os.environ["FI_SECRET_KEY"],
-)
-
-print("Rolled back to v1.")
+```bash
+.venv-platform/bin/python serve.py "${CANDIDATE_VERSION:?Set the tested version first}"
+.venv-platform/bin/python serve.py
 ```
 
-![Rolled back to v1](https://fi-cookbook-assets.s3.ap-south-1.amazonaws.com/quickstart/prompt-versioning/step-6-rollback-to-v1.png)
+To roll back, move the same label to v1. Check for `Serving v1`; there's no need to recreate either version:
 
-</Step>
-<Step title="View version history">
-
-```python
-versions = prompt_client.list_template_versions()
-
-for v in versions:
-    draft = "draft" if v.get("isDraft") else "committed"
-    print(f"  {v['templateVersion']}  {draft}  {v['createdAt']}")
+```bash
+.venv-platform/bin/python serve.py v1
 ```
 
-Expected output:
-```
-  v2  committed  2026-03-06T14:40:00Z
-  v1  committed  2026-03-06T14:35:00Z
-```
+## Troubleshooting
 
-</Step>
-</Steps>
+- **A prompt or eval import fails:** check which interpreter ran the script. If you installed both distributions together, start with two fresh environments rather than reinstalling them on top of one another.
+- **The application still uses v1:** `get_template_by_name()` caches lookups in the Python process. Check the label in a fresh process with `serve.py` before changing it again. An application pinned to `version="v1"` does not follow a label.
+- **The test inputs contain literal braces:** this renderer replaces the exact text `{{ticket}}`. If you renamed the variable in the template, update the renderer to match before running the comparison.
 
-## Alternative: Create and iterate from the dashboard
+## Next steps
 
-You can also create and version prompts entirely from the dashboard.
-
-**Create v1:**
-1. Go to [app.futureagi.com](https://app.futureagi.com) → **Prompts** (left sidebar) → **Create Prompt**
-2. Select **Write a prompt from scratch**
-3. Click the pencil icon next to the prompt name — type `support-response` and press Enter
-4. Click **Select Model** and choose a model (e.g. `gpt-4o-mini`)
-5. Write the system and user messages
-6. Click **Run Prompt** (top-right) — the prompt runs, generates output, and saves as v1
-
-**Create v2:**
-1. Edit the system and user messages in the prompt editor
-2. Click **Run Prompt** — editing and running automatically creates a new version (v2)
-3. Click the version chip (e.g. "V2") to see both v1 and v2 in the **Versions** panel
-
-**Label management** is SDK-only — use `assign_label_to_template_version()` (Step 5 above) to assign production/staging labels to any version.
-
-## Prompt SDK reference
-
-| Method | Description |
-|---|---|
-| `Prompt(template=PromptTemplate(...)).create()` | Create a new prompt as a draft |
-| `commit_current_version(message, label)` | Commit draft and optionally assign a label |
-| `create_new_version(template, commit_message)` | Commit current draft, then create a new draft version |
-| `save_current_draft()` | Push in-memory changes to the backend draft |
-| `get_template_by_name(name, label, version)` | Fetch a prompt by name + label or version number |
-| `compile(**kwargs)` | Render messages with variable substitution |
-| `list_template_versions()` | List all versions with draft status and timestamps |
-| `assign_label_to_template_version(template_name, version, label)` | Assign a label to a specific version |
-| `remove_label_from_template_version(template_name, version, label)` | Remove a label from a version |
-| `set_default_version(template_name, version)` | Set which version is returned when no label/version is specified |
-| `delete()` | Delete the prompt template |
-
-## What you built
-
-<Check>
-You can now version, evaluate, promote, and roll back prompts via SDK without redeploying application code.
-</Check>
-
-- Created a `support-response` prompt via SDK and committed v1 with the production label
-- Served the prompt in your app via `get_template_by_name(label="production")` + `compile()` with litellm
-- Created v2 with chain-of-thought reasoning and a different `ModelConfig` (lower temperature)
-- Evaluated v2 against test cases before promoting it
-- Promoted v2 to production — your app picks it up on the next request, zero-downtime
-- Rolled back to v1 by reassigning the production label
-- Viewed version history with `list_template_versions()`
-
-<CardGroup cols={4}>
-  <Card title="Experimentation" icon="flask" href="/docs/cookbook/quickstart/experimentation-compare-prompts">
-    A/B test prompt variants
-  </Card>
-  <Card title="Prompt Optimization" icon="scale-balanced" href="/docs/cookbook/quickstart/prompt-optimization">
-    Auto-optimize with evals
-  </Card>
-  <Card title="Eval in CI/CD" icon="github" href="/docs/cookbook/quickstart/cicd-eval-pipeline">
-    Gate promotions on scores
-  </Card>
-  <Card title="Running Your First Eval" icon="chart-line" href="/docs/cookbook/quickstart/first-eval">
-    Score any LLM output
-  </Card>
-</CardGroup>
+- [Compare prompt versions in the workbench](/docs/prompt/guides/commit-and-compare-versions) to inspect the changes alongside version history.
+- [Test a chat agent with simulated conversations](/docs/cookbook/use-cases/end-to-end-agent-testing) when you need to check behavior across more than one turn.

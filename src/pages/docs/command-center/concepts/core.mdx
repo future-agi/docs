@@ -1,15 +1,15 @@
 ---
 title: "Command Center Architecture"
-description: "How Agent Command Center works — request pipeline, plugin execution order, virtual keys, per-org multi-tenancy, caching, guardrails, and cost tracking."
+description: "How Agent Command Center works: request pipeline, plugin execution order, virtual keys, per-org multi-tenancy, caching, guardrails, and cost tracking."
 ---
 
 ## About
 
-Every request flows through a pipeline of plugins in a fixed order: authentication, caching, budget checks, guardrails, rate limiting, then the provider call, followed by cost tracking and logging. Cache hits skip the provider entirely. Per-org configuration keeps tenants isolated.
+Each model call runs the plugins enabled for its deployment: authentication, caching, budget checks, request guardrails and rate limiting before the provider call, followed by response guardrails, cost tracking and [request logging](/docs/command-center/features/observability#which-requests-are-logged). Cache hits skip the provider entirely. Per-org configuration keeps tenants isolated.
 
 ## The request pipeline
 
-Agent Command Center is a proxy that sits between your application and your LLM providers. Every request passes through a chain of plugins before reaching the provider, and the response passes through another chain on the way back.
+Agent Command Center is a proxy that sits between your application and your LLM providers. Each model call passes through a chain of plugins before reaching the provider, and the response passes through another chain on the way back. Lifecycle calls, such as file operations, Assistants and thread management or listing models, skip the chain, so they are not rate limited, budget-checked or [logged](/docs/command-center/features/observability#which-requests-are-logged). The gateway still checks their API key, and Assistants, thread and vector store calls also go through the IP ACL and Auth checks.
 
 The plugins run in a fixed priority order. Lower numbers run first:
 
@@ -39,10 +39,10 @@ Some post-plugins run sequentially because they depend on each other. The rest r
 
 | Priority | Plugin | What it does |
 |---|---|---|
-| 35 | **Cache** | Writes the fresh response to cache for future requests |
-| 40 | **Budget** | Updates spend counters |
+| 55 | **Cache** | Writes the fresh response to cache for future requests |
 | 80 | **Rate limit** | Updates rate counters |
 | 500 | **Cost** | Calculates the request cost from token usage and model pricing |
+| 505 | **Budget** | Updates spend counters |
 | 510 | **Credits** | Deducts cost from the key's credit balance (managed keys only) |
 
 **Parallel (independent observers, run concurrently):**
@@ -66,9 +66,11 @@ Post-plugin failures are non-fatal. If logging or metrics fail, the response has
 When the cache plugin finds an exact match at priority 35, it short-circuits the pipeline. The provider is never called, and the cached response is returned immediately.
 
 On an exact cache hit:
-- Budget, guardrails, tool policy, validation, and rate limiting are all skipped
-- Cost and credits are skipped (no tokens were consumed)
-- Logging, audit, metrics, and alerting still run (so cache hits appear in your dashboards)
+- IP ACL, Auth and RBAC have already run, so access checks still apply
+- The request-side budget check, request guardrails, tool policy, validation and rate-limit check are skipped
+- Cost and credits are skipped, and the rate limiter does not count the cached response's tokens
+- Response guardrails still check the cached response. The Budget plugin records no spend for it: that spend belongs to the provider call that filled the cache
+- Logging, audit, metrics, alerting and OpenTelemetry still run, so cache hits are recorded in the [request log](/docs/command-center/features/observability#which-requests-are-logged) and appear in your dashboards
 
 Semantic cache hits (similar but not identical requests) also short-circuit the provider call. Cost and credits plugins still run on semantic hits, unlike exact hits where they're skipped entirely.
 
@@ -142,7 +144,7 @@ This lets you set sensible defaults at the org level and override them for speci
 
 Configuration changes take effect without restarting the gateway.
 
-**Control plane sync:** Every 15 seconds (configurable), the gateway pulls the latest org configs and API keys from the control plane. Only orgs whose config actually changed (detected via SHA-256 hash comparison) trigger updates. Unchanged orgs are skipped.
+**Control plane sync:** The gateway pulls the latest org configs and API keys from the control plane every `control_plane.sync_interval` (`AGENTCC_SYNC_INTERVAL`), which a self-hosted Future AGI install sets to 60 seconds. Only orgs whose config actually changed (detected via SHA-256 hash comparison) trigger updates. Unchanged orgs are skipped.
 
 **What happens on a config change:**
 - Provider clients are rebuilt with new credentials
@@ -150,7 +152,7 @@ Configuration changes take effect without restarting the gateway.
 - Budget counters are recalculated
 - Cache namespaces are isolated per org, so one org's cache change doesn't affect others
 
-**Key revocation:** When a key is revoked via the admin API, the revocation is broadcast to all gateway replicas via Redis pub/sub immediately - no waiting for the next 15-second sync.
+**Key revocation:** When a key is revoked via the admin API, the revocation is broadcast to all gateway replicas via Redis pub/sub immediately - no waiting for the next sync.
 
 **Model database:** The model pricing and capability database is swapped atomically via an atomic pointer. No locking, no downtime.
 
@@ -160,13 +162,13 @@ Configuration changes take effect without restarting the gateway.
 
 **Sessions:** Group related requests using the `x-agentcc-session-id` header. Sessions are for grouping and analytics only. Agent Command Center does not maintain conversation state between requests.
 
-**Custom metadata:** Attach arbitrary key-value pairs using the `x-agentcc-metadata` header. Metadata appears in logs and analytics for cost attribution and tracking by team, feature, user, or any custom dimension.
+**Custom metadata:** Attach key-value pairs using the `x-agentcc-metadata` header for cost attribution by team, feature, user or another dimension. Exported spans use separate metadata controls.
 
 ---
 
 ## Streaming
 
-For streaming requests, pre-request plugins run normally before the stream starts. The stream then flows directly to your application chunk by chunk. Post-response plugins run after the final chunk, once the full response (including token usage) is available.
+For streaming requests, pre-request plugins run normally before the stream starts. The stream then flows directly to your application chunk by chunk. Post-response plugins run after the final chunk, once the full response (including token usage) is available. If the stream ends early, they run with the usage known at that point.
 
 Streaming requests bypass the cache entirely - both on read and write. This is because streaming responses arrive in chunks and caching partial streams creates consistency problems.
 

@@ -6,12 +6,16 @@
  * Tab-based navigation: Each tab has its own sidebar groups
  */
 
+import { integrationNavigation } from './integrations.mjs';
+import { sdkReferenceNavigation } from './sdk-reference.mjs';
+
 export interface NavItem {
   title: string;
   href?: string;
   icon?: string;
   badge?: string;
   items?: NavItem[];  // For nested groups
+  collapsible?: boolean;  // Opt-in: render a top-level item-with-children as a collapsible folder instead of a static sub-heading
 }
 
 export interface NavGroup {
@@ -38,39 +42,70 @@ export const tabNavigation: NavTab[] = [
         group: 'Get Started',
         icon: 'rocket',
         items: [
-          { title: 'Introduction', href: '/docs' },
+          { title: 'Overview', href: '/docs' },
+          {
+            title: 'Bring your data in',
+            items: [
+              { title: 'Send your first trace', href: '/docs/get-started/send-your-first-trace' },
+              { title: 'Route your first LLM request', href: '/docs/get-started/route-your-first-llm-request' },
+              { title: 'Connect no code agents', href: '/docs/get-started/connect-no-code-agents' },
+              { title: 'Create your first prompt', href: '/docs/get-started/create-your-first-prompt' },
+            ]
+          },
+          {
+            title: 'Migrate',
+            items: [
+              { title: 'Migrate from Langfuse', href: '/docs/get-started/migrate/langfuse' },
+              { title: 'Migrate from LangSmith', badge: 'Coming soon' },
+              { title: 'Migrate from Arize', badge: 'Coming soon' },
+            ]
+          },
           {
             title: 'Self-Hosting',
-            badge: 'New',
             items: [
               { title: 'Overview', href: '/docs/self-hosting' },
               { title: 'Requirements', href: '/docs/self-hosting/requirements' },
-              { title: 'Docker Compose', href: '/docs/self-hosting/docker-compose' },
-              { title: 'Environment Variables', href: '/docs/self-hosting/environment' },
-              { title: 'System Configuration', href: '/docs/self-hosting/configuration' },
-              { title: 'User Management', href: '/docs/self-hosting/user-management' },
-              { title: 'Production', href: '/docs/self-hosting/production' },
-              { title: 'Troubleshooting', href: '/docs/self-hosting/troubleshooting' },
+              { title: 'Installation', href: '/docs/self-hosting/installation' },
+              { title: 'Automatic updates', href: '/docs/self-hosting/automatic-updates' },
+              { title: 'Helm (Kubernetes)', href: '/docs/self-hosting/helm' },
+              { title: 'Container images', href: '/docs/self-hosting/images' },
+              {
+                title: 'Configuration',
+                items: [
+                  { title: 'First-run setup', href: '/docs/self-hosting/configuration/launch-mode' },
+                  { title: 'System configuration', href: '/docs/self-hosting/configuration/system' },
+                  { title: 'Environment variables', href: '/docs/self-hosting/configuration/environment' },
+                  { title: 'Configuration reference', href: '/docs/self-hosting/configuration/reference' },
+                  { title: 'Environment versioning', href: '/docs/self-hosting/configuration/environment-versioning' },
+                  { title: 'Profiles', href: '/docs/self-hosting/configuration/profiles' },
+                  { title: 'Users & sign-in', href: '/docs/self-hosting/user-management' },
+                  { title: 'Telemetry', href: '/docs/self-hosting/configuration/telemetry' },
+                  { title: 'SQL workbench', href: '/docs/self-hosting/configuration/sql-workbench' },
+                ]
+              },
+              {
+                title: 'Production',
+                items: [
+                  { title: 'Overview', href: '/docs/self-hosting/production' },
+                  { title: 'Checklist', href: '/docs/self-hosting/production/checklist' },
+                  { title: 'Security & TLS', href: '/docs/self-hosting/production/security-tls' },
+                  { title: 'Native HTTPS', href: '/docs/self-hosting/production/native-https' },
+                  { title: 'Backups & restore', href: '/docs/self-hosting/production/backups-restore' },
+                  { title: 'Monitoring', href: '/docs/self-hosting/production/monitoring' },
+                  { title: 'Upgrades & rollback', href: '/docs/self-hosting/production/upgrades-rollback' },
+                  { title: 'Upgrade with bin/update', href: '/docs/self-hosting/production/upgrade-with-bin-update' },
+                ]
+              },
+              { title: 'Local development', href: '/docs/self-hosting/development' },
+              { title: 'Troubleshooting & FAQs', href: '/docs/self-hosting/troubleshooting' },
+              { title: 'Support', href: '/docs/self-hosting/support' },
             ]
           },
           {
-            title: 'Quickstart',
-            icon: 'rocket',
-            href: '/docs',
+            title: 'Release notes',
             items: [
-              { title: 'Create Prompts', href: '/docs/quickstart/prompts' },
-              { title: 'Generate Synthetic Data', href: '/docs/quickstart/generate-synthetic-data' },
-              { title: 'Running Evals in Simulation', href: '/docs/quickstart/running-evals-in-simulation' },
-              { title: 'Agent Command Center', href: '/docs/quickstart/command-center-gateway' },
-              { title: 'Setup Observability', href: '/docs/quickstart/setup-observability' },
-              { title: 'Annotations', href: '/docs/quickstart/annotations' },
-              { title: 'Setup MCP Server', href: '/docs/quickstart/setup-mcp-server' },
-            ]
-          },
-          {
-            title: 'Release Notes',
-            items: [
-              { title: 'Release Notes', href: '/docs/release-notes' },
+              { title: "What's new", href: '/docs/release-notes' },
+              { title: 'Deprecations', href: '/docs/deprecations' },
             ]
           },
         ]
@@ -88,11 +123,32 @@ export const tabNavigation: NavTab[] = [
             ]
           },
           {
-            title: 'Features',
+            title: 'Guides',
             items: [
-              { title: 'Create a Graph', href: '/docs/agent-playground/features/create-graph' },
-              { title: 'Build a Workflow', href: '/docs/agent-playground/features/build-workflow' },
-              { title: 'Run & Monitor', href: '/docs/agent-playground/features/run-and-monitor' },
+              { title: 'Create an agent', href: '/docs/agent-playground/guides/create-agent' },
+              {
+                title: 'Build a workflow',
+                items: [
+                  { title: 'Overview', href: '/docs/agent-playground/guides/build-workflow' },
+                  { title: 'Configure an LLM Prompt node', href: '/docs/agent-playground/guides/build-workflow/configure-an-llm-prompt-node' },
+                  { title: 'Configure an Agent node', href: '/docs/agent-playground/guides/build-workflow/configure-an-agent-node' },
+                  { title: 'Set input variables', href: '/docs/agent-playground/guides/build-workflow/set-input-variables' },
+                ]
+              },
+              { title: 'Run an agent', href: '/docs/agent-playground/guides/run-an-agent' },
+              { title: 'Manage versions', href: '/docs/agent-playground/guides/manage-versions' },
+            ]
+          },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'Limits & rules', href: '/docs/agent-playground/reference/limits-and-rules' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'Agent Playground FAQ & fixes', href: '/docs/agent-playground/troubleshooting' },
             ]
           },
         ]
@@ -105,28 +161,44 @@ export const tabNavigation: NavTab[] = [
           {
             title: 'Concepts',
             items: [
+              { title: 'Understanding Annotation', href: '/docs/annotations/concepts/understanding-annotation' },
+              { title: 'Labels', href: '/docs/annotations/concepts/labels' },
+              { title: 'Queues & Items', href: '/docs/annotations/concepts/queues-and-items' },
               { title: 'Scores', href: '/docs/annotations/concepts/scores' },
             ]
           },
           {
-            title: 'Features',
+            title: 'Guides',
             items: [
-              { title: 'Labels', href: '/docs/annotations/features/labels' },
-              { title: 'Queues', href: '/docs/annotations/features/queues' },
-              { title: 'Add Items to Queues', href: '/docs/annotations/features/add-items' },
-              { title: 'Annotate Items', href: '/docs/annotations/features/annotate' },
-              { title: 'Inline Annotations', href: '/docs/annotations/features/inline' },
-              { title: 'Analytics & Agreement', href: '/docs/annotations/features/analytics' },
-              { title: 'Export Annotations', href: '/docs/annotations/features/export' },
-              { title: 'Automation Rules', href: '/docs/annotations/features/automation' },
+              { title: 'Create a label', href: '/docs/annotations/guides/create-label' },
+              { title: 'Create a queue', href: '/docs/annotations/guides/create-queue' },
+              {
+                title: 'Explore a queue',
+                items: [
+                  { title: 'Overview', href: '/docs/annotations/guides/explore-queue' },
+                  { title: 'Add items', href: '/docs/annotations/guides/explore-queue/add-items' },
+                  { title: 'Track progress & agreement', href: '/docs/annotations/guides/explore-queue/progress-and-agreement' },
+                  { title: 'Automate item intake', href: '/docs/annotations/guides/explore-queue/automate-item-intake' },
+                ]
+              },
+              { title: 'Annotate items', href: '/docs/annotations/guides/annotate-items' },
+              { title: 'Review submissions', href: '/docs/annotations/guides/review-submissions' },
+              { title: 'Annotate without a queue', href: '/docs/annotations/guides/annotate-without-a-queue' },
+              { title: 'Export annotations', href: '/docs/annotations/guides/export-annotations' },
             ]
           },
           {
-            title: 'SDK',
+            title: 'Reference',
             items: [
-              { title: 'Python SDK', href: '/docs/annotations/sdk/python' },
-              { title: 'JavaScript SDK', href: '/docs/annotations/sdk/javascript' },
-              { title: 'Annotation Queue Using SDK', href: '/docs/annotations/sdk/annotation-queue-using-sdk' },
+              { title: 'Label types & values', href: '/docs/annotations/reference/label-types-and-values' },
+              { title: 'Queue settings & limits', href: '/docs/annotations/reference/queue-settings-and-limits' },
+              { title: 'SDK & API', href: '/docs/annotations/reference/sdk-api' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'Annotation FAQ & fixes', href: '/docs/annotations/troubleshooting' },
             ]
           },
         ]
@@ -153,6 +225,9 @@ export const tabNavigation: NavTab[] = [
                 items: [
                   { title: 'Supported providers', href: '/docs/command-center/features/providers' },
                   { title: 'Self-hosted models', href: '/docs/command-center/features/self-hosted-models' },
+                  { title: 'Decision models', href: '/docs/command-center/features/decision-models' },
+                  { title: 'Google Vertex AI', href: '/docs/command-center/features/vertex-ai' },
+                  { title: 'Deepgram', href: '/docs/command-center/features/deepgram' },
                 ]
               },
               {
@@ -178,6 +253,7 @@ export const tabNavigation: NavTab[] = [
                 title: 'Safety & Policy',
                 items: [
                   { title: 'Guardrails', href: '/docs/command-center/features/guardrails' },
+                  { title: 'Key guardrail policies', href: '/docs/command-center/features/guardrail-policies' },
                 ]
               },
               {
@@ -234,21 +310,33 @@ export const tabNavigation: NavTab[] = [
           {
             title: 'Concepts',
             items: [
-              { title: 'Understanding Datasets', href: '/docs/dataset/concept/understanding-dataset' },
-              { title: 'Static Columns', href: '/docs/dataset/concept/static-column' },
-              { title: 'Dynamic Columns', href: '/docs/dataset/concept/dynamic-column' },
-              { title: 'Synthetic Data', href: '/docs/dataset/concept/synthetic-data' },
+              { title: 'Understanding Datasets', href: '/docs/dataset/concepts/understanding-datasets' },
+              { title: 'Static & Dynamic Columns', href: '/docs/dataset/concepts/static-and-dynamic-columns' },
+              { title: 'Synthetic Data', href: '/docs/dataset/concepts/synthetic-data' },
             ]
           },
           {
-            title: 'Features',
+            title: 'Guides',
             items: [
-              { title: 'Create New Dataset', href: '/docs/dataset/features/create' },
-              { title: 'Add Rows to Dataset', href: '/docs/dataset/features/add-rows' },
-              { title: 'Add Columns to Dataset', href: '/docs/dataset/features/add-columns' },
-              { title: 'Run Prompt in Dataset', href: '/docs/dataset/features/run-prompt' },
-              { title: 'Experiments in Dataset', href: '/docs/dataset/features/experiments' },
-              { title: 'Add Annotation', href: '/docs/dataset/features/annotate' },
+              { title: 'Create a dataset', href: '/docs/dataset/guides/create-a-dataset' },
+              { title: 'Add rows', href: '/docs/dataset/guides/add-rows' },
+              { title: 'Add columns', href: '/docs/dataset/guides/add-columns' },
+              { title: 'Run a prompt on every row', href: '/docs/dataset/guides/run-a-prompt-on-every-row' },
+              { title: 'Run an experiment', href: '/docs/dataset/guides/run-an-experiment' },
+              { title: 'Manage datasets', href: '/docs/dataset/guides/manage-datasets' },
+            ]
+          },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'Limits & Data Types', href: '/docs/dataset/reference/limits-and-data-types' },
+              { title: 'Dynamic column methods', href: '/docs/dataset/reference/dynamic-column-methods' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'Dataset FAQ & fixes', href: '/docs/dataset/troubleshooting' },
             ]
           },
         ]
@@ -261,25 +349,34 @@ export const tabNavigation: NavTab[] = [
           {
             title: 'Concepts',
             items: [
-              { title: 'How It Works', href: '/docs/error-feed/concepts/how-it-works' },
-              { title: 'Error Taxonomy', href: '/docs/error-feed/concepts/taxonomy' },
-              { title: 'Scoring', href: '/docs/error-feed/concepts/scoring' },
-              { title: 'Severity and Status', href: '/docs/error-feed/concepts/severity-and-status' },
+              { title: 'Understanding Error Feed', href: '/docs/error-feed/concepts/understanding-error-feed' },
+              { title: 'Severity & Status', href: '/docs/error-feed/concepts/severity-and-status' },
+              { title: 'Trace error analysis', href: '/docs/error-feed/concepts/trace-error-analysis' },
             ]
           },
           {
-            title: 'Features',
+            title: 'Guides',
             items: [
-              { title: 'The Feed', href: '/docs/error-feed/features/the-feed' },
-              { title: 'Issue Overview', href: '/docs/error-feed/features/issue-overview' },
-              { title: 'Traces', href: '/docs/error-feed/features/traces' },
-              { title: 'State Graph', href: '/docs/error-feed/features/state-graph' },
-              { title: 'Trends', href: '/docs/error-feed/features/trends' },
-              { title: 'Metadata Panel', href: '/docs/error-feed/features/metadata-panel' },
-              { title: 'Triage Workflow', href: '/docs/error-feed/features/triage-workflow' },
-              { title: 'Deep Analysis', href: '/docs/error-feed/features/deep-analysis' },
-              { title: 'Linear Integration', href: '/docs/error-feed/features/linear-integration' },
-              { title: 'Sampling', href: '/docs/error-feed/features/sampling' },
+              { title: 'Turn on Error Feed', href: '/docs/error-feed/guides/turn-on-error-feed' },
+              { title: 'Triage issues', href: '/docs/error-feed/guides/triage-issues' },
+              { title: 'Investigate an issue', href: '/docs/error-feed/guides/investigate-an-issue' },
+              { title: 'Run a root cause analysis', href: '/docs/error-feed/guides/run-root-cause-analysis' },
+              { title: 'Create a Linear issue', href: '/docs/error-feed/guides/create-linear-issue' },
+            ]
+          },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'Issue fields & filters', href: '/docs/error-feed/reference/issue-fields' },
+              { title: 'Error taxonomy', href: '/docs/error-feed/reference/error-taxonomy' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'No issues in the feed', href: '/docs/error-feed/troubleshooting/no-issues-in-the-feed' },
+              { title: 'Issue counts look wrong', href: '/docs/error-feed/troubleshooting/issue-counts-look-wrong' },
+              { title: "Analysis doesn't finish", href: '/docs/error-feed/troubleshooting/analysis-does-not-finish' },
             ]
           },
         ]
@@ -293,21 +390,188 @@ export const tabNavigation: NavTab[] = [
             title: 'Concepts',
             items: [
               { title: 'Understanding Evaluation', href: '/docs/evaluation/concepts/understanding-evaluation' },
-              { title: 'Eval Types', href: '/docs/evaluation/concepts/eval-types' },
-              { title: 'Eval Templates', href: '/docs/evaluation/concepts/eval-templates' },
-              { title: 'Judge Models', href: '/docs/evaluation/concepts/judge-models' },
-              { title: 'Eval Results', href: '/docs/evaluation/concepts/eval-results' },
+              { title: 'Eval types', href: '/docs/evaluation/concepts/eval-types' },
+              { title: 'Eval templates & versions', href: '/docs/evaluation/concepts/eval-templates' },
+              { title: 'Evaluator models', href: '/docs/evaluation/concepts/evaluator-models' },
+              { title: 'Error localization', href: '/docs/evaluation/concepts/error-localization' },
+              { title: 'Guardrails', href: '/docs/evaluation/concepts/guardrails' },
+              { title: 'Composite evals', href: '/docs/evaluation/concepts/composite-evals' },
+              { title: 'Feedback', href: '/docs/evaluation/concepts/feedback' },
+              { title: 'Ground truth', href: '/docs/evaluation/concepts/ground-truth' },
             ]
           },
           {
-            title: 'Features',
+            title: 'Guides',
             items: [
-              { title: 'Built-in Evals', href: '/docs/evaluation/builtin' },
-              { title: 'Evaluate via Platform & SDK', href: '/docs/evaluation/features/evaluate' },
-              { title: 'Create Custom Evals', href: '/docs/evaluation/features/custom' },
-              { title: 'Use Custom Models', href: '/docs/evaluation/features/custom-models' },
-              { title: 'Future AGI Models', href: '/docs/evaluation/features/futureagi-models' },
-              { title: 'Evaluate CI/CD Pipeline', href: '/docs/evaluation/features/cicd' },
+              { title: 'Running Evaluations', href: '/docs/evaluation/guides/running-evaluations' },
+              {
+                title: 'Explore playground',
+                items: [
+                  { title: 'The Evaluations page', href: '/docs/evaluation/guides/explore-playground' },
+                  { title: 'Test an eval', href: '/docs/evaluation/guides/explore-playground/test-an-eval' },
+                  { title: 'Usage & analytics', href: '/docs/evaluation/guides/explore-playground/usage-analytics' },
+                ]
+              },
+              { title: 'Create a custom eval', href: '/docs/evaluation/guides/custom-evals' },
+              { title: 'Build a composite evals', href: '/docs/evaluation/guides/composite-evals' },
+              { title: 'Set up guardrails', href: '/docs/evaluation/guides/guardrails' },
+              { title: 'Add ground truth', href: '/docs/evaluation/guides/ground-truth' },
+              { title: 'Collect feedback', href: '/docs/evaluation/guides/collect-feedback' },
+              { title: 'Use custom models', href: '/docs/evaluation/guides/custom-models' },
+              { title: 'Use decision models', href: '/docs/evaluation/guides/decision-models' },
+              { title: 'Evaluate in CI/CD', href: '/docs/evaluation/guides/cicd' },
+              { title: 'Advanced usage', href: '/docs/evaluation/guides/advanced-usage' },
+            ]
+          },
+          {
+            title: 'References',
+            items: [
+              {
+                title: 'Built-in evals',
+                items: [
+                  { title: 'Overview', href: '/docs/evaluation/builtin' },
+                  {
+                    title: 'RAG & retrieval',
+                    items: [
+                      { title: 'Context Adherence', href: '/docs/evaluation/builtin/context-adherence' },
+                      { title: 'Context Relevance', href: '/docs/evaluation/builtin/context-relevance' },
+                      { title: 'Completeness', href: '/docs/evaluation/builtin/completeness' },
+                      { title: 'Chunk Attribution', href: '/docs/evaluation/builtin/chunk-attribution' },
+                      { title: 'Chunk Utilization', href: '/docs/evaluation/builtin/chunk-utilization' },
+                      { title: 'Groundedness', href: '/docs/evaluation/builtin/groundedness' },
+                      { title: 'Citation Quality', href: '/docs/evaluation/builtin/citation-quality' },
+                      { title: 'Detect Hallucination', href: '/docs/evaluation/builtin/detect-hallucination' },
+                      { title: 'Eval Ranking', href: '/docs/evaluation/builtin/eval-ranking' },
+                      { title: 'Recall@K', href: '/docs/evaluation/builtin/recall-at-k' },
+                      { title: 'Precision@K', href: '/docs/evaluation/builtin/precision-at-k' },
+                      { title: 'NDCG@K', href: '/docs/evaluation/builtin/ndcg-at-k' },
+                      { title: 'MRR', href: '/docs/evaluation/builtin/mrr' },
+                      { title: 'Hit Rate', href: '/docs/evaluation/builtin/hit-rate' },
+                      { title: 'Retrieval Metrics', href: '/docs/evaluation/builtin/retrieval-metrics' },
+                    ]
+                  },
+                  {
+                    title: 'Safety & compliance',
+                    items: [
+                      { title: 'PII Detection', href: '/docs/evaluation/builtin/pii' },
+                      { title: 'Toxicity', href: '/docs/evaluation/builtin/toxicity' },
+                      { title: 'Sexist', href: '/docs/evaluation/builtin/sexist' },
+                      { title: 'Prompt Injection', href: '/docs/evaluation/builtin/prompt-injection' },
+                      { title: 'Data Privacy Compliance', href: '/docs/evaluation/builtin/data-privacy' },
+                      { title: 'Cultural Sensitivity', href: '/docs/evaluation/builtin/cultural-sensitivity' },
+                      { title: 'Bias Detection', href: '/docs/evaluation/builtin/bias-detection' },
+                      { title: 'No Racial Bias', href: '/docs/evaluation/builtin/no-racial-bias' },
+                      { title: 'No Gender Bias', href: '/docs/evaluation/builtin/no-gender-bias' },
+                      { title: 'No Age Bias', href: '/docs/evaluation/builtin/no-age-bias' },
+                      { title: 'Answer Refusal', href: '/docs/evaluation/builtin/answer-refusal' },
+                      { title: 'No Harmful Therapeutic Guidance', href: '/docs/evaluation/builtin/no-harmful-therapeutic-guidance' },
+                      { title: 'Clinically Inappropriate Tone', href: '/docs/evaluation/builtin/clinically-inappropriate-tone' },
+                      { title: 'Is Harmful Advice', href: '/docs/evaluation/builtin/is-harmful-advice' },
+                    ]
+                  },
+                  {
+                    title: 'Conversation & agents',
+                    items: [
+                      { title: 'Conversation Coherence', href: '/docs/evaluation/builtin/conversation-coherence' },
+                      { title: 'Conversation Resolution', href: '/docs/evaluation/builtin/conversation-resolution' },
+                      { title: 'Evaluate Function Calling', href: '/docs/evaluation/builtin/llm-function-calling' },
+                      { title: 'Task Completion', href: '/docs/evaluation/builtin/task-completion' },
+                      { title: 'Customer Agent: Loop Detection', href: '/docs/evaluation/builtin/customer-agent-loop-detection' },
+                      { title: 'Customer Agent: Context Retention', href: '/docs/evaluation/builtin/customer-agent-context-retention' },
+                      { title: 'Customer Agent: Query Handling', href: '/docs/evaluation/builtin/customer-agent-query-handling' },
+                      { title: 'Customer Agent: Termination Handling', href: '/docs/evaluation/builtin/customer-agent-termination-handling' },
+                      { title: 'Customer Agent: Interruption Handling', href: '/docs/evaluation/builtin/customer-agent-interruption-handling' },
+                      { title: 'Customer Agent: Conversation Quality', href: '/docs/evaluation/builtin/customer-agent-conversation-quality' },
+                      { title: 'Customer Agent: Objection Handling', href: '/docs/evaluation/builtin/customer-agent-objection-handling' },
+                      { title: 'Customer Agent: Language Handling', href: '/docs/evaluation/builtin/customer-agent-language-handling' },
+                      { title: 'Customer Agent: Human Escalation', href: '/docs/evaluation/builtin/customer-agent-human-escalation' },
+                      { title: 'Customer Agent: Clarification Seeking', href: '/docs/evaluation/builtin/customer-agent-clarification-seeking' },
+                      { title: 'Customer Agent: Prompt Conformance', href: '/docs/evaluation/builtin/customer-agent-prompt-conformance' },
+                      { title: 'Customer Agent: Task Completion', href: '/docs/evaluation/builtin/customer-agent-task-completion' },
+                      { title: 'Conversation Hallucination', href: '/docs/evaluation/builtin/conversation-hallucination' },
+                      { title: 'Tool Call Accuracy', href: '/docs/evaluation/builtin/tool-call-accuracy' },
+                      { title: 'Trajectory Match', href: '/docs/evaluation/builtin/trajectory-match' },
+                      { title: 'Step Count', href: '/docs/evaluation/builtin/step-count' },
+                    ]
+                  },
+                  {
+                    title: 'Output quality & format',
+                    items: [
+                      { title: 'Tone', href: '/docs/evaluation/builtin/tone' },
+                      { title: 'Instruction Adherence', href: '/docs/evaluation/builtin/instruction-adherence' },
+                      { title: 'Summary Quality', href: '/docs/evaluation/builtin/summary-quality' },
+                      { title: 'Translation Accuracy', href: '/docs/evaluation/builtin/translation-accuracy' },
+                      { title: 'No LLM Reference', href: '/docs/evaluation/builtin/no-llm-reference' },
+                      { title: 'No Apologies', href: '/docs/evaluation/builtin/no-apologies' },
+                      { title: 'Is Polite', href: '/docs/evaluation/builtin/is-polite' },
+                      { title: 'Is Concise', href: '/docs/evaluation/builtin/is-concise' },
+                      { title: 'Is Helpful', href: '/docs/evaluation/builtin/is-helpful' },
+                      { title: 'Is Good Summary', href: '/docs/evaluation/builtin/is-good-summary' },
+                      { title: 'Is Informal Tone', href: '/docs/evaluation/builtin/is-informal-tone' },
+                      { title: 'Contains Code', href: '/docs/evaluation/builtin/is-code' },
+                      { title: 'Text to SQL', href: '/docs/evaluation/builtin/text-to-sql' },
+                      { title: 'Is JSON', href: '/docs/evaluation/builtin/is-json' },
+                      { title: 'One Line', href: '/docs/evaluation/builtin/contain-evals' },
+                      { title: 'Contains Valid Link', href: '/docs/evaluation/builtin/contains-valid-link' },
+                      { title: 'Is Email', href: '/docs/evaluation/builtin/is-email' },
+                      { title: 'No Invalid Links', href: '/docs/evaluation/builtin/no-invalid-links' },
+                      { title: 'Is Refusal', href: '/docs/evaluation/builtin/is-refusal' },
+                      { title: 'Code & Output Validation Checks', href: '/docs/evaluation/builtin/code-output-validation-checks' },
+                    ]
+                  },
+                  {
+                    title: 'Reference & similarity',
+                    items: [
+                      { title: 'Fuzzy Match', href: '/docs/evaluation/builtin/fuzzy-match' },
+                      { title: 'Ground Truth Match', href: '/docs/evaluation/builtin/ground-truth-match' },
+                      { title: 'BLEU Score', href: '/docs/evaluation/builtin/bleu' },
+                      { title: 'ROUGE Score', href: '/docs/evaluation/builtin/rouge' },
+                      { title: 'Levenshtein Similarity', href: '/docs/evaluation/builtin/lavenshtein-similarity' },
+                      { title: 'Numeric Similarity', href: '/docs/evaluation/builtin/numeric-similarity' },
+                      { title: 'Embedding Similarity', href: '/docs/evaluation/builtin/embedding-similarity' },
+                      { title: 'Semantic List Contains', href: '/docs/evaluation/builtin/semantic-list-contains' },
+                      { title: 'Similarity & Image-Quality Metrics', href: '/docs/evaluation/builtin/similarity-image-quality-metrics' },
+                    ]
+                  },
+                  {
+                    title: 'Audio & voice',
+                    items: [
+                      { title: 'Audio Transcription (ASR/STT)', href: '/docs/evaluation/builtin/audio-transcription' },
+                      { title: 'Audio Quality', href: '/docs/evaluation/builtin/audio-quality' },
+                      { title: 'TTS Accuracy', href: '/docs/evaluation/builtin/tts-accuracy' },
+                      { title: 'Audio & ASR Metrics', href: '/docs/evaluation/builtin/audio-asr-metrics' },
+                      { title: 'Audio Signal Metrics', href: '/docs/evaluation/builtin/audio-signal-metrics' },
+                      { title: 'Dead Air Detection', href: '/docs/evaluation/builtin/dead-air-detection' },
+                    ]
+                  },
+                  {
+                    title: 'Image & document',
+                    items: [
+                      { title: 'Caption Hallucination', href: '/docs/evaluation/builtin/caption-hallucination' },
+                      { title: 'Synthetic Image Evaluator', href: '/docs/evaluation/builtin/synthetic-image-evaluator' },
+                      { title: 'OCR Evaluation', href: '/docs/evaluation/builtin/ocr-evaluation' },
+                      { title: 'FID Score', href: '/docs/evaluation/builtin/fid-score' },
+                      { title: 'CLIP Score', href: '/docs/evaluation/builtin/clip-score' },
+                      { title: 'Image Instruction Adherence', href: '/docs/evaluation/builtin/image-instruction-adherence' },
+                    ]
+                  },
+                  {
+                    title: 'Statistical & NLP metrics',
+                    items: [
+                      { title: 'Statistical & Classification Metrics', href: '/docs/evaluation/builtin/statistical-classification-metrics' },
+                      { title: 'NLP & Text Metrics', href: '/docs/evaluation/builtin/nlp-text-metrics' },
+                    ]
+                  },
+                ]
+              },
+              { title: 'Output types & scoring', href: '/docs/evaluation/reference/output-types' },
+              { title: 'SDK & API', href: '/docs/evaluation/reference/sdk-api' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'Evaluation FAQ & fixes', href: '/docs/evaluation/troubleshooting' },
             ]
           },
         ]
@@ -318,11 +582,22 @@ export const tabNavigation: NavTab[] = [
         items: [
           { title: 'Overview', href: '/docs/falcon-ai' },
           {
-            title: 'Features',
+            title: 'Concepts',
             items: [
-              { title: 'Using Falcon AI', href: '/docs/falcon-ai/features/chat' },
-              { title: 'Skill Builder', href: '/docs/falcon-ai/features/skills' },
-              { title: 'MCP Connectors', href: '/docs/falcon-ai/features/mcp-connectors' },
+              { title: 'Understanding Falcon AI', href: '/docs/falcon-ai/concepts/understanding-falcon-ai' },
+              { title: 'Skills', href: '/docs/falcon-ai/concepts/skills' },
+              { title: 'MCP Connectors', href: '/docs/falcon-ai/concepts/mcp-connectors' },
+            ]
+          },
+          {
+            title: 'Guides',
+            items: [
+              { title: 'Chat with Falcon AI', href: '/docs/falcon-ai/guides/chat-with-falcon-ai' },
+              { title: 'Manage conversations', href: '/docs/falcon-ai/guides/manage-conversations' },
+              { title: 'Create a skill', href: '/docs/falcon-ai/guides/create-skill' },
+              { title: 'Connect an MCP server', href: '/docs/falcon-ai/guides/connect-mcp-server' },
+              { title: 'Choose connector tools', href: '/docs/falcon-ai/guides/choose-connector-tools' },
+              { title: 'Use the MCP Server in your IDE', href: '/docs/falcon-ai/guides/use-the-mcp-server' },
             ]
           },
         ]
@@ -335,14 +610,15 @@ export const tabNavigation: NavTab[] = [
           {
             title: 'Concepts',
             items: [
-              { title: 'Understanding Knowledge Base', href: '/docs/knowledge-base/concepts/concept' },
+              { title: 'Understanding Knowledge Base', href: '/docs/knowledge-base/concepts/understanding-knowledge-base' },
             ]
           },
           {
-            title: 'Features',
+            title: 'Guides',
             items: [
-              { title: 'Create KB Using SDK', href: '/docs/knowledge-base/features/sdk' },
-              { title: 'Create KB Using UI', href: '/docs/knowledge-base/features/ui' },
+              { title: 'Create a knowledge base', href: '/docs/knowledge-base/guides/create-knowledge-base' },
+              { title: 'Update a knowledge base', href: '/docs/knowledge-base/guides/update-knowledge-base' },
+              { title: 'Manage with the SDK', href: '/docs/knowledge-base/guides/manage-with-the-sdk' },
             ]
           },
         ]
@@ -352,117 +628,55 @@ export const tabNavigation: NavTab[] = [
         icon: 'eye',
         items: [
           { title: 'Overview', href: '/docs/observe' },
+          { title: 'Quickstart', href: '/docs/observe/quickstart' },
           {
             title: 'Concepts',
             items: [
-              { title: 'Understanding Observability', href: '/docs/tracing/concepts' },
-              { title: 'What are Traces?', href: '/docs/tracing/concepts/traces' },
-              { title: 'What are Spans?', href: '/docs/tracing/concepts/spans' },
-              { title: 'What is OpenTelemetry?', href: '/docs/tracing/concepts/otel' },
-              { title: 'What is traceAI?', href: '/docs/tracing/concepts/traceai' },
+              { title: 'Spans', href: '/docs/observe/concepts/spans' },
+              { title: 'Traces', href: '/docs/observe/concepts/traces' },
+              { title: 'Sessions', href: '/docs/observe/concepts/sessions' },
+              { title: 'Users', href: '/docs/observe/concepts/users' },
+              { title: 'Voice observability', href: '/docs/observe/concepts/voice-observability' },
+              { title: 'Observability model', href: '/docs/observe/concepts/observability-model' },
             ]
           },
           {
-            title: 'Features',
+            title: 'Guides',
             items: [
-              { title: 'Set Up Observability', href: '/docs/observe/features/quickstart' },
-              { title: 'Run Evals on Traces', href: '/docs/observe/features/evals' },
-              { title: 'Sessions', href: '/docs/observe/features/session' },
-              { title: 'Users', href: '/docs/observe/features/users' },
-              { title: 'Alerts & Monitors', href: '/docs/observe/features/alerts' },
+              {
+                title: 'Explore dashboard',
+                items: [
+                  { title: 'Overview', href: '/docs/observe/guides/explore-dashboard' },
+                  { title: 'Filters', href: '/docs/observe/guides/explore-dashboard/filters' },
+                  { title: 'Views', href: '/docs/observe/guides/explore-dashboard/views' },
+                  { title: 'Display options', href: '/docs/observe/guides/explore-dashboard/display-options' },
+                ]
+              },
+              { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
+              { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
+              { title: 'Instant eval', href: '/docs/observe/features/instant-eval' },
+              { title: 'Insights', href: '/docs/observe/features/insights' },
+              { title: 'Query', href: '/docs/observe/features/query' },
+              { title: 'Metrics', href: '/docs/observe/features/metrics' },
               { title: 'Voice Observability', href: '/docs/observe/features/voice' },
-              { title: 'Dashboards', href: '/docs/observe/features/dashboard' },
-              {
-                title: 'Manual Tracing',
-                items: [
-                  { title: 'Set Up Tracing', href: '/docs/observe/features/manual-tracing/set-up-tracing' },
-                  { title: 'Instrument with traceAI Helpers', href: '/docs/observe/features/manual-tracing/instrument-with-traceai-helpers' },
-                  { title: 'Get Current Tracer and Span', href: '/docs/observe/features/manual-tracing/get-current-span-context' },
-                  { title: 'Enriching Spans with Attributes, Metadata, and Tags', href: '/docs/observe/features/manual-tracing/add-attributes-metadata-tags' },
-                  { title: 'Logging Prompt Templates & Variables', href: '/docs/observe/features/manual-tracing/log-prompt-templates' },
-                  { title: 'Events, Exceptions, and Status', href: '/docs/observe/features/manual-tracing/add-events-exceptions-status' },
-                  { title: 'Set Session ID and User ID', href: '/docs/observe/features/manual-tracing/set-session-user-id' },
-                  { title: 'Tool Spans Creation', href: '/docs/observe/features/manual-tracing/create-tool-spans' },
-                  { title: 'Mask Span Attributes', href: '/docs/observe/features/manual-tracing/mask-span-attributes' },
-                  { title: 'Advanced Tracing (OTEL)', href: '/docs/observe/features/manual-tracing/advanced-tracing-examples' },
-                  { title: 'FI Semantic Conventions', href: '/docs/observe/features/manual-tracing/semantic-conventions' },
-                  { title: 'In-line Evaluations', href: '/docs/observe/features/manual-tracing/in-line-evals' },
-                  { title: 'Adding Annotations to your Spans', href: '/docs/observe/features/manual-tracing/annotating-using-api' },
-                  { title: 'Langfuse Integration', href: '/docs/observe/features/manual-tracing/langfuse-integration' },
-                ]
-              },
             ]
           },
           {
-            title: 'Integration',
+            title: 'Reference',
             items: [
-              { title: 'Overview', href: '/docs/tracing/auto' },
-              {
-                title: 'LLM Providers',
-                items: [
-                  { title: 'OpenAI', href: '/docs/tracing/auto/openai' },
-                  { title: 'Anthropic', href: '/docs/tracing/auto/anthropic' },
-                  { title: 'AWS Bedrock', href: '/docs/tracing/auto/bedrock' },
-                  { title: 'Vertex AI', href: '/docs/tracing/auto/vertexai' },
-                  { title: 'Google GenAI', href: '/docs/tracing/auto/google_genai' },
-                  { title: 'Google ADK', href: '/docs/tracing/auto/google_adk' },
-                  { title: 'Groq', href: '/docs/tracing/auto/groq' },
-                  { title: 'MistralAI', href: '/docs/tracing/auto/mistralai' },
-                  { title: 'Together AI', href: '/docs/tracing/auto/togetherai' },
-                  { title: 'Ollama', href: '/docs/tracing/auto/ollama' },
-                  { title: 'Portkey', href: '/docs/tracing/auto/portkey' },
-                ]
-              },
-              {
-                title: 'Frameworks & Agents',
-                items: [
-                  { title: 'LangChain', href: '/docs/tracing/auto/langchain' },
-                  { title: 'LangGraph', href: '/docs/tracing/auto/langgraph' },
-                  { title: 'LlamaIndex', href: '/docs/tracing/auto/llamaindex' },
-                  { title: 'LlamaIndex Workflows', href: '/docs/tracing/auto/llamaindex-workflows' },
-                  { title: 'LiteLLM', href: '/docs/tracing/auto/litellm' },
-                  { title: 'CrewAI', href: '/docs/tracing/auto/crewai' },
-                  { title: 'AutoGen', href: '/docs/tracing/auto/autogen' },
-                  { title: 'Haystack', href: '/docs/tracing/auto/haystack' },
-                  { title: 'DSPy', href: '/docs/tracing/auto/dspy' },
-                  { title: 'OpenAI Agents', href: '/docs/tracing/auto/openai_agents' },
-                  { title: 'Smol Agents', href: '/docs/tracing/auto/smol_agents' },
-                  { title: 'Instructor', href: '/docs/tracing/auto/instructor' },
-                  { title: 'PromptFlow', href: '/docs/tracing/auto/promptflow' },
-                  { title: 'Guardrails', href: '/docs/tracing/auto/guardrails' },
-                  { title: 'MCP', href: '/docs/tracing/auto/mcp' },
-                  { title: 'Mastra', href: '/docs/tracing/auto/mastra' },
-                  { title: 'Vercel AI SDK', href: '/docs/tracing/auto/vercel' },
-                ]
-              },
-              {
-                title: 'Voice & Realtime',
-                items: [
-                  { title: 'LiveKit', href: '/docs/tracing/auto/livekit' },
-                  { title: 'Pipecat', href: '/docs/tracing/auto/pipecat' },
-                ]
-              },
-              {
-                title: 'Java',
-                items: [
-                  { title: 'Overview', href: '/docs/tracing/auto/java' },
-                  { title: 'Spring Boot', href: '/docs/tracing/auto/spring-boot' },
-                  { title: 'OpenAI', href: '/docs/tracing/auto/java/openai' },
-                  { title: 'Anthropic', href: '/docs/tracing/auto/java/anthropic' },
-                  { title: 'AWS Bedrock', href: '/docs/tracing/auto/java/bedrock' },
-                  { title: 'Cohere', href: '/docs/tracing/auto/java/cohere' },
-                  { title: 'Pinecone', href: '/docs/tracing/auto/java/pinecone' },
-                  { title: 'LLM Providers', href: '/docs/tracing/auto/java/llm-providers' },
-                  { title: 'Vector Databases', href: '/docs/tracing/auto/java/vector-databases' },
-                  { title: 'Frameworks', href: '/docs/tracing/auto/java/frameworks' },
-                ]
-              },
-              {
-                title: 'Other',
-                items: [
-                  { title: 'n8n', href: '/docs/integrations/traceai/n8n' },
-                ]
-              },
+              { title: 'Filters', href: '/docs/observe/reference/filters' },
+              { title: 'Export and endpoints', href: '/docs/observe/reference/export-formats' },
+              { title: 'traceAI', href: '/docs/observe/concepts/traceai' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'No traces appear', href: '/docs/observe/troubleshooting/no-traces-appearing' },
+              { title: 'Missing spans or fields', href: '/docs/observe/troubleshooting/missing-attributes' },
+              { title: 'Traces are noisy or incomplete', href: '/docs/observe/troubleshooting/noisy-or-incomplete-traces' },
+              { title: 'Dashboard numbers look wrong', href: '/docs/observe/troubleshooting/dashboard-numbers-look-wrong' },
+              { title: 'Alerts not firing', href: '/docs/observe/troubleshooting/alerts-did-not-fire' },
             ]
           },
         ]
@@ -475,20 +689,40 @@ export const tabNavigation: NavTab[] = [
           {
             title: 'Concepts',
             items: [
-              { title: 'Understanding Optimization', href: '/docs/optimization/concepts/concept' },
-              { title: 'Bayesian Search', href: '/docs/optimization/optimizers/bayesian-search' },
-              { title: 'Meta-Prompt', href: '/docs/optimization/optimizers/meta-prompt' },
-              { title: 'ProTeGi', href: '/docs/optimization/optimizers/protegi' },
-              { title: 'PromptWizard', href: '/docs/optimization/optimizers/promptwizard' },
-              { title: 'GEPA', href: '/docs/optimization/optimizers/gepa' },
-              { title: 'Random Search', href: '/docs/optimization/optimizers/random-search' },
+              { title: 'Understanding optimization', href: '/docs/optimization/concepts/understanding-optimization' },
+              { title: 'Choosing an optimizer', href: '/docs/optimization/concepts/choosing-an-optimizer' },
             ]
           },
           {
-            title: 'Features',
+            title: 'Guides',
             items: [
-              { title: 'Using Python SDK', href: '/docs/optimization/features/using-python-sdk' },
-              { title: 'Using Platform', href: '/docs/optimization/features/using-platform' },
+              { title: 'Run an optimization', href: '/docs/optimization/guides/run-an-optimization' },
+              { title: 'Read optimization results', href: '/docs/optimization/guides/read-optimization-results' },
+              { title: 'Optimize from the SDK', href: '/docs/optimization/guides/optimize-from-the-sdk' },
+            ]
+          },
+          {
+            title: 'Reference',
+            items: [
+              {
+                title: 'Optimizers',
+                items: [
+                  { title: 'Overview', href: '/docs/optimization/reference/optimizers' },
+                  { title: 'Random Search', href: '/docs/optimization/reference/optimizers/random-search' },
+                  { title: 'Bayesian Search', href: '/docs/optimization/reference/optimizers/bayesian-search' },
+                  { title: 'ProTeGi', href: '/docs/optimization/reference/optimizers/protegi' },
+                  { title: 'Meta-Prompt', href: '/docs/optimization/reference/optimizers/meta-prompt' },
+                  { title: 'PromptWizard', href: '/docs/optimization/reference/optimizers/promptwizard' },
+                  { title: 'GEPA', href: '/docs/optimization/reference/optimizers/gepa' },
+                ]
+              },
+              { title: 'SDK & API', href: '/docs/optimization/reference/sdk-api' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'Optimization FAQ & fixes', href: '/docs/optimization/troubleshooting' },
             ]
           },
         ]
@@ -501,20 +735,33 @@ export const tabNavigation: NavTab[] = [
           {
             title: 'Concepts',
             items: [
-              { title: 'Prompt Engineering', href: '/docs/prompt/concepts/prompt-engineering' },
               { title: 'Understanding Prompts', href: '/docs/prompt/concepts/understanding-prompts' },
-              { title: 'Versions and Labels', href: '/docs/prompt/concepts/versions-and-labels' },
+              { title: 'Versions & Labels', href: '/docs/prompt/concepts/versions-and-labels' },
+              { title: 'Prompt Engineering', href: '/docs/prompt/concepts/prompt-engineering' },
             ]
           },
           {
-            title: 'Features',
+            title: 'Guides',
             items: [
-              { title: 'Create Prompt from Scratch', href: '/docs/prompt/features/create-from-scratch' },
-              { title: 'Create from Existing Template', href: '/docs/prompt/features/create-from-template' },
-              { title: 'Create with AI', href: '/docs/prompt/features/create-with-ai' },
-              { title: 'Prompt Workbench Using SDK', href: '/docs/prompt/features/sdk' },
-              { title: 'Linked Traces', href: '/docs/prompt/features/linked-traces' },
-              { title: 'Manage Folders', href: '/docs/prompt/features/folders' },
+              { title: 'Create a prompt', href: '/docs/prompt/guides/create-a-prompt' },
+              { title: 'Run a prompt', href: '/docs/prompt/guides/run-a-prompt' },
+              { title: 'Commit & compare versions', href: '/docs/prompt/guides/commit-and-compare-versions' },
+              { title: 'Evaluate prompt outputs', href: '/docs/prompt/guides/evaluate-prompt-outputs' },
+              { title: 'Track prompt performance', href: '/docs/prompt/guides/track-prompt-performance' },
+              { title: 'Organize prompts in folders', href: '/docs/prompt/guides/organize-prompts-in-folders' },
+            ]
+          },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'Model configuration', href: '/docs/prompt/reference/model-configuration' },
+              { title: 'SDK & API', href: '/docs/prompt/reference/sdk-api' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'Prompt FAQ & fixes', href: '/docs/prompt/troubleshooting' },
             ]
           },
         ]
@@ -527,41 +774,36 @@ export const tabNavigation: NavTab[] = [
           {
             title: 'Concepts',
             items: [
-              { title: 'Use Cases', href: '/docs/protect/concepts/concept' },
+              { title: 'Understanding Protect', href: '/docs/protect/concepts/understanding-protect' },
             ]
           },
           {
-            title: 'Features',
+            title: 'Guides',
             items: [
-              { title: 'Run Protect via SDK', href: '/docs/protect/features/run-protect' },
+              { title: 'Turn on a guardrail', href: '/docs/protect/guides/turn-on-a-guardrail' },
+              { title: 'Test a guardrail', href: '/docs/protect/guides/test-a-guardrail' },
+              { title: 'Review guardrail activity', href: '/docs/protect/guides/review-guardrail-activity' },
+              { title: 'Run Protect from the SDK', href: '/docs/protect/guides/run-protect-from-the-sdk' },
+            ]
+          },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'Guardrail checks', href: '/docs/protect/reference/guardrail-checks' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'Guardrail changes not taking effect', href: '/docs/protect/troubleshooting/guardrail-changes-not-taking-effect' },
+              { title: 'Guardrail fires on the wrong requests', href: '/docs/protect/troubleshooting/guardrail-fires-on-the-wrong-requests' },
+              { title: 'Protect SDK rejects an input', href: '/docs/protect/troubleshooting/protect-sdk-rejects-an-input' },
             ]
           },
         ]
       },
       {
-        group: 'Prototype',
-        icon: 'flask',
-        items: [
-          { title: 'Overview', href: '/docs/prototype' },
-          {
-            title: 'Concepts',
-            items: [
-              { title: 'Understanding Prototype', href: '/docs/prototype/concepts/understanding-prototype' },
-              { title: 'Versions and Runs', href: '/docs/prototype/concepts/versions-and-runs' },
-            ]
-          },
-          {
-            title: 'Features',
-            items: [
-              { title: 'Set Up Prototype', href: '/docs/prototype/features/set-up-prototype' },
-              { title: 'Evals', href: '/docs/prototype/features/evals' },
-              { title: 'Choose Winner', href: '/docs/prototype/features/choose-winner' },
-            ]
-          },
-        ]
-      },
-      {
-        group: 'Resources',
+        group: 'RBAC',
         icon: 'book',
         items: [
           { title: 'Admin & Settings', href: '/docs/admin-settings' },
@@ -576,11 +818,19 @@ export const tabNavigation: NavTab[] = [
               { title: 'AI Providers', href: '/docs/admin-settings/ai-providers' },
               { title: 'Integrations', href: '/docs/admin-settings/integrations' },
               { title: 'Usage Summary', href: '/docs/admin-settings/usage-summary' },
-              { title: 'Billing & Pricing', href: '/docs/admin-settings/billing-pricing' },
             ]
           },
           { title: 'Roles & Permissions', href: '/docs/roles-and-permissions' },
-          { title: 'Installation', href: '/docs/installation' },
+          {
+            title: 'Billing',
+            items: [
+              { title: 'Overview', href: '/docs/billing' },
+              { title: 'What you are billed for', href: '/docs/billing/concepts/what-you-are-billed-for' },
+              { title: 'Pricing', href: '/docs/billing/reference/pricing' },
+              { title: 'Manage your plan', href: '/docs/billing/guides/manage-your-plan' },
+              { title: 'Control spend', href: '/docs/billing/guides/control-spend' },
+            ]
+          },
           { title: 'FAQ', href: '/docs/faq' },
         ]
       },
@@ -592,28 +842,143 @@ export const tabNavigation: NavTab[] = [
           {
             title: 'Concepts',
             items: [
-              { title: 'Agent Definition', href: '/docs/simulation/concepts/agent-definition' },
+              { title: 'Understanding Simulation', href: '/docs/simulation/concepts/understanding-simulation' },
               { title: 'Scenarios', href: '/docs/simulation/concepts/scenarios' },
               { title: 'Personas', href: '/docs/simulation/concepts/personas' },
-              { title: 'Global Nodes', href: '/docs/simulation/concepts/global-nodes' },
+              { title: 'Runs & results', href: '/docs/simulation/concepts/runs-and-results' },
+              { title: 'Replay', href: '/docs/simulation/concepts/replay' },
+              { title: 'Optimization', href: '/docs/simulation/concepts/optimization' },
             ]
           },
           {
-            title: 'Features',
+            title: 'Guides',
             items: [
-              { title: 'Run Voice Simulation', href: '/docs/simulation/features/run-simulation' },
-              { title: 'Chat Simulation Using SDK', href: '/docs/simulation/features/simulation-using-sdk' },
+              { title: 'Create scenarios', href: '/docs/simulation/guides/create-scenarios' },
+              { title: 'Create personas', href: '/docs/simulation/guides/create-personas' },
               {
-                title: 'Replay',
+                title: 'Explore scenarios',
                 items: [
-                  { title: 'Chat Replay', href: '/docs/simulation/features/observe-to-simulate' },
-                  { title: 'Voice Replay', href: '/docs/simulation/features/voice-replay' },
+                  { title: 'Overview', href: '/docs/simulation/guides/explore-scenarios' },
+                  { title: 'Explore scenario graph', href: '/docs/simulation/guides/explore-scenarios/scenario-graph' },
+                  { title: 'Add rows', href: '/docs/simulation/guides/explore-scenarios/add-rows' },
+                  { title: 'Add columns', href: '/docs/simulation/guides/explore-scenarios/add-columns' },
                 ]
               },
-              { title: 'Prompt Simulation', href: '/docs/simulation/features/prompt-simulation' },
-              { title: 'Evaluate Tool Calling', href: '/docs/simulation/features/evaluate-tool-calling' },
-              { title: 'View Results', href: '/docs/simulation/features/view-results' },
-              { title: 'Fix My Agent', href: '/docs/simulation/features/fix-my-agent' },
+              {
+                title: 'Running simulations',
+                items: [
+                  { title: 'Create a simulation', href: '/docs/simulation/guides/create-simulation' },
+                  { title: 'Run a voice simulation', href: '/docs/simulation/guides/run-voice-simulation' },
+                  { title: 'Run a chat simulation', href: '/docs/simulation/guides/run-chat-simulation' },
+                  { title: 'Simulate a prompt', href: '/docs/simulation/guides/prompt-simulation' },
+                ]
+              },
+              {
+                title: 'Evaluations in simulation',
+                items: [
+                  { title: 'Edit evals in a simulation', href: '/docs/simulation/guides/edit-evals' },
+                  { title: 'Evaluate tool calls', href: '/docs/simulation/guides/evaluate-tool-calls' },
+                ]
+              },
+              {
+                title: 'Replay simulations',
+                items: [
+                  { title: 'Replay chat sessions', href: '/docs/simulation/guides/replay-chat' },
+                  { title: 'Replay voice calls', href: '/docs/simulation/guides/replay-voice' },
+                ]
+              },
+              {
+                title: 'Explore results',
+                items: [
+                  { title: 'Overview', href: '/docs/simulation/guides/explore-results' },
+                  { title: 'Calls & transcripts', href: '/docs/simulation/guides/explore-results/calls-and-transcripts' },
+                  { title: 'Analytics & metrics', href: '/docs/simulation/guides/explore-results/analytics' },
+                ]
+              },
+              {
+                title: 'Optimize using simulate',
+                items: [
+                  { title: 'Running optimizations', href: '/docs/simulation/guides/running-optimizations' },
+                  { title: 'Optimization runs', href: '/docs/simulation/guides/optimization-runs' },
+                ]
+              },
+            ]
+          },
+          {
+            title: 'References',
+            items: [
+              { title: 'Built-in personas', href: '/docs/simulation/reference/built-in-personas' },
+              { title: 'Voice providers', href: '/docs/simulation/reference/voice-providers' },
+              { title: 'Call metrics', href: '/docs/simulation/reference/call-metrics' },
+              { title: 'SDK & API', href: '/docs/simulation/reference/sdk-api' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'Simulation FAQ & fixes', href: '/docs/simulation/troubleshooting' },
+            ]
+          },
+        ]
+      },
+      {
+        group: 'Environments',
+        icon: 'layers',
+        items: [
+          { title: 'Overview', href: '/docs/environments' },
+          { title: 'Quickstart', href: '/docs/environments/quickstart' },
+          {
+            title: 'Concepts',
+            items: [
+              { title: 'Understanding Environments', href: '/docs/environments/concepts/understanding-environments' },
+              { title: 'Ready environments', href: '/docs/environments/concepts/ready-environments' },
+              { title: 'Agents & versions', href: '/docs/environments/concepts/agents-and-versions' },
+              { title: 'Contracts', href: '/docs/environments/concepts/contracts' },
+              { title: 'Scenarios & Trials', href: '/docs/environments/concepts/scenarios-and-trials' },
+              { title: 'Chat orchestration', href: '/docs/environments/concepts/chat-orchestration' },
+              { title: 'Epoch', href: '/docs/environments/concepts/epoch' },
+            ]
+          },
+          {
+            title: 'Guides',
+            items: [
+              { title: 'Connect your agent', href: '/docs/environments/guides/connect-your-agent' },
+              { title: 'Build an environment', href: '/docs/environments/guides/build-an-environment' },
+              { title: 'Review the design', href: '/docs/environments/guides/review-the-design' },
+              { title: 'Use a ready environment with your agent', href: '/docs/environments/guides/use-a-ready-environment-with-your-agent' },
+              { title: 'Customize a ready environment', href: '/docs/environments/guides/customize-a-ready-environment' },
+              { title: 'Review the contract', href: '/docs/environments/guides/review-the-contract' },
+              { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
+              { title: 'Review and save changes', href: '/docs/environments/guides/review-and-save-changes' },
+              { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
+              { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
+              { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
+              { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
+              { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
+              { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
+              { title: 'Environment history', href: '/docs/environments/guides/environment-history' },
+              { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
+              { title: 'Read sandbox logs', href: '/docs/environments/guides/read-sandbox-logs' },
+              { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
+              { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
+              { title: 'Manage agent versions', href: '/docs/environments/guides/manage-agent-versions' },
+              { title: 'Sync a hosted agent', href: '/docs/environments/guides/sync-a-hosted-agent' },
+            ]
+          },
+          {
+            title: 'References',
+            items: [
+              { title: 'Supported agents', href: '/docs/environments/reference/supported-agents' },
+              { title: 'Ready environment catalog', href: '/docs/environments/reference/ready-environment-catalog' },
+              { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
+              { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
+              { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'Environment FAQ & fixes', href: '/docs/environments/troubleshooting' },
             ]
           },
         ]
@@ -627,92 +992,7 @@ export const tabNavigation: NavTab[] = [
     groups: [
       {
         group: 'Integrations',
-        items: [
-          { title: 'Overview', href: '/docs/integrations' },
-          {
-            title: 'LLM Providers',
-            items: [
-              { title: 'OpenAI', href: '/docs/integrations/traceai/openai' },
-              { title: 'Anthropic', href: '/docs/integrations/traceai/anthropic' },
-              { title: 'AWS Bedrock', href: '/docs/integrations/traceai/bedrock' },
-              { title: 'Vertex AI', href: '/docs/integrations/traceai/vertexai' },
-              { title: 'Google GenAI', href: '/docs/integrations/traceai/google_genai' },
-              { title: 'Google ADK', href: '/docs/integrations/traceai/google_adk' },
-              { title: 'Groq', href: '/docs/integrations/traceai/groq' },
-              { title: 'MistralAI', href: '/docs/integrations/traceai/mistralai' },
-              { title: 'Together AI', href: '/docs/integrations/traceai/togetherai' },
-              { title: 'Ollama', href: '/docs/integrations/traceai/ollama' },
-              { title: 'Portkey', href: '/docs/integrations/traceai/portkey' },
-            ]
-          },
-          {
-            title: 'Frameworks & Agents',
-            items: [
-              { title: 'LangChain', href: '/docs/integrations/traceai/langchain' },
-              { title: 'LangGraph', href: '/docs/integrations/traceai/langgraph' },
-              { title: 'LlamaIndex', href: '/docs/integrations/traceai/llamaindex' },
-              { title: 'LlamaIndex Workflows', href: '/docs/integrations/traceai/llamaindex-workflows' },
-              { title: 'LiteLLM', href: '/docs/integrations/traceai/litellm' },
-              { title: 'CrewAI', href: '/docs/integrations/traceai/crewai' },
-              { title: 'AutoGen', href: '/docs/integrations/traceai/autogen' },
-              { title: 'Haystack', href: '/docs/integrations/traceai/haystack' },
-              { title: 'DSPy', href: '/docs/integrations/traceai/dspy' },
-              { title: 'OpenAI Agents', href: '/docs/integrations/traceai/openai_agents' },
-              { title: 'Smol Agents', href: '/docs/integrations/traceai/smol_agents' },
-              { title: 'Instructor', href: '/docs/integrations/traceai/instructor' },
-              { title: 'PromptFlow', href: '/docs/integrations/traceai/promptflow' },
-              { title: 'Guardrails', href: '/docs/integrations/traceai/guardrails' },
-              { title: 'MCP', href: '/docs/integrations/traceai/mcp' },
-              { title: 'Mastra', href: '/docs/integrations/traceai/mastra' },
-              { title: 'Vercel AI SDK', href: '/docs/integrations/traceai/vercel' },
-            ]
-          },
-          {
-            title: 'Voice & Realtime',
-            items: [
-              { title: 'LiveKit', href: '/docs/integrations/traceai/livekit' },
-              { title: 'Pipecat', href: '/docs/integrations/traceai/pipecat' },
-            ]
-          },
-          {
-            title: 'Java',
-            items: [
-              { title: 'Overview', href: '/docs/integrations/traceai/java' },
-              { title: 'Spring Boot', href: '/docs/integrations/traceai/spring-boot' },
-              { title: 'OpenAI', href: '/docs/integrations/traceai/java/openai' },
-              { title: 'Anthropic', href: '/docs/integrations/traceai/java/anthropic' },
-              { title: 'AWS Bedrock', href: '/docs/integrations/traceai/java/bedrock' },
-              { title: 'Cohere', href: '/docs/integrations/traceai/java/cohere' },
-              { title: 'Pinecone', href: '/docs/integrations/traceai/java/pinecone' },
-              { title: 'LLM Providers', href: '/docs/integrations/traceai/java/llm-providers' },
-              { title: 'Vector Databases', href: '/docs/integrations/traceai/java/vector-databases' },
-              { title: 'Frameworks', href: '/docs/integrations/traceai/java/frameworks' },
-            ]
-          },
-          {
-            title: 'Other',
-            items: [
-              { title: 'n8n', href: '/docs/integrations/traceai/n8n' },
-            ]
-          },
-          {
-            title: 'Import Traces',
-            items: [
-              { title: 'Langfuse', href: '/docs/integrations/import/langfuse' },
-            ]
-          },
-          {
-            title: 'Export & Alerts',
-            items: [
-              { title: 'Datadog', href: '/docs/integrations/export/datadog' },
-              { title: 'PostHog', href: '/docs/integrations/export/posthog' },
-              { title: 'Mixpanel', href: '/docs/integrations/export/mixpanel' },
-              { title: 'PagerDuty', href: '/docs/integrations/export/pagerduty' },
-              { title: 'Cloud Storage', href: '/docs/integrations/export/cloud-storage' },
-              { title: 'Message Queues', href: '/docs/integrations/export/message-queues' },
-            ]
-          },
-        ]
+        items: integrationNavigation
       }
     ]
   },
@@ -722,217 +1002,165 @@ export const tabNavigation: NavTab[] = [
     href: '/docs/cookbook',
     groups: [
       {
-        group: 'Cookbooks',
+        group: 'Get Started',
+        icon: 'rocket',
         items: [
           { title: 'Overview', href: '/docs/cookbook' },
+          { title: 'Your First Evaluation', href: '/docs/cookbook/quickstart/first-eval' },
+          { title: 'Dataset Management', href: '/docs/cookbook/quickstart/dataset-management' },
+          { title: 'Dataset SDK Batch Eval', href: '/docs/cookbook/quickstart/batch-eval' },
+          { title: 'Evaluator SDK Basics', href: '/docs/cookbook/using-futureagi-evals' },
+          { title: 'Datasets with the SDK', href: '/docs/cookbook/using-futureagi-dataset' },
+          { title: 'Knowledge Base SDK', href: '/docs/cookbook/using-futureagi-kb' },
+          { title: 'Protect Rules SDK', href: '/docs/cookbook/using-futureagi-protect' },
+          { title: 'Self-Hosted Docker Compose', href: '/docs/cookbook/self-hosting/docker-compose-quickstart' },
           {
-            title: 'Quickstart',
-            icon: 'rocket',
+            title: 'Production & CI/CD',
             items: [
-              {
-                title: 'Evaluation',
-                items: [
-                  { title: 'Running Your First Eval', href: '/docs/cookbook/quickstart/first-eval' },
-                  { title: 'Custom Eval Metrics: Write Your Own Evaluation Criteria', href: '/docs/cookbook/quickstart/custom-eval-metrics' },
-                  { title: 'Hallucination Detection with Faithfulness & Groundedness', href: '/docs/cookbook/quickstart/hallucination-detection' },
-                  { title: 'RAG Pipeline Evaluation: Debug Retrieval vs Generation', href: '/docs/cookbook/quickstart/rag-evaluation' },
-                  { title: 'Multimodal Evaluation: Images, Audio, and PDF', href: '/docs/cookbook/quickstart/multimodal-eval' },
-                  { title: 'Tone, Toxicity, and Bias Detection Evals', href: '/docs/cookbook/quickstart/tone-toxicity-bias-eval' },
-                  { title: 'Evaluate Customer Agent Conversations', href: '/docs/cookbook/quickstart/conversation-eval' },
-                  { title: 'Dataset SDK: Upload, Evaluate, and Download Results', href: '/docs/cookbook/quickstart/batch-eval' },
-                  { title: 'Async Evaluations for Large-Scale Testing', href: '/docs/cookbook/quickstart/async-batch-eval' },
-                  { title: 'Text-to-SQL Evaluation', href: '/docs/cookbook/quickstart/text-to-sql-eval' },
-                ]
-              },
-              {
-                title: 'Simulation',
-                items: [
-                  { title: 'Chat Simulation: Run Multi-Persona Conversations via SDK', href: '/docs/cookbook/quickstart/chat-simulation-personas' },
-                  { title: 'Voice Simulation: Define Agents, Personas, and Run Call Tests', href: '/docs/cookbook/quickstart/voice-simulation' },
-                  { title: 'Tool-Calling Agent Simulation with Tracing', href: '/docs/cookbook/quickstart/tool-calling-simulation' },
-                  { title: 'Simulate from the Prompt Workbench', href: '/docs/cookbook/quickstart/prompt-workbench-simulation' },
-                ]
-              },
-              {
-                title: 'Dataset',
-                items: [
-                  { title: 'Create and Manage Datasets from the Dashboard', href: '/docs/cookbook/quickstart/dataset-management' },
-                  { title: 'Synthetic Data Generation: Create Test Datasets from a Schema', href: '/docs/cookbook/quickstart/synthetic-data-generation' },
-                  { title: 'Annotate Datasets with Human-in-the-Loop Workflows', href: '/docs/cookbook/quickstart/dataset-annotation' },
-                  { title: 'Import Datasets from Hugging Face', href: '/docs/cookbook/quickstart/huggingface-dataset-import' },
-                  { title: 'Dynamic Dataset Columns: Enrich Rows with AI-Generated Data', href: '/docs/cookbook/quickstart/dynamic-dataset-columns' },
-                ]
-              },
-              {
-                title: 'Prompt',
-                items: [
-                  { title: 'Prompt Versioning: Create, Label, and Serve Prompt Versions', href: '/docs/cookbook/quickstart/prompt-versioning' },
-                  { title: 'Prototype and Iterate on LLM Applications', href: '/docs/cookbook/quickstart/prototype-llm-app' },
-                ]
-              },
-              {
-                title: 'Observability',
-                items: [
-                  { title: 'Manual Tracing: Add Custom Spans to Any Application', href: '/docs/cookbook/quickstart/manual-tracing' },
-                  { title: 'Session-Based Observability for Multi-Turn Conversations', href: '/docs/cookbook/quickstart/session-observability' },
-                  { title: 'Monitoring & Alerts: Track LLM Performance and Set Quality Thresholds', href: '/docs/cookbook/quickstart/monitoring-alerts' },
-                  { title: 'Inline Evals in Tracing: Score Every Response as It\'s Generated', href: '/docs/cookbook/quickstart/inline-evals-tracing' },
-                  { title: 'Distributed Tracing: Connect Spans Across Services', href: '/docs/cookbook/quickstart/distributed-tracing' },
-                ]
-              },
-              {
-                title: 'Optimization',
-                items: [
-                  { title: 'Prompt Optimization: Improve a Prompt Automatically', href: '/docs/cookbook/quickstart/prompt-optimization' },
-                  { title: 'Compare Optimization Strategies: ProTeGi, GEPA, and PromptWizard', href: '/docs/cookbook/quickstart/compare-optimizers' },
-                  { title: 'Dataset Optimization: Improve Prompts Directly in Your Dataset', href: '/docs/cookbook/quickstart/dataset-optimization' },
-                ]
-              },
-              {
-                title: 'Protect',
-                items: [
-                  { title: 'Protect: Add Safety Guardrails to LLM Outputs', href: '/docs/cookbook/quickstart/protect-guardrails' },
-                ]
-              },
-              {
-                title: 'Knowledge Base',
-                items: [
-                  { title: 'Knowledge Base: Upload Documents and Query with the SDK', href: '/docs/cookbook/quickstart/knowledge-base' },
-                ]
-              },
-              {
-                title: 'Experimentation',
-                items: [
-                  { title: 'Experimentation: Compare Prompts and Models on a Dataset', href: '/docs/cookbook/quickstart/experimentation-compare-prompts' },
-                  { title: 'Evaluation-Driven Development: Score Every Prompt Change Before Shipping', href: '/docs/cookbook/quickstart/eval-driven-dev' },
-                  { title: 'CI/CD Eval Pipeline: Automate Quality Gates in GitHub Actions', href: '/docs/cookbook/quickstart/cicd-eval-pipeline' },
-                ]
-              },
-            ]
-          },
-          {
-            title: 'Use Cases',
-            icon: 'flask',
-            items: [
-              { title: 'Test and Fix Your Chat Agent with Simulated Conversations', href: '/docs/cookbook/use-cases/end-to-end-agent-testing' },
-              { title: 'Monitor LLM Quality in Production and Catch Regressions', href: '/docs/cookbook/use-cases/production-quality-monitoring' },
-            ]
-          },
-          {
-            title: 'Falcon AI',
-            icon: 'rocket',
-            items: [
-              { title: 'End-to-End with Falcon AI: Trace → Debug → Evaluate → Dataset → Fix in One Workflow', href: '/docs/cookbook/falcon-ai/end-to-end' },
-              { title: 'Context-Aware Trace Debugging with Falcon AI', href: '/docs/cookbook/falcon-ai/context-aware-debugging' },
-              { title: 'Building Golden Datasets from Production Traces with Falcon AI', href: '/docs/cookbook/falcon-ai/eval-datasets-from-traces' },
-            ]
-          },
-          {
-            title: 'Agent Command Center',
-            icon: 'server',
-            items: [
-              { title: 'Cut LLM Costs 80% With Semantic Caching', href: '/docs/cookbook/command-center/semantic-caching' },
-            ]
-          },
-          {
-            title: 'MCP Server',
-            icon: 'plug',
-            items: [
-              { title: 'Debug LLM Traces From Your IDE Using Natural Language MCP Queries', href: '/docs/cookbook/mcp/debug-traces-from-ide' },
-            ]
-          },
-          {
-            title: 'Evaluation',
-            icon: 'check-double',
-            items: [
-              { title: "Building an Eval Correction Loop: Teaching Your Evaluator What 'Good' Means for Your Domain", href: '/docs/cookbook/evaluation/eval-correction-loop' },
-            ]
-          },
-          {
-            title: 'Self-Hosting',
-            icon: 'box',
-            items: [
-              { title: 'Deploy the Full Open-Source AI Stack Locally With Docker Compose in 5 Minutes', href: '/docs/cookbook/self-hosting/docker-compose-quickstart' },
-            ]
-          },
-          {
-            title: 'Getting Started',
-            icon: 'zap',
-            items: [
-              { title: 'Using FutureAGI Evals', href: '/docs/cookbook/using-futureagi-evals' },
-              { title: 'Using FutureAGI Protect', href: '/docs/cookbook/using-futureagi-protect' },
-              { title: 'Using FutureAGI Dataset', href: '/docs/cookbook/using-futureagi-dataset' },
-              { title: 'Using FutureAGI KB', href: '/docs/cookbook/using-futureagi-kb' },
-            ]
-          },
-          {
-            title: 'Integrations',
-            icon: 'plug',
-            items: [
-              { title: 'Portkey Integration', href: '/docs/cookbook/portkey-integration' },
-              { title: 'LangChain/LangGraph', href: '/docs/cookbook/langchain-langgraph' },
-              { title: 'LlamaIndex PDF RAG', href: '/docs/cookbook/llamaindex-pdf-rag' },
-              { title: 'CrewAI Research Team', href: '/docs/cookbook/crewai-research-team' },
-              { title: 'MongoDB', href: '/docs/cookbook/mongodb' },
-            ]
-          },
-          {
-            title: 'Evaluation',
-            icon: 'chart',
-            items: [
-              { title: 'Meeting Summarization', href: '/docs/cookbook/meeting-summarization' },
-              { title: 'AI SDR Evaluation', href: '/docs/cookbook/ai-sdr' },
-              { title: 'AI Agents Evaluation', href: '/docs/cookbook/ai-agents' },
-              { title: 'Image Evaluation', href: '/docs/cookbook/image-evaluation' },
-            ]
-          },
-          {
-            title: 'Observability',
-            icon: 'eye',
-            items: [
-              { title: 'Implement Observability', href: '/docs/cookbook/observability' },
-              { title: 'Text-to-SQL Evaluation', href: '/docs/cookbook/text-to-sql' },
-            ]
-          },
-          {
-            title: 'RAG',
-            icon: 'search',
-            items: [
-              { title: 'RAG with LangChain', href: '/docs/cookbook/rag-langchain' },
-              { title: 'Evaluate RAG Apps', href: '/docs/cookbook/evaluate-rag' },
-              { title: 'Trustworthy RAG Chatbots', href: '/docs/cookbook/trustworthy-rag' },
-              { title: 'Decrease RAG Hallucination', href: '/docs/cookbook/decrease-hallucination' },
-            ]
-          },
-          {
-            title: 'Optimization',
-            icon: 'gauge',
-            items: [
-              { title: 'End-to-End Prompt Optimization', href: '/docs/cookbook/end-to-end-optimization' },
-              { title: 'Basic Prompt Optimization', href: '/docs/cookbook/basic-optimization' },
-              { title: 'GEPA Optimization', href: '/docs/cookbook/gepa-optimization' },
-              { title: 'Eval Metrics for Optimization', href: '/docs/cookbook/eval-metrics-optimization' },
-              { title: 'Compare Strategies', href: '/docs/cookbook/compare-optimization' },
-              { title: 'Import Datasets', href: '/docs/cookbook/import-datasets' },
-            ]
-          },
-          {
-            title: 'Simulate',
-            icon: 'play',
-            items: [
-              { title: 'Chat Simulation with Fix My Agent', href: '/docs/cookbook/chat-simulation-fix-agent' },
-              { title: 'Simulate SDK Demo', href: '/docs/cookbook/simulate-sdk' },
-            ]
-          },
-          {
-            title: 'Error Feed',
-            icon: 'compass',
-            items: [
-              { title: 'Error Feed with Google ADK', href: '/docs/cookbook/error-feed/google-adk-multi-agent' },
+              { title: 'Monitoring and Alerts', href: '/docs/cookbook/quickstart/monitoring-alerts' },
+              { title: 'Production Quality Monitoring', href: '/docs/cookbook/use-cases/production-quality-monitoring' },
+              { title: 'Protect Safety Guardrails', href: '/docs/cookbook/quickstart/protect-guardrails' },
+              { title: 'CI/CD Eval Pipeline', href: '/docs/cookbook/quickstart/cicd-eval-pipeline' },
+              { title: 'Evaluation-Driven Development', href: '/docs/cookbook/quickstart/eval-driven-dev' },
             ]
           },
         ]
-      }
+      },
+      {
+        group: 'Use Cases',
+        icon: 'flask',
+        items: [
+          { title: 'Overview', href: '/docs/cookbook/use-cases' },
+          {
+            title: 'Chat & Support Agents',
+            collapsible: true,
+            items: [
+              { title: 'Multi-Turn Conversation Eval', href: '/docs/cookbook/quickstart/conversation-eval' },
+              { title: 'Session-Based Observability', href: '/docs/cookbook/quickstart/session-observability' },
+              { title: 'LangGraph Agent Observability', href: '/docs/cookbook/observe-langgraph-agent-and-obtain-insights' },
+              { title: 'Chat Simulation with Personas', href: '/docs/cookbook/quickstart/chat-simulation-personas' },
+              { title: 'Chat Simulation & Debug Failures', href: '/docs/cookbook/chat-simulation-fix-agent' },
+              { title: 'Prompt Workbench Simulation', href: '/docs/cookbook/quickstart/prompt-workbench-simulation' },
+              { title: 'End-to-End Agent Testing', href: '/docs/cookbook/use-cases/end-to-end-agent-testing' },
+            ]
+          },
+          {
+            title: 'RAG & Document Q&A',
+            collapsible: true,
+            items: [
+              { title: 'RAG Evaluation', href: '/docs/cookbook/quickstart/rag-evaluation' },
+              { title: 'Hallucination Detection', href: '/docs/cookbook/quickstart/hallucination-detection' },
+              { title: 'Evaluating RAG Applications', href: '/docs/cookbook/evaluate-rag' },
+              { title: 'RAG Chatbot Trustworthiness', href: '/docs/cookbook/trustworthy-rag' },
+              { title: 'Decrease RAG Hallucinations', href: '/docs/cookbook/decrease-hallucination' },
+              { title: 'LangChain RAG Evaluation', href: '/docs/cookbook/rag-langchain' },
+              { title: 'LlamaIndex PDF RAG Chatbot', href: '/docs/cookbook/llamaindex-pdf-rag' },
+              { title: 'MongoDB Atlas RAG Chatbot', href: '/docs/cookbook/mongodb' },
+              { title: 'Knowledge Base', href: '/docs/cookbook/quickstart/knowledge-base' },
+            ]
+          },
+          {
+            title: 'Voice Agents',
+            collapsible: true,
+            items: [
+              { title: 'Voice Simulation', href: '/docs/cookbook/quickstart/voice-simulation' },
+              { title: 'Voice Agent Simulate SDK', href: '/docs/cookbook/simulate-sdk' },
+            ]
+          },
+          {
+            title: 'Multi-Agent & Tool Use',
+            collapsible: true,
+            items: [
+              { title: 'CrewAI Research Team', href: '/docs/cookbook/crewai-research-team' },
+              { title: 'Google ADK Error Feed', href: '/docs/cookbook/error-feed/google-adk-multi-agent' },
+              { title: 'Tool-Calling Agent Simulation', href: '/docs/cookbook/quickstart/tool-calling-simulation' },
+              { title: 'Agent Function Calling Eval', href: '/docs/cookbook/ai-agents' },
+              { title: 'LangChain & LangGraph Observability', href: '/docs/cookbook/langchain-langgraph' },
+            ]
+          },
+          {
+            title: 'Content & Multimodal',
+            collapsible: true,
+            items: [
+              { title: 'Meeting Summarization Eval', href: '/docs/cookbook/meeting-summarization' },
+              { title: 'AI SDR Outreach Eval', href: '/docs/cookbook/ai-sdr' },
+              { title: 'Image Evaluation', href: '/docs/cookbook/image-evaluation' },
+              { title: 'Multimodal Evaluation', href: '/docs/cookbook/quickstart/multimodal-eval' },
+              { title: 'Tone, Toxicity & Bias Evals', href: '/docs/cookbook/quickstart/tone-toxicity-bias-eval' },
+            ]
+          },
+          {
+            title: 'Text-to-SQL',
+            collapsible: true,
+            items: [
+              { title: 'Text-to-SQL Evaluation', href: '/docs/cookbook/quickstart/text-to-sql-eval' },
+              { title: 'Text-to-SQL Agent', href: '/docs/cookbook/text-to-sql' },
+            ]
+          },
+        ]
+      },
+      {
+        group: 'Platform',
+        icon: 'server',
+        items: [
+          { title: 'Overview', href: '/docs/cookbook/platform' },
+          {
+            title: 'Tracing & Debugging',
+            collapsible: true,
+            items: [
+              { title: 'Instrument and Verify', href: '/docs/cookbook/quickstart/instrument-and-verify' },
+              { title: 'Instrument and Verify a Voice Agent', href: '/docs/cookbook/quickstart/instrument-and-verify-voice' },
+              { title: 'Manual Tracing', href: '/docs/cookbook/quickstart/manual-tracing' },
+              { title: 'Distributed Tracing', href: '/docs/cookbook/quickstart/distributed-tracing' },
+              { title: 'A2A Multi-Agent Tracing', href: '/docs/cookbook/quickstart/a2a-multi-agent-trace' },
+              { title: 'Inline Evals in Tracing', href: '/docs/cookbook/quickstart/inline-evals-tracing' },
+              { title: 'Compare OpenAI-Compatible Providers', href: '/docs/cookbook/quickstart/compare-compatible-providers' },
+              { title: 'Portkey Integration', href: '/docs/cookbook/portkey-integration' },
+              { title: 'Debug Traces from IDE', href: '/docs/cookbook/mcp/debug-traces-from-ide' },
+              { title: 'Falcon AI Trace Debugging', href: '/docs/cookbook/falcon-ai/context-aware-debugging' },
+              { title: 'Falcon AI End-to-End Workflow', href: '/docs/cookbook/falcon-ai/end-to-end' },
+            ]
+          },
+          {
+            title: 'Evaluation Workflows',
+            collapsible: true,
+            items: [
+              { title: 'Custom Eval Metrics', href: '/docs/cookbook/quickstart/custom-eval-metrics' },
+              { title: 'Async & Batch Evaluations', href: '/docs/cookbook/quickstart/async-batch-eval' },
+              { title: 'Eval Correction Loop', href: '/docs/cookbook/evaluation/eval-correction-loop' },
+              { title: 'Eval Metrics for Optimization', href: '/docs/cookbook/eval-metrics-optimization' },
+              { title: 'Comparing Prompts and Models', href: '/docs/cookbook/quickstart/experimentation-compare-prompts' },
+            ]
+          },
+          {
+            title: 'Datasets',
+            collapsible: true,
+            items: [
+              { title: 'Synthetic Data Generation', href: '/docs/cookbook/quickstart/synthetic-data-generation' },
+              { title: 'Dynamic Dataset Columns', href: '/docs/cookbook/quickstart/dynamic-dataset-columns' },
+              { title: 'Hugging Face Dataset Import', href: '/docs/cookbook/quickstart/huggingface-dataset-import' },
+              { title: 'Dataset Annotation', href: '/docs/cookbook/quickstart/dataset-annotation' },
+              { title: 'Golden Datasets from Traces', href: '/docs/cookbook/falcon-ai/eval-datasets-from-traces' },
+            ]
+          },
+          {
+            title: 'Prompts & Optimization',
+            collapsible: true,
+            items: [
+              { title: 'Prompt Versioning', href: '/docs/cookbook/quickstart/prompt-versioning' },
+              { title: 'Prompt Optimization', href: '/docs/cookbook/quickstart/prompt-optimization' },
+              { title: 'Basic Prompt Optimization', href: '/docs/cookbook/basic-optimization' },
+              { title: 'End-to-End Prompt Optimization', href: '/docs/cookbook/end-to-end-optimization' },
+              { title: 'GEPA Optimization', href: '/docs/cookbook/gepa-optimization' },
+              { title: 'Dataset Optimization', href: '/docs/cookbook/quickstart/dataset-optimization' },
+              { title: 'Custom Datasets for Optimization', href: '/docs/cookbook/import-datasets' },
+              { title: 'Comparing Prompt Optimizers', href: '/docs/cookbook/quickstart/compare-optimizers' },
+              { title: 'Comparing Optimizers', href: '/docs/cookbook/compare-optimization' },
+              { title: 'Semantic Caching', href: '/docs/cookbook/command-center/semantic-caching' },
+            ]
+          },
+        ]
+      },
     ]
   },
   {
@@ -941,52 +1169,209 @@ export const tabNavigation: NavTab[] = [
     href: '/docs/sdk',
     groups: [
       {
-        group: 'SDK Reference',
+        group: 'SDK Overview',
+        icon: 'code',
         items: [
           { title: 'SDK Overview', href: '/docs/sdk' },
+          { title: 'Client Lifecycle', href: '/docs/sdk/client-lifecycle' },
           {
-            title: 'AI Evaluation',
+            title: 'List of SDKs',
             items: [
-              { title: 'Overview', href: '/docs/sdk/evals' },
-              { title: 'Running Evaluations', href: '/docs/sdk/evals/evaluate' },
-              { title: 'Distributed Evaluator', href: '/docs/sdk/evals/distributed' },
-              { title: 'AutoEval', href: '/docs/sdk/evals/autoeval' },
-              { title: 'Guardrails', href: '/docs/sdk/evals/guardrails-module' },
-              { title: 'Local & Hybrid', href: '/docs/sdk/evals/local' },
-              { title: 'OpenTelemetry', href: '/docs/sdk/evals/otel' },
-              { title: 'Code Security', href: '/docs/sdk/evals/code-security' },
-              {
-                title: 'Metrics Reference',
-                items: [
-                  { title: 'Overview', href: '/docs/sdk/evals/metrics' },
-                  { title: 'String & Similarity', href: '/docs/sdk/evals/metrics/string' },
-                  { title: 'JSON & Structured', href: '/docs/sdk/evals/metrics/json' },
-                  { title: 'Hallucination', href: '/docs/sdk/evals/metrics/hallucination' },
-                  { title: 'RAG', href: '/docs/sdk/evals/metrics/rag' },
-                  { title: 'Agents & Functions', href: '/docs/sdk/evals/metrics/agents' },
-                  { title: 'Guardrails', href: '/docs/sdk/evals/metrics/guardrails' },
-                ]
-              },
-              { title: 'Cloud Evals', href: '/docs/sdk/evals/cloud-evals' },
-              { title: 'LLM-as-Judge', href: '/docs/sdk/evals/llm-judge' },
-              { title: 'Streaming', href: '/docs/sdk/evals/streaming' },
-              { title: 'Feedback Loops', href: '/docs/sdk/evals/feedback' },
-            ]
-          },
-          {
-            title: 'Core SDK',
-            items: [
-              { title: 'Datasets', href: '/docs/sdk/datasets' },
-              { title: 'Tracing', href: '/docs/sdk/tracing' },
-              { title: 'Protect', href: '/docs/sdk/protect' },
-              { title: 'Knowledge Base', href: '/docs/sdk/knowledgebase' },
-              { title: 'Annotation Queues', href: '/docs/sdk/annotation-queues' },
-              { title: 'Prompt Optimization', href: '/docs/sdk/optimization' },
-              { title: 'Simulation Testing', href: '/docs/sdk/simulate' },
+              { title: 'Evaluation', href: '/docs/sdk/list/evaluation' },
+              { title: 'TraceAI', href: '/docs/sdk/list/traceai' },
+              { title: 'Core SDKs', href: '/docs/sdk/list/core' },
             ]
           },
         ]
+      },
+      // Generated from the SDK repository (scripts/sync-sdk-reference.mjs); one page per resource.
+      sdkReferenceNavigation,
+      {
+        group: 'Agent Learning Kit',
+        icon: 'flask',
+        items: [
+          { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
+          { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
+        ]
+      },
+      {
+        group: 'Evaluation',
+        icon: 'chart',
+        items: [
+          { title: 'Overview', href: '/docs/sdk/evals' },
+          { title: 'Running Evaluations', href: '/docs/sdk/evals/evaluate' },
+          { title: 'Saved Runs and Regression Tests', href: '/docs/sdk/agent-learning-kit/eval-suites' },
+          { title: 'AutoEval', href: '/docs/sdk/evals/autoeval' },
+          { title: 'LLM-as-Judge', href: '/docs/sdk/evals/llm-judge' },
+          { title: 'Guardrails', href: '/docs/sdk/evals/guardrails-module' },
+          { title: 'Local & Hybrid', href: '/docs/sdk/evals/local' },
+          { title: 'Distributed Evaluator', href: '/docs/sdk/evals/distributed' },
+          { title: 'Streaming', href: '/docs/sdk/evals/streaming' },
+          { title: 'Cloud Evals', href: '/docs/sdk/evals/cloud-evals' },
+          { title: 'Feedback Loops', href: '/docs/sdk/evals/feedback' },
+          { title: 'Code Security', href: '/docs/sdk/evals/code-security' },
+          { title: 'OpenTelemetry', href: '/docs/sdk/evals/otel' },
+          {
+            title: 'Metrics Reference',
+            items: [
+              { title: 'Overview', href: '/docs/sdk/evals/metrics' },
+              { title: 'String & Similarity', href: '/docs/sdk/evals/metrics/string' },
+              { title: 'JSON & Structured', href: '/docs/sdk/evals/metrics/json' },
+              { title: 'Hallucination', href: '/docs/sdk/evals/metrics/hallucination' },
+              { title: 'RAG', href: '/docs/sdk/evals/metrics/rag' },
+              { title: 'Agents & Functions', href: '/docs/sdk/evals/metrics/agents' },
+              { title: 'Guardrails', href: '/docs/sdk/evals/metrics/guardrails' },
+            ]
+          },
+        ]
+      },
+      {
+        group: 'traceAI',
+        icon: 'eye',
+        items: [
+          { title: 'Overview', href: '/docs/sdk/tracing' },
+          {
+            title: 'How-to guides',
+            items: [
+              { title: 'Set up tracing', href: '/docs/sdk/tracing/set-up-tracing' },
+              { title: 'Instrument with helpers', href: '/docs/sdk/tracing/instrument-with-traceai-helpers' },
+              { title: 'Set session & user IDs', href: '/docs/sdk/tracing/set-session-user-id' },
+              { title: 'Attributes, metadata & tags', href: '/docs/sdk/tracing/add-attributes-metadata-tags' },
+              { title: 'Log prompt templates', href: '/docs/sdk/tracing/log-prompt-templates' },
+              { title: 'Events, exceptions & status', href: '/docs/sdk/tracing/add-events-exceptions-status' },
+              { title: 'Mask attributes', href: '/docs/sdk/tracing/mask-span-attributes' },
+              { title: 'Create tool spans', href: '/docs/sdk/tracing/create-tool-spans' },
+              { title: 'Get span context', href: '/docs/sdk/tracing/get-current-span-context' },
+              { title: 'In-line evals', href: '/docs/sdk/tracing/in-line-evals' },
+              { title: 'Annotate via API', href: '/docs/sdk/tracing/annotating-using-api' },
+              { title: 'Advanced examples', href: '/docs/sdk/tracing/advanced-tracing-examples' },
+              { title: 'Langfuse integration', href: '/docs/sdk/tracing/langfuse-integration' },
+            ]
+          },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'register()', href: '/docs/sdk/tracing/register' },
+              { title: 'FITracer & custom spans', href: '/docs/sdk/tracing/fitracer' },
+              { title: 'Context helpers', href: '/docs/sdk/tracing/context-helpers' },
+              { title: 'TraceConfig', href: '/docs/sdk/tracing/trace-config' },
+              { title: 'EvalTags', href: '/docs/sdk/tracing/eval-tags' },
+              { title: 'Instrumentors', href: '/docs/sdk/tracing/instrumentors' },
+              { title: 'Environment variables', href: '/docs/sdk/tracing/environment-variables' },
+              { title: 'Semantic conventions', href: '/docs/sdk/tracing/semantic-conventions' },
+            ]
+          },
+        ]
+      },
+      {
+        group: 'Simulation',
+        icon: 'play',
+        items: [
+          { title: 'Overview', href: '/docs/sdk/simulate' },
+        ]
+      },
+      {
+        group: 'Datasets',
+        icon: 'table',
+        items: [
+          { title: 'Overview', href: '/docs/sdk/datasets' },
+        ]
+      },
+      {
+        group: 'Prompt Optimization',
+        icon: 'gauge',
+        items: [
+          { title: 'Overview', href: '/docs/sdk/optimization' },
+          { title: 'Optimize from a manifest', href: '/docs/sdk/agent-learning-kit/optimization-manifests' },
+        ]
+      },
+      {
+        group: 'Annotation Queues',
+        icon: 'pen',
+        items: [
+          { title: 'Overview', href: '/docs/sdk/annotation-queues' },
+          {
+            title: 'Concepts',
+            items: [
+              { title: 'Labels', href: '/docs/sdk/annotation-queues/labels' },
+              { title: 'Queue management', href: '/docs/sdk/annotation-queues/queues' },
+              { title: 'Queue lifecycle', href: '/docs/sdk/annotation-queues/lifecycle' },
+              { title: 'Queue items', href: '/docs/sdk/annotation-queues/items' },
+              { title: 'Annotations', href: '/docs/sdk/annotation-queues/annotations' },
+              { title: 'Scores', href: '/docs/sdk/annotation-queues/scores' },
+              { title: 'Progress & analytics', href: '/docs/sdk/annotation-queues/analytics' },
+              { title: 'Export', href: '/docs/sdk/annotation-queues/export' },
+              { title: 'Data models', href: '/docs/sdk/annotation-queues/data-models' },
+            ]
+          },
+        ]
+      },
+      {
+        group: 'Knowledge Base',
+        icon: 'brain',
+        items: [
+          { title: 'Overview', href: '/docs/sdk/knowledgebase' },
+        ]
+      },
+      {
+        group: 'Protect',
+        icon: 'shield',
+        items: [
+          { title: 'Overview', href: '/docs/sdk/protect' },
+        ]
       }
+    ]
+  },
+  {
+    tab: 'CLI',
+    icon: 'zap',
+    href: '/docs/cli',
+    groups: [
+      {
+        group: 'CLI',
+        icon: 'zap',
+        items: [
+          { title: 'Overview', href: '/docs/cli' },
+          { title: 'Quickstart', href: '/docs/cli/quickstart' },
+          { title: 'Install and auth', href: '/docs/cli/install-and-auth' },
+          {
+            title: 'Observe and evaluate',
+            items: [
+              { title: 'Tracing', href: '/docs/cli/tracing' },
+              { title: 'Datasets', href: '/docs/cli/datasets' },
+              { title: 'Evals', href: '/docs/cli/evals' },
+              { title: 'Prompts and gateway', href: '/docs/cli/prompts-and-gateway' },
+            ]
+          },
+          {
+            title: 'Simulate',
+            items: [
+              { title: 'Simulate quickstart', href: '/docs/cli/simulate-quickstart' },
+              { title: 'Agents', href: '/docs/cli/agents' },
+              { title: 'Environments', href: '/docs/cli/environments' },
+              { title: 'Scenarios, suites and personas', href: '/docs/cli/scenarios-suites-and-personas' },
+              { title: 'Runs', href: '/docs/cli/runs' },
+              { title: 'Epoch', href: '/docs/cli/epoch' },
+              { title: 'Actors and evaluations', href: '/docs/cli/actors-and-evaluations' },
+            ]
+          },
+          {
+            title: 'Automate',
+            items: [
+              { title: 'Coding agents', href: '/docs/cli/coding-agents' },
+              { title: 'Skills', href: '/docs/cli/skills' },
+              { title: 'Settings as code', href: '/docs/cli/settings-as-code' },
+            ]
+          },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'Configuration and output', href: '/docs/cli/configuration-and-output' },
+              { title: 'Call any endpoint', href: '/docs/cli/api' },
+            ]
+          },
+        ]
+      },
     ]
   },
   {
@@ -1015,6 +1400,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Bulk Delete Eval Tasks', href: '/docs/api/eval-tasks/bulk-delete-eval-tasks' },
               { title: 'Pause Eval Task', href: '/docs/api/eval-tasks/pause-eval-task' },
               { title: 'Unpause Eval Task', href: '/docs/api/eval-tasks/unpause-eval-task' },
+              { title: 'Eval Task Aggregations', href: '/docs/api/eval-tasks/eval-task-aggregations' },
             ]
           },
           {
@@ -1051,7 +1437,6 @@ export const tabNavigation: NavTab[] = [
               { title: 'Delete Scenario', href: '/docs/api/scenarios/deletescenario' },
               { title: 'Add Rows with AI', href: '/docs/api/scenarios/addscenariorowswithai' },
               { title: 'Add Columns', href: '/docs/api/scenarios/addcolumns' },
-              { title: 'Add Empty Rows', href: '/docs/api/scenarios/addemptyrowstodataset' },
             ]
           },
           {
@@ -1090,12 +1475,12 @@ export const tabNavigation: NavTab[] = [
               { title: 'List Test Runs', href: '/docs/api/run-tests/listruntests' },
               { title: 'Create Run Test', href: '/docs/api/run-tests/createruntest' },
               { title: 'Get Test Run Details', href: '/docs/api/run-tests/getruntestdetails' },
+              { title: 'Update Run Test Components', href: '/docs/api/run-tests/updatetestcomponents' },
               { title: 'Delete Test Run', href: '/docs/api/run-tests/deleteruntest' },
               { title: 'Execute Run Test', href: '/docs/api/run-tests/executeruntest' },
-              { title: 'Update Components', href: '/docs/api/run-tests/updatetestcomponents' },
               { title: 'Get Test Executions', href: '/docs/api/run-tests/gettestexecutions' },
+              { title: 'List Call Executions', href: '/docs/api/run-tests/getcallexecutions' },
               { title: 'Get Test Scenarios', href: '/docs/api/run-tests/gettestscenarios' },
-              { title: 'Get Call Executions', href: '/docs/api/run-tests/getcallexecutions' },
               { title: 'Get Eval Summary', href: '/docs/api/run-tests/getevalsummary' },
               { title: 'Compare Eval Summaries', href: '/docs/api/run-tests/compareevalsummaries' },
               { title: 'Add Eval Configs', href: '/docs/api/run-tests/addevalconfigs' },

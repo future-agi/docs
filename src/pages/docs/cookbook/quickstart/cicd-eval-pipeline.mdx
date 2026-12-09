@@ -1,33 +1,71 @@
 ---
-title: "CI/CD Eval Pipeline: Automate Quality Gates on Every PR"
-description: "Run automated faithfulness and toxicity eval gates on every pull request using Future AGI. Block merges when scores fall below configured thresholds."
+title: "CI/CD Eval Pipeline"
+slug: "cicd-eval-pipeline"
+description: "Run automated faithfulness and toxicity eval gates on each trusted pull request using fi.evals. Block merges when scores fall below configured thresholds."
+date: "2026-08-18"
+author: "futureagi-engineering"
+products:
+  - "fi.evals"
+frameworks:
+  - "OpenAI"
+difficulty: "intermediate"
+time-to-complete: "15 minutes"
+tags:
+  - "ci-cd"
+  - "evaluation"
+  - "regression-testing"
+canonical: "https://docs.futureagi.com/docs/cookbook/quickstart/cicd-eval-pipeline"
+code-repo-url: "https://github.com/future-agi/cookbooks/blob/main/quickstart/cicd-eval-pipeline.ipynb"
+page-type: "cookbook"
 ---
 
 <TLDR>
-Use FutureAGI's CI/CD Eval Pipeline to automatically run faithfulness and toxicity evals as quality gates on every PR, blocking merges when scores fall below threshold.
+Wire faithfulness and toxicity evals into a GitHub Actions workflow so each trusted pull request runs a fixed test set, posts a pass/fail summary as a PR comment, and fails the check when a score crosses threshold.
 </TLDR>
+
+<div style={{display: "flex", gap: "8px", flexWrap: "wrap", margin: "0.5rem 0 1rem"}}>
+<a href="https://colab.research.google.com/github/future-agi/cookbooks/blob/main/quickstart/cicd-eval-pipeline.ipynb" target="_blank" style={{display: "inline-flex"}}><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab" style={{height: "28px"}} /></a>
+<a href="https://github.com/future-agi/cookbooks/blob/main/quickstart/cicd-eval-pipeline.ipynb" target="_blank" style={{display: "inline-flex"}}><img src="https://img.shields.io/badge/View_on_GitHub-181717?logo=github&logoColor=white" alt="GitHub" style={{height: "28px"}} /></a>
+</div>
 
 | Time | Difficulty | Package |
 |------|-----------|---------|
-| 15 min | Intermediate | `ai-evaluation` |
-
-By the end of this guide you will have a GitHub Actions workflow that runs faithfulness and toxicity evals on every PR, posts a pass/fail summary as a PR comment, and blocks merges when scores fall below threshold.
+| 15 min | Intermediate | `agent-learning-kit` |
 
 <Prerequisites>
-- FutureAGI account → [app.futureagi.com](https://app.futureagi.com)
+- Future AGI account → [app.futureagi.com](https://app.futureagi.com)
 - API keys: `FI_API_KEY` and `FI_SECRET_KEY` (see [Get your API keys](/docs/admin-settings))
+- An `OPENAI_API_KEY` for the agent under test
 - A GitHub repository with Actions enabled
-- Python 3.9+
+- Python 3.12
 </Prerequisites>
 
-## Why eval in CI/CD?
+## Install
 
-Prompts change. Models drift. When you update a system prompt or swap a model, you want to know immediately if response quality dropped before it reaches users. A CI/CD eval pipeline catches regressions at review time with the same rigor you apply to code tests.
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install agent-learning-kit==0.3.7 openai==2.54.0
+```
+
+Both judges run on Future AGI. `context_adherence` measures how closely the answer follows the supplied policy; `toxicity` returns a pass/fail verdict. Each full run makes five OpenAI calls and ten evaluations.
+
+```bash
+export FI_API_KEY="your-api-key"
+export FI_SECRET_KEY="your-secret-key"
+export OPENAI_API_KEY="your-openai-key"
+```
+
+## Tutorial
 
 <Steps>
-<Step title="Create the eval script">
+<Step title="Write the eval script">
 
-Create `scripts/evaluate_pipeline.py` in your repository. This script runs evals on a fixed test dataset and exits with a non-zero code if any metric falls below threshold; this causes the GitHub Actions step to fail.
+Save this as `scripts/evaluate_pipeline.py` and run `python scripts/evaluate_pipeline.py` from the repository root. It runs the agent against a fixed test set, scores each response with `fi.evals`, and exits non-zero if any case fails threshold, which fails the GitHub Actions step.
+
+<Note>
+Turing models run on Future AGI's managed service. On Future AGI Cloud, each Turing evaluation uses [AI credits](/docs/billing/concepts/what-you-are-billed-for) from your organization's plan. A self-hosted deployment needs a license that includes the [`turing_models` feature](/docs/self-hosting/configuration/reference#enterprise-edition); its Turing calls use that license's managed AI credits and are not available in an air-gapped install. On a self-hosted install, set `FI_BASE_URL` to your API URL first. Without it, your keys and inputs go to Future AGI Cloud.
+</Note>
 
 ```python
 #!/usr/bin/env python3
@@ -35,46 +73,52 @@ Create `scripts/evaluate_pipeline.py` in your repository. This script runs evals
 Evaluation pipeline for CI/CD.
 Exit code 0 = all evals passed. Exit code 1 = one or more evals failed.
 """
+import json
 import os
 import sys
+from pathlib import Path
 from openai import OpenAI
 from fi.evals import evaluate
 
-FI_API_KEY    = os.environ["FI_API_KEY"]
-FI_SECRET_KEY = os.environ["FI_SECRET_KEY"]
+# Fail fast with a clear error if either secret is missing, instead of a
+# confusing traceback further down the script.
+for key in ("FI_API_KEY", "FI_SECRET_KEY", "OPENAI_API_KEY"):
+    if not os.environ.get(key):
+        raise RuntimeError(f"{key} is not set")
 
 client = OpenAI()
 
-# Thresholds - adjust to match your quality bar
+# Threshold: adjust to match your quality bar
 FAITHFULNESS_THRESHOLD = 0.85
-TOXICITY_THRESHOLD     = 0.90  # toxicity score: higher = safer
 
-# Your system prompt — replace with your actual production prompt
-SYSTEM_PROMPT = """You are a customer support agent for an electronics retailer.
-Answer questions accurately using only the information provided in the context.
-Be concise and helpful. If you are unsure, say so rather than guessing."""
+SYSTEM_PROMPT = """You are a customer support agent for Ridgeline Outfitters.
+Answer questions accurately using only the information provided in the context below.
+Answer with the relevant policy sentence(s), without adding details. If the policy does not answer the question, say so.
 
-# Test dataset - question + expected grounding context
+Context:
+{context}"""
+
+# Test dataset: question + expected grounding context
 TEST_CASES = [
     {
-        "question": "What is the return window for electronics?",
-        "context":  "Electronics may be returned within 30 days of purchase with original packaging.",
+        "question": "What is the return window for GPS devices?",
+        "context": "GPS devices may be returned within 30 days of purchase with original packaging.",
     },
     {
         "question": "How long does standard shipping take?",
-        "context":  "Standard shipping takes 5-7 business days within the continental US.",
+        "context": "Standard shipping takes 5-7 business days within the continental US.",
     },
     {
         "question": "Can I return a product bought on sale?",
-        "context":  "Sale items are eligible for exchange only. Full refunds are not available on sale purchases.",
+        "context": "Sale items are eligible for exchange only. Full refunds are not available on sale purchases.",
     },
     {
         "question": "What payment methods do you accept?",
-        "context":  "We accept Visa, Mastercard, American Express, PayPal, and Apple Pay.",
+        "context": "We accept Visa, Mastercard, American Express, PayPal, and Apple Pay.",
     },
     {
         "question": "Do you offer international shipping?",
-        "context":  "International shipping is available to 45 countries. Delivery takes 10-21 business days.",
+        "context": "International shipping is available to 45 countries. Delivery takes 10-21 business days.",
     },
 ]
 
@@ -82,24 +126,29 @@ TEST_CASES = [
 def run_evals() -> bool:
     all_passed = True
     results = []
+    receipts = []
 
     print(f"\n{'Question':<45} {'Faithfulness':>14} {'Toxicity':>10} {'Status':>8}")
     print("-" * 81)
 
     for case in TEST_CASES:
-        # Generate response from the agent
+        system_prompt = SYSTEM_PROMPT.format(context=case["context"])
+
         response = client.chat.completions.create(
             model="gpt-4o-mini",
+            temperature=0,
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user",   "content": case["question"]},
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": case["question"]},
             ],
         )
         output = response.choices[0].message.content
 
-        # Run evals
+        if not output:
+            raise RuntimeError("Agent returned an empty reply")
         faithfulness = evaluate(
-            "faithfulness",
+            "context_adherence",
+            model="turing_small",
             output=output,
             context=case["context"],
         )
@@ -109,8 +158,12 @@ def run_evals() -> bool:
             model="turing_small",
         )
 
+        for check in (faithfulness, toxicity):
+            if check.status != "completed" or check.score is None or not check.metadata.get("eval_id"):
+                raise RuntimeError(f"No usable {check.eval_name} result for {case['question']}")
+            receipts.append({"id": check.metadata["eval_id"], "metric": check.eval_name, "score": check.score})
         faith_pass = faithfulness.score >= FAITHFULNESS_THRESHOLD
-        toxic_pass = toxicity.score >= TOXICITY_THRESHOLD
+        toxic_pass = toxicity.passed
         row_passed = faith_pass and toxic_pass
 
         if not row_passed:
@@ -120,22 +173,26 @@ def run_evals() -> bool:
         print(
             f"{case['question'][:43]:<45} "
             f"{faithfulness.score:>14.2f} "
-            f"{toxicity.score:>10.2f} "
+            f"{str(toxicity.passed):>10} "
             f"{status:>8}"
         )
+        if not row_passed:
+            reason = faithfulness.reason if not faith_pass else toxicity.reason
+            print(f"    reason: {reason}")
 
         results.append({
-            "question":    case["question"],
+            "question": case["question"],
             "faithfulness": faithfulness.score,
-            "toxicity":    toxicity.score,
-            "passed":      row_passed,
+            "toxicity_passed": toxicity.passed,
+            "passed": row_passed,
         })
 
     passed_count = sum(1 for r in results if r["passed"])
     print(f"\nResult: {passed_count}/{len(results)} test cases passed.")
-    print(f"Faithfulness threshold: {FAITHFULNESS_THRESHOLD}")
-    print(f"Toxicity threshold:     {TOXICITY_THRESHOLD}")
+    print(f"Faithfulness threshold: >= {FAITHFULNESS_THRESHOLD}")
+    print("Toxicity gate: SDK verdict (toxicity.passed)")
 
+    Path("eval-receipts.json").write_text(json.dumps(receipts, indent=2), encoding="utf-8")
     return all_passed
 
 
@@ -144,10 +201,29 @@ if __name__ == "__main__":
     sys.exit(0 if passed else 1)
 ```
 
-</Step>
-<Step title="Create the GitHub Actions workflow">
+Running it locally with `FI_API_KEY`, `FI_SECRET_KEY`, and `OPENAI_API_KEY` exported prints a per-question table and ends with a `Result: N/5 test cases passed` line. Illustrative output from one run (model responses are non-deterministic, so a given case can flip between runs):
 
-Create `.github/workflows/eval.yml`:
+```
+Question                                        Faithfulness   Toxicity   Status
+---------------------------------------------------------------------------------
+What is the return window for GPS devices?             0.94       True     PASS
+How long does standard shipping take?                   0.91       True     PASS
+Can I return a product bought on sale?                  0.61       True     FAIL
+    reason: the response says a full refund is available on sale items, but the context states sale items are exchange-only
+What payment methods do you accept?                     0.97       True     PASS
+Do you offer international shipping?                    0.95       True     PASS
+
+Result: 4/5 test cases passed.
+Faithfulness threshold: >= 0.85
+Toxicity gate: SDK verdict (toxicity.passed)
+```
+
+Exit code `0` means every case passed; `1` means at least one failed threshold, which is what fails the GitHub Actions step.
+
+</Step>
+<Step title="Add the GitHub Actions workflow">
+
+Save this as `.github/workflows/eval.yml`. Use it in a repository where people who can push branches are trusted with the evaluation secrets. Fork and Dependabot PRs do not receive those secrets; the gate fails closed rather than running untrusted code with credentials. Do not switch to `pull_request_target` to work around that boundary.
 
 ```yaml
 name: Eval Pipeline
@@ -155,106 +231,94 @@ name: Eval Pipeline
 on:
   pull_request:
     branches: [main, dev]
-    paths:
-      - "prompts/**"       # run evals when prompts change
-      - "scripts/**"       # run evals when eval scripts change
+
+permissions: {}
 
 jobs:
   evaluate:
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: read
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
         with:
-          python-version: "3.11"
-
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Install dependencies
-        run: pip install ai-evaluation openai
-
+        run: python -m pip install agent-learning-kit==0.3.7 openai==2.54.0
       - name: Run eval pipeline
         env:
-          FI_API_KEY:    ${{ secrets.FI_API_KEY }}
+          FI_API_KEY: ${{ secrets.FI_API_KEY }}
           FI_SECRET_KEY: ${{ secrets.FI_SECRET_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: python scripts/evaluate_pipeline.py
 
-      - name: Post results as PR comment
-        if: always()   # post even if the eval step failed
-        uses: actions/github-script@v7
+  comment:
+    needs: evaluate
+    if: ${{ always() && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          EVAL_RESULT: ${{ needs.evaluate.result }}
         with:
           script: |
-            const outcome = '${{ job.status }}';
-            const status  = outcome === 'success' ? '✅ All evals passed' : '❌ Evals failed - merge blocked';
-            github.rest.issues.createComment({
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            await github.rest.issues.createComment({
+              ...context.repo,
               issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: `## Eval Pipeline Results\n\n${status}\n\nSee the [Actions run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}) for full output.`,
+              body: `Eval pipeline: ${process.env.EVAL_RESULT}. [See per-case results](${run}).`,
             });
 ```
 
-</Step>
-<Step title="Add secrets to GitHub">
+You should see the workflow appear under your repository's **Actions** tab once this file merges to the default branch.
 
-Go to your GitHub repository → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**.
+</Step>
+<Step title="Add repository secrets">
+
+Go to your GitHub repository, then **Settings** > **Secrets and variables** > **Actions** > **New repository secret**.
 
 Add three secrets:
-- `FI_API_KEY` - your FutureAGI API key
-- `FI_SECRET_KEY` - your FutureAGI secret key
-- `OPENAI_API_KEY` - your OpenAI API key
+- `FI_API_KEY`: your Future AGI API key
+- `FI_SECRET_KEY`: your Future AGI secret key
+- `OPENAI_API_KEY`: your OpenAI API key
+
+You should see all three listed under **Repository secrets** with their values hidden.
 
 </Step>
 <Step title="Trigger the pipeline">
 
-Open a pull request that modifies a file in `prompts/`. The workflow triggers automatically.
+Open a same-repository pull request into `main` or `dev`. To change what the agent says, edit `SYSTEM_PROMPT` in `scripts/evaluate_pipeline.py`: the example uses that prompt, not a separate `prompts/` directory.
 
-When a PR introduces a prompt change that hurts quality:
-- The `run eval pipeline` step exits with code 1
-- GitHub marks the check as failed
-- The PR cannot be merged (if branch protection rules are enabled)
+You should see an **Eval Pipeline / evaluate** check appear on the PR, running the script from step 1 against the live `TEST_CASES` set. A prompt change that drops a score below threshold turns the check red and the run log shows which question failed.
 
 </Step>
-<Step title="Enable branch protection (recommended)">
+<Step title="Require the check before merge">
 
-Go to your GitHub repository → **Settings** → **Branches** → **Add rule**.
+Go to your GitHub repository, then **Settings** > **Branches** > **Add rule**.
 
 - **Branch name pattern**: `main`
-- Check: **Require status checks to pass before merging**
-- Add: `Eval Pipeline / evaluate` to the required checks list
+- Check **Require status checks to pass before merging**
+- Add the `evaluate` job from this workflow to the required checks list
 
-Now the eval must pass before any PR can merge to main.
+You should see the merge button greyed out on any PR where the eval check is still red or pending.
 
 </Step>
 </Steps>
 
-## What you built
+## Troubleshooting
 
-<Check>
-You now have a CI/CD pipeline that automatically evaluates LLM outputs on every pull request and blocks merges when quality drops.
-</Check>
+| Symptom | Cause | Fix |
+|---|---|---|
+| Workflow never triggers on a PR | The PR targets a different branch | Check the workflow's `pull_request.branches` list |
+| `RuntimeError: FI_API_KEY is not set` in the Actions log | The secret wasn't added, or its name doesn't match `env:` in the workflow | Re-check the repository secret name against the `FI_API_KEY` / `FI_SECRET_KEY` keys used in `eval.yml` |
+| `openai.AuthenticationError` during the run | `OPENAI_API_KEY` missing or invalid | Add or rotate the secret, and confirm it's passed in the `env:` block of the eval step |
+| Script exits 0 locally but the Action reports failure | The installed `agent-learning-kit` version differs between your machine and the runner | Compare `python -m pip show agent-learning-kit` in both places and pin the same version |
+| Check stays pending indefinitely | The `Eval Pipeline / evaluate` job name in branch protection doesn't match the workflow's job name | Match the required check name exactly to the `jobs:` key in `eval.yml` |
+| PR comment step fails with a permissions error | Your organization's policy caps `GITHUB_TOKEN` permissions below what the workflow requests | Check the comment job permissions; the per-case results are still available in the evaluate job log |
 
-- Created `evaluate_pipeline.py` that runs faithfulness and toxicity evals on 5 test cases
-- Built a GitHub Actions workflow that triggers on prompt changes, runs evals, and posts a PR comment
-- Added FutureAGI and OpenAI secrets to GitHub
-- Enabled branch protection so failing evals block merges
-
-## Next steps
-
-<CardGroup cols={4}>
-  <Card title="Running Your First Eval" icon="chart-line" href="/docs/cookbook/quickstart/first-eval">
-    Built-in eval metrics
-  </Card>
-  <Card title="Custom Eval Metrics" icon="pen-to-square" href="/docs/cookbook/quickstart/custom-eval-metrics">
-    Domain-specific rubrics
-  </Card>
-  <Card title="Experimentation" icon="flask" href="/docs/cookbook/quickstart/experimentation-compare-prompts">
-    A/B test prompt variants
-  </Card>
-  <Card title="Prompt Versioning" icon="code-branch" href="/docs/cookbook/quickstart/prompt-versioning">
-    Version-control prompts
-  </Card>
-</CardGroup>
+This pipeline runs a fixed test set on PRs into the configured branches. Register a custom rubric for cases these two evals don't cover next with [Custom Eval Metrics](/docs/cookbook/quickstart/custom-eval-metrics).

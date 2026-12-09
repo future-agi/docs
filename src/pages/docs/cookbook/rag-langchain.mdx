@@ -1,674 +1,257 @@
 ---
-title: "LangChain RAG Evaluation with Future AGI"
-description: "Experiment with LangChain RAG configurations using Future AGI. Build and evaluate a retrieval-augmented generation app with OpenAI embeddings."
+title: "Evaluate a LangChain RAG Pipeline with Future AGI"
+slug: "rag-langchain"
+description: "Build a LangChain RAG pipeline with three retrieval strategies, trace it with traceAI, and score retrieval and groundedness with fi.evals."
+date: "2026-08-18"
+author: "futureagi-engineering"
+products:
+  - "fi.evals"
+  - "traceAI"
+frameworks:
+  - "LangChain"
+difficulty: "intermediate"
+time-to-complete: "30 minutes"
+tags:
+  - "rag"
+  - "evaluation"
+  - "langchain"
+page-type: "cookbook"
+canonical: "https://docs.futureagi.com/docs/cookbook/rag-langchain"
 ---
 
-## 1. Installing The Depenencies
+<TLDR>
+Does splitting a return policy differently help an assistant answer the same question? Build three LangChain retrieval strategies over the same Ridgeline Outfitters policies. Trace each answer in Observe, then use Agent Learning Kit to compare context relevance, chunk utilization, and groundedness.
+</TLDR>
 
-```python
-!pip -qq install langchain
-!pip -qq install langchain-core
-!pip -qq install langchain-community
-!pip -qq install langchain_experimental
-!pip -qq install langchain-openai
+| Time | Difficulty | Packages |
+|------|------------|----------|
+| 30 min | Intermediate | Agent Learning Kit, LangChain, Chroma, traceAI |
+
+<Prerequisites>
+- Python 3.12 and a terminal with Bash or Zsh
+- `FI_API_KEY` and `FI_SECRET_KEY` from your [Future AGI workspace](/docs/admin-settings) for tracing and Turing evaluations
+- An `OPENAI_API_KEY` with access to `gpt-4o-mini` and `text-embedding-3-small` for answers and embeddings
+</Prerequisites>
+
+## Install
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install agent-learning-kit==0.3.7 fi-instrumentation-otel==1.5.1 traceai-langchain==0.2.4 langchain-openai==1.8.5 langchain-chroma==1.1.0 langchain-text-splitters==1.1.3 langchain-experimental==0.4.2 matplotlib
 ```
 
-## 2. Configuring OpenAI to build our RAG App
+```bash
+export FI_API_KEY="your-api-key"
+export FI_SECRET_KEY="your-secret-key"
+export OPENAI_API_KEY="your-openai-key"
+```
+
+For a self-hosted installation, set `FI_BASE_URL` to your API base URL and `export FI_TRACES_URL=https://your-collector.example.com` to your collector base URL.
+
+## Tutorial
+
+Run the Python blocks in order in the same Python session.
+
+<Steps>
+<Step title="Build the baseline RAG pipeline">
+
+Use three short policies as a fixed corpus. A new collection name for each run keeps chunks from earlier runs out of the comparison.
 
 ```python
+from uuid import UUID, uuid4
+
+from langchain_chroma import Chroma
+from langchain_core.documents import Document
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-import getpass
-import os
+llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+embeddings = OpenAIEmbeddings(model="text-embedding-3-small", check_embedding_ctx_length=False)
+policies = {
+    "returns": "Unused boots can be returned within 30 days of delivery. Put both boots in their original box. Returns are free if you use the prepaid label. Refunds take five business days after inspection.",
+    "repairs": "A broken buckle on a daypack qualifies for repair. Send a photo of the buckle with your request. A buckle repair takes ten business days after the pack arrives. Repairs ship back at no charge.",
+    "shipping": "Standard delivery takes five business days. Express delivery takes two business days. Orders over $75 qualify for free standard delivery. Express delivery always costs $12.",
+}
+docs = [Document(page_content=text, metadata={"source": source}) for source, text in policies.items()]
+run_id = uuid4().hex
 
-if "OPENAI_API_KEY" not in os.environ:
-    os.environ["OPENAI_API_KEY"] = getpass.getpass("Enter your OpenAI API key: ")
 
-llm = ChatOpenAI(model_name="gpt-4o-mini")
-embeddings = OpenAIEmbeddings(model = "text-embedding-3-large")
+def index_chunks(chunks, name):
+    store = Chroma.from_documents(chunks, embeddings, collection_name=f"{name}-{run_id}")
+    return store.as_retriever(search_kwargs={"k": 2})
+
+
+splitter = RecursiveCharacterTextSplitter(chunk_size=100, chunk_overlap=20)
+recursive_splits = splitter.split_documents(docs)
+recursive_retriever = index_chunks(recursive_splits, "recursive")
+print(f"Indexed {len(recursive_splits)} chunks from {len(docs)} policies")
 ```
 
+</Step>
+<Step title="Configure tracing and evaluation">
+
+Register the LangChain instrumentor before you invoke the retriever or the chat model. Each answer will have a parent span in Observe with its retrieval and model calls underneath it.
+
 ```python
-llm.invoke("Hi")
+import json
+from pathlib import Path
+from statistics import mean
+
+from fi.evals import evaluate
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_langchain import LangChainInstrumentor
+
+provider = register(project_type=ProjectType.OBSERVE, project_name="ridgeline-rag-strategies", verbose=False)
+LangChainInstrumentor().instrument(tracer_provider=provider)
+tracer = provider.get_tracer("rag-cookbook")
 ```
 
-```python
-!pip install langchain beautifulsoup4 chromadb gradio futureagi -q
-```
+The relevance judge needs the question and passages, utilization needs the passages and answer, and groundedness needs all three. Keep the evaluation IDs alongside the scores so you can look up a surprising result later.
 
-## 3. Configuring FutureAGI SDK for Evaluation and Observability
-
-We'll use FutureAGI SDK for two main purposes:
-
-1. Setting up an evaluator to run tests using FutureAGI's evaluation metrics
-2. Initializing a trace provider to capture experiment data in FutureAGI's Observability platform
-
-Let's configure both components:
+<Note>
+Turing models run on Future AGI's managed service. On Future AGI Cloud, each Turing evaluation uses [AI credits](/docs/billing/concepts/what-you-are-billed-for) from your organization's plan. A self-hosted deployment needs a license that includes the [`turing_models` feature](/docs/self-hosting/configuration/reference#enterprise-edition); its Turing calls use that license's managed AI credits and are not available in an air-gapped install. On a self-hosted install, set `FI_BASE_URL` to your API URL first. Without it, your keys and inputs go to Future AGI Cloud.
+</Note>
 
 ```python
-from getpass import getpass
-from fi.evals import Evaluator
-import os
+metrics = ("context_relevance", "chunk_utilization", "groundedness")
 
-from fi_instrumentation import register, LangChainInstrumentor
-from fi_instrumentation.fi_types import (
-    ProjectTypes
-    EvalConfig,
-    EvalName,
-    EvalSpanKind,
-    EvalTag,
-    EvalTagType,
-)
 
-os.environ["FI_API_KEY"] = getpass("Enter your FI API key: ")
-os.environ["FI_SECRET_KEY"] = getpass("Enter your FI API secret: ")
-
-evaluator = Evaluator(
-    fi_base_url="https://api.futureagi.com",
-)
-eval_tags = [
-    EvalTag(
-        type=tag_type,
-        value=span_kind,
-        eval_name=eval_name,
-        config=get_default_config(eval_name),
+def score(question, context, answer):
+    inputs = (
+        {"input": question, "context": context},
+        {"context": context, "output": answer},
+        {"input": question, "context": context, "output": answer},
     )
-    for tag_type, span_kind, eval_name in product(
-        EvalTagType, EvalSpanKind, [EvalName.CONTEXT_ADHERENCE, EvalName.PROMPT_PERPLEXITY]
-    )
+    scores, eval_ids = {}, {}
+    for name, fields in zip(metrics, inputs):
+        result = evaluate(name, model="turing_flash", **fields)
+        if result.score is None or not 0 <= result.score <= 1:
+            raise ValueError(f"No valid {name} score: {result.error or result.reason}")
+        scores[name] = result.score
+        eval_ids[name] = result.metadata["eval_id"]
+    return scores, eval_ids
+```
+
+</Step>
+<Step title="Run the baseline and score it">
+
+Use the same questions, answer prompt, and judges for every strategy. Keep the passages, answer, and trace ID for each question, not just the average.
+
+```python
+questions = [
+    "When can I return unused boots, and when will I get my refund?",
+    "What should I send for a daypack buckle repair and how long does repair take?",
+    "Is two-business-day shipping free on an $80 order?",
 ]
-trace_provider = register(
-  project_type=ProjectType.EXPERIMENT,
-  project_name="RAG-Cookbook",
-  project_version_name="v1",
-  eval_tags=eval_tags
-)
+rows = []
 
-LangChainInstrumentor().instrument(tracer_provider=trace_provider)
-```
-### The LangChainInstrumentor will automatically capture:
-- LLM calls and their responses
-- Embedding operations
-- Document retrieval metrics
-- Chain executions and their outputs
 
-### Viewing Experiment Results
+def compare(name, get_docs):
+    group = []
+    for question in questions:
+        with tracer.start_as_current_span(f"RAG answer: {name}") as span:
+            retrieved = get_docs(question)
+            context = "\n\n".join(doc.page_content for doc in retrieved)
+            answer = llm.invoke([
+                ("system", "Answer in one or two sentences using only the provided policies. "
+                           "Say what is unknown if the policies do not answer the question."),
+                ("human", f"Policies:\n{context}\n\nQuestion: {question}"),
+            ]).content
+            scores, eval_ids = score(question, context, answer)
+            for metric, value in scores.items():
+                span.set_attribute(f"rag.{metric}", value)
+            group.append(dict(strategy=name, question=question, context=context, answer=answer,
+                              scores=scores, eval_ids=eval_ids,
+                              trace_id=str(UUID(int=span.get_span_context().trace_id))))
+    rows.extend(group)
+    return {key: mean(row["scores"][key] for row in group) for key in metrics}
 
-After running your RAG application with the instrumented components, you can view comprehensive visibility into our project in the FutureAGI platform:
 
-![RAG Experiment Dashboard](/images/docs/cookbook-rag-langchain/experiment.png)
-
-The dashboard provides an intuitive interface to analyze your RAG pipeline's performance in one place.
-
-### A sample Questionaire dataset for our RAG app which contains some query and also has a target context for our post build Evaluations
-```python
-import pandas as pd
-
-dataset = pd.read_csv("Ragdata.csv")
-pd.set_option('display.max_colwidth', None)
-dataset.head(2)
-```
-| Query_ID | Query_Text | Target_Context | Category |
-| --- | --- | --- | --- |
-| 1 | What are the key differences between the transformer architecture in 'Attention is All You Need' and the bidirectional approach used in BERT? | Attention is All You Need; BERT | Technical Comparison |
-| 2 | Explain the positional encoding mechanism in the original transformer paper and why it was necessary. | Attention is All You Need | Technical Understanding |
-
-## 4. RecursiveSplitter and Basic Retrieval
-
-let's set a basic RAG app using text_splitter from LangChain, and we will store the embeddings generated from OpenAI's model in a ChromaDB which can be found in langchain_community library.
-
-```python
-from bs4 import BeautifulSoup as bs
-from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain_community.document_loaders import WebBaseLoader
-from langchain_community.vectorstores import Chroma
-from langchain.chat_models import ChatOpenAI
-# Load the data from the web URL
-docs = []
-urls = ['https://en.wikipedia.org/wiki/Attention_Is_All_You_Need',
-        'https://en.wikipedia.org/wiki/BERT_(language_model)',
-        'https://en.wikipedia.org/wiki/Generative_pre-trained_transformer' ]
-for url in urls:
-  loader = WebBaseLoader(url)
-  doc = loader.load()
-  docs.extend(doc)
-
-def openai_llm(question, context):
-    formatted_prompt = f"Question: {question}\n\nContext: {context}"
-    messages=[{'role': 'user', 'content': formatted_prompt}]
-    response = llm.invoke(messages)
-    print(response)
-    return response.content
-
-def rag_chain(question):
-    retrieved_docs = retriever.invoke(question)
-    formatted_context = "\n\n".join(doc.page_content for doc in retrieved_docs)
-    return openai_llm(question, formatted_context)
-
-def get_important_facts(question):
-    return rag_chain(question)
-
-# Split the loaded documents into chunks
-text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
-splits = text_splitter.split_documents(docs)
-
-# Create embeddings and vector store
-vectorstore = Chroma.from_documents(documents=splits, embedding=embeddings, persist_directory="chroma_db")
-
-# Define the RAG setup
-retriever = vectorstore.as_retriever()
+recursive_avg = compare("Recursive", recursive_retriever.invoke)
+print(recursive_avg)
 ```
 
-### We will then utilize our sample Questionaire dataset and feed it to our RAG App, to get answers for evaluation
+Context relevance asks whether retrieval found useful evidence. Groundedness asks whether the answer stays within that evidence. An answer can be grounded but incomplete if retrieval missed a relevant passage.
 
-```python
-import pandas as pd
-import time
+</Step>
+<Step title="Switch to semantic chunking">
 
-# Create a list to store results
-results = []
-
-# Loop through each query in the dataset
-for idx, question in enumerate(dataset['Query_Text']):
-    try:
-        # Retrieve relevant documents
-        retrieved_docs = retriever.invoke(question)
-
-        # Format context
-        formatted_context = "\n\n".join([doc.page_content for doc in retrieved_docs])
-
-        # Get LLM response
-        response = openai_llm(question, formatted_context)
-
-        # Store results
-        results.append({
-            "query_id": idx + 1,
-            "question": question,
-            "context": formatted_context,
-            "chunks_list": [doc.page_content for doc in retrieved_docs],  # List storage
-            "response": response
-        })
-
-        # Optional: Add delay to avoid rate limits
-        time.sleep(1)
-
-        print(f"Processed query {idx+1}/{len(dataset)}")
-
-    except Exception as e:
-        print(f"Error processing query {idx+1}: {str(e)}")
-        results.append({
-            "query_id": idx + 1,
-            "question": question,
-            "context": "Error",
-            "response": f"Error: {str(e)}"
-        })
-
-# Create DataFrame from results
-recursive_df = pd.DataFrame(results)
-
-# Add additional metadata columns if needed
-recursive_df['context_length'] = recursive_df['context'].apply(lambda x: len(x.split()))
-recursive_df['response'].apply(lambda x: len(x.split()))
-
-# Save to CSV
-recursive_df.to_csv('rag_evaluation_results.csv', index=False)
-```
-
-## Let's Utilize these results and evaluate our RAG App using Future AGI SDK
-
-Following Evals are beneficial to evaluate our RAG App and find the room for improvement if there is any.
-- ContextRelevance
-- ContextRetrieval
-- Groundedness
-
-```python
-from fi.evals import ContextRelevance, ContextRetrieval, Groundedness
-from fi.testcases import TestCase
-import pandas as pd
-import time
-
-def evaluate_context_relevance(df, question_col, context_col, model="gpt-4o-mini"):
-    """
-    Evaluate context relevance for each row in the dataframe
-    """
-    agentic_context_eval = ContextRelevance(config={"model": model, "check_internet": True})
-    results = []
-    
-    for _, row in df.iterrows():
-        try:
-            test_case = TestCase(
-                input=row[question_col],
-                context=row[context_col]
-            )
-            result = evaluator.evaluate(eval_templates=[agentic_context_eval], inputs=[test_case], model_name="turing_flash")
-            time.sleep(2)  # Rate limiting
-            results.append({'context_relevance': result.eval_results[0].metrics[0].value})
-        except Exception as e:
-            print(f"Error in context relevance evaluation: {e}")
-            results.append({'context_relevance': 'Error'})
-            
-    return pd.DataFrame(results)
-
-def evaluate_context_retrieval(df, question_col, context_col, response_col, model="gpt-4o-mini"):
-    """
-    Evaluate context retrieval for each row in the dataframe
-    """
-    agentic_retrieval_eval = ContextRetrieval(config={
-        "model": model,
-        "check_internet": True,
-        "criteria": "Check if the Context retrieved is relevant and accurate to the query and the response generated isn't incorrect"
-    })
-    results = []
-    
-    for _, row in df.iterrows():
-        try:
-            test_case = TestCase(
-                input=row[question_col],
-                context=row[context_col],
-                output=row[response_col]
-            )
-            result = evaluator.evaluate(eval_templates=[agentic_retrieval_eval], inputs=[test_case], model_name="turing_flash")
-            time.sleep(2)  # Rate limiting
-            results.append({'context_retrieval': result.eval_results[0].metrics[0].value})
-        except Exception as e:
-            print(f"Error in context retrieval evaluation: {e}")
-            results.append({'context_retrieval': 'Error'})
-            
-    return pd.DataFrame(results)
-
-def evaluate_groundedness(df, question_col, context_col, response_col, model="gpt-4o-mini"):
-    """
-    Evaluate groundedness for each row in the dataframe
-    """
-    agentic_groundedness_eval = Groundedness(config={"model": model, "check_internet": True})
-    results = []
-    
-    for _, row in df.iterrows():
-        try:
-            test_case = TestCase(
-                input=row[question_col],
-                context=row[context_col],
-                response=row[response_col]
-            )
-            result = evaluator.evaluate(eval_templates=[agentic_groundedness_eval], inputs=[test_case], model_name="turing_flash")
-            time.sleep(2)  # Rate limiting
-            results.append({'Groundedness': result.eval_results[0].metrics[0].value})
-        except Exception as e:
-            print(f"Error in groundedness evaluation: {e}")
-            results.append({'Groundedness': 'Error'})
-            
-    return pd.DataFrame(results)
-
-def run_all_evaluations(df, question_col, context_col, response_col, model="gpt-4o-mini"):
-    """
-    Run all three evaluations and combine results
-    """
-    relevance_results = evaluate_context_relevance(df, question_col, context_col, model)
-    retrieval_results = evaluate_context_retrieval(df, question_col, context_col, response_col, model)
-    groundedness_results = evaluate_groundedness(df, question_col, context_col, response_col, model)
-    
-    # Combine all results with original dataframe
-    return pd.concat([df, relevance_results, retrieval_results, groundedness_results], axis=1)
-
-```
-
-### Using these functions we can get them
-
-```python
-recursive_df = run_all_evaluations(
-    recursive_df,
-    question_col='Query_Text',
-    context_col='context',
-    response_col='response'
-)
-```
-# Semantic Chunker and Basic Embedding Retrieval
-
-Now let's try to improve our Chunking Logic as we scored fairly low in Context Retrieval, we will use the Semantic Chunk from LangChain's Text Splitter for the document chunking which chunks based on the change of semantic embedding between the texts.
+`SemanticChunker` looks for changes in meaning between sentences using embeddings. Re-index the same three policies and retrieve two chunks per question, just as in the baseline.
 
 ```python
 from langchain_experimental.text_splitter import SemanticChunker
-from bs4 import BeautifulSoup as bs
-from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain_community.document_loaders import WebBaseLoader
-from langchain_community.vectorstores import Chroma
-
-urls = ['https://en.wikipedia.org/wiki/Attention_Is_All_You_Need',
-        'https://en.wikipedia.org/wiki/BERT_(language_model)',
-        'https://en.wikipedia.org/wiki/Generative_pre-trained_transformer' ]
-
-docs = {}
-
-def openai_llm(question, context):
-    formatted_prompt = f"Question: {question}\n\nContext: {context}"
-    messages=[{'role': 'user', 'content': formatted_prompt}]
-    response = llm.invoke(messages)
-    print(response)
-    return response.content
-
-def rag_chain(question):
-    retrieved_docs = retriever.invoke(question)
-    formatted_context = "\n\n".join(doc.page_content for doc in retrieved_docs)
-    return openai_llm(question, formatted_context)
-
-def get_important_facts(question):
-    return rag_chain(question)
-
-for i, url in enumerate(urls):
-    loader = WebBaseLoader(url)
-    doc = loader.load()
-    docs[i] = doc
-
-all_docs = [doc for doc_list in docs.values() for doc in doc_list]
 
 semantic_chunker = SemanticChunker(embeddings, breakpoint_threshold_type="percentile")
-
-semantic_chunks = semantic_chunker.create_documents([d.page_content for d in all_docs])
-
-vectorstore = Chroma.from_documents(documents=semantic_chunks, embedding=embeddings, persist_directory="chroma_db")
-
-retriever = vectorstore.as_retriever()
-
+semantic_splits = semantic_chunker.split_documents(docs)
+semantic_retriever = index_chunks(semantic_splits, "semantic")
+semantic_avg = compare("Semantic", semantic_retriever.invoke)
+print(semantic_avg)
 ```
 
+</Step>
+<Step title="Add sub-question decomposition">
+
+Use the semantic index again, but ask the model to split each question first. Retrieve up to two chunks per sub-question and remove duplicates before passing them to the same answer prompt. This variant costs an extra chat call per question and may retrieve more context; better scores are not guaranteed.
+
 ```python
-import pandas as pd
-import time
+def decomposed_docs(question):
+    message = llm.invoke([
+        ("system", "Split the question into at most two standalone search questions. "
+                   "Return only the questions, one per line."),
+        ("human", question),
+    ])
+    parts = [line.strip() for line in message.content.splitlines() if line.strip()][:2]
+    unique = {}
+    for part in parts or [question]:
+        for doc in semantic_retriever.invoke(part):
+            unique[(doc.metadata["source"], doc.page_content)] = doc
+    return list(unique.values())
 
-results = []
 
-for idx, question in enumerate(dataset['Query_Text']):
-    try:
-        retrieved_docs = retriever.invoke(question)
-
-        formatted_context = "\n\n[SEMANTIC CHUNK]\n".join(
-            [f"CHUNK {i+1}:\n{doc.page_content}"
-             for i, doc in enumerate(retrieved_docs)]
-        )
-
-        response = openai_llm(question, formatted_context)
-
-        results.append({
-            "query_id": idx + 1,
-            "question": question,
-            "num_chunks": len(retrieved_docs),
-            "context": formatted_context,  
-            "chunks_list": [doc.page_content for doc in retrieved_docs], 
-            "response": response
-        })
-
-        time.sleep(1)  
-        print(f"Processed query {idx+1}/{len(dataset)}")
-
-    except Exception as e:
-        print(f"Error processing query {idx+1}: {str(e)}")
-        results.append({
-            "query_id": idx + 1,
-            "question": question,
-            "num_chunks": 0,
-            "context": "Error",
-            "chunks_list": [],  
-            "response": f"Error: {str(e)}"
-        })
-
-results_df = pd.DataFrame(results)
-
-results_df['avg_chunk_length'] = results_df.apply(
-    lambda row: sum(len(chunk.split()) for chunk in row['chunks_list'])/max(1, row['num_chunks'])
-    if row['num_chunks'] > 0 else 0,
-    axis=1
-)
-
-results_df.to_csv('semantic_rag_evaluation.csv', index=False)
+subq_avg = compare("Sub-question", decomposed_docs)
+print(subq_avg)
 ```
 
-## Let's Evaluate our App again
+</Step>
+<Step title="Compare the three strategies">
+
+Print the exact averages and save the comparison chart and question-level records. Groundedness is a pass/fail judgment, so its average is the fraction of answers that passed. Three questions illustrate the method; they do not establish which strategy is best for your support traffic.
 
 ```python
-results_df = run_all_evaluations(
-    results_df,
-    question_col='question',
-    context_col='context',
-    response_col='response'
-)
-```
-
-# CHAIN OF THOUGHT
-
-There is still a room for improvement for Groundedness Eval, therefore let's change our Retrieval Logic, we will first pass a chain which tells the llm to break down sub questions based on the query and then use those sub-questions to retrieve the relevant context.
-
-```python
-from langchain_core.runnables import RunnableLambda, RunnablePassthrough
-from langchain_core.prompts import PromptTemplate
-from typing import List, Dict
-
-# New: Sub-question generation prompt
-subq_prompt = PromptTemplate.from_template(
-    "Break down this question into 2-3 sub-questions needed to answer it. "
-    "Focus on specific topics and details and related subtopics.\n"
-    "Question: {input}\n"
-    "Format: Bullet points with 'SUBQ:' prefix"
-)
-
-# New: Sub-question parser (extract clean list from LLM output)
-def parse_subqs(text: str) -> List[str]:
-
-    content = text.content
-    return [line.split("SUBQ:")[1].strip()
-            for line in text.content.split("\n")
-            if "SUBQ:" in line]
-
-# New: Chain to generate and parse sub-questions
-subq_chain = subq_prompt | llm | RunnableLambda(parse_subqs)
-
-# Modified QA prompt to handle multiple contexts
-qa_system_prompt = PromptTemplate.from_template(
-    "Answer using ALL context below. Connect information between contexts.\n"
-    "CONTEXTS:\n{contexts}\n\n"
-    "Question: {input}\n"
-    "Final Answer:"
-)
-
-# Revised chain with proper data flow
-full_chain = (
-
-    RunnablePassthrough.assign(
-        subqs=lambda x: subq_chain.invoke(x["input"])
-    )
-    .assign(
-        contexts=lambda x: "\n\n".join([
-            doc.page_content
-            for q in x["subqs"]
-            for doc in retriever.invoke(q)
-        ])
-    )
-    .assign(
-        answer=qa_system_prompt | llm  # Now properly wrapped
-    )
-)
-```
-
-```python
-import pandas as pd
-
-# Create results storage with sub-question tracking
-results = []
-
-# Loop through dataset queries
-for idx, query in enumerate(dataset['Query_Text']):
-    try:
-        # Run full sub-question chain
-        result = full_chain.invoke({"input": query})
-
-        # Store detailed results
-        results.append({
-            "query_id": idx + 1,
-            "original_question": query,
-            "generated_subqs": result["subqs"],
-            "num_subqs": len(result["subqs"]),
-            "retrieved_contexts": result["contexts"],
-            "context_list": list(result["contexts"]),
-            "final_answer": result["answer"].content,
-            "error": None
-        })
-
-        print(f"Processed query {idx+1}/{len(dataset)}")
-
-    except Exception as e:
-        print(f"Error processing query {idx+1}: {str(e)}")
-        results.append({
-            "query_id": idx + 1,
-            "original_question": query,
-            "generated_subqs": [],
-            "num_subqs": 0,
-            "retrieved_contexts": "",
-            "final_answer": f"Error: {str(e)}",
-            "error": str(e)
-        })
-
-# Create analysis DataFrame
-analysis_df = pd.DataFrame(results)
-
-# Add metadata columns
-analysis_df['context_length'] = analysis_df['retrieved_contexts'].apply(lambda x: len(x.split()))
-analysis_df['answer_length'] = analysis_df['final_answer'].apply(lambda x: len(x.split()))
-
-# Save results
-analysis_df.to_csv('subq_rag_evaluation.csv', index=False)
-```
-
-## Let's Evaluate Our RAG App again for the same evals
-
-```python
-
-analysis_df = run_all_evaluations(
-    analysis_df,
-    question_col='original_question',
-    context_col='retrieved_contexts',
-    response_col='final_answer'
-)
-
-```
-
-Saving the Results in the csv
-
-```python
-analysis_df.to_csv('subq_evals.csv', index=False)
-recursive_df.to_csv('recursive_evals.csv', index=False)
-results_df.to_csv('semantic_results.csv', index=False)
-```
-
-Plotting the results on a bar plot we can clearly see that we saw a good improvement utilizing the Chain of Thought Retrieval Logic with a bit fair tradeoff in Context Relevance, While it is superior in ContextRetrieval and Groundedness
-
-```python
-import pandas as pd
 import matplotlib.pyplot as plt
 
-try:
-  semantic_df = pd.read_csv('semantic_results.csv')
-  recursive_df = pd.read_csv('recursive_evals.csv')
-  subq_df = pd.read_csv('subq_evals.csv')
-except FileNotFoundError:
-  print("One or more of the evaluation CSV files were not found. Please ensure they are present.")
-  exit()
-
-if 'query_id' in semantic_df.columns:
-  semantic_df.drop('query_id', axis=1, inplace=True)
-if 'query_id' in recursive_df.columns:
-  recursive_df.drop('query_id', axis=1, inplace=True)
-if 'query_id' in subq_df.columns:
-  subq_df.drop('query_id', axis=1, inplace=True)
-
-common_columns = list(set(semantic_df.columns) & set(recursive_df.columns) & set(subq_df.columns))
-print("Common Columns:", common_columns)
-
-for df in [semantic_df, recursive_df, subq_df]:
-    for col in common_columns:
-        df[col] = pd.to_numeric(df[col], errors='coerce')
-
-avg_semantic = semantic_df[common_columns].mean()
-avg_recursive = recursive_df[common_columns].mean()
-avg_subq = subq_df[common_columns].mean()
-
-summary_df = pd.DataFrame({
-    'Semantic': avg_semantic,
-    'Recursive': avg_recursive,
-    'SubQ': avg_subq
-})
-
-print("\nAverage of Common Columns:\n", summary_df)
-
-summary_df.plot(kind='bar', figsize=(12, 6))
-plt.title('Average of Common Columns Across Dataframes')
-plt.ylabel('Average Value')
-plt.xticks(rotation=45)
-plt.tight_layout()
-plt.show()
-
+strategies = {"Recursive": recursive_avg, "Semantic": semantic_avg, "Sub-question": subq_avg}
+print("Metric             Recursive   Semantic   Sub-question")
+fig, axes = plt.subplots(1, 3, figsize=(10, 3.5), sharey=True, layout="constrained")
+for ax, metric in zip(axes, metrics):
+    values = [scores[metric] for scores in strategies.values()]
+    print(f"{metric:<18}" + "".join(f"{value:11.2f}" for value in values))
+    ax.barh(list(strategies), values, height=0.45, color="0.35")
+    ax.set(xlim=(0, 1), title=metric.replace("_", " "), xlabel="Mean score")
+axes[0].invert_yaxis()
+fig.savefig("rag-comparison.png", dpi=150)
+plt.close(fig)
+Path("rag-answers.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
+provider.force_flush()
 ```
 
-    Common Columns: ['context_relevance', 'context_retrieval', 'Groundedness']
-    
-    Average of Common Columns:
-                        Semantic  Recursive     SubQ
-    context_relevance   0.48000    0.44000  0.46000
-    context_retrieval   0.86000    0.80000  0.92000
-    Groundedness        0.27892    0.15302  0.30797
+</Step>
+<Step title="Inspect the traces in the dashboard">
 
-![Plot](/images/docs/cookbook-rag-langchain/output.png)    
+Open **Observe** and select `ridgeline-rag-strategies`. Match a `trace_id` in `rag-answers.json` to its trace. Inspect the retrieved chunks and model answer, then check the three `rag.*` scores on the parent span. These are attributes you recorded from the kit's evaluations, not a second set of dashboard judgments.
 
-# Results Analysis
+</Step>
+</Steps>
 
-The comparison of three different RAG approaches reveals:
+## Troubleshooting
 
-1. Context Relevance:
-- All approaches performed similarly (0.44-0.48)
-- Semantic chunking slightly outperformed others at 0.48
+| Symptom | What to check |
+|---|---|
+| An embedding or chat call fails | Check that your OpenAI key has access to both models. |
+| No score for a metric | Check the Future AGI keys and the metric's required fields. A missing score is not zero. |
+| The averages tie | Compare the passages and answers for the same question. Both strategies can find the same evidence. |
+| No traces in Observe | Check the workspace, project name, and collector URL. Run the last block to flush buffered spans. |
 
-2. Context Retrieval:
-- Chain of Thought (SubQ) approach showed best performance at 0.92
-- Semantic chunking followed at 0.86
-- Recursive splitting had the lowest score at 0.80
-
-3. Groundedness:
-- Chain of Thought showed highest groundedness at 0.31
-- Semantic chunking followed at 0.28
-- Recursive splitting performed poorest at 0.15
-
-Key Takeaway: The Chain of Thought (SubQ) approach demonstrated the best overall performance, particularly in context retrieval and groundedness, with only a minor tradeoff in context relevance.
-
-# Best Practices and Recommendations
-
-Based on our experiments:
-
-1. When to use each approach:
-- Use Chain of Thought (SubQ) when dealing with complex queries requiring multiple pieces of information
-- Use Semantic chunking for simpler queries where speed is important
-- Recursive splitting works as a baseline but may not be optimal for production use
-
-2. Performance considerations:
-- SubQ approach requires more API calls due to sub-question generation
-- Semantic chunking has moderate computational overhead
-- Recursive splitting is the most computationally efficient
-
-3. Cost considerations:
-- SubQ approach may incur higher API costs due to multiple calls
-- Consider caching mechanisms for frequently asked questions
-
-# Future Improvements
-
-Potential areas for further enhancement:
-
-1. Hybrid Approach:
-- Combine semantic chunking with Chain of Thought for complex queries
-- Use adaptive selection of approach based on query complexity
-
-2. Optimization Opportunities:
-- Implement caching for sub-questions and their results
-- Fine-tune chunk sizes and overlap parameters
-- Experiment with different embedding models
-
-3. Additional Evaluations:
-- Add response time measurements
-- Include cost per query metrics
-- Measure memory usage for each approach
+Next: [Evaluate a RAG pipeline](/docs/cookbook/evaluate-rag).

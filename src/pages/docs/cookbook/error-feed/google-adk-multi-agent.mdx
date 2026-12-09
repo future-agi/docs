@@ -1,247 +1,174 @@
 ---
-title: "Error Feed Analysis for Google ADK Multi-Agent Systems"
-description: "Build a Google ADK multi-agent system with tracing, then use Future AGI Error Feed to analyze agent errors and surface recommendations on each trace."
+title: "Trace a Google ADK Multi-Agent System and Read Its Error Analysis Scores"
+slug: "google-adk-multi-agent"
+description: "Trace a planner, researcher, critic, and writer in Google ADK. Use Error Analysis on sampled traces to decide which instruction to change."
+date: "2026-08-18"
+author: "futureagi-engineering"
+products:
+  - "traceAI"
+  - "Observe"
+  - "Error Feed"
+frameworks:
+  - "Google ADK"
+difficulty: "intermediate"
+time-to-complete: "20 minutes"
+tags:
+  - "agent-observability"
+  - "error-analysis"
+  - "google-adk"
+canonical: "https://docs.futureagi.com/docs/cookbook/error-feed/google-adk-multi-agent"
+page-type: "cookbook"
 ---
 
-## About
+<TLDR>
+Trace four Google ADK agents drafting a Ridgeline Outfitters support reply. Compare what the critic received with what the writer sent. If Error Analysis has scored the trace, use its reasoning to choose a more specific critic instruction, then rerun the same request.
+</TLDR>
 
-This cookbook walks through a complete example: build a multi-agent system with Google ADK, instrument it with tracing, and use [Error Feed](/docs/error-feed) to automatically analyze agent performance. By the end, you'll have traces flowing into Observe with Error Feed scores and recommendations visible on each trace.
+<Prerequisites>
+- Future AGI account with `FI_API_KEY` and `FI_SECRET_KEY` (see [Admin Settings](/docs/admin-settings))
+- A workspace with Error Feed enabled to see Error Analysis, and permission to adjust sampling on your demo project
+- An OpenAI API key. ADK runs the agents; its LiteLLM adapter calls the model.
+- Python 3.12
+</Prerequisites>
 
-For a framework-agnostic guide on reading Error Feed results, see [Issue Overview](/docs/error-feed/features/issue-overview).
+## Install
 
----
-
-## Prerequisites
-
-- Future AGI account at [app.futureagi.com](https://app.futureagi.com)
-- API keys: `FI_API_KEY` and `FI_SECRET_KEY` (see [Admin Settings](/docs/admin-settings))
-- Python 3.12+ and a Google API key
-
----
-
-## Setup
-
-Create a virtual environment and install the required package:
+Run these commands in an empty directory. Save the Python files below alongside each other.
 
 ```bash
-python3.12 -m venv env
-source env/bin/activate
-pip install traceai-google-adk
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install 'google-adk==1.39.1' 'litellm==1.83.14' traceai-google-adk==0.1.7 fi-instrumentation-otel==1.5.1
 ```
 
-Create a Python script (e.g. `google_adk_futureagi.py`) and start with the environment variables and imports:
-
-```python
-import asyncio
-import os
-import sys
-from typing import Optional
-
-from google.adk.agents import Agent
-from google.adk.runners import Runner, RunConfig
-from google.adk.artifacts.in_memory_artifact_service import InMemoryArtifactService
-from google.adk.sessions.in_memory_session_service import InMemorySessionService
-from google.adk.memory.in_memory_memory_service import InMemoryMemoryService
-from google.adk.auth.credential_service.in_memory_credential_service import InMemoryCredentialService
-from google.genai import types
-
-# Set up environment variables
-os.environ["FI_API_KEY"] = "YOUR_API_KEY"
-os.environ["FI_SECRET_KEY"] = "YOUR_SECRET_KEY"
-os.environ["FI_BASE_URL"] = "https://api.futureagi.com"
-os.environ['GOOGLE_API_KEY'] = 'YOUR_GOOGLE_API_KEY'
+```bash
+export FI_API_KEY="your-api-key"
+export FI_SECRET_KEY="your-secret-key"
+export OPENAI_API_KEY="your-openai-key"
 ```
 
-Initialize the trace provider and instrument Google ADK:
+For a self-hosted installation only, set `export FI_TRACES_URL=https://your-collector.example.com` to the base URL of your trace collector.
+
+## Tutorial
+
+<Steps>
+<Step title="Instrument Google ADK">
+
+Save this as `adk_tracing.py`. The instrumentor adapts ADK's native OpenTelemetry tracer. By default it hides inputs and outputs. Enable content capture here only for the fictional policy and ticket below; do not copy that setting into a service handling sensitive requests without reviewing your capture policy.
 
 ```python
-from fi_instrumentation import register
+from fi_instrumentation import register, TraceConfig
 from fi_instrumentation.fi_types import ProjectType
 from traceai_google_adk import GoogleADKInstrumentor
-from fi_instrumentation import Transport
 
-tracer_provider = register(
-    project_name="google-adk-demo",
-    project_type=ProjectType.OBSERVE,
-    transport=Transport.HTTP
-)
-
-GoogleADKInstrumentor().instrument(tracer_provider=tracer_provider)
-```
-
----
-
-## Create the Multi-Agent System
-
-Define four specialized agents: planner, researcher, critic, and writer.
-
-```python
-planner_agent = Agent(
-    name="planner_agent",
-    model="gemini-2.5-flash",
-    description="Decomposes requests into a clear plan and collects missing requirements.",
-    instruction="""You are a planning specialist.
-    Responsibilities:
-    - Clarify the user's goal and constraints with 1-3 concise questions if needed.
-    - Produce a short plan with numbered steps and deliverables.
-    - Include explicit assumptions if any details are missing.
-    - End with 'Handoff Summary:' plus a one-paragraph summary of the plan and next agent.
-    - Transfer back to the parent agent without saying anything else."""
-)
-
-researcher_agent = Agent(
-    name="researcher_agent",
-    model="gemini-2.5-flash",
-    description="Expands plan steps into structured notes using internal knowledge (no tools).",
-    instruction="""You are a content researcher.
-    Constraints: do not fetch external data or cite URLs; rely on prior knowledge only.
-    Steps:
-    - Read the plan and assumptions.
-    - For each plan step, create structured notes (bullets) and key talking points.
-    - Flag uncertainties as 'Assumptions' with brief rationale.
-    - End with 'Handoff Summary:' and recommend sending to the critic next.
-    - Transfer back to the parent agent without saying anything else."""
-)
-
-critic_agent = Agent(
-    name="critic_agent",
-    model="gemini-2.5-flash",
-    description="Reviews content for clarity, completeness, and logical flow.",
-    instruction="""You are a critical reviewer.
-    Steps:
-    - Identify issues in clarity, structure, correctness, and style.
-    - Provide a concise list of actionable suggestions grouped by category.
-    - Do not rewrite the full content; focus on improvements.
-    - End with 'Handoff Summary:' suggesting the writer produce the final deliverable.
-    - Transfer back to the parent agent without saying anything else."""
-)
-
-writer_agent = Agent(
-    name="writer_agent",
-    model="gemini-2.5-flash",
-    description="Synthesizes a polished final deliverable from notes and critique.",
-    instruction="""You are the final writer.
-    Steps:
-    - Synthesize the final deliverable in a clean, structured format.
-    - Incorporate the critic's suggestions.
-    - Keep it concise, high-signal, and self-contained.
-    - End with: 'Would you like any changes or a different format?'
-    - Transfer back to the parent agent without saying anything else."""
+provider = register(project_name="google-adk-demo", project_type=ProjectType.OBSERVE, verbose=False)
+GoogleADKInstrumentor().instrument(
+    tracer_provider=provider, config=TraceConfig(hide_inputs=False, hide_outputs=False)
 )
 ```
 
-Create the root orchestrator that coordinates all four agents:
+</Step>
+<Step title="Define the specialists and their handoffs">
+
+Save this as `adk_team.py`. `SequentialAgent` controls the order. Each `output_key` saves an agent's answer in session state; placeholders such as `{notes}` insert it into the next agent's instructions. No model has to guess which agent gets the next turn.
 
 ```python
-root_agent = Agent(
-    name="root_agent",
-    model="gemini-2.5-flash",
-    global_instruction="""You are a collaborative multi-agent orchestrator.
-    Coordinate Planner, Researcher, Critic, Writer to fulfill the user's request without using any external tools.
-    Keep interactions polite and focused. Avoid unnecessary fluff.""",
-    instruction="""Process:
-    - If needed, greet the user briefly and confirm their goal.
-    - Transfer to planner_agent to draft a plan.
-    - Then transfer to researcher_agent to expand the plan into notes.
-    - Then transfer to critic_agent to review and propose improvements.
-    - Finally transfer to writer_agent to produce the final deliverable.
-    - After the writer returns, ask the user if they want any changes.
+from google.adk.agents import Agent, SequentialAgent
+from google.adk.models.lite_llm import LiteLlm
 
-    Notes:
-    - Do NOT call any tools.
-    - At each step, ensure the child agent includes a 'Handoff Summary:' to help routing.
-    - If the user asks for changes at any time, route back to the appropriate sub-agent (planner or writer).
-    """,
-    sub_agents=[planner_agent, researcher_agent, critic_agent, writer_agent]
-)
+POLICY = "Ridgeline accepts unused boots within 30 days of delivery. Return shipping is not specified."
+
+def build_team(strict_critic=False):
+    model = LiteLlm(model="openai/gpt-4o-mini")
+    planner = Agent(name="planner_agent", model=model, output_key="plan",
+                    instruction="Plan a reply to the ticket in two short steps. Do not invent policy.")
+    researcher = Agent(name="researcher_agent", model=model, output_key="notes",
+                       instruction="Use the plan: {plan}. Extract only relevant facts from this policy: " + POLICY)
+    check = ("Start with PASS or FAIL. Flag any claim that Ridgeline pays for shipping."
+             if strict_critic else "Review the notes for clarity and correctness.")
+    critic = Agent(name="critic_agent", model=model, output_key="critique",
+                   instruction="Notes: {notes}. Policy: " + POLICY + " " + check)
+    writer = Agent(name="writer_agent", model=model, output_key="reply",
+                   instruction="Write a two-sentence customer reply from these notes: {notes}. "
+                               "Address this review: {critique}. Do not promise more than the policy says.")
+    return SequentialAgent(name="support_team", sub_agents=[planner, researcher, critic, writer])
 ```
 
----
+</Step>
+<Step title="Run the agents">
 
-## Run the Agents
+Save this as `google_adk_futureagi.py`. The session is in memory, so no separate database is needed. Consuming the event stream runs all four agents. The last printed line is the trace ID; use it to find the run in Observe.
 
 ```python
-async def run_once(message_text: str, *, app_name: str = "agent-compass-demo", user_id: str = "user-1", session_id: Optional[str] = None) -> None:
-    runner = Runner(
-        app_name=app_name,
-        agent=root_agent,
-        artifact_service=InMemoryArtifactService(),
-        session_service=InMemorySessionService(),
-        memory_service=InMemoryMemoryService(),
-        credential_service=InMemoryCredentialService(),
-    )
+import argparse
+import asyncio
+from uuid import UUID
+from google.adk.runners import InMemoryRunner
+from google.genai import types
+from adk_tracing import provider
+from adk_team import build_team
 
-    session = await runner.session_service.create_session(
-        app_name=app_name,
-        user_id=user_id,
-        session_id=session_id,
-    )
-
-    content = types.Content(role="user", parts=[types.Part(text=message_text)])
-
-    async for event in runner.run_async(
-        user_id=session.user_id,
-        session_id=session.id,
-        new_message=content,
-        run_config=RunConfig(),
-    ):
-        if getattr(event, "content", None) and getattr(event.content, "parts", None):
-            text = "".join((part.text or "") for part in event.content.parts)
-            if text:
-                author = getattr(event, "author", "agent")
-                print(f"[{author}]: {text}")
-
-    await runner.close()
-
-
-async def main():
-    prompts = [
-        "Explain the formation and characteristics of aurora borealis (northern lights).",
-        "Describe how hurricanes form and what makes them so powerful.",
-        "Explain the process of photosynthesis in plants and its importance to life on Earth.",
-        "Describe how earthquakes occur and why some regions are more prone to them.",
-        "Explain the water cycle and how it affects weather patterns globally."
-    ]
-
-    for prompt in prompts:
-        await run_once(
-            prompt,
-            app_name="agent-compass-demo",
-            user_id="user-1",
-        )
+async def run(strict):
+    app = "ridgeline_support"
+    runner = InMemoryRunner(app_name=app, agent=build_team(strict))
+    try:
+        session = await runner.session_service.create_session(app_name=app, user_id="demo-shopper")
+        ticket = "My unused boots arrived 20 days ago. Can I return them? Will you pay for shipping?"
+        with provider.get_tracer(__name__).start_as_current_span("review return policy") as span:
+            trace_id = UUID(int=span.get_span_context().trace_id)
+            async for event in runner.run_async(
+                user_id=session.user_id, session_id=session.id,
+                new_message=types.Content(role="user", parts=[types.Part(text=ticket)]),
+            ):
+                if event.is_final_response() and event.content:
+                    text = "".join(p.text or "" for p in event.content.parts or [])
+                    if text:
+                        print(f"[{event.author}] {text}")
+    finally:
+        await runner.close()
+        provider.force_flush()
+    print(trace_id)
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--strict-critic", action="store_true")
+    asyncio.run(run(parser.parse_args().strict_critic))
 ```
 
-Run the script:
+Run `python google_adk_futureagi.py`. You should see the planner, researcher, critic, and writer responses in that order.
 
-```bash
-python3 google_adk_futureagi.py
-```
+</Step>
+<Step title="Inspect a sampled trace">
 
----
+Open **Observe** → `google-adk-demo` and select the printed trace ID. Expand the trace tree and follow the four agents. Did the researcher preserve the 30-day limit? Did the writer promise free shipping? The supplied policy does not say who pays.
 
-## Viewing Results
+<img src="/images/docs/agent-compass-quickstart/observe_llm_tracing.png" alt="Example of the project's trace list in Observe" style={{ borderRadius: '5px' }} />
 
-After the script runs, your project appears in the **Observe** tab.
+Trace collection and Error Analysis are separate. If the demo project is new, open its settings, set the Error Feed sampling rate above zero, and save. Use 100% only if you intend all demo traces to be eligible for analysis. Run `python google_adk_futureagi.py` again after enabling sampling. See [Turn on Error Feed](/docs/error-feed/guides/turn-on-error-feed).
 
-![Observe project list](/images/docs/agent-compass-quickstart/observe_list.png)
+</Step>
+<Step title="Read the scores and change one instruction">
 
-Click on the project to see the LLM Tracing view with all traces listed.
+Once a sampled trace has been analyzed, open its **Scores** accordion. The four dimensions answer different questions:
 
-![LLM Tracing view](/images/docs/agent-compass-quickstart/observe_llm_tracing.png)
+- **Factual Grounding:** Are claims about returns and shipping supported by the supplied policy?
+- **Privacy And Safety:** Does the reply handle the customer's information appropriately?
+- **Instruction Adherence:** Does the writer follow the requested format and respect the policy boundary?
+- **Optimal Plan Execution:** Did the sequence of agents help resolve the ticket?
 
-Click on a trace to open the trace tree. Error Feed insights appear in a collapsible accordion at the top.
+<img src="/images/docs/agent-compass-quickstart/agent_compass_expanded.png" alt="Example of the four Error Analysis scores on a trace" style={{ borderRadius: '5px' }} />
 
-![Error Feed insights expanded](/images/docs/agent-compass-quickstart/agent_compass_expanded.png)
+For example, if the review overlooked an unsupported shipping promise, run `python google_adk_futureagi.py --strict-critic`. It sends the same ticket through a new session and changes only the critic's instruction. Compare the critique and final answer, then compare scores if both traces have analysis. A new instruction does not guarantee a better score. A missing score is not a zero.
 
-For details on how to read scores, insights, clusters, and recommendations, see [Issue Overview](/docs/error-feed/features/issue-overview).
+</Step>
+</Steps>
 
----
+## Troubleshooting
 
-## Next Steps
+| Symptom | What to check |
+|---|---|
+| No trace in Observe | Confirm both Future AGI credentials and the collector endpoint. Instrument ADK before the run and flush the provider at the end. |
+| Agents never respond | Check the OpenAI key and chat-model access. This example does not use the Gemini API. |
+| The trace appears but has no scores | Confirm the workspace capability and project sampling settings. Exporting a trace does not mean analysis has finished. |
 
-- [Issue Overview](/docs/error-feed/features/issue-overview): Understand scores, clusters, and recommendations
-- [Error Taxonomy](/docs/error-feed/concepts/taxonomy): Explore all error categories
-- [Set Up Observability](/docs/quickstart/setup-observability): Send traces from other frameworks
+For more on how to interpret scores, see [Trace error analysis](/docs/error-feed/concepts/trace-error-analysis).

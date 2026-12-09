@@ -3,6 +3,8 @@ import fs from 'fs/promises';
 import path from 'path';
 import { tabNavigation } from '../lib/navigation';
 import type { NavItem } from '../lib/navigation';
+import { integrationDirectoryMarkdown } from '../lib/integrations.mjs';
+import { simulateDeprecationMarkdown } from '../lib/simulate-deprecation.mjs';
 
 const SITE = 'https://docs.futureagi.com';
 const DOCS_DIR = path.join(process.cwd(), 'src/pages/docs');
@@ -148,8 +150,57 @@ function stripFrontmatterAndImports(content: string): string {
   // Remove frontmatter
   let result = content.replace(/^---[\s\S]*?---\s*/, '');
 
-  // Remove import statements
+  // Turn Mermaid components into fenced blocks so the diagram source survives
+  // the JSX stripping below
+  result = result.replace(/<Mermaid\s+chart=\{`([\s\S]*?)`\}\s*\/>/g, (_m, chart: string) => {
+    return '\n```mermaid\n' + chart.trim() + '\n```\n';
+  });
+
+  // Park fenced code so the prose rules below can't edit sample code
+  const fences: string[] = [];
+  result = result.replace(/```[\s\S]*?```/g, (block) => {
+    fences.push(block);
+    return `%%FENCE${fences.length - 1}%%`;
+  });
+
+  // Remove MDX import statements
   result = result.replace(/^import\s+.*$/gm, '');
+
+  // The overview is rendered from shared data rather than MDX prose. Preserve
+  // that same catalog before the generic JSX stripping would erase the page.
+  result = result.replace(/<IntegrationDirectory\s*\/>/g, () => integrationDirectoryMarkdown());
+
+  // Keep the Simulate deprecation notice: the component's text is not in the MDX, so the generic strip
+  // below would drop it. The paired form keeps its extra sentence after the shared text.
+  result = result.replace(/<SimulateDeprecation\s*\/>/g, () => simulateDeprecationMarkdown(SITE));
+  result = result.replace(
+    /<SimulateDeprecation\s*>([\s\S]*?)<\/SimulateDeprecation>/g,
+    (_m, extra: string) => `${simulateDeprecationMarkdown(SITE)}> ${extra.trim()}\n`,
+  );
+
+  // Keep the method and path before ApiPlayground is stripped as self-closing
+  result = result.replace(/<ApiPlayground\b([^>]*?)\/>/g, (_m, attrs: string) => {
+    const method = attrs.match(/method=["']([^"']+)["']/)?.[1];
+    const endpoint = attrs.match(/endpoint=["']([^"']+)["']/)?.[1];
+    if (!method || !endpoint) return '';
+    const baseUrl = attrs.match(/baseUrl=["']([^"']+)["']/)?.[1] ?? '';
+    return `\n\`${method.toUpperCase()} ${baseUrl}${endpoint}\`\n`;
+  });
+
+  // Render ParamField / ResponseField as named rows; the strip below drops attributes
+  result = result.replace(
+    /<(ParamField|ResponseField)\b([^>]*?)>/g,
+    (_m, _tag: string, attrs: string) => {
+      const name = attrs.match(/(?:name|path|query|header|body)=["']([^"']+)["']/)?.[1];
+      if (!name) return '';
+      const type = attrs.match(/type=["']([^"']+)["']/)?.[1];
+      const meta = [type, /\brequired\b/.test(attrs) ? 'required' : null]
+        .filter(Boolean)
+        .join(', ');
+      return `\n- \`${name}\`${meta ? ` (${meta})` : ''} — `;
+    },
+  );
+  result = result.replace(/<\/(?:ParamField|ResponseField)>/g, '');
 
   // Iteratively strip JSX tags (handles nesting)
   let prev = '';
@@ -168,8 +219,13 @@ function stripFrontmatterAndImports(content: string): string {
   // Remove leftover standalone opening tags (unclosed)
   result = result.replace(/<[A-Z]\w*[^>]*>/g, '');
 
+  // Pull each parameter's description up onto its own row
+  result = result.replace(/ — \s*\n\s+/g, ' — ');
+
   // Clean up excessive blank lines
   result = result.replace(/\n{3,}/g, '\n\n');
+
+  result = result.replace(/%%FENCE(\d+)%%/g, (_m, i: string) => fences[Number(i)]);
 
   return result.trim();
 }

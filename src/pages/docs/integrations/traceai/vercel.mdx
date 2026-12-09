@@ -1,112 +1,224 @@
 ---
-title: "Vercel AI SDK Integration with Future AGI Tracing"
-description: "Integrate Vercel AI SDK with Future AGI. Set up @traceai/vercel for automatic tracing of AI-powered Next.js and Vercel applications."
+title: "Trace Vercel AI SDK calls in Next.js"
+description: "Configure the traceAI span processor, AI SDK 7 telemetry and OTLP/HTTP export for model calls in a Node.js Next.js API route."
 ---
 
-## 1. Installation
-First install the TraceAI + Vercel packages (and OpenTelemetry peer deps). Pick your favourite package manager:
+Send model-call spans from a Node.js Next.js API route to an Observe project in Future AGI.
 
-<CodeGroup>
+## 1. Install
+
+Use this setup in an existing Next.js application with the Node.js runtime, not Edge, on Node.js 22 or newer. It uses AI SDK 7.0.181, its `@ai-sdk/otel` telemetry integration and `@traceai/vercel` 0.1.6, with Google's Gemini models through `@ai-sdk/google`. The traceAI processor extends the OpenTelemetry 1.x span processor, so keep the SDK packages on the versions below rather than mixing them with OpenTelemetry 2.x.
+
+This setup was verified on a long-running Node.js server, not on Vercel serverless functions or the Edge runtime.
+
+With pnpm 11 or later, first add this to `pnpm-workspace.yaml` in the project root (create the file if you don't have one; if it already has `allowBuilds`, add the `protobufjs` line under it). Otherwise `pnpm add` exits with `ERR_PNPM_IGNORED_BUILDS` for the `protobufjs` build script, which this setup does not need:
+
+```yaml title="pnpm-workspace.yaml"
+allowBuilds:
+  protobufjs: false
+```
+
+<CodeGroup titles={["npm", "yarn", "pnpm"]}>
 
 ```bash npm
-npm install @traceai/vercel @vercel/otel \
-  @opentelemetry/api @opentelemetry/sdk-trace-base \
-  @opentelemetry/exporter-trace-otlp-grpc @grpc/grpc-js \
-  @ai-sdk/openai
+npm install --save-exact @traceai/vercel@0.1.6 @opentelemetry/api@1.9.1 \
+  @opentelemetry/sdk-trace-node@1.30.1 @opentelemetry/resources@1.30.1 \
+  @opentelemetry/exporter-trace-otlp-http@0.57.2 \
+  ai@7.0.181 @ai-sdk/otel@1.0.181 @ai-sdk/google@4.0.126 zod@3.25.76
 ```
 
 ```bash yarn
-yarn add @traceai/vercel @vercel/otel \
-  @opentelemetry/api @opentelemetry/sdk-trace-base \
-  @opentelemetry/exporter-trace-otlp-grpc @grpc/grpc-js \
-  @ai-sdk/openai
+yarn add @traceai/vercel@0.1.6 @opentelemetry/api@1.9.1 \
+  @opentelemetry/sdk-trace-node@1.30.1 @opentelemetry/resources@1.30.1 \
+  @opentelemetry/exporter-trace-otlp-http@0.57.2 \
+  ai@7.0.181 @ai-sdk/otel@1.0.181 @ai-sdk/google@4.0.126 zod@3.25.76
 ```
 
 ```bash pnpm
-pnpm add @traceai/vercel @vercel/otel \
-  @opentelemetry/api @opentelemetry/sdk-trace-base \
-  @opentelemetry/exporter-trace-otlp-grpc @grpc/grpc-js \
-  @ai-sdk/openai
+pnpm add @traceai/vercel@0.1.6 @opentelemetry/api@1.9.1 \
+  @opentelemetry/sdk-trace-node@1.30.1 @opentelemetry/resources@1.30.1 \
+  @opentelemetry/exporter-trace-otlp-http@0.57.2 \
+  ai@7.0.181 @ai-sdk/otel@1.0.181 @ai-sdk/google@4.0.126 zod@3.25.76
 ```
 
 </CodeGroup>
 
-> **Note** Vercel currently supports OpenTelemetry **v1.x**. Avoid installing `@opentelemetry/*` 2.x packages.
+Yarn and pnpm can install a second, newer copy of `@opentelemetry/api` for some dependencies. AI SDK spans created through that copy never reach the Future AGI processor, and nothing reports an error. Force a single 1.9.1 copy by adding this to `package.json`, or for pnpm 10.5.1 or later to `pnpm-workspace.yaml` in the project root, then reinstall:
 
----
+<CodeGroup titles={["npm", "yarn", "pnpm"]}>
 
-## 2. Set Environment Variables
-Configure your Future AGI credentials (locally via `.env`, or in Vercel **Project → Settings → Environment Variables**).
+```json npm
+{
+  "dependencies": {
+    "@opentelemetry/api": "1.9.1"
+  },
+  "overrides": {
+    "@opentelemetry/api": "1.9.1"
+  }
+}
+```
+
+```json yarn
+{
+  "resolutions": {
+    "@opentelemetry/api": "1.9.1"
+  }
+}
+```
+
+```yaml pnpm
+overrides:
+  "@opentelemetry/api": 1.9.1
+```
+
+</CodeGroup>
+
+With npm, `--save-exact` saves the `@opentelemetry/api` entry in `dependencies` as `1.9.1`, not `^1.9.1`. Keep it that way: npm stops with `EOVERRIDE` when an override does not match the direct dependency. pnpm 11 and later ignore the `pnpm` field in `package.json`, so a `pnpm.overrides` entry there has no effect; use `pnpm-workspace.yaml`, which pnpm reads from 10.5.1 on. On older pnpm, put the same entry under `pnpm.overrides` in `package.json` instead: pnpm 10.4 and earlier stop with `packages field missing or empty` on a `pnpm-workspace.yaml` that has no `packages` list, and pnpm 10.5.0 ignores the entry. With Yarn 1, delete `node_modules` before `yarn install`, or nested copies from the earlier install stay on disk. To check, run `npm ls @opentelemetry/api`, `yarn why @opentelemetry/api` or `pnpm why @opentelemetry/api`: only 1.9.1 should be listed.
+
+For the processor API, see the [traceAI Vercel package](https://github.com/future-agi/traceAI/tree/dev/typescript/packages/traceai_vercel).
+
+## 2. Set credentials
+
+Set these in the environment of your Next.js server. For local development, use Next.js's environment-file support; do not commit credentials.
 
 ```bash
-FI_API_KEY=<YOUR_FI_API_KEY>
-FI_SECRET_KEY=<YOUR_FI_SECRET_KEY>
+FI_API_KEY=YOUR_FI_API_KEY
+FI_SECRET_KEY=YOUR_FI_SECRET_KEY
+GOOGLE_GENERATIVE_AI_API_KEY=YOUR_GEMINI_API_KEY
+# Self-hosted: set your collector origin, without /tracer/v1/traces.
+# FI_BASE_URL=https://your-futureagi-instance.example
 ```
 
----
+`@ai-sdk/google` reads `GOOGLE_GENERATIVE_AI_API_KEY`. Get a key from the [Gemini API key page](https://ai.google.dev/gemini-api/docs/api-key).
 
-## 3. Initialise tracing
-Create `instrumentation.ts` and import it **once** on the server (e.g. in `_app.tsx` or at the top of your first API route).
+## 3. Register tracing at server startup
 
-```typescript JS/TS title="instrumentation.ts"
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore — module ships without types
-import { registerOTel } from "@vercel/otel";
-import { diag, DiagConsoleLogger, DiagLogLevel } from "@opentelemetry/api";
-import { FISimpleSpanProcessor, isFISpan } from "@traceai/vercel";
-import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-grpc";
-import { Metadata } from "@grpc/grpc-js";
+Create `instrumentation.ts` in the project root, or in `src/` if your application uses that directory. [Next.js calls `register()` once per server instance](https://nextjs.org/docs/app/guides/instrumentation); do not import or call it from `_app.tsx` or an API handler. If you already configure OpenTelemetry with a `NodeTracerProvider`, add the Future AGI processor to that setup instead of registering another provider. If that setup is `@vercel/otel`'s `registerOTel()`, see the warning below.
 
-// Optional: verbose console logs while testing
-diag.setLogger(new DiagConsoleLogger(), DiagLogLevel.DEBUG);
+```typescript title="instrumentation.ts"
+export async function register() {
+  if (process.env.NEXT_RUNTIME !== "nodejs") return;
 
-export function register() {
-  registerOTel({
-    attributes: {
+  const { NodeTracerProvider } = await import("@opentelemetry/sdk-trace-node");
+  const { Resource } = await import("@opentelemetry/resources");
+  const { OTLPTraceExporter } = await import("@opentelemetry/exporter-trace-otlp-http");
+  const { FISimpleSpanProcessor, isFISpan } = await import("@traceai/vercel");
+  const { registerTelemetry } = await import("ai");
+  const { OpenTelemetry } = await import("@ai-sdk/otel");
+
+  const apiKey = process.env.FI_API_KEY;
+  const secretKey = process.env.FI_SECRET_KEY;
+  if (!apiKey || !secretKey) {
+    throw new Error("Set FI_API_KEY and FI_SECRET_KEY before starting Next.js.");
+  }
+  const baseUrl = (process.env.FI_BASE_URL || "https://api.futureagi.com").replace(/\/+$/, "");
+
+  const provider = new NodeTracerProvider({
+    resource: new Resource({
+      "service.name": "vercel-project",
       project_name: "vercel-project",
       project_type: "observe",
-    },
-    spanProcessors: [
-      new FISimpleSpanProcessor({
-        exporter: (() => {
-          const meta = new Metadata();
-          meta.set("x-api-key", process.env.FI_API_KEY ?? "");
-          meta.set("x-secret-key", process.env.FI_SECRET_KEY ?? "");
-          return new OTLPTraceExporter({ url: "grpc://grpc.futureagi.com", metadata: meta });
-        })(),
-        // Export only TraceAI spans (remove if you want everything)
-        spanFilter: isFISpan,
-      }),
-    ],
+    }),
   });
+  provider.addSpanProcessor(
+    new FISimpleSpanProcessor({
+      exporter: new OTLPTraceExporter({
+        url: `${baseUrl}/tracer/v1/traces`,
+        headers: { "X-Api-Key": apiKey, "X-Secret-Key": secretKey },
+      }),
+      spanFilter: isFISpan,
+    }),
+  );
+  provider.register();
+
+  registerTelemetry(new OpenTelemetry());
 }
 ```
 
----
+The HTTP exporter sends traces with both Future AGI auth headers. `project_name` and `project_type` are resource attributes, not camel-case settings. `isFISpan` limits export to spans recognized by the traceAI processor rather than unrelated Next.js spans. `registerTelemetry(new OpenTelemetry())` turns on AI SDK 7's OpenTelemetry spans for every call; register it once.
 
-## 4. Instrument an API Route
-Our instrumentation is automatic—just **import and call** the `register` function inside each serverless function.
+<Warning>
+Do not use `@vercel/otel`'s `registerOTel()` for this setup with AI SDK 7. It adds an `operation.name` attribute to any span that lacks one, and `@traceai/vercel` 0.1.6 reads AI SDK 7's `gen_ai.operation.name` only when `operation.name` is absent. AI SDK 7 spans are then not classified, so `isFISpan` exports none of them.
+</Warning>
 
-```typescript JS/TS title="pages/api/story.ts"
+## 4. Add a model call
+
+With the integration registered, AI SDK 7 records telemetry for each call. Inputs and outputs are recorded by default; this example disables both with the call's `telemetry` option.
+
+<Warning>
+Input/output switches are not complete redaction. Errors, the `functionId`, tool names and span names can still contain sensitive data (on AI SDK 6, custom telemetry metadata too). Do not put secrets or private request data in those fields, and review exported data before using private workloads.
+</Warning>
+
+```typescript title="pages/api/story.ts"
 import type { NextApiRequest, NextApiResponse } from "next";
-import { register as registerTracing } from "../../instrumentation";
 import { generateText } from "ai";
-import { openai } from "@ai-sdk/openai";
+import { google } from "@ai-sdk/google";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  registerTracing(); // initialise OTEL + exporters
-
   const result = await generateText({
-    model: openai("gpt-4o-mini"),
+    model: google("gemini-3.8-flash"),
     prompt: "Write a short creative story about a time-traveling detective.",
-    experimental_telemetry: { isEnabled: true }, // ⇢ creates spans for each call
-    maxTokens: 300,
+    telemetry: {
+      recordInputs: false,
+      recordOutputs: false,
+    },
   });
 
-  res.status(200).json({
-    story: result.text?.trim() ?? "n/a",
-  });
+  res.status(200).json({ story: result.text });
 }
 ```
 
-That’s it—deploy to Vercel and watch traces flow into **Observe → Traces** in real time 🎉
+To include prompts and responses, set `recordInputs` and `recordOutputs` to `true` only for data you are allowed to store in Future AGI.
+
+## 5. Open the trace
+
+Run your Next.js application and request `/api/story`. Open **Observe** in Future AGI and select `vercel-project` to inspect the model-call spans. Input and Output content is hidden by the call's settings above.
+
+## AI SDK 6 applications
+
+`@traceai/vercel` 0.1.6 also supports AI SDK 6. Install the AI SDK 6 packages instead of the step 1 command, which installs AI SDK 7. With pnpm 11 or later, add the `allowBuilds` entry from step 1 first. AI SDK 6 does not use `@ai-sdk/otel`, and `@ai-sdk/google` 3.x is its provider line. Keep the `@opentelemetry/api` override from step 1: AI SDK 6 depends on `@opentelemetry/api` `^1.9.0`, so Yarn or pnpm can give it its own 1.10.0 copy.
+
+<CodeGroup titles={["npm", "yarn", "pnpm"]}>
+
+```bash npm
+npm install --save-exact @traceai/vercel@0.1.6 @opentelemetry/api@1.9.1 \
+  @opentelemetry/sdk-trace-node@1.30.1 @opentelemetry/resources@1.30.1 \
+  @opentelemetry/exporter-trace-otlp-http@0.57.2 \
+  ai@6.0.338 @ai-sdk/google@3.0.152 zod@3.25.76
+```
+
+```bash yarn
+yarn add @traceai/vercel@0.1.6 @opentelemetry/api@1.9.1 \
+  @opentelemetry/sdk-trace-node@1.30.1 @opentelemetry/resources@1.30.1 \
+  @opentelemetry/exporter-trace-otlp-http@0.57.2 \
+  ai@6.0.338 @ai-sdk/google@3.0.152 zod@3.25.76
+```
+
+```bash pnpm
+pnpm add @traceai/vercel@0.1.6 @opentelemetry/api@1.9.1 \
+  @opentelemetry/sdk-trace-node@1.30.1 @opentelemetry/resources@1.30.1 \
+  @opentelemetry/exporter-trace-otlp-http@0.57.2 \
+  ai@6.0.338 @ai-sdk/google@3.0.152 zod@3.25.76
+```
+
+</CodeGroup>
+
+Use the same `instrumentation.ts` but remove the `registerTelemetry` and `@ai-sdk/otel` imports and the `registerTelemetry(...)` call. In each model call, replace the `telemetry` option with `experimental_telemetry` (AI SDK 6 has no `telemetry` option), and enable it:
+
+```typescript
+experimental_telemetry: {
+  isEnabled: true,
+  recordInputs: false,
+  recordOutputs: false,
+},
+```
+
+On AI SDK 6, aborted streams and mid-stream transport errors can leave spans unfinished. Use AI SDK 7 if you need complete traces for those calls.
+
+## Troubleshooting
+
+- **No spans on AI SDK 7:** confirm the Node.js server loads `instrumentation.ts`, both Future AGI keys are set, and `registerTelemetry(new OpenTelemetry())` runs in `register()`. `experimental_telemetry` alone is the AI SDK 6 setup. If calls succeed but nothing is exported, check that tracing is registered with `NodeTracerProvider` as above, not `@vercel/otel`'s `registerOTel()`.
+- **No spans on AI SDK 6:** set `experimental_telemetry.isEnabled` to `true` on the call.
+- **Calls succeed, but no spans arrive and nothing logs an error (often with Yarn or pnpm):** more than one copy of `@opentelemetry/api` is installed. Run `yarn why @opentelemetry/api`, `pnpm why @opentelemetry/api` or `npm ls @opentelemetry/api`. If it lists any version other than 1.9.1, add the override from [step 1](#1-install) (for pnpm 10.5.1 or later, in `pnpm-workspace.yaml`, not `package.json`), reinstall and restart the server.
+- **Collector rejects the export:** check both auth headers, the collector URL and the `project_name` resource attribute.
+- **Processor type errors:** keep the OpenTelemetry SDK on the pinned 1.x line; do not install a 2.x span processor alongside this traceAI release.
