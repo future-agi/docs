@@ -250,6 +250,7 @@ export const tabNavigation: NavTab[] = [
                 title: 'Safety & Policy',
                 items: [
                   { title: 'Guardrails', href: '/docs/command-center/features/guardrails' },
+                  { title: 'Key guardrail policies', href: '/docs/command-center/features/guardrail-policies' },
                 ]
               },
               {
