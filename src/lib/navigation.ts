@@ -362,6 +362,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Investigate an issue', href: '/docs/error-feed/guides/investigate-an-issue' },
               { title: 'Run a root cause analysis', href: '/docs/error-feed/guides/run-root-cause-analysis' },
               { title: 'Create a Linear issue', href: '/docs/error-feed/guides/create-linear-issue' },
+              { title: 'Set up Slack alerts', href: '/docs/error-feed/guides/set-up-slack-alerts' },
             ]
           },
           {
