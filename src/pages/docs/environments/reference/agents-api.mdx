@@ -202,7 +202,11 @@ When `commit_sha` is omitted and the branch can't be read, connect answers `422 
 
 ### Connect a hosted agent
 
-`POST /simulate/agent-definitions/create/` connects a voice agent that runs on Vapi, Retell, LiveKit or a phone number. Its body is the agent definition, see [Create agent definition](/docs/api/agent-definitions/createagentdefinition). The Agents page sends `agent_type` `voice`, `agent_name`, `provider` (`vapi`, `retell`, `livekit_bridge` or `others` for a phone number), the provider's fields (`assistant_id` and `api_key` with `authentication_method` `api_key`, or the `livekit_` fields), `contact_number` for a phone call, `inbound` and `target_speaks_first`.
+`POST /simulate/agent-definitions/create/` connects a voice agent that runs on Vapi, Retell, LiveKit or a phone number. Its body is the agent definition, see [Create agent definition](/docs/api/agent-definitions/createagentdefinition). The Agents page sends `agent_type` `voice`, `agent_name`, `provider` (`vapi`, `retell`, `livekit_bridge` or `others` for a phone number), the provider's fields (`assistant_id` and `api_key` with `authentication_method` `api_key`, or the `livekit_` fields), `contact_number` for a phone call, `inbound` and `target_speaks_first`. For LiveKit and phone numbers it also sends `system_prompt`, which is required, up to 65,536 characters.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `system_prompt` | string | no | Up to 65,536 characters. For a LiveKit or phone agent it becomes the agent's prompt, which is used to write scenarios. When it is absent, the older `description` field is used as before |
 
 | Status | Meaning |
 |---|---|
@@ -314,7 +318,7 @@ The list row and the detail shape share most fields. The detail adds `release_no
 
 `POST /simulate/agent-definitions/{agent_id}/versions/change/` makes a new version from the production version, or the latest when none is in production. Errors: [Versions: change](#versions-change). A `sync` can also fail with the GitHub errors under [Connect, scan and GitHub](#connect-scan-and-github): `github_installation_not_connected` (sync message), `github_not_connected`, `github_installation_revoked`, `github_rate_limited` (`429` with `Retry-After`) and `503 source_unreachable`. A `sync` of a Vapi or Retell agent can fail with the provider errors under [Versions: change](#versions-change), such as `provider_key_rejected`.
 
-`kind` is required and is one of `sync`, `upload`, `credentials` or `manual`. It decides which other fields the body takes:
+`kind` is required and is one of `sync`, `upload`, `credentials`, `manual` or `move`. It decides which other fields the body takes:
 
 | Kind | Takes | Does | Notes |
 |---|---|---|---|
@@ -322,6 +326,7 @@ The list row and the detail shape share most fields. The detail adds `release_no
 | `upload` | `archive_artifact_id` (UUID, required) | Makes a version from an uploaded folder. The same folder returns the existing version | |
 | `credentials` | `secret_values` (object) and/or `remove_names` (string array), at least one | Makes a version with these values set and these names removed, on top of the parent's values | `secret_values` is name to string value, each value up to 65,536 characters, see the rules below. `remove_names` holds at most 200 names, each up to 128 characters |
 | `manual` | `prompt` and/or `settings`, at least one | Makes a version with an edited prompt or settings. The same content returns the parent | `prompt` is up to 65,536 characters and may not be blank. `settings` takes `phone_number` (string, E.164, up to 512), `agent_name` (string, up to 512) and `target_speaks_first` (boolean), all optional, but the object must not be empty. Phone agents take `phone_number` and `target_speaks_first`, Vapi and Retell agents take `target_speaks_first`, LiveKit agents take `agent_name` and `target_speaks_first` |
+| `move` | `provider` (required), `assistant_id` (required), `secret_values` (object, optional unless required by destination rules) | Moves a hosted platform agent to a new assistant ID or another live platform in its channel, creating a new production version while keeping the agent, versions and runs intact. Calling with the same platform, ID and no new credentials returns the parent | `provider` is one of `vapi`, `retell`, `retell_chat`, `livekit` or `livekit_bridge`. Cross-platform moves and destination changes on agents with stored credentials require fresh `secret_values` |
 
 One body per kind:
 
@@ -339,6 +344,10 @@ One body per kind:
 
 ```json
 { "kind": "manual", "prompt": "You are a support agent.", "settings": { "target_speaks_first": false } }
+```
+
+```json
+{ "kind": "move", "provider": "retell", "assistant_id": "agent_new123", "secret_values": { "RETELL_API_KEY": "key_..." } }
 ```
 
 `secret_values` rules:
@@ -445,6 +454,7 @@ Call it after [connecting](#connect-an-agent) an agent and before building an en
 | `ok` | boolean | `true` when no check is `blocked`. A `warning` doesn't block |
 | `version_id` | string or null | The version checked |
 | `checks` | array | `{name, status, message}`, with `status` `ok`, `warning` or `blocked` |
+| `invalid` | string[] | Names of stored keys a provider rejected. Empty when none was |
 
 | Check `name` | Message |
 |---|---|
@@ -453,9 +463,12 @@ Call it after [connecting](#connect-an-agent) an agent and before building an en
 | `code`, upload version | `the upload is stored`, or `the upload expired; upload again` |
 | `credentials` (always `ok`) | `{n} credential names come from the version`, for example `2 credential names come from the version`. For one name: `1 credential name comes from the version` |
 | `values` (`warning`) | `This version has no value for A, B. You can ignore this if the agent's Compose file or the test environment supplies them.`, ending `it.` for one name |
+| `keys` (`blocked`) | The agent's stored keys are tested with their providers on every call. The check is blocked when a provider rejects one, and the response carries an `invalid` list of the rejected names |
 | `found_check` (`blocked`) | `check what we found about this agent first` |
 
 `found_check` appears when the agent was connected and what was found is not yet confirmed.
+
+For a LiveKit or phone version, `agent_prompt_missing` means the version has no system prompt and `agent_prompt_too_long` means its prompt exceeds 65,536 characters. For LiveKit, `livekit_agent_name_missing` means the version has no dispatch name. Each check is `blocked` and its message identifies the version and field. A new build refused for that field returns `400` with the check name in `error`.
 
 ## Environment policy
 
@@ -685,10 +698,14 @@ Read an agent, list versions and read a version answer `not_found`, not `agent_n
 | 422 | `provider_agent_missing` | `This agent names no assistant at the provider` |
 | 422 | `provider_key_rejected` | `The provider refused the agent's API key; update the key first` |
 | 422 | `provider_agent_not_found` | `The agent no longer exists at the provider` |
+| 422 | `credentials_rejected` | A provider rejected a new key in a `credentials` change. `details.invalid` lists the rejected names, and no version is made. A provider that can't be reached doesn't cause it. A `credentials` change only |
 | 422 | `provider_part_unreadable` | `The provider refused to read a tool, LLM or flow this agent uses; check it at the provider` |
 | 422 | `value_made_by_environment` | `The test environment makes A, B itself, so a value of yours isn't needed. Remove them from the agent's values.`, with `details.names`. A `credentials` change only |
 | 422 | `agent_versions_unavailable` | `This environment's agent has no versions to change the credentials of`. A `credentials` change only |
-| 409 | `managed_by_environment` | `An environment manages this agent; change its values from there`. A `credentials` change only |
+| 409 | `managed_by_environment` | `An environment manages this agent; change its values from there` (`credentials`) or `An environment manages this agent; change its connection from there` (`move`) |
+| 422 | `move_unsupported` | `Only a hosted platform agent can be moved to another platform or ID`. A `move` change only |
+| 422 | `move_channel_mismatch` | `An agent can only move to a platform of its own channel`. A `move` change only |
+| 422 | `credentials_need_reentry` | `Enter the API key for the new platform.` or `Enter the LiveKit URL, API key and API secret to move to LiveKit.` (with `details.missing`), or `Enter the API key again to change the provider or assistant.` (also returned by `sync`, `credentials` and `manual` when stored credentials need re-entry; `sync` answers `409` on a concurrent provider-config change) |
 | 422 | `retell_response_engine_unsupported` | `This Retell agent can't be synced: {detail}`, where `{detail}` is `the response engine names no llm_id`, `the response engine names no conversation flow` or `a {type} response engine can't be read; retell-llm and conversation-flow can` |
 | 503 | `provider_unreachable` | `The provider could not be reached; try again` (retryable), or `The provider answered {status}` when the provider returns an error status (retryable when it is 500 or above) |
 | 503 | `provider_rate_limited` | `The provider is limiting requests right now; try again in a minute` (retryable) |
@@ -734,7 +751,11 @@ These are what the environment build answers, not build-preflight.
 | Status | Code | Message |
 |---|---|---|
 | 409 | `found_check_required` | `Check what we found about this agent before building from it` |
+| 409 | `version_not_readable` | `The agent version this build names couldn't be read, so nothing was built. Pick the version again, or another version, and build again.` |
+| 409 | `version_not_buildable` | `Version {label} has no stored settings to build from, so nothing was built. Pick a version that has them, then build again.` or `This agent version can't be built from here` |
+| 409 | `agent_type_mismatch` | `This agent is a {agent_type} agent and can't be built on {connector}, so nothing was built. Pick an agent of that type, or build without naming one.` |
 | 409 | `agent_has_no_version` | `This agent has no version to build from yet` |
+| 422 | `agent_preflight_failed` | The create request tests the agent's stored keys again and refuses before anything is spent. `preflight_report.invalid` lists the rejected names |
 
 #### Environment policy (flat body)
 
