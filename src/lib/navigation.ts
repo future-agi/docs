@@ -48,6 +48,7 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Send your first trace', href: '/docs/get-started/send-your-first-trace' },
               { title: 'Route your first LLM request', href: '/docs/get-started/route-your-first-llm-request' },
+              { title: 'Run your first environment', href: '/docs/get-started/run-your-first-environment' },
               { title: 'Connect no code agents', href: '/docs/get-started/connect-no-code-agents' },
               { title: 'Create your first prompt', href: '/docs/get-started/create-your-first-prompt' },
             ]
@@ -825,6 +826,66 @@ export const tabNavigation: NavTab[] = [
         ]
       },
       {
+        group: 'Environments',
+        icon: 'layers',
+        items: [
+          { title: 'Overview', href: '/docs/environments' },
+          { title: 'Quickstart', href: '/docs/environments/quickstart' },
+          {
+            title: 'Concepts',
+            items: [
+              { title: 'Understanding Environments', href: '/docs/environments/concepts/understanding-environments' },
+              { title: 'Ready environments', href: '/docs/environments/concepts/ready-environments' },
+              { title: 'Agents & versions', href: '/docs/environments/concepts/agents-and-versions' },
+              { title: 'Contracts', href: '/docs/environments/concepts/contracts' },
+              { title: 'Scenarios & Trials', href: '/docs/environments/concepts/scenarios-and-trials' },
+              { title: 'Chat orchestration', href: '/docs/environments/concepts/chat-orchestration' },
+              { title: 'Epoch', href: '/docs/environments/concepts/epoch' },
+            ]
+          },
+          {
+            title: 'Guides',
+            items: [
+              { title: 'Connect your agent', href: '/docs/environments/guides/connect-your-agent' },
+              { title: 'Build an environment', href: '/docs/environments/guides/build-an-environment' },
+              { title: 'Review the design', href: '/docs/environments/guides/review-the-design' },
+              { title: 'Use a ready environment with your agent', href: '/docs/environments/guides/use-a-ready-environment-with-your-agent' },
+              { title: 'Customize a ready environment', href: '/docs/environments/guides/customize-a-ready-environment' },
+              { title: 'Review the contract', href: '/docs/environments/guides/review-the-contract' },
+              { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
+              { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
+              { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
+              { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
+              { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
+              { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
+              { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
+              { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
+              { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
+              { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
+              { title: 'Manage agent versions', href: '/docs/environments/guides/manage-agent-versions' },
+              { title: 'Sync a hosted agent', href: '/docs/environments/guides/sync-a-hosted-agent' },
+              { title: 'Best practices', href: '/docs/environments/guides/best-practices' },
+            ]
+          },
+          {
+            title: 'References',
+            items: [
+              { title: 'Supported agents', href: '/docs/environments/reference/supported-agents' },
+              { title: 'Ready environment catalog', href: '/docs/environments/reference/ready-environment-catalog' },
+              { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
+              { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
+              { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'Environment FAQ & fixes', href: '/docs/environments/troubleshooting' },
+            ]
+          },
+        ]
+      },
+      {
         group: 'Simulation',
         icon: 'play',
         items: [
@@ -911,65 +972,6 @@ export const tabNavigation: NavTab[] = [
           },
         ]
       },
-      {
-        group: 'Environments',
-        icon: 'layers',
-        items: [
-          { title: 'Overview', href: '/docs/environments' },
-          { title: 'Quickstart', href: '/docs/environments/quickstart' },
-          {
-            title: 'Concepts',
-            items: [
-              { title: 'Understanding Environments', href: '/docs/environments/concepts/understanding-environments' },
-              { title: 'Ready environments', href: '/docs/environments/concepts/ready-environments' },
-              { title: 'Agents & versions', href: '/docs/environments/concepts/agents-and-versions' },
-              { title: 'Contracts', href: '/docs/environments/concepts/contracts' },
-              { title: 'Scenarios & Trials', href: '/docs/environments/concepts/scenarios-and-trials' },
-              { title: 'Chat orchestration', href: '/docs/environments/concepts/chat-orchestration' },
-              { title: 'Epoch', href: '/docs/environments/concepts/epoch' },
-            ]
-          },
-          {
-            title: 'Guides',
-            items: [
-              { title: 'Connect your agent', href: '/docs/environments/guides/connect-your-agent' },
-              { title: 'Build an environment', href: '/docs/environments/guides/build-an-environment' },
-              { title: 'Review the design', href: '/docs/environments/guides/review-the-design' },
-              { title: 'Use a ready environment with your agent', href: '/docs/environments/guides/use-a-ready-environment-with-your-agent' },
-              { title: 'Customize a ready environment', href: '/docs/environments/guides/customize-a-ready-environment' },
-              { title: 'Review the contract', href: '/docs/environments/guides/review-the-contract' },
-              { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
-              { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
-              { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
-              { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
-              { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
-              { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
-              { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
-              { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
-              { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
-              { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
-              { title: 'Manage agent versions', href: '/docs/environments/guides/manage-agent-versions' },
-              { title: 'Sync a hosted agent', href: '/docs/environments/guides/sync-a-hosted-agent' },
-            ]
-          },
-          {
-            title: 'References',
-            items: [
-              { title: 'Supported agents', href: '/docs/environments/reference/supported-agents' },
-              { title: 'Ready environment catalog', href: '/docs/environments/reference/ready-environment-catalog' },
-              { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
-              { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
-              { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
-            ]
-          },
-          {
-            title: 'Troubleshooting',
-            items: [
-              { title: 'Environment FAQ & fixes', href: '/docs/environments/troubleshooting' },
-            ]
-          },
-        ]
-      },
     ]
   },
   {
@@ -1011,6 +1013,22 @@ export const tabNavigation: NavTab[] = [
               { title: 'Evaluation-Driven Development', href: '/docs/cookbook/quickstart/eval-driven-dev' },
             ]
           },
+        ]
+      },
+      {
+        group: 'Environments',
+        icon: 'layers',
+        items: [
+          { title: 'Overview', href: '/docs/cookbook/environments' },
+          { title: 'Vapi Voice Agent', href: '/docs/cookbook/environments/vapi-voice-agent' },
+          { title: 'Retell Voice Agent', href: '/docs/cookbook/environments/retell-voice-agent' },
+          { title: 'Retell Chat Agent', href: '/docs/cookbook/environments/retell-chat-agent' },
+          { title: 'LiveKit Voice Agent', href: '/docs/cookbook/environments/livekit-voice-agent' },
+          { title: 'Phone Number Agent', href: '/docs/cookbook/environments/phone-number-agent' },
+          { title: 'Code Agent from GitHub or Folder', href: '/docs/cookbook/environments/code-agent-from-github-or-folder' },
+          { title: 'Ready Environment with Your Agent', href: '/docs/cookbook/environments/ready-environment-with-your-agent' },
+          { title: 'Run from a Coding Agent', href: '/docs/cookbook/environments/run-from-a-coding-agent' },
+          { title: 'Terminal and CI', href: '/docs/cookbook/environments/terminal-and-ci' },
         ]
       },
       {
