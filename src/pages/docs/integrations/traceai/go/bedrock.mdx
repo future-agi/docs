@@ -1,0 +1,234 @@
+---
+title: "Bedrock Runtime Go tracing with Future AGI"
+description: "Trace Converse, ConverseStream and Anthropic InvokeModel calls from the AWS SDK for Go v2 Bedrock Runtime client with the traceAI Go adapter, sent over OTLP."
+---
+
+`traceaibedrock` (module `github.com/future-agi/traceAI/go/bedrock`) traces Go services that call Amazon Bedrock with the AWS SDK for Go v2 Bedrock Runtime client. You wrap your existing `*bedrockruntime.Client` with `NewClient` and call the wrapper instead. Each `Converse`, `ConverseStream`, `InvokeModel` and `InvokeModelWithResponseStream` call becomes one LLM span named `bedrock.<operation>`.
+
+The adapter keeps your AWS configuration, credentials, middleware and retry policy. It does not install an OpenTelemetry provider or exporter; you pass yours.
+
+For Python (`traceAI-bedrock`) and TypeScript (`@traceai/bedrock`), use the [AWS Bedrock guide](/docs/integrations/traceai/bedrock). For Java, use [AWS Bedrock for Java](/docs/integrations/traceai/java/bedrock).
+
+| | |
+| --- | --- |
+| Module | `github.com/future-agi/traceAI/go/bedrock` v0.1.1 (package `traceaibedrock`) |
+| AWS SDK | `github.com/aws/aws-sdk-go-v2/service/bedrockruntime` v1.63.9 or later |
+| Go | 1.26 or later |
+| Source | [traceAI `go/bedrock`](https://github.com/future-agi/traceAI/tree/go/bedrock/v0.1.1/go/bedrock) |
+
+## 1. Install
+
+In your module, add the adapter. It brings the AWS SDK and OpenTelemetry modules the program below imports; `go mod tidy` records them once `main.go` is in place.
+
+```bash
+go get github.com/future-agi/traceAI/go/bedrock@v0.1.1
+go mod tidy
+```
+
+## 2. Set environment variables
+
+```bash
+export FI_API_KEY="your-futureagi-api-key"
+export FI_SECRET_KEY="your-futureagi-secret-key"
+export AWS_REGION="us-east-1"
+export BEDROCK_MODEL_ID="your-model-or-inference-profile-id"
+```
+
+AWS credentials come from the standard AWS credential chain (environment, shared files, SSO or an instance role). `BEDROCK_MODEL_ID` is a model ID or inference profile you can use in that region. To send traces somewhere other than `https://api.futureagi.com/tracer/v1/traces`, set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the full traces URL.
+
+## 3. Trace Converse and ConverseStream
+
+The program exports with the stock OpenTelemetry OTLP/HTTP exporter: both Future AGI keys as headers, no compression, and the `project_name` and `project_type` resource attributes. It wraps the AWS client, puts a session id on the context, makes one `Converse` call and one `ConverseStream` call, and flushes the provider before it exits.
+
+```go
+// Command go-bedrock traces one Converse call and one ConverseStream call made
+// with the AWS SDK for Go v2 Bedrock Runtime client.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
+	bedrock "github.com/future-agi/traceAI/go/bedrock"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+)
+
+func run() (runErr error) {
+	for _, name := range []string{"FI_API_KEY", "FI_SECRET_KEY", "BEDROCK_MODEL_ID"} {
+		if os.Getenv(name) == "" {
+			return fmt.Errorf("set %s", name)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	// Future AGI accepts uncompressed OTLP/HTTP with both keys as headers.
+	endpoint := os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+	if endpoint == "" {
+		endpoint = "https://api.futureagi.com/tracer/v1/traces"
+	}
+	exporter, err := otlptracehttp.New(ctx,
+		otlptracehttp.WithEndpointURL(endpoint),
+		otlptracehttp.WithCompression(otlptracehttp.NoCompression),
+		otlptracehttp.WithHeaders(map[string]string{
+			"X-Api-Key":    os.Getenv("FI_API_KEY"),
+			"X-Secret-Key": os.Getenv("FI_SECRET_KEY"),
+		}),
+	)
+	if err != nil {
+		return err
+	}
+	provider := sdktrace.NewTracerProvider(
+		sdktrace.WithBatcher(exporter),
+		sdktrace.WithResource(resource.NewSchemaless(
+			attribute.String("project_name", "bedrock-go"),
+			attribute.String("project_type", "observe"),
+		)),
+	)
+	defer func() {
+		// Flush queued spans before the process exits.
+		shutdown, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		runErr = errors.Join(runErr, provider.Shutdown(shutdown))
+	}()
+
+	awsConfig, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		return err
+	}
+	client := bedrock.NewClient(bedrockruntime.NewFromConfig(awsConfig), bedrock.WithTracerProvider(provider))
+	ctx = bedrock.ContextWithSessionID(ctx, "weather-session")
+
+	model := os.Getenv("BEDROCK_MODEL_ID")
+	messages := []types.Message{{
+		Role: types.ConversationRoleUser,
+		Content: []types.ContentBlock{
+			&types.ContentBlockMemberText{Value: "Suggest a short name for a weather app."},
+		},
+	}}
+	limits := &types.InferenceConfiguration{MaxTokens: aws.Int32(128)}
+
+	response, err := client.Converse(ctx, &bedrockruntime.ConverseInput{
+		ModelId:         &model,
+		Messages:        messages,
+		InferenceConfig: limits,
+	})
+	if err != nil {
+		return err
+	}
+	if message, ok := response.Output.(*types.ConverseOutputMemberMessage); ok {
+		for _, part := range message.Value.Content {
+			if text, ok := part.(*types.ContentBlockMemberText); ok {
+				fmt.Println(text.Value)
+			}
+		}
+	}
+
+	streamed, err := client.ConverseStream(ctx, &bedrockruntime.ConverseStreamInput{
+		ModelId:         &model,
+		Messages:        messages,
+		InferenceConfig: limits,
+	})
+	if err != nil {
+		return err
+	}
+	stream := streamed.GetStream()
+	defer stream.Close()
+	for event := range stream.Events() {
+		if delta, ok := event.(*types.ConverseStreamOutputMemberContentBlockDelta); ok {
+			if text, ok := delta.Value.Delta.(*types.ContentBlockDeltaMemberText); ok {
+				fmt.Print(text.Value)
+			}
+		}
+	}
+	fmt.Println()
+	return stream.Err()
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "Bedrock example failed:", err)
+		os.Exit(1)
+	}
+}
+```
+
+This program is [`examples/traceai/go-bedrock/main.go`](https://github.com/future-agi/docs/tree/main/examples/traceai/go-bedrock) in this docs repo. Run it from your module directory:
+
+```bash
+go run .
+```
+
+Without `WithTracerProvider`, the adapter uses the global OpenTelemetry provider (`otel.SetTracerProvider`), so set one before the first call.
+
+## 4. View the trace
+
+Open **Observe**, select the `bedrock-go` project and open the latest traces. You get one `bedrock.Converse` span and one `bedrock.ConverseStream` span, each with provider `aws.bedrock`, the request model ID, session `weather-session`, the prompt, the answer and the token counts the service reported.
+
+## Read streams to completion
+
+A streaming call returns an adapter output type. Read events from its `GetStream()`, which returns the AWS reader with `Events()`, `Err()` and `Close()`, not from the embedded AWS output. Events reach you unchanged and in order.
+
+The span ends at the end of the stream, on an SDK error, on cancellation or on `Close()`, not when the response headers arrive. Always close the stream, including when you stop reading early; an early close adds `traceai.stream.closed_early=true`. A stream that is neither read nor closed, with a context that is never cancelled, stays open, as an AWS stream does. Time to first token is measured at the first non-empty text or tool-argument delta and exported as `gen_ai.server.time_to_first_token` in milliseconds.
+
+Each streaming call gets its own copy of the AWS `restJson1` protocol, so one AWS client can serve overlapping streams. Send streaming calls through the adapter: direct streaming calls on a shared AWS client can race in the current AWS SDK.
+
+## Supported calls
+
+| Call | Captured content |
+| --- | --- |
+| `Converse`, `ConverseStream` | Text, system instructions, tool definitions, tool calls and synchronous tool results |
+| `InvokeModel`, `InvokeModelWithResponseStream` | Anthropic Messages requests with `anthropic_version` `bedrock-2023-05-31` and an `anthropic.*` model ID or regional inference profile |
+
+Other `InvokeModel` model families, opaque provisioned-model IDs and unsupported request schemas pass through without a semantic span. Use the original AWS client for other operations, including bidirectional streams. Streaming tool results, reasoning, citations and media blocks are forwarded to you but not captured.
+
+## What is captured
+
+| Attribute | When |
+| --- | --- |
+| `gen_ai.span.kind` = `LLM`, `gen_ai.operation.name` = `chat`, `gen_ai.provider.name` = `aws.bedrock`, `rpc.method` | every call |
+| `gen_ai.request.model` | the model ID as sent, including inference-profile ARNs, never rewritten |
+| `gen_ai.request.max_tokens`, `temperature`, `top_p` | when set |
+| `gen_ai.request.stop_sequences` | when set, for `Converse` and `ConverseStream` only; not recorded for `InvokeModel`, or when input content is hidden |
+| `gen_ai.input.messages.*`, `gen_ai.output.messages.*`, `gen_ai.tool.definitions.*`, `input.value`, `output.value` | content; on by default |
+| `gen_ai.response.finish_reasons` | the stop reason |
+| `gen_ai.usage.input_tokens`, `output_tokens`, `total_tokens`, `cache_read_tokens`, `cache_write_tokens` | the service's counts, including zero. `InvokeModel` keeps Anthropic's input count separate from cache reads and writes and never invents a total or a missing count |
+| `gen_ai.server.time_to_first_token` | streaming calls |
+| `session.id`, `user.id` | when set with `ContextWithSessionID` / `ContextWithUserID` |
+| `error.type` | on errors: `request_error`, `incomplete_stream`, `canceled` or `timeout`. The SDK error text is never copied; your code receives the original error |
+
+Content capture has separate 32 KiB budgets for input and output, at most 40 content attributes per side, 32 input messages, 64 blocks per message and 16 tool definitions. When a limit cuts content, the span carries `traceai.capture.truncated=true`. The limits apply to telemetry only, never to your responses. A supported `InvokeModel` request body larger than 64 KiB is still traced, with its model, inference parameters, usage, finish reasons and output content, but its input messages and tool definitions are not captured; when input capture is on, the span carries `traceai.capture.truncated=true`. For supported requests, responses larger than 64 KiB keep usage and finish reasons but no captured content.
+
+## Privacy
+
+Content is captured by default. Set these variables before you call `NewClient`, or pass `bedrock.WithTraceConfig(bedrock.TraceConfig{...})`:
+
+| Variable | Effect when `true` |
+| --- | --- |
+| `FI_HIDE_INPUTS` | `input.value` becomes `__REDACTED__` and input content is omitted |
+| `FI_HIDE_OUTPUTS` | `output.value` becomes `__REDACTED__` and output content is omitted |
+| `FI_HIDE_INPUT_MESSAGES`, `FI_HIDE_INPUT_TEXT` | omit all input content, including system prompts, tool definitions, arguments and results |
+| `FI_HIDE_OUTPUT_MESSAGES`, `FI_HIDE_OUTPUT_TEXT` | omit all output content, including tool arguments |
+| `FI_HIDE_LLM_INVOCATION_PARAMETERS` | omit inference parameters |
+
+A switch counts only when its value is `true` (any case). Images, binary data, documents, reasoning, guardrail details and raw SDK error text are never recorded, whatever the settings; `FI_HIDE_INPUT_IMAGES` and `FI_HIDE_ERROR_DETAILS` are accepted for consistency, and setting them to `false` does not turn those fields on. Model, session and user identifiers are always exported, so do not put sensitive data in them. The settings do not change AWS SDK logging or any other instrumentation you configure.
+
+`ContextWithSuppression(ctx)` skips the adapter for calls made with that context. AWS SDK spans you enable separately can sit beside the adapter's span; do not wrap the same call with a second Bedrock instrumentor.
+
+## Troubleshooting
+
+- **No traces.** Check that the process shuts down the tracer provider before exiting, that `FI_API_KEY` and `FI_SECRET_KEY` are set, and that the exporter URL is the full traces URL ending in `/tracer/v1/traces`.
+- **Export errors about the body.** Keep `otlptracehttp.WithCompression(otlptracehttp.NoCompression)`.
+- **Spans in the wrong project.** `project_name` must be a resource attribute on the tracer provider, not a span attribute.
+- **No span for an `InvokeModel` call.** Only Anthropic Messages requests with `anthropic_version` `bedrock-2023-05-31` are traced; use `Converse` for other model families.
+- **A stream span never ends.** Read the stream to the end or call `Close()`, and use a cancellable context.
