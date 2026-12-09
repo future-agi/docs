@@ -932,6 +932,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Contracts', href: '/docs/environments/concepts/contracts' },
               { title: 'Scenarios & Trials', href: '/docs/environments/concepts/scenarios-and-trials' },
               { title: 'Chat orchestration', href: '/docs/environments/concepts/chat-orchestration' },
+              { title: 'Multi-agent apps', href: '/docs/environments/concepts/multi-agent-apps' },
               { title: 'Actors', href: '/docs/environments/concepts/actors' },
               { title: 'Epoch', href: '/docs/environments/concepts/epoch' },
             ]
@@ -946,6 +947,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Browse the environment catalog', href: '/docs/environments/guides/browse-the-environment-catalog' },
               { title: 'Use a ready environment with your agent', href: '/docs/environments/guides/use-a-ready-environment-with-your-agent' },
               { title: 'Customize a ready environment', href: '/docs/environments/guides/customize-a-ready-environment' },
+              { title: 'Import a public benchmark', href: '/docs/environments/guides/import-a-public-benchmark' },
               { title: 'Review the contract', href: '/docs/environments/guides/review-the-contract' },
               { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
               { title: 'Add actors and test conditions', href: '/docs/environments/guides/add-actors-and-test-conditions' },
@@ -956,6 +958,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Check run readiness', href: '/docs/environments/guides/check-run-readiness' },
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
+              { title: 'Ask about a run', href: '/docs/environments/guides/ask-about-a-run' },
               { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
               { title: 'Environment history', href: '/docs/environments/guides/environment-history' },
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
@@ -972,6 +975,7 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Supported agents', href: '/docs/environments/reference/supported-agents' },
               { title: 'Ready environment catalog', href: '/docs/environments/reference/ready-environment-catalog' },
+              { title: 'Public benchmark catalog', href: '/docs/environments/reference/public-benchmark-catalog' },
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
               { title: 'Scenarios API', href: '/docs/environments/reference/scenarios-api' },
@@ -1101,6 +1105,7 @@ export const tabNavigation: NavTab[] = [
           { title: 'Your First Evaluation', href: '/docs/cookbook/quickstart/first-eval' },
           { title: 'Dataset Management', href: '/docs/cookbook/quickstart/dataset-management' },
           { title: 'Dataset SDK Batch Eval', href: '/docs/cookbook/quickstart/batch-eval' },
+          { title: 'Platform SDK Automation', href: '/docs/cookbook/quickstart/platform-sdk-automation' },
           { title: 'Evaluator SDK Basics', href: '/docs/cookbook/using-futureagi-evals' },
           { title: 'Datasets with the SDK', href: '/docs/cookbook/using-futureagi-dataset' },
           { title: 'Knowledge Base SDK', href: '/docs/cookbook/using-futureagi-kb' },
@@ -1378,6 +1383,7 @@ export const tabNavigation: NavTab[] = [
         icon: 'play',
         items: [
           { title: 'Overview', href: '/docs/sdk/simulate' },
+          { title: 'Change and re-test an environment', href: '/docs/sdk/simulate/change-and-re-test-an-environment' },
         ]
       },
       {
