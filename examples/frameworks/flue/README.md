@@ -36,7 +36,7 @@ Ask for `Atlantis` to make the tool throw. `FI_CAPTURE_CONTENT=1` exports prompt
 | --- | --- | --- |
 | `npm test` | nothing | Settings and content policy, the telemetry module in a child process against a loopback recorder (URL, headers, uncompressed protobuf, resource), the wire checker (it must fail when the recipe leaks), the recorded fixture, and that the docs page shows these files exactly. |
 | `npm run test:flue` | nothing (about a minute) | `run_e2e.sh` against a deterministic OpenAI-compatible mock model and a loopback sink standing in for Future AGI: real `flue run`, built server, standalone script and an unreachable exporter. |
-| `./run_e2e.sh` | Future AGI keys and a real model | The same phases against a real Future AGI collector, through a recorder that forwards every request unchanged. Prints 27 PASS/FAIL checks on the bytes sent. |
+| `./run_e2e.sh` | Future AGI keys and a model endpoint (a real model, or `scripts/mock-model.mjs`) | The same phases against a real Future AGI collector, through a recorder that forwards every request unchanged. Prints 27 PASS/FAIL checks on the bytes sent. |
 
 ```bash
 FI_API_KEY=... FI_SECRET_KEY=... FI_BASE_URL=http://localhost:4318 FI_PROJECT_NAME=flue-e2e \
@@ -54,7 +54,7 @@ MODEL_BASE_URL=... MODEL_API_KEY=... MODEL_ID=... ./run_e2e.sh
 | script | `scripts/ask.ts` with `start()` and `init()` | The spans arrived when the event loop drained |
 | down | `FI_BASE_URL` points at a closed port | The workflow still completes with exit 0 |
 
-All phases run with `OTEL_BSP_SCHEDULE_DELAY=600000`, so the batch timer cannot deliver anything: only the shutdown flush can. Whatever the mode, the checks also require no host name, user name or local path in any request, no API key in any request body, only the three resource attributes the recipe sets, and only `@flue/opentelemetry` spans.
+`@opentelemetry/sdk-trace` 3.x does not read `OTEL_BSP_*` variables, and its 5 second batch timer does not keep a process alive, so the spans of a process that exits arrive through the recipe's flushes. Whatever the mode, the checks also require no host name, user name or local path in any request, no API key in any request body, only the three resource attributes the recipe sets, and only `@flue/opentelemetry` spans.
 
 ## Fixture
 
@@ -68,4 +68,4 @@ The fixture is in the OTLP/JSON shape the shared OTel GenAI conformance harness 
 
 ## Versions tested
 
-Flue 2.3.0 (latest on 2026-10-16: `@flue/runtime`, `@flue/opentelemetry`, `@flue/cli`, `@flue/vite`) with real runs against Future AGI. Flue 2.2.2 with `npm run test:flue` (mock model, loopback sink). `@opentelemetry/sdk-node` and `@opentelemetry/exporter-trace-otlp-proto` 0.223.0, `@opentelemetry/sdk-trace-base` and `@opentelemetry/resources` 2.12.0, `@opentelemetry/api` 1.9.1, Node 26.8.1.
+Flue 2.3.1 (latest on 2026-11-25: `@flue/runtime`, `@flue/opentelemetry`, `@flue/cli`, `@flue/vite`) with `npm test`, `npm run test:flue`, and `run_e2e.sh` against Future AGI cloud with the mock model from `scripts/mock-model.mjs` (all 27 checks passed on 2026-12-07); `@earendil-works/pi-ai` 1.6.0. `@opentelemetry/sdk-node` and `@opentelemetry/exporter-trace-otlp-proto` 0.302.0, `@opentelemetry/sdk-trace` and `@opentelemetry/resources` 3.1.2, `@opentelemetry/api` 1.10.0, Node 24.14.0. Earlier, with `@opentelemetry/sdk-trace-base` 2.12.0 and `@opentelemetry/sdk-node` 0.223.0 on Node 26.8.1: the same checks on Flue 2.3.1, real runs against Future AGI on Flue 2.3.0 (the recorded fixture comes from those runs), and `npm run test:flue` on Flue 2.2.2 (mock model, loopback sink).
