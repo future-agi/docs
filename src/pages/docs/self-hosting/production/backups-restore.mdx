@@ -42,7 +42,7 @@ The Compose project name is `futureagi` unless `COMPOSE_PROJECT_NAME` in `.env` 
 </Tabs>
 
 <Note>
-The collector's dead-letter file is not a cache. It holds spans that failed to reach ClickHouse, usually while ClickHouse was briefly down, kept so they can be replayed once it is back. Deleting it drops that telemetry for good, so don't prune it with the rebuildable volumes.
+The collector's dead-letter file is not a cache. It holds spans that failed to reach ClickHouse, usually while ClickHouse was briefly down, kept so they can be replayed once it is back: see [Replay the dead-letter file](#replay-the-dead-letter-file). Deleting it drops that telemetry for good, so don't prune it with the rebuildable volumes.
 </Note>
 
 An upgraded install made before Standalone became the default may also still have `futureagi_rabbitmq-data` and, if it once ran the Kafka catalog sequencer, `futureagi_property-catalog-sequencer-data`. Nothing mounts them any more: see [Upgrading older installs](/docs/self-hosting/production/upgrades-rollback#upgrading-older-installs) for when to delete them.
@@ -169,6 +169,87 @@ Restore Postgres, then ClickHouse from a backup taken at or after the same point
     On Distributed, then check the PeerDB mirrors as [PeerDB replication](/docs/self-hosting/production/monitoring#peerdb-replication) describes. With the production overlay, the start-up jobs only check, so before this command run step 5 of the first-install initialization in [`deploy/README.md`](https://github.com/future-agi/future-agi/blob/main/deploy/README.md#performing-that-initialization-first-install) again: it re-creates the observed-attribute catalog's two ClickHouse users, which Standalone and Distributed without the overlay re-create on every start.
   </Step>
 </Steps>
+
+## Replay the dead-letter file
+
+The collector appends the span rows ClickHouse did not take to its dead-letter file (`FI_DEAD_LETTER_FILE`), one JSONEachRow line per row: `/data/collector/dead_letter.jsonl` in the `app` container on Standalone, `/var/lib/fi-collector/dead_letter.jsonl` in `fi-collector` on Distributed and in each collector pod on Helm. The collector has no replay command. On Standalone and Distributed, once ClickHouse is back, move the file away from the collector, replay it with `clickhouse-client`, then delete it. Set both input settings explicitly rather than relying on the server's or the user profile's defaults. On Helm the chart has no supported way to get the file out of the pod: see [On Helm](#on-helm).
+
+Replay a file the collector no longer writes to. The collector opens its dead-letter file on the first failed write and keeps appending to that open file until it stops. So a copy taken while it runs can miss rows written after it, and renaming or deleting the file under a running collector does not give it a new one: it goes on appending to the renamed file, or to the deleted one, whose rows are then lost. On Standalone and Distributed, stop the collector, move the file out of its volume, and start it again; it creates a new file on its next failed write. Spans sent while it is stopped are refused, and the OpenTelemetry SDKs give an export about 10 seconds in all, retries included, so keep the stop short. Stop it only once ClickHouse is back: on the way down it stores its pending rows, and dead-letters those ClickHouse still refuses.
+
+<Warning>
+Test this procedure in a non-production environment first. Stopping the collector pauses span ingestion while it is down.
+</Warning>
+
+<Tabs>
+<Tab title="Standalone">
+
+The collector runs inside the `app` container, so the platform is down until `docker compose up -d` returns:
+
+```bash
+docker compose stop app
+docker run --rm -v futureagi_app-data:/data -v "$PWD":/backup alpine \
+  mv /data/collector/dead_letter.jsonl /backup/dead_letter.jsonl
+docker compose up -d
+```
+
+</Tab>
+<Tab title="Distributed">
+
+The `fi-collector` image has no shell, so a helper container moves the file out of its volume:
+
+```bash
+docker compose stop fi-collector
+docker run --rm -v futureagi_fi-collector-data:/data -v "$PWD":/backup alpine \
+  mv /data/dead_letter.jsonl /backup/dead_letter.jsonl
+docker compose up -d
+```
+
+</Tab>
+</Tabs>
+
+The volume names start with your Compose project name, `futureagi` unless `COMPOSE_PROJECT_NAME` says otherwise. `mv` replaces a `dead_letter.jsonl` already in the current directory, so replay or move that one first. If `mv` reports that the file does not exist, the collector has dead-lettered nothing since the file was last moved away.
+
+On Standalone and Distributed, pipe the file into the ClickHouse container (replace `default` with the collector's database if you changed it):
+
+```bash
+docker compose exec -T clickhouse clickhouse-client --database default \
+  --input_format_skip_unknown_fields=1 \
+  --input_format_null_as_default=1 \
+  -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
+```
+
+Against your own ClickHouse, run the same `clickhouse-client` command from a machine that reaches it, adding `--host`, `--port`, `--user` and `--password` for that server:
+
+```bash
+clickhouse-client --database "$FI_CH_DATABASE" \
+  --input_format_skip_unknown_fields=1 \
+  --input_format_null_as_default=1 \
+  -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
+```
+
+Replace `$FI_CH_DATABASE` with the database the collector writes to, or set it in your shell first. Unless `FI_CH_DATABASE` is set, it follows `CH25_DATABASE`, which follows `CH_DATABASE` (`default`).
+
+Before you replay:
+
+- **Values that could not be encoded.** A row that could not be JSON-encoded (a NaN or infinite number, an unsupported value) is written with those values as null and an extra `_dead_letter_reason` field naming the columns. `input_format_skip_unknown_fields=1` makes ClickHouse skip that field instead of refusing the line, and `input_format_null_as_default=1` stores each null as the column's default.
+- **Missing columns.** With `input_format_skip_unknown_fields=1`, ClickHouse also drops, without an error, any column the `spans` table does not have. Check that the table has every column the dead-letter lines carry, apart from `_dead_letter_reason`.
+- **Duplicates.** Rows of an insert whose response was HTTP 200 but unconfirmed may already be stored. The lines carry no marker for that case, so reconcile the whole file against `spans` before you replay it.
+
+Once `clickhouse-client` exits without an error, delete `dead_letter.jsonl` from the directory you replayed it from, or move it where it won't be replayed again: replaying the same lines again inserts their rows a second time. The collector never reads the file back, so deleting the moved file changes nothing on its side. If the replay stops with an error, part of the file may already be stored: reconcile it against `spans`, as for duplicates, before you replay it again.
+
+### On Helm
+
+The chart has no supported way to get the dead-letter file out of a collector pod, so the steps above don't apply on Helm. With the chart's defaults, each collector pod keeps its own file in the `data` volume, mounted at `/var/lib/fi-collector` in its `fi-collector` container. That volume is a 1Gi `emptyDir` the file shares with the observed-attribute spool.
+
+`kubectl cp` and `kubectl exec` can't read the file. They run `tar` or another command inside the container, and the `fi-collector` image is distroless, with no shell and no `tar`.
+
+An `emptyDir` outlives a restart of the container but is deleted with its pod. The rows in the file are lost whenever the pod is replaced or removed:
+
+- by `kubectl rollout restart` or `kubectl delete pod`
+- by a `helm upgrade` that changes the pod (a changed secret does)
+- by a node drain
+- by scaling the collector down, by hand (including to 0) or by the autoscaler
+- by eviction when the `data` volume grows past its 1Gi `sizeLimit`
 
 ## Dive deeper
 
