@@ -1,0 +1,8 @@
+# Hugging Face guide checks
+
+Checks for `src/pages/docs/integrations/providers/huggingface.mdx`. They need no Hugging Face or Future AGI account:
+provider replies are generated in-process and traces go to a receiver on `127.0.0.1`. The `native-providers-a`
+workflow runs them in a network namespace that has only the loopback interface.
+
+`test_recipe.py` runs the guide's Python blocks and checks the span names, kinds, token counts, streaming, errors
+and hide settings that the guide describes.
