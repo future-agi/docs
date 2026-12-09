@@ -52,7 +52,7 @@ Set `ENV_TYPE=production` in `.env` (the production overlay sets it for you). An
 
 ## Set the public URLs
 
-Point every URL at the HTTPS name people and SDKs reach, then put TLS in front of the UI, the API and object storage as [Security & TLS](/docs/self-hosting/production/security-tls) describes. With the production overlay, `BASE_URL` goes in the root `.env` and the others in `deploy/.env.production`: see [Which file a key goes in](#which-file-a-key-goes-in).
+Point every URL at the HTTPS name people and SDKs reach, then put TLS in front of the UI, the API and object storage as [Security & TLS](/docs/self-hosting/production/security-tls) describes. With the production overlay, set all six URLs in `deploy/.env.production`: see [Which file a key goes in](#which-file-a-key-goes-in).
 
 | Key | Set it to | What breaks when it is wrong |
 |---|---|---|
@@ -104,11 +104,11 @@ Back up Postgres, ClickHouse and object storage, and restore the backup once as 
 
 ## Start Distributed with the production overlay
 
-`deploy/docker-compose.production.yml` layers on `docker-compose.distributed.yml`. It sets `ENV_TYPE=production` and re-binds each required value with `${VAR:?}`, so Compose refuses to start with `must be set for production` and names the missing variable. It requires:
+`deploy/docker-compose.production.yml` layers on `docker-compose.distributed.yml`. It sets `ENV_TYPE=production` and re-binds each required value with `${VAR:?}`, so Compose names any unset or empty required variable it encounters and stops before starting services. It requires:
 
 - `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN`, `PG_PASSWORD` and `MINIO_ROOT_PASSWORD`
 - `PROPERTY_CATALOG_API_PASSWORD` and `PROPERTY_CATALOG_CONSUMER_PASSWORD`, which match the observed-attribute catalog's ClickHouse users
-- `FRONTEND_URL` and `VITE_HOST_API`
+- `BASE_URL`, `FRONTEND_URL` and `VITE_HOST_API`
 - Every image version: `FUTURE_AGI_VERSION`, `FRONTEND_VERSION`, `AGENTCC_GATEWAY_VERSION`, `FI_COLLECTOR_VERSION`, `SERVING_VERSION`, `CODE_EXECUTOR_VERSION` and `SIMULATION_RUNNER_VERSION`
 
 Run every `docker compose` command for this install with the overlay's env file and files, for example:
@@ -128,7 +128,7 @@ A plain `docker compose` command reads the Standalone `docker-compose.yml` under
     ./deploy/setup.sh --skip-up               # write deploy/.env.production, start nothing
     ```
 
-    It asks for the public URLs, every image version and the two catalog passwords, and generates `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN`, `PG_PASSWORD` and `MINIO_ROOT_PASSWORD`.
+    It asks for `FRONTEND_URL`, `BASE_URL` and `VITE_HOST_API`, every image version and the two catalog passwords, and generates `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN`, `PG_PASSWORD` and `MINIO_ROOT_PASSWORD`. It does not ask for `APP_URL`, `MINIO_URL` or `FI_COLLECTOR_PUBLIC_URL`: add them to `deploy/.env.production` yourself, with the values from [Set the public URLs](#set-the-public-urls).
   </Step>
   <Step title="Add the secrets setup.sh leaves out">
     `deploy/setup.sh` writes no `CH_PASSWORD` or `AGENTCC_WEBHOOK_SECRET`, and an empty `INTEGRATION_ENCRYPTION_KEY`. Without them ClickHouse's `default` user has no password, the app refuses the gateway's request logs, and connecting an integration fails. Add them before the initialization in the next step: PeerDB's `ch_dest` peer is created with `CH_PASSWORD` then and is not updated afterwards.
@@ -161,12 +161,12 @@ A plain `docker compose` command reads the Standalone `docker-compose.yml` under
 | File | Keys |
 |---|---|
 | `deploy/.env.production` | Every key the compose files reference: the required keys above, `CH_PASSWORD`, `AGENTCC_WEBHOOK_SECRET`, `INTEGRATION_ENCRYPTION_KEY`, `APP_URL`, `MINIO_URL`, `FI_COLLECTOR_PUBLIC_URL`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, the `AWS_*` keys, the Mailgun keys, `FUTURE_AGI_TELEMETRY_DISABLED` |
-| Root `.env` | Every other key, among them `BASE_URL`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `EXTRA_CSRF_ORIGINS` and `UPLOAD_BUCKET_NAME`. In `deploy/.env.production` they have no effect, and nothing reports it. |
+| Root `.env` | Every other key, among them `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `EXTRA_CSRF_ORIGINS` and `UPLOAD_BUCKET_NAME`. In `deploy/.env.production` they have no effect, and nothing reports it. |
 
 To check a key, search the compose files for it. No output means it goes in the root `.env`:
 
 ```bash
-grep -F '{BASE_URL:' docker-compose.distributed.yml deploy/docker-compose.production.yml
+grep -F '{ALLOWED_HOSTS:' docker-compose.distributed.yml deploy/docker-compose.production.yml
 ```
 
 Whatever the root `.env` holds still reaches those containers. Check it for stale values, such as `OSS_RETURN_PASSWORD_RESET_LINK=true` from an older `.env.example`.
@@ -184,6 +184,39 @@ Under Compose, the repository documents these overrides:
   ```
 
 - **Object storage**: `STORAGE_BACKEND` takes `minio` (the default), `s3` or `gcs`. `s3` needs `S3_ENDPOINT_URL`, `S3_ACCESS_KEY` and `S3_SECRET_KEY`, and `gcs` needs `GCS_HMAC_ACCESS_KEY` and `GCS_HMAC_SECRET_KEY`, set in a compose override.
+
+  Agent code and the harness archives built around it are private to the app's own credentials. This covers Epoch source archives and patches, connected agent code and repository checkouts, chat workspaces and agent contracts, stored under `agent-fix/`, `harness-sources/`, `code-archives/`, `harness-conversations/` and `agent-contracts/`. It also covers the environment, suite, authoring, sealed, assembled, bundle, release and diagnostics archives under `harness-environments/`, `harness-suites/`, `harness-authoring/`, `harness-sealed/`, `harness-assembled/`, `harness-bundles/`, `harness-releases/` and `harness-diagnostics/`. The app's bucket policy refuses anonymous reads of those keys in any bucket the app creates, and in the bundled MinIO's existing bucket. The bundled MinIO is the one both compose files run (they set `STORAGE_BUNDLED: "true"`); under Helm it is `objectStorage.mode=bundled`. Each backend and worker process checks that bucket on its first upload; after an upgrade, upload a file to a dataset to apply the policy at once. The app adds nothing to the policy of an existing bucket you run yourself. A compose override that points `S3_*` at your own MinIO also sets `STORAGE_BUNDLED: "false"`. If your bucket's policy lets anyone read objects, add this statement to it, with your bucket name in place of `BUCKET`. If it already has a `PrivateObjectsNotAnonymous` statement, replace that statement with this one:
+
+  ```json
+  {
+    "Sid": "PrivateObjectsNotAnonymous",
+    "Effect": "Deny",
+    "Principal": {"AWS": ["*"]},
+    "Action": ["s3:GetObject"],
+    "Resource": [
+      "arn:aws:s3:::BUCKET/agent-fix/*",
+      "arn:aws:s3:::BUCKET/harness-sources/*",
+      "arn:aws:s3:::BUCKET/code-archives/*",
+      "arn:aws:s3:::BUCKET/harness-conversations/*",
+      "arn:aws:s3:::BUCKET/agent-contracts/*",
+      "arn:aws:s3:::BUCKET/harness-environments/*",
+      "arn:aws:s3:::BUCKET/harness-suites/*",
+      "arn:aws:s3:::BUCKET/harness-authoring/*",
+      "arn:aws:s3:::BUCKET/harness-sealed/*",
+      "arn:aws:s3:::BUCKET/harness-assembled/*",
+      "arn:aws:s3:::BUCKET/harness-bundles/*",
+      "arn:aws:s3:::BUCKET/harness-releases/*",
+      "arn:aws:s3:::BUCKET/harness-diagnostics/*"
+    ],
+    "Condition": {"StringEquals": {"aws:principaltype": ["Anonymous"]}}
+  }
+  ```
+
+  The condition limits the denial to anonymous requests, so the app's own signed reads still work. Write the key in lowercase: MinIO refuses `aws:PrincipalType`, and AWS accepts key names in any case.
+
+  To check a bucket, read its policy and look for the `PrivateObjectsNotAnonymous` statement: `mc anonymous get-json ALIAS/BUCKET` on MinIO, or `aws s3api get-bucket-policy --bucket BUCKET` on S3.
+
+  On GCS, bucket policies can't restrict anonymous reads by prefix, so this statement has no GCS equivalent: a bucket with public read serves every object in it. The app serves stored files by plain object URLs, so making the bucket private breaks those downloads. Until these archives move to a bucket of their own, choose between them.
 - **Redis**: Standalone runs its Redis inside the `app` container, with nothing in it that must survive a restart. Distributed's services find Redis at addresses `docker-compose.distributed.yml` sets. If you move it, the backend's `REDIS_URL` and the collector's `FI_AUTH_REDIS_ADDR` must name the same server: a mismatch fails silently, and key revocation stops reaching the collector.
 
 On Distributed, `.env` sets `COMPOSE_FILE`, which turns off Compose's automatic loading of `docker-compose.override.yml`. List the override there too:
@@ -198,8 +231,8 @@ The Helm chart states what each managed service must support, and Compose runs t
 |---|---|---|
 | PostgreSQL | 16 (11 or newer works), a direct connection, password authentication. The chart's cloud examples use RDS for PostgreSQL and Cloud SQL | IAM database authentication |
 | ClickHouse | 25.3 or newer, single node, plain HTTP and native ports, with the `tiered` storage policy | TLS-only endpoints such as ClickHouse Cloud; replicated clusters |
-| Redis | 6 or newer. Managed Redis (ElastiCache, Memorystore, Azure Cache) is expected to work but not tested in CI | TLS for the LLM gateway and the collector |
-| Object storage | AWS S3 or an S3-compatible service with access keys. GCS through HMAC keys is expected to work but not tested in CI | IAM roles for service accounts, Workload Identity, Entra ID; Azure Blob |
+| Redis | 6 or newer. Managed Redis (ElastiCache, Memorystore, Azure Cache) is expected to work but not covered by CI | TLS for the LLM gateway and the collector |
+| Object storage | AWS S3 or an S3-compatible service with access keys. GCS through HMAC keys is expected to work but not covered by CI | IAM roles for service accounts, Workload Identity, Entra ID; Azure Blob |
 
 <Note>
 Distributed's `code-executor` and Standalone's `sandbox` profile run with `privileged: true`, which ECS Fargate, Cloud Run and some Kubernetes policies refuse. Run them where privileged containers are allowed, such as EC2, GKE with privileged containers enabled, or bare metal. Standalone's built-in sandbox needs no privileges. The platform matrix is in [Requirements](/docs/self-hosting/requirements).
