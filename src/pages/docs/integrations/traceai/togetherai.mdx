@@ -3,18 +3,22 @@ title: "Together AI Integration with Future AGI for LLM Tracing"
 description: "Integrate Together AI with Future AGI observability. Trace inference calls to Together AI models using the traceAI-openai compatible package."
 ---
 
+Trace Together AI calls made through the OpenAI client in Future AGI.
+
+With `traceAI-openai` 0.1.11 or later, calls to `https://api.together.ai/v1` are attributed to Together AI (`gen_ai.provider.name=together`). This guide uses the OpenAI client; it does not instrument an existing `together.Together` client. To trace the Together SDK client itself, see [Trace the native Together client](#trace-the-native-together-client).
+
 ## 1. Installation
-First install the traceAI package to access the observability framework
+Use Python 3.10–3.13 and install or upgrade both the traceAI OpenAI package and its tracing core. This also installs the OpenAI client. If you already use traceAI, upgrading both packages avoids retaining an incompatible older core.
 
 ```bash
-pip install traceAI-openai
+pip install --upgrade "traceAI-openai>=0.1.11" "fi-instrumentation-otel>=1.2.2"
 ```
 
 ---
 
 ## 2. Set Environment Variables
 
-Set up your environment variables to authenticate with both FutureAGI and OpenAI services.
+Set your Together AI and Future AGI credentials.
 
 ```python
 import os
@@ -44,7 +48,9 @@ trace_provider = register(
 
 ## 4. Instrument your Project
 
-Use the OpenAI Instrumentor to instrument your project, as the OpenAI Client is utilized for interactions with Together AI. This step guarantees that all interactions are tracked and monitored. If you are using a different client to interact with Together AI, use that client's Instrumentor instead.
+The OpenAI instrumentor can send request messages, responses and provider error details to Future AGI. To hide input and output values and messages, set `FI_HIDE_INPUTS=true` and `FI_HIDE_OUTPUTS=true` before initialization; see [mask span attributes](/docs/sdk/tracing/mask-span-attributes). These switches are not a general scrubber for custom attributes or all exception text. Keep secrets out of request data and error messages.
+
+Instrument the OpenAI client before making Together AI calls.
 
 ```python
 from traceai_openai import OpenAIInstrumentor
@@ -56,23 +62,83 @@ OpenAIInstrumentor().instrument(tracer_provider=trace_provider)
 
 ## 5. Interact with Together AI
 
-Interact with the Together AI through OpenAI Client. Our OpenAI Instrumentor will automatically trace and send the telemetry data to our platform.
+Create an OpenAI client pointed at Together AI and send a chat request.
 
 ```python
 import openai
 
 client = openai.OpenAI(
   api_key=os.environ.get("TOGETHER_API_KEY"),
-  base_url="https://api.together.xyz/v1",
+  base_url="https://api.together.ai/v1",
 )
 
-response = client.chat.completions.create(
-  model="meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo",
-  messages=[
-    {"role": "system", "content": "You are a travel agent. Be descriptive and helpful."},
-    {"role": "user", "content": "Tell me the top 3 things to do in San Francisco"},
-  ]
-)
-
-print(response.choices[0].message.content)
+try:
+    response = client.chat.completions.create(
+        model="openai/gpt-oss-120b",
+        messages=[
+            {"role": "system", "content": "You are a travel agent. Be descriptive and helpful."},
+            {"role": "user", "content": "Tell me the top 3 things to do in San Francisco"},
+        ],
+    )
+    print(response.choices[0].message.content)
+finally:
+    trace_provider.shutdown()
 ```
+
+In Future AGI, open the `togetherai_project` project to inspect the trace.
+
+## Trace the native Together client
+
+If your application uses the Together Python SDK, `together.Together` or `together.AsyncTogether`, trace it with `traceAI-together` instead of switching to the OpenAI client. Use Python 3.10 to 3.13 and `together` 1.0.0 or later.
+
+```bash title="Install"
+pip install "traceAI-together>=0.1.3" together
+```
+
+Set `TOGETHER_API_KEY`, `FI_API_KEY` and `FI_SECRET_KEY` in your environment, then register and instrument before your first request:
+
+```python title="together_native.py"
+import os
+
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from together import Together
+from traceai_together import TogetherInstrumentor
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="togetherai_native_project",
+)
+TogetherInstrumentor().instrument(tracer_provider=trace_provider)
+
+client = Together(api_key=os.environ["TOGETHER_API_KEY"])
+
+try:
+    response = client.chat.completions.create(
+        model="openai/gpt-oss-120b",
+        messages=[{"role": "user", "content": "Tell me the top 3 things to do in San Francisco"}],
+    )
+    print(response.choices[0].message.content)
+finally:
+    trace_provider.shutdown()
+```
+
+Open the `togetherai_native_project` project to inspect the trace. The instrumentor patches these methods on the SDK's resource classes, for both the synchronous and asynchronous clients:
+
+| Method | Span name | Span kind |
+|---|---|---|
+| `chat.completions.create` | `together.chat.completions` | `LLM` |
+| `completions.create` | `together.completions` | `LLM` |
+| `embeddings.create` | `together.embeddings` | `EMBEDDING` |
+
+Spans set the provider to `together` and record token usage when the response includes it.
+
+With `stream=True`, the call returns the SDK's stream wrapped so that iteration, `with` blocks, `close()` and the stream's attributes work as before. The span ends once: when the stream is exhausted, fails, is closed or leaves its `with` block, or when you break out early and the stream is released. A stream that is closed, leaves its `with` block normally or is released before it is exhausted is marked `together.stream.incomplete`. A stream that fails, or whose `with` block is left through an exception, is recorded as an `ERROR` span without that attribute.
+
+Prompts and responses are recorded by default. Set `FI_HIDE_INPUTS=true` and `FI_HIDE_OUTPUTS=true` before initialization to hide them; the model, provider and token usage are still recorded. Embedding spans keep the first 10 values of each vector unless you also set `FI_HIDE_EMBEDDING_VECTORS=true`.
+
+Trace each client with one integration: `traceAI-together` for `together.Together`, or `traceAI-openai` for an OpenAI client pointed at Together AI.
+
+## Troubleshooting
+
+**New traces still show `openai` as the provider:** Upgrade both packages with the installation command above, restart your application, and check that the client uses `https://api.together.ai/v1`. The older `api.together.xyz` host is not recognized for Together attribution. Upgrading does not relabel previously exported traces.
