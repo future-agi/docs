@@ -1,6 +1,6 @@
 ---
 title: "Export and endpoints"
-description: "Reference for getting trace data out of Observe — exporting the current view, the available formats, and the OTLP endpoints traces are sent to (cloud and self-hosted)."
+description: "Reference for Observe's current CSV export limitation and the OTLP endpoints traces are sent to (cloud and self-hosted)."
 slug: "export-formats"
 page_type: "reference"
 products: ["Observe"]
@@ -13,12 +13,12 @@ last_tested: "2026-05-25"
 schema_type: "TechArticle"
 seo:
   title: "Trace export and endpoints in Observe"
-  description: "Reference for getting trace data out of Observe — exporting the current view, the available formats, and the OTLP endpoints traces are sent to (cloud and self-hosted)."
+  description: "Reference for Observe's current CSV export limitation and the OTLP endpoints traces are sent to (cloud and self-hosted)."
   primary_keyword: "export traces endpoints futureagi"
   direct_answer: true
 geo:
   answer_target: "How do I export traces from Observe, and what endpoints does traceAI send to?"
-  llm_summary: "Observe exports the current trace-explorer view (filters and time range) to CSV from the download icon. Inbound, the traceAI SDK sends spans over OTLP to FutureAGI — set FI_BASE_URL (HTTP) or FI_GRPC_URL (gRPC), defaulting to FutureAGI cloud, or point them at your own collector when self-hosted."
+  llm_summary: "Exact CSV export from the trace explorer is unavailable; the download control is disabled. Inbound, the traceAI SDK sends spans over OTLP to FutureAGI: set FI_BASE_URL (HTTP) or FI_GRPC_URL (gRPC), defaulting to FutureAGI cloud, or point them at your own collector when self-hosted."
 canonical: "/docs/observe/reference/export-formats"
 related:
   - "/docs/observe/guides/explore-dashboard"
@@ -32,19 +32,9 @@ There are two directions for trace data: **out of** Observe (exporting what you'
 
 ## Export from the trace explorer
 
-The download icon in the [trace explorer](/docs/observe/guides/explore-dashboard) header exports the **current view** — the traces that match your active filters and time range.
+Exact CSV export from the [trace explorer](/docs/observe/guides/explore-dashboard) is **unavailable**. The download control in the LLM Tracing and Sessions headers is disabled and displays “Exact CSV export is temporarily unavailable.”
 
-**CSV is the only export format.** There is no JSON or Parquet download from the trace explorer.
-
-| Format | Use for |
-|---|---|
-| CSV | Spreadsheet analysis, sharing, importing elsewhere. |
-
-The CSV holds one row per span in the current view, with the columns the explorer shows: trace ID, span name, status, model, provider, latency, token counts, cost, timestamp, and any eval scores present on the span.
-
-<Note>
-  The export reflects the current view, so a very large view may be truncated. Narrow the filters or time range to export a complete slice.
-</Note>
+You cannot download the current view from this control. Changing filters or the time range does not enable it.
 
 ## Ingestion endpoints
 
@@ -68,31 +58,101 @@ The ingestion endpoint is an **OTLP/traces** receiver — you don't call it dire
 
 | Aspect | Detail |
 |---|---|
-| Protocol | OTLP over HTTP (protobuf) or gRPC — the [OpenTelemetry](https://opentelemetry.io/docs/) standard, not a proprietary API. |
+| Protocol | OTLP over HTTP (protobuf or JSON) or gRPC: the [OpenTelemetry](https://opentelemetry.io/docs/) standard, not a proprietary API. |
+| Compression | gzip or none over OTLP/HTTP; none over gRPC. See [Compression](#compression). |
+| Project | The `project_name` resource attribute, or the `X-Project-Name` header when the exporter cannot set resource attributes. See [Naming the project](#naming-the-project). |
 | Operation | Export spans (write-only). There is no read/query endpoint; reading happens in the trace explorer. |
 | Auth | `FI_API_KEY` + `FI_SECRET_KEY` from the [keys page](https://app.futureagi.com/dashboard/keys), sent by the SDK on every export. Keys are workspace-scoped. |
 | Success | The exporter batches spans and sends them in the background; a successful export returns no payload. Spans appear in Observe within seconds. |
-| Errors | A `401` means the keys are wrong for this workspace; a `4xx` means a malformed/oversized batch; transient `5xx`/network errors are retried by the batch exporter. |
-| Limits | Spans are sent by the **batch** span processor on an interval, so a short-lived process must call `trace_provider.force_flush()` before exit or the last batch is lost. Very large payloads (huge prompts/outputs) can be dropped: [cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size) or [mask](/docs/sdk/tracing/mask-span-attributes) them at the SDK. Future AGI Cloud accepts OTLP requests up to 16 MiB over HTTP or gRPC. See [Ingestion request limits](#ingestion-request-limits). |
+| Errors | A `401` means the keys are wrong for this workspace. A `429` (gRPC `RESOURCE_EXHAUSTED`), sent without `Retry-After`, means the usage quota for your key is exceeded. Other `4xx` codes mean a malformed or oversized batch: `400` also covers a missing project name and a corrupt gzip body, `413` an oversized request, and `415` an unsupported content type or encoding. Transient `5xx` and network errors are retried by the batch exporter. They include a `503` with `Retry-After: 1` (gRPC `UNAVAILABLE`) when the collector is busy with other requests, whether they are compressed or not. |
+| Limits | Spans are sent by the **batch** span processor on an interval, so a short-lived process must call `trace_provider.force_flush()` before exit or the last batch is lost. Very large payloads (huge prompts/outputs) can be dropped: [cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size) or [mask](/docs/sdk/tracing/mask-span-attributes) them at the SDK. The collector's default request limit is 16 MiB over HTTP or gRPC, and a smaller request can still be rejected as too large. See [Ingestion request limits](#ingestion-request-limits). |
 | Versioning | Pin `fi-instrumentation-otel` and each instrumentor to a tested version so a release can't change span shape under you; the wire format follows the OTLP version the SDK ships. |
+
+### Compression
+
+OTLP/HTTP accepts gzip-compressed requests, as the [OTLP specification](https://opentelemetry.io/docs/specs/otlp/) requires. OTLP/gRPC accepts uncompressed requests only. Uncompressed requests keep working on both.
+
+| Transport | gzip | Other encodings |
+|---|---|---|
+| OTLP/HTTP | Send `Content-Encoding: gzip`, with a protobuf or JSON body | `415 Unsupported Media Type`, with `Accept-Encoding: gzip, identity` |
+| OTLP/gRPC | Not supported: a call with `grpc-encoding: gzip` fails with `UNIMPLEMENTED` | `UNIMPLEMENTED` |
+
+- **Turning gzip on.** In an OpenTelemetry SDK, use the HTTP exporter (`OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`) with `OTEL_EXPORTER_OTLP_COMPRESSION=gzip`. In the OpenTelemetry Collector, the `otlphttp` exporter sends gzip by default and needs no `compression` setting. The `otlp` (gRPC) exporter also defaults to gzip, so keep `compression: none` on it.
+- **Encoding must match the body.** A body labelled `Content-Encoding: gzip` must be gzip: a plain body with that label, or a gzip body that is truncated or fails its checksum, is rejected with `400`. `x-gzip` is treated as `gzip`, and only one gzip layer is accepted (`gzip, gzip` is rejected with `415`). Any encoding other than `gzip` or `identity`, such as `deflate`, `br` or `zstd`, is rejected with `415`, even when the body is actually uncompressed. Earlier collector versions ignored `Content-Encoding`, so an uncompressed body sent with one of these labels used to be accepted; make sure the exporter's compression setting matches what it sends.
+- **Request size.** An OTLP/HTTP request gets `413` if its body exceeds the request limit (16 MiB by default) as sent. A gzip request also gets `413` if its body exceeds that limit after decompression. As in the OpenTelemetry Collector's `max_request_body_size`, one limit applies to both sizes.
+- **Busy collector.** Each collector process has one memory budget, shared by every OTLP request it receives: OTLP/HTTP and OTLP/gRPC, compressed or not. A request reserves its share before its body is read, and a further share for processing once the body is in. If the budget is full, the request waits its turn, in arrival order, for up to 2 seconds in total by default. If the collector is still busy, or its memory use is already high when the request arrives, the request gets `503 Service Unavailable` with `Retry-After: 1` over OTLP/HTTP, or `UNAVAILABLE` over OTLP/gRPC. OpenTelemetry exporters retry both.
+
+### Naming the project
+
+When collector auth is enabled, every batch must name its Observe project. The collector looks for the name in this order, separately for each resource in the batch:
+
+| Order | Source | Set by |
+|---|---|---|
+| 1 | Resource attribute `project_name` | traceAI's `register()`, or `OTEL_RESOURCE_ATTRIBUTES=project_name=<name>` |
+| 2 | Request header `X-Project-Name` (gRPC metadata key `x-project-name`) | Any exporter that can set headers, for example `OTEL_EXPORTER_OTLP_HEADERS` or a vendor's "custom headers" field |
+| 3 | Neither | The batch is rejected with `400` (gRPC `INVALID_ARGUMENT`), `no project_name` |
+
+The header is for senders that can set headers but not resource attributes, such as hosted gateways and telemetry drains. A non-empty string `project_name` resource attribute wins, even when the header names a different project; the header fills only missing, empty or non-string attributes. A name from the header is trimmed and then handled like the attribute: when auth is enabled, it is looked up in the workspace of your API key, and an Observe project is created with that name if none exists. The collector stores the name it used in the span's resource attributes.
+
+The production collector requires PostgreSQL auth configuration. In auth-disabled test harnesses only, the header still fills `project_name` in the stored resource attributes, but there is no key/workspace lookup or project auto-creation.
+
+These settings send traces over OTLP/HTTP. Set the protocol explicitly: some SDKs, the Python one included, default to gRPC.
+
+```bash
+OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://api.futureagi.com/tracer/v1/traces
+OTEL_EXPORTER_OTLP_TRACES_HEADERS="X-Api-Key=<FI_API_KEY>,X-Secret-Key=<FI_SECRET_KEY>,X-Project-Name=checkout-agent"
+OTEL_EXPORTER_OTLP_TRACES_COMPRESSION=gzip
+```
+
+Over gRPC, send the same name as the `x-project-name` metadata key, without compression.
+
+The collector reads the header only when a resource in the batch has no `project_name`. The checks below never reject a batch whose resources all name their project.
+
+| Header detail | Behaviour |
+|---|---|
+| Whitespace | Trimmed. A blank value counts as no header. |
+| `FI-Project-Name` | Read as the same header. traceAI's Java and C# exporters send it. |
+| Values that disagree between `X-Project-Name` and `FI-Project-Name` | `400`, gRPC `INVALID_ARGUMENT`. The two spellings may both be sent if they agree. |
+| Header sent more than once (including repeated lines with the same value) | `400`, gRPC `INVALID_ARGUMENT`. Send one field line. |
+| Comma in the header value | `400`, gRPC `INVALID_ARGUMENT`. A proxy may join repeated lines into a comma-separated value, so lists are rejected. |
+| Value that is not valid UTF-8 | `400`, gRPC `INVALID_ARGUMENT`. |
+| Value longer than 255 characters | `400`, gRPC `INVALID_ARGUMENT`. Project names hold at most 255 characters. |
+| Control characters, such as a tab or newline, inside the value | `400`, gRPC `INVALID_ARGUMENT`. |
+| Line or paragraph separators (U+2028, U+2029) inside the value | `400`, gRPC `INVALID_ARGUMENT`. |
+| Invisible Unicode characters: format characters (category `Cf`), such as U+200B or U+202E, and other default-ignorable characters, such as the Hangul filler U+3164 or the variation selector U+FE0F | `400`, gRPC `INVALID_ARGUMENT`. |
+| Value with no visible character: only combining marks, or symbols that display as blank space, such as U+2800 | `400`, gRPC `INVALID_ARGUMENT`. Inside a name that has visible characters, these are kept. |
+| Spaces in `OTEL_EXPORTER_OTLP_HEADERS` | Percent-encode spaces, for example `X-Project-Name=checkout%20agent`. The SDK decodes percent-encoding before sending. |
+| Project type | There is no header for it. A project the header names that does not exist yet is created as an Observe project. |
 
 ### Ingestion request limits
 
-Future AGI Cloud enforces the same supported request limit for both OTLP transports:
+The collector limits the size of each OTLP request. The default limit is 16 MiB for both OTLP transports. For gzip OTLP/HTTP, the limit applies to the body as sent and again after decompression:
 
-| Transport | Maximum request size | Error when exceeded |
+| Transport | Default maximum request size | Error when exceeded |
 |---|---:|---|
 | OTLP/HTTP | 16 MiB | `413 Request Entity Too Large` |
-| OTLP/gRPC | 16 MiB | `RESOURCE_EXHAUSTED` |
+| OTLP/gRPC | 16 MiB | `INVALID_ARGUMENT` |
 
-An oversized request is rejected as a whole and its spans are not stored. If you see either error in your exporter logs, reduce the number of spans sent in each batch. OpenTelemetry's default maximum export batch size is 512 spans. Start with:
+A request under the limit is not always accepted. It is also rejected as too large, with the same errors, when processing it needs more memory than the collector can give one request, or when the span data it would store, before compression, is more than eight times the OTLP/HTTP request limit. A request is also rejected as too large when it holds more than 65,536 spans, more than 10,000 `ResourceSpans` or more than 1,048,576 attributes, or when one resource's attributes take more than 64 KiB.
+
+An oversized request is rejected as a whole and its spans are not stored, and exporters do not retry it. A request is also rejected, with `400` over OTLP/HTTP and `INVALID_ARGUMENT` over OTLP/gRPC, when an attribute value nests arrays or key-value lists more than 64 levels deep (protobuf or JSON), or when an OTLP/JSON body is nested more than 512 levels deep anywhere. If you see `413` in your exporter logs, or `INVALID_ARGUMENT` with a message that the request is too large, reduce the number of spans sent in each batch. When the message names the resource attributes, make those attributes smaller instead: every batch repeats them, so a smaller batch does not help. OpenTelemetry's default maximum export batch size is 512 spans. Start with:
 
 ```bash
 OTEL_BSP_MAX_EXPORT_BATCH_SIZE=256
 ```
 
 <Note>
-  These limits apply to Future AGI Cloud. For a self-hosted deployment, the configured collector and proxy limits apply.
+  These are the collector's default limits. A deployment's settings can change them, and a small memory budget lowers them automatically. For a self-hosted deployment, the configured collector and proxy limits apply. The collector reads these settings:
+
+  | Setting | Default | What it controls |
+  |---|---|---|
+  | `FI_INGEST_BUDGET_MIB` | Derived from the Go memory limit; 256 MiB when there is no memory limit | The memory budget, in MiB, shared by all OTLP/HTTP and OTLP/gRPC requests, from reading a body until its spans are stored. |
+  | `FI_OTLP_MAX_BODY_MIB` | 16 | The largest OTLP/HTTP body, in MiB, as sent and after gzip decompression. Lowered at startup when the budget is too small to hold a body that size: a 16 MiB body needs a budget of about 96.4 MiB or more. |
+  | `FI_GRPC_MAX_RECV_MIB` | The OTLP/HTTP body limit, after any lowering | The largest OTLP/gRPC message, in MiB. Lowered at startup, separately, when the budget is too small to hold a message that size: a 16 MiB message needs a budget of at least 108 MiB. With a smaller budget, the OTLP/gRPC limit can be lower than the OTLP/HTTP limit. The collector logs each limit it lowers at startup. |
+  | `FI_INGEST_MAX_WAIT` | `2s` | The longest a request waits for the budget before it gets `503` with `Retry-After: 1` (gRPC `UNAVAILABLE`). A duration such as `1500ms` or `3s`. Keep it well under your exporters' export timeout. |
+
+  The Go memory limit is `GOMEMLIMIT` or, when that is unset, 90% of the container's memory limit. The default budget is half of what is left of that limit after a fixed 32 MiB allowance and two insert buffers for each concurrent database insert, and never less than an eighth of the limit. Each insert buffer is a sixty-fourth of the limit, kept between 2 MiB and 16 MiB. With a limit of 512 MiB or more, the collector runs up to three inserts at once; from 384 MiB, up to two; below that, one. For example, with `GOMEMLIMIT=512MiB` and `FI_INSERT_CONCURRENCY` unset, the insert buffers are 8 MiB and up to three inserts run at once, so the budget is (512 − 32 − 2 × 8 × 3) ÷ 2 = 216 MiB. `FI_GZIP_INFLIGHT_MIB` is no longer read: setting it only logs a warning.
 </Note>
 
 <Warning>
@@ -103,7 +163,7 @@ OTEL_BSP_MAX_EXPORT_BATCH_SIZE=256
 
 <CardGroup cols={2}>
   <Card title="Trace explorer" icon="magnifying-glass" href="/docs/observe/guides/explore-dashboard">
-    Filter, then export the current view.
+    Explore traces in the dashboard.
   </Card>
   <Card title="Set up tracing" icon="gear" href="/docs/sdk/tracing/set-up-tracing">
     Configure the OTLP endpoint and transport.
