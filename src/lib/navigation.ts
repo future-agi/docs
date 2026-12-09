@@ -649,6 +649,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Instant eval', href: '/docs/observe/features/instant-eval' },
               { title: 'Insights', href: '/docs/observe/features/insights' },
               { title: 'Query', href: '/docs/observe/features/query' },
+              { title: 'Metrics', href: '/docs/observe/features/metrics' },
               { title: 'Voice Observability', href: '/docs/observe/features/voice' },
             ]
           },
