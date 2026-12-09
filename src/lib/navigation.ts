@@ -1113,6 +1113,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Manual Tracing', href: '/docs/cookbook/quickstart/manual-tracing' },
               { title: 'Distributed Tracing', href: '/docs/cookbook/quickstart/distributed-tracing' },
               { title: 'A2A Multi-Agent Tracing', href: '/docs/cookbook/quickstart/a2a-multi-agent-trace' },
+              { title: 'RAG Retrieval Tracing', href: '/docs/cookbook/quickstart/rag-retrieval-tracing' },
               { title: 'Inline Evals in Tracing', href: '/docs/cookbook/quickstart/inline-evals-tracing' },
               { title: 'Compare OpenAI-Compatible Providers', href: '/docs/cookbook/quickstart/compare-compatible-providers' },
               { title: 'Portkey Integration', href: '/docs/cookbook/portkey-integration' },
