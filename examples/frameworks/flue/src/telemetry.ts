@@ -6,7 +6,7 @@ import { instrument } from '@flue/runtime';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { NodeSDK } from '@opentelemetry/sdk-node';
-import { BatchSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { BatchSpanProcessor } from '@opentelemetry/sdk-trace';
 
 import { contentOption, exporterHeaders, resourceAttributes, tracesUrl } from './futureagi.ts';
 
@@ -18,8 +18,10 @@ export function installFutureAGITracing(env: NodeJS.ProcessEnv = process.env): (
   }
 
   // 1. The application owns the SDK: Flue's package never creates one.
-  //    Batches spans and exports every 5 seconds (OTEL_BSP_* env vars tune it).
-  const processor = new BatchSpanProcessor(new OTLPTraceExporter({ url: tracesUrl(env), headers })); // uncompressed OTLP/HTTP protobuf
+  //    Batches spans and exports every 5 seconds (scheduledDelayMillis changes it).
+  const processor = new BatchSpanProcessor({
+    exporter: new OTLPTraceExporter({ url: tracesUrl(env), headers }), // uncompressed OTLP/HTTP protobuf
+  });
   const sdk = new NodeSDK({
     resource: resourceFromAttributes(resourceAttributes(env)),
     // The default detectors add host.name, host.id, process.owner (the OS user
