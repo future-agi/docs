@@ -1008,6 +1008,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Check run readiness', href: '/docs/environments/guides/check-run-readiness' },
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
+              { title: 'Ask about a run', href: '/docs/environments/guides/ask-about-a-run' },
               { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
               { title: 'Environment history', href: '/docs/environments/guides/environment-history' },
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
