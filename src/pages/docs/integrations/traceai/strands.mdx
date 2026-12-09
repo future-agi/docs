@@ -1,0 +1,233 @@
+---
+title: "Strands Agents tracing with Future AGI"
+description: "Send Strands Agents' native agent, model and tool spans to Future AGI with the traceai-strands and @traceai/strands exporters, for Python and TypeScript."
+---
+
+Trace [Strands Agents](https://strandsagents.com) in a Future AGI Observe project. Strands already creates OpenTelemetry spans for agents, event-loop cycles, model calls and tools. The traceAI packages do not wrap agent methods: they wrap your **exporter**, keep the native trace tree, map content to Future AGI attributes and count token usage only on model spans, not again on the agent spans that aggregate them.
+
+Use one exporter path. Do not also enable Strands' own OTLP exporter (`StrandsTelemetry().setup_otlp_exporter()` in Python) for the same spans: it would export a second copy outside the adapter's privacy settings. To run a Strands agent in Amazon Bedrock AgentCore Runtime with Strands' native exporter instead, see [Bedrock AgentCore Runtime](/docs/integrations/traceai/bedrock-agentcore).
+
+<Tabs>
+<Tab title="Python">
+
+## 1. Install
+
+`traceai-strands` 0.1.2 needs Python 3.10 or later and Strands Agents 1.24.0 or later. The example uses your own OpenAI key; any model provider supported by Strands works.
+
+```bash
+pip install "traceai-strands==0.1.2" "strands-agents[otel,openai]>=1.24.0" "fi-instrumentation-otel>=1.2.2"
+```
+
+## 2. Set environment variables
+
+```bash
+export FI_API_KEY="your-futureagi-api-key"
+export FI_SECRET_KEY="your-futureagi-secret-key"
+export OPENAI_API_KEY="your-openai-api-key"
+```
+
+For self-hosted Future AGI, set `FI_BASE_URL` to your Future AGI base URL. If it is plain `http://` on a host other than `localhost`, `127.0.0.1` or `::1`, also set `FI_ALLOW_INSECURE_HTTP=1`: `fi-instrumentation-otel` 1.5.2 and later otherwise refuses to send the keys. `HTTPSpanExporter()` sends to `https://api.futureagi.com/tracer/v1/traces` by default, with both authentication headers.
+
+## 3. Trace an agent
+
+Install the provider **before constructing an Agent**, and use one global provider per process. Save this as `agent.py` and run `python agent.py`.
+
+```python title="agent.py"
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from fi_instrumentation.otel import HTTPSpanExporter
+from traceai_strands import StrandsSpanExporter
+
+# Install one global provider before constructing an Agent.
+provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="my-strands-agent",
+    set_global_tracer_provider=True,
+    span_exporter=StrandsSpanExporter(HTTPSpanExporter()),
+)
+
+from strands import Agent, tool
+from strands.models.openai import OpenAIModel
+
+
+@tool
+def weather(city: str) -> str:
+    """Look up example weather data for a city (not a live weather service).
+
+    Args:
+        city: The city name.
+    """
+    return {"paris": "Sunny", "london": "Cloudy"}.get(city.lower(), "No example data")
+
+
+try:
+    agent = Agent(
+        model=OpenAIModel(model_id="gpt-4o-mini"),
+        tools=[weather],
+        trace_attributes={"gen_ai.provider.name": "openai"},
+        callback_handler=None,
+    )
+    print(agent("What is the weather in Paris?"))
+finally:
+    provider.force_flush()
+    provider.shutdown()
+```
+
+`register()` supplies the `project_name` and `project_type` resource attributes. In a long-running service, flush and shut down the provider when the service stops, not after each request.
+
+## 4. Look at the trace
+
+Open **Observe** and select `my-strands-agent`. An invocation is one trace with Strands' native spans, typed by the adapter in `gen_ai.span.kind`: an agent span (`AGENT`), an `execute_event_loop_cycle` span per cycle (`CHAIN`), a `chat` span per model call (`LLM`) and a span for each tool call (`TOOL`). Token usage is on the model spans only.
+
+## Control content capture
+
+The example exports metadata and token usage without prompts, responses or tool payloads. To include content, pass `capture_content=True`:
+
+```python
+from fi_instrumentation import TraceConfig
+
+exporter = StrandsSpanExporter(
+    HTTPSpanExporter(),
+    capture_content=True,
+    config=TraceConfig(hide_inputs=True, hide_error_details=True),
+)
+```
+
+- With content off, native message events, tool payloads and error details are omitted.
+- With content on, the shared `TraceConfig` and its `FI_HIDE_*` environment variables apply. Native messages are serialized blobs, so an input or output hide flag omits that direction's whole content, including tool arguments and results.
+- With `hide_error_details=True`, failed tool responses are also removed from later message history.
+- With `hide_error_details=True`, message history that cannot be decoded as JSON, for example after truncation by `OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT`, is omitted rather than exported unchecked. Without it, that history is exported as text.
+
+Span names, model and tool identifiers, session and user IDs, and resource attributes are metadata: keep secrets out of them. Unknown custom native attributes and link attributes are omitted. Spans from other instrumentation pass through unchanged, so this exporter is not a privacy filter for your whole application.
+
+## Upgrading from the instrumentor setup
+
+Keep `traceai-strands` installed and replace `register(...)` plus `configure_strands_tracing(...)` with the exporter-wrapped `register(...)` above. A bare `register()` still exports the native spans, but without this adapter's attribute mapping, single-count token usage and privacy conversion. `StrandsCallbackHandler` is a legacy manual event API; do not attach it to get agent, model or tool spans, because Strands already emits them.
+
+## Known limitation: stopping a stream early
+
+With `strands-agents==1.63.0`, stopping `Agent.stream_async()` after a content event and calling `await stream.aclose()` can leave the native `chat` and `execute_event_loop_cycle` spans unfinished. Unfinished spans are never exported, so that trace can be incomplete or lack model usage. This also happens with plain Strands and no traceAI. For complete spans, consume the async iterator until it is exhausted.
+
+</Tab>
+<Tab title="TypeScript">
+
+## 1. Install
+
+Use Node.js 22 or later and `@strands-agents/sdk` 1.23.x. The example uses your own OpenAI key.
+
+```bash
+npm install @traceai/strands@0.1.3 @strands-agents/sdk@~1.23.0 openai@^6.45.0 \
+  @opentelemetry/api@^1.9.0 @opentelemetry/sdk-trace-node@^2.8.0 \
+  @opentelemetry/sdk-trace-base@^2.8.0 @opentelemetry/resources@^2.8.0 \
+  @opentelemetry/exporter-trace-otlp-http@^0.219.0
+```
+
+## 2. Set environment variables
+
+```bash
+export FI_API_KEY="your-futureagi-api-key"
+export FI_SECRET_KEY="your-futureagi-secret-key"
+export OPENAI_API_KEY="your-openai-api-key"
+```
+
+Optionally set `OPENAI_MODEL` to a model available to your account. For self-hosted Future AGI, set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the full URL, ending in `/tracer/v1/traces`.
+
+## 3. Configure tracing
+
+Save this as `tracing.mjs`. `NodeTracerProvider.register()` installs asynchronous context propagation, so model and tool spans stay under their agent across `await` boundaries.
+
+```javascript title="tracing.mjs"
+import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
+import { resourceFromAttributes } from "@opentelemetry/resources";
+import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
+import { StrandsSpanExporter, StrandsSpanProcessor } from "@traceai/strands/native";
+
+if (!process.env.FI_API_KEY || !process.env.FI_SECRET_KEY) {
+  throw new Error("Set FI_API_KEY and FI_SECRET_KEY before starting the app");
+}
+
+export const strandsProcessor = new StrandsSpanProcessor(
+  new BatchSpanProcessor(new StrandsSpanExporter(
+    new OTLPTraceExporter({
+      url: process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+        ?? "https://api.futureagi.com/tracer/v1/traces",
+      headers: {
+        "x-api-key": process.env.FI_API_KEY,
+        "x-secret-key": process.env.FI_SECRET_KEY,
+      },
+    }),
+    { modelProvider: "openai" },
+  )),
+);
+export const provider = new NodeTracerProvider({
+  resource: resourceFromAttributes({
+    "service.name": "strands-app",
+    project_name: "strands-app",
+    project_type: "observe",
+  }),
+  spanProcessors: [strandsProcessor],
+});
+provider.register();
+```
+
+Register **one** provider before creating agents. If your application already owns a provider, add the wrapped exporter to its span processors when you construct it, instead of registering another one. Set `modelProvider` only when every agent exported through this adapter uses that provider.
+
+## 4. Run an agent
+
+Save this as `app.mjs` and run `node app.mjs`.
+
+```javascript title="app.mjs"
+import { provider } from "./tracing.mjs";
+import { Agent } from "@strands-agents/sdk";
+import { OpenAIModel } from "@strands-agents/sdk/models/openai";
+
+try {
+  const agent = new Agent({
+    name: "assistant",
+    model: new OpenAIModel({
+      api: "chat",
+      modelId: process.env.OPENAI_MODEL ?? "gpt-4o-mini",
+    }),
+    printer: false,
+  });
+  const result = await agent.invoke("Explain what an API is in one sentence.");
+  console.log(result.lastMessage);
+} finally {
+  await provider.shutdown();
+}
+```
+
+Open **Observe** and select `strands-app` to see the agent span (`AGENT`) and its model span (`LLM`). Token usage is exported only on model spans, not repeated on agent, node, graph or swarm spans. In a server, call `provider.shutdown()` at process shutdown, not after each request.
+
+## Graphs and swarms
+
+For each graph or swarm call, use the processor installed on your provider: `strandsProcessor.invoke(() => graph.invoke(input))` or `strandsProcessor.stream(() => graph.stream(input))`. These call the public SDK API and keep the result, events and native span IDs. They let the exporter report the orchestration outcome: `COMPLETED` becomes success, and `FAILED`, `CANCELLED` and `INTERRUPTED` become errors. Without them, a graph or swarm root is reported with an unknown outcome unless native error evidence is present.
+
+## Control captured data
+
+By default only an allowlist of operational attributes is exported: status codes, model identifiers, agent and tool names and IDs, timings and model usage. Prompts, responses, system instructions, tool arguments and results, custom span attributes, event payloads, link attributes and error details are omitted.
+
+- `captureContent: true` in the `StrandsSpanExporter` options includes conversation and tool content, and custom span attributes.
+- `captureErrorDetails: true` includes error messages and exception events. `FI_HIDE_ERROR_DETAILS=true` always overrides it.
+- `FI_HIDE_INPUTS`, `FI_HIDE_OUTPUTS` and the related message, text and image flags suppress the whole affected direction when content is captured. `FI_PII_REDACTION` and `FI_HIDE_EMBEDDING_VECTORS` also apply.
+
+These options apply only to this exporter's Strands scope, not to resources, span names, other instrumentation or another exporter on your provider.
+
+</Tab>
+</Tabs>
+
+## Troubleshooting
+
+| What you see | What to check |
+| --- | --- |
+| No spans | Create the provider before the first agent, use both Future AGI headers and the full `/tracer/v1/traces` endpoint, and flush or shut down the provider before a short-lived process exits. In Python, restart the process after changing an installed global provider. |
+| Duplicate spans or token usage | Keep one wrapped exporter. Remove any raw Strands OTLP exporter, and in Python any lifecycle callbacks that describe the same operations. |
+| No prompts or responses | Content capture is off by default. Enable `capture_content=True` (Python) or `captureContent: true` (TypeScript), and check your `FI_HIDE_*` settings. |
+| Missing parents (TypeScript) | Use `NodeTracerProvider.register()` or your existing async context manager. Setting a global tracer provider alone does not install context propagation. |
+
+## Next steps
+
+- [Example applications and tests](https://github.com/future-agi/docs/tree/main/examples/traceai/strands)
+- [Bedrock AgentCore Runtime](/docs/integrations/traceai/bedrock-agentcore) for hosted Strands agents.
+- [Future AGI integrations](/docs/integrations/traceai) for other frameworks and providers.

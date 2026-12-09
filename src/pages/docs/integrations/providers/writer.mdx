@@ -1,0 +1,78 @@
+---
+title: "Trace Writer Palmyra calls"
+description: "Trace chat and text completion calls made with the Writer Python SDK in Future AGI using traceAI-writer: setup, captured attributes, streaming and privacy."
+---
+
+`traceAI-writer` traces the Writer Python SDK (package `writer-sdk`, import `writerai`). Chat calls, including tool calling and streaming, and text completions become LLM spans, from both `Writer` and `AsyncWriter`.
+
+## Install
+
+Use Python 3.10–3.13 and `writer-sdk` 2.0.0 up to, but not including, 4.
+
+```bash
+pip install traceAI-writer==0.1.0 "writer-sdk>=2.0.0,<4"
+```
+
+## Set environment variables
+
+```bash
+export WRITER_API_KEY="your-writer-api-key"
+export FI_API_KEY="your-futureagi-api-key"
+export FI_SECRET_KEY="your-futureagi-secret-key"
+```
+
+For a self-hosted Future AGI installation, also set `FI_BASE_URL` to your collector origin.
+
+## Trace a chat call
+
+Register the tracer and instrument the SDK, then call it as usual. Replace `palmyra-x5` with a model your Writer account can use.
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_writer import WriterInstrumentor
+from writerai import Writer
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="writer-app")
+WriterInstrumentor().instrument(tracer_provider=trace_provider)
+
+client = Writer()  # reads WRITER_API_KEY
+response = client.chat.chat(
+    model="palmyra-x5",
+    messages=[{"role": "user", "content": "What is the capital of France?"}],
+)
+print(response.choices[0].message.content)
+trace_provider.force_flush()
+```
+
+## View the trace
+
+In Future AGI, open **Observe**, select `writer-app`, and open the latest trace. The `writer.chat` span shows the model, the conversation, the answer and the token counts.
+
+## What is captured
+
+| SDK call | Span | Kind |
+| --- | --- | --- |
+| `client.chat.chat` (also behind `client.chat.stream()`) | `writer.chat` | `LLM` |
+| `client.completions.create` | `writer.text_completion` | `LLM` |
+
+Both are traced on `Writer` and `AsyncWriter`, streaming or not. Each span records `gen_ai.provider.name` = `writer`, the request model, `temperature`, `top_p`, `max_tokens` and `stop` when you pass them, the response model and id, finish reasons, and token usage when the response carries it. Tool calls the model makes are recorded on the output message (id, function name and arguments).
+
+- **One span per call.** Only the outermost SDK call is traced, so `chat.stream()`, `with_raw_response` and `with_streaming_response` each produce one span. Do not also instrument HTTPX for the same requests, or you get duplicate spans.
+- **Streams.** A streamed span ends when the stream is exhausted, fails or is closed. A stream closed early, including leaving a `chat.stream()` block before the end, is marked `writer.stream.incomplete`.
+- **Errors.** Exceptions are re-raised unchanged. The span is `ERROR` with `error.type` set to the exception class; the message is never exported.
+- **Limits.** Input and output text are each recorded up to 32,768 characters.
+
+In `traceAI-writer` 0.1.0, a traced streaming result is a wrapper around the SDK's stream: iterate it, close it or use it as a context manager as usual, but `isinstance(stream, writerai.Stream)` is `False`.
+
+## Privacy
+
+Content capture follows the standard traceAI `TraceConfig`. Set `FI_HIDE_INPUTS=true` and `FI_HIDE_OUTPUTS=true` before `instrument()`, or pass `config=TraceConfig(hide_inputs=True, hide_outputs=True)` to `instrument()`, to stop recording prompts and answers. Model, `temperature`, `top_p`, `max_tokens`, finish reasons and token counts are still recorded.
+
+Only plain-text conversations are recorded as `input.value`: a conversation with image, document or other structured content parts is not recorded. Knowledge Graph and web-search source documents returned with a response are never exported.
+
+## Troubleshooting
+
+- **No span.** Call `WriterInstrumentor().instrument(...)` before the first SDK call, and pass `tracer_provider=trace_provider`.
+- **No traces in Future AGI.** Check both Future AGI keys and call `trace_provider.force_flush()` before a short script exits. See [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
+- **Duplicate spans.** Another instrumentor is also tracing the HTTP requests the SDK makes; keep one.
