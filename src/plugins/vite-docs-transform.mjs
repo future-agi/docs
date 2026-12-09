@@ -28,6 +28,7 @@ const COMPONENT_MAP = {
   PricingCalculator: '@docs/PricingCalculator.astro',
   Prerequisites: '@docs/Prerequisites.astro',
   ResponseField: '@docs/ResponseField.astro',
+  SimulateDeprecation: '@docs/SimulateDeprecation.astro',
   Step: '@docs/Step.astro',
   Steps: '@docs/Steps.astro',
   Tab: '@docs/Tab.astro',

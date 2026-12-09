@@ -84,7 +84,7 @@ class WireContract(unittest.TestCase):
     def collector(self, capture=None):
         binary = os.environ.get("OTELCOL")
         if not binary:
-            self.fail("OTELCOL must name a real otelcol-contrib 0.164.0 binary")
+            self.fail("OTELCOL must name a real otelcol-contrib 0.166.0 binary")
         port = unused_port()
         with tempfile.TemporaryDirectory() as tmp:
             # Do not forward developer/CI credentials, proxy vars or SDK settings.
