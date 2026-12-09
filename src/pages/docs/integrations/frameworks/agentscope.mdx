@@ -306,6 +306,92 @@ invoke_agent weather-agent       the reply (type shown as unknown)
 
 Model calls and tool calls hang under the reply span, in the order they ran. AgentScope sets the hierarchy and this page does not change it.
 
+## Use the traceAI-agentscope adapter
+
+`traceAI-agentscope` is an alternative to the hand-wired `futureagi_tracing.py` module above. It exports the same native reply, model-call and tool-execution spans that AgentScope's `TracingMiddleware` creates. It is not a model instrumentor: it does not wrap model SDKs or add a second set of spans, so the warning above still applies. Do not also instrument the model SDK for the same calls.
+
+It needs Python 3.11 to 3.13 and AgentScope 2.0.10 to 2.0.x. Use AgentScope 2.0.11 to capture structured tool output.
+
+```bash
+pip install "traceAI-agentscope==0.1.0" "agentscope==2.0.11"
+```
+
+Use the same environment variables as [step 2](#2-set-environment-variables), except two: the adapter does not read `FI_PROJECT_NAME` or `FI_CAPTURE_CONTENT`, so pass the project name and any content opt-in to `configure()`. If your self-hosted `FI_BASE_URL` is plain `http://` on a host other than `localhost`, `127.0.0.1` or `::1`, also set `FI_ALLOW_INSECURE_HTTP=1`: with `fi-instrumentation-otel` 1.5.2 and later, `configure()` otherwise raises instead of sending the keys. Then use the adapter's `configure()` instead of `setup_tracing()`, and the adapter's `TracingMiddleware` **instead of** AgentScope's own one, not alongside it. Save this as `quickstart_adapter.py`:
+
+```python title="quickstart_adapter.py"
+import asyncio
+import os
+
+from agentscope.agent import Agent
+from agentscope.credential import OpenAICredential
+from agentscope.message import UserMsg
+from agentscope.model import OpenAIChatModel
+from agentscope.permission import PermissionBehavior, PermissionDecision
+from agentscope.state import AgentState
+from agentscope.tool import FunctionTool, Toolkit
+from traceai_agentscope import TracingMiddleware, configure
+
+
+def get_weather(city: str) -> str:
+    """Get the current weather for a city.
+
+    Args:
+        city (`str`): The city name.
+    """
+    return f"It is 21 C and sunny in {city}."
+
+
+async def main():
+    # 1. Configure the adapter once, before the first reply. Metadata only by default.
+    tracing = configure(project_name="my-chatbot")
+    try:
+        agent = Agent(
+            name="weather-agent",
+            system_prompt="You are a weather assistant. Always call get_weather before answering.",
+            model=OpenAIChatModel(
+                credential=OpenAICredential(
+                    api_key=os.environ["OPENAI_API_KEY"],
+                    base_url=os.environ.get("OPENAI_BASE_URL"),  # any OpenAI-compatible endpoint
+                ),
+                model=os.environ.get("OPENAI_MODEL", "gpt-4.1"),
+            ),
+            toolkit=Toolkit(
+                tools=[
+                    FunctionTool(
+                        get_weather,
+                        permission=PermissionDecision(behavior=PermissionBehavior.ALLOW, message="allowed"),
+                    )
+                ]
+            ),
+            # 2. The adapter's TracingMiddleware, instead of agentscope.middleware.TracingMiddleware.
+            middlewares=[TracingMiddleware()],
+            state=AgentState(session_id="support-chat-42"),
+        )
+        reply = await agent.reply(UserMsg(name="user", content="What is the weather in Paris?"))
+        print(reply.get_text_content())
+    finally:
+        # 3. Lifecycle methods are synchronous; keep blocking work off the event loop.
+        await asyncio.to_thread(tracing.shutdown, 5000)
+
+
+asyncio.run(main())
+```
+
+`configure()` reads `FI_BASE_URL`, `FI_API_KEY` and `FI_SECRET_KEY`. It reuses the global OpenTelemetry SDK provider, or installs one when none is registered. Shutting the handle down stops only the adapter's export pipeline, never the provider or other destinations. A span still open when you configure or shut down is not exported.
+
+The trace has the same tree as in [step 5](#5-look-at-the-trace), with these differences from the hand-wired module and from the tables below:
+
+| | Hand-wired module | traceAI-agentscope |
+| --- | --- | --- |
+| Span types | The reply shows as `unknown` | Replies are `AGENT`, model calls `LLM` and tool executions `TOOL` |
+| Session | `gen_ai.conversation.id` only | Also exported as `session.id`, so use an opaque session ID |
+| Tool errors | A returned tool error leaves the span `OK` | A returned tool result with `state=ERROR` marks the `execute_tool` span as an error. Exception messages and stack traces stay excluded |
+| Content | `FI_CAPTURE_CONTENT=1` | `configure(project_name=..., capture_content=True)`, which also adds `input.value` and `output.value`, and redacts known credential and stack-trace fields in structured content |
+| Usage and finish reasons | Cache token counts (`agentscope.usage.*`) and finish reasons are exported when present | Only input and output token counts. Cache token counts and finish reasons are not exported |
+| Other attributes | Allow-list in `METADATA_ATTRIBUTES` | Allow-listed identifiers and numeric settings only. Arbitrary attributes, other resource fields, scope and link attributes, status descriptions and event payloads are not forwarded |
+
+Token counts stay on the model spans. Content capture is not a free-text secret detector: messages and tool output can still contain personal data or credentials in prose. The adapter filters only what it exports; other processors on the same provider still receive the original native spans.
+
 ## What is captured
 
 | Signal | What you get |
