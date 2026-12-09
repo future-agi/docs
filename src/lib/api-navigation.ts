@@ -255,6 +255,11 @@ export const apiNavigation: ApiNavGroup[] = [
         "method": "GET"
       },
       {
+        "title": "Get test execution status",
+        "href": "/docs/api/test-executions/gettestexecutionstatus",
+        "method": "GET"
+      },
+      {
         "title": "Get execution KPIs",
         "href": "/docs/api/test-executions/getkpis",
         "method": "GET"
