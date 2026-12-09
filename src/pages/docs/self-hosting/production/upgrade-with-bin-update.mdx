@@ -1,0 +1,197 @@
+---
+title: "Upgrade with bin/update"
+description: "Upgrade a Docker Compose install to a signed release with bin/update: check, apply, stage, roll back, the production overlay order, and the checks to make before upgrading to v1.59 or v1.60."
+---
+
+`./bin/update` moves a Standalone, Distributed or production-overlay install to a newer release. It runs on the Docker host, from the checkout the install uses, and verifies every image against the release's signed digests before it starts anything. It ships with releases from v1.59.0. This page covers the manual flow, where you run each command yourself. For host-managed Standalone updates, see [Automatic updates](/docs/self-hosting/automatic-updates). For the manual steps without `bin/update`, see [Upgrades & rollback](/docs/self-hosting/production/upgrades-rollback).
+
+`bin/update` never touches Kubernetes. Upgrade the Helm chart with Helm or your GitOps tool, as [Upgrade and roll back](/docs/self-hosting/helm#upgrade-and-roll-back) describes. Before you upgrade to chart 1.60.0, read [Helm chart: check the collector admin address](#helm-chart-check-the-collector-admin-address).
+
+<Note>
+If this install is enrolled in [Automatic updates](/docs/self-hosting/automatic-updates), complete the [safe handoff to manual operations](/docs/self-hosting/automatic-updates#safe-handoff-to-manual-operations) before you change checkout files or run the installer. Manual changes invalidate the enrolled baseline, and `enable` does not adopt them.
+</Note>
+
+## What an update does
+
+1. **Verifies the release.** Each release publishes `future-agi-update-manifest.json` and its Sigstore bundle on the GitHub Release. `bin/update` accepts the manifest only if the repository's release workflow signed it at that release's own tag.
+2. **Plans.** It reads the installed version of each image and refuses the update, with the reason and the fix, when:
+   - the release is older than or the same as what runs (it never downgrades)
+   - the install is older than the release's minimum version, the oldest release it upgrades in place (v1.51.0 for v1.59.0 and v1.60.0). Older installs first upgrade with the manual steps, which the refusal names: [Upgrades & rollback](/docs/self-hosting/production/upgrades-rollback) for Standalone and Distributed, or the production upgrade steps in `deploy/README.md` for a production install
+   - the version jump is larger than the policy allows (`minor` by default)
+   - the checkout's compose files differ from the release's
+   - `.env` lacks a setting that the release's `.env.example` adds
+   - the install runs images built from source (`local`), or a compose file pins an image by digest
+   - the env file names another version than the running containers
+3. **Backs up.** It runs your backup hook and stops if the hook fails.
+4. **Updates.** It writes the new version tags, pulls the images and refuses to start any image whose registry digest differs from the signed one. It changes only the values of the image version keys (`FUTURE_AGI_VERSION`, `FRONTEND_VERSION` and the others) and leaves every other line of the env file as it is. `apply --stage` stops after this step.
+5. **Restarts and verifies.** It restarts the stack without pulling again, then checks that `/health/` answers and that every container runs the new image.
+
+Each run leaves a receipt in `.futureagi-updates/`.
+
+## Requirements
+
+- Docker Engine 24.0+ and Docker Compose v2.24+, except v2.24.1, which rejects the production overlay, and v2.25.0, which `bin/update` does not support
+- Python 3.9+ on the host
+- The env file on a local ext4 (Linux) or APFS (macOS) file system. `bin/update` refuses to write it anywhere else, for example on XFS, Btrfs, NFS, SMB, an overlay mount or a translated WSL mount, and has no fallback
+- A backup hook (see [Configure a backup hook](#configure-a-backup-hook)), or `--allow-no-backup` on `apply`
+- `cosign`: when none is on `PATH`, `bin/update` runs it from a pinned container image
+
+## Before you upgrade
+
+### Upgrade the gateway first (v1.59.0 and later)
+
+From v1.59.0, `AGENTCC_GATEWAY_VERSION` must be at the target release (or later) before `FUTURE_AGI_VERSION` is. With the default `JEV_TRANSPORT=gateway`, the backend calls Jev evaluators through the gateway's `/v1/systemone` endpoint. An older gateway answers `404`, and every Jev eval then reports a final `JEV_PROVIDER_ERROR`. A newer gateway with an older backend works.
+
+When you bump the version variables by hand, set `AGENTCC_GATEWAY_VERSION` first, then `FUTURE_AGI_VERSION`. `bin/update` writes all the new version tags in the same run.
+
+### Production overlay: initialize before you start
+
+The production overlay's bootstrap jobs only check the schema. The release's initialization jobs apply it, and they have to run on the **new** images before those images start. The order is: check out the release, pin it, pull, initialize, start.
+
+Do not run `docker compose up` or `deploy/setup.sh` between the pin and the initialization jobs. That starts the new images on the old schema, and the check-only bootstrap job stops them. [Upgrade a production install](#upgrade-a-production-install) shows where the jobs go in the `bin/update` flow.
+
+From v1.60.0, the jobs include step 6, the Metrics ClickHouse schema. It changes nothing unless `METRICS_ENABLED=1`.
+
+### Helm chart: check the collector admin address
+
+From chart 1.60.0, a saved `fiCollector.extraEnv.FI_ADMIN_ADDR` (for example `":9500"`) moves the collector's Pod listener, readiness probe, Service target and optional GKE health check together. Clients keep using Service port `9464`. With no override, the Pod also listens on `:9464`. If you manage a separate fixed-port load-balancer check, update it to match the Pod port.
+
+Before you upgrade, check both your saved values and the new ones:
+
+- The chart accepts `:PORT`, `0.0.0.0:PORT` and `[::]:PORT`.
+- Use an unprivileged port (1024 to 65535) other than the OTLP ports `4317` and `4318`.
+- The admin port can't be the same as the port in `FI_HTTP_ADDR` or `FI_GRPC_ADDR`. The chart rejects this before it creates a new release revision. Use numeric receiver ports so Helm can compare them. `FI_HTTP_ADDR: "off"` and `"disable"` still turn that receiver off.
+- The chart rejects loopback and other host-specific admin addresses. If a listener reachable from the Pod network is appropriate, replace such an override with `:PORT`, or remove it to use the default. Otherwise, do not upgrade with this chart.
+
+If both saved addresses use `:9500`, for example, keep the receiver on 9500 and move the admin port on the upgrade. The admin Service stays on 9464:
+
+```bash
+--set-string fiCollector.extraEnv.FI_ADMIN_ADDR=:9501
+```
+
+Add the flag to the `helm upgrade` command in [Upgrade and roll back](/docs/self-hosting/helm#upgrade-and-roll-back). The full runbook is [`UPGRADING.md`](https://github.com/future-agi/future-agi/blob/v1.60.0/deploy/helm/futureagi/UPGRADING.md#check-the-collector-admin-address).
+
+## Configure a backup hook
+
+`apply` runs a backup command before it changes anything, and refuses when none is configured unless you pass `--allow-no-backup`. Set it once in `update.conf` in the checkout (git ignores the file):
+
+```ini
+# update.conf
+FUTURE_AGI_UPDATE_BACKUP_COMMAND=/usr/local/bin/backup-futureagi
+FUTURE_AGI_UPDATE_POLICY=minor
+```
+
+Settings come from, in order: command-line flags, the process environment, `update.conf`, then the defaults. They never go in `.env`.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `FUTURE_AGI_UPDATE_BACKUP_COMMAND` | none | Runs before an update, without a shell and without a terminal, so it can't prompt for a password. A non-zero exit stops the update. It receives `FUTURE_AGI_UPDATE_ROOT`, `FUTURE_AGI_UPDATE_MODE`, `FUTURE_AGI_UPDATE_PROJECT`, `FUTURE_AGI_UPDATE_ENV_FILE`, `FUTURE_AGI_UPDATE_FROM_VERSION` and `FUTURE_AGI_UPDATE_TO_VERSION` in its environment |
+| `FUTURE_AGI_UPDATE_BACKUP_TIMEOUT_SECONDS` | `3600` | Longest the backup may run |
+| `FUTURE_AGI_UPDATE_POLICY` | `minor` | Largest version jump `apply` makes: `patch`, `minor` or `major` |
+| `FUTURE_AGI_UPDATE_CHANNEL` | `stable` | `stable` or `beta`. Releases publish `stable` manifests only |
+| `FUTURE_AGI_UPDATE_MANIFEST_URL` | the latest GitHub release's manifest | An `https://` URL or a local file |
+| `FUTURE_AGI_UPDATE_WAIT_TIMEOUT_SECONDS` | `1200` | Distributed and production: the `up --wait` timeout. Standalone uses the `INSTALL_READY_*` settings in `.env` |
+
+For the signing settings (`FUTURE_AGI_UPDATE_TRUSTED_IDENTITY`, `FUTURE_AGI_UPDATE_COSIGN_PUBLIC_KEY` and others), see [Settings](https://github.com/future-agi/future-agi/blob/v1.60.0/deploy/update/README.md#settings) in the `bin/update` README.
+
+## Upgrade a Standalone or Distributed install
+
+<Steps>
+  <Step title="Check out the release">
+    The checkout must hold the release's compose files: `bin/update` refuses to start new images with another release's files. `.env` is not tracked by git and stays as it is.
+
+    ```bash
+    cd /path/to/your/checkout
+    git fetch --tags
+    git checkout vX.Y.Z
+    ```
+  </Step>
+  <Step title="Merge new settings into .env">
+    If the release adds settings, merge them into `.env`. This starts nothing:
+
+    ```bash
+    ./bin/install --no-up -y
+    ```
+
+    This works for a `.env` that `./bin/install` wrote. If yours uses `export`, indentation or spaces around `=`, `check` names the missing keys and you copy them from `.env.example` by hand.
+  </Step>
+  <Step title="Check the plan">
+    ```bash
+    ./bin/update check
+    ```
+
+    `check` changes nothing. It prints the next command to run, or each reason the update is blocked and what fixes it.
+  </Step>
+  <Step title="Apply it">
+    ```bash
+    ./bin/update apply
+    ```
+
+    To back up, pin, pull and verify now and restart later, run `./bin/update apply --stage`, then `./bin/update apply --acknowledge-stale-stage` when you are ready. Without the flag, finishing a staged update is refused (exit `3`, `stale_stage`) and changes nothing. The finish command that `check` and `apply --stage` print does not include it. The second `apply` does not take another backup, and the flag does not take one either. Database migrations run at the restart, and the backup they would be restored from is the one taken when you staged, so stage right before the restart you plan.
+  </Step>
+</Steps>
+
+## Upgrade a production install
+
+A production install, configured by `deploy/setup.sh`, upgrades in two steps around the release's initialization jobs:
+
+```bash
+git fetch --tags && git checkout vX.Y.Z
+./bin/update --production check
+./bin/update --production apply --stage   # back up, pin, pull, verify; restarts nothing
+# run the release's initialization jobs here, on the staged images
+./bin/update --production apply --acknowledge-stale-stage   # restart onto the release and verify it
+```
+
+1. `apply --stage` runs your backup hook, writes only the seven version pins in `deploy/.env.production`, pulls the images, verifies each against the signed digest, and restarts nothing. The old release keeps running.
+2. Run the release's initialization jobs, as [`deploy/README.md` › Performing that initialization](https://github.com/future-agi/future-agi/blob/v1.60.0/deploy/README.md#performing-that-initialization-first-install) lists them, with the Compose command that `apply --stage` prints. That command carries this install's `--env-file` and both compose files. Run the jobs the release notes call for. Every release with database migrations needs step 1. Run the jobs from a shell that does not export any key of the env file, because Compose prefers an exported variable over the env file.
+3. `apply --acknowledge-stale-stage` starts the stack with the same env file and compose files and `up -d --no-build --wait`, then verifies it. Without the flag, the finish is refused (exit `3`, `stale_stage`) and changes nothing, and the command that `check` and `apply --stage` print does not include it. The flag takes no new backup.
+
+A plain `--production apply` with nothing staged is refused before the backup. Run the jobs soon after staging: the backup taken at `apply --stage` is the one to restore from, so take a fresh one first if the old release kept writing data in between. To abandon a staged update, roll it back.
+
+If your env file is not `deploy/.env.production`, pass `--env-file PATH` to every one of these commands. `check` prints the flags each later command needs.
+
+## Roll back
+
+```bash
+./bin/update rollback --yes                    # undo the last update
+./bin/update rollback --receipt PATH --yes     # undo a specific one
+./bin/update --production rollback --yes       # a production install (add its --env-file, if any)
+```
+
+Rollback puts back the version tags that ran before the update and checks that the images are the ones that ran then: by digest, or by image ID for an image built from the checkout. Only the most recent update can be rolled back. A staged update that never started can be rolled back the same way, and restarts nothing.
+
+The previous images need the previous release's compose files. When the checkout is a git clone, rollback compares its deployment files with the previous release's tag. If they differ, it stops before changing anything and prints the `git checkout <previous> -- <files>` command to run first, and the one that brings the newer files back before you update again.
+
+Without `--yes`, `rollback` changes nothing, except that it first recovers a run that was killed.
+
+<Warning>
+Rollback does not revert database migrations. If the previous version cannot start on the migrated data, restore the backup taken before the update. [Backups & restore](/docs/self-hosting/production/backups-restore) has the commands.
+</Warning>
+
+## When a run fails
+
+| Exit | Meaning | What to do |
+| --- | --- | --- |
+| `0` | Done, or nothing to do | |
+| `2` | Bad input, unreadable files or state, or a missing tool (Docker, Compose v2, Python 3.9+) | Read the message |
+| `3` | Refused before the update started: the plan blocks it, the signature could not be verified, no backup is configured, or a production update is not staged | Do what the message says. `check` lists every plan reason |
+| `4` | Failed before anything restarted | Nothing restarted. Usually the previous versions are running again. If the run was finishing a stopped or staged update, that update is still pending and the message gives the commands to finish it or roll it back |
+| `5` | Failed while containers were being replaced | The env file selects the new release. Inspect the stack with the command the message prints, then run `apply` again to finish, or `rollback --receipt PATH --yes` |
+| `130` | Interrupted (Ctrl-C, `SIGTERM`, `SIGHUP`) | Same as `4` or `5`, depending on how far it got. The message says whether anything changed |
+
+If the process is killed outright, for example by a power loss, the next `apply` or `rollback` recovers the unfinished run first. The [`bin/update` README](https://github.com/future-agi/future-agi/blob/v1.60.0/deploy/update/README.md#when-something-fails) covers recovery in detail.
+
+## Dive deeper
+
+<CardGroup cols={3}>
+  <Card title="Upgrades & rollback" icon="arrows-rotate" href="/docs/self-hosting/production/upgrades-rollback">
+    Upgrade by hand, and upgrade older installs
+  </Card>
+  <Card title="Automatic updates" icon="gear" href="/docs/self-hosting/automatic-updates">
+    Host-managed Standalone updates in a maintenance window
+  </Card>
+  <Card title="Backups & restore" icon="database" href="/docs/self-hosting/production/backups-restore">
+    Take the backup every upgrade needs
+  </Card>
+</CardGroup>
