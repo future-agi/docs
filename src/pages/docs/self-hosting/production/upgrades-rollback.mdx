@@ -77,7 +77,7 @@ The overlay's start-up jobs only check the schema and the mirrors, so an upgrade
 
 1. Back up Postgres and ClickHouse, and `deploy/.env.production`.
 2. Get the release's files: `git fetch --tags && git checkout vX.Y.Z`.
-3. Set every version variable in `deploy/.env.production` to the new release. On a GPU host, `SERVING_VERSION` takes the `-gpu` tag.
+3. Set every version variable in `deploy/.env.production` to the new release. If `BASE_URL` is missing or empty in that file, set it to the API's full public HTTPS URL before continuing. On a GPU host, `SERVING_VERSION` takes the `-gpu` tag.
 4. Pull the images:
 
    ```bash
@@ -174,6 +174,37 @@ The releases before Standalone became the default run RabbitMQ, which the curren
    docker compose up -d --build    # --build builds the collector from that release's source
    ```
 
+## Release-specific steps
+
+### v1.64.0: ClickHouse CDC default
+
+A one-off step for some installs only: the ClickHouse CDC `_peerdb_synced_at` default.
+
+Who needs this: self-hosted installs whose ClickHouse CDC tables were created by the legacy `scripts/peerdb-init.sh` before v1.64.0. Installs set up by the installer, Helm, or Docker Compose with built-in CDC already have the default and need nothing.
+
+1. Find your containers with `docker ps --format '{{.Names}}'`. Note the ClickHouse container and the backend container (the API server, usually with `backend` or `app` in its name).
+
+2. Check (read-only), in the ClickHouse container, against the `default` database:
+
+```bash
+docker exec <clickhouse-container> clickhouse-client --database default --query "SELECT table, default_kind FROM system.columns WHERE database = 'default' AND name = '_peerdb_synced_at' AND table IN ('model_hub_cell','model_hub_column','model_hub_dataset','model_hub_promptlabel','model_hub_prompttemplate','model_hub_promptversion','model_hub_row','model_hub_score','simulate_agent_definition','simulate_agent_version','simulate_call_execution','simulate_run_test','simulate_scenarios','simulate_test_execution','trace_annotation','tracer_eval_logger','usage_apicalllog') ORDER BY table"
+```
+
+Add `--password` if your install sets CH_PASSWORD.
+- All 17 rows show `DEFAULT`: nothing to do.
+- Some rows have an empty default_kind: run step 3.
+- Fewer than 17 rows: the fix below covers only these 17 tables in the `default` database and stops at the first one that is missing. Open an issue instead of running it.
+
+3. Fix, in the backend container:
+
+```bash
+docker exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false <backend-container> python manage.py ch25_apply_schema --files operator/_041_cdc_synced_at_default_eu.sql
+```
+
+Do not add `--replicated` on a single ClickHouse node. It is safe to re-run. Afterwards, repeat step 2: all 17 rows should show `DEFAULT`.
+
+Helm: not applicable.
+
 ## Upgrading older installs
 
 An install made before Standalone became the default runs the Distributed stack from `docker-compose.yml`. That file is now Standalone, and Distributed lives in `docker-compose.distributed.yml`. Such an install stays on Distributed: moving its data to Standalone is not supported.
@@ -230,6 +261,7 @@ Trace filters, dashboard widgets and task filters suggest the span attributes an
 - **Organization base URLs**: a provider an organization adds with its own base URL, on a provider ID that also exists in the gateway's `config.yaml`, now really goes to that URL. Before, the organization's key went to the `config.yaml` base URL. A private URL there needs the setting above.
 - **Operator credentials**: an organization's Bedrock or Vertex provider no longer borrows the AWS or Google credentials from the operator's `config.yaml`: it authenticates with its own.
 - **Key IDs**: the gateway now issues random key IDs. An older gateway numbers them (`key_1`, `key_2`, ...) from a counter that starts over when it restarts, and a newer API refuses a reissued ID instead of overwriting the older key: `The gateway issued key id '...', which already belongs to another API key; the new key was discarded. Upgrade the gateway so it issues unique key ids, then try again.` On Distributed, upgrade the gateway image together with the backend; Standalone ships both in one image.
+- **Config-file key IDs**: keys defined in the gateway's `config.yaml` now have IDs of the form `cfg_1`, `cfg_2`, ..., so they can no longer collide with keys synced from the control plane. New traces and audit records show `cfg_1` where they showed `key_1`; older records keep `key_1`. A per-key guardrail policy set for a control-plane key that shared a config key's old ID no longer applies to that config key. While a config key's credit balance is still held in Redis under its old ID, or when the gateway cannot reach Redis to check that balance, the gateway refuses the synced key with that ID and logs `legacy_config_balance`.
 - **Log lines**: if you alert on gateway logs, two request-log lines are gone: `log flusher: webhook returned server error, re-enqueuing records` and `log flusher: max retries exceeded after server errors, dropping records`. Server errors now log `log flusher: send failed, re-enqueuing records` and `log flusher: max retries exceeded, dropping records`, with a `status` attribute. On shutdown the gateway now sends its buffered request logs first and logs `log flusher: delivered buffered request logs before shutdown`, or `log flusher: request logs not delivered before shutdown` when it could not.
 
 ## Switch setups
