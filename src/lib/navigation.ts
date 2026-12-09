@@ -1114,6 +1114,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Distributed Tracing', href: '/docs/cookbook/quickstart/distributed-tracing' },
               { title: 'A2A Multi-Agent Tracing', href: '/docs/cookbook/quickstart/a2a-multi-agent-trace' },
               { title: 'Inline Evals in Tracing', href: '/docs/cookbook/quickstart/inline-evals-tracing' },
+              { title: 'Compare OpenAI-Compatible Providers', href: '/docs/cookbook/quickstart/compare-compatible-providers' },
               { title: 'Portkey Integration', href: '/docs/cookbook/portkey-integration' },
               { title: 'Debug Traces from IDE', href: '/docs/cookbook/mcp/debug-traces-from-ide' },
               { title: 'Falcon AI Trace Debugging', href: '/docs/cookbook/falcon-ai/context-aware-debugging' },
