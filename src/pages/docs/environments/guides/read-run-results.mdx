@@ -7,7 +7,7 @@ A run's results page shows every call the run played, a **call** being one scena
 
 ## Open the run
 
-Open the environment, go to **Runs** and click a run. The header names the run, its status, the environment, the agent and environment versions it ran on (`agent v8 · main @ <commit> · env v1` for a GitHub agent), how many tasks it played and when it started. If you came to find out why calls failed, **Debug failures** is the shortcut: it opens a diagnosis of the failing calls, covered [below](#let-the-run-be-diagnosed-for-you). The other actions beside it:
+Open the environment, go to **Runs** and click a run. The header names the run and its status. The line under the name gives the agent and environment versions the run used (`agent v8 · main @ <commit> · env v1` for a GitHub agent) and when it started; hover it for the environment, how many tasks the run played, its scenario suite and the rest of what the run was pinned to. If you came to find out why calls failed, **Debug failures** is the shortcut: it opens a diagnosis of the failing calls, covered [below](#let-the-run-be-diagnosed-for-you). The other actions beside it:
 
 | Action | What it does |
 |---|---|
@@ -16,6 +16,7 @@ Open the environment, go to **Runs** and click a run. The header names the run, 
 | Run Epoch | Appears when failing scenarios came from imported evidence; starts an epoch on those failures |
 | Run evals | Grade this run's finished calls again, or with evaluations you added since; see [Add evaluations](/docs/environments/guides/add-evaluations#grade-a-run-that-already-finished) |
 | Export | Download the run's results as a CSV file |
+| Resume | Shown on an interrupted run: runs the calls that did not finish, inside this run; see [Resume an interrupted run](#resume-an-interrupted-run) |
 
 To re-run specific calls inside this run or as a new run, tick them in the table and use **Re-run**, covered [below](#re-run-selected-calls).
 
@@ -158,6 +159,93 @@ Under the diagram, a status line names each participant that didn't finish clean
 2. In the step detail, read who acted and what came back. The header names the participant and the tool, such as `<participant> → <tool>`. For example, **Refused by the world · not permitted** under a participant's tool call means that participant tried an action it isn't allowed
 3. Read the participant's status line under the diagram, such as **Past their action deadline**, to see whether it also ran out of time
 4. Check its **Participant checks** to see which of its own checks failed
+
+## Resume an interrupted run
+
+A run is interrupted when it stops before every call has finished: you clicked **Stop simulation**, or the run failed partway through. **Resume** runs only the calls that did not finish, as a new attempt of the same run. Calls that finished keep their results and are neither run nor charged again.
+
+Say a run of 10 calls is stopped after 8 of them finish. Resume runs the other 2 inside the same run, on the same agent, environment and scenario suite versions the run used. The run keeps its ID and its page, and the 8 finished results stay where they are.
+
+### Which runs can be resumed
+
+- Only a run of a saved environment. A check run that an Epoch starts can't be resumed here.
+- Only once the run has settled: its status is **Completed**, **Failed** or **Stopped** (`cancelled` in the API), and no call is still running or being graded.
+- The status alone doesn't decide it. A run marked **Completed** can still be resumable when an earlier resume was itself stopped before all its calls finished. An interrupted run shows how many calls are **not finished** in the line under its name.
+
+### What counts as finished
+
+A call counts as finished once it ran and was charged, whatever its verdict. Resume picks every other call:
+
+| What happened to the call | What Resume does |
+|---|---|
+| It has no result, was skipped or never started | Runs it and its evaluations |
+| An infrastructure, connectivity or platform sync failure ended it | Runs it and its evaluations |
+| It ran and was charged, even if it failed an evaluation | Keeps its result. To run it again on purpose, use [Re-run](#re-run-selected-calls) |
+
+When a call runs again, its earlier attempt isn't deleted.
+
+### In the dashboard
+
+1. Open the environment's **Runs** tab and click the interrupted run. The line under the run name shows how many calls are **not finished**, and **Resume** appears among the actions in the header.
+2. Click **Resume**. You don't tick any calls: the run chooses them. The button reads **Resuming…** until the request is sent and the run has reloaded.
+3. Follow the new attempt on **Test runs**. **Resume** isn't offered while the attempt runs and is graded, and the line under the run name shows when the run was last **resumed**. If the attempt is itself stopped, or fails, before every call finishes, **Resume** is offered again.
+
+Resuming needs permission to run simulations in the workspace; without it, the button is locked.
+
+### Through the API
+
+Use the run's ID, the last part of its page address. First check whether the run can resume:
+
+```bash
+curl --request GET \
+  --url https://api.futureagi.com/simulate/v3/test-executions/<run_id>/calls/ \
+  --header 'X-Api-Key: <fi_api_key>' \
+  --header 'X-Secret-Key: <fi_secret_key>'
+```
+
+In the response, `execution.resume` holds the answer:
+
+```json
+{
+  "execution": {
+    "resume": {
+      "resumable": true,
+      "finished": 8,
+      "unfinished": 2,
+      "history": []
+    }
+  }
+}
+```
+
+`finished` and `unfinished` count calls across the whole run, and both are `null` when `resumable` is `false`. `history` lists the run's earlier resumes, each with `at` (when), `by` (the ID of the user who resumed it, or `null`) and `calls` (how many calls it ran).
+
+When `resumable` is `true`, send the resume once:
+
+```bash
+curl --request POST \
+  --url https://api.futureagi.com/simulate/test-executions/<run_id>/rerun-calls/ \
+  --header 'content-type: application/json' \
+  --header 'X-Api-Key: <fi_api_key>' \
+  --header 'X-Secret-Key: <fi_secret_key>' \
+  --data '{"rerun_type": "call_and_eval", "unfinished_only": true}'
+```
+
+`rerun_type` must be `call_and_eval`. Send no call IDs, `select_all` or `environment_values`: the run chooses the calls and keeps its own environment. On a self-hosted install, use your own API address in place of `https://api.futureagi.com`.
+
+A `202` response means the attempt started, not that its calls passed. `test_execution_id` is the same run, `total_processed` is how many calls it is running, and `successful_reruns` lists their IDs. Read the calls endpoint again to see the new entry in `history`.
+
+A `400` means the run is still pending or being cancelled, or the request body is not valid. A `404` with `code` `not_found` means no run of yours has that ID; an Epoch check run answers this way too. Any other refusal returns an `error` code, a `message` and `retryable`, which is `true` only for `scheduler_unavailable`:
+
+| Status | `error` | What it means |
+|---|---|---|
+| `409` | `rerun_in_progress` | The run is still running or grading, or the attempt before has not finished stopping; try again once it settles |
+| `409` | `run_not_resumable` | The run is not a saved environment's run |
+| `409` | `run_not_interrupted` | The run was neither stopped nor failed |
+| `409` | `nothing_to_resume` | Every call finished |
+| `409` | `resume_version_missing` | A version the run used has since been deleted; start a new run instead |
+| `503` | `public_base_url_missing` | Self-hosted only: `HARNESS_PUBLIC_BASE_URL` is not set; see [Configuration reference](/docs/self-hosting/configuration/reference#agent-simulations-in-hosted-sandboxes) |
+| `503` | `scheduler_unavailable` | The attempt could not be scheduled; try again |
 
 ## Re-run selected calls
 
