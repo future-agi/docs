@@ -245,15 +245,27 @@ Keys with `key_type: "internal"` can use the providers in `config.yaml`. A `mana
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `server.port` | `8080` | Port to listen on |
-| `server.host` | `0.0.0.0` | Host to bind to |
-| `server.read_timeout` | `5s` | Request read timeout |
+| `server.port` | `8080` | Plain HTTP port to listen on (`AGENTCC_PORT`) |
+| `server.host` | `0.0.0.0` | Host to bind to (`AGENTCC_HOST`) |
+| `server.http_enabled` | `true` | Enable the plain HTTP listener (`AGENTCC_HTTP_ENABLED`) |
+| `server.read_header_timeout` | `5s` | Maximum time to read request headers |
+| `server.read_timeout` | `60s` | Maximum time to read the entire request including body |
 | `server.write_timeout` | `300s` | Response write timeout |
 | `server.idle_timeout` | `120s` | Idle connection timeout |
-| `server.shutdown_timeout` | `30s` | How long shutdown waits for in-flight requests. See [Graceful shutdown](#graceful-shutdown). |
+| `server.shutdown_timeout` | `30s` | How long shutdown waits for in-flight requests (`AGENTCC_SHUTDOWN_TIMEOUT`). See [Graceful shutdown](#graceful-shutdown) |
 | `server.max_request_body_size` | `52428800` | Max request body (50MB). `config.example.yaml` and the Future AGI Helm chart set it to `10485760` (10MB). |
+| `server.max_header_bytes` | `1048576` | Max request header size (1MB) |
 | `server.default_request_timeout` | `60s` | Timeout for a request that sets none of its own. Also `AGENTCC_DEFAULT_REQUEST_TIMEOUT`. |
 | `server.max_request_timeout` | `server.write_timeout` | The longest any request may run. Also `AGENTCC_MAX_REQUEST_TIMEOUT`. See [Request timeouts](#request-timeouts). |
+| `server.tls.enabled` | `false` | Enable native HTTPS listener (`AGENTCC_TLS_ENABLED`) |
+| `server.tls.port` | `8443` | HTTPS port (`AGENTCC_TLS_PORT`) |
+| `server.tls.cert_file` / `key_file` | none | PEM certificate and private key paths (`AGENTCC_TLS_CERT_FILE`, `AGENTCC_TLS_KEY_FILE`) |
+| `server.tls.min_version` | `1.2` | Minimum TLS version (`1.2` or `1.3`; `AGENTCC_TLS_MIN_VERSION`) |
+| `server.tls.reload_interval` | `30s` | Certificate reload check interval, up to `1m` (`AGENTCC_TLS_RELOAD_INTERVAL`) |
+| `server.security_headers.enabled` | `true` | Emit HTTP security headers (`AGENTCC_SECURITY_HEADERS_ENABLED`) |
+| `server.security_headers.hsts_max_age` | `8760h` (365d) | HSTS `max-age` duration (`AGENTCC_HSTS_MAX_AGE`) |
+| `server.security_headers.hsts_include_subdomains` | `false` | Add `includeSubDomains` to HSTS (`AGENTCC_HSTS_INCLUDE_SUBDOMAINS`) |
+| `server.security_headers.hsts_preload` | `false` | Add `preload` to HSTS (requires `hsts_include_subdomains` and at least 365 days) |
 
 Every duration here is a Go duration string: `60s`, `3m`, `1h30m`. A bare
 number has no unit and is ignored, which reads as the environment not
@@ -292,10 +304,11 @@ Each provider in the `providers:` section supports:
 | Setting | Required | Description |
 |---------|----------|-------------|
 | `api_key` | Cloud only | API key (can use `${ENV_VAR}` syntax). Not needed for self-hosted providers like Ollama. |
-| `api_format` | Yes | Format, such as `openai`, `anthropic`, `gemini`, `bedrock`, `cohere`, `azure` or `deepgram` |
-| `base_url` | Yes | Provider endpoint, such as `https://api.openai.com`. The gateway refuses to start without it. |
-| `type` | No | Has no effect in `config.yaml`, since `base_url` and `api_format` are required anyway. Leave it out. |
+| `api_format` | Yes (unless filled by `type`) | Format: `openai`, `anthropic`, `gemini`, `google`, `bedrock`, `cohere`, `azure`, `systemone` (alias `typesafe`), `deepgram`, `cartesia` |
+| `base_url` | Yes (unless filled by `type`) | Provider endpoint, such as `https://api.openai.com`. The gateway refuses to start without it (after presets run) |
+| `type` | No | Preset name. For the 15 built-in cloud presets (`groq`, `mistral`, `together`, `fireworks`, `deepinfra`, `perplexity`, `cerebras`, `xai`, `huggingface`, `anyscale`, `replicate`, `openrouter`, `telnyx`, `api-route`, `azure`), `ApplyProviderPreset` auto-fills `base_url`, `api_format`, and `api_path_prefix` before validation (`azure` still requires `base_url`). Has no effect for local servers like `ollama` or `vllm` |
 | `models` | No | List of available models. If you leave it out, the gateway asks the server's `/v1/models` endpoint when it starts, without credentials. That works for a server that checks no key, such as Ollama. List the models for cloud providers. |
+| `rotation` | No | Zero-downtime key rotation settings: `enabled: true` and `drain_period: 30s` (default). Managed via `/-/admin/providers/{id}/rotate`, `GET .../rotation`, `POST .../rotate/promote`, and `POST .../rotate/rollback` |
 | `default_timeout` | No | A hard ceiling on every call this provider serves, streamed responses included. It can only shorten a request, never extend one, so it has to be at least as long as any per-model timeout or header you expect to use. Defaults to 60s for OpenAI, Azure and Cohere, 120s for Gemini, Anthropic and Bedrock, and 60s for a provider created from the dashboard. |
 | `max_concurrent` | No | Max concurrent requests |
 | `conn_pool_size` | No | Connection pool size |
@@ -396,20 +409,90 @@ go build -o agentcc-gateway ./cmd/agentcc
 
 ## Environment variables
 
-All values in `config.yaml` that use `${VAR_NAME}` syntax are resolved from environment variables at startup. For example:
+All values in `config.yaml` that use `${VAR_NAME}` syntax are resolved from environment variables at startup. The gateway also reads these direct environment overrides:
+
+| Environment variable | Overrides / effect |
+|---|---|
+| `AGENTCC_CONFIG_FILE` | Config file path when `--config` flag is not passed |
+| `AGENTCC_PORT` / `AGENTCC_HOST` | `server.port` / `server.host` |
+| `AGENTCC_HTTP_ENABLED` | `server.http_enabled` (`true` or `false`; invalid values fail startup) |
+| `AGENTCC_TLS_ENABLED` / `AGENTCC_TLS_PORT` | `server.tls.enabled` / `server.tls.port` (default `8443`) |
+| `AGENTCC_TLS_CERT_FILE` / `AGENTCC_TLS_KEY_FILE` | `server.tls.cert_file` / `server.tls.key_file` |
+| `AGENTCC_TLS_MIN_VERSION` / `AGENTCC_TLS_RELOAD_INTERVAL` | `server.tls.min_version` (`1.2`/`1.3`) / `server.tls.reload_interval` (default `30s`) |
+| `AGENTCC_SECURITY_HEADERS_ENABLED` | `server.security_headers.enabled` (`true` or `false`) |
+| `AGENTCC_HSTS_MAX_AGE` / `AGENTCC_HSTS_INCLUDE_SUBDOMAINS` | `server.security_headers.hsts_max_age` / `hsts_include_subdomains` |
+| `AGENTCC_DEFAULT_REQUEST_TIMEOUT` / `AGENTCC_MAX_REQUEST_TIMEOUT` / `AGENTCC_SHUTDOWN_TIMEOUT` | Request and graceful-shutdown timeouts (Go durations) |
+| `AGENTCC_LOG_LEVEL` | `logging.level` (`debug`, `info`, `warn`, `error`) |
+| `AGENTCC_ADMIN_TOKEN` | `admin.token` (required for `/-/*` endpoints) |
+| `AGENTCC_AUTH_ENABLED` | `auth.enabled` (`true` or `false`) |
+| `AGENTCC_INTERNAL_API_KEY` | Forces `auth.enabled: true` and seeds an `internal` key (`access_groups: internal`) |
+| `AGENTCC_REDIS_ADDRESS` / `AGENTCC_REDIS_PASSWORD` / `AGENTCC_REDIS_DB` | Enables `redis` shared state and configures address/password/DB |
+| `AGENTCC_VIDEO_ENABLED` / `AGENTCC_VIDEO_KILL_SWITCH` | `video.enabled` / `video.kill_switch` |
+| `AGENTCC_CONTROL_PLANE_URL` / `AGENTCC_CONTROL_PLANE_TOKEN` | `control_plane.url` / `control_plane.admin_token` |
+| `AGENTCC_SYNC_ON_STARTUP` / `AGENTCC_SYNC_INTERVAL` | `control_plane.sync_on_startup` / `control_plane.sync_interval` |
+| `AGENTCC_WEBHOOK_SECRET` | `control_plane.webhook_secret` |
+| `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS` | `org_providers.allow_private_urls` |
+| `AGENTCC_PLATFORM_EVAL_ORIGINS` | Comma-separated `scheme://host[:port]` origins appended to `org_providers.platform_eval_origins` |
+
+## Production operations
+
+### Redis shared state and clustering
+
+For multi-replica deployments, enable `redis` to share state across replicas. Rate limits, budgets, managed credits, and cluster heartbeats fall back automatically to in-memory storage via a circuit breaker if Redis becomes unreachable. Redis-backed batch jobs (`/-/batches`) and durable video generation (`/v1/videos`) do **not** fall back to memory and fail closed with HTTP `503` when Redis is unavailable to preserve durability and idempotency. Enable `cluster` to track live nodes via `GET /-/cluster/nodes`:
 
 ```yaml
-providers:
-  openai:
-    api_key: "${OPENAI_API_KEY}"
+redis:
+  enabled: true
+  address: "redis:6379"
+  password: "${REDIS_PASSWORD}"
+  db: 0
+  prefix: "agentcc:"
+
+cluster:
+  enabled: true
+  node_id: "${HOSTNAME}"
+  redis_url: "redis://redis:6379/0"
+  heartbeat_interval: 10s
+  heartbeat_ttl: 30s
+  drain_timeout: 30s
 ```
 
-Set the variable before running:
+### External secret managers
 
-```bash
-export OPENAI_API_KEY="sk-..."
-docker run -e OPENAI_API_KEY="$OPENAI_API_KEY" ...
+Fetch provider credentials from HashiCorp Vault (`secrets.vault`), AWS Secrets Manager (`secrets.aws`), GCP Secret Manager (`secrets.gcp`), or Azure Key Vault (`secrets.azure`):
+
+```yaml
+secrets:
+  vault:
+    address: "https://vault.internal:8200"
+    token: "${VAULT_TOKEN}"
+  aws:
+    region: "us-east-1"
+  gcp:
+    project: "my-gcp-project"
+  azure:
+    vault_url: "https://my-vault.vault.azure.net"
+    tenant_id: "${AZURE_TENANT_ID}"
+    client_id: "${AZURE_CLIENT_ID}"
+    client_secret: "${AZURE_CLIENT_SECRET}"
 ```
+
+### Zero-downtime provider key rotation
+
+Enable `rotation` on any provider in `config.yaml` and drive rotation through the admin API:
+
+1. Start rotation with the new key: `POST /-/admin/providers/{id}/rotate`
+2. Check drain progress: `GET /-/admin/providers/{id}/rotation`
+3. Promote the new key (`POST /-/admin/providers/{id}/rotate/promote`) or roll back (`POST /-/admin/providers/{id}/rotate/rollback`)
+
+### Cloudflare Worker edge cache, CORS, tool policy, and license auth
+
+- **Edge Worker generator (`edge`)**: Set `edge.enabled: true` with `edge.regions` and `edge.cache` (`default_ttl`, `max_size`), then fetch the generated Cloudflare Worker script at `GET /-/admin/edge/config` (admin token required)
+- **CORS (`cors`)**: Configure `enabled`, `allowed_origins`, `allowed_methods`, `allowed_headers`, `exposed_headers`, `max_age` (default `86400`), and `allow_credentials` (cannot combine `allow_credentials: true` with wildcard `"*"`)
+- **Tool policy (`tool_policy`)**: Set `enabled: true`, `max_tools_per_request`, `default_action` (`"strip"` or `"reject"`), `allow`, and `deny` lists
+- **License auth (`license_auth`)**: Verify managed-service JWT tokens (`enabled`, `public_key` / `public_keys`, `issuer`, `audience`, `token_type`, `clock_skew_seconds`, `runtime_state_required`, `rate_limit_rpm`, `monthly_usage_limit`)
+- **Model catalog sync (`model_database`)**: Configure `validation_enabled` (default `true`), `catalogue_url` (set empty for air-gapped deploys), `catalogue_sync_interval` (default `24h`, min `1h`), and `overrides`. Inspect the loaded source with `GET /-/model-catalogue/source`
+- **Config reload**: Edits to `config.yaml` are not auto-watched. Call `POST /-/reload` with your admin token (or restart the gateway) to reload providers, keys, and routes
 
 ## Logging
 
