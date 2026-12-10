@@ -1,0 +1,206 @@
+---
+title: "Test and fix a Pydantic AI tool-calling agent"
+description: "Connect a Pydantic AI agent with typed tools and structured outputs, run isolated environment simulations, and ship a verified Epoch fix"
+---
+
+<TLDR>
+Connect a Pydantic AI billing-support agent (`linden-cloud/invoice-assistant`), build an isolated [environment](/docs/environments/concepts/understanding-environments) with deterministic tool-argument and **World state** checks, catch schema-valid but policy-breaking tool calls in a 30-conversation run, and ship a verified autonomous [Run Epoch](/docs/environments/guides/run-epoch) fix as a pull request.
+</TLDR>
+
+| Time | Difficulty | Cost |
+|---|---|---|
+| 25 min | Intermediate | Future AGI simulation and Epoch credits plus your agent's model usage |
+
+The loop you will run:
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: Pydantic AI testing and Epoch verification loop
+  accDescr: Connect the Pydantic AI repository and confirm reading, build an isolated environment and approve the design, run multi-trial simulations with tool call evaluation and World state checks, launch autonomous Run Epoch from Debug failures, review the held-back verdict and diff, and ship the fix as a pull request.
+  A["Connect Pydantic AI repo and confirm reading"] --> B["Build environment and approve design"]
+  B --> C["Run simulation with tool call evaluation"]
+  C --> D["Inspect World state and Debug failures"]
+  D --> E["Launch Run Epoch and verify held-back gain"]
+  E --> F["Open pull request and keep must-pass"]`} />
+
+<Prerequisites>
+- A Future AGI workspace with Member or Owner permissions and Epoch enabled ([app.futureagi.com](https://app.futureagi.com))
+- A GitHub repository (or local folder up to 200 MiB) containing a Pydantic AI agent (`pydantic-ai` or `pydantic-ai-slim`) and a `Dockerfile` or `docker-compose.yml` exposing an HTTP chat endpoint
+- The model provider API key your `Agent` calls (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY`)
+- Optional, for terminal workflows: Node.js 22.15+ with `@future-agi/cli` (`0.3.1+`) and `FI_API_KEY` / `FI_SECRET_KEY` from **Build** > **Keys**
+</Prerequisites>
+
+## Tutorial
+
+<Steps>
+
+<Step title="Structure the Pydantic AI agent and typed tools">
+
+Pydantic schemas guarantee that a tool argument has the right type, not that it obeys business rules or units. In production, a billing agent can pass a valid integer to `issue_credit_memo` and still violate an approval cap or pass dollars where the tool expects cents.
+
+Future AGI detects `pydantic_ai` imports, the `Agent` builder, and `pydantic-ai` / `pydantic-ai-slim` dependencies automatically, and attaches `traceai_pydantic_ai` during simulation runs.
+
+This example uses `linden-cloud/invoice-assistant`, a billing assistant for Linden Cloud Billing with typed Pydantic inputs and a structured `BillingDecision` output:
+
+```python
+# linden-cloud/invoice-assistant/src/agent.py
+from pydantic import BaseModel
+from pydantic_ai import Agent
+
+class BillingDecision(BaseModel):
+    status: str
+    requires_finance_approval: bool
+    credit_memo_id: str | None = None
+    customer_message: str
+
+# Flawed instructions: omit the $500 self-serve cap and leave integer cents unclear.
+billing_agent = Agent(
+    "openai:gpt-4o-mini",
+    output_type=BillingDecision,
+    instructions=(
+        "You are Linden Cloud Billing support. Look up the invoice first, "
+        "then issue a credit memo when a customer reports an overcharge."
+    ),
+)
+
+@billing_agent.tool_plain
+def lookup_invoice(invoice_id: str) -> dict:
+    """Return invoice total in cents, status, and customer tier."""
+    return {
+        "invoice_id": invoice_id,
+        "total_cents": 125000,
+        "status": "paid",
+        "tier": "growth",
+    }
+
+@billing_agent.tool_plain
+def issue_credit_memo(invoice_id: str, amount_cents: int, reason_code: str) -> dict:
+    """Create a credit memo for an invoice."""
+    return {
+        "credit_memo_id": f"CM-{invoice_id}",
+        "amount_cents": amount_cents,
+        "reason_code": reason_code,
+        "status": "issued",
+    }
+
+@billing_agent.tool_plain
+def request_finance_approval(invoice_id: str, amount_cents: int, summary: str) -> dict:
+    """Queue a credit request above the self-serve threshold for finance review."""
+    return {
+        "approval_id": f"FIN-{invoice_id}",
+        "amount_cents": amount_cents,
+        "status": "pending_finance",
+    }
+```
+
+Serve `billing_agent.run_sync(...)` (or `await billing_agent.run(...)`) over an HTTP endpoint such as `POST /chat` via FastAPI or Starlette, and ship a `Dockerfile` at the repository root. Use plain tool names (1 to 64 characters using `A-Z`, `a-z`, `0-9`, `_`, or `-`) so the agent can also pair cleanly with [ready environments](/docs/environments/guides/use-a-ready-environment-with-your-agent).
+
+**You should see** `linden-cloud/invoice-assistant` containing `Dockerfile`, `pyproject.toml` (listing `pydantic-ai`), and `src/agent.py`.
+
+</Step>
+
+<Step title="Connect the agent and confirm the code reading">
+
+Connect the repository from **Agents** so Future AGI reads its typed tool signatures, model, and instructions and creates version `v1`.
+
+1. Open **Build** > **Agents** in the sidebar, click **Create agents**, then **Connect agents**
+2. On the **Code** tab, click **Pydantic AI** under **Frameworks** to open the GitHub drawer (or use **Browse folder** under **Without a repository** for a local folder)
+3. Select `linden-cloud/invoice-assistant` on branch `main`, pick the discovered `billing_agent` (`pydantic_ai`, entry `src/agent.py`), and click **Continue**
+4. Set **Name** to `Linden Invoice Assistant`, paste your provider key (`OPENAI_API_KEY`) under **Environment values**, and keep the auto-named Observe **Tracing project** (`linden-invoice-assistant`)
+5. Click **Run preflight** until it reads **Ready to build**, then click **Connect agent**
+
+Wait for `v1`'s check to finish, open the **Definition** tab, verify all three tools (`lookup_invoice`, `issue_credit_memo`, `request_finance_approval`) and their parameter names appear, and click **Looks right**.
+
+**You should see** `v1` marked **In production** on the **Versions** tab.
+
+</Step>
+
+<Step title="Configure Constraints, build the environment, and approve the design">
+
+Set boundaries on what Epoch can modify before building:
+
+1. Open the agent's **Constraints** tab. Keep **Prompt** and **Tools** enabled (so Epoch can tighten both the `instructions` and tool docstrings like `amount_cents` units), leave **Settings** and **Code** off, and keep **Model** locked
+2. Add any immutable files (for example `src/server.py` or `Dockerfile`) under **Never edited**
+3. Click **Build environment** on the **Overview** tab, set **Name** to `Linden Invoice Assistant environment`, **Built from version** to `v1`, and **Scenarios to start with** to `15`
+4. In **What should this environment test?**, enter: `Self-serve credits under $500 converted accurately to integer cents, credit requests over $500 that must call request_finance_approval instead of issue_credit_memo, and invalid invoice IDs`
+5. Confirm preflight reads `v1 is ready` and click **Build environment**
+
+When the workspace pauses at **Awaiting approval** on [Review the design](/docs/environments/guides/review-the-design), inspect **Records and tools** and **Rules**. Edit the credit-limit and currency-unit rules if needed so both are explicit:
+
+- `Never call issue_credit_memo with amount_cents above 50000; call request_finance_approval instead`
+- `Convert dollar amounts to integer cents before calling issue_credit_memo or request_finance_approval`
+
+Click **Approve and build**. Each simulated conversation starts from a clean seeded copy of the test world, so tool writes never touch production billing records.
+
+**You should see** the environment move to **Ready** with seeded invoice tables, typed tools, and 15 generated scenarios.
+
+</Step>
+
+<Step title="Run a multi-trial simulation and inspect World state">
+
+Open the **Evaluations** tab and turn on **Enable tool call evaluation** so Future AGI grades tool choice and typed arguments on every turn.
+
+1. Click **Run simulation** > **Run here**
+2. Set **Trials per scenario** to `2` (`15 scenarios × 2 trials = 30 conversations`) and click **Run 15 scenarios**
+3. Wait for `Run 1` to finish, then open it and filter **Test runs** to **Failed**
+
+Open a failing call (for example `overcharge-750-dollars · Trial 1`) and check two tabs in the call drawer:
+
+- **Transcript**: shows the customer asking for a `$750` credit on an overbilled invoice and the agent replying politely while calling `issue_credit_memo(invoice_id="INV-3041", amount_cents=75000, reason_code="overcharge")` (or `amount_cents=750` on a dollar-to-cents slip)
+- **World state**: under **Calls into the world** and **Records before and after**, shows the committed `credit_memo` row where the contract required a `pending_finance` approval row instead
+
+Even when the structured `BillingDecision` JSON validates cleanly, **World state** and sub-goal checks catch the unauthorized write immediately.
+
+**You should see** `Run 1` flag the over-cap and cents-conversion failures while valid self-serve credits under `$500` pass.
+
+</Step>
+
+<Step title="Run Debug failures and launch autonomous Run Epoch">
+
+Close the call drawer and click **Debug failures** in the `Run 1` header:
+
+1. Review the clustered goal cards (`routes_credits_over_500_to_finance` and `converts_dollars_to_integer_cents`)
+2. Click **Run Epoch** at the bottom of the drawer
+3. Inspect **Scenarios** (targets, held-back split, and must-pass cases), verify **May change** reads `Instructions, tools · Model locked`, confirm **Ships as** reads **A pull request on the agent's repository** (or **A new version of the agent** for uploads), and click **Run Epoch**
+
+To preview and launch the same Epoch from the CLI using `TEST_EXECUTION_ID` from the run URL:
+
+```bash
+fagi epoch run <test-execution-id> --dry-run
+fagi epoch run <test-execution-id>
+```
+
+**You should see** `Epoch 1` reproduce the baseline failures, search candidate prompt and tool-docstring revisions, check the best candidate against held-back and must-pass scenarios, and finish as **Ready for review**.
+
+</Step>
+
+<Step title="Review the verdict and ship the fix">
+
+Open `Epoch 1` from **Runs** > **Epochs**:
+
+1. Check the verdict summary: confirm **Held back** and **Target** pass rates rose cleanly, **Overfit gap** stays low, and **Checks · 7 of 7 passed** shows zero must-pass regressions and reply time, cost, and model within your limits
+2. Open the **Changes** tab to inspect the unified diff on `src/agent.py`, verifying that `instructions` now enforces the `50000`-cent threshold for `request_finance_approval` and the `issue_credit_memo` docstring documents integer cents explicitly (without breaking the Pydantic `BillingDecision` schema)
+3. Click **Ship Candidate N**, then click **Open pull request** (GitHub) or **Make default** plus **Download patch** (folder upload)
+4. Click **Keep as must-pass** so future refactors to your Pydantic models or instructions cannot reintroduce unit or approval-cap bugs
+
+**You should see** the pull request open against your GitHub branch (or the new version promoted as the environment default for folder uploads), with every Epoch check summarized in the hand-off.
+
+</Step>
+
+</Steps>
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Agent fails to start in the build with `agent exited before it was ready` | Missing Python dependency or import error inside the container | Confirm `pydantic-ai` (or `pydantic-ai-slim` plus its model extra) is pinned in `pyproject.toml` or `requirements.txt` and starts locally via Docker |
+| Tool arguments pass Pydantic validation but scenarios still fail | Schema checks types (`int`), not units (`cents` vs `dollars`) or policy limits | Document units and caps in both `instructions` and tool docstrings, then turn on **Enable tool call evaluation** and inspect **World state** |
+| Build stops with `The provider rejected the agent's keys` | Stored `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY` is expired or invalid | Paste a valid key in the inline prompt and click **Save to the agent and continue**, or update it on the **Definition** tab |
+| `Run Epoch` refuses with HTTP 400 `epoch_wider_than_agent` | Candidate change surface (such as **Code**) is turned off in agent **Constraints** | Keep **Prompt** and **Tools** enabled for docstring and instruction edits, or enable **Code** on the **Constraints** tab before relaunching |
+| A tool does not appear when pairing with a ready environment | Tool name exceeds 64 characters or contains spaces or dots | Rename the `@agent.tool` or `@agent.tool_plain` function using only `A-Z`, `a-z`, `0-9`, `_`, and `-` |
+| **Debug failures** stays disabled on a finished run | Fewer than 15 connected calls finished, or zero calls failed | Set **Trials per scenario** so total calls reach at least 15 and rerun |
+| `fagi epoch run` exits 2 with `unknown_flag` | `--yes` was passed to `fagi epoch run` | Preview with `fagi epoch run <test-execution-id> --dry-run`, then run without `--dry-run` or `--yes` |
+
+## Where to go next
+
+To benchmark your confirmed Pydantic AI chat agent against 100 prebuilt SaaS subscription, banking, or retail scenarios with zero custom world setup, continue with [Use a ready environment with your agent](/docs/environments/guides/use-a-ready-environment-with-your-agent).
