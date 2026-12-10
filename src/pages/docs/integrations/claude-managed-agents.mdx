@@ -7,12 +7,13 @@ description: "Send Claude Managed Agents OpenTelemetry traces to Future AGI thro
 
 Claude Managed Agents is Anthropic's hosted agent service: Anthropic runs the agent loop and a sandbox for each session, and your code creates sessions and exchanges events with them through the Sessions API (beta header `managed-agents-2026-04-01`). The Claude Platform can push OpenTelemetry traces of those sessions to an endpoint you choose, called a telemetry destination. This page points a destination at a small OpenTelemetry Collector that you run, which hands the spans to Future AGI.
 
-You need the collector because of two differences between what Anthropic sends and what Future AGI accepts:
+You need the collector for three tasks between what Anthropic sends and what Future AGI expects:
 
 | Anthropic | Future AGI | What the collector does |
 | --- | --- | --- |
-| The first request of every delivery is gzip-compressed. | The destination and receiver must agree on compression. | Accepts gzip and forwards plain OTLP. |
-| A destination sets request headers only. Spans carry `service.name` = `claude-platform` and no project. | Every batch needs a `project_name` resource attribute. | Stamps `project_name` and the two Future AGI key headers. |
+| A destination authenticates with a bearer token you choose | Ingest authenticates with your Future AGI API key and secret key, which should not go to Anthropic | Checks the bearer token and adds the two Future AGI key headers |
+| Spans carry Anthropic's `gen_ai.*` and `anthropic.*` attributes | Observe reads `fi.span.kind` and `session.id` | Maps span kinds and copies the session ID |
+| **Full content** mode exports prompts, replies and tool payloads | Shows content in the Input and Output panes when the spans carry it | Keeps content out unless you opt in |
 
 <Warning>
 **Beta: do not send production data until you verify delivery and privacy with a test session in your workspace.** Anthropic's export is in beta; span names and attributes can change.
@@ -34,14 +35,15 @@ Save this as `otelcol.yaml`. It takes five values from the environment.
 ```yaml
 # OpenTelemetry Collector (contrib) between a Claude Console telemetry destination and Future AGI.
 #
-# Anthropic's destination takes an endpoint URL and request headers. It has no field for resource attributes,
-# and Future AGI requires `project_name`. Anthropic gzips the first request of every delivery.
+# Anthropic's destination sends OTLP/HTTP with request headers (gzip on the first request of each delivery).
+# Future AGI accepts HTTP `Content-Encoding: gzip` and the `X-Project-Name` request header, so this collector
+# is here for bearer-token translation, span-attribute mapping (`fi.span.kind`, `session.id`), and content redaction.
 # This collector:
 #   1. accepts OTLP/HTTP (protobuf, gzip or plain) from Anthropic, only with your bearer token,
 #   2. sets the Observe project,
 #   3. maps Anthropic's gen_ai.* / anthropic.* attributes to what Observe reads,
 #   4. keeps prompts, replies, tool arguments, tool results and error text OUT unless you opt in,
-#   5. forwards plain (uncompressed) OTLP to Future AGI with the two Future AGI key headers.
+#   5. forwards OTLP to Future AGI with the two Future AGI key headers.
 #
 # Collector distribution: otel/opentelemetry-collector-contrib 0.162.0.
 # Span reference: https://platform.claude.com/docs/en/api/opentelemetry/spans.
@@ -124,7 +126,7 @@ exporters:
   otlp_http/future_agi:
     traces_endpoint: ${env:FI_TRACES_URL}
     encoding: proto
-    compression: none          # avoid relying on an unqualified downstream gzip behavior
+    compression: none          # optional; Future AGI also accepts Content-Encoding: gzip
     headers:
       X-Api-Key: ${env:FI_API_KEY}
       X-Secret-Key: ${env:FI_SECRET_KEY}
@@ -161,7 +163,7 @@ docker run -d --name cma-otelcol --memory 512m -p 127.0.0.1:4318:4318 \
   otel/opentelemetry-collector-contrib:0.162.0 --config /etc/otelcol/config.yaml
 ```
 
-`ANTHROPIC_DEST_TOKEN` is the secret shared with Anthropic; the receiver only accepts `Authorization: Bearer <that token>`. Do not expose TCP 4318 outside the host or place the keys in your shell history. For a self-hosted Future AGI use `FI_TRACES_URL=http://<your collector>:<HTTP port>/v1/traces`; the hosted URL above is the Future AGI OTLP traces endpoint. `service.telemetry.metrics.level: none` turns off the collector's own metrics endpoint, and `compression: none` keeps the export plain. The collector sends a single span per downstream request to avoid aggregating multiple full-content spans beyond the receiver request limit. This does not bound arbitrary OTLP payloads by byte size; test request sizes before enabling full content.
+`ANTHROPIC_DEST_TOKEN` is the secret shared with Anthropic; the receiver only accepts `Authorization: Bearer <that token>`. Do not expose TCP 4318 outside the host or place the keys in your shell history. For a self-hosted Future AGI use `FI_TRACES_URL=http://<your collector>:<HTTP port>/v1/traces`; the hosted URL above is the Future AGI OTLP traces endpoint. `service.telemetry.metrics.level: none` turns off the collector's own metrics endpoint, and `compression: none` sends uncompressed HTTP bodies (Future AGI also accepts HTTP `Content-Encoding: gzip`). The collector sends a single span per downstream request to avoid aggregating multiple full-content spans beyond the receiver request limit. This does not bound arbitrary OTLP payloads by byte size; test request sizes before enabling full content.
 
 Changing `FI_CAPTURE_CONTENT` requires recreating the container: export the new value, run `docker rm -f cma-otelcol`, then rerun the command above. `docker restart` retains its original environment. Keep the default `false` unless your privacy policy permits content export.
 
@@ -258,4 +260,4 @@ Use the destination's **Test** action, then run a real Managed Agents session in
 | Destination is **Disabled** | The hostname resolves to a non-public address, the endpoint answered with a redirect, or every delivery failed for 24 hours. Fix it, then enable it again. |
 | No spans for a workspace | The destination must cover that workspace. Spans can take up to a minute to arrive. |
 | Spans arrive but Input and Output are empty | Content is off by design. Use **Full content** in the destination and `FI_CAPTURE_CONTENT=true` on the collector. |
-| Tokens and model appear, cost is $0.00 | Observe has no price for the model name. Cost is not computed from Anthropic's token counts. |
+| Tokens and model appear, cost is $0.00 | Observe estimates cost from `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` when the model name is in your organization's custom pricing or the built-in pricing table. Cost stays $0.00 when the model is absent from the pricing table or detailed usage omits standard token fields |

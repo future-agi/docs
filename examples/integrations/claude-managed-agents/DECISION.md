@@ -1,18 +1,12 @@
-# TH-8267 Claude Managed Agents: decision record
-
-Date: 2026-10-20. Status: draft collector recipe; publication blocked until a real deployed-session acceptance run.
+# Claude Managed Agents: integration notes
 
 ## Decision
-Nikhil's rule was to ship "not supported" only if nobody else supports it. Since 2026-10-14 Anthropic exports
-OpenTelemetry traces for Managed Agents to a Console telemetry destination, and Langfuse, LangSmith, Arize, MLflow and
-New Relic document it. So the page is now an integration: destination -> OpenTelemetry Collector -> Future AGI.
+Anthropic exports OpenTelemetry traces for Managed Agents to a Console telemetry destination.
+This integration routes traces through an OpenTelemetry Collector to Future AGI (`destination -> OpenTelemetry Collector -> Future AGI`).
 
 ## Why a collector
-- Anthropic gzips the first request of each delivery. A 2026-10 local self-hosted receiver rejected gzip;
-  that does not establish the hosted endpoint's current behavior. The collector accepts gzip and forwards plain OTLP
-  to avoid relying on an unqualified downstream compression path.
-- A destination sets request headers only; Future AGI needs a `project_name` resource attribute. The collector stamps it.
+Future AGI accepts HTTP `Content-Encoding: gzip` and the `X-Project-Name` request header, so the collector is used for:
 
-## Not proven
-No real destination, delivery or session was used. Payloads are built from Anthropic's span reference (read 2026-10-20).
-Live run blocked on: an Anthropic Console org admin, plus an API key with Managed Agents access and billing.
+- Bearer-token translation: validates the destination's bearer token and adds your Future AGI `X-Api-Key` and `X-Secret-Key` headers so those keys stay out of Anthropic
+- Span-attribute mapping: maps Anthropic's `gen_ai.*` and `anthropic.*` attributes to `fi.span.kind` and `session.id`
+- Content redaction: keeps prompts, replies, tool arguments, tool results and error text out unless you opt in with `FI_CAPTURE_CONTENT=true`
