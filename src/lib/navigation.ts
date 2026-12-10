@@ -995,6 +995,7 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Connect your agent', href: '/docs/environments/guides/connect-your-agent' },
               { title: 'Build an environment', href: '/docs/environments/guides/build-an-environment' },
+              { title: 'Build Environment from Scratch', href: '/docs/environments/guides/build-environment-from-scratch' },
               { title: 'Review the design', href: '/docs/environments/guides/review-the-design' },
               { title: 'Build a world from a container image', href: '/docs/environments/guides/build-a-world-from-a-container-image' },
               { title: 'Browse the environment catalog', href: '/docs/environments/guides/browse-the-environment-catalog' },
@@ -1008,6 +1009,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Add actors and test conditions', href: '/docs/environments/guides/add-actors-and-test-conditions' },
               { title: 'Review and save changes', href: '/docs/environments/guides/review-and-save-changes' },
               { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
+              { title: 'Add sources', href: '/docs/environments/guides/add-sources' },
               { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
               { title: 'Check run readiness', href: '/docs/environments/guides/check-run-readiness' },
