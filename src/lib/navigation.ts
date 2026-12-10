@@ -994,6 +994,7 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Connect your agent', href: '/docs/environments/guides/connect-your-agent' },
               { title: 'Build an environment', href: '/docs/environments/guides/build-an-environment' },
+              { title: 'Start from a ready environment', href: '/docs/environments/guides/start-from-a-ready-environment' },
               { title: 'Review the design', href: '/docs/environments/guides/review-the-design' },
               { title: 'Build a world from a container image', href: '/docs/environments/guides/build-a-world-from-a-container-image' },
               { title: 'Browse the environment catalog', href: '/docs/environments/guides/browse-the-environment-catalog' },
