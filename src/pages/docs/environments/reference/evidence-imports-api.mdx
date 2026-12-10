@@ -1,0 +1,259 @@
+---
+title: "Evidence imports API"
+description: "Endpoints, request bodies, response shapes and refusals for importing evidence into an environment, drafting and reviewing its cases, and running Epoch on them over REST"
+---
+
+This page is the REST reference for evidence imports: Observe sessions, traces or calls, dataset rows, or transcripts that become draft scenarios in an environment. For the same steps in the app, see [Import evidence](/docs/environments/guides/import-evidence). The CLI sends these calls with `fagi api epoch evidence-imports` (see [CLI API commands](/docs/cli/api)).
+
+Authentication is the same as for the [Agents API](/docs/environments/reference/agents-api#authenticate): send `X-Api-Key` and `X-Secret-Key` on every call to `https://api.futureagi.com`.
+
+## Job to endpoint
+
+Every path starts with `/simulate/api/harness-environments/{id}/`, where `{id}` is the environment. `{import_id}` and `{case_id}` are UUIDs.
+
+| Job | Method | Path |
+|---|---|---|
+| [Peek at one Observe source](#peek) | GET | `evidence-sources/peek/` |
+| [Create an import](#create-an-import) | POST | `evidence-imports/` |
+| [List imports you can still finish](#list-imports) | GET | `evidence-imports/` |
+| [Read an import with its sources](#read-an-import) | GET | `evidence-imports/{import_id}/` |
+| [Discard an import](#discard) | DELETE | `evidence-imports/{import_id}/` |
+| [Draft cases](#draft) | POST | `evidence-imports/{import_id}/draft/` |
+| [Stop drafting](#stop-drafting) | POST | `evidence-imports/{import_id}/draft/stop/` |
+| [Read the review and its progress](#review) | GET | `evidence-imports/{import_id}/review/` |
+| [Read one case with its draft](#case) | GET | `evidence-imports/{import_id}/cases/{case_id}/` |
+| [Reject drafts](#reject) | POST | `evidence-imports/{import_id}/reject/` |
+| [Merge drafts](#merge) | POST | `evidence-imports/{import_id}/merge/` |
+| [Add drafts to the suite](#add) | POST | `evidence-imports/{import_id}/add/` |
+| [Run Epoch on the kept drafts](#run-epoch) | POST | `evidence-imports/{import_id}/run-epoch/` |
+
+Create, draft, reject, merge, add and run-epoch reject unknown body fields with a `400`.
+
+## Peek
+
+`GET .../evidence-sources/peek/?project_id=&kind=&id=` returns one Observe session, trace or call at a glance, with personal data replaced as an import replaces it. It reads nothing into the environment. Unknown query parameters are rejected.
+
+| Query | Type | Required | Description |
+|---|---|---|---|
+| `project_id` | UUID | yes | The Observe project of the environment's agent |
+| `kind` | string | yes | `session`, `trace` or `call` |
+| `id` | string | yes | The session id, or the trace id of a trace or call. Up to 64 characters |
+
+| Field | Type | Description |
+|---|---|---|
+| `turns` | array | The first 6 turns, each `{role, text}`, with `role` `user` or `agent` |
+| `turns_more` | integer | How many more turns the source holds |
+| `tool_calls` | array | `{name, failed}` for each tool call |
+| `starting_state` | string | `recorded` or `not_recorded`. Observe doesn't record a starting state, so a peek answers `not_recorded` |
+| `outcome` | string | `failed`, `passed` or `unknown`. A peek answers `failed` when a tool call failed, else `unknown` |
+
+A project that isn't linked to the environment's agent answers `404` with `Project not found for this environment's agent`. A source the project doesn't hold answers `404` with `Source not found in the project`.
+
+## Create an import
+
+`POST .../evidence-imports/` freezes the picked sources as evidence for the environment and returns `201` with the [import](#read-an-import). Nothing is drafted or run yet.
+
+| Field | Type | For | Description |
+|---|---|---|---|
+| `source_kind` | string | all | `session`, `call`, `trace`, `transcript` or `dataset`. Required |
+| `project_id` | UUID | `session`, `call`, `trace` | The Observe project. Required for these kinds |
+| `ids` | UUID[] | `session`, `call`, `trace`, `dataset` | Up to 2,000, each once. Session ids, or the trace ids of calls or traces. For a dataset, row ids, or with `selected_all_rows` the rows left out |
+| `selection` | object | `session`, `call`, `trace` | Instead of `ids`: every source the list's filter matches, less `exclude_ids` |
+| `dataset_id` | UUID | `dataset` | The dataset. Required for a dataset import |
+| `selected_all_rows` | boolean | `dataset` | Every row of the dataset, except `ids`. Default `false` |
+| `columns` | object | `dataset` | Required. `roles`: column id to `request`, `expected`, `account`, `persona`, `record` or `ignore`. Exactly one column is `request`, and at most one `expected` |
+| `transcripts` | array | `transcript` | 1 to 20 of `{name, format, text}`. `format` is `json`, `text` or `csv`. `name` is up to 120 characters and `text` up to 500,000 |
+| `production` | boolean | `transcript`, `dataset` | The sources come from real callers, so they become regression tests |
+| `goal` | string | `session`, `call`, `trace`, `transcript` | `reproduce` (default), `preserve` or `variants`, which drafts two variations of each source |
+| `starting_data` | string | all | For a case whose record holds no starting state: `synthetic` (default) makes it up and labels it, `conversation` drafts a conversation-only test, `blocked` keeps the case blocked |
+| `suite` | string | all | The named suite the added scenarios join, up to 120 characters. Blank for none |
+| `tags` | string[] | all | Up to 10 tags, each up to 40 characters |
+
+A field that the kind doesn't take is refused with `A {kind} import does not take it.`, and a field it needs is refused with `A {kind} import needs it.` An Observe import takes `ids` or `selection`: sending both, or neither, gives `Send ids or selection, not both.`
+
+## List imports
+
+`GET .../evidence-imports/` lists the imports a person can still finish, newest first. Each entry:
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | UUID | The import |
+| `source_kind` | string | As above |
+| `source_name` | string or null | The Observe project's or dataset's name, or the first transcript's name |
+| `source_available` | boolean | `false` once the Observe project or dataset was deleted |
+| `case_count`, `added_count`, `drafted_count`, `queued_count` | integer | Cases in all, added to the suite, drafted and waiting for review, and waiting for or in a batch |
+| `status` | string | `waiting`, `drafting`, `drafted`, `partly_added` or `blocked` |
+| `created_at` | datetime | When the import was made |
+| `can_discard` | boolean | `false` while its cases are being drafted |
+
+## Read an import
+
+`GET .../evidence-imports/{import_id}/` returns the import with each source read from Observe again, so a source deleted since reads as unavailable. It carries `id`, `environment_id`, `project_id`, `dataset_id`, `agent_version_id`, `source_kind`, `created_at`, `simulated`, `production`, `drafting`, `cases` (each case with its turns, tool calls, labels and what it holds or lacks) and `redaction` (what was replaced). Create returns this same shape with `201`, and add returns it under `evidence_import`.
+
+## Discard
+
+`DELETE .../evidence-imports/{import_id}/` discards the cases not yet added and returns `204`. Cases already added to the suite stay. While a batch is drafting, it answers `409` `evidence_drafting_busy` with `This import's cases are being drafted; discard it once drafting ends`: stop drafting first, or wait.
+
+## Draft
+
+`POST .../evidence-imports/{import_id}/draft/` queues waiting cases for the environment's builder, which drafts them 20 at a time, one batch after another. It needs environment versioning on.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `case_ids` | UUID[] | one of the two | The waiting cases to draft |
+| `all_pending` | boolean | one of the two | `true` drafts every waiting case of the import, instead of `case_ids` |
+| `shows` | object | no | Case id to `failure`, `success` or `partial`: what that case records. The import's `goal` says it for the rest |
+
+Send `case_ids` or `all_pending: true`, never both and never neither. Otherwise the call answers `400` with `Send case_ids, or all_pending, not both.`
+
+```json
+{ "all_pending": true }
+```
+
+It answers `202` with the [review](#review) shape.
+
+## Stop drafting
+
+`POST .../evidence-imports/{import_id}/draft/stop/` takes no body. The batch drafting now finishes and keeps its drafts, and no further batch starts. Asking again changes nothing. It answers `202` with the [review](#review) shape.
+
+## Review
+
+`GET .../evidence-imports/{import_id}/review/` returns the import as the review and the drafting progress show it. It reads only what the import stores, so it's cheap to ask every few seconds while drafting runs. Draft and stop drafting answer `202` with this shape, and reject, merge and run-epoch answer `200` with it.
+
+| Field | Type | Description |
+|---|---|---|
+| `id`, `source_kind`, `source_name`, `project_id`, `dataset_id`, `created_at` | | As in the import |
+| `production`, `simulated` | boolean | Whether the sources are production evidence, or come from a Simulator project |
+| `drafting` | boolean | `true` while a batch drafts or more wait for theirs |
+| `goal`, `starting_data`, `suite`, `tags` | | The import's draft settings |
+| `progress` | object | Counts and batches, see below |
+| `epoch_blocker` | object or null | `{code, message}`: why Run Epoch can't start now. Null when it can |
+| `epoch_defaults` | object | The launch defaults for Run Epoch: `surfaces`, `budget_credits`, `budget_credits_max`, `max_minutes_max`, `reply_latency_margin_pct` and `cost_margin_pct` |
+| `epoch` | object or null | Run Epoch from this import, once asked, see below |
+| `cases` | array | Each case as the review lists it, see below |
+
+`progress`:
+
+| Field | Type | Description |
+|---|---|---|
+| `total` | integer | Every case, variations included |
+| `pending`, `queued`, `drafting`, `drafted`, `blocked`, `rejected`, `merged`, `added` | integer | Cases in each state. `queued` cases wait for their batch, and `drafting` ones are in the batch drafting now |
+| `batch_size` | integer | Cases per batch, 20 |
+| `batches_done` | integer | Batches settled since drafting last started |
+| `batches_total` | integer | `batches_done` plus the batches the queued and drafting cases still need |
+| `stopped` | boolean | `true` once Stop was asked or drafting was stopped: no further batch starts |
+| `stopped_reason` | string or null | `user` (Stop was pressed) or `usage_limit` (the organization's usage refused the next batch). Null while not stopped |
+| `stopped_message` | string | What the drafting view says about the stop. `You stopped drafting.` for `user`, and `Drafting stopped: your organization has reached its usage limit. Raise the limit, then draft again.` for `usage_limit`. Blank while not stopped |
+
+`epoch`:
+
+| Field | Type | Description |
+|---|---|---|
+| `state` | string | `measuring` (the current version runs on the kept scenarios), `launched` (the epoch started) or `ended` (it ended before the epoch started) |
+| `job_id` | UUID | The Run Epoch job of this import |
+| `baseline_run_id` | UUID or null | The baseline run's page id. Null until the run has one |
+| `baseline_run_test_id` | UUID or null | The baseline run's test, for its page's path |
+| `fix_run_id` | UUID or null | The epoch, once it has started |
+| `ending` | object or null | `{code, message}`: why it ended before the epoch started |
+
+Each entry in `cases`:
+
+| Field | Type | Description |
+|---|---|---|
+| `id`, `source_id` | UUID, string | The case and its source |
+| `source_ref` | string | A transcript's own id or name. Blank for Observe and dataset sources |
+| `name` | string | A transcript's name, or a dataset row's dataset. Blank for an Observe source |
+| `status` | string | `pending`, `queued`, `rejected`, `merged`, `unavailable`, `drafted`, `blocked`, `added`, `discarded` or `duplicate` |
+| `reason_code` | string | Why a case is blocked, such as `no_starting_state`, `drafting_failed` or `timed_out`. Blank otherwise |
+| `reason` | string | A rejected case's reason, as given |
+| `scenario_name` | string | The drafted scenario's title |
+| `shows` | string | `failure`, `success`, `partial`, or blank when not said |
+| `variant`, `variant_of` | integer, UUID or null | `0` for the source, `1` and `2` for its variations, with `variant_of` the source's case |
+| `merged_into` | UUID or null | The case it was merged into |
+| `sources` | array | `{case_id, source_id, source_ref}`: its own source, then the sources merged into it |
+
+## Case
+
+`GET .../evidence-imports/{import_id}/cases/{case_id}/` returns one case with its source read now, with personal data replaced, and the scenario drafted for it. Besides the fields of a case in the [import](#read-an-import), it carries `draft` (the drafted scenario, or null), `notes` (`{happened, assumptions}`), `evidence_class` (`observed`, `synthetic` or `conversation`), `redaction_counts` and `tools`. A case that isn't in the import answers `404` with `Evidence case not found`.
+
+## Reject
+
+`POST .../evidence-imports/{import_id}/reject/` rejects drafted or blocked cases and keeps the reason on each.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `case_ids` | UUID[] | yes | At least one |
+| `reason` | string | yes | 1 to 255 characters |
+
+## Merge
+
+`POST .../evidence-imports/{import_id}/merge/` merges drafted cases into one. The kept case carries every merged source once it's added.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `case_ids` | UUID[] | yes | At least two. Otherwise: `Merge at least two drafts.` |
+| `keep` | UUID | yes | The drafted case that stays. It must be one of `case_ids`, otherwise: `Keep one of case_ids.` |
+
+## Add
+
+`POST .../evidence-imports/{import_id}/add/` adds drafted cases to the suite. It needs environment versioning on.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `case_ids` | UUID[] | yes | At least one |
+| `expected_drafts` | object | yes | `{environment, suite}`, each `{id, revision}`: the unsaved changes you last read, with `id` null when there are none |
+| `idempotency_key` | string | yes | Up to 128 characters |
+
+It answers `200` with `saved` and `evidence_import`, the [import](#read-an-import). `saved` is `true` when the suite was saved with the cases, and `false` when they joined unsaved changes beside other edits.
+
+## Run Epoch
+
+`POST .../evidence-imports/{import_id}/run-epoch/` adds the kept drafts, discards every other case of the import, runs the current version on the kept scenarios, and starts the epoch from that run once it finishes. It needs environment versioning on, and answers `200` with the [review](#review) shape, whose `epoch` follows it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `case_ids` | UUID[] | yes | The drafted cases to keep |
+| `surfaces` | string[] | yes | What the epoch may change: `prompt`, `tools`, `settings` or `code` |
+| `budget_credits` | integer | yes | The credits the epoch may spend |
+| `max_minutes` | integer | no | How long it may run |
+| `locked_paths` | string[] | no | Files or globs it must never edit |
+| `allowed_models` | string[] | no | The models a candidate may call |
+| `reply_latency_margin_pct`, `cost_margin_pct` | integer | no | How much slower, and how much more per conversation, a candidate may be, in percent |
+| `cost_limit_usd` | number or null | no | The most the agent may spend per conversation, in US dollars |
+
+`epoch_defaults` in the review gives the starting values and the largest budget and time.
+
+## Errors
+
+Refusals specific to evidence imports use a flat body:
+
+```json
+{ "error": "evidence_drafting_busy", "message": "Wait for drafting to finish, or stop it, then Run Epoch.", "retryable": false }
+```
+
+An environment that doesn't exist answers `404` with `{"detail": "Environment not found"}`. The other `404` answers on this page use the common envelope described under [Agents API errors](/docs/environments/reference/agents-api#errors). A body or query the call refuses answers `400`.
+
+| Status | Code | Message | Calls |
+|---|---|---|---|
+| 404 | `not_found` | `Evidence import not found` | Any call on an import, except reading one case, which answers `Evidence case not found` |
+| 409 | `evidence_import_of_issue` | `This import belongs to an epoch from an Error Feed issue. Review it on that epoch's page.` | Discard, draft, stop drafting, reject, merge, add, run-epoch |
+| 409 | `evidence_import_in_epoch` | `Run Epoch already started from this import.` | Discard, draft, stop drafting, reject, merge, add, run-epoch, while Run Epoch from this import is in progress |
+| 409 | `evidence_drafting_busy` | `Wait for drafting to finish, or stop it, then Run Epoch.` | Run-epoch, while a batch drafts or cases wait for theirs |
+| 409 | `evidence_drafting_busy` | `This import's cases are being drafted; discard it once drafting ends` | Discard, while a batch drafts |
+| 409 | `evidence_nothing_to_run` | `Nothing in this import is left to run. Import more evidence, then run Epoch.` | Run-epoch |
+
+The review's `epoch_blocker` says why Run Epoch can't start now, before you call it. Run-epoch also refuses for the reasons any epoch can't start, such as another epoch running or starting in the environment; see [Run Epoch](/docs/environments/guides/run-epoch#the-environment-cant-run-an-epoch-yet).
+
+## Keep exploring
+
+<CardGroup cols={3}>
+  <Card title="Import evidence" icon="comments" href="/docs/environments/guides/import-evidence">
+    The same steps in the Add scenarios drawer
+  </Card>
+  <Card title="Run Epoch" icon="play" href="/docs/environments/guides/run-epoch">
+    What an epoch may change, and what can stop it starting
+  </Card>
+  <Card title="Agents API" icon="code" href="/docs/environments/reference/agents-api">
+    Connect agents and manage their versions over REST
+  </Card>
+</CardGroup>
