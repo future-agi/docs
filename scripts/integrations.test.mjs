@@ -65,13 +65,16 @@ test('VoltAgent uses the released processor and a discoverable Node.js example',
   assert.equal(catalog?.href, '/docs/integrations/traceai/voltagent');
   assert.equal(catalog?.category, 'frameworks');
   assert.equal(catalog?.method, 'traceAI SDK');
-  for (const pin of ['@traceai/voltagent@0.1.0', '@traceai/fi-core@1.1.1', '@voltagent/core@2.11.0', 'ai@6.0.309', '@ai-sdk/openai@3.0.130', 'zod@4.6.7']) {
-    assert.ok(page.includes(pin), pin);
+  const install = page.match(/```bash\n(npm install[\s\S]*?)\n```/)?.[1];
+  for (const pin of ['@traceai/voltagent@0.1.1', '@traceai/fi-core@1.4.1', '@voltagent/core@2.11.0', 'ai@6.0.309', '@ai-sdk/openai@3.0.130', 'zod@4.6.7']) {
+    assert.ok(install?.includes(pin), pin);
   }
   assert.match(page, /setGlobalTracerProvider: false/);
   assert.match(page, /spanProcessors: \[new FIVoltAgentSpanProcessor\(\{ tracerProvider \}\)\]/);
   assert.match(page, /node voltagent\.mjs/);
-  assert.match(page, /Open \*\*Observe\*\*/);
+  assert.match(page, /\*\*Tracing\*\*/);
+  assert.match(page, /\*\*Attributes\*\*/);
+  assert.match(page, /`gen_ai\.tool\.call\.id`/);
   assert.doesNotMatch(page, /tested with|live run|unit tests|end-to-end runs|2026-10-16/i);
 });
 
@@ -99,7 +102,10 @@ test('VoltAgent keeps actionable resumed-workflow, token and privacy limits', ()
   assert.match(page, /FI_HIDE_INPUTS=true/);
   assert.match(page, /FI_HIDE_OUTPUTS=true/);
   assert.match(page, /JSON-valued attributes.*can retain nested credentials/);
-  assert.match(page, /`FI_PII_REDACTION` is not applied/);
+  assert.match(page, /`FI_PII_REDACTION=true` applies to the Future AGI copy/);
+  assert.doesNotMatch(page, /`FI_PII_REDACTION` is not applied/);
+  assert.match(page, /Set \*\*both\*\* `FI_HIDE_INPUTS=true` and `FI_HIDE_OUTPUTS=true`/);
+  assert.match(page, /`memory\.write` input/);
   assert.match(page, /not VoltOps or other exporters/);
   assert.doesNotMatch(page, /Credentials are never exported/);
 });
@@ -420,11 +426,19 @@ test('Envoy guide keeps native tracing and content-safe trace-only defaults', ()
 
 test('Together OpenAI guide requires the released provider mapping without claiming native SDK coverage', () => {
   const page = read('src/pages/docs/integrations/traceai/togetherai.mdx');
-  assert.match(page, /pip install --upgrade "traceAI-openai>=0\.1\.11" "fi-instrumentation-otel>=1\.2\.2"/);
-  assert.match(page, /base_url="https:\/\/api\.together\.ai\/v1"/);
-  assert.match(page, /gen_ai\.provider\.name=together/);
-  assert.match(page, /does not instrument an existing `together\.Together` client/);
+  const [openaiGuide, nativeSection] = page.split('## Trace the native Together client');
+  assert.ok(nativeSection, 'The native Together section is missing');
+  assert.match(openaiGuide, /pip install --upgrade "traceAI-openai>=0\.1\.11" "fi-instrumentation-otel>=1\.2\.2"/);
+  assert.match(openaiGuide, /base_url="https:\/\/api\.together\.ai\/v1"/);
+  assert.match(openaiGuide, /gen_ai\.provider\.name=together/);
+  assert.match(openaiGuide, /does not instrument an existing `together\.Together` client/);
   assert.doesNotMatch(page, /can be labeled \*\*OpenAI\*\*|Do not rely on that field/);
+  const native = nativeSection.split('\n## ')[0];
+  assert.match(native, /pip install "traceAI-together>=0\.1\.3" together/);
+  assert.match(native, /from traceai_together import TogetherInstrumentor/);
+  assert.match(native, /TogetherInstrumentor\(\)\.instrument\(tracer_provider=trace_provider\)/);
+  assert.match(native, /together\.stream\.incomplete/);
+  assert.doesNotMatch(native, /```(?:python|bash)\n/, 'Native blocks need a title so the OpenAI recipe check does not run them');
 });
 
 test('Cloudflare AI Chat distinguishes span identity from trace-level session grouping', () => {
@@ -639,7 +653,7 @@ test('Tavily uses the released package and is discoverable through the catalog',
   assert.equal(entry?.href, '/docs/integrations/traceai/tavily');
   assert.equal(entry?.category, 'frameworks');
   assert.equal(entry?.method, 'traceAI SDK');
-  for (const pin of ['traceAI-tavily==0.1.1', 'tavily-python==0.8.5', 'fi-instrumentation-otel==1.2.3']) {
+  for (const pin of ['traceAI-tavily==0.1.1', 'tavily-python==0.8.5', 'fi-instrumentation-otel==1.5.1']) {
     assert.ok(page.includes(pin), pin);
   }
   assert.match(page, /from traceai_tavily import TavilyInstrumentor/);
