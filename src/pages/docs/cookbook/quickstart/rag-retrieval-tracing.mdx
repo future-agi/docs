@@ -1,0 +1,301 @@
+---
+title: "Trace Retrieval and Generation in One RAG Trace with traceAI"
+slug: "rag-retrieval-tracing"
+description: "Trace a small RAG app so the ChromaDB vector search and the OpenAI calls land in one trace under an app span, then read retrieval details, latency and token usage, and keep article text out of the trace with TraceConfig."
+date: "2026-12-02"
+author: "futureagi-engineering"
+products:
+  - "traceAI"
+  - "Observe"
+frameworks:
+  - "OpenAI"
+  - "ChromaDB"
+difficulty: "beginner"
+time-to-complete: "15 minutes"
+tags:
+  - "rag"
+  - "tracing"
+  - "agent-observability"
+canonical: "https://docs.futureagi.com/docs/cookbook/quickstart/rag-retrieval-tracing"
+page-type: "cookbook"
+---
+
+<TLDR>
+Build a small product-support RAG app on an in-memory ChromaDB collection, instrument ChromaDB and OpenAI with traceAI, and wrap each question in one app span. The query embedding, the `chroma query` vector search and the chat completion then appear as child spans of the same trace. You can read what was searched, what came back, how long each step took and how many tokens the model used, and you can keep article text out of the trace with one `TraceConfig`.
+</TLDR>
+
+| Time | Difficulty | Package |
+|------|-----------|---------|
+| 15 min | Beginner | `fi-instrumentation-otel` + `traceAI-chromadb` + `traceAI-openai` |
+
+<Prerequisites>
+- Future AGI account: [app.futureagi.com](https://app.futureagi.com)
+- API keys: `FI_API_KEY` and `FI_SECRET_KEY` (see [Get your API keys](/docs/admin-settings))
+- An OpenAI API key, a chat model ID and an embedding model ID available to your account
+- Python 3.10 to 3.13
+</Prerequisites>
+
+## Install
+
+```bash
+pip install "traceAI-chromadb==0.2.0" "traceAI-openai==0.1.16" "fi-instrumentation-otel==1.5.2" chromadb openai
+```
+
+`traceAI-chromadb` 0.2.0 requires ChromaDB 0.5.1 or later, and `traceAI-openai` 0.1.16 requires the `openai` package 1.69.0 or later.
+
+```bash
+export FI_API_KEY="your-futureagi-api-key"
+export FI_SECRET_KEY="your-futureagi-secret-key"
+export OPENAI_API_KEY="your-openai-api-key"
+export OPENAI_MODEL="your-chat-model-id"
+export OPENAI_EMBEDDING_MODEL="your-embedding-model-id"
+```
+
+For self-hosted Future AGI, also set `FI_BASE_URL` to your install's API and, when its trace collector has its own URL, `FI_TRACES_URL` to that collector. `fi-instrumentation-otel` 1.5.2 sends your Future AGI keys over plain `http` only to a loopback host written as `localhost`, `127.0.0.1` or `[::1]`. For a plain `http` URL on any other host, also set `FI_ALLOW_INSECURE_HTTP=1`, or `register()` raises an error instead of sending the keys. An `https` URL needs no extra setting.
+
+## Tutorial
+
+The Python blocks below form one script. Run them in order in the same file or notebook.
+
+<Steps>
+
+<Step title="Register a project and instrument ChromaDB and OpenAI">
+
+`register()` returns a tracer provider for an Observe project. Pass the same provider to both instrumentors and build the `FITracer` that creates the app span from it, so every span goes to the same project.
+
+```python
+from fi_instrumentation import FITracer, register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_chromadb import ChromaDBInstrumentor
+from traceai_openai import OpenAIInstrumentor
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="support-rag",
+)
+
+ChromaDBInstrumentor().instrument(tracer_provider=trace_provider)
+OpenAIInstrumentor().instrument(tracer_provider=trace_provider)
+
+tracer = FITracer(trace_provider.get_tracer(__name__))
+```
+
+Initialize once per process, before you create clients or call collection methods. `ChromaDBInstrumentor` traces `add`, `query`, `get`, `update`, `upsert`, `delete`, `count`, `peek` and `search` on ChromaDB collections, where the installed ChromaDB version provides them. `OpenAIInstrumentor` traces OpenAI client requests, including chat completions and embeddings.
+
+</Step>
+
+<Step title="Index a small help-center knowledge base">
+
+The app embeds five help-center articles with OpenAI and stores them, with their embeddings, in an in-memory ChromaDB collection. The collection is created with `embedding_function=None`, and the app passes its own embeddings to both `add` and `query`.
+
+```python
+import os
+
+import chromadb
+from openai import OpenAI
+
+openai_client = OpenAI()
+CHAT_MODEL = os.environ["OPENAI_MODEL"]
+EMBEDDING_MODEL = os.environ["OPENAI_EMBEDDING_MODEL"]
+
+ARTICLES = [
+    {
+        "id": "returns-window",
+        "topic": "returns",
+        "text": "You can return unused items within 30 days of delivery. Start the return "
+        "from Orders > Return an item, and we email a prepaid return label within one "
+        "business day.",
+    },
+    {
+        "id": "refund-timing",
+        "topic": "refunds",
+        "text": "Refunds go back to the original payment method within 5-7 business days "
+        "after the warehouse receives your return. Choose store credit instead and the "
+        "money is available immediately.",
+    },
+    {
+        "id": "shipping-times",
+        "topic": "shipping",
+        "text": "Standard shipping takes 3-5 business days and is free on orders over $50. "
+        "Express shipping arrives in 1-2 business days for $12.99.",
+    },
+    {
+        "id": "warranty-coverage",
+        "topic": "warranty",
+        "text": "Electronics include a one-year limited warranty against manufacturing "
+        "defects. The warranty does not cover battery wear or accidental damage.",
+    },
+    {
+        "id": "password-reset",
+        "topic": "account",
+        "text": "To reset your password, select Forgot password on the sign-in page. "
+        "The reset link expires after 30 minutes.",
+    },
+]
+
+
+def embed(texts: list[str]) -> list[list[float]]:
+    response = openai_client.embeddings.create(model=EMBEDDING_MODEL, input=texts)
+    return [item.embedding for item in response.data]
+
+
+chroma_client = chromadb.EphemeralClient()
+collection = chroma_client.get_or_create_collection(
+    "support-articles", embedding_function=None
+)
+
+with tracer.start_as_current_span("index-support-articles", fi_span_kind="chain"):
+    collection.add(
+        ids=[article["id"] for article in ARTICLES],
+        documents=[article["text"] for article in ARTICLES],
+        metadatas=[{"topic": article["topic"]} for article in ARTICLES],
+        embeddings=embed([article["text"] for article in ARTICLES]),
+    )
+```
+
+Indexing produces its own short trace: an `index-support-articles` span with a `CreateEmbeddingResponse` child for the embedding request and a `chroma add` child. The `chroma add` span records the number of items (`db.vector.upsert.count`), the embedding dimensions (`db.vector.upsert.dimensions`) and the number of documents and metadata entries (`db.vector.documents.count`, `db.vector.metadatas.count`).
+
+</Step>
+
+<Step title="Answer a question inside one app span">
+
+Each question runs inside an `answer-support-question` span. Spans started while it is the current span become its children, so the query embedding, the vector search and the chat completion share its trace. Without the app span, each instrumented call would start its own trace.
+
+```python
+def answer(question: str) -> str:
+    with tracer.start_as_current_span(
+        "answer-support-question", fi_span_kind="chain"
+    ) as span:
+        span.set_input(question)
+
+        results = collection.query(
+            query_embeddings=embed([question]),
+            n_results=2,
+            include=["documents", "distances"],
+        )
+        context = "\n\n".join(results["documents"][0])
+
+        completion = openai_client.chat.completions.create(
+            model=CHAT_MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": "Answer the customer using only these help-center "
+                    "articles. If they do not cover the question, say so.\n\n" + context,
+                },
+                {"role": "user", "content": question},
+            ],
+        )
+        reply = completion.choices[0].message.content
+        span.set_output(reply)
+        return reply
+
+
+print(
+    answer(
+        "My headphones arrived last week and they don't fit. Can I still return "
+        "them, and when do I get my money back?"
+    )
+)
+trace_provider.force_flush()
+```
+
+`force_flush()` sends buffered spans before a short script exits. In a long-running service, keep the provider open and call `trace_provider.shutdown()` when the service stops.
+
+The question's trace has this shape:
+
+```
+answer-support-question            CHAIN
+├── CreateEmbeddingResponse        EMBEDDING   (query embedding)
+├── chroma query                   SpanKind.CLIENT
+└── ChatCompletion                 LLM
+```
+
+`fi_span_kind="chain"` sets `gen_ai.span.kind` to `CHAIN` on the app span. The OpenAI spans are named after the response type and carry `gen_ai.span.kind` `EMBEDDING` or `LLM`. ChromaDB spans are named `chroma <operation>` and use the OpenTelemetry `SpanKind.CLIENT`; they do not set `gen_ai.span.kind`.
+
+</Step>
+
+<Step title="Read retrieval, latency and token usage in Observe">
+
+Open **Tracing** under **OBSERVE** in the Future AGI sidebar, select the `support-rag` project and open the trace whose root span is `answer-support-question`. The trace detail view shows **Latency** and **Tokens** inline on each span (turn on **Cost** under **Display → Span metrics**), and the selected span's header shows **Duration**, **Total tokens** and **Cost** chips, so you can compare the time spent in the vector search with the time spent in the model call.
+
+Select a span to read its attributes:
+
+| Span | Attribute | What it tells you |
+|---|---|---|
+| `chroma query` | `db.system`, `db.operation.name` | `chroma` and `query` |
+| `chroma query` | `db.namespace`, `db.vector.collection.name` | The collection searched: `support-articles` |
+| `chroma query` | `db.vector.query.top_k` | The `n_results` you asked for: `2` |
+| `chroma query` | `db.vector.query.type`, `db.vector.query.embedding_count` | `embedding`, and how many query embeddings were sent |
+| `chroma query` | `db.vector.query.include` | The result fields requested, as JSON |
+| `chroma query` | `db.vector.query.filter` | The `where` filter as JSON, when you pass one |
+| `chroma query` | `db.vector.results.count` | How many results came back for the first query |
+| `chroma query` | `db.vector.results.ids` | Up to ten returned IDs, for example the IDs of the returns and refunds articles |
+| `chroma query` | `db.vector.results.scores` | Up to ten distances for those IDs; lower is closer |
+| `ChatCompletion` | `gen_ai.request.model` | The model, as reported in the response |
+| `ChatCompletion` | `gen_ai.input.messages`, `gen_ai.output.messages.0.message.content` | The prompt, including the retrieved articles, and the answer |
+| `ChatCompletion` | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens` | Token usage reported by the API |
+| `CreateEmbeddingResponse` | `gen_ai.usage.input_tokens`, `gen_ai.usage.total_tokens` | Token usage for the embedding request |
+
+The `chroma query` span does not include the article text: `traceAI-chromadb` does not attach document bodies, query text or embedding vectors to successful spans. To see which articles the model was given, read the result IDs on `chroma query`, or the system message on `ChatCompletion`.
+
+If the answer is wrong, check the `chroma query` span first. Wrong IDs or large distances mean retrieval missed the right article. The right IDs with a wrong answer point at the prompt or the model.
+
+</Step>
+
+<Step title="Keep article text out of the trace">
+
+In this app, article text reaches the trace through the OpenAI spans only: the chat prompt carries the retrieved articles, and the indexing embedding request carries every article. To keep it out, replace the setup from the first step with a version that passes one `TraceConfig` to both instrumentors and to the app tracer:
+
+```python
+from fi_instrumentation import FITracer, TraceConfig, register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_chromadb import ChromaDBInstrumentor
+from traceai_openai import OpenAIInstrumentor
+
+config = TraceConfig(hide_input_messages=True)
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="support-rag",
+)
+
+ChromaDBInstrumentor().instrument(tracer_provider=trace_provider, config=config)
+OpenAIInstrumentor().instrument(tracer_provider=trace_provider, config=config)
+
+tracer = FITracer(trace_provider.get_tracer(__name__), config=config)
+```
+
+Apply the configuration at initialization, before the indexing step runs. Spans that were already exported keep what they recorded.
+
+With `hide_input_messages=True`:
+
+- `ChatCompletion` does not record `gen_ai.input.messages`, and its `input.value` is replaced with `__REDACTED__`.
+- The embedding spans replace the embedded text (`embedding.embeddings.<n>.embedding.text`) and `input.value` with `__REDACTED__`.
+- The app span's `input.value`, set with `span.set_input(question)`, is replaced with `__REDACTED__`.
+- Model names, token counts, latency and the ChromaDB span attributes stay visible.
+
+The model's answer is still recorded in the `ChatCompletion` output messages (`gen_ai.output.messages.0.message.content`) and in the app span's output, and it can restate article content. To hide outputs as well, also set `hide_output_messages=True`. `TraceConfig` changes only what is exported: OpenAI still receives the prompt, and your application still gets the full results.
+
+The ChromaDB instrumentor reads two other switches: `hide_inputs=True` drops the collection name, filter and requested-field attributes, and `hide_outputs=True` drops result IDs and distances. Counts, dimensions and operation names stay. You can also set these switches with environment variables such as `FI_HIDE_INPUT_MESSAGES=true` before the process starts. See [Trace config](/docs/sdk/tracing/trace-config) for every option.
+
+</Step>
+
+</Steps>
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| No trace appears | The script exited before spans were exported | Keep the `trace_provider.force_flush()` call at the end of the script |
+| The embedding, `chroma query` and `ChatCompletion` spans are separate traces | They ran outside the `answer-support-question` span | Make the calls inside the `with tracer.start_as_current_span(...)` block |
+| No `chroma` spans | `ChromaDBInstrumentor().instrument()` ran after the collection calls, or a ChromaDB release older than 0.5.1 is installed | Instrument first, and upgrade ChromaDB to 0.5.1 or later |
+| `ValueError: Cannot set input attributes on a non-Fi span` | The app span was started without `fi_span_kind` | Pass `fi_span_kind="chain"` to `start_as_current_span` |
+| Article text still appears after you add `TraceConfig` | The config was not passed to every instrumentor and to `FITracer`, or was added after indexing ran | Use the setup from the last step at startup |
+
+## Next steps
+
+- [Manual Tracing](/docs/cookbook/quickstart/manual-tracing): add user, session, metadata and tag context to the same spans.
+- [Trace OpenAI calls](/docs/integrations/traceai/openai): OpenAI instrumentation reference for Python and JavaScript.
+- [Instrumentors](/docs/sdk/tracing/instrumentors): the full list of traceAI instrumentors.
+- [Trace config](/docs/sdk/tracing/trace-config): every privacy and masking option.
