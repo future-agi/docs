@@ -43,7 +43,7 @@ The `type` field groups errors into categories. The `code` field identifies the 
 | 403 | `provider_lock_not_allowed` | A provider lock names a provider the key may not use. On `/v1/chat/completions`, a key other than `internal` or `managed`, such as `byok`, locked the request to a provider the organization has not enabled with its own credentials; a queued chat job under such a lock fails with this code too. On `/v1/decisions` and `/v1/systemone`, any key but `internal` locked the request to a provider that is not one of the organization's own (with auth off, one not in the gateway's `config.yaml`). See [Provider lock](/docs/command-center/features/routing#provider-lock-sticky-routing) |
 | 404 | `model_not_found` | Model not configured for any provider. Check `model_map` or use `provider/model` format. |
 | 429 | `rate_limit_exceeded` | Per-key or per-org rate limit exceeded |
-| 429 | `budget_exceeded` | Organization budget limit reached |
+| 429 | `org_budget_exceeded`, `budget_exceeded` | A hard spend budget has been reached, or a video request's reserved cost would exceed what remains of a hard budget. See [Budgets](/docs/command-center/features/rate-limiting#budgets) |
 
 ### Server errors (5xx)
 
@@ -90,7 +90,7 @@ The `type` field groups errors into categories. The `code` field identifies the 
 ```json
 {
   "error": {
-    "message": "Rate limit exceeded. Please retry after the window resets.",
+    "message": "Rate limit exceeded. Please retry after 30 seconds.",
     "type": "rate_limit_error",
     "param": null,
     "code": "rate_limit_exceeded"
@@ -98,22 +98,24 @@ The `type` field groups errors into categories. The `code` field identifies the 
 }
 ```
 
-Check the `x-ratelimit-remaining-requests` and `x-ratelimit-reset-requests` response headers to know when to retry. See [retry strategies](#retry-strategies) below.
+Use `Retry-After`, not `x-ratelimit-reset-requests`, to schedule the retry when the header is present. `Retry-After: 30` means wait 30 seconds. If the value is an HTTP date, wait until that time. A refusal from a token (TPM) limit has `code` `token_rate_limit_exceeded`. See [Retry logic](/docs/command-center/features/rate-limiting#retry-logic) for handlers that check `code` and wait for `Retry-After`, and the [headers reference](/docs/command-center/api/headers#rate-limit-headers).
 
 ### Budget exceeded (429)
 
 ```json
 {
   "error": {
-    "message": "Organization monthly budget of $500.00 exceeded",
-    "type": "budget_error",
+    "message": "org budget exceeded: spent $500.00 of $500.00 monthly limit",
+    "type": "rate_limit_error",
     "param": null,
-    "code": "budget_exceeded"
+    "code": "org_budget_exceeded"
   }
 }
 ```
 
-Budget resets at the start of the next period (daily/weekly/monthly). Increase the budget in [Rate limiting & budgets](/docs/command-center/features/rate-limiting) or wait for the reset.
+A budget refusal has `type` `rate_limit_error`, like a rate limit, so match on `code`: `org_budget_exceeded` or `budget_exceeded`. See [Budgets](/docs/command-center/features/rate-limiting#budgets) for when each is returned.
+
+Daily, weekly and monthly budgets reset at the start of the next period. Wait for the reset or adjust the budget in [Rate limiting & budgets](/docs/command-center/features/rate-limiting). A total budget has no reset.
 
 ### Guardrail blocked (403)
 
@@ -155,7 +157,7 @@ Configure [failover](/docs/command-center/features/routing#failover) to automati
 
 ### Exponential backoff
 
-The standard pattern for handling transient errors (429, 5xx):
+The standard pattern for handling transient server errors (5xx) is below. A `429` needs its `code` checked first: retry only a rate-limit refusal, after the `Retry-After` delay, as the handlers in [Retry logic](/docs/command-center/features/rate-limiting#retry-logic) do. The examples read your gateway key from the `AGENTCC_API_KEY` environment variable.
 
 <Tabs items={["Agent Command Center SDK", "OpenAI SDK", "Python (manual)"]}>
 
@@ -164,15 +166,16 @@ The standard pattern for handling transient errors (429, 5xx):
 The Agent Command Center SDK retries automatically when you configure `RetryConfig`:
 
 ```python
+import os
 from agentcc import AgentCC, GatewayConfig, RetryConfig
 
 client = AgentCC(
-    api_key="sk-agentcc-your-key",
+    api_key=os.environ["AGENTCC_API_KEY"],
     base_url="https://gateway.futureagi.com",
     config=GatewayConfig(
         retry=RetryConfig(
             max_retries=3,
-            on_status_codes=[429, 500, 502, 503, 504],
+            on_status_codes=[500, 502, 503, 504],
             backoff_factor=0.5,
         ),
     ),
@@ -189,21 +192,48 @@ response = client.chat.completions.create(
 
 <Tab title="Python (OpenAI SDK)">
 
-The OpenAI SDK has built-in retry logic with exponential backoff:
+Turn off the OpenAI SDK's built-in retries so a `429` is not retried based on status alone. This loop retries transient server errors up to three times and passes `429` responses to the caller. To handle a `429`, use the code and `Retry-After` checks in [Retry logic](/docs/command-center/features/rate-limiting#retry-logic).
 
 ```python
-from openai import OpenAI
+import os
+import time
+from datetime import timezone
+from email.utils import parsedate_to_datetime
+from openai import InternalServerError, OpenAI
+
+def retry_delay(value, fallback):
+    value = (value or "").strip()
+    if value.isascii() and value.isdigit():
+        return int(value)
+    try:
+        deadline = parsedate_to_datetime(value)
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=timezone.utc)
+        return max(0, deadline.timestamp() - time.time())
+    except (TypeError, ValueError, OverflowError, OSError):
+        return fallback
 
 client = OpenAI(
     base_url="https://gateway.futureagi.com/v1",
-    api_key="sk-agentcc-your-key",
-    max_retries=3,  # built-in retry with backoff
+    api_key=os.environ["AGENTCC_API_KEY"],
+    max_retries=0,
 )
 
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello"}],
-)
+for attempt in range(4):
+    try:
+        response = client.chat.completions.create(
+            model="gpt-4o",
+            messages=[{"role": "user", "content": "Hello"}],
+        )
+        break
+    except InternalServerError as error:
+        if (
+            error.status_code not in (500, 502, 503, 504)
+            or error.response.headers.get("x-should-retry") == "false"
+            or attempt == 3
+        ):
+            raise
+        time.sleep(retry_delay(error.response.headers.get("Retry-After"), 2 ** attempt))
 ```
 
 </Tab>
@@ -211,6 +241,7 @@ response = client.chat.completions.create(
 <Tab title="Python (manual)">
 
 ```python
+import os
 import time
 import requests
 
@@ -219,7 +250,7 @@ def call_with_retry(max_attempts=4):
         response = requests.post(
             "https://gateway.futureagi.com/v1/chat/completions",
             headers={
-                "Authorization": "Bearer sk-agentcc-your-key",
+                "Authorization": f"Bearer {os.environ['AGENTCC_API_KEY']}",
                 "Content-Type": "application/json",
             },
             json={
@@ -231,7 +262,9 @@ def call_with_retry(max_attempts=4):
         if response.status_code == 200:
             return response.json()
 
-        if response.status_code in (429, 500, 502, 503, 504):
+        # A 429 is raised below; to retry rate-limit refusals by "code",
+        # use the handler in Retry logic on the rate limiting page
+        if response.status_code in (500, 502, 503, 504):
             if attempt < max_attempts - 1:
                 wait = min(2 ** attempt, 30)  # 1s, 2s, 4s, capped at 30s
                 print(f"Attempt {attempt + 1} failed ({response.status_code}), retrying in {wait}s")
@@ -256,7 +289,7 @@ def call_with_retry(max_attempts=4):
 | 401 | No | Bad credentials, fix the API key |
 | 403 | No | Blocked by guardrail or RBAC |
 | 404 | No | Model not found, fix the model name |
-| 429 | Yes | Rate limit, back off and retry |
+| 429 | Only `rate_limit_exceeded` or `token_rate_limit_exceeded` | Rate limit: retry after `Retry-After`. Surface budget, quota and usage-pause refusals without retrying. A budget or quota with a reset period can reset without a configuration change. See [Retry logic](/docs/command-center/features/rate-limiting#retry-logic) |
 | 500 | Yes | Internal error, may be transient |
 | 502 | Yes | Provider error, may recover |
 | 503 | Yes | Service unavailable, may recover |
@@ -286,7 +319,7 @@ try:
         messages=[{"role": "user", "content": "Hello"}],
     )
 except RateLimitError:
-    print("Rate limited, back off and retry")
+    print("429: read the error code before retrying; retry only a rate limit")
 except AuthenticationError:
     print("Bad API key")
 except APIStatusError as e:
