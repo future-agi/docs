@@ -1,0 +1,128 @@
+---
+title: "Async trainer SDK"
+description: "Run concurrent training episodes against Future AGI environments with fi.alk.trainer_async and plug into TRL, veRL, or Tinker"
+---
+
+The **async trainer SDK** (`fi.alk.trainer_async`) and **trainer adapters** (`fi.alk.trainer_adapters`) let reinforcement learning frameworks run concurrent training episodes against [environments](/docs/environments/concepts/understanding-environments) without leaking sandboxes or turning ungraded failures into `0.0` rewards.
+
+<Note>
+Use an `rl_trainer` key from [API keys](/docs/admin-settings/api-keys) (`FI_API_KEY` and `FI_SECRET_KEY`). Training endpoints only serve `split="train"`; passing `split="test"` raises `TrainerError` (`403 test_split_refused`). To score held-out tasks, use [Blind test evaluations](/docs/environments/guides/blind-test-evaluations).
+</Note>
+
+## Install the SDK and optional adapter extras
+
+Install `agent-learning-kit` with the extra for your trainer (`trainer-trl`, `trainer-verl`, or `trainer-tinker`):
+
+```bash
+pip install "agent-learning-kit[trainer-trl]"
+# or trainer-verl / trainer-tinker
+```
+
+Importing `fi.alk.trainer_adapters.verl` or `fi.alk.trainer_adapters.tinker` without its extra raises an `ImportError` naming the exact extra to install.
+
+## Run an async episode (`fi.alk.trainer_async`)
+
+`async_tasks` lists task handles in the `train` split, and `async_episode` opens one isolated sandbox session, runs a background `/ping` keepalive loop, and guarantees cleanup via a shielded release path even if the `asyncio.Task` is cancelled mid-episode.
+
+<CodeGroup titles={["Python"]}>
+
+```python
+import asyncio
+from fi.alk.trainer_async import async_episode, async_tasks
+
+async def run_one() -> None:
+    tasks = await async_tasks("retail@retail_base", split="train")
+    async with async_episode(
+        "retail@retail_base",
+        split="train",
+        index=0,
+        keepalive_seconds=60.0,
+    ) as ep:
+        system_prompt = await ep.prompt()
+        available_tools = await ep.tools()
+        # Drive your policy with ep.say(...) / ep.call("tool_name", **args)
+        result = await ep.finish()
+        print(result.usable, result.graded, result.reward, result.sub_goals)
+
+asyncio.run(run_one())
+```
+
+</CodeGroup>
+
+Exiting the `async with` block without calling `ep.finish()` or cancelling the task still triggers `/delete_session`, and ungraded episodes report `usable=False` (`subgoal_mean(result)` returns `None` rather than `0.0`). Both `ep.call(tool, /, **arguments)` and its sync counterpart take `tool` as a positional-only parameter so tool payloads containing a `tool` key never collide; the call's action ID is internal and cannot be set via `call()`'s keyword arguments.
+
+## Plug into TRL, veRL, or Tinker (`fi.alk.trainer_adapters`)
+
+<Mermaid chart={`
+%%{init: {"flowchart": {"curve": "basis", "rankSpacing": 46, "nodeSpacing": 36, "padding": 16}}}%%
+flowchart TD
+    accTitle: How async trainer adapters route episodes
+    accDescr: Trainer batches pass through a local session limiter of up to 12 concurrent training sessions, run async episodes on the train split, return graded rewards, drop ungraded or lost episodes with zero advantage, and halt on auth, split, or cancelled errors.
+    A["Trainer batch<br/>(TRL / veRL / Tinker)"] --> G["Local session limiter (12)<br/>(up to 12 concurrent training sessions)"]
+    G --> E["async_episode<br/>(split=train)"]
+    E -->|"graded"| R["subgoal_mean / reward"]
+    E -->|"ungraded / expired / lost"| D["Dropped<br/>(masked 0 advantage)"]
+    E -->|"auth, split, or cancelled error"| S(["RunStopped / TrainerError<br/>(halt training)"])
+`} />
+
+All three adapters share the same failure and concurrency rules:
+
+| Adapter module | Main entry points | Concurrency & error behavior |
+|---|---|---|
+| `fi.alk.trainer_adapters.trl` | `train_dataset`, `environment_factory` | `SessionGate.for_process(12)` raises `TrainerError(code="max_concurrent_sessions_exceeded")` immediately on a 13th concurrent claim (`gate.claim()`); `get_reward()` re-raises fatal tool-call errors |
+| `fi.alk.trainer_adapters.verl` | `FutureAgiAgentLoop` (`"futureagi"`), `register_verl`, `AGENT_LOOP_CONFIG_PATH`, `compute_fi_grpo_advantage` (`"fi_grpo"`) | Splits the 12-session process cap across workers and waits for a free slot (`gate.slot()`), takes `reward_fn` as a `FutureAgiAgentLoop` constructor arg/attribute, fails fast unless `algorithm.adv_estimator=fi_grpo`, and strips `<think>` / `<tool_call>` markup in `speech_tool` mode |
+| `fi.alk.trainer_adapters.tinker` | `FutureAgiMessageEnv`, `FutureAgiEnvGroupBuilder`, `group_builders` | Waits for a free slot (`gate.slot()`), passes `system_prompt=` to `create_conversation_prefix_with_tools`, sends simulated person replies as `"user"`, strips `<think>` / `<tool_call>` markup, and cleans up all group sessions on truncation |
+
+### veRL 0.9.0 and Tinker configuration
+
+For **veRL 0.9.0**, register the loop and advantage estimator in Ray workers (the leading `+` is required in Hydra) and point Hydra at `AGENT_LOOP_CONFIG_PATH` (the bundled `agent_loop_config.yaml`). `FutureAgiAgentLoop` fails fast unless `algorithm.adv_estimator=fi_grpo`, leaves `response_logprobs=None` when omitted, and supports conversational `speech_tool` and `reward_fn` rollouts:
+
+```bash
++ray_kwargs.ray_init.runtime_env.worker_process_setup_hook=fi.alk.trainer_adapters.verl.register_verl \
+default_agent_loop=futureagi \
+algorithm.adv_estimator=fi_grpo
+```
+
+For **Tinker**, `FutureAgiMessageEnv` passes `system_prompt=` to `renderer.create_conversation_prefix_with_tools(...)`, feeds simulated person replies back as `"user"` messages, and strips reasoning (`<think>`) and unparsed `<tool_call>` markup before forwarding plain text to `speech_tool`.
+
+### Classify failures and inspect task difficulty
+
+Use `classify(error, gate=gate)` to separate transient episode losses from fatal run errors, and `difficulty_report(attempts)` to track per-task pass rates across a batch. Transient mid-flight network errors and uncoded `500`/`502`/`503`/`504` responses drop as `Dropped("transport_error")`, bounded by `SessionGate`'s consecutive-drop breaker (`TrainerError` with `code="consecutive_drops_exceeded"`). Configuration errors (including missing API keys, which raise `RuntimeError`), TLS/SSL, `400`/`401`/`403`/`404` errors, and coded `503 rl_admissions_closed` are not dropped: `classify()` re-raises unrecognized errors unchanged (and raises `RunStopped` on `410 session_cancelled` or `TrainerError` on connect-phase failures):
+
+<CodeGroup titles={["Python"]}>
+
+```python
+from fi.alk.trainer import EpisodeResult, TrainerError
+from fi.alk.trainer_adapters import Dropped, RunStopped, classify, difficulty_report, subgoal_mean
+
+# 1. Partial credit vs ungraded
+partial = subgoal_mean(EpisodeResult(reward=0.5, graded=True, status="completed", sub_goals={"g1": True, "g2": False}))  # 0.5
+ungraded = subgoal_mean(EpisodeResult(reward=0.0, graded=False, status="ungraded", sub_goals={}))  # None
+
+# 2. Fatal vs droppable errors
+try:
+    dropped = classify(TrainerError("expired", status=410, code="session_expired"))  # Dropped('session_expired')
+except (RunStopped, TrainerError):
+    raise  # 401/403/test_split_refused or 410 session_cancelled stops the run
+
+# 3. Hardest-first difficulty report (ungraded attempts count in attempts, not pass_rate)
+report = difficulty_report([
+    ("task-a", EpisodeResult(reward=0.0, graded=True, status="completed")),
+    ("task-a", EpisodeResult(reward=None, graded=False, status="ungraded")),
+])
+```
+
+</CodeGroup>
+
+`difficulty_report` sorts tasks hardest-first and flags tasks where every graded attempt failed (`too_hard`), every graded attempt passed (`too_easy`), or no attempts were graded (`no_graded_attempts`):
+
+```text
+task=task-a  attempts=2  graded=1  passed=0  pass_rate=0.0  flag=too_hard
+```
+
+## Dive deeper
+
+- [Blind test evaluations](/docs/environments/guides/blind-test-evaluations): score checkpoints against held-out test tasks without exposing task prompts or judge criteria
+- [Build an environment](/docs/environments/guides/build-an-environment): build, seed, and verify a simulated environment before starting training runs
+- [Contracts](/docs/environments/concepts/contracts): review the rules, tools, and boundaries enforced across your environment
+- [Scenarios & Trials](/docs/environments/concepts/scenarios-and-trials): understand how train and test splits organize scenarios and grading checks

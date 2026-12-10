@@ -1019,6 +1019,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
               { title: 'Manage agent versions', href: '/docs/environments/guides/manage-agent-versions' },
               { title: 'Sync a hosted agent', href: '/docs/environments/guides/sync-a-hosted-agent' },
+              { title: 'Blind test evaluations', href: '/docs/environments/guides/blind-test-evaluations' },
             ]
           },
           {
@@ -1029,6 +1030,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Public benchmark catalog', href: '/docs/environments/reference/public-benchmark-catalog' },
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
+              { title: 'RL API', href: '/docs/environments/reference/rl-api' },
               { title: 'Scenarios API', href: '/docs/environments/reference/scenarios-api' },
               { title: 'Evidence imports API', href: '/docs/environments/reference/evidence-imports-api' },
               { title: 'Public benchmarks API', href: '/docs/environments/reference/public-benchmarks-api' },
@@ -1255,6 +1257,7 @@ export const tabNavigation: NavTab[] = [
         items: [
           { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
           { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
+          { title: 'Async trainer SDK', href: '/docs/sdk/agent-learning-kit/async-trainer-sdk' },
         ]
       },
       {
@@ -1415,6 +1418,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Environments', href: '/docs/cli/environments' },
               { title: 'Scenarios, suites and personas', href: '/docs/cli/scenarios-suites-and-personas' },
               { title: 'Runs', href: '/docs/cli/runs' },
+              { title: 'RL', href: '/docs/cli/rl' },
               { title: 'Epoch', href: '/docs/cli/epoch' },
               { title: 'Actors and evaluations', href: '/docs/cli/actors-and-evaluations' },
             ]
