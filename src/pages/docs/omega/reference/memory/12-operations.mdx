@@ -41,7 +41,7 @@ assumes they do will be wrong about the thing that matters.**
 
 | | Record store (`packages/memory/src/stores/memory.ts`) | Event log (`packages/memory/src/event-log/`) |
 | --- | --- | --- |
-| On disk | one pretty-printed JSON document | append-only JSONL, one event per line |
+| On disk | one AES-256-GCM sealed envelope of the JSON document (plus `<file>.key` mode `0600` or `OMEGA_MEMORY_FILE_KEY`; `{ encryption: false }` writes plain JSON) | append-only JSONL, one event per line |
 | Write unit | the **whole document**, every time | one line |
 | Atomic visibility | yes — temp file + `rename` under a lock | yes — one `O_APPEND` `write` |
 | `fsync` | **never** (`grep -rn "fsync" memory.ts memory-file-lock.ts` → no matches, exit 1) | **yes, by default** |
@@ -875,10 +875,10 @@ things and by TTLs the writer chose to set. §12.6 is what that costs.
 
 ### What a record costs on disk
 
-Written through the real write path, 1 000 records:
+Written through the real write path, 1 000 records (serialized JSON payload size measured on `2026-07-29`; in v1.0.0 default mode, `FileMemoryStore` encrypts this serialized JSON payload with AES-256-GCM before writing to disk, adding a fixed envelope header/tag and base64 ciphertext overhead alongside `<file>.key`):
 
 ```
-1000 records written through the real write path
+1000 records written through the real write path (serialized JSON payload before AES-256-GCM sealing)
   document           : 965671 bytes
   records array      : 272791 bytes (28.2%)  -> 273 bytes/record
   operations array   : 445791 bytes (46.2%)  -> 446 bytes/operation, 1000 operations
@@ -886,25 +886,24 @@ Written through the real write path, 1 000 records:
 
 Three numbers, three surprises.
 
-**A record is ~273 bytes but costs ~966 bytes of document.** The audit chain is
+**A record is ~273 bytes but costs ~966 bytes of serialized document (and ~1.33× that on disk once AES-256-GCM sealed).** The audit chain is
 **larger than the data**: every mutation appends a `MemoryOperation` carrying the
 full `after` image, so the operations array is 1.6× the records array. That is a
 deliberate governance choice — the operations array *is* the audit chain, and
 trimming it would soften governance — but it means **your memory store is
 roughly two-thirds audit log by volume**, and you should size for that.
 
-**Indentation costs a quarter of every write.** The document is written with
+**Indentation costs a quarter of every serialized payload.** Before sealing (or directly on disk when opting out with `{ encryption: false }`), the document is formatted with
 `JSON.stringify(document, null, 2)`:
 
 ```
-on disk (pretty-printed, 2-space): 965871 bytes
-the same document, compact       : 718843 bytes
-indentation costs                : 247028 bytes (25.6% of every write)
+serialized JSON (pretty-printed, 2-space): 965871 bytes
+the same document, compact               : 718843 bytes
+indentation costs                        : 247028 bytes (25.6% of the serialized payload)
 ```
 
-Since every write rewrites the whole document, that 25.6% is paid on **every
-single `put()`**, not once. It buys a diffable, greppable, hand-inspectable file —
-which, given §12.3's warning about hand editing, is a trade worth arguing about.
+Since every write rewrites (and re-seals, by default) the whole document, that 25.6% is paid on **every
+single `put()`**, not once. When `{ encryption: false }` is explicitly passed, it produces a diffable, greppable file — under default v1.0.0 encryption, the file on disk is sealed ciphertext, so use `omega memory list` / `omega memory operations` (with `<file>.key` or `OMEGA_MEMORY_FILE_KEY`) rather than inspecting raw file bytes.
 
 **Deleting does not reclaim.**
 
