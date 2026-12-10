@@ -22,7 +22,7 @@ Standalone and Distributed read their settings from one `.env` file in the repos
 | Send traces from SDKs on other machines | A reverse proxy in front of port 4318, and `FI_COLLECTOR_PUBLIC_URL`. See [Public URLs](/docs/self-hosting/configuration/environment#public-urls). |
 | Send invites and password resets by email | `MAILGUN_API_KEY`, `MAILGUN_SENDER_DOMAIN`, `DEFAULT_FROM_EMAIL`, optionally `DEFAULT_REPLY_TO_EMAIL`. See [Email](/docs/self-hosting/configuration/environment#email). |
 | Stop sending deployment telemetry | `FUTURE_AGI_TELEMETRY_DISABLED=true`, or install with `./bin/install --no-telemetry`. See [Telemetry](/docs/self-hosting/configuration/telemetry). |
-| Isolate code evals from each other on Standalone | `COMPOSE_PROFILES=sandbox`. See [Profiles](/docs/self-hosting/configuration/profiles). |
+| Add embedding model serving on Standalone | `COMPOSE_PROFILES=ml`. See [Profiles](/docs/self-hosting/configuration/profiles). |
 | Use a model server on your network, such as Ollama or vLLM, added in the UI | `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS=true`. See [LLM providers](/docs/self-hosting/configuration/environment#llm-providers). |
 | Pin image versions | `FUTURE_AGI_VERSION`, and on Distributed the other image tags. See [Image versions](/docs/self-hosting/configuration/environment#image-versions). |
 | Start the stack with plain `docker compose`, without the installer | Every key in [Secrets the installer generates](/docs/self-hosting/configuration/environment#secrets-the-installer-generates) |
@@ -48,19 +48,28 @@ A few rules follow from that:
 
 ## Secrets the installer generates
 
-On a fresh install (no volumes of this Compose project yet), `./bin/install` fills every key below that is empty or still a `CHANGEME-` placeholder with a random value and writes it to `.env`. On any install it also fills `INTEGRATION_ENCRYPTION_KEY`, `AGENTCC_WEBHOOK_SECRET` and, on Standalone, `REDIS_PASSWORD` while they are unset. The installer never changes a value that is already set.
+On a fresh install (no volumes of this Compose project yet), `./bin/install` fills every fresh-install secret below that is empty, a `CHANGEME-` placeholder, or a published default with a random 64-character hex value (`openssl rand -hex 32`) and writes it to `.env`. On any install (fresh or existing), it also fills or rotates the per-start/safe-to-fill secrets below whenever they are unset or still set to a published default. The installer never overwrites an operator-set secret.
 
 | Key | Generated on | Protects | If you change it |
 |---|---|---|---|
 | `SECRET_KEY` | Fresh install | Logins, tokens and password-reset links | Everyone is signed out |
 | `PG_PASSWORD` | Fresh install | Postgres | Written into the Postgres volume on the first start. A later change gives `password authentication failed` until you restore the old value or wipe the volume. |
-| `MINIO_ROOT_PASSWORD` | Fresh install | Object storage: datasets, exports, media. Compose derives `S3_SECRET_KEY` from it. | Takes effect on the next `docker compose up -d` |
+| `MINIO_ROOT_PASSWORD` | Fresh install | Object storage: datasets, exports, media. Compose derives `S3_SECRET_KEY` from it (and aligns `S3_SECRET_KEY` if still `CHANGEME-*`). | Takes effect on the next `docker compose up -d` |
 | `AGENTCC_INTERNAL_API_KEY` | Fresh install | Calls from the app to the LLM gateway, and through it your provider keys | Takes effect on the next `docker compose up -d` |
-| `AGENTCC_ADMIN_TOKEN` | Fresh install | The gateway's admin API. The gateway also sends it when it loads keys from the app. | Takes effect on the next `docker compose up -d` |
 | `CH_PASSWORD` | Fresh install | ClickHouse's `default` user. Empty means no password, and code evals can then read and change every trace. No `<`, `>` or `&`. | See the warning below |
-| `INTEGRATION_ENCRYPTION_KEY` | Any install, when unset | Stored integration credentials (a Fernet key) | Credentials saved with the old key cannot be decrypted, and those integrations must be connected again |
+| `CODE_EXECUTOR_API_TOKEN` | Any install, when unset | Shared bearer token between the app and `code-executor` (must be at least 32 characters). Left unset or shorter on a manual install, `code-executor` stays unhealthy and refuses every code eval with `503 API_TOKEN_UNSET`. | Takes effect on the next `docker compose up -d` |
+| `FI_API_SECRET_PEPPER` | Any install (rotated when unset or published default) | Server-side pepper for hashing Future AGI API keys. When rotated, the previous value is moved to `FI_API_SECRET_PEPPERS_RETIRED` so existing keys still verify. | Keep the previous value in `FI_API_SECRET_PEPPERS_RETIRED` so existing API keys remain valid |
+| `FI_COLLECTOR_MEDIA_SECRET` | Any install, when unset or published default | Authenticates span media offload calls from `fi-collector` to the app's media route | Takes effect on the next `docker compose up -d` |
+| `AGENTCC_MCP_STATE_KEYS` | Any install, when unset | Comma-separated raw UTF-8 signing keys (at least 32 bytes each) for LLM gateway MCP OAuth state | Active MCP OAuth flows in progress fail; takes effect on the next `docker compose up -d` |
+| `OMEGA_HUB_CHECKER_TOKEN` | Any install, when unset | Shared authentication token between the app and the Omega Hub checker | Takes effect on the next `docker compose up -d` |
+| `AGENTCC_ADMIN_TOKEN` | Any install, when unset or published default | The gateway's admin API. The gateway also sends it when it loads keys from the app, and refuses to start on the published default. | Takes effect on the next `docker compose up -d` |
 | `AGENTCC_WEBHOOK_SECRET` | Any install, when unset | The request logs the gateway sends to the app. Left empty on Distributed, the app refuses them and the gateway's logs and analytics stay empty. | Takes effect on the next `docker compose up -d` |
-| `REDIS_PASSWORD` | Any Standalone install, when unset | The Redis inside the `app` container, which code evals can reach. Only letters, digits and `-` `_` `.` `~`: anything else stops the container at start. | Takes effect on the next `docker compose up -d` |
+| `INTEGRATION_ENCRYPTION_KEY` | Any install, when unset | Stored integration credentials (a Fernet key). Adopted automatically from the `app-data` volume if Standalone created one earlier. | Credentials saved with the old key cannot be decrypted, and those integrations must be connected again |
+| `REDIS_PASSWORD` | Any install (Standalone & Distributed), when unset or published default | Redis authentication (`--requirepass`) for cache, locks, and gateway rate limits. Only letters, digits and `-` `_` `.` `~`: anything else stops the container at start. | Takes effect on the next `docker compose up -d` |
+| `PROPERTY_CATALOG_API_PASSWORD` | Any install, when unset or published default | ClickHouse password for the `observed_catalog_reader` user (reset by bootstrap on every start) | Takes effect on the next `docker compose up -d` |
+| `PROPERTY_CATALOG_CONSUMER_PASSWORD` | Any install, when unset or published default | ClickHouse password for the `observed_catalog_writer` user (reset by bootstrap on every start) | Takes effect on the next `docker compose up -d` |
+| `PEERDB_CATALOG_PASSWORD`, `PEERDB_MINIO_ROOT_PASSWORD` | Fresh Distributed install | PeerDB catalog database and staging MinIO credentials (Distributed only) | Written on first Distributed start; keep in sync with PeerDB volumes |
+| `PEERDB_SERVER_PASSWORD`, `PEERDB_UI_PASSWORD`, `PEERDB_UI_NEXTAUTH_SECRET` | Any Distributed install, when unset or published default | PeerDB server password, PeerDB UI sign-in password, and UI session secret (Distributed only) | Takes effect on the next `docker compose up -d` (signs out active PeerDB UI sessions) |
 
 <Warning>
 Set `PG_PASSWORD` and `CH_PASSWORD` before the first start and keep them. Postgres stores its password in its volume on the first start. On an existing install, `./bin/install` stops whenever `CH_PASSWORD` (in `.env` or exported in your shell) differs from the password ClickHouse runs with, which `docker compose exec clickhouse printenv CLICKHOUSE_PASSWORD` prints: set it back, or re-run with `--force` once you mean the change. On Distributed a new `CH_PASSWORD` also stops the Postgres to ClickHouse sync until PeerDB's `ch_dest` peer carries it, and removing a ClickHouse password is not supported. Keep `INTEGRATION_ENCRYPTION_KEY` as well: without the key they were saved with, stored integration credentials cannot be decrypted.
@@ -92,7 +101,7 @@ python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).de
 Keep the `COMPOSE_FILE` line on a Distributed install. Without it, every plain `docker compose` command, such as `docker compose up -d` after a `.env` change or an upgrade, uses Standalone's `docker-compose.yml` against the Distributed data. Only `./bin/install` recognises a Distributed install by its volumes and writes the line back, so if the line is gone, run `./bin/install` or add `COMPOSE_FILE=docker-compose.distributed.yml` to `.env` before any other `docker compose` command. [Upgrading older installs](/docs/self-hosting/production/upgrades-rollback#upgrading-older-installs) describes what goes wrong and how to recover. The only time to delete the line is a switch to Standalone after wiping the data: see [Switch setups](/docs/self-hosting/installation#switch-setups).
 </Warning>
 
-`COMPOSE_PROFILES` is yours to set; the installer only reads it. It turns on optional services: `ml` and `sandbox` on Standalone; `all`, `workers`, `observability` and `peerdb` on Distributed. See [Profiles](/docs/self-hosting/configuration/profiles).
+`COMPOSE_PROFILES` is yours to set; the installer only reads it. It turns on optional services: `ml` and `hub` on Standalone; `all`, `workers`, `observability` and `peerdb` on Distributed. See [Profiles](/docs/self-hosting/configuration/profiles).
 
 ## LLM providers
 
@@ -185,7 +194,7 @@ Deployment telemetry is on by default. Set `FUTURE_AGI_TELEMETRY_DISABLED=true` 
 | `FRONTEND_VERSION`, `AGENTCC_GATEWAY_VERSION` | `latest` | Distributed: the UI and the LLM gateway |
 | `FI_COLLECTOR_VERSION` | `local`: built from `./fi-collector` | Distributed: the trace collector |
 | `SERVING_VERSION` | `latest` | The embedding model server (Standalone's `ml` profile, and Distributed). The image runs PyTorch on the CPU. On a host with an NVIDIA GPU, `vX.Y.Z-gpu` (or `latest-gpu`) selects the CUDA build, `linux/amd64` only, and the container also needs the GPU: see [ml: model serving](/docs/self-hosting/configuration/profiles#ml-model-serving). On Distributed, list that override in `COMPOSE_FILE`. |
-| `CODE_EXECUTOR_VERSION` | `latest` | The code executor (Standalone's `sandbox` profile, and Distributed) |
+| `CODE_EXECUTOR_VERSION` | `latest` | The code executor (runs by default in Standalone and Distributed) |
 | `SIMULATION_RUNNER_VERSION` | `latest` | Distributed: the simulation runner |
 
 Pin a release on any install others rely on, never `latest` or `local`. To upgrade or roll back, change the tag, then run `docker compose pull` and `docker compose up -d`. See [Upgrades & rollback](/docs/self-hosting/production/upgrades-rollback). On an install made before Standalone became the default, run `./bin/install` after `git pull` instead, or first make sure `.env` holds `COMPOSE_FILE=docker-compose.distributed.yml`: see [Upgrading older installs](/docs/self-hosting/production/upgrades-rollback#upgrading-older-installs).
