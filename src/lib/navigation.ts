@@ -983,6 +983,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
               { title: 'Run outbound calls and voicemail cases', href: '/docs/environments/guides/outbound-voice' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
+              { title: 'Compare runs', href: '/docs/environments/guides/compare-runs' },
               { title: 'Ask about a run', href: '/docs/environments/guides/ask-about-a-run' },
               { title: 'Trace an Environment call', href: '/docs/environments/guides/trace-an-agent-run' },
               { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
