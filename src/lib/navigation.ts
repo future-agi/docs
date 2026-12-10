@@ -48,6 +48,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Bring your data in',
             items: [
               { title: 'Send your first trace', href: '/docs/get-started/send-your-first-trace' },
+              { title: 'Set up observability', href: '/docs/quickstart/setup-observability' },
               { title: 'Route your first LLM request', href: '/docs/get-started/route-your-first-llm-request' },
               { title: 'Run your first environment', href: '/docs/get-started/run-your-first-environment' },
               { title: 'Connect no-code agents', href: '/docs/get-started/connect-no-code-agents' },
@@ -212,6 +213,7 @@ export const tabNavigation: NavTab[] = [
         icon: 'server',
         items: [
           { title: 'Agent Command Center', href: '/docs/command-center' },
+          { title: 'Quickstart', href: '/docs/command-center/quickstart' },
           {
             title: 'Concepts',
             items: [
@@ -219,6 +221,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Virtual keys & access control', href: '/docs/command-center/concepts/virtual-keys' },
               { title: 'Configuration', href: '/docs/command-center/concepts/configuration' },
               { title: 'Platform integration', href: '/docs/command-center/concepts/platform-integration' },
+              { title: 'API reference', href: '/docs/command-center/concepts/api-reference' },
             ]
           },
           {
@@ -268,6 +271,7 @@ export const tabNavigation: NavTab[] = [
                 items: [
                   { title: 'Caching', href: '/docs/command-center/features/caching' },
                   { title: 'Rate limiting', href: '/docs/command-center/features/rate-limiting' },
+                  { title: 'Streaming', href: '/docs/command-center/features/streaming' },
                 ]
               },
               {
@@ -326,6 +330,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Guides',
             items: [
               { title: 'Create a dataset', href: '/docs/dataset/guides/create-a-dataset' },
+              { title: 'Generate synthetic data', href: '/docs/quickstart/generate-synthetic-data' },
               { title: 'Add rows', href: '/docs/dataset/guides/add-rows' },
               { title: 'Add columns', href: '/docs/dataset/guides/add-columns' },
               { title: 'Run a prompt on every row', href: '/docs/dataset/guides/run-a-prompt-on-every-row' },
@@ -682,6 +687,9 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Display options', href: '/docs/observe/guides/explore-dashboard/display-options' },
                 ]
               },
+              { title: 'Explore sessions & users', href: '/docs/observe/features/session' },
+              { title: 'User dashboard', href: '/docs/observe/features/users' },
+              { title: 'Dashboards', href: '/docs/observe/features/dashboard' },
               { title: 'Buffer bursty trace traffic', href: '/docs/observe/guides/buffer-bursty-traces' },
               { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
@@ -698,6 +706,8 @@ export const tabNavigation: NavTab[] = [
               { title: 'Filters', href: '/docs/observe/reference/filters' },
               { title: 'Export and endpoints', href: '/docs/observe/reference/export-formats' },
               { title: 'OTLP ingestion contract', href: '/docs/observe/reference/otlp-ingestion' },
+              { title: 'Alerts & webhooks', href: '/docs/observe/features/alerts' },
+              { title: 'Eval tasks reference', href: '/docs/observe/features/evals' },
               { title: 'traceAI', href: '/docs/observe/concepts/traceai' },
             ]
           },
@@ -1217,6 +1227,7 @@ export const tabNavigation: NavTab[] = [
         items: [
           { title: 'Overview', href: '/docs/sdk/evals' },
           { title: 'Running Evaluations', href: '/docs/sdk/evals/evaluate' },
+          { title: 'Evaluation inputs', href: '/docs/sdk/testcase' },
           { title: 'Saved Runs and Regression Tests', href: '/docs/sdk/agent-learning-kit/eval-suites' },
           { title: 'AutoEval', href: '/docs/sdk/evals/autoeval' },
           { title: 'LLM-as-Judge', href: '/docs/sdk/evals/llm-judge' },
@@ -1284,7 +1295,6 @@ export const tabNavigation: NavTab[] = [
         group: 'Simulation',
         icon: 'play',
         items: [
-          { title: 'Overview', href: '/docs/sdk/simulate' },
           { title: 'Change and re-test an environment', href: '/docs/sdk/simulate/change-and-re-test-an-environment' },
         ]
       },
