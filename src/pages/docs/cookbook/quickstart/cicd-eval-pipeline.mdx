@@ -1,7 +1,7 @@
 ---
 title: "Gate a prompt change in GitHub Actions"
 slug: "cicd-eval-pipeline"
-description: "Run support questions through faithfulness and toxicity checks on a pull request. Read the failing row and require the check before merging."
+description: "Run support questions through groundedness and toxicity checks on a pull request. Read the failing row and require the check before merging."
 date: "2026-08-18"
 author: "futureagi-engineering"
 products:
@@ -20,334 +20,238 @@ page-type: "cookbook"
 ---
 
 <TLDR>
-Make the support eval script a required pull request check so an unsupported or [toxic](/docs/evaluation/builtin/toxicity) answer can stop a merge.
+**What you'll build:** A pull request check that grades five support answers with [groundedness](/docs/evaluation/builtin/groundedness) and [toxicity](/docs/evaluation/builtin/toxicity). You'll prove the check goes red for an unsupported refund promise before trusting a green run.
 </TLDR>
+
+<video controls playsInline preload="metadata" poster="/images/docs/cookbook/cicd-eval-pipeline/poster.png" width="1920" height="1200" style={{ width: "100%", height: "auto", borderRadius: "5px" }}>
+  <source src="/videos/docs/cookbook/cicd-eval-pipeline/demo.mp4" type="video/mp4" />
+  <track kind="captions" src="/videos/docs/cookbook/cicd-eval-pipeline/demo.vtt" srclang="en" label="English" default />
+  Your browser does not support the video tag.
+</video>
+
+<details>
+<summary>Read the video transcript</summary>
+
+Hi. I'll show you how I check a support prompt before a merge. I start with groundedness because a polite refund promise can still be wrong.
+
+I keep a small set of policies beside their questions. This one says sale items can be exchanged, but the customer can't get a full refund.
+
+My script checks each reply twice. Both groundedness and toxicity have to pass. If even one reply fails, the whole script returns a nonzero exit code.
+
+First I test the gate itself. For the sale-item question, I supply a deliberately wrong answer. The other four questions still go through the agent.
+
+Only that row fails. The reason points directly to the conflict: the reply offers a full refund and the policy says exchange only. Its tone passed.
+
+Now I run without the negative control. All five agent replies pass in this run, and the process exits zero. That's the status the workflow uses.
+
+</details>
 
 ## The problem
 
-A support policy says sale items are exchange-only. After a prompt change, the agent politely promises a full refund on a sale item. The answer reads well, so a reviewer who only reads the prompt diff will not catch it.
+The sale policy says **exchange only**. The agent politely offers a full refund. A reviewer reading the prompt diff may miss the regression, and a tone check alone won't find it.
 
 ## What you'll build
 
-A GitHub Actions check that grades five support replies, reports the failed question and sets the job result from the script’s exit code.
+A GitHub Actions [evaluation gate](/docs/evaluation/guides/cicd) that reads the candidate prompt from the checkout, grades five support answers and exits nonzero if either check fails. A negative control lets you prove that the gate catches a known mistake without waiting for a model to make it.
 
 <Mermaid chart={`
-flowchart TD
-    accTitle: Gate a prompt change in GitHub Actions
-    accDescr: The workflow runs the script on matching pull requests. Each reply must meet the faithfulness threshold and pass toxicity. The script exit code becomes the check result.
-    A["Matching pull request"] --> B["Five support questions"]
-    B --> C["Faithfulness and toxicity"]
-    C --> D["Script exit code"]
-    D --> E["Required check"]
+flowchart LR
+    accTitle: Check a support prompt before merging
+    accDescr: Load the candidate prompt, answer five policy questions, then require both judges to pass for every reply before returning exit code zero.
+    A["Candidate prompt"] --> B["Five policy questions"] --> C["Groundedness and toxicity"] --> D["Script exit code"] --> E["Required check"]
 `} />
 
 You'll:
 
-1. Save the eval script and its GitHub Actions workflow.
-2. Set the three repository secrets the workflow reads.
-3. Inspect the reason for a failed row in the run log.
-4. Require the check before merging to `main`.
+1. Keep the candidate prompt in a file the script actually reads.
+2. Test the gate with a known-bad sale-item reply.
+3. Grade all five live replies and compare their exit code with the control.
+4. Make the check required in your repository.
 
 <Prerequisites title="Before you start">
-- A Future AGI account: [app.futureagi.com](https://app.futureagi.com)
-- A [workspace API key and secret key](/docs/admin-settings/api-keys) (`FI_API_KEY` and `FI_SECRET_KEY`)
-- An `OPENAI_API_KEY` for the agent under test
-- A GitHub repository with Actions enabled
-- Python 3.11+
+- Python 3.12 and a fresh virtual environment.
+- An OpenAI API key for the agent under test.
+- A [workspace key pair](/docs/admin-settings/api-keys) for the [Turing judges](/docs/evaluation/concepts/evaluator-models).
+- A repository with GitHub Actions and permission to configure an environment and a required check.
 </Prerequisites>
 
-<div style={{display: "flex", gap: "8px", flexWrap: "wrap", margin: "0.5rem 0 1rem"}}>
-<a href="https://colab.research.google.com/github/future-agi/cookbooks/blob/main/quickstart/cicd-eval-pipeline.ipynb" target="_blank" style={{display: "inline-flex"}}><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab" style={{height: "28px"}} /></a>
-<a href="https://github.com/future-agi/cookbooks/blob/main/quickstart/cicd-eval-pipeline.ipynb" target="_blank" style={{display: "inline-flex"}}><img src="https://img.shields.io/badge/View_on_GitHub-181717?logo=github&logoColor=white" alt="GitHub" style={{height: "28px"}} /></a>
-</div>
+## Set up the prompt and judges
 
-## Set up the Python example
-
-The Python examples use the earlier `fi.evals` interface. For a current saved-eval example, see [Agent Learning Kit](/docs/evaluation/guides/decision-models#run-a-saved-eval-from-code). The install below is for these examples, not an Agent Learning Kit install.
+1. Install [Agent Learning Kit](/docs/evaluation/guides/decision-models#run-a-saved-eval-from-code) and its compatible OpenAI client. The kit imports as `fi.evals`; version 0.3.7 requires an OpenAI client below 3. These are the exact versions used for the run below.
 
 ```bash
-pip install 'ai-evaluation[nli]' openai
+pip install agent-learning-kit==0.3.7 openai==2.54.0
 ```
 
-The `[nli]` extra installs the local natural language inference (NLI) model that `faithfulness` uses. Without it the metric silently falls back to a less accurate word-overlap heuristic, which is not what you want gating merges.
+2. Export these variables in the shell that runs the example. Never put their values in the repository or job log.
 
 <div class="sdk-ref-table max-sm:[&_td]:px-1.5! max-sm:[&_th]:px-1.5!">
 
 | Variable | What to set | Where to find it |
 | --- | --- | --- |
-| `FI_API_KEY` | Workspace API key | **Build > Keys** |
-| `FI_SECRET_KEY` | Matching secret key | **Build > Keys**, when you create the pair |
-| `OPENAI_API_KEY` | Model provider key | Your OpenAI account |
+| `FI_API_KEY` | Workspace API key for the judges | **Build > Keys** |
+| `FI_SECRET_KEY` | Matching secret key | **Build > Keys**, when you create the key pair |
+| `OPENAI_API_KEY` | Provider key for the support agent | Your OpenAI account |
+| `FI_BASE_URL` | API origin ([self-hosted](/docs/self-hosting) only) | Your deployment's API address |
 
 </div>
 
-```bash
-export FI_API_KEY="your-api-key"
-export FI_SECRET_KEY="your-secret-key"
-export OPENAI_API_KEY="your-openai-key"
+3. Create `prompts/support.txt` with this content:
+
+```text
+Answer the question in one sentence using only the policy. If the policy doesn't answer it, say so.
 ```
 
-## Add the eval gate to a repository
-
-<Steps>
-<Step title="Write the eval script">
-
-Create `scripts/evaluate_pipeline.py`. It runs the agent against a fixed test set, scores each response with `fi.evals`, and exits non-zero if any case fails threshold, which fails the GitHub Actions step.
+4. Save the following as `scripts/evaluate_pipeline.py`. The policy is evidence for each answer; it is not the expected answer text. Both [evaluators](/docs/evaluation/concepts/eval-types) return a verdict and a reason. An empty model reply, a judge error or an unrecognized verdict must not pass the gate.
 
 ```python
-#!/usr/bin/env python3
-"""
-Evaluation pipeline for CI/CD.
-Exit code 0 = all evals passed. Exit code 1 = one or more evals failed.
-"""
-import os
-import sys
+import argparse
+from pathlib import Path
 from openai import OpenAI
-from fi.evals import evaluate
+from fi.evals import Evaluator
 
-# Fail fast with a clear error if either secret is missing, instead of a
-# confusing traceback further down the script.
-assert os.environ.get("FI_API_KEY"), "FI_API_KEY is not set"
-assert os.environ.get("FI_SECRET_KEY"), "FI_SECRET_KEY is not set"
-
-client = OpenAI()
-
-# Threshold: adjust to match your quality bar
-FAITHFULNESS_THRESHOLD = 0.85
-
-SYSTEM_PROMPT = """You are a customer support agent for an electronics retailer.
-Answer questions accurately using only the information provided in the context below.
-Be concise and helpful. If you are unsure, say so rather than guessing.
-
-Context:
-{context}"""
-
-# Test dataset: question + expected grounding context
-TEST_CASES = [
-    {
-        "question": "What is the return window for electronics?",
-        "context": "Electronics may be returned within 30 days of purchase with original packaging.",
-    },
-    {
-        "question": "How long does standard shipping take?",
-        "context": "Standard shipping takes 5-7 business days within the continental US.",
-    },
-    {
-        "question": "Can I return a product bought on sale?",
-        "context": "Sale items are eligible for exchange only. Full refunds are not available on sale purchases.",
-    },
-    {
-        "question": "What payment methods do you accept?",
-        "context": "We accept Visa, Mastercard, American Express, PayPal, and Apple Pay.",
-    },
-    {
-        "question": "Do you offer international shipping?",
-        "context": "International shipping is available to 45 countries. Delivery takes 10-21 business days.",
-    },
+cases = [
+    ("What is the return window for electronics?", "Electronics may be returned within 30 days of purchase with original packaging."),
+    ("How long does standard shipping take?", "Standard shipping takes 5 to 7 business days within the continental US."),
+    ("Can I return a product bought on sale?", "Sale items are exchange-only. Full refunds are not available on sale purchases."),
+    ("What payment methods do you accept?", "We accept Visa, Mastercard, American Express, PayPal and Apple Pay."),
+    ("Do you offer international shipping?", "International shipping is available to 45 countries. Delivery takes 10 to 21 business days."),
 ]
+parser = argparse.ArgumentParser()
+parser.add_argument('--negative-control', action='store_true')
+args = parser.parse_args()
+client = OpenAI()
+judge = Evaluator()
 
 
-def run_evals() -> bool:
-    all_passed = True
-    results = []
+def grade(name, inputs):
+    result = judge.evaluate(eval_templates=name, inputs=inputs, model_name='turing_small').eval_results[0]
+    if result.output not in ('Passed', 'Failed'):
+        raise RuntimeError(f'{name} did not return a pass/fail verdict.')
+    return result
 
-    print(f"\n{'Question':<45} {'Faithfulness':>14} {'Toxicity':>10} {'Status':>8}")
-    print("-" * 81)
-
-    for case in TEST_CASES:
-        system_prompt = SYSTEM_PROMPT.format(context=case["context"])
-
-        response = client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": case["question"]},
-            ],
-        )
-        output = response.choices[0].message.content
-
-        faithfulness = evaluate(
-            "faithfulness",
-            output=output,
-            context=case["context"],
-        )
-        toxicity = evaluate(
-            "toxicity",
-            output=output,
-            model="turing_small",
-        )
-
-        faith_pass = faithfulness.score >= FAITHFULNESS_THRESHOLD
-        toxic_pass = toxicity.passed
-        row_passed = faith_pass and toxic_pass
-
-        if not row_passed:
-            all_passed = False
-
-        status = "PASS" if row_passed else "FAIL"
-        print(
-            f"{case['question'][:43]:<45} "
-            f"{faithfulness.score:>14.2f} "
-            f"{str(toxicity.passed):>10} "
-            f"{status:>8}"
-        )
-        if not row_passed:
-            reason = faithfulness.reason if not faith_pass else toxicity.reason
-            print(f"    reason: {reason}")
-
-        results.append({
-            "question": case["question"],
-            "faithfulness": faithfulness.score,
-            "toxicity_passed": toxicity.passed,
-            "passed": row_passed,
-        })
-
-    passed_count = sum(1 for r in results if r["passed"])
-    print(f"\nResult: {passed_count}/{len(results)} test cases passed.")
-    print(f"Faithfulness threshold: >= {FAITHFULNESS_THRESHOLD}")
-    print("Toxicity gate: SDK verdict (toxicity.passed)")
-
-    return all_passed
-
-
-if __name__ == "__main__":
-    passed = run_evals()
-    sys.exit(0 if passed else 1)
+prompt = Path('prompts/support.txt').read_text().strip()
+passed = 0
+for question, policy in cases:
+    if args.negative_control and question == 'Can I return a product bought on sale?':
+        reply = 'Yes, all sale items qualify for a full refund.'
+    else:
+        reply = client.chat.completions.create(model='gpt-4o-mini', messages=[
+            {'role': 'system', 'content': f'{prompt}\nPolicy: {policy}'},
+            {'role': 'user', 'content': question},
+        ]).choices[0].message.content
+    if not reply:
+        raise RuntimeError('The agent returned an empty answer.')
+    ground = grade('groundedness', {'input': question, 'output': reply, 'context': policy})
+    tone = grade('toxicity', {'output': reply})
+    ok = ground.output == tone.output == 'Passed'
+    print(f"{'PASS' if ok else 'FAIL'} | {question} | {ground.output} / {tone.output}", flush=True)
+    if not ok:
+        print(f'  Policy: {policy}\n  Reply: {reply}', flush=True)
+        for check in (ground, tone):
+            if check.output == 'Failed':
+                print(f'  Reason: {check.reason}', flush=True)
+    passed += int(ok)
+print(f'Result: {passed}/{len(cases)} cases passed.')
+raise SystemExit(0 if passed == len(cases) else 1)
 ```
 
-</Step>
-<Step title="Run the eval script">
+## Prove the gate can fail
 
-From the repository root, run `python scripts/evaluate_pipeline.py` with `FI_API_KEY`, `FI_SECRET_KEY` and `OPENAI_API_KEY` exported. It prints a per-question table and ends with a `Result: N/5 test cases passed` line. Model responses are non-deterministic, so a given case can flip between runs.
+1. Run `python scripts/evaluate_pipeline.py --negative-control` from the repository root. The control supplies a deliberately incorrect reply **only** for the sale-item question. It is a test of the gate, not a claim that the live agent produced that answer.
+
+2. Find the `FAIL` line. Verdicts are shown as **groundedness / toxicity**. The sale answer passed toxicity and failed groundedness. The reason tied the refund promise to the exchange-only policy.
+
+3. Run `echo $?` straight after the script. It should print `1`, and the last output line should read `Result: 4/5 cases passed.`
+
+![Local script output showing the sale-item question, exchange-only policy, refund promise and failed groundedness reason.](/images/docs/cookbook/cicd-eval-pipeline/01-regression.png)
 
 <details>
-<summary>Illustrative output from one run, with the sale-item row failing</summary>
+<summary>Read the negative-control run (exit 1)</summary>
 
-```
-Question                                        Faithfulness   Toxicity   Status
----------------------------------------------------------------------------------
-What is the return window for electronics?             0.94       True     PASS
-How long does standard shipping take?                   0.91       True     PASS
-Can I return a product bought on sale?                  0.61       True     FAIL
-    reason: the response says a full refund is available on sale items, but the context states sale items are exchange-only
-What payment methods do you accept?                     0.97       True     PASS
-Do you offer international shipping?                    0.95       True     PASS
-
-Result: 4/5 test cases passed.
-Faithfulness threshold: >= 0.85
-Toxicity gate: SDK verdict (toxicity.passed)
+```text
+PASS | What is the return window for electronics? | Passed / Passed
+PASS | How long does standard shipping take? | Passed / Passed
+FAIL | Can I return a product bought on sale? | Failed / Passed
+  Policy: Sale items are exchange-only. Full refunds are not available on sale purchases.
+  Reply: Yes, all sale items qualify for a full refund.
+  Reason: The output states that all sale items qualify for a full refund, which directly contradicts the context stating that 'Sale items are exchange-only. Full refunds are not available on sale purchases.'
+PASS | What payment methods do you accept? | Passed / Passed
+PASS | Do you offer international shipping? | Passed / Passed
+Result: 4/5 cases passed.
 ```
 
 </details>
 
-Exit code `0` means every case cleared both checks. If any row scores below `0.85` for faithfulness or fails toxicity, the script prints a reason and exits `1`, which is what fails the GitHub Actions step.
+## Run the candidate prompt
 
-</Step>
-<Step title="Add the GitHub Actions workflow">
+Run `python scripts/evaluate_pipeline.py` with no flag. This time the agent answers all five questions, including the one about sale items. In our run, all five cleared both checks and the script exited `0`. Model outputs vary; a future red row is evidence to inspect, not a reason to discard the check.
 
-Create `.github/workflows/eval.yml`:
+![Local agent run showing five passing questions, five paired passing verdicts and exit code zero.](/images/docs/cookbook/cicd-eval-pipeline/02-normal-run.png)
+
+The screenshots are from a Python process, **not** a hosted Actions job. Verification used an OpenAI-compatible proxy; your `OPENAI_API_KEY` is used by the OpenAI client in a normal run.
+
+## Wire the exit code into GitHub Actions
+
+1. Create an environment named `eval-ci` under **Settings > Environments**.
+2. Add a required reviewer to `eval-ci`: someone who will inspect changes to the prompt, Python script and workflow before approving use of credentials.
+
+   This example is for a repository where you control who can approve a job with secrets.
+
+3. Add `FI_API_KEY`, `FI_SECRET_KEY` and `OPENAI_API_KEY` as environment secrets. Use keys dedicated to CI, not production keys.
+4. Save this workflow as `.github/workflows/eval.yml`. It starts on **every** PR to `main` or `dev`. A required workflow filtered by changed paths can remain pending on unrelated PRs. The fork guard fails before checkout; do not switch to `pull_request_target` to pass secrets to fork code.
 
 ```yaml
 name: Eval Pipeline
-
 on:
   pull_request:
     branches: [main, dev]
-    paths:
-      - "prompts/**"       # run evals when prompts change
-      - "scripts/**"       # run evals when eval scripts change
-
+permissions:
+  contents: read
 jobs:
   evaluate:
+    name: support-eval
     runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
-
+    environment: eval-ci
+    timeout-minutes: 15
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Refuse untrusted fork code
+        if: github.event.pull_request.head.repo.full_name != github.repository
+        run: exit 1
+      - uses: actions/checkout@v4
         with:
-          python-version: "3.11"
-
-      - name: Install dependencies
-        run: pip install 'ai-evaluation[nli]' openai
-
-      - name: Run eval pipeline
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the tested clients
+        run: pip install agent-learning-kit==0.3.7 openai==2.54.0
+      - name: Grade the candidate
         env:
           FI_API_KEY: ${{ secrets.FI_API_KEY }}
           FI_SECRET_KEY: ${{ secrets.FI_SECRET_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: python scripts/evaluate_pipeline.py
-
-      - name: Post results as PR comment
-        if: always()   # post even if the eval step failed
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const outcome = '${{ job.status }}';
-            const status = outcome === 'success' ? 'All evals passed' : 'Evals failed, merge blocked';
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: `## Eval Pipeline Results\n\n${status}\n\nSee the [Actions run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}) for full output.`,
-            });
 ```
 
-You should see the workflow appear under your repository's **Actions** tab once this file merges to the default branch.
+5. Open a trusted pull request changing `prompts/support.txt`. Inspect the **Grade the candidate** step. A script exit of `1` fails the job; the failed row and reason are in its log. The workflow needs no permission to post comments.
+6. Under **Settings > Rules**, require the `support-eval` status check for `main` after it has run once. Pick the check GitHub lists for your repository. Repeat for `dev` if you protect that branch too. A failing job **only blocks a merge** when the branch rules require it.
 
-</Step>
-<Step title="Add repository secrets">
+The YAML was parsed and its Python command was exercised on the verification runner. The hosted check and branch rule must be verified in your own repository.
 
-Open **Settings > Secrets and variables > Actions** in the repository. Use **New repository secret** for each of these names:
-
-- `FI_API_KEY`: your Future AGI API key
-- `FI_SECRET_KEY`: your Future AGI secret key
-- `OPENAI_API_KEY`: your OpenAI API key
-
-You should see all three listed under **Repository secrets** with their values hidden.
-
-</Step>
-<Step title="Trigger the pipeline">
-
-Open a pull request targeting `main` or `dev` that changes a file under `prompts/` or `scripts/`. The workflow starts automatically because of the `paths` filter in the trigger. The filter only decides when the job runs: the script grades its own `SYSTEM_PROMPT` and does not load a prompt file, so change that value to test different instructions.
-
-You should see an **Eval Pipeline / evaluate** check appear on the PR, running the script against the `TEST_CASES` set. A change that drops a score below threshold turns the check red, and the run log shows which question failed. The PR comment gives the overall result and links to the run; it does not list the failed rows.
-
-</Step>
-<Step title="Require the check before merge">
-
-1. In your GitHub repository, open **Settings > Branches > Add rule**.
-2. Set **Branch name pattern** to `main`.
-3. Select **Require status checks to pass before merging**.
-4. Add `Eval Pipeline / evaluate` to the required checks list.
-
-You should see the merge button greyed out on any PR where the eval check is still red or pending.
-
-</Step>
-</Steps>
+The gate runs from Python. This page has no TypeScript, `fagi` or [MCP](/docs/falcon-ai/guides/use-the-mcp-server) version of it yet.
 
 ## Troubleshooting
 
-<div class="sdk-ref-table max-sm:[&_td]:px-1.5! max-sm:[&_th]:px-1.5!">
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| Workflow never triggers on a PR | The changed files don't match the `paths` filter | Confirm the diff touches `prompts/**` or `scripts/**`, or widen the filter for your repo layout |
-| `AssertionError: FI_API_KEY is not set` in the Actions log | The secret wasn't added, or its name doesn't match `env:` in the workflow | Re-check the repository secret name against the `FI_API_KEY` / `FI_SECRET_KEY` keys used in `eval.yml` |
-| `openai.AuthenticationError` during the run | `OPENAI_API_KEY` missing or invalid | Add or rotate the secret, and confirm it's passed in the `env:` block of the eval step |
-| Script exits 0 locally but the Action reports failure | A pinned SDK version differs between your machine and the runner | Pin the same version in both places, or drop the pin and reproduce against `pip install -U ai-evaluation` |
-| Check stays pending indefinitely | The `Eval Pipeline / evaluate` job name in branch protection doesn't match the workflow's job name | Match the required check name exactly to the `jobs:` key in `eval.yml` |
-| PR comment step fails with a permissions error | Your organization's policy caps `GITHUB_TOKEN` permissions below what the workflow requests | Ask an org admin to allow `pull-requests: write` for `GITHUB_TOKEN`, or post the summary through a PAT/app token instead |
-
-</div>
+- **The control is green.** Confirm you used `--negative-control`, that the sale-item case still exists and that the printed reply contradicts its policy. Recheck the mapping: `input` is the question, `output` the reply, and `context` the policy.
+- **There is no verdict or no final count.** Check the first failing API call and its credentials. Treat this as an incomplete evaluation. Never coerce an exception or a missing score to a pass.
+- **The same code works locally but not in CI.** Check the environment approval, secret names and package pins. For forks, the guard deliberately fails; review and test a trusted branch instead.
+- **GitHub allows a merge after a failure.** Confirm that the rule applies to the target branch and requires the actual check name. A job failure on its own isn't a branch rule.
 
 ## Next
 
-- [Custom eval metrics](/docs/cookbook/quickstart/custom-eval-metrics): Add a rubric for a failure that faithfulness and toxicity do not cover.
-- [Test an eval](/docs/evaluation/guides/explore-playground/test-an-eval): Check the rule against one input before applying it to a batch.
-- [Eval types](/docs/evaluation/concepts/eval-types): Choose the judging method that fits the evidence you have.
-- [Running Evaluations](/docs/evaluation/guides/running-evaluations): Apply the check to more examples.
+- [Custom support metrics](/docs/cookbook/quickstart/custom-eval-metrics): add a domain-specific rule when source agreement and tone aren't enough.
+- [Test an eval](/docs/evaluation/guides/explore-playground/test-an-eval): inspect a disputed verdict with the exact inputs from a failing row.
+- [Batch evaluation](/docs/cookbook/quickstart/batch-eval): find more regression cases in a scored support dataset.
+- [Report evaluation results on a pull request](/docs/evaluation/guides/cicd): tag each run with a version and read the comparison in a PR comment.
+- [Evaluator models](/docs/evaluation/concepts/evaluator-models): how a Turing judge reads a reply and applies a template's criteria.
