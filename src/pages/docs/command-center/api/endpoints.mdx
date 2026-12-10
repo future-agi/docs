@@ -1,19 +1,22 @@
 ---
 title: "API Endpoints Reference"
-description: "Full list of 108 endpoints across 20+ categories in Agent Command Center, inference under /v1/ and admin endpoints under /-/ with OpenAI-compatible format."
+description: "Find Agent Command Center API methods and paths by task, including inference, video job management, file storage, and gateway administration."
 ---
 
 ## About
 
-Agent Command Center exposes 108 endpoints across 20+ categories. All inference endpoints live under `/v1/` and follow the OpenAI API format. Admin endpoints live under `/-/` and require an admin token.
+Use this reference to find the HTTP method and path for a gateway operation. For video jobs, choose the native or OpenAI request format and use the job ID to check status or download the clip.
 
 ## Base URL
 
-All endpoints are relative to your Agent Command Center URL:
+All paths below are relative to your Agent Command Center URL. To check that you can reach the gateway, request its liveness endpoint. Replace the URL if you self-host:
 
+```bash
+export GATEWAY_URL=https://gateway.futureagi.com
+curl --fail --silent --show-error "$GATEWAY_URL/healthz"
 ```
-https://gateway.futureagi.com
-```
+
+A successful liveness check does not verify your virtual key or model provider.
 
 Inference endpoints use the `/v1/` prefix and accept your virtual API key (`sk-agentcc-...`) as a Bearer token. Admin endpoints use the `/-/` prefix and require the admin token.
 
@@ -48,7 +51,7 @@ The primary endpoints for generating text with LLMs.
 |---|---|---|
 | POST | `/v1/audio/speech` | Text-to-speech |
 | POST | `/v1/audio/speech/stream` | Streaming text-to-speech |
-| POST | `/v1/audio/transcriptions` | Speech-to-text (Whisper) |
+| POST | `/v1/audio/transcriptions` | Speech-to-text (OpenAI, Azure, Deepgram) |
 | POST | `/v1/audio/translations` | Translate audio to English |
 
 ---
@@ -61,7 +64,11 @@ The primary endpoints for generating text with LLMs.
 | POST | `/v1/videos` | Submit video generation job |
 | GET | `/v1/videos` | List video jobs |
 | GET | `/v1/videos/{video_id}` | Get video job status |
-| DELETE | `/v1/videos/{video_id}` | Cancel video job |
+| GET | `/v1/videos/{video_id}/content` | Download the generated clip |
+| POST | `/v1/videos/{video_id}/cancel` | Request cancellation |
+| DELETE | `/v1/videos/{video_id}` | Delete the gateway copy; does not cancel upstream work |
+
+See [Video generation jobs](/docs/command-center/api/video) for cancellation outcomes and deletion semantics.
 
 ---
 
@@ -191,7 +198,7 @@ For clients that prefer a provider's native API format instead of the OpenAI for
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/v1/messages` | Anthropic Messages API (native format) |
+| POST | `/v1/messages` | Anthropic Messages API (native format). In translated responses, the reported prompt total is `usage.input_tokens` plus `usage.cache_read_input_tokens` (zero if absent). In streams, `message_start` can show zero until `message_delta` reports usage. |
 | POST | `/v1/messages/count_tokens` | Anthropic token counting |
 | POST | `/v1beta/models/{model}:generateContent` | Google GenAI generate content |
 | POST | `/v1beta/models/{model}:streamGenerateContent` | Google GenAI streaming |
@@ -278,6 +285,18 @@ Requires admin token.
 | GET | `/-/batches/{batch_id}` | Get batch status |
 | POST | `/-/batches/{batch_id}/cancel` | Cancel batch |
 | GET | `/-/shadow/stats` | Shadow testing statistics |
+
+### Batch jobs
+
+The `/-/batches` routes take the admin token. The control plane calls them when you submit, read or cancel a batch job from gateway settings.
+
+- **Owner.** Every batch has an owner. The control plane sends an `X-Agentcc-Batch-Owner` header set to the organization it acts for. Without the header, the batch belongs to the admin token that submitted it. Reading or cancelling a batch must use the same owner: the same header value or, without it, the same admin token. Otherwise the gateway returns `404` with "batch not found", as for an unknown batch. After you rotate the admin token, batches submitted without the header can no longer be read or cancelled, so send the header if batches must outlast a rotation.
+- **Body.** A JSON object, up to 10 MB, with `requests` (a non-empty array of chat completion requests) and an optional `max_concurrency`.
+- **Idempotency key.** A submit can send an `Idempotency-Key` header of printable ASCII, up to 255 characters; any other key returns `400`. Resubmitting with the same key and owner returns the first batch, with the same `batch_id`, and runs nothing new. With Redis, this holds for 24 hours or while the batch is stored; without Redis, it holds while the replica that accepted the batch keeps it. The same key with different requests returns `422`. A key whose batch is no longer stored returns `409`, and nothing is submitted.
+- **Submit answers.** An accepted batch returns `202` with `batch_id`, `status` (`processing`), `total`, `max_concurrency` and `created_at`. If the gateway can't confirm the batch was accepted, it returns `202` with `status` set to `outcome_unknown` and the `batch_id`. Read that batch before you submit again, or resubmit with the same `Idempotency-Key`. A `503` means the batch store couldn't be reached and the batch will never run, so you can submit again.
+- **Reads.** `GET /-/batches/{batch_id}` returns a status of `processing`, `completed`, `cancelled` or `not_accepted`; `not_accepted` is a batch that was never accepted and never runs. Completed and cancelled batches include `results` and a `summary`. A finished batch is kept for one hour. If the batch store can't be reached, reads and cancels return `503`, not `404`.
+- **Several replicas.** With `redis.enabled`, batches are kept in Redis, so any replica can read and cancel them. One replica runs a batch's items, and another resumes the batch if it stops. Each item is sent to the provider at most once. An item that was already sent when its replica stopped gets the error "interrupted: the replica running this item stopped; it was not retried". Run Redis with `maxmemory-policy noeviction`. Without Redis, a batch exists only on the replica that accepted it.
+- **Upgrading.** Upgrade the control plane first, then the gateways. Batches that an older control plane submits without the owner header belong to the admin token. Send `Idempotency-Key` from your own clients only after every gateway is upgraded, because an older gateway ignores it.
 
 ---
 

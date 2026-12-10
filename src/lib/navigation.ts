@@ -76,9 +76,11 @@ export const tabNavigation: NavTab[] = [
                   { title: 'System configuration', href: '/docs/self-hosting/configuration/system' },
                   { title: 'Environment variables', href: '/docs/self-hosting/configuration/environment' },
                   { title: 'Configuration reference', href: '/docs/self-hosting/configuration/reference' },
+                  { title: 'Environment versioning', href: '/docs/self-hosting/configuration/environment-versioning' },
                   { title: 'Profiles', href: '/docs/self-hosting/configuration/profiles' },
                   { title: 'Users & sign-in', href: '/docs/self-hosting/user-management' },
                   { title: 'Telemetry', href: '/docs/self-hosting/configuration/telemetry' },
+                  { title: 'SQL workbench', href: '/docs/self-hosting/configuration/sql-workbench' },
                 ]
               },
               {
@@ -87,9 +89,11 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Overview', href: '/docs/self-hosting/production' },
                   { title: 'Checklist', href: '/docs/self-hosting/production/checklist' },
                   { title: 'Security & TLS', href: '/docs/self-hosting/production/security-tls' },
+                  { title: 'Native HTTPS', href: '/docs/self-hosting/production/native-https' },
                   { title: 'Backups & restore', href: '/docs/self-hosting/production/backups-restore' },
                   { title: 'Monitoring', href: '/docs/self-hosting/production/monitoring' },
                   { title: 'Upgrades & rollback', href: '/docs/self-hosting/production/upgrades-rollback' },
+                  { title: 'Upgrade with bin/update', href: '/docs/self-hosting/production/upgrade-with-bin-update' },
                 ]
               },
               { title: 'Local development', href: '/docs/self-hosting/development' },
@@ -101,6 +105,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Release notes',
             items: [
               { title: "What's new", href: '/docs/release-notes' },
+              { title: 'Deprecations', href: '/docs/deprecations' },
             ]
           },
         ]
@@ -222,6 +227,7 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Self-hosted models', href: '/docs/command-center/features/self-hosted-models' },
                   { title: 'Decision models', href: '/docs/command-center/features/decision-models' },
                   { title: 'Google Vertex AI', href: '/docs/command-center/features/vertex-ai' },
+                  { title: 'Deepgram', href: '/docs/command-center/features/deepgram' },
                 ]
               },
               {
@@ -231,6 +237,7 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Chat completions', href: '/docs/command-center/api/chat' },
                   { title: 'Embeddings & reranking', href: '/docs/command-center/api/embeddings' },
                   { title: 'Media endpoints', href: '/docs/command-center/api/media' },
+                  { title: 'Video generation jobs', href: '/docs/command-center/api/video' },
                   { title: 'Assistants API', href: '/docs/command-center/api/assistants' },
                   { title: 'Files & vector stores', href: '/docs/command-center/api/files' },
                   { title: 'Async & batch', href: '/docs/command-center/api/async-batch' },
@@ -247,6 +254,7 @@ export const tabNavigation: NavTab[] = [
                 title: 'Safety & Policy',
                 items: [
                   { title: 'Guardrails', href: '/docs/command-center/features/guardrails' },
+                  { title: 'Key guardrail policies', href: '/docs/command-center/features/guardrail-policies' },
                 ]
               },
               {
@@ -284,6 +292,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Deployment',
             items: [
               { title: 'Self-hosted', href: '/docs/command-center/deployment/self-hosted' },
+              { title: 'Video generation', href: '/docs/command-center/deployment/video-generation' },
             ]
           },
           {
@@ -353,8 +362,12 @@ export const tabNavigation: NavTab[] = [
               { title: 'Turn on Error Feed', href: '/docs/error-feed/guides/turn-on-error-feed' },
               { title: 'Triage issues', href: '/docs/error-feed/guides/triage-issues' },
               { title: 'Investigate an issue', href: '/docs/error-feed/guides/investigate-an-issue' },
+              { title: 'Share an issue', href: '/docs/error-feed/guides/share-an-issue' },
               { title: 'Run a root cause analysis', href: '/docs/error-feed/guides/run-root-cause-analysis' },
+              { title: 'Run Epoch from an issue', href: '/docs/error-feed/guides/run-epoch-from-an-issue' },
+              { title: 'Run Epoch from an issue with MCP', href: '/docs/error-feed/guides/run-epoch-from-an-issue-with-mcp' },
               { title: 'Create a Linear issue', href: '/docs/error-feed/guides/create-linear-issue' },
+              { title: 'Set up Slack alerts', href: '/docs/error-feed/guides/set-up-slack-alerts' },
             ]
           },
           {
@@ -432,6 +445,7 @@ export const tabNavigation: NavTab[] = [
                       { title: 'Chunk Attribution', href: '/docs/evaluation/builtin/chunk-attribution' },
                       { title: 'Chunk Utilization', href: '/docs/evaluation/builtin/chunk-utilization' },
                       { title: 'Groundedness', href: '/docs/evaluation/builtin/groundedness' },
+                      { title: 'Citation Quality', href: '/docs/evaluation/builtin/citation-quality' },
                       { title: 'Detect Hallucination', href: '/docs/evaluation/builtin/detect-hallucination' },
                       { title: 'Eval Ranking', href: '/docs/evaluation/builtin/eval-ranking' },
                       { title: 'Recall@K', href: '/docs/evaluation/builtin/recall-at-k' },
@@ -464,6 +478,7 @@ export const tabNavigation: NavTab[] = [
                   {
                     title: 'Conversation & agents',
                     items: [
+                      { title: 'Voice and chat agent evals', href: '/docs/evaluation/builtin/voice-and-chat-agent-evals' },
                       { title: 'Conversation Coherence', href: '/docs/evaluation/builtin/conversation-coherence' },
                       { title: 'Conversation Resolution', href: '/docs/evaluation/builtin/conversation-resolution' },
                       { title: 'Evaluate Function Calling', href: '/docs/evaluation/builtin/llm-function-calling' },
@@ -532,6 +547,7 @@ export const tabNavigation: NavTab[] = [
                       { title: 'Audio Quality', href: '/docs/evaluation/builtin/audio-quality' },
                       { title: 'TTS Accuracy', href: '/docs/evaluation/builtin/tts-accuracy' },
                       { title: 'Audio & ASR Metrics', href: '/docs/evaluation/builtin/audio-asr-metrics' },
+                      { title: 'Audio Signal Metrics', href: '/docs/evaluation/builtin/audio-signal-metrics' },
                       { title: 'Dead Air Detection', href: '/docs/evaluation/builtin/dead-air-detection' },
                     ]
                   },
@@ -576,7 +592,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Concepts',
             items: [
               { title: 'Understanding Falcon AI', href: '/docs/falcon-ai/concepts/understanding-falcon-ai' },
-              { title: 'Skills', href: '/docs/falcon-ai/concepts/skills' },
+              { title: 'Falcon AI skills', href: '/docs/falcon-ai/concepts/skills' },
               { title: 'MCP Connectors', href: '/docs/falcon-ai/concepts/mcp-connectors' },
             ]
           },
@@ -585,7 +601,7 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Chat with Falcon AI', href: '/docs/falcon-ai/guides/chat-with-falcon-ai' },
               { title: 'Manage conversations', href: '/docs/falcon-ai/guides/manage-conversations' },
-              { title: 'Create a skill', href: '/docs/falcon-ai/guides/create-skill' },
+              { title: 'Create a Falcon AI skill', href: '/docs/falcon-ai/guides/create-skill' },
               { title: 'Connect an MCP server', href: '/docs/falcon-ai/guides/connect-mcp-server' },
               { title: 'Choose connector tools', href: '/docs/falcon-ai/guides/choose-connector-tools' },
               { title: 'Use the MCP Server in your IDE', href: '/docs/falcon-ai/guides/use-the-mcp-server' },
@@ -643,11 +659,15 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Display options', href: '/docs/observe/guides/explore-dashboard/display-options' },
                 ]
               },
+              { title: 'Query a project with MCP SQL', href: '/docs/observe/guides/query-project-sql-with-mcp' },
+              { title: 'Buffer bursty trace traffic', href: '/docs/observe/guides/buffer-bursty-traces' },
               { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
+              { title: 'Sample whole contacts', href: '/docs/observe/guides/sample-eval-tasks' },
               { title: 'Instant eval', href: '/docs/observe/features/instant-eval' },
               { title: 'Insights', href: '/docs/observe/features/insights' },
               { title: 'Query', href: '/docs/observe/features/query' },
+              { title: 'Metrics', href: '/docs/observe/features/metrics' },
               { title: 'Voice Observability', href: '/docs/observe/features/voice' },
             ]
           },
@@ -757,6 +777,51 @@ export const tabNavigation: NavTab[] = [
         ]
       },
       {
+        group: 'Skills',
+        icon: 'puzzle',
+        items: [
+          { title: 'Overview', href: '/docs/skills' },
+          {
+            title: 'Concepts',
+            items: [
+              { title: 'Understanding skills', href: '/docs/skills/concepts/understanding-skills' },
+              { title: 'Versions & labels', href: '/docs/skills/concepts/versions-and-labels' },
+            ]
+          },
+          {
+            title: 'Guides',
+            items: [
+              { title: 'Create a skill', href: '/docs/skills/guides/create-a-skill' },
+              { title: 'Publish & move labels', href: '/docs/skills/guides/publish-and-move-labels' },
+              { title: 'Compare & restore versions', href: '/docs/skills/guides/compare-and-restore-versions' },
+              { title: 'Import skills', href: '/docs/skills/guides/import-skills' },
+              { title: 'Use a skill in your agent', href: '/docs/skills/guides/use-a-skill-in-your-agent' },
+              { title: 'Track skill usage', href: '/docs/skills/guides/track-skill-usage' },
+              { title: 'Find, archive and restore skills', href: '/docs/skills/guides/manage-the-library' },
+              { title: 'Agent contexts', href: '/docs/skills/guides/agent-contexts' },
+              { title: 'Reviews', href: '/docs/skills/guides/reviews' },
+              { title: 'Workspace allowance', href: '/docs/skills/guides/workspace-allowance' },
+              { title: 'Repository rollouts (Preview)', href: '/docs/skills/guides/repository-rollouts' },
+              { title: 'Draft with AI (Preview)', href: '/docs/skills/guides/draft-with-ai' },
+              { title: 'Skill loads in traces (Preview)', href: '/docs/skills/guides/skill-loads-in-traces' },
+            ]
+          },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'Limits', href: '/docs/skills/reference/limits' },
+              { title: 'SDK, MCP & API', href: '/docs/skills/reference/sdk-mcp-and-api' },
+            ]
+          },
+          {
+            title: 'Troubleshooting',
+            items: [
+              { title: 'Skills FAQ & fixes', href: '/docs/skills/troubleshooting' },
+            ]
+          },
+        ]
+      },
+      {
         group: 'Protect',
         icon: 'shield',
         items: [
@@ -818,6 +883,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'What you are billed for', href: '/docs/billing/concepts/what-you-are-billed-for' },
               { title: 'Pricing', href: '/docs/billing/reference/pricing' },
               { title: 'Manage your plan', href: '/docs/billing/guides/manage-your-plan' },
+              { title: 'Google Cloud Marketplace', href: '/docs/billing/guides/google-cloud-marketplace' },
               { title: 'Control spend', href: '/docs/billing/guides/control-spend' },
             ]
           },
@@ -926,6 +992,8 @@ export const tabNavigation: NavTab[] = [
               { title: 'Contracts', href: '/docs/environments/concepts/contracts' },
               { title: 'Scenarios & Trials', href: '/docs/environments/concepts/scenarios-and-trials' },
               { title: 'Chat orchestration', href: '/docs/environments/concepts/chat-orchestration' },
+              { title: 'Multi-agent apps', href: '/docs/environments/concepts/multi-agent-apps' },
+              { title: 'Actors', href: '/docs/environments/concepts/actors' },
               { title: 'Epoch', href: '/docs/environments/concepts/epoch' },
             ]
           },
@@ -934,20 +1002,36 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Connect your agent', href: '/docs/environments/guides/connect-your-agent' },
               { title: 'Build an environment', href: '/docs/environments/guides/build-an-environment' },
+              { title: 'Build Environment from Scratch', href: '/docs/environments/guides/build-environment-from-scratch' },
+              { title: 'Review the design', href: '/docs/environments/guides/review-the-design' },
+              { title: 'Build a world from a container image', href: '/docs/environments/guides/build-a-world-from-a-container-image' },
+              { title: 'Browse the environment catalog', href: '/docs/environments/guides/browse-the-environment-catalog' },
               { title: 'Use a ready environment with your agent', href: '/docs/environments/guides/use-a-ready-environment-with-your-agent' },
               { title: 'Customize a ready environment', href: '/docs/environments/guides/customize-a-ready-environment' },
+              { title: 'Import a public benchmark', href: '/docs/environments/guides/import-a-public-benchmark' },
+              { title: 'Run the repository harness', href: '/docs/environments/guides/alk-harness' },
+              { title: 'Clone or provision a voice target', href: '/docs/environments/guides/provider-import' },
               { title: 'Review the contract', href: '/docs/environments/guides/review-the-contract' },
               { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
+              { title: 'Add actors and test conditions', href: '/docs/environments/guides/add-actors-and-test-conditions' },
+              { title: 'Review and save changes', href: '/docs/environments/guides/review-and-save-changes' },
               { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
+              { title: 'Add sources', href: '/docs/environments/guides/add-sources' },
               { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
+              { title: 'Check run readiness', href: '/docs/environments/guides/check-run-readiness' },
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
+              { title: 'Run outbound calls and voicemail cases', href: '/docs/environments/guides/outbound-voice' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
-              { title: 'Ask questions about a run', href: '/docs/environments/guides/ask-about-a-run' },
+              { title: 'Ask about a run', href: '/docs/environments/guides/ask-about-a-run' },
+              { title: 'Trace an Environment call', href: '/docs/environments/guides/trace-an-agent-run' },
               { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
+              { title: 'Environment history', href: '/docs/environments/guides/environment-history' },
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
+              { title: 'Read sandbox logs', href: '/docs/environments/guides/read-sandbox-logs' },
               { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
               { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
+              { title: 'Fix with your coding agent', href: '/docs/environments/guides/fix-with-your-coding-agent' },
               { title: 'Manage agent versions', href: '/docs/environments/guides/manage-agent-versions' },
               { title: 'Sync a hosted agent', href: '/docs/environments/guides/sync-a-hosted-agent' },
             ]
@@ -957,9 +1041,16 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Supported agents', href: '/docs/environments/reference/supported-agents' },
               { title: 'Ready environment catalog', href: '/docs/environments/reference/ready-environment-catalog' },
+              { title: 'Public benchmark catalog', href: '/docs/environments/reference/public-benchmark-catalog' },
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
+              { title: 'Scenarios API', href: '/docs/environments/reference/scenarios-api' },
+              { title: 'Evidence imports API', href: '/docs/environments/reference/evidence-imports-api' },
+              { title: 'Public benchmarks API', href: '/docs/environments/reference/public-benchmarks-api' },
               { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
+              { title: 'Call receipts and voice metrics', href: '/docs/environments/reference/call-metrics' },
+              { title: 'Run call scoring', href: '/docs/environments/reference/run-call-scoring' },
+              { title: 'Evaluation API', href: '/docs/environments/reference/evaluation-api' },
             ]
           },
           {
@@ -996,6 +1087,7 @@ export const tabNavigation: NavTab[] = [
           { title: 'Your First Evaluation', href: '/docs/cookbook/quickstart/first-eval' },
           { title: 'Dataset Management', href: '/docs/cookbook/quickstart/dataset-management' },
           { title: 'Dataset SDK Batch Eval', href: '/docs/cookbook/quickstart/batch-eval' },
+          { title: 'Platform SDK Automation', href: '/docs/cookbook/quickstart/platform-sdk-automation' },
           { title: 'Evaluator SDK Basics', href: '/docs/cookbook/using-futureagi-evals' },
           { title: 'Datasets with the SDK', href: '/docs/cookbook/using-futureagi-dataset' },
           { title: 'Knowledge Base SDK', href: '/docs/cookbook/using-futureagi-kb' },
@@ -1099,7 +1191,10 @@ export const tabNavigation: NavTab[] = [
               { title: 'Instrument and Verify a Voice Agent', href: '/docs/cookbook/quickstart/instrument-and-verify-voice' },
               { title: 'Manual Tracing', href: '/docs/cookbook/quickstart/manual-tracing' },
               { title: 'Distributed Tracing', href: '/docs/cookbook/quickstart/distributed-tracing' },
+              { title: 'A2A Multi-Agent Tracing', href: '/docs/cookbook/quickstart/a2a-multi-agent-trace' },
+              { title: 'RAG Retrieval Tracing', href: '/docs/cookbook/quickstart/rag-retrieval-tracing' },
               { title: 'Inline Evals in Tracing', href: '/docs/cookbook/quickstart/inline-evals-tracing' },
+              { title: 'Compare OpenAI-Compatible Providers', href: '/docs/cookbook/quickstart/compare-compatible-providers' },
               { title: 'Portkey Integration', href: '/docs/cookbook/portkey-integration' },
               { title: 'Debug Traces from IDE', href: '/docs/cookbook/mcp/debug-traces-from-ide' },
               { title: 'Falcon AI Trace Debugging', href: '/docs/cookbook/falcon-ai/context-aware-debugging' },
@@ -1159,6 +1254,8 @@ export const tabNavigation: NavTab[] = [
         items: [
           { title: 'SDK Overview', href: '/docs/sdk' },
           { title: 'Client Lifecycle', href: '/docs/sdk/client-lifecycle' },
+          { title: 'Connection security and errors', href: '/docs/sdk/connection-security' },
+          { title: 'Use the platform client reliably', href: '/docs/sdk/platform-client-reliability' },
           {
             title: 'List of SDKs',
             items: [
@@ -1253,6 +1350,7 @@ export const tabNavigation: NavTab[] = [
         icon: 'play',
         items: [
           { title: 'Overview', href: '/docs/sdk/simulate' },
+          { title: 'Change and re-test an environment', href: '/docs/sdk/simulate/change-and-re-test-an-environment' },
         ]
       },
       {
@@ -1332,6 +1430,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Simulate',
             items: [
               { title: 'Simulate quickstart', href: '/docs/cli/simulate-quickstart' },
+              { title: 'Agents', href: '/docs/cli/agents' },
               { title: 'Environments', href: '/docs/cli/environments' },
               { title: 'Scenarios, suites and personas', href: '/docs/cli/scenarios-suites-and-personas' },
               { title: 'Runs', href: '/docs/cli/runs' },
@@ -1345,6 +1444,15 @@ export const tabNavigation: NavTab[] = [
               { title: 'Coding agents', href: '/docs/cli/coding-agents' },
               { title: 'Skills', href: '/docs/cli/skills' },
               { title: 'Settings as code', href: '/docs/cli/settings-as-code' },
+            ]
+          },
+          {
+            title: 'Guides',
+            items: [
+              { title: 'Launch tracing and verify a span', href: '/docs/cli/tracing-setup' },
+              { title: 'Check stored traces in CI', href: '/docs/cli/trace-check' },
+              { title: 'Test a judge and gate a suite in CI', href: '/docs/cli/eval-suite' },
+              { title: 'Test gateway rules', href: '/docs/cli/test-gateway-guards' },
             ]
           },
           {
@@ -1479,6 +1587,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Test Executions',
             items: [
               { title: 'Get Execution Details', href: '/docs/api/test-executions/gettestexecutiondetails' },
+              { title: 'Get Execution Status', href: '/docs/api/test-executions/gettestexecutionstatus' },
               { title: 'Get Execution KPIs', href: '/docs/api/test-executions/getkpis' },
               { title: 'Get Performance Summary', href: '/docs/api/test-executions/getperformancesummary' },
               { title: 'Cancel Execution', href: '/docs/api/test-executions/cancelexecution' },
@@ -1629,9 +1738,9 @@ export const topNav = tabNavigation.map(tab => ({
 
 // Helper function to get navigation for a specific tab based on current path
 export function getActiveTab(currentPath: string): NavTab | undefined {
-  // Check specific tabs first (integrations, cookbook, sdk, api)
+  // Check specific tabs first (integrations, cookbook, sdk, cli, api)
   for (const tab of tabNavigation) {
-    if (tab.href !== '/docs' && currentPath.startsWith(tab.href)) {
+    if (tab.href !== '/docs' && (currentPath === tab.href || currentPath.startsWith(tab.href + '/'))) {
       return tab;
     }
   }
@@ -1653,6 +1762,34 @@ function matchesPath(items: NavItem[], normalizedPath: string): boolean {
     if (item.items && matchesPath(item.items, normalizedPath)) return true;
   }
   return false;
+}
+
+// Walk nav items and return the first href found that starts with `prefix + '/'`.
+// Used to make breadcrumb segments clickable when no page exists at the
+// intermediate URL (e.g., `/docs/quickstart` has no page but child pages exist
+// under `/docs/quickstart/*`).
+function findFirstHrefUnder(items: NavItem[], prefix: string): string | undefined {
+  for (const item of items) {
+    if (item.href && item.href !== prefix && item.href.startsWith(prefix + '/')) {
+      return item.href;
+    }
+    if (item.items) {
+      const found = findFirstHrefUnder(item.items, prefix);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+export function getFirstChildHrefForPath(partialPath: string): string | undefined {
+  const prefix = partialPath.replace(/\/$/, '');
+  for (const tab of tabNavigation) {
+    for (const group of tab.groups) {
+      const found = findFirstHrefUnder(group.items, prefix);
+      if (found) return found;
+    }
+  }
+  return undefined;
 }
 
 // Find the active group within the Docs tab based on current path
