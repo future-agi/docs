@@ -1022,6 +1022,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Read sandbox logs', href: '/docs/environments/guides/read-sandbox-logs' },
               { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
               { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
+              { title: 'Fix with your coding agent', href: '/docs/environments/guides/fix-with-your-coding-agent' },
               { title: 'Manage agent versions', href: '/docs/environments/guides/manage-agent-versions' },
               { title: 'Sync a hosted agent', href: '/docs/environments/guides/sync-a-hosted-agent' },
             ]
