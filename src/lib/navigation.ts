@@ -237,6 +237,7 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Chat completions', href: '/docs/command-center/api/chat' },
                   { title: 'Embeddings & reranking', href: '/docs/command-center/api/embeddings' },
                   { title: 'Media endpoints', href: '/docs/command-center/api/media' },
+                  { title: 'Video generation jobs', href: '/docs/command-center/api/video' },
                   { title: 'Assistants API', href: '/docs/command-center/api/assistants' },
                   { title: 'Files & vector stores', href: '/docs/command-center/api/files' },
                   { title: 'Async & batch', href: '/docs/command-center/api/async-batch' },
@@ -291,6 +292,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Deployment',
             items: [
               { title: 'Self-hosted', href: '/docs/command-center/deployment/self-hosted' },
+              { title: 'Video generation', href: '/docs/command-center/deployment/video-generation' },
             ]
           },
           {
@@ -360,6 +362,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Turn on Error Feed', href: '/docs/error-feed/guides/turn-on-error-feed' },
               { title: 'Triage issues', href: '/docs/error-feed/guides/triage-issues' },
               { title: 'Investigate an issue', href: '/docs/error-feed/guides/investigate-an-issue' },
+              { title: 'Share an issue', href: '/docs/error-feed/guides/share-an-issue' },
               { title: 'Run a root cause analysis', href: '/docs/error-feed/guides/run-root-cause-analysis' },
               { title: 'Run Epoch from an issue', href: '/docs/error-feed/guides/run-epoch-from-an-issue' },
               { title: 'Run Epoch from an issue with MCP', href: '/docs/error-feed/guides/run-epoch-from-an-issue-with-mcp' },
@@ -475,6 +478,7 @@ export const tabNavigation: NavTab[] = [
                   {
                     title: 'Conversation & agents',
                     items: [
+                      { title: 'Voice and chat agent evals', href: '/docs/evaluation/builtin/voice-and-chat-agent-evals' },
                       { title: 'Conversation Coherence', href: '/docs/evaluation/builtin/conversation-coherence' },
                       { title: 'Conversation Resolution', href: '/docs/evaluation/builtin/conversation-resolution' },
                       { title: 'Evaluate Function Calling', href: '/docs/evaluation/builtin/llm-function-calling' },
@@ -655,9 +659,11 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Display options', href: '/docs/observe/guides/explore-dashboard/display-options' },
                 ]
               },
+              { title: 'Query a project with MCP SQL', href: '/docs/observe/guides/query-project-sql-with-mcp' },
               { title: 'Buffer bursty trace traffic', href: '/docs/observe/guides/buffer-bursty-traces' },
               { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
+              { title: 'Sample whole contacts', href: '/docs/observe/guides/sample-eval-tasks' },
               { title: 'Instant eval', href: '/docs/observe/features/instant-eval' },
               { title: 'Insights', href: '/docs/observe/features/insights' },
               { title: 'Query', href: '/docs/observe/features/query' },
@@ -877,6 +883,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'What you are billed for', href: '/docs/billing/concepts/what-you-are-billed-for' },
               { title: 'Pricing', href: '/docs/billing/reference/pricing' },
               { title: 'Manage your plan', href: '/docs/billing/guides/manage-your-plan' },
+              { title: 'Google Cloud Marketplace', href: '/docs/billing/guides/google-cloud-marketplace' },
               { title: 'Control spend', href: '/docs/billing/guides/control-spend' },
             ]
           },
@@ -1248,6 +1255,7 @@ export const tabNavigation: NavTab[] = [
           { title: 'SDK Overview', href: '/docs/sdk' },
           { title: 'Client Lifecycle', href: '/docs/sdk/client-lifecycle' },
           { title: 'Connection security and errors', href: '/docs/sdk/connection-security' },
+          { title: 'Use the platform client reliably', href: '/docs/sdk/platform-client-reliability' },
           {
             title: 'List of SDKs',
             items: [
@@ -1436,6 +1444,15 @@ export const tabNavigation: NavTab[] = [
               { title: 'Coding agents', href: '/docs/cli/coding-agents' },
               { title: 'Skills', href: '/docs/cli/skills' },
               { title: 'Settings as code', href: '/docs/cli/settings-as-code' },
+            ]
+          },
+          {
+            title: 'Guides',
+            items: [
+              { title: 'Launch tracing and verify a span', href: '/docs/cli/tracing-setup' },
+              { title: 'Check stored traces in CI', href: '/docs/cli/trace-check' },
+              { title: 'Test a judge and gate a suite in CI', href: '/docs/cli/eval-suite' },
+              { title: 'Test gateway rules', href: '/docs/cli/test-gateway-guards' },
             ]
           },
           {
@@ -1721,9 +1738,9 @@ export const topNav = tabNavigation.map(tab => ({
 
 // Helper function to get navigation for a specific tab based on current path
 export function getActiveTab(currentPath: string): NavTab | undefined {
-  // Check specific tabs first (integrations, cookbook, sdk, api)
+  // Check specific tabs first (integrations, cookbook, sdk, cli, api)
   for (const tab of tabNavigation) {
-    if (tab.href !== '/docs' && currentPath.startsWith(tab.href)) {
+    if (tab.href !== '/docs' && (currentPath === tab.href || currentPath.startsWith(tab.href + '/'))) {
       return tab;
     }
   }
