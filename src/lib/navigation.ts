@@ -934,6 +934,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Chat orchestration', href: '/docs/environments/concepts/chat-orchestration' },
               { title: 'Multi-agent apps', href: '/docs/environments/concepts/multi-agent-apps' },
               { title: 'Actors', href: '/docs/environments/concepts/actors' },
+              { title: 'Personas', href: '/docs/environments/concepts/personas' },
               { title: 'Epoch', href: '/docs/environments/concepts/epoch' },
             ]
           },
@@ -982,99 +983,13 @@ export const tabNavigation: NavTab[] = [
               { title: 'Evidence imports API', href: '/docs/environments/reference/evidence-imports-api' },
               { title: 'Public benchmarks API', href: '/docs/environments/reference/public-benchmarks-api' },
               { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
+              { title: 'Call metrics', href: '/docs/environments/reference/call-metrics' },
             ]
           },
           {
             title: 'Troubleshooting',
             items: [
               { title: 'Environment FAQ & fixes', href: '/docs/environments/troubleshooting' },
-            ]
-          },
-        ]
-      },
-      {
-        group: 'Simulation',
-        icon: 'play',
-        items: [
-          { title: 'Overview', href: '/docs/simulation' },
-          {
-            title: 'Concepts',
-            items: [
-              { title: 'Understanding Simulation', href: '/docs/simulation/concepts/understanding-simulation' },
-              { title: 'Scenarios', href: '/docs/simulation/concepts/scenarios' },
-              { title: 'Personas', href: '/docs/simulation/concepts/personas' },
-              { title: 'Runs & results', href: '/docs/simulation/concepts/runs-and-results' },
-              { title: 'Replay', href: '/docs/simulation/concepts/replay' },
-              { title: 'Optimization', href: '/docs/simulation/concepts/optimization' },
-            ]
-          },
-          {
-            title: 'Guides',
-            items: [
-              { title: 'Create scenarios', href: '/docs/simulation/guides/create-scenarios' },
-              { title: 'Create personas', href: '/docs/simulation/guides/create-personas' },
-              {
-                title: 'Explore scenarios',
-                items: [
-                  { title: 'Overview', href: '/docs/simulation/guides/explore-scenarios' },
-                  { title: 'Explore scenario graph', href: '/docs/simulation/guides/explore-scenarios/scenario-graph' },
-                  { title: 'Add rows', href: '/docs/simulation/guides/explore-scenarios/add-rows' },
-                  { title: 'Add columns', href: '/docs/simulation/guides/explore-scenarios/add-columns' },
-                ]
-              },
-              {
-                title: 'Running simulations',
-                items: [
-                  { title: 'Create a simulation', href: '/docs/simulation/guides/create-simulation' },
-                  { title: 'Run a voice simulation', href: '/docs/simulation/guides/run-voice-simulation' },
-                  { title: 'Run a chat simulation', href: '/docs/simulation/guides/run-chat-simulation' },
-                  { title: 'Simulate a prompt', href: '/docs/simulation/guides/prompt-simulation' },
-                ]
-              },
-              {
-                title: 'Evaluations in simulation',
-                items: [
-                  { title: 'Edit evals in a simulation', href: '/docs/simulation/guides/edit-evals' },
-                  { title: 'Evaluate tool calls', href: '/docs/simulation/guides/evaluate-tool-calls' },
-                ]
-              },
-              {
-                title: 'Replay simulations',
-                items: [
-                  { title: 'Replay chat sessions', href: '/docs/simulation/guides/replay-chat' },
-                  { title: 'Replay voice calls', href: '/docs/simulation/guides/replay-voice' },
-                ]
-              },
-              {
-                title: 'Explore results',
-                items: [
-                  { title: 'Overview', href: '/docs/simulation/guides/explore-results' },
-                  { title: 'Calls & transcripts', href: '/docs/simulation/guides/explore-results/calls-and-transcripts' },
-                  { title: 'Analytics & metrics', href: '/docs/simulation/guides/explore-results/analytics' },
-                ]
-              },
-              {
-                title: 'Optimize using simulate',
-                items: [
-                  { title: 'Running optimizations', href: '/docs/simulation/guides/running-optimizations' },
-                  { title: 'Optimization runs', href: '/docs/simulation/guides/optimization-runs' },
-                ]
-              },
-            ]
-          },
-          {
-            title: 'References',
-            items: [
-              { title: 'Built-in personas', href: '/docs/simulation/reference/built-in-personas' },
-              { title: 'Voice providers', href: '/docs/simulation/reference/voice-providers' },
-              { title: 'Call metrics', href: '/docs/simulation/reference/call-metrics' },
-              { title: 'SDK & API', href: '/docs/simulation/reference/sdk-api' },
-            ]
-          },
-          {
-            title: 'Troubleshooting',
-            items: [
-              { title: 'Simulation FAQ & fixes', href: '/docs/simulation/troubleshooting' },
             ]
           },
         ]
@@ -1151,10 +1066,6 @@ export const tabNavigation: NavTab[] = [
               { title: 'Multi-Turn Conversation Eval', href: '/docs/cookbook/quickstart/conversation-eval' },
               { title: 'Session-Based Observability', href: '/docs/cookbook/quickstart/session-observability' },
               { title: 'LangGraph Agent Observability', href: '/docs/cookbook/observe-langgraph-agent-and-obtain-insights' },
-              { title: 'Chat Simulation with Personas', href: '/docs/cookbook/quickstart/chat-simulation-personas' },
-              { title: 'Chat Simulation & Debug Failures', href: '/docs/cookbook/chat-simulation-fix-agent' },
-              { title: 'Prompt Workbench Simulation', href: '/docs/cookbook/quickstart/prompt-workbench-simulation' },
-              { title: 'End-to-End Agent Testing', href: '/docs/cookbook/use-cases/end-to-end-agent-testing' },
             ]
           },
           {
@@ -1173,20 +1084,11 @@ export const tabNavigation: NavTab[] = [
             ]
           },
           {
-            title: 'Voice Agents',
-            collapsible: true,
-            items: [
-              { title: 'Voice Simulation', href: '/docs/cookbook/quickstart/voice-simulation' },
-              { title: 'Voice Agent Simulate SDK', href: '/docs/cookbook/simulate-sdk' },
-            ]
-          },
-          {
             title: 'Multi-Agent & Tool Use',
             collapsible: true,
             items: [
               { title: 'CrewAI Research Team', href: '/docs/cookbook/crewai-research-team' },
               { title: 'Google ADK Error Feed', href: '/docs/cookbook/error-feed/google-adk-multi-agent' },
-              { title: 'Tool-Calling Agent Simulation', href: '/docs/cookbook/quickstart/tool-calling-simulation' },
               { title: 'Agent Function Calling Eval', href: '/docs/cookbook/ai-agents' },
               { title: 'LangChain & LangGraph Observability', href: '/docs/cookbook/langchain-langgraph' },
             ]
@@ -1609,18 +1511,6 @@ export const tabNavigation: NavTab[] = [
             ]
           },
           {
-            title: 'Scenarios',
-            items: [
-              { title: 'List Scenarios', href: '/docs/api/scenarios/listscenarios' },
-              { title: 'Get Scenario Details', href: '/docs/api/scenarios/getscenario' },
-              { title: 'Create Scenario', href: '/docs/api/scenarios/createscenario' },
-              { title: 'Edit Scenario', href: '/docs/api/scenarios/editscenario' },
-              { title: 'Delete Scenario', href: '/docs/api/scenarios/deletescenario' },
-              { title: 'Add Rows with AI', href: '/docs/api/scenarios/addscenariorowswithai' },
-              { title: 'Add Columns', href: '/docs/api/scenarios/addcolumns' },
-            ]
-          },
-          {
             title: 'Personas',
             items: [
               { title: 'List Personas', href: '/docs/api/personas/listpersonas' },
@@ -1682,14 +1572,6 @@ export const tabNavigation: NavTab[] = [
               { title: 'Cancel Execution', href: '/docs/api/test-executions/cancelexecution' },
               { title: 'Rerun Calls', href: '/docs/api/test-executions/reruncalls' },
               { title: 'Get Call Details', href: '/docs/api/test-executions/getcallexecutiondetails' },
-            ]
-          },
-          {
-            title: 'Simulation Analytics',
-            items: [
-              { title: 'Get Simulation Metrics', href: '/docs/api/simulation-analytics/metrics' },
-              { title: 'Get Simulation Runs', href: '/docs/api/simulation-analytics/runs' },
-              { title: 'Get Simulation Analytics', href: '/docs/api/simulation-analytics/analytics' },
             ]
           },
           {

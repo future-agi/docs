@@ -25,46 +25,6 @@ export const apiNavigation: ApiNavGroup[] = [
     ]
   },
   {
-    "title": "Scenarios",
-    "items": [
-      {
-        "title": "List scenarios",
-        "href": "/docs/api/scenarios/listscenarios",
-        "method": "GET"
-      },
-      {
-        "title": "Get scenario details",
-        "href": "/docs/api/scenarios/getscenario",
-        "method": "GET"
-      },
-      {
-        "title": "Generate or create a scenario",
-        "href": "/docs/api/scenarios/createscenario",
-        "method": "POST"
-      },
-      {
-        "title": "Edit a scenario",
-        "href": "/docs/api/scenarios/editscenario",
-        "method": "PUT"
-      },
-      {
-        "title": "Delete a scenario",
-        "href": "/docs/api/scenarios/deletescenario",
-        "method": "DELETE"
-      },
-      {
-        "title": "Add rows to a scenario using AI",
-        "href": "/docs/api/scenarios/addscenariorowswithai",
-        "method": "POST"
-      },
-      {
-        "title": "Add columns to a scenario",
-        "href": "/docs/api/scenarios/addcolumns",
-        "method": "POST"
-      }
-    ]
-  },
-  {
     "title": "Personas",
     "items": [
       {
@@ -307,26 +267,6 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Update Custom Eval Config", "href": "/docs/api/custom-eval-configs/update-custom-eval-config", "method": "PATCH" },
       { "title": "Delete Custom Eval Config", "href": "/docs/api/custom-eval-configs/delete-custom-eval-config", "method": "DELETE" },
       { "title": "Check Config Exists", "href": "/docs/api/custom-eval-configs/check-config-exists", "method": "POST" }
-    ]
-  },
-  {
-    "title": "Simulation Analytics",
-    "items": [
-      {
-        "title": "Get Simulation Metrics",
-        "href": "/docs/api/simulation-analytics/metrics",
-        "method": "GET"
-      },
-      {
-        "title": "Get Simulation Runs",
-        "href": "/docs/api/simulation-analytics/runs",
-        "method": "GET"
-      },
-      {
-        "title": "Get Simulation Analytics",
-        "href": "/docs/api/simulation-analytics/analytics",
-        "method": "GET"
-      }
     ]
   },
   {
