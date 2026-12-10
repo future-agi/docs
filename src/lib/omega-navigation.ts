@@ -655,11 +655,11 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/guides/deploy-any-agent"
           },
           {
-            "title": "Virtual MCP & 2,404 Verified Connectors",
+            "title": "Virtual MCP & Enterprise Connectors",
             "href": "/docs/omega/guides/virtual-mcp-and-connectors"
           },
           {
-            "title": "AI Gateway All Models & 27,033 Tools",
+            "title": "AI Gateway Models & Tool Router",
             "href": "/docs/omega/guides/ai-gateway-models-and-2k-tools"
           },
           {
