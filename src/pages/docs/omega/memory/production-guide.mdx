@@ -119,16 +119,32 @@ try {
 </Tab>
 <Tab title="HA PostgreSQL (Multi-Replica Production)">
 
-For Kubernetes deployments or multi-replica API servers, use `PgVectorMemoryStore` over your existing PostgreSQL cluster (or attach `--addon postgres` on `fagi deploy`). Give every tenant its own prefix and enforce `"multi-tenant"` fail-closed mode:
+For Kubernetes deployments or multi-replica API servers, use `PgVectorMemoryStore` over your PostgreSQL + `pgvector` cluster (passing `DATABASE_URL` via your deployment secrets). The default `psql:` bridge runs statements through the `psql` CLI binary on `PATH` (no built-in pool); for pooled multi-replica servers, pass your own `PgVectorQueryClient` backed by `pg.Pool` via `client:`. Give every tenant its own prefix and enforce `"multi-tenant"` fail-closed mode:
 
 ```ts
-import { agent, PgVectorMemoryStore, runAgent } from "@future-agi/omega-core";
+import { Pool } from "pg";
+import { agent, runAgent } from "@future-agi/omega-core";
+import {
+  PgVectorMemoryStore,
+  bindPayload,
+  type PgVectorQueryClient,
+} from "@future-agi/omega-memory";
 
-const store = await PgVectorMemoryStore.open({
-  psql: {
-    connectionString: process.env.DATABASE_URL!,
-    max: 20, // connection pool size per replica
+const pool = new Pool({ connectionString: process.env.DATABASE_URL!, max: 20 });
+const client: PgVectorQueryClient = {
+  async query(sql, payload) {
+    const result = await pool.query(bindPayload(sql, payload));
+    const last = (Array.isArray(result) ? result : [result]).filter((r) => r.rows.length > 0).at(-1);
+    const out = last?.rows[0]?.out;
+    return typeof out === "string" ? JSON.parse(out) : out;
   },
+  close: () => pool.end(),
+};
+
+// Or, when `psql` is on PATH and pooling is not needed:
+// const store = await PgVectorMemoryStore.open({ psql: { connectionString: process.env.DATABASE_URL! }, tenancy: "multi-tenant", lexical: true });
+const store = await PgVectorMemoryStore.open({
+  client,
   tenancy: "multi-tenant",
   lexical: true,
 });
@@ -325,7 +341,7 @@ Use these empirically validated settings from our verified December 2026 **BAR-M
 
 | Workload profile | Recommended Memory tuning | Why |
 | --- | --- | --- |
-| **Multi-session factual QA & long haystacks (`< 150K` tokens)** | **BAR-Mem v3.1** (`barmem: { enabled: true, reconstructive: true }`, `sessionDigestMode: "always"`) | Reaches **#1 `97.00%`** (`Opus`) / `95.40%` (`Sonnet`) / `92.80%` (`gpt-6.2-sol`) on full `LongMemEval-S` (`500/500`) and **#1 `98.64% / 96.17%`** Cat 1–4 + **`94.62%`** Cat 5 on full `LoCoMo10` (`1,986` Qs) with zero vector DB |
+| **Multi-session factual QA & long haystacks (`< 150K` tokens)** | **BAR-Mem v3.1** (`reconstructive: true`, `sessionDigestMode: "always"`) | Reaches **#1 `97.00%`** (`Opus`) / `95.40%` (`Sonnet`) / `92.80%` (`gpt-6.2-sol`) on full `LongMemEval-S` (`500/500`) and **#1 `98.64% / 96.17%`** Cat 1–4 + **`94.62%`** Cat 5 on full `LoCoMo10` (`1,986` Qs) with zero vector DB |
 | **Multi-month / `100K–1M+` token histories with frequent state updates** | **BAR-Mem v3.1** + `factResolve: "auto"`, `sessionDigestReflector: true`, `factResolveMaxHops: 2` | Achieves **#1 `84.47%` (100K) / `80.45%` (500K) / `81.78%` (1M)** on full unassisted `BEAM` (`1,800/1,800` at `>10×` compression) and **`86.67%` `LONG`** on `ConvoMem` (`+42.33 pp` vs `FC128k` at `31.37×` compression) |
 | **`262K+` multi-hop conflict-heavy corpora** | **BAR-Mem v3.1** + `factResolve: true`, `factResolveMaxHops: 3`, `factResolveVerifyBridge: true` | Achieves **#1 `96.00%`** SH (`51.7×` compression) and **#1 `62.00%`** MH (`+41.00 pp` vs `C-BM25`, `p = 2.72e-8`, `31.2×` compression) on `MAB FactCon @262K` |
 | **Personalized recommendation & preference assistants** | `BAR-Mem v3.1` raw-turn `[PREFERENCE:...]` preservation + `standingDirectives: true` | Preserves implicit and explicit preferences losslessly across digest compression (`96.67%` `LongMemEval-S` `single-session-preference`, `90.0%` `ConvoMem` preference) |
@@ -372,7 +388,7 @@ omega memory dream rollback <dreamId> --store .omega/acme-memory.json
 ```ts
 import { connect } from "@future-agi/omega-sdk";
 
-const client = connect({ url: process.env.OMEGA_URL!, apiKey: process.env.OMEGA_API_KEY! });
+const client = connect(process.env.OMEGA_URL!, { token: process.env.OMEGA_API_KEY! });
 
 // Preview or execute a 4-phase dream cycle
 const receipt = await client.memory.dream({
@@ -401,18 +417,22 @@ await client.memory.rollbackDream(receipt.dreamId);
 
 ```python
 import os
-from omega_client import connect
+from omega_client import get_sync_client
 
-client = connect(url=os.environ["OMEGA_URL"], api_key=os.environ["OMEGA_API_KEY"])
+# Or: connect(os.environ["OMEGA_URL"], os.environ["OMEGA_API_KEY"])
+client = get_sync_client(
+    url=os.environ["OMEGA_URL"],
+    api_key=os.environ["OMEGA_API_KEY"],
+)
 
-# Run a budget-bounded 4-phase dream cycle (sync or async_connect)
+# Run a budget-bounded 4-phase dream cycle (returns DreamReceipt TypedDict)
 receipt = client.memory.dream(
     scope="workspace",
     dry_run=False,
     max_cost_usd=0.10,
     max_tokens=25_000,
 )
-print(receipt.dream_id, receipt.metrics)
+print(receipt["dreamId"], receipt["metrics"])
 
 # Configure cron + idle-time schedule
 client.memory.schedule_dream(
@@ -424,7 +444,7 @@ client.memory.schedule_dream(
 
 # Inspect history and execute 1-click byte-exact rollback
 history = client.memory.dream_history(limit=10)
-client.memory.rollback_dream(receipt.dream_id)
+client.memory.rollback_dream(receipt["dreamId"])
 ```
 
 </Tab>
