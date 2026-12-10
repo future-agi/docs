@@ -246,6 +246,7 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Embeddings & reranking', href: '/docs/command-center/api/embeddings' },
                   { title: 'Media endpoints', href: '/docs/command-center/api/media' },
                   { title: 'Video generation', href: '/docs/command-center/api/videos' },
+                  { title: 'Video generation jobs', href: '/docs/command-center/api/video' },
                   { title: 'Realtime & streaming speech', href: '/docs/command-center/api/realtime-speech' },
                   { title: 'Assistants API', href: '/docs/command-center/api/assistants' },
                   { title: 'Files & vector stores', href: '/docs/command-center/api/files' },
@@ -302,6 +303,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Deployment',
             items: [
               { title: 'Self-hosted', href: '/docs/command-center/deployment/self-hosted' },
+              { title: 'Video generation', href: '/docs/command-center/deployment/video-generation' },
             ]
           },
           {
@@ -372,7 +374,10 @@ export const tabNavigation: NavTab[] = [
               { title: 'Turn on Error Feed', href: '/docs/error-feed/guides/turn-on-error-feed' },
               { title: 'Triage issues', href: '/docs/error-feed/guides/triage-issues' },
               { title: 'Investigate an issue', href: '/docs/error-feed/guides/investigate-an-issue' },
+              { title: 'Share an issue', href: '/docs/error-feed/guides/share-an-issue' },
               { title: 'Run a root cause analysis', href: '/docs/error-feed/guides/run-root-cause-analysis' },
+              { title: 'Run Epoch from an issue', href: '/docs/error-feed/guides/run-epoch-from-an-issue' },
+              { title: 'Run Epoch from an issue with MCP', href: '/docs/error-feed/guides/run-epoch-from-an-issue-with-mcp' },
               { title: 'Create a Linear issue', href: '/docs/error-feed/guides/create-linear-issue' },
               { title: 'Set up alert rules', href: '/docs/error-feed/guides/alert-rules' },
               { title: 'Set up Slack alerts', href: '/docs/error-feed/guides/set-up-slack-alerts' },
@@ -493,6 +498,7 @@ export const tabNavigation: NavTab[] = [
                   {
                     title: 'Conversation & agents',
                     items: [
+                      { title: 'Voice and chat agent evals', href: '/docs/evaluation/builtin/voice-and-chat-agent-evals' },
                       { title: 'Conversation Coherence', href: '/docs/evaluation/builtin/conversation-coherence' },
                       { title: 'Conversation Resolution', href: '/docs/evaluation/builtin/conversation-resolution' },
                       { title: 'Evaluate Function Calling', href: '/docs/evaluation/builtin/llm-function-calling' },
@@ -690,9 +696,11 @@ export const tabNavigation: NavTab[] = [
               { title: 'Explore sessions & users', href: '/docs/observe/features/session' },
               { title: 'User dashboard', href: '/docs/observe/features/users' },
               { title: 'Dashboards', href: '/docs/observe/features/dashboard' },
+              { title: 'Query a project with MCP SQL', href: '/docs/observe/guides/query-project-sql-with-mcp' },
               { title: 'Buffer bursty trace traffic', href: '/docs/observe/guides/buffer-bursty-traces' },
               { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
+              { title: 'Sample whole contacts', href: '/docs/observe/guides/sample-eval-tasks' },
               { title: 'Instant eval', href: '/docs/observe/features/instant-eval' },
               { title: 'Insights', href: '/docs/observe/features/insights' },
               { title: 'Query', href: '/docs/observe/features/query' },
@@ -920,6 +928,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'What you are billed for', href: '/docs/billing/concepts/what-you-are-billed-for' },
               { title: 'Pricing', href: '/docs/billing/reference/pricing' },
               { title: 'Manage your plan', href: '/docs/billing/guides/manage-your-plan' },
+              { title: 'Google Cloud Marketplace', href: '/docs/billing/guides/google-cloud-marketplace' },
               { title: 'Control spend', href: '/docs/billing/guides/control-spend' },
               { title: 'Capabilities & licensing', href: '/docs/billing/reference/capabilities' },
             ]
@@ -953,29 +962,36 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'Connect your agent', href: '/docs/environments/guides/connect-your-agent' },
               { title: 'Build an environment', href: '/docs/environments/guides/build-an-environment' },
+              { title: 'Build Environment from Scratch', href: '/docs/environments/guides/build-environment-from-scratch' },
               { title: 'Review the design', href: '/docs/environments/guides/review-the-design' },
               { title: 'Build a world from a container image', href: '/docs/environments/guides/build-a-world-from-a-container-image' },
               { title: 'Browse the environment catalog', href: '/docs/environments/guides/browse-the-environment-catalog' },
               { title: 'Use a ready environment with your agent', href: '/docs/environments/guides/use-a-ready-environment-with-your-agent' },
               { title: 'Customize a ready environment', href: '/docs/environments/guides/customize-a-ready-environment' },
               { title: 'Import a public benchmark', href: '/docs/environments/guides/import-a-public-benchmark' },
+              { title: 'Run the repository harness', href: '/docs/environments/guides/alk-harness' },
+              { title: 'Clone or provision a voice target', href: '/docs/environments/guides/provider-import' },
               { title: 'Review the contract', href: '/docs/environments/guides/review-the-contract' },
               { title: 'Work with scenarios', href: '/docs/environments/guides/work-with-scenarios' },
               { title: 'Add actors and test conditions', href: '/docs/environments/guides/add-actors-and-test-conditions' },
               { title: 'Review and save changes', href: '/docs/environments/guides/review-and-save-changes' },
               { title: 'Import evidence', href: '/docs/environments/guides/import-evidence' },
+              { title: 'Add sources', href: '/docs/environments/guides/add-sources' },
               { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
               { title: 'Check run readiness', href: '/docs/environments/guides/check-run-readiness' },
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
+              { title: 'Run outbound calls and voicemail cases', href: '/docs/environments/guides/outbound-voice' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
               { title: 'Ask about a run', href: '/docs/environments/guides/ask-about-a-run' },
+              { title: 'Trace an Environment call', href: '/docs/environments/guides/trace-an-agent-run' },
               { title: 'Lock versions', href: '/docs/environments/guides/lock-versions' },
               { title: 'Environment history', href: '/docs/environments/guides/environment-history' },
               { title: 'Debug failures', href: '/docs/environments/guides/debug-failures' },
               { title: 'Read sandbox logs', href: '/docs/environments/guides/read-sandbox-logs' },
               { title: 'Run Epoch', href: '/docs/environments/guides/run-epoch' },
               { title: 'Review an epoch', href: '/docs/environments/guides/review-an-epoch' },
+              { title: 'Fix with your coding agent', href: '/docs/environments/guides/fix-with-your-coding-agent' },
               { title: 'Manage agent versions', href: '/docs/environments/guides/manage-agent-versions' },
               { title: 'Sync a hosted agent', href: '/docs/environments/guides/sync-a-hosted-agent' },
               { title: 'Best practices', href: '/docs/environments/guides/best-practices' },
@@ -993,7 +1009,9 @@ export const tabNavigation: NavTab[] = [
               { title: 'Evidence imports API', href: '/docs/environments/reference/evidence-imports-api' },
               { title: 'Public benchmarks API', href: '/docs/environments/reference/public-benchmarks-api' },
               { title: 'Harness configuration', href: '/docs/environments/reference/harness-configuration' },
-              { title: 'Call metrics', href: '/docs/environments/reference/call-metrics' },
+              { title: 'Call receipts and voice metrics', href: '/docs/environments/reference/call-metrics' },
+              { title: 'Run call scoring', href: '/docs/environments/reference/run-call-scoring' },
+              { title: 'Evaluation API', href: '/docs/environments/reference/evaluation-api' },
             ]
           },
           {
@@ -1201,6 +1219,7 @@ export const tabNavigation: NavTab[] = [
           { title: 'SDK Overview', href: '/docs/sdk' },
           { title: 'Client Lifecycle', href: '/docs/sdk/client-lifecycle' },
           { title: 'Connection security and errors', href: '/docs/sdk/connection-security' },
+          { title: 'Use the platform client reliably', href: '/docs/sdk/platform-client-reliability' },
           {
             title: 'List of SDKs',
             items: [
@@ -1389,6 +1408,15 @@ export const tabNavigation: NavTab[] = [
               { title: 'Coding agents', href: '/docs/cli/coding-agents' },
               { title: 'Skills', href: '/docs/cli/skills' },
               { title: 'Settings as code', href: '/docs/cli/settings-as-code' },
+            ]
+          },
+          {
+            title: 'Guides',
+            items: [
+              { title: 'Launch tracing and verify a span', href: '/docs/cli/tracing-setup' },
+              { title: 'Check stored traces in CI', href: '/docs/cli/trace-check' },
+              { title: 'Test a judge and gate a suite in CI', href: '/docs/cli/eval-suite' },
+              { title: 'Test gateway rules', href: '/docs/cli/test-gateway-guards' },
             ]
           },
           {
@@ -1725,9 +1753,9 @@ export const topNav = tabNavigation.map(tab => ({
 
 // Helper function to get navigation for a specific tab based on current path
 export function getActiveTab(currentPath: string): NavTab | undefined {
-  // Check specific tabs first (integrations, cookbook, sdk, api)
+  // Check specific tabs first (integrations, cookbook, sdk, cli, api)
   for (const tab of tabNavigation) {
-    if (tab.href !== '/docs' && currentPath.startsWith(tab.href)) {
+    if (tab.href !== '/docs' && (currentPath === tab.href || currentPath.startsWith(tab.href + '/'))) {
       return tab;
     }
   }
