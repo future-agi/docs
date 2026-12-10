@@ -158,7 +158,15 @@ export const tabNavigation: NavTab[] = filterNavigation([
         items: [
           { title: 'Overview', href: '/docs/product' },
           { title: 'Omega Console', href: '/docs/product/console' },
-          { title: 'Studio', href: '/docs/product/studio' },
+          {
+            title: 'Omega Studio',
+            items: [
+              { title: 'Embed Studio in Future AGI', href: '/docs/product/studio' },
+              { title: 'Local Studio Guide & Tutorial', href: '/docs/omega/components/studio' },
+              { title: 'Presets, Datasets & Experiments', href: '/docs/omega/components/studio-presets-and-datasets' },
+              { title: 'Deploying from Studio', href: '/docs/omega/deploy/studio-deploy' },
+            ]
+          },
           { title: 'Deployments', href: '/docs/product/deployments' },
           { title: 'Sandboxes', href: '/docs/product/sandboxes' },
           { title: 'Omega Hub', href: '/docs/product/hub' },

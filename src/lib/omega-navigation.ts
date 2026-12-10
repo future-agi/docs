@@ -93,6 +93,35 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
         ]
       },
       {
+        "group": "Omega Studio",
+        "items": [
+          {
+            "title": "Overview & Quickstart Tutorial",
+            "href": "/docs/omega/components/studio"
+          },
+          {
+            "title": "Presets, Datasets & Experiments",
+            "href": "/docs/omega/components/studio-presets-and-datasets"
+          },
+          {
+            "title": "Subagents in Studio",
+            "href": "/docs/omega/orchestration/subagents-studio"
+          },
+          {
+            "title": "Inspect a Studio Thread",
+            "href": "/docs/omega/deploy/studio-thread"
+          },
+          {
+            "title": "Deploying from Studio",
+            "href": "/docs/omega/deploy/studio-deploy"
+          },
+          {
+            "title": "Embed Studio in Future AGI",
+            "href": "/docs/product/studio"
+          }
+        ]
+      },
+      {
         "group": "Learning path",
         "items": [
           {
