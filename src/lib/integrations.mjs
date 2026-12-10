@@ -27,7 +27,7 @@ export const integrationCategories = [
 
 /** @type {ReadonlyArray<Integration>} */
 export const integrations = [
-  { id: 'ragflow', name: 'RAGFlow', href: '/docs/integrations/no-code/ragflow', category: 'apps', summary: 'Trace chat turns, retrieval and model calls from the Future AGI RAGFlow fork.', method: 'RAGFlow settings', logo: 'generic-framework' },
+  { id: 'ragflow', name: 'RAGFlow', href: '/docs/integrations/no-code/ragflow', category: 'apps', summary: 'Trace chat turns, retrieval and model calls from the Future AGI RAGFlow fork (preview build).', method: 'Preview (fork build)', logo: 'generic-framework' },
   { id: 'dify', name: 'Dify', href: '/docs/integrations/no-code/dify', category: 'apps', summary: 'Export self-hosted Dify app runs through its built-in OpenTelemetry tracing provider.', method: 'Native OTLP', logo: 'generic-framework' },
   { id: 'langdock', name: 'Langdock', href: '/docs/integrations/no-code/langdock', category: 'apps', summary: 'Trace your calls to Langdock’s OpenAI-compatible Completion API.', method: 'OpenAI client', logo: 'generic-framework' },
   { id: 'nvidia-nemo-agent-toolkit', name: 'NVIDIA NeMo Agent Toolkit', href: '/docs/integrations/frameworks/nvidia-nemo-agent-toolkit', category: 'frameworks', summary: 'Export workflow, agent, tool and LLM spans with the toolkit’s OpenTelemetry exporter.', method: 'Native OTLP', logo: 'generic-framework', aliases: ['NeMo', 'NAT', 'NVIDIA NAT'] },
@@ -192,19 +192,19 @@ export const integrations = [
 
   { id: 'n8n', name: 'n8n', href: '/docs/integrations/traceai/n8n', category: 'apps', summary: 'Use Future AGI prompts in visual n8n workflows.', method: 'Prompt API', logo: 'n8n' },
   { id: 'librechat', name: 'LibreChat', href: '/docs/integrations/no-code/librechat', category: 'apps', summary: 'Forward agent runs and backend spans from LibreChat.', method: 'OTel collector', logo: 'librechat' },
-  { id: 'open-webui', name: 'Open WebUI', href: '/docs/integrations/no-code/open-webui', category: 'apps', summary: 'Trace individual Chat Completions requests from a self-hosted Open WebUI chat.', method: 'Pipe Function', logo: 'open-webui', aliases: ['OpenWebUI', 'traceAI-openwebui', 'Traced model'] },
+  { id: 'open-webui', name: 'Open WebUI', href: '/docs/integrations/no-code/open-webui', category: 'apps', summary: 'Trace Chat Completions requests from self-hosted Open WebUI 0.11.4–0.12.x.', method: 'Pipe Function', logo: 'open-webui', aliases: ['OpenWebUI', 'traceAI-openwebui', 'Traced model'] },
   { id: 'lobechat', name: 'LobeHub', href: '/docs/integrations/no-code/lobechat', category: 'apps', summary: 'Export server-side agent runs from self-hosted LobeHub.', method: 'OTel collector', logo: 'lobehub', aliases: ['LobeChat'] },
 
-  { id: 'langfuse-import', name: 'Langfuse import', href: '/docs/integrations/import/langfuse', category: 'import', summary: 'Import existing traces and scores from your account.', method: 'Trace import', logo: 'langfuse' },
+  { id: 'langfuse-import', name: 'Langfuse import', href: '/docs/integrations/import/langfuse', category: 'import', summary: 'Langfuse historical import reference (not enabled in Connectors UI; use Langfuse SDK for live traces).', method: 'Reference', logo: 'langfuse' },
   { id: 'datadog', name: 'Datadog', href: '/docs/integrations/export/datadog', category: 'export', summary: 'Forward logs and metrics to your monitoring stack.', method: 'Data export', logo: 'datadog' },
   { id: 'posthog', name: 'PostHog', href: '/docs/integrations/export/posthog', category: 'export', summary: 'Send LLM usage events to product analytics.', method: 'Data export', logo: 'posthog' },
   { id: 'mixpanel', name: 'Mixpanel', href: '/docs/integrations/export/mixpanel', category: 'export', summary: 'Connect LLM usage events with product behavior.', method: 'Data export', logo: 'mixpanel' },
-  { id: 'pagerduty', name: 'PagerDuty', href: '/docs/integrations/export/pagerduty', category: 'export', summary: 'Route Future AGI alerts to your on-call team.', method: 'Alerts', logo: 'pagerduty' },
-  { id: 'cloud-storage', name: 'Cloud storage', href: '/docs/integrations/export/cloud-storage', category: 'export', summary: 'Archive trace data in S3, Azure Blob or Google Cloud.', method: 'Data export', logo: 'generic-cloud', aliases: ['AWS', 'S3', 'Azure', 'GCS'] },
-  { id: 'message-queues', name: 'Message queues', href: '/docs/integrations/export/message-queues', category: 'export', summary: 'Stream events to Amazon SQS or Google Pub/Sub.', method: 'Data export', logo: 'generic-queue', aliases: ['AWS', 'SQS', 'PubSub', 'Pub/Sub'] },
+  { id: 'pagerduty', name: 'PagerDuty', href: '/docs/integrations/export/pagerduty', category: 'export', summary: 'Route Observe alert monitors to PagerDuty with an Events API v2 routing key.', method: 'Monitor alerts', logo: 'pagerduty' },
+  { id: 'cloud-storage', name: 'Cloud storage', href: '/docs/integrations/export/cloud-storage', category: 'export', summary: 'Archive Agent Command Center logs in Amazon S3 (Azure Blob and GCS not enabled in UI).', method: 'Data export', logo: 'generic-cloud', aliases: ['AWS', 'S3', 'Azure', 'GCS'] },
+  { id: 'message-queues', name: 'Message queues', href: '/docs/integrations/export/message-queues', category: 'export', summary: 'Amazon SQS and Google Pub/Sub export reference (not enabled in Connectors UI in this release).', method: 'Reference', logo: 'generic-queue', aliases: ['AWS', 'SQS', 'PubSub', 'Pub/Sub'] },
 
   // Unified-docs preserved integrations (Omega, direct OTLP, traceAI providers, frameworks & vector DBs)
-  { id: 'omega', name: 'Omega', href: '/docs/integrations/omega', category: 'frameworks', summary: 'Send Omega agent traces to Observe and route Omega model calls through Future AGI.', method: 'Native OTLP', logo: 'generic-framework', aliases: ['Omega v1.0', 'Omega OS'] },
+  { id: 'omega', name: 'Omega', href: '/docs/integrations/omega', category: 'frameworks', summary: 'Trace Omega 1.0 agent runs automatically in Observe and route model calls through Agent Command Center.', method: 'Built-in tracing', logo: 'generic-framework', aliases: ['Omega v1.0', 'Omega OS'] },
   { id: 'opentelemetry', name: 'OpenTelemetry (OTLP)', href: '/docs/integrations/opentelemetry', category: 'frameworks', summary: 'Export traces to Future AGI from any OpenTelemetry SDK or Collector.', method: 'Native OTLP', logo: 'generic-framework', aliases: ['OTLP', 'OTel'] },
   { id: 'a2a', name: 'A2A (traceAI)', href: '/docs/integrations/traceai/a2a', category: 'frameworks', summary: 'Propagate trace context across Agent2Agent calls with traceAI-a2a.', method: 'traceAI SDK', logo: 'generic-framework', aliases: ['Agent2Agent'] },
   { id: 'agno', name: 'Agno', href: '/docs/integrations/traceai/agno', category: 'frameworks', summary: 'Trace Agno agents, model calls and tools with traceAI-agno.', method: 'traceAI SDK', logo: 'generic-framework' },
@@ -235,7 +235,7 @@ export const integrations = [
 // Overview aids are links, not product-logo cards. Keep them in the same source.
 export const integrationAids = [
   { name: 'Coding agent overview', href: '/docs/integrations/coding-agents', category: 'coding' },
-  { name: 'Kiro IDE hook recipe (unconfirmed)', href: '/docs/integrations/coding-agents/kiro-ide', category: 'coding' },
+  { name: 'Kiro IDE hook recipe (preview)', href: '/docs/integrations/coding-agents/kiro-ide', category: 'coding' },
   { name: 'Devin (hosted) support status', href: '/docs/integrations/coding-agents/devin', category: 'coding' },
   { name: 'DeepSeek Harness support status', href: '/docs/integrations/deepseek-harness', category: 'coding' },
   { name: 'Flowise support status', href: '/docs/integrations/no-code/flowise', category: 'apps' },
