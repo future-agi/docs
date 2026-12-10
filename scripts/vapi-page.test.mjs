@@ -31,30 +31,30 @@ test('Vapi setup uses provider credentials and no tracing adapter', () => {
 
 test('Vapi setup follows the connected-agent hosted-platform flow', () => {
   const page = read('src/pages/docs/integrations/voice/vapi.mdx');
-  for (const label of ['Agents', 'Create Agents', 'Connect agents', 'Hosted platform', 'Voice', 'Vapi', 'Run preflight', 'Build environment', 'Connected agents']) {
+  for (const label of ['Agents', 'New agent', 'Connect agents', 'Hosted platforms', 'Vapi', 'Agent name', 'Assistant ID', 'Vapi API key', 'Enable observability', 'Connect agent', 'Connected agents']) {
     assert.ok(page.includes(`**${label}**`), `Missing current setup control: ${label}`);
   }
-  assert.doesNotMatch(page, /\*\*Agent Definition\*\*|Provider API Key|Enable observability|create a voice agent definition|edit the agent definition/i);
+  assert.doesNotMatch(page, /\*\*Agent Definition\*\*|Provider API Key|Create Agents|\*\*Hosted platform\*\*|Run preflight|Build environment|create a voice agent definition|edit the agent definition/i);
 });
 
-test('Vapi observability is changed on the connected agent Definition tab', () => {
+test('Vapi observability is enabled during connect and toggled on Definition or Connections', () => {
   const page = read('src/pages/docs/integrations/voice/vapi.mdx');
-  assert.match(page, /\*\*Definition\*\*.*turn on \*\*Observability\*\*/);
+  assert.match(page, /\*\*Enable observability\*\*.*default/i);
+  assert.match(page, /turn on \*\*Observability\*\*.*\*\*Definition\*\* or \*\*Connections\*\*/);
   assert.match(page, /saved automatically/);
-  assert.match(page, /stop fetching new calls.*\*\*Definition\*\*.*turn off \*\*Observability\*\*/);
+  assert.match(page, /stop fetching new calls.*\*\*Definition\*\* or \*\*Connections\*\*.*turn off \*\*Observability\*\*/);
   assert.match(page, /switch is disabled.*permission/i);
 });
 
-test('Vapi key rotation uses the environment version credentials drawer', () => {
+test('Vapi key rotation uses the connected agent Connections tab', () => {
   const page = read('src/pages/docs/integrations/voice/vapi.mdx');
   const rotation = page.split('## Rotate your Vapi key')[1]?.split('\n## ')[0];
   assert.ok(rotation, 'Missing credential-update instructions');
-  for (const label of ['Environments', 'Overview', 'Manage versions', 'Credentials', 'Change values', 'Save values']) {
+  for (const label of ['Connections', 'API key', 'Replace key', 'Add key', 'Vapi API key', 'Save key']) {
     assert.ok(rotation.includes(`**${label}**`), `Missing rotation control: ${label}`);
   }
-  assert.ok(rotation.includes('`VAPI_API_KEY`'));
-  assert.match(rotation, /check.*pass.*default/i);
-  assert.match(rotation, /does not have.*credential editor/);
+  assert.match(rotation, /credentials version/i);
+  assert.doesNotMatch(rotation, /Manage versions|Change values|Save values|does not have.*credential editor/i);
 });
 
 test('Voice concepts distinguish managed conversation messages from instrumented turn spans', () => {
