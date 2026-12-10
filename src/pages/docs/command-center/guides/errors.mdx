@@ -98,7 +98,7 @@ The `type` field groups errors into categories. The `code` field identifies the 
 }
 ```
 
-The response can include a `Retry-After` header giving the number of seconds to wait, for example `Retry-After: 30`. When it is present, use `Retry-After`, not `x-ratelimit-reset-requests`, to schedule the retry. A refusal from a token (TPM) limit has `code` `token_rate_limit_exceeded`. See [Retry logic](/docs/command-center/features/rate-limiting#retry-logic) for handlers that check `code` and wait for `Retry-After`, and the [headers reference](/docs/command-center/api/headers#rate-limit-headers).
+Use `Retry-After`, not `x-ratelimit-reset-requests`, to schedule the retry when the header is present. `Retry-After: 30` means wait 30 seconds. If the value is an HTTP date, wait until that time. A refusal from a token (TPM) limit has `code` `token_rate_limit_exceeded`. See [Retry logic](/docs/command-center/features/rate-limiting#retry-logic) for handlers that check `code` and wait for `Retry-After`, and the [headers reference](/docs/command-center/api/headers#rate-limit-headers).
 
 ### Budget exceeded (429)
 
@@ -115,7 +115,7 @@ The response can include a `Retry-After` header giving the number of seconds to 
 
 A budget refusal has `type` `rate_limit_error`, like a rate limit, so match on `code`: `org_budget_exceeded` or `budget_exceeded`. See [Budgets](/docs/command-center/features/rate-limiting#budgets) for when each is returned.
 
-Budget resets at the start of the next period (daily/weekly/monthly). Increase the budget in [Rate limiting & budgets](/docs/command-center/features/rate-limiting) or wait for the reset.
+Daily, weekly and monthly budgets reset at the start of the next period. Wait for the reset or adjust the budget in [Rate limiting & budgets](/docs/command-center/features/rate-limiting). A total budget has no reset.
 
 ### Guardrail blocked (403)
 
@@ -192,22 +192,48 @@ response = client.chat.completions.create(
 
 <Tab title="Python (OpenAI SDK)">
 
-The OpenAI SDK's built-in retries repeat every `429`, whatever its `code`, so turn them off and use the OpenAI SDK handler in [Retry logic](/docs/command-center/features/rate-limiting#retry-logic), which retries only rate-limit refusals after `Retry-After`:
+Turn off the OpenAI SDK's built-in retries so a `429` is not retried based on status alone. This loop retries transient server errors up to three times and passes `429` responses to the caller. To handle a `429`, use the code and `Retry-After` checks in [Retry logic](/docs/command-center/features/rate-limiting#retry-logic).
 
 ```python
 import os
-from openai import OpenAI
+import time
+from datetime import timezone
+from email.utils import parsedate_to_datetime
+from openai import InternalServerError, OpenAI
+
+def retry_delay(value, fallback):
+    value = (value or "").strip()
+    if value.isascii() and value.isdigit():
+        return int(value)
+    try:
+        deadline = parsedate_to_datetime(value)
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=timezone.utc)
+        return max(0, deadline.timestamp() - time.time())
+    except (TypeError, ValueError, OverflowError, OSError):
+        return fallback
 
 client = OpenAI(
     base_url="https://gateway.futureagi.com/v1",
     api_key=os.environ["AGENTCC_API_KEY"],
-    max_retries=0,  # the SDK retries 429s itself by default; let the handler decide
+    max_retries=0,
 )
 
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello"}],
-)
+for attempt in range(4):
+    try:
+        response = client.chat.completions.create(
+            model="gpt-4o",
+            messages=[{"role": "user", "content": "Hello"}],
+        )
+        break
+    except InternalServerError as error:
+        if (
+            error.status_code not in (500, 502, 503, 504)
+            or error.response.headers.get("x-should-retry") == "false"
+            or attempt == 3
+        ):
+            raise
+        time.sleep(retry_delay(error.response.headers.get("Retry-After"), 2 ** attempt))
 ```
 
 </Tab>
@@ -263,7 +289,7 @@ def call_with_retry(max_attempts=4):
 | 401 | No | Bad credentials, fix the API key |
 | 403 | No | Blocked by guardrail or RBAC |
 | 404 | No | Model not found, fix the model name |
-| 429 | Only `rate_limit_exceeded` or `token_rate_limit_exceeded` | Rate limit: retry after `Retry-After`. Budget, quota and usage-pause refusals also return 429 and need a budget, quota or plan change instead. See [Retry logic](/docs/command-center/features/rate-limiting#retry-logic) |
+| 429 | Only `rate_limit_exceeded` or `token_rate_limit_exceeded` | Rate limit: retry after `Retry-After`. Surface budget, quota and usage-pause refusals without retrying. A budget or quota with a reset period can reset without a configuration change. See [Retry logic](/docs/command-center/features/rate-limiting#retry-logic) |
 | 500 | Yes | Internal error, may be transient |
 | 502 | Yes | Provider error, may recover |
 | 503 | Yes | Service unavailable, may recover |

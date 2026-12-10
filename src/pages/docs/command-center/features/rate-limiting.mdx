@@ -34,11 +34,9 @@ When you run more than one gateway replica, set `redis.enabled: true` and `redis
 
 ### Configuration
 
-Go to **Agent Command Center > Rate Limits** in the Future AGI dashboard to set per-org limits. The global default RPM is set in `config.yaml`.
+Go to **Gateway > Settings > Org Config** and open the **Rate Limiting** tab in the config editor. Turn on **Enable per-org rate limiting** to see the limits. **Requests per Minute (RPM)** sets a limit across all keys in the organization. **RPM per Key** sets the default limit for each key. The global default RPM is set in `config.yaml`.
 
-Set the org-wide **RPM per Key** limit under **Gateway > Settings** on the **Rate Limiting** tab.
-
-Through the API, creating an org config saves a new active version built only from the request: each section you leave out is set to its default, which for most sections is empty, instead of being kept from the active configuration. To change an existing configuration, go to **Gateway > Settings > Org Config** in the dashboard, check that the panel shows your active configuration and its version number, and click **Edit Config**. The editor starts from the version that is active when you open it and saves all of its sections together, so the sections you don't edit carry over. If another administrator saves a version while your editor is open, close the editor, reload the page so that the panel shows the latest version number, and open **Edit Config** again before you make your change.
+Through the API, creating an org config saves a new active version built only from the request: each section you leave out is set to its default, which for most sections is empty, instead of being kept from the active configuration. The dashboard editor copies the version displayed in the panel and saves all sections together. Coordinate edits with other administrators. Before clicking **Edit Config**, reload the page and check the version number. If someone saves while you're editing, close the editor without saving, reload the page and reopen the latest version before applying your change.
 
 **Self-hosted config.yaml:**
 
@@ -86,9 +84,9 @@ A refusal from a token (TPM) limit also has `type` `rate_limit_error` and a `Ret
 
 ### Retry logic
 
-Rate limits, [budgets](#budgets) and other usage limits all return `429`, so read `code` before retrying. Retry only a rate-limit refusal (`rate_limit_exceeded` or `token_rate_limit_exceeded`), after the `Retry-After` delay when the header is present. Surface any other `429` straight away, including one without a `code`. A budget refusal (`budget_exceeded` or `org_budget_exceeded`), an exhausted request quota (`quota_exceeded`) or paused usage (`usage_paused`) needs a budget, quota or plan change, not another attempt.
+Rate limits, [budgets](#budgets) and other usage limits all return `429`, so read `code` before retrying. Retry only a rate-limit refusal (`rate_limit_exceeded` or `token_rate_limit_exceeded`), after the `Retry-After` delay when the header is present. Surface any other `429` straight away, including one without a `code`. For a budget refusal (`budget_exceeded` or `org_budget_exceeded`) or a quota refusal (`quota_exceeded`), check the limit's period and remaining allowance. A periodic limit resets at the start of the next period; a total budget does not reset. For `usage_paused`, check why usage is paused before sending another request.
 
-The Python examples read your gateway key from the `AGENTCC_API_KEY` environment variable instead of keeping it in the source.
+With `rate_limit_exceeded` and `Retry-After: 30`, both Python examples wait 30 seconds before the next call. If the header is an HTTP date, they wait until that time. A `budget_exceeded` response with the same header raises on the first call, without waiting. Both examples read `AGENTCC_API_KEY` from the environment. Set it to your gateway key to send a request with `result = call_with_retry()`, or to any nonempty placeholder for the mock checks.
 
 <Tabs items={["Python (requests)", "Python (OpenAI SDK)", "cURL"]}>
 
@@ -97,9 +95,23 @@ The Python examples read your gateway key from the `AGENTCC_API_KEY` environment
 ```python
 import os
 import time
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 import requests
 
 RETRYABLE_CODES = {"rate_limit_exceeded", "token_rate_limit_exceeded"}
+
+def retry_delay(value, fallback):
+    value = (value or "").strip()
+    if value.isascii() and value.isdigit():
+        return int(value)
+    try:
+        deadline = parsedate_to_datetime(value)
+    except (TypeError, ValueError, OverflowError):
+        return fallback
+    if deadline.tzinfo is None:
+        deadline = deadline.replace(tzinfo=timezone.utc)
+    return max(0, deadline.timestamp() - time.time())
 
 def call_with_retry(max_attempts=4):
     for attempt in range(max_attempts):
@@ -122,13 +134,32 @@ def call_with_retry(max_attempts=4):
         if code not in RETRYABLE_CODES or attempt == max_attempts - 1:
             response.raise_for_status()  # surface the refusal
 
-        retry_after = response.headers.get("Retry-After")
-        if retry_after and retry_after.isdigit():
-            time.sleep(int(retry_after))
-        else:
-            time.sleep(2 ** attempt)  # no header: 1s, 2s, 4s
+        time.sleep(retry_delay(response.headers.get("Retry-After"), 2 ** attempt))
+```
 
-result = call_with_retry()
+Check the handler without sending a request or waiting:
+
+```python
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+ok = Mock(status_code=200)
+ok.json.return_value = {"id": "r1"}
+for code in ("rate_limit_exceeded", "budget_exceeded"):
+    refusal = Mock(status_code=429, headers={"Retry-After": "30"})
+    refusal.json.return_value = {"error": {"code": code}}
+    refusal.raise_for_status.side_effect = requests.HTTPError(response=refusal)
+    with patch.object(requests, "post") as post, patch.object(time, "sleep") as sleep:
+        post.side_effect = [refusal, ok]
+        if code == "rate_limit_exceeded":
+            assert call_with_retry() == {"id": "r1"}
+            assert post.call_count == 2
+            sleep.assert_called_once_with(30)
+        else:
+            with TestCase().assertRaises(requests.HTTPError):
+                call_with_retry()
+            post.assert_called_once()
+            sleep.assert_not_called()
 ```
 
 </Tab>
@@ -138,6 +169,8 @@ result = call_with_retry()
 ```python
 import os
 import time
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from openai import OpenAI, RateLimitError
 
 client = OpenAI(
@@ -147,6 +180,18 @@ client = OpenAI(
 )
 
 RETRYABLE_CODES = {"rate_limit_exceeded", "token_rate_limit_exceeded"}
+
+def retry_delay(value, fallback):
+    value = (value or "").strip()
+    if value.isascii() and value.isdigit():
+        return int(value)
+    try:
+        deadline = parsedate_to_datetime(value)
+    except (TypeError, ValueError, OverflowError):
+        return fallback
+    if deadline.tzinfo is None:
+        deadline = deadline.replace(tzinfo=timezone.utc)
+    return max(0, deadline.timestamp() - time.time())
 
 def call_with_retry(max_attempts=4):
     for attempt in range(max_attempts):
@@ -158,13 +203,32 @@ def call_with_retry(max_attempts=4):
         except RateLimitError as e:
             if e.code not in RETRYABLE_CODES or attempt == max_attempts - 1:
                 raise  # surface the refusal
-            retry_after = e.response.headers.get("retry-after")
-            if retry_after and retry_after.isdigit():
-                time.sleep(int(retry_after))
-            else:
-                time.sleep(2 ** attempt)  # no header: 1s, 2s, 4s
+            time.sleep(retry_delay(e.response.headers.get("Retry-After"), 2 ** attempt))
+```
 
-result = call_with_retry()
+Check the handler with an SDK exception and a mock completion:
+
+```python
+from unittest import TestCase
+from unittest.mock import patch, sentinel
+import httpx
+
+response = httpx.Response(
+    429, headers={"Retry-After": "30"}, request=httpx.Request("POST", client.base_url)
+)
+for code in ("rate_limit_exceeded", "budget_exceeded"):
+    refusal = RateLimitError(code, response=response, body={"code": code})
+    with patch.object(client.chat.completions, "create") as create, patch.object(time, "sleep") as sleep:
+        create.side_effect = [refusal, sentinel.completion]
+        if code == "rate_limit_exceeded":
+            assert call_with_retry() is sentinel.completion
+            assert create.call_count == 2
+            sleep.assert_called_once_with(30)
+        else:
+            with TestCase().assertRaises(RateLimitError):
+                call_with_retry()
+            create.assert_called_once()
+            sleep.assert_not_called()
 ```
 
 </Tab>
@@ -195,7 +259,7 @@ Set spending limits per org, per key, per user, or per model. Budgets can be dai
 
 When budgets are enabled in the gateway's `config.yaml` (`budgets.enabled: true`) and `control_plane.url` is set, the gateway requests a spend summary from the control plane on startup for its default budget period (`budgets.default_period`, `monthly` if unset). Once an organization's budget settings are loaded, the gateway can restore recorded spend for each org, user, or key budget that uses that period. The summary must start at the beginning of the current UTC budget window. The gateway matches per-key spend by key name.
 
-An organization configuration, edited in the dashboard or sent through the admin API, sets its organization-wide budget with these fields in its `budgets` section. Both formats use `budgets.enabled`. In `config.yaml`, set the organization-wide limit under `budgets.org` with `limit`, `period` and `hard`, as shown below.
+In self-hosted deployments, `budgets.org` belongs to the `config.yaml` file shared by organizations using the gateway. Its fields are `limit`, `period` and `hard`. To set a spending limit for one organization, use `budgets.org_limit` in its org config through the dashboard or admin API. Both formats use `budgets.enabled`. The table lists the org config fields.
 
 | Setting | Description |
 |---|---|
