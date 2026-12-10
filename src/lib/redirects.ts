@@ -10,6 +10,13 @@ export const redirectMap: Record<string, string> = {
   '/docs/omega/concepts/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
   '/docs/omega/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
   '/docs/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
+  // Legacy .html paths printed by omega CLI diagnostics -> unified /docs/omega/* routes
+  '/reference/cli/deploy.html': '/docs/omega/reference/cli/deploy',
+  '/help/known-issues.html': '/docs/omega/help/known-issues',
+  '/help/troubleshooting/models-and-keys.html': '/docs/omega/help/troubleshooting/models-and-keys',
+  '/help/troubleshooting/model-provider-errors.html': '/docs/omega/help/troubleshooting/model-provider-errors',
+  '/help/troubleshooting/evals-and-releases.html': '/docs/omega/help/troubleshooting/evals-and-releases',
+  '/help/troubleshooting/societies-and-subagents.html': '/docs/omega/help/troubleshooting/societies-and-subagents',
   // Prototype was deprecated and removed from the dashboard; its pages now point at Evaluation
   '/docs/prototype': '/docs/evaluation',
   '/docs/prototype/concepts/understanding-prototype': '/docs/evaluation',
