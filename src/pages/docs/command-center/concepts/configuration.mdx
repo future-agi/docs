@@ -13,12 +13,12 @@ Configuration can be set in four places. When the same setting exists in multipl
 Request headers  >  Virtual key config  >  Organization config  >  Global defaults
 ```
 
-- **Request headers**: Per-request overrides sent via `x-agentcc-*` headers or `GatewayConfig.to_headers()`. See [headers reference](/docs/command-center/api/headers).
+- **Request headers**: Per-request overrides sent via individual `x-agentcc-*`, `Cache-Control`, and `X-Guardrail-Policy` headers. See [headers reference](/docs/command-center/api/headers)
 - **Virtual key config**: Settings attached to a specific [virtual key](/docs/command-center/concepts/virtual-keys) (e.g. rate limits, allowed models, guardrails).
 - **Organization config**: Org-level settings configured via the dashboard or admin API.
 - **Global defaults**: Gateway-wide defaults. For self-hosted deployments, these come from `config.yaml`. For the cloud gateway, these are platform defaults.
 
-For example, if the org sets cache TTL to 60 seconds but a request sends `x-agentcc-cache-ttl: 300`, that request uses a 300-second TTL.
+For example, if the org sets cache TTL to 60 seconds but a request sends `x-agentcc-cache-ttl: 300s`, that request uses a 300-second TTL.
 
 ---
 
@@ -35,11 +35,15 @@ For example, if the org sets cache TTL to 60 seconds but a request sends `x-agen
 | `cost_tracking` | Cost calculation and attribution settings | [Cost tracking](/docs/command-center/features/cost-tracking) |
 | `tool_policy` | Which tool and function calls are permitted | [Virtual keys](/docs/command-center/concepts/virtual-keys) |
 | `ip_acl` | Which source IP addresses are allowed | [Virtual keys](/docs/command-center/concepts/virtual-keys) |
-| `model_map` | Custom model name aliases (see [below](#model-mapping)) | - |
-| `alerting` | Email or webhook alerts for budget events and errors | Coming soon |
+| `model_map` | Pins model names to configured providers (see [below](#model-mapping)) | - |
+| `model_database` | Model pricing overrides and catalog sync settings | [Self-hosted models](/docs/command-center/features/self-hosted-models) |
+| `alerting` | Alert rules and notification channels for error rate, cost, and latency | [Cost tracking](/docs/command-center/features/cost-tracking) |
 | `privacy` | Request-log redaction enablement, mode and patterns | [Request logging](/docs/command-center/features/observability#request-logging) |
-| `mcp` | Model Context Protocol integration settings | Coming soon |
-| `audit` | Audit log configuration and retention | Coming soon |
+| `mcp` | Model Context Protocol server and tool guardrail settings | [MCP & A2A](/docs/command-center/features/mcp-a2a) |
+| `a2a` | Agent-to-Agent (A2A) card and external agent registrations | [MCP & A2A](/docs/command-center/features/mcp-a2a) |
+| `audit` | Structured audit log sinks (`stdout`, `file`, `webhook`) and severity filtering | [Self-hosted deployment](/docs/command-center/deployment/self-hosted) |
+
+Self-hosted `config.yaml` files also support gateway-level sections not managed in per-org config: `server` (ports, timeouts, TLS, security headers), `auth`, `license_auth`, `rbac`, `logging`, `otel`, `prometheus`, `video`, `assistants`, `redis`, `secrets`, `cluster`, `edge`, `cors`, `control_plane`, `org_providers`, and `admin`. See [Self-hosted deployment](/docs/command-center/deployment/self-hosted).
 
 Each section has its own page with full configuration options. The rest of this page covers the config hierarchy and how to set config from code.
 
@@ -53,7 +57,7 @@ A minimal organization configuration with two providers, routing, caching, and a
 
 <Tab title="Dashboard">
 
-Go to **Agent Command Center > Settings** in the Future AGI dashboard. Each section (providers, routing, caching, etc.) has its own tab. Changes are pushed to the gateway when saved.
+Go to **Gateway > Settings > Org Config** in the Future AGI dashboard and click **Edit Config** (or **Create Custom Config**). Each section (`Providers`, `Guardrails`, `Routing`, `Cache`, `Rate Limiting`, `Budgets`, `Security`, `Alerting`, `MCP`, `A2A`, `Audit`, `Model Database`, `Model Map`) has its own tab, and saved revisions can be inspected or rolled back from version history. Changes are pushed to the gateway when saved.
 
 </Tab>
 
@@ -99,9 +103,13 @@ A successful save does not guarantee that the gateway received the change. Check
 ```yaml
 providers:
   openai:
+    base_url: "https://api.openai.com"
+    api_format: "openai"
     api_key: "${OPENAI_API_KEY}"
     models: ["gpt-4o", "gpt-4o-mini"]
   anthropic:
+    base_url: "https://api.anthropic.com"
+    api_format: "anthropic"
     api_key: "${ANTHROPIC_API_KEY}"
     models: ["claude-sonnet-4-6", "claude-haiku-4-5"]
 
@@ -113,143 +121,116 @@ routing:
 
 cache:
   enabled: true
-  mode: exact
-  ttl_seconds: 3600
+  backend: memory
+  default_ttl: 1h
 
 budgets:
-  limit: 500.00
-  period: monthly
-  alert_threshold_percent: 80
+  enabled: true
+  default_period: monthly
+  warn_threshold: 0.8
+  org:
+    limit: 500.00
+    period: monthly
+    hard: true
 ```
 
 <Note>
-Changes to organization configuration are pushed to the gateway when saved. No restart or redeployment needed. Self-hosted deployments watch the config file for changes.
+Changes to organization configuration in the dashboard or Org Config API are pushed to the gateway when saved, with no restart needed. Self-hosted gateways do **not** automatically watch `config.yaml` for file changes: call `POST /-/reload` with your admin token (or restart the gateway) to apply edits to `config.yaml`.
 </Note>
 
 ---
 
-## SDK configuration
+## Per-request header overrides
 
-The Agent Command Center SDK lets you set config at two levels: **client-level** (applies to every request) and **per-request** (overrides for a single call).
+Override supported per-request settings (caching, timeout, routing lock, complexity tier, tracing, metadata, async execution, and guardrail policy mode) by passing headers on individual requests or setting `default_headers` on your OpenAI SDK client.
 
-### Client-level config
-
-Pass a `GatewayConfig` to the client constructor:
+<Note>
+The gateway reads individual headers (`x-agentcc-cache-ttl`, `x-agentcc-cache-namespace`, `x-agentcc-cache-force-refresh`, `Cache-Control`, `x-agentcc-timeout`, `x-agentcc-request-timeout`, `x-agentcc-provider-lock`, `x-agentcc-complexity-override`, `X-Guardrail-Policy`, etc.). It does **not** read or parse a combined `x-agentcc-config` JSON header; any routing, retry, fallback, or mirror configuration must be set in your organization config, routing policy, or self-hosted `config.yaml`.
+</Note>
 
 <CodeGroup>
 ```python Python
-from agentcc import AgentCC, GatewayConfig, CacheConfig, RetryConfig, FallbackConfig, FallbackTarget
-
-client = AgentCC(
-    api_key="sk-agentcc-your-key",
-    base_url="https://gateway.futureagi.com",
-    config=GatewayConfig(
-        cache=CacheConfig(strategy="exact", ttl=300, namespace="prod"),
-        retry=RetryConfig(max_retries=3, on_status_codes=[429, 500, 502, 503]),
-        fallback=FallbackConfig(
-            targets=[FallbackTarget(model="gpt-4o-mini")],
-        ),
-    ),
-)
-
-# All requests through this client use these settings
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello"}],
-)
-```
-
-```typescript TypeScript
-import { AgentCC } from "@futureagi/agentcc";
-
-const client = new AgentCC({
-  apiKey: "sk-agentcc-your-key",
-  baseUrl: "https://gateway.futureagi.com",
-  config: {
-    cache: { strategy: "exact", ttl: 300, namespace: "prod" },
-    retry: { maxRetries: 3, onStatusCodes: [429, 500, 502, 503] },
-    fallback: {
-      targets: [{ model: "gpt-4o-mini" }],
-    },
-  },
-});
-
-const response = await client.chat.completions.create({
-  model: "gpt-4o",
-  messages: [{ role: "user", content: "Hello" }],
-});
-```
-</CodeGroup>
-
-### Per-request overrides
-
-Override config for a single request using `GatewayConfig.to_headers()`:
-
-```python
-from agentcc import GatewayConfig, CacheConfig
-
-override = GatewayConfig(cache=CacheConfig(force_refresh=True))
-
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "What time is it?"}],
-    extra_headers=override.to_headers(),
-)
-```
-
-You can also set individual headers directly:
-
-```python
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello"}],
-    extra_headers={
-        "x-agentcc-cache-force-refresh": "true",
-        "x-agentcc-cache-namespace": "staging",
-    },
-)
-```
-
-### Using with other clients
-
-If you're not using the Agent Command Center SDK, use `create_headers()` to generate `x-agentcc-*` headers for any OpenAI-compatible client (OpenAI SDK, LiteLLM, LangChain, cURL, etc.):
-
-```python
 from openai import OpenAI
-from agentcc import create_headers, GatewayConfig, CacheConfig
-
-headers = create_headers(
-    config=GatewayConfig(cache=CacheConfig(strategy="semantic", ttl=600)),
-    trace_id="trace-abc",
-    metadata={"team": "ml", "env": "production"},
-)
 
 client = OpenAI(
     api_key="sk-agentcc-your-key",
     base_url="https://gateway.futureagi.com/v1",
-    default_headers=headers,
+    default_headers={
+        "x-agentcc-cache-namespace": "prod",
+        "x-agentcc-metadata": "team=ml,env=production",
+    },
+)
+
+# Override cache behavior for a single request
+response = client.chat.completions.create(
+    model="gpt-4o",
+    messages=[{"role": "user", "content": "What time is it?"}],
+    extra_headers={
+        "x-agentcc-cache-force-refresh": "true",
+        "x-agentcc-timeout": "30s",
+    },
 )
 ```
 
-See [Request & response headers](/docs/command-center/api/headers) for the full list of `x-agentcc-*` headers.
+```typescript TypeScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  apiKey: "sk-agentcc-your-key",
+  baseURL: "https://gateway.futureagi.com/v1",
+  defaultHeaders: {
+    "x-agentcc-cache-namespace": "prod",
+    "x-agentcc-metadata": "team=ml,env=production",
+  },
+});
+
+const response = await client.chat.completions.create(
+  {
+    model: "gpt-4o",
+    messages: [{ role: "user", content: "What time is it?" }],
+  },
+  {
+    headers: {
+      "x-agentcc-cache-force-refresh": "true",
+      "x-agentcc-timeout": "30s",
+    },
+  },
+);
+```
+
+```bash cURL
+curl -X POST https://gateway.futureagi.com/v1/chat/completions \
+  -H "Authorization: Bearer sk-agentcc-your-key" \
+  -H "Content-Type: application/json" \
+  -H "x-agentcc-cache-ttl: 300s" \
+  -H "x-agentcc-cache-namespace: prod" \
+  -H "x-agentcc-metadata: team=ml,env=production" \
+  -d '{
+    "model": "gpt-4o",
+    "messages": [{"role": "user", "content": "What is the capital of France?"}]
+  }'
+```
+</CodeGroup>
+
+See [Request & response headers](/docs/command-center/api/headers) for the full list of request and response headers the gateway reads and emits.
 
 ---
 
 ## Model mapping
 
-Model mapping pins a model name to one of your providers. When a request names a mapped model, the gateway sends it to that provider and passes the model name through unchanged. Use it when more than one provider serves the same model name, or to choose which provider serves a model. It does not create aliases: the model name in the request must be one the provider serves.
+Model mapping pins a model name to one of the gateway's configured providers. When a request names a mapped model, the gateway sends it to that provider and passes the model name through unchanged. In the org config, it applies only to internal keys and license-authorized requests; it does not pick among your provider credentials. Requests from other keys go to your provider credentials: send `<provider>/<model>` to choose the provider, otherwise the first provider by ID that lists the model serves it. Model mapping does not create aliases: the model name in the request must be one the provider serves. To define custom model aliases (such as `best` -> `gpt-4o`), use `routing.access_groups.<group>.aliases` (see [Access groups](/docs/command-center/concepts/virtual-keys#access-groups)).
 
 <Tabs items={["Dashboard", "Org config API"]}>
 
 <Tab title="Dashboard">
 
-Go to **Agent Command Center > Settings > Model Mapping** and map each model name to the provider that should serve it.
+Go to **Gateway > Settings > Org Config**, click **Edit Config** (or **Create Custom Config**), select the **Model Map** tab, and map each model name to the provider that should serve it.
 
 </Tab>
 
 <Tab title="Org config API">
 
-`model_map` is a top-level section of the org config, mapping each model name to a provider ID as configured under your provider credentials. Each save replaces the whole config, so read the active version with `GET /agentcc/org-configs/active/`, set `model_map`, and send every section back with `POST /agentcc/org-configs/` (see [Example configuration](#example-configuration)). The `model_map` section of that body:
+`model_map` is a top-level section of the org config, mapping each model name to the ID of a provider configured on the gateway, not one of your provider credentials. Each save replaces the whole config, so read the active version with `GET /agentcc/org-configs/active/`, set `model_map`, and send every section back with `POST /agentcc/org-configs/` (see [Example configuration](#example-configuration)). The `model_map` section of that body:
 
 ```json
 {
@@ -284,25 +265,6 @@ response = client.chat.completions.create(
 <Note>
 If you send a model name that doesn't match any configured provider or model map entry, the gateway returns a 404 with the message: `model "X" not found in any configured provider. Configure model_map or use 'provider/model' format.`
 </Note>
-
----
-
-## GatewayConfig reference
-
-The `GatewayConfig` dataclass groups all per-request config overrides:
-
-| Field | Type | Description |
-|---|---|---|
-| `cache` | `CacheConfig` | Cache strategy, TTL, namespace, force refresh |
-| `retry` | `RetryConfig` | Max retries, backoff settings, status codes |
-| `fallback` | `FallbackConfig` | Fallback model targets and trigger conditions |
-| `load_balance` | `LoadBalanceConfig` | Load balancing strategy and targets |
-| `guardrails` | `GuardrailConfig` | Input/output guardrail policies and settings |
-| `routing` | `ConditionalRoutingConfig` | Conditional routing rules |
-| `mirror` | `TrafficMirrorConfig` | Shadow traffic configuration |
-| `timeout` | `TimeoutConfig` | Connect, read, write, and total timeouts |
-
-`GatewayConfig.to_headers()` serializes the entire config to `x-agentcc-config` as a JSON header, plus individual backward-compatible headers for cache, guardrail, and timeout settings.
 
 ---
 
