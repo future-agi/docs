@@ -1,0 +1,112 @@
+---
+title: "Trace the Claude Agent SDK (Python) with Future AGI"
+description: "Instrument ClaudeSDKClient from the Python claude-agent-sdk with traceai-claude-agent-sdk to send conversation, assistant turn and tool spans to Future AGI."
+---
+
+Trace Claude Agent SDK conversations, assistant turns and tool calls in Future AGI with the `traceai-claude-agent-sdk` package. It instruments `ClaudeSDKClient` from the Python `claude-agent-sdk` package.
+
+For Node.js applications, use the [Claude Agent SDK (TypeScript)](/docs/integrations/traceai/claude-agent-sdk-typescript) page instead. For direct Messages API calls, use the [Anthropic integration](/docs/integrations/traceai/anthropic).
+
+## Prerequisites
+
+- Python 3.10 to 3.13.
+- A Future AGI API key and secret key, and your own Anthropic API key.
+
+## 1. Install
+
+```bash
+pip install traceai-claude-agent-sdk claude-agent-sdk
+```
+
+This page covers `traceai-claude-agent-sdk` 0.1.2. It requires `fi-instrumentation-otel` 0.1.11 or later, which pip installs with it. It does not install `claude-agent-sdk`, so install that package yourself; the instrumentor expects `claude-agent-sdk` 0.1.0 or later.
+
+## 2. Set environment variables
+
+```bash
+export FI_API_KEY="YOUR_FUTURE_AGI_API_KEY"
+export FI_SECRET_KEY="YOUR_FUTURE_AGI_SECRET_KEY"
+export ANTHROPIC_API_KEY="YOUR_ANTHROPIC_API_KEY"
+```
+
+`FI_API_KEY` and `FI_SECRET_KEY` authenticate exports to Future AGI.
+
+## 3. Register and instrument
+
+Call `register()` and `instrument()` once at startup, before you create a client:
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_claude_agent_sdk import ClaudeAgentInstrumentor
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="my-agent",
+)
+
+instrumentor = ClaudeAgentInstrumentor()
+instrumentor.instrument(tracer_provider=trace_provider)
+```
+
+Pass `tracer_provider` explicitly. `register()` does not set the global tracer provider unless you pass `set_global_tracer_provider=True`, and without `tracer_provider` the instrumentor uses the global one.
+
+`instrument()` replaces `claude_agent_sdk.ClaudeSDKClient` with a traced subclass. It also updates modules that imported `ClaudeSDKClient` before you called it. `ClaudeAgentInstrumentor` is a singleton, and a second `instrument()` call does not patch the client again. Create the instrumentor once and keep that object: each `ClaudeAgentInstrumentor()` call returns the same object but clears its reference to the original client class, and `uninstrument()` then cannot restore it.
+
+## 4. Run an agent with `ClaudeSDKClient`
+
+The instrumentor traces `ClaudeSDKClient`. Send the prompt with `query()` and read the reply with `receive_response()`:
+
+```python
+import asyncio
+
+from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
+
+
+async def main():
+    options = ClaudeAgentOptions(allowed_tools=["Glob", "Read"])
+    async with ClaudeSDKClient(options=options) as client:
+        await client.query("What files are in this directory?")
+        async for message in client.receive_response():
+            print(message)
+
+
+asyncio.run(main())
+```
+
+Pass `options` when you create the client. The instrumentor adds its tool hooks to those options; a client created without options produces conversation and assistant turn spans but no tool spans. Your own hooks still run, after the tracing hooks.
+
+## 5. View the trace
+
+Open **Observe** in Future AGI, select the `my-agent` project and open the latest trace. Expand `claude_agent.conversation` to see the assistant turns and the `tool.Glob` or `tool.Read` spans.
+
+## What is captured
+
+Each `receive_response()` call creates one `claude_agent.conversation` span.
+
+| Span | `claude_agent.span_kind` | Parent |
+|---|---|---|
+| `claude_agent.conversation` | `conversation` | your active span, if any |
+| `claude_agent.assistant_turn` | `assistant_turn` | the conversation span |
+| `tool.<name>` | `tool_execution`, or `subagent` for the `Task` and `Agent` tools | the conversation span, or the `tool.Task` / `tool.Agent` span when a subagent called the tool |
+
+| Span | Attributes |
+|---|---|
+| Conversation | `claude_agent.prompt` from the prompt you pass to `query()`; `claude_agent.model`, `claude_agent.permission_mode`, `claude_agent.allowed_tools` and `claude_agent.system_prompt` from your options; `claude_agent.is_resumed` and `claude_agent.resume_session_id` when `resume` is set; `claude_agent.session_id`, `claude_agent.num_turns`, `claude_agent.duration_ms`, `claude_agent.duration_api_ms` and `claude_agent.is_error` from the result message; `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` and `gen_ai.usage.total_tokens`; `claude_agent.cost.total_usd`; `output` with the last message |
+| Assistant turn | `claude_agent.model`, `claude_agent.num_turns`, `claude_agent.message.content`, `claude_agent.message.has_tool_use`, `claude_agent.message.tool_use_count`. The turn still open when the result message arrives also gets `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read_tokens` and `gen_ai.usage.cache_creation_tokens`, copied from the result message's usage |
+| Tool | `claude_agent.tool.name`, `claude_agent.tool.use_id`, `claude_agent.tool.source` (`builtin`, `mcp` or `custom`), `claude_agent.tool.input`, `claude_agent.tool.output`, `claude_agent.tool.duration_ms`, `claude_agent.tool.is_error` and `claude_agent.tool.error_message`; `claude_agent.tool.file_path` for `Read`, `Write` and `Edit`, `claude_agent.tool.command` for `Bash`, `claude_agent.tool.pattern` for `Glob` and `Grep`, `claude_agent.tool.search_query` for `WebSearch` and `claude_agent.tool.url` for `WebFetch`; `claude_agent.parent_tool_use_id` inside a subagent; `claude_agent.subagent.type`, `description` and `prompt` on `Task` and `Agent` tool spans; `tool_start` and `tool_complete` events |
+
+A tool is `builtin` when its name is `Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`, `WebSearch`, `WebFetch`, `AskUserQuestion`, `Task`, `Agent`, `NotebookEdit`, `TodoRead` or `TodoWrite`, and `mcp` when its name has the form `mcp__<server>__<tool>` for a server in `options.mcp_servers`. All other tools are `custom`. A tool result with `is_error` set marks the tool span `ERROR`. An exception while reading the response marks the conversation span `ERROR` and records the exception.
+
+## Content capture
+
+This package records content: the prompt, system prompt, assistant text, tool inputs and tool outputs, plus file paths, shell commands, search queries and URLs from built-in tools. The Claude Agent SDK can read files and run commands, so tool input and output can contain source code or secrets. `instrument()` reads only the `tracer_provider` argument, and the package does not use `TraceConfig`, so with the setup on this page the settings in [Mask span attributes](/docs/sdk/tracing/mask-span-attributes) do not apply to its spans. Keep sensitive data out of agents you trace with this package.
+
+## Remove instrumentation
+
+Call `uninstrument()` on the instrumentor you created in step 3:
+
+```python
+instrumentor.uninstrument()
+```
+
+This restores the original `ClaudeSDKClient`, provided `ClaudeAgentInstrumentor()` has not been called again since `instrument()`.
