@@ -38,3 +38,17 @@ test('subagent-model imports startStudioServer and installation cites v1.0.1', (
   const inst = fs.readFileSync(path.join(OMEGA_DIR, 'get-started/installation.mdx'), 'utf8');
   assert.ok(inst.includes('v1.0.1'), 'installation references v1.0.1');
 });
+
+test('no Omega doc references missing /videos/ assets or duplicate mcp-endpoint approval headings', () => {
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const rel = path.relative(ROOT, file);
+    const text = fs.readFileSync(file, 'utf8');
+    for (const m of text.matchAll(/<source\s+src="(\/videos\/[^"]+)"/g)) {
+      const asset = path.join(ROOT, 'public', m[1].replace(/^\//, ''));
+      assert.ok(fs.existsSync(asset), `${rel}: missing video asset ${m[1]}`);
+    }
+  }
+  const mcp = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/mcp-endpoint.mdx'), 'utf8');
+  const matches = mcp.match(/^## Answer an approval: accept, decline or cancel$/gm) || [];
+  assert.equal(matches.length, 1, 'mcp-endpoint.mdx must have exactly one approval heading');
+});
