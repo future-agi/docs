@@ -33,7 +33,7 @@ export function mapCheckoutNames(text, { workspaceDirs = new Map(), names }) {
   const asPaths = (line) => {
     // An application install/import can share a sentence with checkout advice. Never
     // turn its published coordinate into a source directory just because of that advice.
-    const publicRanges = [...line.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+(?:add|install|i)\b[^`\n;&]*|\bimport\s+from\s+`[^`]+`|`(?:import|export)\b[^`]+`/g)]
+    const publicRanges = [...line.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+(?:add|install|i)\b[^`\n;&]*|\b[Ii]nstall\s+`[^`]+`\s+from\s+npm\b|\b[Ii]nstall\s+@future-agi\/omega(?:-[a-z0-9]+)*\s+from\s+npm\b|\bimport\s+from\s+`[^`]+`|`(?:import|export)\b[^`]+`/g)]
       .map((match) => [match.index, match.index + match[0].length]);
     return line.replace(token(), (name, offset) =>
       publicRanges.some(([start, end]) => offset >= start && offset < end) ? name : directory(name));
