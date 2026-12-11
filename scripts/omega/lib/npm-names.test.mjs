@@ -373,3 +373,39 @@ test('registry installs and published imports stay public beside checkout advice
   assert.equal(mapPackageNames('Run `pnpm add @future-agi/omega-core@0.1.0` inside the checkout; `@omega/core` resolves by name.', { workspaceDirs }),
     'Run `pnpm add @future-agi/omega-core@0.1.0` inside the checkout; `packages/core` resolves under their workspace names.');
 });
+
+test('preserves in-image node_modules/@omega/ paths, Install from npm prose, scope warnings, and checkout import paths', () => {
+  const workspaceDirs = new Map([
+    ['@omega/core', 'packages/core'],
+    ['@omega/agent-server', 'packages/agent-server'],
+    ['@omega/studio-adapter-bridge', 'packages/studio-adapter-bridge']
+  ]);
+  // In-image launcher paths must keep the real @omega/ scope inside node_modules/
+  assert.equal(
+    mapPackageNames('"command": ["node", "/srv/omega/node_modules/@omega/studio-adapter-bridge/dist/runtimes.js", "agent:answer"]', { workspaceDirs }),
+    '"command": ["node", "/srv/omega/node_modules/@omega/studio-adapter-bridge/dist/runtimes.js", "agent:answer"]'
+  );
+  // Prose "Install `@future-agi/omega-core` from npm" must not become "Install `packages/core` from npm"
+  assert.equal(
+    mapPackageNames('Install `@future-agi/omega-core` from npm, or build it from the repository and use its workspace imports inside the checkout.', { workspaceDirs }),
+    'Install `@future-agi/omega-core` from npm, or build it from the repository and use its workspace imports inside the checkout.'
+  );
+  // Scope warnings against the third-party @omega npm scope must stay literal
+  assert.equal(
+    mapPackageNames('The `@omega/` names in this repository are workspace names, not the names on npm.', { workspaceDirs }),
+    'The `@omega/` names in this repository are workspace names, not the names on npm.'
+  );
+  assert.equal(
+    mapPackageNames('Do not substitute unrelated `@omega/` registry packages.', { workspaceDirs }),
+    'Do not substitute unrelated `@omega/` registry packages.'
+  );
+  // Unpublished imports/subpaths with workspaceDirs resolve to repository paths instead of bare unrelated npm names
+  assert.equal(
+    mapPackageNames('Import `startAgentServer` from `@omega/agent-server`.', { workspaceDirs }),
+    'Import `startAgentServer` from `packages/agent-server`.'
+  );
+  assert.equal(
+    mapPackageNames('Imported from `@omega/studio-adapter-bridge/postgres-provision`.', { workspaceDirs }),
+    'Imported from `packages/studio-adapter-bridge/postgres-provision`.'
+  );
+});

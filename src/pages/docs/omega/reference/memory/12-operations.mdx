@@ -87,10 +87,10 @@ order:
    across processes.
 2. write a unique **ownership token** into the lock file (`:287`).
 3. start a heartbeat that touches the lock's mtime every 2 500 ms (`:188`, `:61`).
-4. run the caller's `build()` — which re-reads (and decrypts, unless `encryption: false`) the on-disk document through
-   `mergeExternalWrites`, serialises it with
+4. run the caller's `build()` — which re-reads the on-disk document through
+   `mergeExternalWrites`, then serialises it with
    `JSON.stringify(document, null, 2)`, and seals the payload with AES-256-GCM when encryption is enabled (the default).
-5. write those sealed (or plaintext, if `encryption: false`) bytes to a temp path unique to **this call** —
+5. write those bytes to a temp path unique to **this call** —
    `<file>.<pid>.<counter>.<random>.tmp` (`:294`, `:295`).
 6. **re-read the lock and check the token is still ours** (`:300`). If it is not,
    throw `MemoryFileLockError` and publish nothing.
@@ -176,7 +176,7 @@ so it stops being a surprise.
 <details>
 <summary>Source</summary>
 
-`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:800-809`.
+`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:847-856`.
 
 </details>
 
@@ -536,7 +536,7 @@ the CLI: the snapshot bundle and the portable bundle.
 <details>
 <summary>Source</summary>
 
-`omega memory export` is `memoryExport` at `packages/cli/src/memory-portable-command.ts:67`, and `omega memory import` is the function after it. `omega memory snapshot restore` calls `store.restoreSnapshot` at `packages/cli/src/memory-command.ts:1183-1192`.
+`omega memory export` is `memoryExport` at `packages/cli/src/memory-portable-command.ts:67`, and `omega memory import` is the function after it. `omega memory snapshot restore` calls `store.restoreSnapshot` at `packages/cli/src/memory-command.ts:1208-1217`.
 
 </details>
 
@@ -618,7 +618,7 @@ the id of its last operation, not their full contents.
 <details>
 <summary>Source</summary>
 
-`memorySnapshotBundleFingerprint`: `packages/memory/src/stores/memory.ts:6334-6356`.
+`memorySnapshotBundleFingerprint`: `packages/memory/src/stores/memory.ts:6363-6385`.
 
 </details>
 
@@ -737,6 +737,10 @@ the importing scope, so import is not a durability side door
 
 ### What to actually copy
 
+<Warning>
+By default, `FileMemoryStore` encrypts each store with AES-256-GCM using `<store>.key` (mode `0600`) or `OMEGA_MEMORY_FILE_KEY`. Back up the keyfile (or export it with `omega memory key export`) in your secrets manager whenever you back up a store; restoring a `.json` store without its key renders every record unreadable.
+</Warning>
+
 | Path | What it is | Safe to copy hot? |
 | --- | --- | --- |
 | `.omega/memory.json` | `omega memory`'s default store (AES-256-GCM encrypted by default) | yes — `rename` means you get a whole generation |
@@ -748,8 +752,6 @@ the importing scope, so import is not a durability side door
 | `<log>.jsonl` | event log | yes — append-only; a copy may end mid-line, and the torn tail recovers (§12.7) |
 | `<log>.jsonl.vectors.jsonl` | embedding cache sidecar (`packages/memory/src/event-log/vector-store.ts:269-291`) | optional — derived, rebuildable, and only written when an embedder is configured |
 | `<store>.lock`, `<store>.*.tmp` | transient | **no — exclude them, and delete leaked `.tmp` on restore** |
-
-> **Keyfile backup:** By default in v1.0.0, `FileMemoryStore` encrypts each store with AES-256-GCM using `<store>.key` (mode `0600`) or `OMEGA_MEMORY_FILE_KEY`. Back up the keyfile (or export it with `omega memory key export`) in your secrets manager whenever you back up a store; restoring a `.json` store without its key renders every record unreadable.
 
 <details>
 <summary>Source</summary>
@@ -875,10 +877,10 @@ things and by TTLs the writer chose to set. §12.6 is what that costs.
 
 ### What a record costs on disk
 
-Written through the real write path, 1 000 records (serialized JSON payload size measured on `2026-07-29`; in v1.0.0 default mode, `FileMemoryStore` encrypts this serialized JSON payload with AES-256-GCM before writing to disk, adding a fixed envelope header/tag and base64 ciphertext overhead alongside `<file>.key`):
+Written through the real write path, 1 000 records:
 
 ```
-1000 records written through the real write path (serialized JSON payload before AES-256-GCM sealing)
+1000 records written through the real write path
   document           : 965671 bytes
   records array      : 272791 bytes (28.2%)  -> 273 bytes/record
   operations array   : 445791 bytes (46.2%)  -> 446 bytes/operation, 1000 operations
@@ -886,24 +888,25 @@ Written through the real write path, 1 000 records (serialized JSON payload size
 
 Three numbers, three surprises.
 
-**A record is ~273 bytes but costs ~966 bytes of serialized document (and ~1.33× that on disk once AES-256-GCM sealed).** The audit chain is
+**A record is ~273 bytes but costs ~966 bytes of document.** The audit chain is
 **larger than the data**: every mutation appends a `MemoryOperation` carrying the
 full `after` image, so the operations array is 1.6× the records array. That is a
 deliberate governance choice — the operations array *is* the audit chain, and
 trimming it would soften governance — but it means **your memory store is
 roughly two-thirds audit log by volume**, and you should size for that.
 
-**Indentation costs a quarter of every serialized payload.** Before sealing (or directly on disk when opting out with `{ encryption: false }`), the document is formatted with
+**Indentation costs a quarter of every write.** The document is written with
 `JSON.stringify(document, null, 2)`:
 
 ```
-serialized JSON (pretty-printed, 2-space): 965871 bytes
-the same document, compact               : 718843 bytes
-indentation costs                        : 247028 bytes (25.6% of the serialized payload)
+on disk (pretty-printed, 2-space): 965871 bytes
+the same document, compact       : 718843 bytes
+indentation costs                : 247028 bytes (25.6% of every write)
 ```
 
-Since every write rewrites (and re-seals, by default) the whole document, that 25.6% is paid on **every
-single `put()`**, not once. When `{ encryption: false }` is explicitly passed, it produces a diffable, greppable file — under default v1.0.0 encryption, the file on disk is sealed ciphertext, so use `omega memory list` / `omega memory operations` (with `<file>.key` or `OMEGA_MEMORY_FILE_KEY`) rather than inspecting raw file bytes.
+Since every write rewrites the whole document, that 25.6% is paid on **every
+single `put()`**, not once. It buys a diffable, greppable, hand-inspectable file —
+which, given §12.3's warning about hand editing, is a trade worth arguing about.
 
 **Deleting does not reclaim.**
 
@@ -1061,7 +1064,7 @@ pass is the floor under all four columns.
 <details>
 <summary>Source</summary>
 
-`admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:11527`.
+`admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:11556`.
 
 File store admission and pool: `packages/memory/src/stores/memory.ts:4175-4176`; scoring loop: `packages/memory/src/stores/memory.ts:11867-11870`; the limit and the pool: `packages/memory/src/stores/recall-pool.ts:6`, `packages/memory/src/stores/recall-pool.ts:100-102`.
 
@@ -1119,7 +1122,7 @@ a fixed heap footprint or a universal record-count limit.
 <summary>Source</summary>
 
 - Default dimension: `DEFAULT_VERTEX_EMBEDDING_DIM`, `packages/core/src/vertex-embedder.ts:72`; configurable selection: `packages/core/src/vertex-embedder.ts:198-204`.
-- Declared file-store cache: `embeddingIndex`, `packages/memory/src/stores/memory.ts:3930-3932`. This is shape evidence, not an exact heap measurement.
+- Declared file-store cache: `embeddingIndex`, `packages/memory/src/stores/memory.ts:3940-3942`. This is shape evidence, not an exact heap measurement.
 
 </details>
 
@@ -1154,7 +1157,7 @@ embedding cache is the `.vectors.jsonl` sidecar ("What to actually copy", above)
 <summary>Source</summary>
 
 - In-memory store `embeddingIndex`: `packages/memory/src/stores/memory.ts:3250-3252`.
-- File store `embeddingIndex`: `packages/memory/src/stores/memory.ts:3930-3932`.
+- File store `embeddingIndex`: `packages/memory/src/stores/memory.ts:3940-3942`.
 - Snapshot inputs omit the embedding index: in-memory store, `packages/memory/src/stores/memory.ts:3740-3755`; file store, `packages/memory/src/stores/memory.ts:4608-4625`.
 - Persisted file fields omit the embedding index: `packages/memory/src/stores/memory.ts:4840-4850`.
 - Pgvector persisted vectors table and writes: `packages/memory/src/backends/memory-pgvector.ts:264-269`, `packages/memory/src/backends/memory-pgvector.ts:471-479`.
@@ -1517,7 +1520,7 @@ console.log(log.verifyChain());  // is what loaded internally consistent?
 
 <div class="omega-code-caption text-xs -mt-3 mb-4">
 
-Source: `docs/examples/memory-event-log-verify.mjs#L3-L6`
+Source: [lines 3–6 on GitHub](https://github.com/future-agi/omega/blob/v1.0.1/docs/examples/memory-event-log-verify.mjs#L3-L6)
 
 </div>
 
@@ -1839,7 +1842,7 @@ a FRESH store recalls it: ["The user's name is Tomasz."]
 <details>
 <summary>Source</summary>
 
-`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:800-809`.
+`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:847-856`.
 
 </details>
 
@@ -1893,4 +1896,4 @@ context of the model: [2. Mechanisms](/docs/omega/reference/memory/02-mechanisms
 
 ---
 
-*Generated from `docs/memory/12-operations.md` in the Omega repository (future-agi/omega) at release `v1.0.0`.*
+*Generated from [`docs/memory/12-operations.md`](https://github.com/future-agi/omega/blob/v1.0.1/docs/memory/12-operations.md) in the Omega repository (future-agi/omega) at release `v1.0.1` (`690e66b2005b`).*

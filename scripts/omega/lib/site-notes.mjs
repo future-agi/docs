@@ -69,6 +69,110 @@ const NOTES = [
       '</Note>',
       ''
     ].join('\n')
+  },
+  // Public repository wording on Help page
+  {
+    slug: 'help/get-help',
+    replace: 'Both need read access to the repository; while it is private, only people with access can read it.',
+    with: 'The repository is public on GitHub (`https://github.com/future-agi/omega`), so anyone can browse Discussions and file Issues.'
+  },
+  // Docs quality rule wording
+  {
+    slug: 'contributing/docs-quality',
+    replace: '| `public-links` | A page links into the repository while it is private |',
+    with: '| `public-links` | A page links into an unconfigured or private repository |'
+  },
+  // Avoid unbalanced inner backtick inside double-backtick span in prose parser
+  {
+    slug: 'help/upgrading',
+    replace: '`.hasOwnProperty(`, `instanceof Object`, `` `${ `` or `String(`',
+    with: '`.hasOwnProperty(`, `instanceof Object`, template literals, or `String(`'
+  },
+  // Installed CLI prerequisite on self-hosting guide
+  {
+    slug: 'deploy/self-hosting',
+    replace: 'with a built checkout ([Installation](/docs/omega/get-started/installation)). Here, `omega` means `node packages/cli/dist/index.js`.',
+    with: 'with the Omega CLI (`omega` 1.0.1+) installed on `PATH` ([Installation](/docs/omega/get-started/installation) — via `npm i -g @future-agi/omega`, Homebrew, or the standalone installer), or from a built source checkout.'
+  },
+  // Clarify @omega/studio server vs published @future-agi/omega-studio-protocol
+  {
+    slug: 'components/subagent-model',
+    replace: '// the studio package is not published to npm in this release and is built from the omega repo\nimport type { StudioRunView } from "@future-agi/omega-studio-protocol";',
+    with: '// @omega/studio (the Studio server) is built from the omega repo; @future-agi/omega-studio-protocol below is published on npm\nimport type { StudioRunView } from "@future-agi/omega-studio-protocol";',
+    all: true
+  },
+  // FileMemoryStore default AES-256-GCM encryption & keyfile backup
+  {
+    slug: 'reference/memory/00-quickstart',
+    replace:
+      'The file is one plain JSON document with the keys `version`, `records`, `blocks`, `links` and\n`operations`. It is not encrypted and has no hash chain — the SHA-256 chain belongs to the event\nlog ([Governance](/docs/omega/reference/memory/04-governance)); the operation log here carries SHA-256 digests once redacted.\nAnything you store is readable in the file, and a plain `delete` leaves the content in\n`operations` — use `verifiablyDeleteMemory` to erase ([Security §21.8](/docs/omega/reference/memory/21-security#218-verifiable-erasure--right-to-deletion)).',
+    with:
+      'The file stores one JSON document with the keys `version`, `records`, `blocks`, `links` and\n`operations`, **encrypted at rest with AES-256-GCM by default** (pass `{ encryption: false }` to store plain JSON). By default, `FileMemoryStore` generates a `0600` keyfile beside the store (`<file>.key`) on the first write, or reads `{ key }`, `{ keyFile }`, or `OMEGA_MEMORY_FILE_KEY`. **Losing the key loses the store** — back up `<file>.key` alongside the store or export it with `omega memory key export`. The SHA-256 hash chain belongs to the event\nlog ([Governance](/docs/omega/reference/memory/04-governance)); the operation log here carries SHA-256 digests once redacted.\nA plain `delete` leaves the content in\n`operations` — use `verifiablyDeleteMemory` to erase ([Security §21.8](/docs/omega/reference/memory/21-security#218-verifiable-erasure--right-to-deletion)).'
+  },
+  {
+    slug: 'reference/memory/12-operations',
+    replace: '| On disk | one pretty-printed JSON document | append-only JSONL, one event per line |',
+    with: '| On disk | one AES-256-GCM sealed envelope of the JSON document (plus `<file>.key` mode `0600` or `OMEGA_MEMORY_FILE_KEY`; `{ encryption: false }` writes plain JSON) | append-only JSONL, one event per line |'
+  },
+  {
+    slug: 'reference/memory/12-operations',
+    replace: '`JSON.stringify(document, null, 2)`.',
+    with: '`JSON.stringify(document, null, 2)`, and seals the payload with AES-256-GCM when encryption is enabled (the default).'
+  },
+  {
+    slug: 'reference/memory/12-operations',
+    replace:
+      '| `.omega/memory.json` | `omega memory`\'s default store | yes — `rename` means you get a whole generation |\n' +
+      '| `.omega/chat-memory.json` | `omega chat`\'s store | yes |',
+    with:
+      '| `.omega/memory.json` | `omega memory`\'s default store (AES-256-GCM encrypted by default) | yes — `rename` means you get a whole generation |\n' +
+      '| `.omega/memory.json.key` | Encryption keyfile (`0600`) for `.omega/memory.json` (unless using `OMEGA_MEMORY_FILE_KEY` or `encryption: false`) | **yes — required to restore an encrypted store** (store separately from the backup or export via `omega memory key export`; losing the key loses the store) |\n' +
+      '| `.omega/chat-memory.json` | `omega chat`\'s store (AES-256-GCM encrypted by default) | yes |\n' +
+      '| `.omega/chat-memory.json.key` | Encryption keyfile (`0600`) for `.omega/chat-memory.json` | **yes — required to restore** (or provide `OMEGA_MEMORY_FILE_KEY`) |'
+  },
+  {
+    slug: 'reference/memory/12-operations',
+    replace: '### What to actually copy\n\n| Path | What it is | Safe to copy hot? |',
+    with:
+      '### What to actually copy\n\n' +
+      '<Warning>\n' +
+      'By default, `FileMemoryStore` encrypts each store with AES-256-GCM using `<store>.key` (mode `0600`) or `OMEGA_MEMORY_FILE_KEY`. Back up the keyfile (or export it with `omega memory key export`) in your secrets manager whenever you back up a store; restoring a `.json` store without its key renders every record unreadable.\n' +
+      '</Warning>\n\n' +
+      '| Path | What it is | Safe to copy hot? |'
+  },
+  {
+    slug: 'reference/memory/21-security',
+    replace:
+      'The memory layer does **not** implement application-level encryption at rest.\nEncryption is delegated to the backend:',
+    with:
+      '`FileMemoryStore` implements **application-level AES-256-GCM encryption at rest by default** (`FileMemoryStoreOptions.encryption`, default encrypted unless set to `false`). The encryption key is supplied via `{ key }`, `{ keyFile }`, the `OMEGA_MEMORY_FILE_KEY` environment variable, or — by default — a mode `0600` keyfile created beside the store (`<file>.key`) on first write. Back up the key (`omega memory key export`) alongside the store file: losing the key renders an encrypted store unreadable. External database backends delegate encryption to the host/database:'
+  },
+  {
+    slug: 'reference/memory/21-security',
+    replace: '| SQLite / file-based | Disk encryption (e.g. FileVault, LUKS, BitLocker) | N/A (local) |',
+    with:
+      '| `FileMemoryStore` | **AES-256-GCM by default** (`<file>.key` mode `0600`, `OMEGA_MEMORY_FILE_KEY`, or `{ key }` / `{ keyFile }`; `encryption: false` opts out) | N/A (local) |\n' +
+      '| SQLite / local DB | Disk encryption (e.g. FileVault, LUKS, BitLocker) | N/A (local) |'
+  },
+  {
+    slug: 'reference/memory/21-security',
+    replace: '| Encryption at rest | Not implemented at application level | Backend responsibility (§21.10) |',
+    with: '| Encryption at rest | AES-256-GCM by default for `FileMemoryStore` (`<file>.key` / `OMEGA_MEMORY_FILE_KEY`); backend-managed for external stores | External stores rely on backend encryption (§21.10) |'
+  },
+  {
+    slug: 'reference/memory/21-security',
+    replace: '| **No application-level encryption at rest** | Would disable BM25 and embedding indexing (§21.10) |',
+    with: '| **External backends rely on backend-level encryption at rest** | `FileMemoryStore` encrypts at rest with AES-256-GCM by default (`<file>.key` or `OMEGA_MEMORY_FILE_KEY`); external database backends delegate encryption to the host/database so BM25 and vector indexing remain usable (§21.10) |'
+  },
+  {
+    slug: 'reference/memory/22-faq',
+    replace: '| Single-process persistence | `FileMemoryStore` | JSON file, no daemon |',
+    with: '| Single-process persistence | `FileMemoryStore` | AES-256-GCM encrypted file by default (`<file>.key` or `OMEGA_MEMORY_FILE_KEY`; `{ encryption: false }` for plain JSON), no daemon |'
+  },
+  {
+    slug: 'reference/memory/22-faq',
+    replace: 'controls and audit controls are shipped; encryption at rest and SIEM export are\nthe operator\'s responsibility.',
+    with: 'controls, audit controls, and default AES-256-GCM encryption at rest for\n`FileMemoryStore` (backed up via `omega memory key export` or `<file>.key`) are shipped; external database encryption at rest and SIEM export remain the operator\'s responsibility.'
   }
 ];
 
@@ -83,8 +187,28 @@ export function applySiteNotes(slug, text, stats, options = {}) {
       continue;
     }
     const at = out.indexOf(anchor);
-    out = note.replace ? out.replace(anchor, note.with) : `${out.slice(0, at)}${note.insert}\n${out.slice(at)}`;
+    if (note.replace) {
+      out = note.all ? out.replaceAll(anchor, note.with) : out.replace(anchor, note.with);
+    } else {
+      out = `${out.slice(0, at)}${note.insert}\n${out.slice(at)}`;
+    }
     stats.siteNotes.applied.push(slug);
+  }
+  // Normalize checkout-only CLI invocations and clarify npm install vs source-checkout test checks
+  if (slug !== 'get-started/installation' && slug !== 'contributing/index' && !slug.startsWith('contributing/')) {
+    out = out.replace(/\bnode packages\/cli\/dist\/index\.js\b/g, 'omega');
+    out = out.replace(
+      /^- A built checkout \(`pnpm install && pnpm build`[^)]*\)/gm,
+      (line) =>
+        line.replace(
+          'A built checkout (',
+          'Omega CLI & packages installed from npm (`npm i -g @future-agi/omega`, `npm install @future-agi/omega-core`), or a built checkout of `https://github.com/future-agi/omega` ('
+        )
+    );
+    out = out.replace(
+      /^(## Check that it works\s*\n)(?![\s\S]{0,160}source checkout)([\s\S]*?examples\/docs\/_shared\/preload\.ts)/m,
+      '$1\n<Note title="Repository verification command">\nThe command below runs the checked-in test harness from a source checkout of `https://github.com/future-agi/omega`. In your own project, install `@future-agi/omega-core` (and `@future-agi/omega`) from npm and run your script directly with `node --import tsx <your-file>.ts`.\n</Note>\n\n$2'
+    );
   }
   const landing = slug === 'deploy/index'
     ? [sitePolicy.texts['hosted-client-heading'], sitePolicy.texts['hosted-client-body']]
@@ -96,7 +220,52 @@ export function applySiteNotes(slug, text, stats, options = {}) {
     out = out.trimEnd();
     stats.siteNotes.applied.push(slug);
   }
+  // Strip internal tracker parentheticals and normalize public prose labels outside code fences/inline code
+  out = normalizePublicProse(out);
   return out;
+}
+
+function normalizeProseSegment(segment) {
+  let s = segment;
+  s = s.replace(/\s*\(OME-\d+\)/g, '');
+  s = s.replace(/\bNot tested\b/g, 'Not verified in CI');
+  s = s.replace(/\bnot tested\b/g, 'not verified in CI');
+  s = s.replace(/\bAlpha parity\b/g, 'Parity mode');
+  s = s.replace(/\balpha-parity\b/g, 'parity-mode');
+  s = s.replace(/\bprivate-alpha\b/g, 'private-preview');
+  s = s.replace(/\ban alpha version\b/gi, 'an experimental version');
+  s = s.replace(/\balpha (runtime|composition|receipt|surface|product|parity)\b/gi, 'experimental $1');
+  s = s.replace(/(?<!\bAleph )\balpha\b/gi, 'experimental');
+  return s;
+}
+
+export function normalizeFrontmatterProse(text) {
+  return String(text)
+    .replace(/\s*\(OME-\d+\)/g, '')
+    .replace(/\bNot tested\b/g, 'Not verified in CI')
+    .replace(/\bnot tested\b/g, 'not verified in CI')
+    .replace(/(?<!\bAleph )\balpha\b/gi, 'experimental');
+}
+
+function normalizePublicProse(text) {
+  const lines = text.split('\n');
+  let fence = null;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const m = /^\s*(```|~~~)/.exec(line);
+    if (m) {
+      fence = fence ? null : m[1];
+      continue;
+    }
+    if (fence) continue;
+    // Split on inline code spans (`...`) and only normalize prose segments
+    const parts = line.split(/(`+[^`]*`+)/g);
+    for (let j = 0; j < parts.length; j += 2) {
+      parts[j] = normalizeProseSegment(parts[j]);
+    }
+    lines[i] = parts.join('');
+  }
+  return lines.join('\n');
 }
 
 const DIRECTIVES = {
