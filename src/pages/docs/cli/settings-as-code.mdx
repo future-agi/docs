@@ -3,14 +3,10 @@ title: "Settings as code"
 description: "Keep workspace prompts in a YAML file, review explicit diffs before applying, promote approved settings across workspaces, and roll back reversible changes"
 ---
 
-<Warning>
-**Not yet shipped in `@future-agi/cli 0.3.1` or the dashboard UI.** The `fagi settings` subcommand family is not yet included in the released `@future-agi/cli 0.3.1` binary, and `/dashboard/settings/developer` currently redirects to `/dashboard/gateway/keys`. The workspace-config HTTP routes exist in the backend, but the CLI and UI plan-review walkthrough below requires a future CLI and dashboard release.
-</Warning>
-
-Workspace settings as code is designed to let your team declare platform settings in a `futureagi.settings.yaml` file, preview an explicit diff against one workspace (`plan`), apply that exact reviewed diff (`apply`), copy applied settings from staging to production (`promote`), and undo applied changes where possible (`rollback`).
+Workspace settings as code lets your team declare platform settings in a `futureagi.settings.yaml` file, preview an explicit diff against one workspace (`plan`), apply that exact reviewed diff (`apply`), copy applied settings from staging to production (`promote`), and undo applied changes where possible (`rollback`).
 
 <Note>
-**Profiles vs. workspaces.** In the Future AGI CLI, `--profile` selects a saved base URL and API key pair (see [Install and auth](/docs/cli/install-and-auth#sign-in)); the target workspace is selected via `--workspace` / `FI_WORKSPACE_ID` (or by using a workspace-bound API key in that profile).
+**Profile = workspace.** A `--profile` selects a Future AGI workspace such as `staging` or `production`, never a simulation environment. These commands never deploy your agent, change agent versions, or train a model.
 </Note>
 
 <Prerequisites>
@@ -48,9 +44,11 @@ prompts:
 | Rule | Detail |
 |---|---|
 | Prompt content, not version labels | Prompts declare messages, model, and configuration so the same file promotes cleanly across workspaces whose version numbers differ |
-| `content_file` | The CLI inlines relative paths inside the repository root before sending JSON to the server; the server never reads local files |
+| `content_file` | The CLI resolves relative paths from the YAML file, keeps them inside the repository root and under 1 MiB, and inlines them before sending JSON to the server; the server never reads local files |
+| Strict YAML | Duplicate YAML keys and anchors that are not plain maps are refused locally (exit 2) before reading credentials |
+| Model | Set a nonblank model name for each prompt in `model` or `configuration.model`. If you set both, they must match |
 | Only managed resources are touched | Prompts created only in the console are never modified or deleted unless your file names them, which shows as `~ Adopt` |
-| Limits | At most 1 MiB per request and 200 resources per kind; keys match `^[A-Za-z0-9][A-Za-z0-9 _.-]{0,199}$` |
+| Limits | At most 1 MiB per request and 200 resources per kind; keys match `^[A-Za-z0-9][A-Za-z0-9 _.-]{0,199}$`; a prompt `description` holds at most 2,000 characters |
 
 ## Plan, apply, promote, and roll back
 
@@ -58,22 +56,25 @@ prompts:
 # 1. Preview what would change in the staging workspace (nothing is applied)
 fagi settings plan --profile staging -f futureagi.settings.yaml
 
-# 2. Apply that reviewed plan by ID
-fagi settings apply --profile staging --plan plan-7f3a9c21
+# 2. Apply that reviewed plan by ID (pass --yes in scripts)
+fagi settings apply --profile staging --plan plan-7f3a9c21 --yes
 
-# 3. Copy the last applied settings from staging to production
+# 3. Copy and apply the last applied settings from staging to production
 fagi settings promote --from staging --to production
 
-# 4. Undo an applied plan where changes can be reversed
+# 4. Create and apply an inverse rollback plan for an applied plan
 fagi settings rollback --profile staging --plan plan-7f3a9c21
 
-# Bootstrap a file from settings already managed in a workspace
+# Export managed settings as canonical YAML (prints to stdout without -f)
+fagi settings pull --profile staging
 fagi settings pull --profile staging -f futureagi.settings.yaml
 ```
 
 ### Plan
 
-`fagi settings plan` is designed to send the normalized document to `POST /workspace-config/plans/`. The server computes the diff, stores a pending plan with a short reference (`plan-xxxxxxxx`), and returns a plan reference intended for **Settings → Developer** (`/dashboard/settings/developer?plan=plan-xxxxxxxx`, which currently redirects to `/dashboard/gateway/keys` until the Settings-as-Code UI ships).
+`fagi settings plan` sends the normalized document to `POST /workspace-config/plans/` (`-f`/`--file` defaults to `futureagi.settings.yaml`). The server computes the diff, stores a pending plan with a short reference (`plan-xxxxxxxx`), and answers `201` with the plan: its `ref`, a summary, and the planned changes. In table output, the CLI also prints a direct link to **Settings → Developer** (`/dashboard/settings/developer?plan=plan-xxxxxxxx`); see the Review in Settings → Developer section below.
+
+A request without `origin` is a file plan and needs `document`. A promote preview is a request to the target workspace that sends `origin: promote` and `source_workspace_id`.
 
 - Pass `--exit-code` in CI to exit `5` when the plan has pending changes (drift gate)
 - Applying a plan and running `plan` again with the same file reports **No changes**
@@ -81,7 +82,7 @@ fagi settings pull --profile staging -f futureagi.settings.yaml
 
 ### Apply
 
-`fagi settings apply` executes the exact stored plan via `POST /workspace-config/plans/{ref}/apply/`. It never re-plans silently:
+`fagi settings apply --plan PLAN_REF` executes the exact stored plan via `POST /workspace-config/plans/{ref}/apply/`. On a terminal without `--yes`, it fetches the plan, prints the workspace name and diff, and asks for confirmation; with `--no-input`, `--json`, `-o jsonl`, or without a terminal, pass `--yes` (otherwise exit 2 with `confirmation_required`). Plans that include irreversible changes also require `--ack-irreversible` (otherwise exit 2 with `irreversible_not_acknowledged`). It never re-plans silently:
 
 - **Stale plans are blocked:** if any planned or managed prompt changed in the workspace after planning, apply refuses (`409`) without writing anything and asks you to run `fagi settings plan` again
 - **One apply at a time:** a workspace runs at most one apply concurrently (`409` if another apply is active); any apply left running past 15 minutes recovers to `failed`
@@ -89,34 +90,47 @@ fagi settings pull --profile staging -f futureagi.settings.yaml
 
 ### Promote
 
-`fagi settings promote --from staging --to production` reads the source workspace's **last applied** managed settings and creates a promote plan on the target workspace:
+`fagi settings promote --from staging --to production` reads the source workspace's **last applied** managed settings, creates a promote plan on the target workspace, displays the diff, prompts for confirmation, and **applies it immediately**:
 
-- Source and target must belong to the same organization
+- `--from` reads only `workspace_id` from the source profile (override it with `--from-workspace UUID`); all API requests authenticate solely with `--to`'s credentials, and both profiles must target the same server
+- Source and target must belong to the same organization and be different workspaces
 - If the source workspace has console edits that no plan applied (**Drift**), promote refuses and lists the drifted settings so you plan the source workspace first
 - An empty source workspace with no managed settings is refused so promote can never wipe a target workspace
-- Both the CLI and UI require typing the exact target workspace name to confirm
+- On a terminal, confirm by typing the target workspace's exact name; pass `--yes` to skip the prompt (required with `--no-input`, `--json`, `-o jsonl`, or without a terminal), and pass `--ack-irreversible` if the plan includes irreversible changes
 
 ### Roll back
 
-`fagi settings rollback --plan plan-xxxxxxxx` creates a rollback plan (`POST /workspace-config/plans/{ref}/rollback/`) that goes through the same review and stale check before applying:
+`fagi settings rollback --plan plan-xxxxxxxx` requests a rollback plan (`POST /workspace-config/plans/{ref}/rollback/`), displays the inverse diff, asks for confirmation, and **applies it immediately**. Rollback plans go through the same review and stale check as other plans:
 
+- Pass `--yes` to skip confirmation (required with `--no-input`, `--json`, `-o jsonl`, or without a terminal)
+- If you decline the confirmation prompt (exit 1, `settings_not_confirmed`), nothing is applied, but the pending rollback plan remains saved on the server; apply it later with `fagi settings apply --plan PLAN_REF`
 - **Changed prompt:** sets the previous default version back without creating a new version
 - **Removed prompt:** restores the prompt and only the versions deleted at that exact removal timestamp, and refuses if a new live prompt already took that name
 - **Added prompt:** removes the prompt again
 - **Adopted prompt:** stops managing the prompt, and reverts its default version only if the adopt also changed content
-- **Superseded plan:** if a later applied plan changed the same setting, rollback refuses and names the later plan to roll back first
+- **Superseded plan:** if a later applied plan changed the same setting, rollback refuses and names the later plan. Roll back that plan first. If it is a rollback plan that already changed the setting, run `fagi settings plan` instead
+- **Partially applied plan:** a rollback plan includes only changes that applied successfully and are still reversible. If none qualify, the request returns `409` and creates no plan
+- **Rollback plan:** cannot itself be rolled back (`409`); run `fagi settings plan` instead
 
-## Planned console review in Settings → Developer
+### Read state and plans
 
-<Note>
-`/dashboard/settings/developer` currently redirects to `/dashboard/gateway/keys` in the released dashboard. The UI workflow below describes the planned console review surface once the Settings-as-Code UI ships; in the meantime, workspace-config plans can be inspected through the backend `/workspace-config/plans/` HTTP routes.
-</Note>
+| Request | Returns |
+|---|---|
+| `GET /workspace-config/state/` | The managed items with their state (`in_sync`, `drift`, or `missing`) and a settings document you can pull into a file |
+| `GET /workspace-config/plans/` | Plan history as `count` and `results`. Filter with `applied=true` (applied and partially applied plans) or `status`. Page with `limit` (1–100, default 20) and `offset` (default 0) |
+| `GET /workspace-config/plans/{ref}/` | One plan, by UUID or short reference. When you fetch a pending plan, the server checks whether it is stale |
 
-Once shipped, **Settings → Developer → Workspace settings as code** (and the `?plan=plan-xxxxxxxx` link) will let you review every plan in the console:
+### Pull
 
-- Inspect pending plans in **Plans waiting**, review `+ Add`, `~ Change`, `~ Adopt`, and `− Remove` rows with rollback limits in the **Undo** column, and apply directly
+`fagi settings pull` is read-only: it exports the active workspace's managed settings as canonical YAML to stdout by default, or writes it atomically to `-f`/`--file PATH`. With `--json` or `-o jsonl`, it prints the server state object (`workspace`, `items` and `document`).
+
+## Review in Settings → Developer
+
+Select the target workspace in the dashboard. To open one plan directly, use its `ref` in `/dashboard/settings/developer?plan=plan-xxxxxxxx`. To review pending plans and recent changes, open **Settings → Developer → Workspace settings as code**:
+
+- Inspect pending plans in **Plans waiting**, see `+ Add`, `~ Change`, `~ Adopt`, and `− Remove` rows with rollback limits in the **Undo** column, and apply directly
 - See **Out of date** and **Partial apply** banners when a plan cannot proceed cleanly
-- Use **Promote from…** to preview differences from another workspace and confirm by typing the target workspace name
+- Open **Promote from…** to preview differences from another workspace and confirm by typing the target workspace name
 - Track console edits in **Settings the file manages** (`In sync`, `Drift`, or `Missing`) and trigger **Roll back** from **Recent changes**
 
 ## Permissions and API keys

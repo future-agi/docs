@@ -1,6 +1,6 @@
 ---
 title: "Missing spans or fields"
-description: "The trace appears but spans are missing or fields like input/output are blank. Usual causes: masking is on, the instrumentor isn't attached, or a custom key isn't indexed."
+description: "Fix missing spans or blank input and output fields caused by SDK masking, server-side PII redaction, an unattached instrumentor, or catalog limits"
 slug: "missing-attributes"
 page_type: "troubleshooting"
 products: ["Observe"]
@@ -17,12 +17,12 @@ support_escalation: "support@futureagi.com"
 schema_type: "TechArticle"
 seo:
   title: "Spans or attributes missing from a trace"
-  description: "The trace appears but spans are missing or fields like input/output are blank. Usual causes: masking is on, the instrumentor isn't attached, or a custom key isn't indexed."
+  description: "The trace appears but spans are missing or fields like input/output are blank. Usual causes: SDK masking, server-side PII redaction, detached instrumentor, or catalog limits."
   primary_keyword: "missing spans attributes trace"
   direct_answer: true
 geo:
   answer_target: "Why are spans or attributes missing from a trace in Observe?"
-  llm_summary: "If a trace shows but spans or fields like input/output are missing, check redaction first (FI_HIDE_INPUTS/OUTPUTS or TraceConfig masking makes blanks expected), then confirm the framework's instrumentor is attached, that custom attributes were set on the active span before it closed, and that you're filtering on indexed semantic-convention keys with supported value types."
+  llm_summary: "If a trace shows but spans or fields like input/output are missing, check redaction first (SDK FI_HIDE_INPUTS/OUTPUTS, TraceConfig masking, or server-side project PII redaction), then confirm the framework's instrumentor is attached, that custom attributes were set on the active span before it closed with supported value types, and that they fall within Observed Property Catalog budgets (128 keys/span, 256 array members/span, 4 KiB key, 16 KiB scalar value)."
 canonical: "/docs/observe/troubleshooting/missing-attributes"
 related:
   - "/docs/observe/guides/explore-dashboard"
@@ -44,41 +44,36 @@ The trace shows up, but it's incomplete — a nested span is missing, or fields 
 
 ## Quick checks
 
-- Redaction is **off** for the fields you expect to see (`FI_HIDE_INPUTS` / `FI_HIDE_OUTPUTS` and `TraceConfig` masking).
+- SDK redaction (`FI_HIDE_INPUTS` / `FI_HIDE_OUTPUTS` and `TraceConfig` masking) and server-side project PII redaction (`pii_redaction_enabled`) are **off** for the fields you expect to see
 - The framework's instrumentor is installed and `instrument()` ran against the same tracer provider.
-- Custom attributes are set while the span is **still active**, before its `with` block closes.
-- Anything you filter on uses a [semantic-convention](/docs/sdk/tracing/semantic-conventions) key with a supported value type.
+- Custom attributes are set while the span is **still active**, before its `with` block closes, with supported primitive or array types and within Observed Property Catalog size budgets
 
 ## Causes and fixes
 
 | Cause | What you see | Fix |
 |---|---|---|
-| Redaction is on (check first) | Input/output render as hidden or blank, but the span is otherwise complete | Confirm whether `FI_HIDE_INPUTS` / `FI_HIDE_OUTPUTS` or `TraceConfig` masking is set — if so, the blank is expected. See [Mask span attributes](/docs/sdk/tracing/mask-span-attributes). |
+| Redaction is on (check first) | Input/output render as hidden, scrubbed, or blank, but the span is otherwise complete | Confirm whether SDK masking (`FI_HIDE_INPUTS` / `FI_HIDE_OUTPUTS` or `TraceConfig`) or server-side project PII redaction (`metadata.pii_redaction_enabled` enforced by `fi-collector` when `FI_PII_SCRUB=enforce`) is enabled. If so, masked fields are expected. See [Mask span attributes](/docs/sdk/tracing/mask-span-attributes) and [OTLP ingestion contract](/docs/observe/reference/otlp-ingestion#server-side-pii-redaction) |
+| Error details hidden | A failed traceAI span shows `ERROR` and `error.type` but no status description, exception message, or stack trace | Check `hide_error_details` (Python), `hideErrorDetails` (TypeScript), and `FI_HIDE_ERROR_DETAILS`. The default is on when an input/output value, message, or text hiding flag is true; image-only masking does not enable it. Retain error text only if it is safe to export, since it can expose hidden content. See [Errors and privacy](/docs/sdk/tracing/trace-config#errors-and-privacy) for the override and precedence rules. |
 | Instrumentor not attached for that framework | A framework's child spans (e.g. nested LangGraph nodes) never appear | Install and `instrument()` the instrumentor for the missing framework, attached to the provider. |
 | Attribute set on the wrong span / after close | A custom attribute you set isn't on the span | Set attributes while the span is active; a value set after the `with` block closes is dropped. |
-| Custom key isn't indexed for filtering | The attribute is on the span but you can't filter by it | Use a [semantic-convention](/docs/sdk/tracing/semantic-conventions) key where one exists — the UI filters on standard keys. |
-| Unsupported value type | The attribute is silently dropped | Attribute values must be string, bool, int, float, or an array of those. |
+| Custom key missing from filter suggestions | The attribute is on the span, but it isn't suggested in the filter picker | Observe **does** index and filter arbitrary custom span attributes (`attrs_string`, `attrs_number`, and `attrs_bool`) via the Observed Property Catalog. A key misses suggestions only when it exceeds catalog budgets (4 KiB key, 16 KiB scalar value, 4 KiB array member, 128 keys/span, or 256 array members/span by default) or before spool/Kafka catalog indexing finishes. Keep keys and scalar values within those caps, or type the attribute key directly in Query mode |
+| Unsupported value type | The attribute is silently dropped | Attribute values must be string, bool, int, float, or an array of those. Nested maps/dicts (such as `user.metadata`) must be JSON-encoded strings |
 
 ## Diagnostic commands
 
-Print one span's attributes from a span exporter to confirm what actually reached the SDK, so you can tell a redacted field from a missing one:
+Inspect exported spans with OpenTelemetry's console exporter to distinguish a redacted field from a missing one. Use synthetic data: this prints span attributes and events to your application logs. Attach it to your existing provider before running the request, and remove it after debugging.
 
 ```python
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter
+from opentelemetry.sdk.trace.export import ConsoleSpanExporter, SimpleSpanProcessor
 
-class PrintAttributes(SpanExporter):
-    def export(self, spans):
-        for span in spans:
-            print(span.name, dict(span.attributes))
-
-trace_provider.add_span_processor(SimpleSpanProcessor(PrintAttributes()))
+trace_provider.add_span_processor(SimpleSpanProcessor(ConsoleSpanExporter()))
 ```
 
-If the attribute prints here but isn't filterable in the UI, the key isn't indexed; if it doesn't print at all, it was set on the wrong span or after close.
+If the attribute prints here, it was exported: check Observed Property Catalog limits (128 keys/span, 4 KiB key, 16 KiB scalar value) and wait briefly for catalog indexing if it doesn't appear in picker suggestions yet. If it doesn't print at all, it was set on the wrong span or after close.
 
 ## Minimal smoke test
 
-Re-run one request, then open the trace, click the span, and check the **attributes** list. The previously-missing span or attribute should now show in the span detail, and you should be able to filter by it for standard keys.
+Re-run one request, then open the trace, click the span, and check the **attributes** list. The previously-missing span or attribute should now show in the span detail and become filterable in the trace explorer.
 
 ## Escalate
 

@@ -1,11 +1,11 @@
 ---
 title: "Command Center Platform Integration"
-description: "How Agent Command Center feeds signals into Future AGI Observe, Evaluate, and Protect to close the loop between production traffic and model quality."
+description: "How the gateway connects to Observe, Evaluate, and Protect"
 ---
 
 ## About
 
-Agent Command Center can run standalone or connect to a Future AGI control plane. Configured request-log and telemetry export paths connect eligible gateway traffic to the platform.
+Agent Command Center can run standalone or as the data collection and enforcement layer of the Future AGI platform. Request logging is on by default, so the model calls that run through the gateway's request pipeline are recorded in its request log (see [Which requests are logged](/docs/command-center/features/observability#which-requests-are-logged)), and configured export paths can feed Observe, Evaluate, and Protect.
 
 ---
 
@@ -15,26 +15,27 @@ Agent Command Center can run standalone or connect to a Future AGI control plane
 Your application
        │
        ▼
-  ┌─────────┐    traces, costs, latency    ┌─────────┐
+  ┌─────────┐    OTel spans (opt-in)       ┌─────────┐
   │  Agent Command Center  │ ─────────────────────────── │ Observe │
   │ Gateway │                              └─────────┘
   │         │    guardrail scores          ┌──────────┐
   │         │ ─────────────────────────── │ Evaluate │
-  └─────────┘                              └──────────┘
+  │         │                              └──────────┘
+  │         │    captured shadow results   ┌───────────────┐
+  │         │ ───────────────────────────  │ Control plane │
+  └─────────┘                              └───────────────┘
 ```
 
 ---
 
 ## Agent Command Center → Observe
 
-With OpenTelemetry enabled and sampling permitting export, gateway spans can carry available model, provider, latency, token, cost and guardrail fields. Model prompt/completion attributes additionally require deployment body capture; request logs are a separate path. On self-hosted gateways these trace switches are `otel.enabled` and `otel.include_bodies`, and the configured collector determines the export destination.
-
-From Observe you can:
-- View exported request traces with the metadata retained by their capture controls
-- Monitor latency percentiles (p50, p95, p99) per model and provider
-- Track cost breakdown by model, provider, team, or custom metadata dimension
-- See provider health trends and error rate history
+With request logging on (the default), each call that runs through the gateway's request pipeline is recorded in its **request log**. Not every call is: lifecycle calls such as file uploads, Assistants and thread management and listing models skip the pipeline and are not logged, and neither are requests the gateway rejects before the pipeline runs. See [Which requests are logged](/docs/command-center/features/observability#which-requests-are-logged) for the full list. Each entry records request and response metadata, latency, token counts, cost, provider used, routing decision, and guardrail outcomes. Prompt and response bodies are kept only when `logging.request_logging.include_bodies` is on (off by default). The request log is stored by Agent Command Center itself, not in Observe. View it under **Gateway > Request Logs** and **Gateway > Sessions**, where you can:
+- Inspect each request with its recorded metadata
+- Track cost by model, provider, or custom metadata dimension
 - Drill into sessions (`x-agentcc-session-id`) to trace conversation-level patterns
+
+Gateway requests appear in **Observe** as [traces](/docs/observe/concepts/traces) only when the gateway's OpenTelemetry export is on and pointed at the Future AGI collector. The export is a self-hosted gateway setting, and none of the bundled configs (Docker Compose, Helm, or `config.example.yaml`) turn it on. With it on, each sampled request that runs through the pipeline becomes one [span](/docs/observe/concepts/spans) in the Observe project you name, and can nest under your application's [traceAI](/docs/observe/concepts/traceai) spans. See [OpenTelemetry export](/docs/command-center/features/observability#opentelemetry-export) for the `otel` block, and [Send gateway spans to self-hosted Observe](/docs/command-center/features/observability#send-gateway-spans-to-self-hosted-observe) for the setup.
 
 **How to tag requests for attribution:**
 
@@ -48,48 +49,68 @@ client = AgentCC(
 )
 ```
 
-Metadata retained in enabled, sampled spans successfully delivered to Observe can appear as filterable dimensions, subject to the span metadata controls.
+These metadata fields are recorded with each logged request in the request log, and you can filter **Gateway > Request Logs** by any metadata key and value. When OpenTelemetry export is on and a request is sampled, they're also written to the span as `agentcc.metadata.<key>` (controlled by `otel.metadata_attributes`), so you can filter and group on them in Observe too.
 
 ---
 
 ## Agent Command Center → Evaluate
 
-Agent Command Center's guardrails are backed by the Future AGI evaluation engine. When you configure a **Future AGI Evaluation** guardrail, Agent Command Center sends each request/response pair to the evaluation engine in real time. The engine runs model-level checks — not just regex — to detect hallucinations, quality regressions, and policy violations.
+Agent Command Center's guardrails can run Future AGI evaluation templates in real time. When you enable the **Future AGI Eval** (`futureagi-eval`) guardrail under **Gateway > Guardrails > Rules**, Agent Command Center sends each incoming request (pre-stage) to the evaluation engine to detect toxicity, bias, prompt injection, and policy violations. Evaluating LLM responses with `futureagi-eval` at the post-stage requires a self-hosted `config.yaml` rule with `stage: post`.
 
-This is the key differentiator from guardrail products that rely on pattern matching: evaluation guardrails score outputs using the same models and metrics you use in offline eval.
+This is the key differentiator from guardrail checks that rely only on pattern matching: evaluation guardrails score traffic using the same models and metrics you use in offline eval.
 
-Configure organization-wide guardrail checks through the dashboard or the org config, not through the inference SDK. See [Setting up guardrails](/docs/command-center/features/guardrails#setting-up-guardrails) for the supported configuration shape.
+In an organization config (`Gateway > Settings > Org Config`), the `futureagi-eval` check connects Agent Command Center to Evaluate (the control plane sets `config.provider` to `"futureagi"` and auto-injects your organization's platform credentials when `base_url` is omitted or matches your platform URL):
 
-Available guardrail scores and decisions can be retained in eligible gateway request logs when request logging is enabled and control-plane delivery succeeds.
+```json
+{
+  "guardrails": {
+    "checks": {
+      "futureagi-eval": {
+        "enabled": true,
+        "action": "warn",
+        "confidence_threshold": 0.7,
+        "config": {
+          "provider": "futureagi",
+          "eval_ids": ["18"]
+        }
+      }
+    }
+  }
+}
+```
+
+Guardrail scores and decisions are recorded in the gateway [request log](/docs/command-center/features/observability#which-requests-are-logged).
 
 ---
 
 ## Shadow experiments (self-hosted)
 
-Traffic mirroring is available only through `routing.mirror` in a self-hosted gateway's `config.yaml`. It is operator-wide: the same rules apply to every organization's traffic through that gateway, not just one org or team.
+Traffic mirroring is a self-hosted gateway setting (`routing.mirror` in `config.yaml`). It copies successful, non-streaming `/v1/chat/completions` requests, including cache hits and A2A messages (which the gateway runs as chat completions), that match a rule's `source_model` and `sample_rate` to a shadow model. Only requests made with internal keys are mirrored, never those made with `byok` or `managed` keys. Mirroring alone stores nothing: the production and shadow results are kept only with `routing.mirror.capture_results: true` (off by default).
 
-Hosted shadow experiments do not mirror traffic, and SDK per-request mirror settings do not enable them. See [Self-hosted shadow experiments](/docs/command-center/features/shadow-experiments) for the gateway configuration.
+Captured results reach the Future AGI app only when `control_plane.url` is set and the gateway's webhook secret matches the app's. The app keeps a result only when its rule's `experiment_id` names an existing shadow experiment, and drops the rest. SDK per-request settings do not turn on mirroring or capture. See [Self-hosted shadow experiments](/docs/command-center/features/shadow-experiments) for configuration.
 
 ---
 
 ## Metadata as the connective tissue
 
-The `x-agentcc-metadata` header (or `metadata=` parameter in the SDK) is how you connect Agent Command Center data to your application's dimensions. Caller-supplied metadata is omitted from request logs in content mode `none`; span metadata uses separate controls and requires enabled, sampled export. Tags are not automatically present in every connected product:
+The `x-agentcc-metadata` header (or `metadata=` parameter in the SDK) is how you connect Agent Command Center data to your application's dimensions. Tags set on requests are stored in the request log and, when OpenTelemetry export is on, on the span in Observe. They are not automatically present in every connected product:
 
-| Tag | Use in Observe | Use in Evaluate |
-|-----|---------------|-----------------|
-| `metadata.team` | Cost breakdown by team | Quality trends per team |
-| `metadata.feature` | Latency per feature | Regression alerts per feature |
-| `metadata.user_id` | Per-user cost | User-level quality flags |
-| `metadata.env` | Separate prod/staging metrics | Different quality thresholds |
+| Tag | Use in Observe (retained, queryable span metadata) |
+|-----|---------------------------------------------------|
+| `metadata.team` | Cost breakdown by team |
+| `metadata.feature` | Latency per feature |
+| `metadata.user_id` | Per-user cost |
+| `metadata.env` | Separate prod/staging metrics |
+
+For shadow experiments, the shadow-result webhook stores comparison fields and an experiment ID, not caller-supplied request metadata. These tags do not automatically provide experiment scoping, segmentation or isolation through that path.
 
 ---
 
 ## Next Steps
 
 <CardGroup cols={2}>
-  <Card title="Shadow Experiments (self-hosted)" icon="flask" href="/docs/command-center/features/shadow-experiments">
-    Configure operator-wide mirroring in a self-hosted gateway's config.yaml
+  <Card title="Shadow Experiments" icon="flask" href="/docs/command-center/features/shadow-experiments">
+    Mirror traffic to alternative models for zero-risk evaluation
   </Card>
   <Card title="Guardrails" icon="shield" href="/docs/command-center/features/guardrails">
     Connect production guardrails to the evaluation engine

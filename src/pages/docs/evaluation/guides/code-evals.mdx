@@ -1,241 +1,243 @@
 ---
-title: "Write a code eval"
-description: "Score outputs with your own Python or JavaScript function: the contract, return values, sandbox limits, testing, and self-hosting the executor"
+title: "Create a code eval"
+description: "Write deterministic Python or JavaScript evaluations that run inside the Future AGI sandbox"
 ---
 
-## About
+A **Code Eval** runs deterministic Python 3.11 or JavaScript logic inside an isolated sandbox and returns a score and an optional reason without calling an LLM. Use a Code Eval when you can express your check in code: schema checks, regex validation, exact or fuzzy comparisons, numeric bounds, or custom business rules. See [Eval types](/docs/evaluation/concepts/eval-types) for how Code Evals compare with LLM-as-Judge and Agent Evaluator.
 
-A Code Eval is an [eval](/docs/evaluation/concepts/eval-types) whose verdict comes from a function you write instead of a model. Use it for checks that are objective and computable: a JSON shape, a regular expression, a length or latency budget, an exact match against a ground truth. It is deterministic, it makes no model call, and it runs the same way on a [dataset](/docs/dataset), a [trace](/docs/observe), or a [simulation](/docs/simulation). For judgments that need reading comprehension, write an [LLM-as-Judge or Agent Evaluator](/docs/evaluation/guides/custom-evals) instead.
+## Create a code eval in the UI
 
-## When to use
+<Steps>
+  <Step title="Open the Code tab in the eval builder">
+    In the sidebar under **Build**, open **Evals** and click **Create evals**. Keep **Single** selected, enter a unique **Eval Name** (lowercase letters, numbers, hyphens, and underscores only, max 255 characters, no leading or trailing `-`/`_`, no consecutive `_-` or `-_`), and choose the **Code** tab.
+  </Step>
+  <Step title="Choose Python or JavaScript and write evaluate()">
+    Pick **Python** or **JavaScript** from the language dropdown beside **Code\***. Write an `evaluate` (or `main`) function up to 100,000 characters long. You can also open the inline AI writer bar above the editor to describe the check in plain language, generate or edit the function, and accept or reject the result.
+  </Step>
+  <Step title="Set the pass threshold and test">
+    Under **Scoring**, adjust the **Pass Threshold** slider (defaults to `50%` / `0.5`; scores at or above the threshold pass). The UI shows **Scoring** (`0` to `1`) for Code Evals; if you need `output_type: "pass_fail"` vs `"percentage"`, configure it via `POST /model-hub/eval-templates/create-v2/`. In **Test Evaluation** on the right, supply sample inputs from **Dataset**, **Tracing**, **Simulation**, or **Custom** JSON and click **Test Evaluation** to inspect the returned score and reason.
+  </Step>
+  <Step title="Save the eval">
+    Click **Save Evaluation**. The saved Code Eval joins your Evals library and works across datasets, experiments, Observe eval tasks, simulations, CI/CD, and the SDK.
+  </Step>
+</Steps>
 
-- You need to confirm an agent returned valid JSON with every required key, for 20,000 dataset rows, without paying for a model call per row
-- A rule is exact and auditable: no email addresses in replies, answers under 120 words, latency under 2 seconds
-- You compare the output with a ground-truth column and want a partial score, not just pass or fail
+## Function signatures and context
 
-## Create a code eval
-
-<Note>
-The **Create evals** builder does not offer a **Code** tab. Creating a custom code eval through that UI is unavailable; there is no Code editor to select in this walkthrough.
-</Note>
-
-The REST API accepts code templates separately from the builder. See [Create one from the API or the MCP server](#create-one-from-the-api-or-the-mcp-server) for the request format. The function reference below is not a UI creation walkthrough, and the missing tab does not mean that built-in code checks or all backend code-eval execution are disabled.
-
-## The function contract
-
-Define a function named `evaluate` (or `main`). Future AGI calls it once per row, span, trace or call, passing your mapped variables by name.
+Your code must define either `evaluate` or `main`.
 
 <CodeGroup titles={["Python", "JavaScript"]}>
 
 ```python Python
-import json
+from typing import Any
 
-def evaluate(output, expected, **kwargs):
-    """Pass when the output is JSON that contains every required key."""
-    try:
-        data = json.loads(output)
-    except ValueError:
-        return {"score": 0.0, "reason": "Output is not valid JSON"}
-    required = [k.strip() for k in (expected or "").split(",") if k.strip()]
-    missing = [k for k in required if k not in data]
-    if missing:
+# Return: bool, float/int (0-1), or dict with score/result + optional reason
+def evaluate(
+    input: Any,       # Mapped "input" value (or None if unmapped)
+    output: Any,      # Mapped "output" value (or None if unmapped)
+    expected: Any,    # Mapped "expected" value (or None if unmapped)
+    context: dict,    # Defaults to {"row": dict(input_data)} if "context" is unmapped
+    **kwargs          # Any additional mapped variables
+):
+    if output is None:
         return {
-            "score": 1 - len(missing) / len(required),
-            "reason": "Missing keys: " + ", ".join(missing),
+            "score": 0.0,
+            "reason": "Missing output",
         }
-    return {"score": 1.0, "reason": "All required keys present"}
+
+    has_order_id = bool(re.search(r"\bORD-\d{5}\b", str(output)))
+    return {
+        "score": 1.0 if has_order_id else 0.0,
+        "reason": "Found order reference" if has_order_id else "Missing ORD-XXXXX reference",
+    }
 ```
 
 ```javascript JavaScript
-function evaluate({ output, expected, ...rest }) {
+// Return: boolean, number (0-1), or { score, reason? } / { result, reason? }
+function evaluate({ input, output, expected, ...kwargs }) {
+  if (output == null) {
+    return {
+      score: 0.0,
+      reason: "Missing output",
+    };
+  }
+
+  const hasOrderId = /\bORD-\d{5}\b/.test(String(output));
   return {
-    score: output.includes(expected) ? 1 : 0,
-    reason: "Substring check",
+    score: hasOrderId ? 1.0 : 0.0,
+    reason: hasOrderId ? "Found order reference" : "Missing ORD-XXXXX reference",
   };
 }
 ```
 
 </CodeGroup>
 
-How parameters are filled:
+### Inputs and `context`
 
-| Rule | Python | JavaScript |
-|---|---|---|
-| Entry point | `def evaluate(...)` or `def main(...)` | `function evaluate(...)` or `function main(...)` |
-| Arguments | Keyword arguments, one per mapped variable | One object holding every mapped variable. Destructure it |
-| Mapping rows in the UI | One per named parameter. `context`, `self`, `cls`, `*args` and `**kwargs` are skipped | One per name in the destructuring pattern. `...rest` is skipped |
-| No parameters found | The UI offers `input`, `output` and `expected` | Same |
-| A declared parameter you did not map | Arrives as `None`. A default value in the signature is **not** used | Arrives as `undefined` |
-| A mapped variable your signature does not declare | Passed as an extra keyword. Without `**kwargs` the call fails with `got an unexpected keyword argument` | Ignored when you destructure |
-| `context` | `{"row": {...}}`, a copy of all mapped variables | Not provided |
-| Values | JSON-serializable. Dates, decimals and UUIDs arrive as strings | Same |
+Every mapped input field is passed directly into your function:
 
-<Warning>
-In Python, give optional parameters a default of `None` and apply the real default inside the function (`budget = float(budget_ms or 2000)`). A declared parameter you did not map is passed as `None`, which overrides `budget_ms=2000` in the signature.
-</Warning>
+- **Python**: Mapped fields are passed by parameter name (and any extra keys arrive in `**kwargs`). If your signature declares `input`, `output`, `expected`, or `context` and a key is not mapped, `input`, `output`, and `expected` default to `None`, while `context` defaults to `{"row": dict(input_data)}` (a dict containing all mapped input values; the local RestrictedPython fallback also includes `context["dataset_name"]`)
+- **JavaScript**: Your function receives a single `inputData` object containing the mapped input keys. `context` is `undefined` unless you explicitly map a `context` field
 
 ## Return values
 
-| Your function returns | Result |
+| Return value | How the sandbox interprets it |
 |---|---|
-| `True` / `False` | Score 1.0 / 0.0 |
-| A number | The score |
-| A dict `{"score": x, "reason": "..."}` | `x` is the score and `reason` is shown as the explanation. The key can be `score` or `result`, and the value a number or a boolean |
-| `None` (JavaScript `null`) | The row errors with `Code eval function returned None (no result produced)`. A code eval cannot skip a row, so return a score for every input |
-| Anything else (a string, a list) | Python: truthiness decides, 1.0 or 0.0 |
-| A dict with neither `score` nor `result`, or a non-numeric score | Error: `Code eval dict return must include a 'result' or 'score' key` or `Code eval result must be a boolean or number` |
+| `{"score": float \| bool, "reason"?: str}` (or `"result"` instead of `"score"`) | Uses `score`/`result` as the result (`bool` maps to `1.0`/`0.0`; numbers clamp to `0.0` to `1.0`) and surfaces `reason` (defaults to `"Custom code eval completed"`). Extra keys such as `metadata` are ignored |
+| `bool` (Python) / `boolean` (JavaScript) | `True`/`true` maps to `1.0`, `False`/`false` maps to `0.0` (Python sets `reason: "bool"`; JavaScript sets `reason: "Custom code eval passed"` or `"Custom code eval failed"`) |
+| `int` or `float` (Python) / `number` (JavaScript) | Clamped to `0.0` to `1.0` in both languages (Python sets `reason: "numeric"`; JavaScript sets `reason: "Custom code eval score: <score>"`) |
+| `None` (Python) / `null` or `undefined` (JavaScript) | Fails the evaluation with `ValueError: Code eval function returned None (no result produced)`. Always return a score, boolean, or dict/object |
 
-Every numeric score, bare or inside a dict, is clamped to 0 to 1: `7` becomes `1.0` and `-2` becomes `0.0`.
+## Pre-installed Python modules and packages
 
-Return a `reason` whenever the score is below 1. It is the only explanation a reviewer sees for a failed row.
+The Python 3.11 sandbox pre-imports these standard-library modules into global scope so you can reference them directly without an `import` statement:
 
-<Warning>
-Do not call `print()` in Python. The executor reads your function's output from standard output, so a stray `print` makes the whole result unreadable and the row fails with `Invalid JSON` followed by your printed text. Put diagnostic text in `reason`.
-</Warning>
+- `typing` (all names imported into globals), `math`, `re`, `collections`, `datetime`, `itertools`, `functools`
 
-## Examples
+The sandbox image also ships these third-party packages for explicit `import`:
 
-### Block personal data in replies
+- `numpy`, `pandas`, `PIL` (`PIL.Image`), `scipy`, `sklearn`, `requests`, `httpx`, `nltk`, `rouge_score`, `Levenshtein`, `jinja2`
 
-```python
-import re
+## Create a code eval via API
 
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
-PHONE = re.compile(r"\b(?:\+?\d{1,3}[ -]?)?(?:\d{3}[ -]?){2}\d{4}\b")
+Use `POST /model-hub/eval-templates/create-v2/` with `eval_type: "code"`, `code`, and `code_language` (`"python"` or `"javascript"`). The legacy `POST /model-hub/create_custom_evals/` endpoint only creates `llm` templates and does not support `code`.
 
-def evaluate(output, **kwargs):
-    found = []
-    if EMAIL.search(output or ""):
-        found.append("an email address")
-    if PHONE.search(output or ""):
-        found.append("a phone number")
-    if found:
-        return {"score": 0.0, "reason": "Output contains " + " and ".join(found)}
-    return {"score": 1.0, "reason": "No email address or phone number found"}
-```
+<CodeGroup titles={["Python", "TypeScript", "cURL"]}>
 
-| `output` | Score | Reason |
-|---|---|---|
-| `Your order shipped.` | 1.0 | No email address or phone number found |
-| `Email me at jo@acme.com or call 415-555-0134` | 0.0 | Output contains an email address and a phone number |
+```python Python
+import os
+import requests
 
-### Score against a latency budget
-
-Map a numeric attribute to `latency_ms`. It may arrive as a string, so convert it.
-
-```python
-def evaluate(latency_ms, budget_ms=None, **kwargs):
-    latency = float(latency_ms)
-    budget = float(budget_ms or 2000)
-    if latency <= budget:
-        return {"score": 1.0, "reason": f"{latency:.0f} ms is within the {budget:.0f} ms budget"}
+base = os.environ.get("FI_BASE_URL", "https://api.futureagi.com").rstrip("/")
+code = '''def evaluate(input, output, expected, context, **kwargs):
+    if output is None:
+        return {"score": 0.0, "reason": "Missing output"}
+    has_id = bool(re.search(r"\\bORD-\\d{5}\\b", str(output)))
     return {
-        "score": max(0.0, 1 - (latency - budget) / budget),
-        "reason": f"{latency:.0f} ms exceeds the {budget:.0f} ms budget",
+        "score": 1.0 if has_id else 0.0,
+        "reason": "Order ID found" if has_id else "Missing ORD-XXXXX order ID",
     }
+'''
+
+response = requests.post(
+    f"{base}/model-hub/eval-templates/create-v2/",
+    headers={
+        "X-Api-Key": os.environ["FI_API_KEY"],
+        "X-Secret-Key": os.environ["FI_SECRET_KEY"],
+    },
+    json={
+        "name": "order_id_present",
+        "description": "Checks that a support reply cites an ORD-XXXXX order ID.",
+        "eval_type": "code",
+        "code": code,
+        "code_language": "python",
+        "output_type": "pass_fail",
+        "pass_threshold": 0.5,
+        "tags": ["format"],
+    },
+    timeout=30,
+)
+response.raise_for_status()
+print(response.json()["result"])
 ```
 
-| `latency_ms` | Score |
-|---|---|
-| `1200` | 1.0 |
-| `2600` | 0.7 |
-| `9000` | 0.0 |
+```typescript TypeScript
+const base = (process.env.FI_BASE_URL ?? "https://api.futureagi.com").replace(/\/+$/, "");
+const code = `def evaluate(input, output, expected, context, **kwargs):
+    if output is None:
+        return {"score": 0.0, "reason": "Missing output"}
+    has_id = bool(re.search(r"\\bORD-\\d{5}\\b", str(output)))
+    return {
+        "score": 1.0 if has_id else 0.0,
+        "reason": "Order ID found" if has_id else "Missing ORD-XXXXX order ID",
+    }
+`;
 
-## Sandbox and limits
-
-Your code never runs in the API process. It runs in a separate executor with these limits:
-
-| Limit | Value (nsjail executor) |
-|---|---|
-| Run time | 30 seconds per call. A longer run fails with a timed-out error |
-| Memory | Python: 1 GB of address space. JavaScript: 512 MB of address space, with a 64 MB Node.js heap |
-| Output | 1 MB |
-| Files | Writes capped at 1 MB; a 16 MB temporary directory; 64 open files |
-| Languages | Python and JavaScript |
-| Network | Allowed in the nsjail executor. Treat eval code as able to reach the internet and your network |
-
-Python can import the standard library plus `numpy`, `pandas`, `PIL` (Pillow), `scipy`, `sklearn`, `requests`, `httpx`, `nltk`, `rouge_score`, `Levenshtein` and `jinja2`. The executor image is fixed and you cannot install packages per eval, so any other import fails. A Standalone install without the `sandbox` profile runs Python on the app image's own packages instead.
-
-<Warning>
-The code is stored in the eval template and anyone who can edit the template can read it. Never put API keys or passwords in it, and remember that anyone who can create code evals can run code on your executor.
-</Warning>
-
-On Future AGI Cloud, the executor is always on. Self-hosted installs choose one of three setups:
-
-| Install | Where code evals run |
-|---|---|
-| Standalone, default | An unprivileged sandbox inside the `app` container. Python only. JavaScript fails with an error that names the `sandbox` profile |
-| Standalone with `COMPOSE_PROFILES=sandbox` | The nsjail `code-executor` container (privileged). Python and JavaScript. One isolated jail per run |
-| Distributed, Helm | The nsjail `code-executor` service. In Helm, set `codeExecutor.enabled=true` |
-
-If the backend cannot reach `code-executor`, each code eval returns `Code executor unavailable: the code-executor service could not be reached`. Start the container and check its logs. As a last resort on platforms without privileged containers, set `CODE_EXECUTOR_LOCAL_FALLBACK=true` to run code inside the worker; enable it only when every person who can write code evals is trusted, because the code then runs next to the platform's secrets. Future AGI Cloud ignores this setting. With the fallback on, the contract above changes: Python runs under RestrictedPython, which limits imports to a short allow-list of standard-library and data modules, blocks `open`, `getattr`, `type` and similar built-ins, captures `print()` instead of breaking the result, and keeps a signature default for a parameter you did not map. Write evals against the executor, and treat the fallback as a stopgap. See [Self-hosting](/docs/self-hosting) and the [production checklist](/docs/self-hosting/production/checklist).
-
-## Use a code eval
-
-Once saved, a code eval works like any other eval:
-
-- On a [dataset](/docs/dataset): add it as an evaluation and map each parameter to a column
-- On traces and spans: add it to an eval task and map each parameter to a span or trace field. See [Run evaluations](/docs/evaluation/guides/running-evaluations)
-- In a [simulation](/docs/simulation): add it to the test run
-
-<Tip>
-Because a code eval has no model cost, it is a good first filter: run it on every trace, and send only the traces it fails to an LLM-as-Judge.
-</Tip>
-
-### Create one from the API or the MCP server
-
-The same template is available programmatically. The REST path is `POST /model-hub/eval-templates/create-v2/`, and the [MCP server](/docs/falcon-ai/reference/mcp-tools) exposes it as `create_eval_template`. Set `eval_type` to `code` and pass the source in `code`.
-
-<CodeGroup titles={["cURL", "MCP tool call"]}>
+const response = await fetch(`${base}/model-hub/eval-templates/create-v2/`, {
+  method: "POST",
+  headers: {
+    "X-Api-Key": process.env.FI_API_KEY!,
+    "X-Secret-Key": process.env.FI_SECRET_KEY!,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    name: "order_id_present",
+    description: "Checks that a support reply cites an ORD-XXXXX order ID.",
+    eval_type: "code",
+    code,
+    code_language: "python",
+    output_type: "pass_fail",
+    pass_threshold: 0.5,
+    tags: ["format"],
+  }),
+});
+if (!response.ok) throw new Error(`HTTP ${response.status}`);
+const data = await response.json();
+console.log(data.result);
+```
 
 ```bash cURL
 curl -X POST "https://api.futureagi.com/model-hub/eval-templates/create-v2/" \
-  -H "X-Api-Key: YOUR_API_KEY" \
-  -H "X-Secret-Key: YOUR_SECRET_KEY" \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "name": "pii_free_reply",
+    "name": "order_id_present",
+    "description": "Checks that a support reply cites an ORD-XXXXX order ID.",
     "eval_type": "code",
+    "code": "def evaluate(input, output, expected, context, **kwargs):\n    if output is None:\n        return {\"score\": 0.0, \"reason\": \"Missing output\"}\n    has_id = bool(re.search(r\"\\bORD-\\d{5}\\b\", str(output)))\n    return {\"score\": 1.0 if has_id else 0.0, \"reason\": \"Order ID found\" if has_id else \"Missing ORD-XXXXX order ID\"}",
     "code_language": "python",
+    "output_type": "pass_fail",
     "pass_threshold": 0.5,
-    "code": "import re\n\ndef evaluate(output, **kwargs):\n    if re.search(r\"[\\w.+-]+@[\\w-]+\\.[\\w.-]+\", output or \"\"):\n        return {\"score\": 0.0, \"reason\": \"Output contains an email address\"}\n    return {\"score\": 1.0, \"reason\": \"No email address found\"}\n"
+    "tags": ["format"]
   }'
-```
-
-```json MCP
-{
-  "name": "create_eval_template",
-  "arguments": {
-    "name": "pii_free_reply",
-    "eval_type": "code",
-    "code_language": "python",
-    "pass_threshold": 0.5,
-    "code": "def evaluate(output, **kwargs):\n    return {\"score\": 1.0 if \"@\" not in (output or \"\") else 0.0, \"reason\": \"Checks for an @ sign\"}\n"
-  }
-}
 ```
 
 </CodeGroup>
 
-`code` is required unless you send `is_draft: true`, `code_language` is `python` or `javascript`, and the name follows the rules in the builder.
+## Sandbox limits and errors
 
-## Troubleshooting
+Code Evals run in `nsjail` containers (or a resource-limited subprocess fallback when `nsjail` is unavailable).
 
-| Symptom | Cause | Fix |
-|---|---|---|
-| `Code must define evaluate() or main()` / `Must define evaluate() or main()` | No function with that name | Define `def evaluate(...)` or `function evaluate(...)` at the top level |
-| `evaluate() got an unexpected keyword argument 'x'` | You mapped `x`, but the signature does not declare it | Add `**kwargs`, or remove the mapping |
-| `Invalid JSON: ...` followed by your text | A `print()` in Python | Remove it and use `reason` |
-| `float() argument must be ... not 'NoneType'` | A parameter was not mapped, so it is `None` | Map it, or handle `None` in the function |
-| Error saying the run timed out after 30s | The function ran past the 30 second limit | Reduce the work. There is no way to raise the limit per eval |
-| `Code executor unavailable` | The backend cannot reach `code-executor` | Start it, check `CODE_EXECUTOR_URL`, see above |
-| `JavaScript evals need Node.js` | Standalone without the `sandbox` profile | Set `COMPOSE_PROFILES=sandbox` and run `docker compose up -d` |
-| `Compilation error: No module named 'x'` | The package is not in the executor image | Use an included package or move the logic out of the eval |
-| Every score is 0 or 1 although the threshold is 0.5 | You return a boolean | Return a number or a dict for partial credit |
+| Resource | Limit |
+|---|---|
+| Execution timeout | Default `30s`, maximum `60s` (`1s` minimum) |
+| Stdout / result size (`MAX_OUTPUT_BYTES`) | `1 MB` |
+| Python address space (`RLIMIT_AS`) | `1,024 MB` |
+| JavaScript address space (`RLIMIT_AS`) | `512 MB` (Node V8 heap `--max-old-space-size=64`) |
+| File write size (`RLIMIT_FSIZE`) | `1 MB` (Python `nsjail` and fallback mode) |
+| Writable `/tmp` (nsjail) | `16 MB` tmpfs (root filesystem is read-only) |
+| Open file descriptors (`RLIMIT_NOFILE`) | `64` |
+| Processes / threads (fallback `RLIMIT_NPROC`) | `64` (configurable via `CODE_EXECUTOR_MAX_PROCESSES`) |
+| Network egress | Allowed in `nsjail`; restricted to TCP ports `80` and `443` via Landlock on Linux 6.7+ in fallback mode |
+| Code length | `100,000` characters |
 
-## Next Steps
+<Note>
+On Standalone self-hosted installations, the default standalone image does not include Node.js. To run JavaScript Code Evals in Standalone, set `COMPOSE_PROFILES=sandbox` in `.env` and run `docker compose up -d` so the `nsjail` code-executor service handles them.
+</Note>
 
-- [Evaluation types](/docs/evaluation/concepts/eval-types): when to pick Code, LLM-as-Judge or Agent Evaluator
-- [Create a custom eval](/docs/evaluation/guides/custom-evals): the model-based builder
-- [Run evaluations](/docs/evaluation/guides/running-evaluations): attach the eval to datasets, traces and simulations
-- [Composite evals](/docs/evaluation/guides/composite-evals): combine a code check with a model-based one
+### Common sandbox errors
+
+| Error message | Cause and fix |
+|---|---|
+| `Compilation error: ...` | Syntax error or top-level exception while loading your Python code. Fix the syntax and retest |
+| `Must define evaluate() or main()` | Neither `evaluate` nor `main` was defined as a callable function |
+| `Execution timed out (30s)` / `Timed out (30s)` | Code exceeded the execution timeout. Optimize loops or network calls |
+| `Code eval function returned None (no result produced)` | Your function returned `None` (Python) or `null`/`undefined` (JavaScript). Return a boolean, a `0.0` to `1.0` number, or a dict/object with `score`/`result` |
+| `Output too large` | Serialized JSON result exceeded `1 MB`. Return a shorter `reason` field |
+| `Invalid JSON: ...` | Code wrote non-JSON output to stdout (for example, stray `print()` or `console.log()` calls). Remove stdout logging and return a dict or object instead |
+| `JavaScript evals need Node.js, which this sandbox does not have...` | Running JavaScript on a Standalone install without the `sandbox` compose profile. Enable `COMPOSE_PROFILES=sandbox` |
+
+## Dive deeper
+
+<CardGroup cols={3}>
+  <Card title="Create a custom eval" icon="wand-magic-sparkles" href="/docs/evaluation/guides/custom-evals">
+    Build Agent Evaluator and LLM-as-Judge templates
+  </Card>
+  <Card title="Built-in evals" icon="tags" href="/docs/evaluation/builtin">
+    Browse built-in Code Evals and statistical checks
+  </Card>
+  <Card title="Output types & scoring" icon="chart-mixed" href="/docs/evaluation/reference/output-types">
+    Pass thresholds, score normalization, and reasons
+  </Card>
+</CardGroup>

@@ -1,15 +1,13 @@
 ---
 title: "Chat Completions API"
-description: "POST /v1/chat/completions through Agent Command Center — OpenAI-compatible with routing, guardrails, streaming, function calling, and vision."
+description: "POST /v1/chat/completions through Agent Command Center — OpenAI-compatible with routing, caching, guardrails, streaming, function calling, and vision."
 ---
 
 ## About
 
-`POST /v1/chat/completions` is used in the examples below. Check your configured provider's request and response requirements before migrating an application. Response caching is deployment-configured on self-hosted or operator-enabled gateways and is off on hosted.
+`POST /v1/chat/completions` is the main endpoint. It works exactly like the OpenAI API — same request body, same response format. Agent Command Center adds routing, caching, guardrails, and cost tracking transparently, and supports streaming via SSE.
 
 ## Basic usage
-
-Authenticate with your gateway key using either `Authorization: Bearer sk-agentcc-your-key` or `x-api-key: sk-agentcc-your-key`. Both are accepted on `POST /v1/chat/completions`.
 
 <Tabs items={["Python (Agent Command Center SDK)", "Python (OpenAI SDK)", "LiteLLM", "cURL"]}>
 
@@ -41,7 +39,7 @@ print(response.choices[0].message.content)
 ```python
 from openai import OpenAI
 
-# Configure this example with a gateway URL and API key
+# Same OpenAI SDK, just swap base_url and api_key
 client = OpenAI(
     base_url="https://gateway.futureagi.com/v1",
     api_key="sk-agentcc-your-key",
@@ -103,7 +101,7 @@ curl -X POST https://gateway.futureagi.com/v1/chat/completions \
 
 ## Request body
 
-Review the parameters below and verify support with your configured provider:
+All standard OpenAI chat completion parameters are supported:
 
 | Parameter | Type | Description |
 |---|---|---|
@@ -122,7 +120,7 @@ Review the parameters below and verify support with your configured provider:
 | `logit_bias` | object | Token ID to bias value mapping. |
 | `logprobs` | boolean | Return log probabilities. |
 | `top_logprobs` | integer | Number of top log probs per token (0-20). |
-| `user` | string | End-user ID for tracking. For a self-hosted gateway's per-user rate limit (`per_user_rpm`), the agent user ID from [`x-agentcc-user-id`](/docs/command-center/api/headers#tracking-and-correlation) or `metadata.agent.user_id` takes precedence; this body field is the fallback. |
+| `user` | string | End-user ID for tracking and rate limiting. |
 | `seed` | integer | Seed for reproducible outputs. |
 | `tools` | array | Function definitions for tool/function calling. |
 | `tool_choice` | string or object | `"auto"`, `"none"`, `"required"`, or a specific tool. |
@@ -131,7 +129,7 @@ Review the parameters below and verify support with your configured provider:
 | `audio` | object | Audio output config: `{voice: "alloy", format: "wav"}`. |
 
 <Tip>
-Unknown-field passthrough depends on the provider adapter. The OpenAI-compatible adapter preserves unknown top-level fields, but the provider must still support them. The Anthropic adapter translates `/v1/chat/completions` into a typed Messages request and does not forward top-level `thinking` or arbitrary unknown fields, for either streaming or non-streaming calls. The native Anthropic `/v1/messages` route is separate; do not assume its capabilities apply to translated chat requests.
+Agent Command Center passes through unknown fields to the provider. Provider-specific parameters (like Anthropic's `thinking` or any vendor extension) work without Agent Command Center needing to know about them.
 </Tip>
 
 ---
@@ -274,18 +272,13 @@ curl -X POST https://gateway.futureagi.com/v1/chat/completions \
 
 ### Streaming behavior
 
-- **Pre-request plugins** (guardrails, rate limiting, etc.) run before the stream starts. If a guardrail blocks the request, you get a 403 JSON error response with `"code": "content_blocked"`, not a stream. A rate-limit refusal is a `429` JSON error the same way.
-- **Provider failures before the stream starts**, such as `provider_auth_failed`, a `provider_<status>` error or `provider_busy`, also return a JSON error, not a stream. See [Error handling](/docs/command-center/guides/errors#provider-error-502).
+- **Pre-request plugins** (guardrails, rate limiting, etc.) run before the stream starts. If a guardrail blocks the request, you get a 403 JSON error response with `"code": "content_blocked"`, not a stream.
 - **Post-response plugins** (cost, logging, metrics) run after the final chunk, once token usage is known.
 - **Cache**: Streaming requests bypass the cache entirely, both on read and write.
 - **Failover**: Not supported mid-stream. If the provider fails after streaming starts, the error appears as an SSE data event.
-- **Client disconnect**: Post-plugins still run even if you disconnect early, so cost tracking stays accurate.
+- **Client disconnect**: Post-plugins still run even if you disconnect early. If the stream ends before the provider reports final usage, cost uses the token counts reported so far, and output tokens may be estimated from the content received.
 
 ---
-
-## Errors
-
-Read the HTTP status and the response body when a request fails. The [gateway error reference](/docs/command-center/guides/errors) describes authentication, model, provider and limit refusals; headers and error fields depend on the API family and where the request failed.
 
 ## Function calling
 
@@ -505,7 +498,7 @@ curl -X POST https://gateway.futureagi.com/v1/chat/completions \
 
 </Tabs>
 
-Agent Command Center passes tools through to the provider without modification. All providers that support function calling (OpenAI, Anthropic, Gemini, etc.) work with the same tool definitions.
+Every provider that supports function calling (OpenAI, Anthropic, Gemini and others) works with the same tool definitions; Agent Command Center translates them where a provider's format differs. Each function's `strict` setting is forwarded to Anthropic and Bedrock. For Cohere, the gateway enables `strict_tools` when every function it sends has `function.strict` set to `true`. For Gemini, it uses `VALIDATED` mode when every function it sends is strict and the tool choice is automatic. If the gateway can't preserve a function's strict parameter schema for Gemini, it returns a 400 error with code `unsupported_tool_schema`.
 
 ---
 
@@ -645,23 +638,33 @@ Each message in the `messages` array has:
 
 ## Response headers
 
-Agent Command Center adds these headers to responses (streaming and non-streaming); some appear only when the condition in their description applies. Where your gateway offers Future AGI credits, the billing-mode header distinguishes a credits-billed call from BYOK:
+Agent Command Center adds metadata headers to responses. Core headers are returned on successful calls; conditional headers appear only when the corresponding feature or event applies:
 
-| Header | Description |
-|---|---|
-| `x-agentcc-request-id` | Unique request ID for log correlation |
-| `x-agentcc-provider` | Which provider handled the request (for a call billed to Future AGI credits, the gateway's Future AGI provider, not the upstream vendor) |
-| `x-agentcc-latency-ms` | Total latency in milliseconds |
-| `x-agentcc-model-used` | Actual model returned by the provider |
-| `x-agentcc-cost` | Estimated cost in USD when model pricing is available; absent on cache hits |
-| `x-agentcc-billing-mode` | `managed`: billed to the organization's Future AGI credits; `byok`: billed to your own provider key. |
-| `x-agentcc-cache` | Response cache status when a self-hosted or operator-enabled gateway's cache is running: `hit_exact`, `miss`, or a value starting with `skip` (`skip_org_disabled` when the organization's cache is off); absent otherwise, including on hosted. `hit_semantic` is self-hosted only |
-| `x-agentcc-guardrail-triggered` | `true` if a guardrail fired |
-| `x-agentcc-fallback-used` | `true` if a fallback provider or model was used |
-| `x-agentcc-routing-strategy` | Which routing strategy was applied |
-| `x-agentcc-credits-remaining` | Remaining per-key USD balance for a self-hosted managed key configured in `config.yaml`, not the organization's Future AGI credits balance where offered (see [Managed key credits](/docs/command-center/features/rate-limiting#managed-key-credits-self-hosted)) |
-| `x-ratelimit-limit-requests` | Rate limit ceiling |
-| `x-ratelimit-remaining-requests` | Remaining requests in current window |
+| Header | When sent | Description |
+|---|---|---|
+| `x-agentcc-request-id` | Always | Unique ULID request ID for log correlation |
+| `x-agentcc-trace-id` | Always | Trace ID (echoes caller `x-agentcc-trace-id` or generates one) |
+| `x-agentcc-provider` | Always | Which provider handled the request (e.g., `openai`) |
+| `x-agentcc-latency-ms` | Always | Total latency in milliseconds |
+| `x-agentcc-model-used` | When provider reports model | Actual model returned by the provider |
+| `x-agentcc-timeout-ms` | When timeout is applied | Effective timeout in milliseconds applied to the request |
+| `x-agentcc-cost` | Conditional | Estimated cost in USD (when model has pricing data) |
+| `x-agentcc-cache` | Conditional | `hit`, `hit_exact`, `hit_semantic`, `miss`, or `skip` (when caching is enabled) |
+| `x-agentcc-guardrail-triggered` | Conditional | `true` if a guardrail fired |
+| `x-agentcc-fallback-used` | Conditional | `true` if a fallback provider or model was used |
+| `x-agentcc-routing-strategy` | Conditional | Routing strategy used (when the requested model has routing targets) |
+| `x-agentcc-provider-locked` | Conditional | Provider ID enforced by `x-agentcc-provider-lock` or org provider lock |
+| `x-agentcc-complexity-tier` | Conditional | Complexity tier selected by complexity routing |
+| `x-agentcc-race-winner` | Conditional | Winning provider when using `fastest` routing |
+| `x-agentcc-translation-drops` | Conditional | Unsupported request parameters dropped during provider format translation |
+| `x-agentcc-metadata-error` | Conditional | Reason if `x-agentcc-metadata` failed validation or parsing |
+| `x-agentcc-credits-used` | Conditional | USD credits deducted for this request (managed keys) |
+| `x-agentcc-credits-remaining` | Conditional | Remaining USD credit balance (managed keys) |
+| `x-ratelimit-limit-requests` | Conditional | Rate limit ceiling (when rate limiting is enabled) |
+| `x-ratelimit-remaining-requests` | Conditional | Remaining requests in current window |
+| `x-ratelimit-reset-requests` | Conditional | Seconds until the rate limit window resets |
+
+See [Request & response headers](/docs/command-center/api/headers) for the full header reference, including error headers (`x-agentcc-upstream-status`, `x-should-retry`, `Retry-After`).
 
 ---
 
@@ -680,7 +683,7 @@ response = client.chat.completions.create(model="claude-sonnet-4-6", messages=me
 response = client.chat.completions.create(model="gemini-2.0-flash", messages=messages)
 ```
 
-Agent Command Center translates the request to each provider's native format. Check that each provider supports the request fields your code sends.
+Agent Command Center translates the request to each provider's native format. Your code doesn't change.
 
 ---
 
@@ -694,7 +697,7 @@ Agent Command Center translates the request to each provider's native format. Ch
     Add safety checks to requests and responses
   </Card>
   <Card title="Caching" href="/docs/command-center/features/caching">
-    Configure response caching on self-hosted or operator-enabled gateways
+    Cache responses to reduce latency and cost
   </Card>
   <Card title="Endpoints overview" href="/docs/command-center/api/endpoints">
     See all available API endpoints

@@ -1,112 +1,121 @@
 ---
 title: "Virtual Keys & Access Control"
-description: "Manage Agent Command Center virtual keys and hosted model and provider restrictions, with self-hosted config.yaml options for RBAC and per-key IP controls."
+description: "Manage sk-agentcc-* virtual keys in Agent Command Center: restrict models, providers, and IPs with RBAC roles and enforce per-key rate limits and budgets"
 ---
 
 ## About
 
-Virtual keys (`sk-agentcc-...`) authenticate requests and control what each caller can do. Hosted keys can restrict models and providers. Set organization IP restrictions through the org config's `ip_acl` section. Per-key rate limits from the org config (`rate_limiting.per_key_rpm` and `per_key_tpm`) are described for self-hosted gateways in [Self-hosted limits](/docs/command-center/features/rate-limiting#self-hosted-limits). Individual-key IP restrictions and RPM/TPM limits, per-key credit balances declared in `config.yaml`, RBAC roles/teams and the global IP ACL are self-hosted options, not hosted key-creation fields. [Future AGI credits](#future-agi-credits-hosted), where offered, belong to the organization and are separate from those per-key balances.
+Virtual keys (`sk-agentcc-...`) authenticate requests and control what each caller can do. You can restrict models, providers, IPs, tools, and rate limits per key, and layer RBAC roles on top for team-level governance. Agent Command Center provides three levels of IP control: global, per-org, and per-key.
 
 ## Virtual API keys
 
-Inference requests to Agent Command Center use a virtual key (`sk-agentcc-...`). These are not provider keys - they're Agent Command Center-specific credentials that map to an organization and its policies.
+Every request to Agent Command Center uses a virtual key (`sk-agentcc-...`). These are not provider keys - they're Agent Command Center-specific credentials that map to an organization and its policies.
 
-When a request arrives, Agent Command Center validates the key and loads the caller's permissions, restrictions, and configuration. The actual provider API key is stored separately as an encrypted organization provider credential; API responses mask it.
+When a request arrives, Agent Command Center validates the key and loads the caller's permissions, restrictions, and configuration. The actual provider API key is stored separately in the org config and never exposed.
 
 ### Key properties
 
-The gateway key representation includes the following properties. This is not the hosted key-creation payload; use the [control-plane examples](#creating-and-managing-keys) below. Hosted keys reject `rate_limit_rpm`, `rate_limit_tpm`, and `allowed_ips`.
+Each virtual key can have the following restrictions:
 
 | Property | Type | Description |
 |---|---|---|
 | `name` | string | Display name for the key |
 | `owner` | string | User ID or email of the key owner |
-| `key_type` | string | `byok` (default); `managed` with a per-key `credit_balance` in `config.yaml` is self-hosted. Future AGI credits, where offered, are an organization balance, not this per-key setting. |
+| `key_type` | string | `byok` (default), `managed` (credit-based billing), or `internal` (operator-provisioned global providers) |
 | `models` | string[] | Models this key can call. Empty = all models. |
 | `providers` | string[] | Providers this key can use. Empty = all providers. |
-| `allowed_ips` | string[] | Self-hosted `config.yaml`: IPs or CIDRs allowed to use this key. Empty = no restriction. |
-| `allowed_tools` | string[] | Self-hosted `config.yaml` key setting for permitted function/tool names; not a hosted key-create field. |
-| `denied_tools` | string[] | Self-hosted `config.yaml` key setting for blocked function/tool names; not a hosted key-create field. |
-| `rate_limit_rpm` | int | Self-hosted `config.yaml`: requests per minute limit for this key. 0 = no limit. |
-| `rate_limit_tpm` | int | Self-hosted `config.yaml`: tokens per minute limit for this key. 0 = no limit. |
+| `allowed_ips` | string[] | IPs or CIDRs allowed to use this key. Empty = no restriction. |
+| `allowed_tools` | string[] | Function/tool names this key can invoke. Empty = all tools. |
+| `denied_tools` | string[] | Tools blocked for this key, regardless of allow list. |
+| `rate_limit_rpm` | int | Requests per minute limit for this key. 0 = no limit. |
+| `rate_limit_tpm` | int | Tokens per minute limit for this key. 0 = no limit. |
 | `expires_at` | datetime | When the key expires. Null = no expiry. |
-| `metadata` | object | Tracking values such as env or feature. Hosted keys reject reserved keys including `team`, `role` and `allow_policy_override`. |
-| `credit_balance` | float | USD balance for a managed key in self-hosted `config.yaml`. |
-| `guardrails.overrides` | array | Self-hosted `config.yaml` only: per-key overrides of named guardrail rules under `auth.keys[]`. |
+| `metadata` | object | Arbitrary key-value pairs for tracking (team, env, feature, etc.) |
+| `credit_balance` | float | USD balance for managed keys. Auto-deducted per request. |
+| `guardrails` | object | Per-key guardrail overrides (disable, change action or threshold). |
 
 ### Key types
 
-**BYOK (Bring Your Own Key)** - the default. The virtual key controls access and policies. Provider billing flows through the org's own provider account. The provider API key is stored as an organization provider credential, not on the virtual key.
+**BYOK (Bring Your Own Key)** - the default. The virtual key controls access and policies. Provider billing flows through the org's own provider account. The provider API key is stored in the org config, not on the virtual key.
 
-**Managed key balance (self-hosted)** - a per-key USD credit balance declared in a self-hosted gateway's `config.yaml`, separate from Future AGI credits where offered. See [Managed key credits](/docs/command-center/features/rate-limiting#managed-key-credits-self-hosted).
+**Managed**: Same access control as BYOK, plus a USD credit balance. Each request deducts the actual cost from the balance. When credits run out, requests return HTTP `402` (`insufficient_credits`). Use this for reseller scenarios or per-team budget enforcement.
 
-<a id="future-agi-credits-hosted"></a>
-
-### Future AGI credits
-
-Add your own provider key under **Gateway > Providers** for BYOK calls. Future AGI credits, where offered, belong to the organization; they are not a per-key `credit_balance` in `config.yaml`. Where your gateway offers them, **Gateway > Models** shows a Future AGI credits card: turn it on there. Where credit purchase is available, add credit on the Settings Billing page. On a grant-only self-hosted installation, ask the operator to grant Future AGI credit.
-
-The `x-agentcc-billing-mode` response header tells you which mode served a call: `managed` for Future AGI credits or `byok` for your own provider key. See [Response headers](/docs/command-center/api/headers#response-headers). The `x-agentcc-credits-remaining` header describes a self-hosted key's balance, not this organization balance.
+**Internal**: Used by self-hosted gateways and internal platform calls (including keys seeded via `AGENTCC_INTERNAL_API_KEY`). Grants access to the global providers defined in `config.yaml` and enables traffic mirroring (`routing.mirror`). By contrast, `byok` keys are barred from global operator-credentialed providers.
 
 ---
 
 ## Creating and managing keys
 
-Creating a hosted personal gateway key requires an interactive sign-in. Active organization members, including Members and Viewers, can create and revoke their own keys in the dashboard. Editing key access settings and syncing keys remain Owner/Admin operations. A gateway key is for inference, not these management calls.
-
-<Tabs items={["Dashboard", "Control-plane API"]}>
+<Tabs items={["Dashboard", "Admin API"]}>
 
 <Tab title="Dashboard">
 
-1. Sign in to the Future AGI dashboard and select your organization.
-2. Open **Gateway > API keys** and click **Create key**.
-3. Enter a **Name**, optionally choose **Allowed models** and **Allowed providers**, then click **Create**.
-4. Copy the key from the one-time reveal and store it securely; it will not be shown again.
+Go to **Gateway > API Keys** in the Future AGI dashboard to create, view, and revoke keys.
 
 </Tab>
 
-<Tab title="Control-plane API">
+<Tab title="Admin API">
 
-Create keys through the signed-in dashboard flow above. `POST /agentcc/api-keys/` rejects `X-Api-Key` / `X-Secret-Key` authentication with `403`, even for Owners and Admins.
+All key operations require the admin token in the `Authorization` header.
 
-For the list and revoke calls below, use a Future AGI **user key** in `X-Api-Key` and `X-Secret-Key`. Access follows the user's organization membership and workspace permissions: Owners and Admins can manage organization keys; other members can access only their own keys. Use the dashboard for personal-key self-service without workspace write access.
+**Create a key:**
 
-Responses use a `{"status": true, "result": ...}` envelope.
+`POST /-/keys` accepts `name` (required), `owner`, `models`, `providers`, and `metadata` (unknown fields are rejected with HTTP `400` `invalid_json`; set `rate_limit_rpm`, `rate_limit_tpm`, `allowed_ips`, and `expires_at` via **Gateway > API Keys**, `/agentcc/api-keys/`, or static `config.yaml`):
+
+```bash
+curl -X POST https://gateway.futureagi.com/-/keys \
+  -H "Authorization: Bearer your-admin-token" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "production-backend",
+    "owner": "alice@example.com",
+    "models": ["gpt-4o", "claude-sonnet-4-6"],
+    "providers": ["openai", "anthropic"],
+    "metadata": {"team": "ml", "env": "production"}
+  }'
+```
+
+The response includes the raw key value. This is the only time it's shown - store it securely.
 
 **List keys:**
 
 ```bash
-curl https://api.futureagi.com/agentcc/api-keys/ \
-  -H "X-Api-Key: $FI_API_KEY" \
-  -H "X-Secret-Key: $FI_SECRET_KEY"
+curl https://gateway.futureagi.com/-/keys \
+  -H "Authorization: Bearer your-admin-token"
 ```
 
-**Revoke a key:** Use its ID from the key list.
+**Revoke a key:**
 
 ```bash
-curl -X POST https://api.futureagi.com/agentcc/api-keys/KEY_ID/revoke/ \
-  -H "X-Api-Key: $FI_API_KEY" \
-  -H "X-Secret-Key: $FI_SECRET_KEY"
+curl -X DELETE "https://gateway.futureagi.com/-/keys/key_123" \
+  -H "Authorization: Bearer your-admin-token"
+```
+
+Revocations are broadcast to all gateway replicas via Redis pub/sub immediately.
+
+**Add credits (managed keys):**
+
+```bash
+curl -X POST "https://gateway.futureagi.com/-/keys/key_123/credits" \
+  -H "Authorization: Bearer your-admin-token" \
+  -H "Content-Type: application/json" \
+  -d '{"amount": 50.00}'
 ```
 
 </Tab>
 
 </Tabs>
 
-The gateway's `/-/keys` admin API and [managed-key credit operations](/docs/command-center/features/rate-limiting#managed-key-credits-self-hosted) are self-hosted only, not available on the hosted gateway.
-
 ---
 
-## Organization-wide guardrails
+## Per-key guardrail overrides
 
-Hosted guardrail policies use `global` scope and apply across the organization. Configure the checks in the org's `guardrails` settings; do not attach separate hosted policies to individual keys or projects. See [Setting up guardrails](/docs/command-center/features/guardrails#setting-up-guardrails).
+In the Future AGI dashboard, attach per-key guardrail policies under **Gateway > Guardrails > Policies** (with `Monitor` or `Enforce` mode and PII remediation). See [Key guardrail policies](/docs/command-center/features/guardrail-policies).
 
-### Per-key guardrail overrides (self-hosted)
-
-A self-hosted gateway supports per-key rule overrides at `auth.keys[].guardrails.overrides` in `config.yaml`. These override named guardrail rules; they are not hosted key- or project-scoped policy records. For example, given a configured rule named `pii-detection`, log its detections for a testing key:
+In a self-hosted `config.yaml`, each static key can also declare per-key guardrail overrides:
 
 ```yaml
-# Self-hosted config.yaml
+# In config.yaml
 auth:
   keys:
     - name: "internal-testing"
@@ -114,16 +123,18 @@ auth:
       guardrails:
         overrides:
           - name: "pii-detection"
-            action: "log"
+            action: "log"          # override org's "block" to "log"
+          - name: "prompt-injection"
+            disabled: true         # disable entirely for this key
+          - name: "content-moderation"
+            threshold: 0.9         # raise threshold (less sensitive)
 ```
-
-For a request-specific mode instead, see [Per-request guardrail mode](/docs/command-center/features/guardrails#per-request-guardrail-mode-self-hosted); its metadata opt-in and RBAC permission are separate from these configured rule overrides.
 
 ---
 
 ## RBAC (Role-Based Access Control)
 
-RBAC roles and teams are self-hosted `config.yaml` features, not hosted org-config settings. Layer team-level permissions on top of individual key restrictions. RBAC runs at pipeline priority 30, after authentication. Hosted key metadata cannot carry the reserved keys `team`, `role` or `allow_policy_override`; creation with these fields returns `400`.
+Layer team-level permissions on top of individual key restrictions. RBAC runs at pipeline priority 30, after authentication.
 
 ### Roles and permissions
 
@@ -147,7 +158,7 @@ Permission patterns support wildcards:
 - `models:*` - all models
 - `models:gpt-*` - all models starting with "gpt-"
 - `providers:openai` - exact provider match
-- `guardrails:override` - required with RBAC enabled to send `X-Guardrail-Policy` (or its aliases); the [self-hosted mode](/docs/command-center/features/guardrails#per-request-guardrail-mode-self-hosted) also requires the key's `allow_policy_override` metadata flag when `config.yaml` guardrail rules exist
+- `guardrails:override` - allows per-request guardrail policy header
 
 ### Teams
 
@@ -174,17 +185,14 @@ When determining a user's role, Agent Command Center checks in this order (first
 3. **Team-level** - the team's default role
 4. **Global default** - `default_role` in RBAC config
 
-On a self-hosted gateway, the team is determined from `team` in the key's metadata. Set `team` and `role` on the key in `config.yaml` (`auth.keys[].metadata`). The gateway admin API (`POST /-/keys`) refuses both with `400` `reserved_metadata`, and hosted key creation refuses them too:
+The team is determined from `team` in the key's metadata. Set it when creating the key:
 
-```yaml
-auth:
-  keys:
-    - name: "alice-key"
-      key: "sk-agentcc-alice-key-value"
-      owner: "alice@example.com"
-      metadata:
-        team: "ml-team"
-        role: "admin"
+```json
+{
+  "name": "alice-key",
+  "owner": "alice@example.com",
+  "metadata": {"team": "ml-team", "role": "admin"}
+}
 ```
 
 If no team is set in metadata, only the global default role applies.
@@ -193,15 +201,16 @@ If no team is set in metadata, only the global default role applies.
 
 ## IP access control
 
-Self-hosted gateways have three layers of IP control, checked in order. Any deny at any layer blocks the request. On hosted, configure organization IP restrictions with the org config's `ip_acl` section through [update-config](/docs/command-center/concepts/configuration#example-configuration), not with per-key `allowed_ips`.
+Three layers of IP control, checked in order. Any deny at any layer blocks the request.
 
 ### Layer 1: Global ACL (pipeline priority 10)
 
-Self-hosted `config.yaml` only. Runs before authentication and blocks IPs at the network level.
+Runs before authentication. Blocks IPs at the network level.
 
 ```yaml
 ip_acl:
   enabled: true
+  trusted_proxies: 1   # number of trusted reverse-proxy hops for X-Forwarded-For
   allow:
     - "10.0.0.0/8"
     - "192.168.1.100"
@@ -213,10 +222,10 @@ Deny list is checked first. If the IP matches a deny rule, it's blocked regardle
 
 ### Layer 2: Per-org ACL
 
-On a self-hosted gateway, set this via its org config admin API and gateway admin token. This is not a hosted control-plane call. Runs even if global ACL is disabled.
+Set via the org config admin API. Runs even if global ACL is disabled.
 
 ```bash
-curl -X PUT "http://localhost:8080/-/orgs/org_123/config" \
+curl -X PUT "https://gateway.futureagi.com/-/orgs/org_123/config" \
   -H "Authorization: Bearer your-admin-token" \
   -H "Content-Type: application/json" \
   -d '{
@@ -230,17 +239,41 @@ curl -X PUT "http://localhost:8080/-/orgs/org_123/config" \
 
 ### Layer 3: Per-key IP restriction
 
-Self-hosted `config.yaml` only: set the virtual key's `allowed_ips` field. This is checked inside the auth plugin (priority 20), not as a separate pipeline stage.
+Set on the virtual key's `allowed_ips` field. This is checked inside the auth plugin (priority 20), not as a separate pipeline stage.
 
-Hosted key creation refuses `allowed_ips`; it is not an option in the hosted control-plane example above.
+```bash
+curl -X POST https://gateway.futureagi.com/-/keys \
+  -H "Authorization: Bearer your-admin-token" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "restricted-key",
+    "allowed_ips": ["10.0.1.0/24", "192.168.1.50"]
+  }'
+```
 
 All three layers accept both bare IPs (`192.168.1.1`) and CIDR notation (`10.0.0.0/8`).
 
 ---
 
-## Model aliases
+## Access groups
 
-To use a hosted model alias, create a provider credential with `provider_name`, `credentials.api_key`, a publicly reachable `base_url`, `api_format` and a `models_list` containing exactly one model. Then map the alias to that provider's ID in `model_map`. A provider listing multiple models sends the requested name upstream unchanged. See [Model aliases](/docs/command-center/concepts/configuration#model-aliases) for the full credential body and Owner/Admin user-key authentication.
+Group models under a logical name for easier policy management:
+
+```yaml
+routing:
+  access_groups:
+    fast-models:
+      description: "Low-latency models for real-time use"
+      models: ["gpt-4o-mini", "claude-haiku-4-5", "gemini-2.0-flash"]
+    premium-models:
+      description: "High-quality models for complex tasks"
+      models: ["gpt-4o", "claude-sonnet-4-6", "gemini-2.0-pro"]
+      aliases:
+        best: "gpt-4o"
+        cheap: "gpt-4o-mini"
+```
+
+Instead of listing individual models on each key, assign access group names. Aliases let users request `model: "best"` and Agent Command Center resolves it to the actual model name.
 
 ---
 
@@ -251,10 +284,10 @@ To use a hosted model alias, create a provider credential with `provider_name`, 
     See where keys and RBAC fit in the request pipeline
   </Card>
   <Card title="Guardrails" href="/docs/command-center/features/guardrails">
-    Configure organization-wide safety checks
+    Configure the safety checks that keys can override
   </Card>
   <Card title="Rate limiting & budgets" href="/docs/command-center/features/rate-limiting">
-    Set organization-wide rate limits and spend caps; per-key rate limits are self-hosted only
+    Set per-key and per-org rate limits and spend caps
   </Card>
   <Card title="Routing" href="/docs/command-center/features/routing">
     Configure how requests are distributed across providers
