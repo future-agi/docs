@@ -78,7 +78,7 @@ test('builder ref and upstream/copy links follow the same public policy', () => 
   assert.throws(() => publicRepositorySetting({ OMEGA_DOCS_PUBLIC_REPO: 'public-example/docs' }));
   const url = `https://github.com/future-agi/omega/blob/${'a'.repeat(40)}/examples/a.ts#L1`;
   const before = `| [Other](/docs) | [test](${url}) |`;
-  assert.equal(rewriteRepositoryLinks(before, null), '| [Other](/docs) | `examples/a.ts#L1` |');
+  assert.equal(rewriteRepositoryLinks(before, null), '| [Other](/docs) | test (`examples/a.ts#L1`) |');
   assert.equal(rewriteRepositoryLinks(before, setting), '| [Other](/docs) | [test](https://github.com/public-example/docs/blob/v1.0.0/examples/a.ts#L1) |');
   assert.equal(rewriteRepositoryLinks('[third](https://github.com/example/other/blob/main/a.ts)', null), '[third](https://github.com/example/other/blob/main/a.ts)');
   assert.doesNotMatch(rewriteRepositoryLinks('git clone https://github.com/future-agi/omega.git', null), /https?:/);
