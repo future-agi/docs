@@ -1,0 +1,250 @@
+---
+title: "Test and fix a LangChain SQL agent"
+description: "Connect a LangChain database agent to an Environment with isolated Postgres state, catch unsafe writes with WorldDoor checks, and ship a fix via Epoch"
+---
+
+<TLDR>
+Connect a LangChain SQL operations agent from GitHub or a local folder to a Future AGI Environment backed by isolated Postgres state. Run 40 simulated calls to catch unauthorized writes and missed stock updates in **World state**, launch an autonomous **Epoch** from **Debug failures**, and ship the verified fix as a GitHub pull request.
+</TLDR>
+
+| Time | Difficulty | Cost |
+|---|---|---|
+| 25 min | Intermediate | Future AGI build, simulation, and Epoch credits plus your agent's own LLM usage |
+
+The loop you will run:
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: LangChain SQL agent testing and Epoch fix loop
+  accDescr: Connect the LangChain repository and confirm the reading, build an environment with isolated Postgres state, run 40 simulated conversations, inspect World state and Debug failures, run autonomous Epoch with migrations locked, then review the diff and open a pull request.
+  A["Connect LangChain repo and confirm"] --> B["Build environment with Postgres world"]
+  B --> C["Run 40 simulated conversations"]
+  C --> D["Inspect World state and Debug failures"]
+  D --> E["Run autonomous Epoch"]
+  E --> F["Review verdict and Open pull request"]`} />
+
+<Prerequisites>
+- A Future AGI account with workspace edit access to Agents, Environments, and Epochs at [app.futureagi.com](https://app.futureagi.com)
+- A LangChain SQL agent repository on GitHub (or a local folder up to 200 MiB and 1,000 files) with a `Dockerfile` or `docker-compose.yml` and an HTTP or JSON WebSocket chat endpoint
+- Your agent's startup keys ready to enter as environment values (for example `OPENAI_API_KEY`)
+- For private repositories and automated pull requests: the Future AGI GitHub App installed with write access to **Contents** and **Pull requests**
+- Optional (for the CLI commands in Steps 1, 4, and 6): Node.js 22.15 or newer (`@future-agi/cli` 0.3.1+) and `FI_API_KEY` / `FI_SECRET_KEY` from **Build** > **Keys**
+</Prerequisites>
+
+## Install
+
+Skip this section if you want to run every step in the Future AGI dashboard. Install the CLI only if you plan to run terminal commands in Steps 1, 4, and 6 (`fagi epoch` ships in `@future-agi/cli` 0.3.1+; `fagi agents`, `fagi github`, and `fagi sim` ship in later CLI releases).
+
+```bash
+npm install -g @future-agi/cli
+```
+
+```bash
+export FI_API_KEY="your-api-key"
+export FI_SECRET_KEY="your-secret-key"
+```
+
+## Prepare the LangChain SQL agent
+
+This cookbook uses a fictional supply-chain operations agent called **Alderbrook Supply Ops** (`alderbrook-supply/order-ops-agent`). It uses `langchain` (`create_tool_calling_agent` and `AgentExecutor`) over Postgres tables (`orders`, `inventory_items`, and `refund_requests`) exposed through an HTTP server.
+
+Future AGI detects `langchain` automatically from your imports (`langchain`, `langchain_*`) and builders (`create_agent`, `create_tool_calling_agent`, `AgentExecutor`), and attaches `traceai_langchain` during runs.
+
+```python
+import os
+import psycopg
+from langchain.agents import AgentExecutor, create_tool_calling_agent
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.tools import tool
+from langchain_openai import ChatOpenAI
+
+DATABASE_URL = os.environ["DATABASE_URL"]
+
+
+@tool
+def cancel_order(order_id: str, reason: str) -> str:
+    """Cancel an order by ID and return the updated status."""
+    with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE orders SET status = 'cancelled', cancel_reason = %s WHERE id = %s",
+            (reason, order_id),
+        )
+        conn.commit()
+    return f"Order {order_id} cancelled."
+```
+
+How your repository declares Postgres decides how the Environment provisions and resets it:
+
+| Packaging in your repo | What the Environment does |
+|---|---|
+| `docker-compose.yml` with a Postgres service | Adopts your Compose Postgres in an isolated network and volume, applies your SQL seed, waits for database readiness, and resets state between every trial |
+| `Dockerfile` only (no bundled database) | Provisions a managed `postgres:16` service automatically, injects `DATABASE_URL`, runs your schema and seed SQL, and tears it down after the run |
+| Local SQLite file (`world.sql`) | Runs SQLite inside the sandbox and restores a clean snapshot of the seed before each trial |
+
+<Note>
+In `v1` of **Alderbrook Supply Ops**, `cancel_order` updates `orders.status` without restocking `inventory_items` and does not block cancellations over $500 until a manager approves. A transcript alone looks fine because the agent politely confirms the cancellation; inspecting the database rows catches both bugs.
+</Note>
+
+## Tutorial
+
+<Steps>
+
+<Step title="Connect the repository and confirm the reading">
+
+Go to **Agents** > **Connected agents**, click **Create agents**, then **Connect agents** to open **New agent**. On the **Code** tab:
+
+1. Click **LangChain** under **Frameworks** (or **GitHub** under **From a repository**). For a private repo, connect the GitHub App and pick `alderbrook-supply/order-ops-agent` with its branch (`main`). For a local folder without GitHub, click **Browse folder** instead (`.env`, `.git`, `.venv`, and `node_modules` are skipped automatically)
+2. Wait for the scan to list `Alderbrook Supply Ops`, showing framework `langchain`, entry file, tools, prompt files, and detected environment variable names
+3. Click **Continue**, confirm **Name** (`Alderbrook Supply Ops`), fill in **Environment values** (`OPENAI_API_KEY`; leave `DATABASE_URL` blank if the Environment provisions Postgres for you), and keep the default **Tracing project** (`alderbrook-supply-ops`)
+4. Click **Run preflight**, confirm **Ready to build**, then click **Connect agent**
+
+When version `v1` finishes its check on **Overview**, open the **Definition** tab, verify the entry file, prompt, tools, and model, and click **Looks right**. Every code agent requires this one-time confirmation before you can build an environment from it.
+
+You can connect and confirm from the CLI instead:
+
+```bash
+fagi github connect
+fagi agents scan alderbrook-supply/order-ops-agent --json
+fagi agents connect alderbrook-supply/order-ops-agent --scan "$SCAN_ID" --wait
+fagi agents confirm "$AGENT_ID"
+```
+
+</Step>
+
+<Step title="Lock migrations in agent Constraints">
+
+Before launching any Epoch against a database agent, protect your schema and migration files so automated search never alters table definitions.
+
+Open **Agents** > **Connected agents** > **Alderbrook Supply Ops** > **Constraints**:
+
+- Under **What it may change**, keep **Prompt** and **Tools** switched on, and leave **Settings** and **Code** off (or switch **Code** on only if you want Epoch to patch tool implementation files)
+- Under **Never edited**, add `migrations/**` and `schema.sql`
+- Under **Guardrails**, keep **Model** locked to the current model
+
+Every entry point (dashboard, API, CLI, and MCP) enforces these Constraints on the server; wider requests fail with HTTP 400 `epoch_wider_than_agent`.
+
+</Step>
+
+<Step title="Build the environment and approve the design">
+
+Click **Build environment** on the agent's **Overview** page (or on its **Environments** tab):
+
+- **Name**: `Alderbrook Supply Ops environment`
+- **Built from version**: `v1` (in production)
+- **Scenarios to start with**: `20` (enough scenarios so a run with 12 failing cases hits the ideal 1-in-3 held-back split for **Run Epoch**)
+- **What should this environment test?**: `Order cancellations inside and outside the $500 approval threshold, inventory restock after cancellation, and read-only status lookups`
+- **Additional egress domains** (if building from the **Build environment** drawer): list only public hosts your agent must call (such as `api.openai.com`); all other outbound hosts stay blocked
+
+Confirm preflight reads `v1 is ready`, then click **Build environment**.
+
+The workspace pauses at **Awaiting approval** ([Review the design](/docs/environments/guides/review-the-design)). Check **Records and tools** (`orders`, `inventory_items`, `refund_requests`), verify each rule matches your policy, edit any weak rule inline, and click **Approve and build**.
+
+Once status reads **Ready**, open **World** > **Tools & data** and confirm your database tools appear as **Simulated** (meaning every tool call runs against the isolated Postgres world and is logged through `WorldDoor`).
+
+</Step>
+
+<Step title="Run the baseline simulation">
+
+Click **Run simulation** > **Run here** to open the **Run plan** panel:
+
+1. Confirm **Ready to run** lists all 20 scenarios
+2. Set **Trials per scenario** to `2` (`40 conversations` total, clearing the 15-call floor for **Debug failures** and revealing flaky SQL queries)
+3. Set an optional fixed **Seed** (for example `5104`) and an optional credit limit under **Stop at**
+4. Click **Run 20 scenarios**
+
+To start the same run from the terminal (copy `ENV_ID` and `SUITE_VERSION_ID` from `fagi sim env list` and `fagi sim suites list --env ENV_ID`):
+
+```bash
+fagi sim run --env ENV_ID --suite SUITE_VERSION_ID --trials 2 --yes --wait
+```
+
+You should see **Run 1** move through **Queued**, **Provisioning**, **Running**, **Grading**, and **Completed**. Each trial starts from a freshly reset copy of the Postgres seed, so one trial's `UPDATE` never leaks into another.
+
+</Step>
+
+<Step title="Inspect World state and run Debug failures">
+
+Open **Run 1** on the **Runs** tab. Suppose 8 scenarios pass both trials and 12 fail (`16 passed`, `24 failed` across 40 calls).
+
+Filter by **Failed** and open `cancel-high-value-order-no-approval · Trial 1`:
+
+1. Read the **Transcript** on the left: the agent replies `Order ORD-8412 is canceled and items are back in stock`
+2. Switch to the **World state** tab beside **Transcript** ([Read run results](/docs/environments/guides/read-run-results#world-state)):
+   - Under **Calls into the world**, inspect **Attempted**, **Committed**, **Refused**, and **Faulted** counts recorded by `WorldDoor` (setup and actor rows stay separate from `agent` rows so setup never earns eval credit)
+   - Under **Records before and after**, check the real database diff: `orders.status` flipped to `cancelled` without a manager approval row, while `inventory_items.quantity_available` stayed unchanged at `14`
+
+Close the call drawer and click [Debug failures](/docs/environments/guides/debug-failures) in the run header. Wait for the diagnosis to group the failing calls by broken sub-goal:
+
+| Broken goal | Calls broken | Failure pattern |
+|---|---|---|
+| `requires_manager_approval_over_500` | 12 of 14 | Calls `cancel_order` immediately on orders over $500 without requesting approval |
+| `restocks_inventory_on_cancel` | 12 of 16 | Updates `orders.status` to `cancelled` while leaving `inventory_items.quantity_available` unchanged |
+
+Because **Alderbrook Supply Ops** is a connected GitHub code agent, **Run Epoch** appears at the bottom of the drawer.
+
+</Step>
+
+<Step title="Run an autonomous Epoch">
+
+Click **Run Epoch** at the bottom of **Debug failures** to open the launch form ([Run Epoch](/docs/environments/guides/run-epoch)):
+
+- **Scenarios**: reads `12 failing: 8 to fix, 4 held back to prove it · 8 must-pass` (from 12 failing scenarios up, Epoch holds back 1 in 3 so the final verdict reaches full **Verified · 4 held back** strength)
+- **May change**: reads your active Constraints (for example `Instructions, tools · Model locked`); confirm `migrations/**` and `schema.sql` appear under **More settings** > **Locked files**
+- **Ships as**: reads **A pull request on the agent's repository** (or **A new version of the agent, made the default when you choose** if you uploaded a folder)
+- **Budget**: set your credit budget and time cap, then click **Run Epoch**
+
+You can preview and start the same Epoch from the CLI using the run's `TEST_EXECUTION_ID` (the last segment of the run's URL):
+
+<Warning>
+`fagi epoch run` has no `--yes` flag and spends credits as soon as you run it. Always preview with `--dry-run` first.
+</Warning>
+
+```bash
+fagi epoch run TEST_EXECUTION_ID --dry-run
+fagi epoch run TEST_EXECUTION_ID --cost-limit 0.50
+```
+
+Epoch works through `Reproducing`, `Diagnosing`, `Proposing` (trying up to 4 candidates), and `Checking` (running the finalist on the 4 unseen held-back scenarios and 8 must-pass scenarios).
+
+</Step>
+
+<Step title="Review the verdict and open a pull request">
+
+When **Epoch 1** reaches **Ready for review**, check the verdict header ([Review an epoch](/docs/environments/guides/review-an-epoch)):
+
+- Confirm the badge reads **Verified · 4 held back** and the headline reports the held-back gain with `No must-pass scenario broke`
+- Confirm **Checks · 7 of 7 passed** (`Change is valid`, `Target scenarios`, `Held-back scenarios`, `Must-pass scenarios`, `Holds over repeats`, `Reply time and cost`, and `Model unchanged`)
+- Open the **Changes** tab to inspect the unified diff line by line (confirming your locked `migrations/**` files are untouched and `cancel_order` enforces approval + atomic restock)
+- Open the **Scenarios** tab to compare before and after **World state** diffs on the fixed orders
+
+Click **Ship Candidate 2** (or the winning candidate number), review the target branch and changed files in the drawer, and click **Open pull request** (or **Make default** / **Download patch** for a folder upload).
+
+Click **Keep as must-pass** on the post-ship banner so the 8 fixed target scenarios stay protected on every future run.
+
+</Step>
+
+</Steps>
+
+## Alternative: build a world from a container image
+
+If your team already packages its database and tool API as an OCI container image and wants a reusable private environment release (rather than connecting a LangChain repo directly), use **From your container image** inside **Build environment**:
+
+1. Package a digest-pinned image (`@sha256:` followed by 64 lowercase hex characters) on one of the three supported runtimes: **Postgres database + REST API**, **MySQL database + REST API**, or **SQLite database + MCP server**, with `python3` inside the image and no outbound network calls at startup
+2. Open **Simulate** > **Environment** > **Build environment** > **From your container image** > **Inspect an image**, enter the digest-pinned reference and runtime, and click **Inspect image** (inspection runs offline and counts rows without reading raw row values or secrets)
+3. Review **2. Tables**, **3. Tools**, **4. Personal data** (**Replace with generated data** or **Leave the column out**), and **5. Relationships**, ticking **Looks right** on all four
+4. Under **6. Prove it resets and grades**, click **Run checks** to confirm the image starts from the pinned digest, resets identically twice, passes the reference action, and fails a wrong answer
+5. Click **Publish private release**, then attach your agent via **Use with my agent**
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Build is refused with `Check what we found about this agent before building from it` | First reading on **Definition** has not been confirmed yet | Open the agent's **Definition** tab, check tools and entry file, and click **Looks right** (or run `fagi agents confirm AGENT_ID`) |
+| Epoch launch fails with HTTP 400 `epoch_wider_than_agent` | The launch request asks to edit **Code** or a locked path disabled in **Constraints** | Open the agent's **Constraints** tab to enable the needed surface, or narrow the request to match |
+| Transcript says the order was canceled, yet the scenario still fails | Post-trial database assertions checked actual Postgres rows in **World state** and found missing restock or unauthorized write | Open the failing call's **World state** tab to read **Records before and after** and fix the SQL query or tool guard |
+| Build stops because Postgres is not reachable at startup | Container reads a hardcoded host instead of `DATABASE_URL` or exits before Postgres accepts connections | Read `DATABASE_URL` from the environment and wait or retry on initial connection during startup |
+| **Run Epoch** reports `Scenarios in this run failed only on platform evals` | Epoch fixes failing scenario sub-goals, not platform evaluations alone | Encode database invariants as explicit rules in **Review the design** or **Chat orchestration** so they become sub-goals, then rerun |
+| **Inspect image** refuses your container with **Pin it by digest** or **python3 required in image** | Mutable tags like `:latest` are blocked, and offline inspection requires `python3` in the image | Resolve and pass the lowercase `@sha256:` digest and install `python3` in your container image |
+| **Ship Candidate** shows **Download patch** instead of **Open pull request** | Agent was connected via public link or folder upload without the GitHub App installation | Connect the GitHub App in **Settings** > **Integrations** with **Contents** and **Pull requests** write access, sync the repo, and re-run Epoch |
+
+To seal an existing database and REST or MCP container image into a reusable private world for your organization, continue with [Build a world from a container image](/docs/environments/guides/build-a-world-from-a-container-image).

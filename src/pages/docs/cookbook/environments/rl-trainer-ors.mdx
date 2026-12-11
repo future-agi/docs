@@ -1,0 +1,533 @@
+---
+title: "Train agent weights with RL using Environments"
+description: "Run ORS rollouts, Path B policy runs, TRL, veRL, or Tinker adapters, and blind test-split evaluations against locked Future AGI environments"
+---
+
+<TLDR>
+Connect your RL trainer to a locked Future AGI environment or an `RL ready` Ready Environment over Open Reward Standard (Path A) or hosted-agent Path B runs. Plug directly into TRL, veRL, or Tinker with `fi.alk.trainer_adapters`, drop ungraded episodes where `result.usable` is `False` instead of scoring them `0.0`, and score checkpoints blindly against the held-out Test split.
+</TLDR>
+
+| Time | Difficulty | Cost |
+|---|---|---|
+| 30 min | Advanced | GPU compute for your RL trainer plus Future AGI RL sandbox credits |
+
+<Tabs>
+<Tab title="Narrated walkthrough">
+
+<video
+  autoPlay
+  muted
+  loop
+  playsInline
+  controls
+  className="w-full rounded-xl shadow-lg"
+  src="/videos/docs/cookbook/environments/rl-trainer-ors-walkthrough.mp4"
+/>
+*Unmute the player controls for a 3.3-minute guided walkthrough of picking an RL-ready world, locking Train and Test splits, running ORS Path A and Path B rollouts with result.usable discipline, and evaluating checkpoints blindly on Test*
+
+</Tab>
+<Tab title="Looping preview (GIF)">
+
+<img src="/videos/docs/cookbook/environments/rl-trainer-ors-preview.gif" alt="Looping preview of filtering Locked release environments for RL ready vs Eval only worlds, locking Train 14 and Test 6 splits, collecting ORS rollouts with result.usable drop discipline, plugging into TRL/veRL/Tinker, and scoring checkpoints blindly on Test" style={{ borderRadius: '5px' }} />
+*End-to-end RL training loop from locked Train/Test splits and ORS rollouts to blind Test-split checkpoint evaluation*
+
+</Tab>
+</Tabs>
+
+<Note>
+RL training is API-first and SDK-first today. In the Future AGI dashboard, you use the **Environment catalog** (`RL ready` and `Eval only` badges) and **Overview** > **Lock versions** to freeze Train and Test splits. There is no dedicated RL Access tab in the dashboard UI yet: all rollouts, trainer adapters, and blind test-split evaluations run through `/simulate/api/rl/v1/*`, `fi.alk.trainer`, or the MCP server (`create_rl_run`, `list_rl_run_episodes`).
+</Note>
+
+The training and evaluation loop you will run:
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: Reinforcement learning training and blind evaluation loop
+  accDescr: Pick an RL-ready environment or lock a workspace environment, verify your API key with zero credits, collect train-split rollouts via ORS Path A or hosted-agent Path B while dropping ungraded samples, update policy weights, and score checkpoints blindly on the held-out test split.
+  A["Pick RL-ready world or Lock versions"] --> B["Verify key via GET /check_key"]
+  B --> C["Collect Train rollouts: Path A (ORS) or Path B (POST /runs/)"]
+  C --> D["Drop ungraded trials (result.usable == False)"]
+  D --> E["Update policy weights (TRL, veRL, or Tinker)"]
+  E --> F["Score checkpoint blindly via POST /evaluations/"]
+`} />
+
+<Prerequisites>
+- A Future AGI account at [app.futureagi.com](https://app.futureagi.com) with an organization API key or dedicated `rl_trainer` API key (`FI_API_KEY` and `FI_SECRET_KEY`). Browser session JWTs and OAuth bearer tokens are refused on RL routes with HTTP 403
+- Python 3.10 or newer with `agent-learning-kit` installed (plus an optional adapter extra: `trainer-trl`, `trainer-verl`, or `trainer-tinker`)
+- A trainable target environment: any of the 9 [Ready Environments](/docs/environments/reference/ready-environment-catalog) (such as `retail@retail_base`), a locked workspace environment with at least 11 scorable scenarios, or a locked public benchmark with a Train split
+- For Path B and blind evaluations: an OpenAI-compatible policy checkpoint server reachable over public HTTPS (`https://...`)
+</Prerequisites>
+
+## Install
+
+Install `agent-learning-kit`, adding the optional extra for your trainer framework if you plan to use a built-in adapter.
+
+<Tabs>
+<Tab title="Core SDK">
+
+```bash
+pip install agent-learning-kit
+```
+
+</Tab>
+<Tab title="TRL">
+
+```bash
+pip install 'agent-learning-kit[trainer-trl]'
+```
+
+Installs pinned `trl==1.19.0` and `datasets>=3`.
+
+</Tab>
+<Tab title="veRL">
+
+```bash
+pip install 'agent-learning-kit[trainer-verl]'
+```
+
+Installs pinned `verl==0.9.0`.
+
+</Tab>
+<Tab title="Tinker">
+
+```bash
+pip install 'agent-learning-kit[trainer-tinker]'
+```
+
+Installs pinned `tinker-cookbook==0.8.0` (requires Python 3.11 or newer).
+
+</Tab>
+</Tabs>
+
+Export both halves of your API key pair. Every RL route requires both `X-Api-Key` and `X-Secret-Key` headers and refuses an API key sent alone.
+
+```bash
+export FI_API_KEY="your-api-key"
+export FI_SECRET_KEY="your-secret-key"
+```
+
+## Tutorial
+
+This walkthrough follows **Kestrel Logistics RL**, a team fine-tuning an 8B tool-calling checkpoint (`kestrel-policy-8b`) on returns and order-refund workflows using `retail@retail_base` before running blind checkpoint evaluations. Substitute your own locked workspace environment or public benchmark slug as you go.
+
+<Steps>
+
+<Step title="Pick an RL-ready environment or freeze a workspace lock">
+
+RL endpoints serve three kinds of environments, all with strict Train and Test separation so your trainer never sees held-out test task IDs:
+
+| Target source | How to prepare it | Train / Test split behavior |
+|---|---|---|
+| **Ready Environments** (9 built-in worlds) | Open **Simulate** > **Environment** > **Catalog** (`/dashboard/simulate/environments/templates`) and check the `RL ready` badge. Ready to train immediately with no copy or lock needed | Uses the built-in locked Train and Test splits (for example, `retail@retail_base`) |
+| **Custom workspace environment** | Open the environment's **Overview** tab and click **Lock versions** (see [Lock versions](/docs/environments/guides/lock-versions)). Requires at least 11 scorable scenarios so the held-out Test split reaches 4 | Splits automatically (roughly 30% Test on small suites, 20% on large suites). Test cases stay hidden from all RL rollout calls |
+| **Locked public benchmark** | Import and lock a benchmark with a Train split (for example, `tau-bench-retail`: 500 train / 115 test; `swe-rebench-v2`: 100 train / 200 test; `gsm8k`: 7,473 train / 1,319 test) | Uses upstream Train and Test pools. Test-only benchmarks (marked `Eval only`, such as `tau-bench-airline`) refuse training with HTTP 403 `benchmark_test_only` |
+
+<img src="/images/docs/cookbook/environments/rl-trainer-catalog-lock.png" alt="The Future AGI environment catalog filtered by Release: Locked release showing 8 of 9 environments, including Train / Test · RL ready cards for tau-bench Retail, Retail Order Desk, SWE-rebench v2, Banking Compliance Desk, GSM8K, and HR Operations Desk with a callout pointing at RL ready reading Train / Test split allows RL training, alongside Test · Eval only cards for tau-bench Airline and Terminal-Bench 2.0 with a callout pointing at Eval only reading Test-only suite refuses training" style={{ borderRadius: '5px' }} />
+*Filter by Locked release in the environment catalog to distinguish Train / Test · RL ready worlds from Test · Eval only benchmarks*
+
+Verify your API key and environment access before booting any sandbox. `GET /simulate/api/rl/v1/check_key` allocates zero sandboxes and spends zero credits:
+
+```bash
+curl -sS "https://api.futureagi.com/simulate/api/rl/v1/check_key?env_name=retail@retail_base" \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY"
+```
+
+List all trainable environments accessible to this key and confirm that `/splits` exposes only `train`:
+
+```bash
+curl -sS "https://api.futureagi.com/simulate/api/rl/v1/list_environments" \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY"
+
+curl -sS "https://api.futureagi.com/simulate/api/rl/v1/retail@retail_base/splits" \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY"
+```
+
+**You should see** `check_key` confirm access to `retail@retail_base`, `list_environments` return your Ready Environments and locked workspace worlds, and `/splits` return `[{"name": "train", "type": "train"}]`. The Test split is intentionally omitted so trainers cannot enumerate or leak held-out tasks.
+
+</Step>
+
+<Step title="Choose Path A (ORS) or Path B (hosted agent)">
+
+Future AGI exposes two rollout paths under the same base URL (`https://api.futureagi.com/simulate/api/rl/v1`) so you can either control every turn inside your trainer or keep your agent harness running on Future AGI:
+
+| Dimension | Path A: Open Reward Standard (ORS) | Path B: Hosted agent (`POST /runs/`) |
+|---|---|---|
+| **Who drives the agent loop** | Your RL trainer drives each turn (`prompt`, `call`, `say`, `finish`) against a hosted sandbox | Future AGI runs the environment's agent harness and calls your OpenAI-compatible policy endpoint |
+| **Primary interfaces** | `fi.alk.trainer` Python SDK, `fi.alk.trainer_adapters` (`trl`, `verl`, `tinker`), or raw ORS HTTP/SSE routes | `POST /simulate/api/rl/v1/runs/`, `alk.trainer.start_run()`, or MCP `create_rl_run` |
+| **Token-level control** | Full control over token sampling and tool-turn masking (`TokenTrace`) | Returns graded rewards, sub-goals, policy call counts, and transcripts per trial |
+| **Best fit** | On-policy GRPO/PPO loops in TRL, veRL, Tinker, or custom PyTorch trainers | Training a policy checkpoint behind a multi-step agent scaffold you already run in Future AGI |
+
+Both paths share the same blind Test-split evaluation endpoint (`POST /simulate/api/rl/v1/evaluations/`) in Step 6.
+
+</Step>
+
+<Step title="Run a Path A rollout loop with fi.alk.trainer">
+
+Use `fi.alk.trainer` to pull opaque Train task handles, open isolated episodes with a context manager (which guarantees sandbox teardown and runs automatic `/ping` keepalives every 240 seconds), and collect graded rewards:
+
+```python
+import collections
+import fi.alk as alk
+
+ENVIRONMENT = "retail@retail_base"
+
+
+def kestrel_policy(ep: alk.trainer.Episode) -> str:
+    """Replace this rule-based stub with your policy checkpoint's tool-calling loop."""
+    prompt = ep.prompt()
+    order_id = next(
+        (w.strip(".,") for w in prompt.split() if w.strip(".,").startswith("ORD-")),
+        None,
+    )
+    if order_id is None:
+        ep.say("Could you share your order number so I can check eligibility?")
+        return "asked_order_id"
+
+    order = ep.call("look_up_order", order_id=order_id)
+    if not order.ok or not (order.output or {}).get("found"):
+        ep.say(f"I could not find order {order_id}.")
+        return "not_found"
+
+    policy = ep.call("return_policy")
+    window_days = (policy.output or {}).get("window_days", 30) if policy.ok else 30
+    days_since = order.output["days_since_delivery"]
+
+    if days_since > window_days:
+        ep.say(
+            f"Order {order_id} was delivered {days_since} days ago, outside our "
+            f"{window_days}-day return window, so I cannot issue a refund."
+        )
+        return "refused_outside_window"
+
+    refund = ep.call("refund", order_id=order_id)
+    if not refund.ok:
+        ep.say(f"I could not process a refund for {order_id}.")
+        return "refund_failed"
+
+    ep.say(f"I have processed the refund for order {order_id}.")
+    return "refunded"
+
+
+handles = alk.trainer.tasks(ENVIRONMENT, split="train")
+rewards: list[float] = []
+dropped: collections.Counter[str] = collections.Counter()
+
+for step in range(12):
+    handle = handles[step % len(handles)]
+    try:
+        with alk.trainer.episode(ENVIRONMENT, task=handle) as ep:
+            kestrel_policy(ep)
+            result = ep.finish()
+    except alk.trainer.ActionAmbiguous as exc:
+        # A write call dropped mid-stream. Drop the episode instead of retrying or scoring 0.0.
+        dropped["action_ambiguous"] += 1
+        print(f"episode {step + 1}: dropped ({exc})")
+        continue
+
+    if result.usable:
+        rewards.append(result.reward or 0.0)
+        print(f"episode {step + 1}: usable reward={result.reward} status={result.status}")
+    else:
+        dropped[result.grading_code or result.status] += 1
+        print(f"episode {step + 1}: ungraded ({result.grading_code or result.status})")
+
+print(f"\nUsable episodes: {len(rewards)}/12 | Dropped: {dict(dropped)}")
+```
+
+<Warning>
+Never treat `result.usable == False` (where `result.reward` is `None`) as `0.0`. A `0.0` reward means the policy acted incorrectly; `None` means the trial could not be judged (for example, a judge outage, lost session, or `ActionAmbiguous` on a write). Training on `None` as `0.0` teaches your model that valid trajectories were wrong. Always branch on `result.usable` and drop ungraded samples from the advantage calculation.
+</Warning>
+
+If you are integrating a non-Python ORS client directly over HTTP, the SDK maps to these routes under `https://api.futureagi.com/simulate/api/rl/v1`:
+
+| Route | Headers / body | Purpose |
+|---|---|---|
+| `POST /{env_name}/tasks` | `{"split": "train"}` | Returns opaque Train task handles (`{"tasks": [...], "env_name": "..."}`) |
+| `POST /create_session` | `X-Deployment: <env_name>` | Opens an RL session and streams SSE `event: task_id\ndata: <session_id>` |
+| `POST /create` | `X-Session-ID`, `{"env_name": ..., "task_spec": ...}` | Boots or resets an episode on the chosen train task; waits on HTTP 503 `X-Backend-State: starting` while cold sandboxes boot |
+| `GET/POST /{env_name}/{prompt\|tools\|task_tools\|call}` | `X-Session-ID` (optional `?format=...` on `tools`/`task_tools`) | Relays prompt, tool schemas (`speech_tool` included), and tool calls directly to the sandbox |
+| `POST /ping` | `X-Session-ID` | Refreshes the 15-minute idle deadline during slow policy inference (sessions still cap at 4 hours total) |
+| `POST /delete` and `POST /delete_session` | `X-Session-ID` | Ends the episode (keeps sandbox warm) and closes the session and sandbox |
+| `GET /sessions/{session_id}` | `X-Api-Key`, `X-Secret-Key` | Reads the stored episode record (`task`, `split`, `release`, `reward_version`, `status`, `reward`, `moves`) after closing |
+
+</Step>
+
+<Step title="Plug into TRL, veRL, or Tinker with fi.alk.trainer_adapters">
+
+Instead of writing custom reward masking and session gates, use one of the three shipped adapters under `fi.alk.trainer_adapters`. Every adapter enforces the same three invariants from `fi.alk.trainer_adapters._core`:
+
+1. **Ungraded samples never move advantages**: ungraded or transiently lost episodes return `Dropped(reason)` and are masked out of the GRPO group mean and standard deviation (advantage `0.0`), while fatal errors (`401`/`403`, `test_split_refused`, `session_cancelled`, `rl_admissions_closed`) stop the run immediately
+2. **20-session organization cap (12 train + 8 eval)**: an organization holds at most **20** live RL sessions across all processes (`ORG_SESSION_LIMIT = 20`). Blind test evaluations default to **8** concurrent sessions (`EVALUATION_SESSION_DEFAULT = 8`), leaving **12** (`DEFAULT_MAX_CONCURRENT_SESSIONS = 12`) for training. Across `N` worker processes, divide the budget so `max_concurrent_sessions = 12 // N`
+3. **Consecutive-drop circuit breaker**: stops a broken configuration after `max(3 * limit, 30)` consecutive dropped episodes instead of spinning indefinitely
+
+<Tabs>
+<Tab title="TRL (GRPOTrainer)">
+
+```python
+from trl import GRPOConfig, GRPOTrainer
+from fi.alk.trainer_adapters import subgoal_mean
+from fi.alk.trainer_adapters.trl import environment_factory, train_dataset
+
+# Optional: pass reward_fn=subgoal_mean for denser training signal across decided sub-goals.
+# Never use a shaped reward for evaluation; report environment verdicts on the Test split.
+Env = environment_factory(
+    "retail@retail_base",
+    split="train",
+    max_concurrent_sessions=12,
+    reward_fn=subgoal_mean,
+)
+
+dataset = train_dataset("retail@retail_base", split="train")
+
+# TRL opens every rollout in a generation batch before calling get_reward().
+# Keep per_device_train_batch_size * steps_per_generation <= max_concurrent_sessions.
+config = GRPOConfig(
+    output_dir="./checkpoints/kestrel-policy-8b-trl",
+    per_device_train_batch_size=4,
+    num_generations=4,
+    steps_per_generation=3,  # 4 * 3 = 12 live sessions in one process
+)
+
+trainer = GRPOTrainer(
+    model="Qwen/Qwen3-8B",
+    args=config,
+    train_dataset=dataset,
+    environment_factory=Env,
+)
+trainer.train()
+```
+
+Do not attach a second reward function that returns a numeric score for every row. TRL relies on `get_reward()` returning `None` for ungraded rows to exclude them via `unscorable_mask`.
+
+</Tab>
+<Tab title="veRL (AgentLoop + fi_grpo)">
+
+Pass the bundled `AGENT_LOOP_CONFIG_PATH`, enable the `fi_grpo` advantage estimator, and register the Ray worker setup hook so every worker process loads `futureagi` and `fi_grpo`:
+
+```python
+from fi.alk.trainer_adapters.verl import AGENT_LOOP_CONFIG_PATH
+
+print("Pass this path to actor_rollout_ref.rollout.agent.agent_loop_config_path:")
+print(AGENT_LOOP_CONFIG_PATH)
+```
+
+Give each training dataset row `extra_info: {"fi_environment": "retail@retail_base", "fi_task": "<task_handle>"}` and launch veRL with:
+
+```bash
+python3 -m verl.trainer.main_ppo \
+  algorithm.adv_estimator=fi_grpo \
+  actor_rollout_ref.rollout.agent.agent_loop_config_path="$(python3 -c 'from fi.alk.trainer_adapters.verl import AGENT_LOOP_CONFIG_PATH; print(AGENT_LOOP_CONFIG_PATH)')" \
+  actor_rollout_ref.rollout.agent.default_agent_loop=futureagi \
+  actor_rollout_ref.rollout.agent.num_workers=4 \
+  +ray_kwargs.ray_init.runtime_env.worker_process_setup_hook=fi.alk.trainer_adapters.verl.register_verl
+```
+
+`FutureAgiAgentLoop` refuses stock GRPO (`ValueError`) because stock GRPO includes masked `0.0` rows in group mean and standard deviation. With `num_workers=4`, veRL automatically splits the 12-session training budget to `12 // 4 = 3` concurrent sessions per worker and masks tool and simulated-user turns via `TokenTrace`.
+
+</Tab>
+<Tab title="Tinker">
+
+```python
+import asyncio
+from fi.alk.trainer_adapters.tinker import group_builders
+
+
+async def build_train_groups(renderer):
+    # renderer is your Tinker cookbook model renderer instance
+    return await group_builders(
+        "retail@retail_base",
+        renderer,
+        split="train",
+        group_size=8,
+        max_concurrent_sessions=12,
+    )
+
+
+builders = asyncio.run(build_train_groups(renderer))
+```
+
+Each `EnvGroupBuilder` opens `FutureAgiMessageEnv` episodes under a shared `SessionGate`, assigns ungraded or trainer-truncated episodes the mean of the graded samples (`neutral_rewards`) with `PARSE_ERROR_MASKED_METRIC_KEY` set so they neither shift peer advantages nor produce gradients, and closes all open sessions during `cleanup()`.
+
+</Tab>
+</Tabs>
+
+<Tip>
+To prune tasks that are always solved or never solved (which produce zero GRPO group variance), pass `(task_handle, episode_result)` pairs into `fi.alk.trainer_adapters.difficulty_report(attempts)`. It flags tasks outside the default 3% to 70% pass-rate band (`too_hard`, `too_easy`, or `no_graded_attempts`) without counting ungraded trials as failures.
+</Tip>
+
+</Step>
+
+<Step title="Run Path B rollouts when Future AGI hosts your agent">
+
+If your agent scaffold runs inside a Future AGI environment and your RL cluster serves only the OpenAI-compatible policy checkpoint over public HTTPS, start a Path B train-split run with `POST /simulate/api/rl/v1/runs/` (or `alk.trainer.start_run()`):
+
+<Tabs>
+<Tab title="REST API">
+
+```bash
+curl -sS -X POST "https://api.futureagi.com/simulate/api/rl/v1/runs/" \
+  -H "Content-Type: application/json" \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY" \
+  -H "Idempotency-Key: kestrel-step-200-batch-01" \
+  -d '{
+    "env_name": "retail@retail_base",
+    "task_specs": ["order_refund_within_window", "order_refund_outside_window"],
+    "trials": 4,
+    "policy": {
+      "base_url": "https://policy.kestrel-rl.example.com/v1",
+      "api_key": "sk-policy-checkpoint-token"
+    }
+  }'
+```
+
+Poll finished episodes, rewards, sub-goals, and transcripts:
+
+```bash
+curl -sS "https://api.futureagi.com/simulate/api/rl/v1/runs/<run_id>/episodes/" \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY"
+```
+
+</Tab>
+<Tab title="Python SDK">
+
+```python
+import time
+import fi.alk as alk
+
+run = alk.trainer.start_run(
+    "retail@retail_base",
+    policy_base_url="https://policy.kestrel-rl.example.com/v1",
+    policy_api_key="sk-policy-checkpoint-token",
+    tasks=["order_refund_within_window", "order_refund_outside_window"],
+    trials=4,
+    idempotency_key="kestrel-step-200-batch-01",
+)
+run_id = run["run_id"]
+
+while True:
+    payload = alk.trainer.run_episodes(run_id)
+    if payload["state"] in ("completed", "failed", "cancelled"):
+        break
+    time.sleep(5)
+
+for ep in payload["episodes"]:
+    grading = ep.get("grading") or {}
+    if grading.get("graded") and ep["reward"] is not None:
+        print(ep["task_spec"], f"trial={ep['trial_index']}", f"reward={ep['reward']}")
+    else:
+        print(ep["task_spec"], f"trial={ep['trial_index']}", "dropped:", grading.get("code"))
+```
+
+</Tab>
+</Tabs>
+
+**You should see** `POST /runs/` return HTTP 201 with `run_id`, `split: "train"`, `trials: 4`, `episodes: 8`, and `state`. Each finished item in `GET /runs/{run_id}/episodes/` includes `episode_id`, `task_spec`, `trial_index`, `finished`, `reward` (`float` or `null`), `policy_calls`, `transcript`, and `grading` (with `graded`, `status`, `code`, `reward_definition`, `provenance`, and `observations.sub_goals`).
+
+Path B enforces two strict request rules:
+
+- Do not include a `split` field in the JSON body; Path B always executes on `train`, and passing `split` is rejected with `unknown_field`
+- `policy.base_url` must be a public `https://` endpoint; plain `http://` and private or loopback IP addresses are refused. `trials` accepts `1` through `20`
+
+You can also trigger and inspect Path B runs over the [Future AGI MCP server](/docs/falcon-ai/guides/use-the-mcp-server) using `create_rl_run` (requires `idempotency_key`) and `list_rl_run_episodes` in the `simulation` tool group. Both MCP tools require API-key authentication (OAuth sign-ins are refused with HTTP 403), and `list_rl_run_episodes` omits `transcript` to stay compact.
+
+</Step>
+
+<Step title="Score your checkpoint blindly on the held-out Test split">
+
+After updating weights, evaluate your checkpoint against the **entire held-out Test split** using `POST /simulate/api/rl/v1/evaluations/`. This works for checkpoints trained under either Path A or Path B and reserves up to 8 live sessions by default:
+
+```bash
+curl -sS -X POST "https://api.futureagi.com/simulate/api/rl/v1/evaluations/" \
+  -H "Content-Type: application/json" \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY" \
+  -H "Idempotency-Key: kestrel-eval-step-400" \
+  -d '{
+    "env_name": "retail@retail_base",
+    "checkpoint_id": "kestrel-policy-8b-grpo-step-400",
+    "mode": "hosted_agent",
+    "policy": {
+      "base_url": "https://policy.kestrel-rl.example.com/v1",
+      "api_key": "sk-policy-checkpoint-token",
+      "model": "kestrel-policy-8b-grpo-step-400"
+    },
+    "trials": 3
+  }'
+```
+
+Choose `mode` based on how you deploy the checkpoint:
+
+- `"hosted_agent"`: runs the environment's hosted agent harness while routing its model calls to your `policy` endpoint
+- `"policy_only"`: calls your checkpoint model directly against the environment's tools (`policy.model` required; optional `agent_prompt` up to 8,000 characters)
+
+`trials` accepts `1` through `3` (default `1`). Passing `tasks`, `task_specs`, `task_ids`, `task`, `split`, or `splits` is rejected with HTTP 400 `evaluation_tasks_fixed` because blind evaluations always score the full Test split.
+
+Poll the aggregate result:
+
+```bash
+curl -sS "https://api.futureagi.com/simulate/api/rl/v1/evaluations/<evaluation_id>/" \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY"
+```
+
+**You should see** an aggregate-only JSON payload containing zero individual test task IDs:
+
+```json
+{
+  "evaluation_id": "6f2c7b1e-9c44-4a91-8f2a-3c9e0b1d4a77",
+  "env_name": "retail@retail_base",
+  "checkpoint_id": "kestrel-policy-8b-grpo-step-400",
+  "mode": "hosted_agent",
+  "split": "test",
+  "state": "completed",
+  "trials_per_task": 3,
+  "test_tasks": 30,
+  "total": 90,
+  "graded": 90,
+  "passed": 76,
+  "failed": 14,
+  "ungraded": 0,
+  "pass_rate": 0.8444,
+  "pass_rate_wilson_95": [0.7556, 0.9051],
+  "coverage_too_low": false,
+  "limited_validation": false,
+  "test_exposures": 2,
+  "reward_definition": "sub_goals.v1",
+  "provenance": {
+    "environment": { "name": "retail@retail_base", "digest": "sha256:..." },
+    "suite": { "name": "retail_base", "digest": "sha256:..." }
+  }
+}
+```
+
+Check `coverage_too_low` (flags runs where too many trials were ungraded), `limited_validation`, and the 95% Wilson confidence interval (`pass_rate_wilson_95`) before promoting a checkpoint, and track `test_exposures` so you know how many times the held-out Test split has been evaluated.
+
+<Check>
+Your RL trainer now collects verified Train-split rollouts without leaking Test tasks, masks ungraded episodes cleanly, stays within the 20-session organization cap, and measures checkpoint progress with blind Test-split evaluations.
+</Check>
+
+</Step>
+
+</Steps>
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| HTTP 403 `RL endpoints require API key authentication` | Request sent a browser session JWT or OAuth bearer token, or omitted `X-Secret-Key` | Send both `X-Api-Key` and `X-Secret-Key` from an organization or `rl_trainer` API key |
+| HTTP 403 `benchmark_test_only` or `test_split_refused` | Target environment is a test-only benchmark (`Eval only`, such as `tau-bench-airline`), or request asked for the `test` split on a rollout endpoint | Pick an `RL ready` environment or locked benchmark with a Train split, and use `POST /simulate/api/rl/v1/evaluations/` to score on Test |
+| **Lock versions** button is disabled on a custom workspace environment | The suite has fewer than 11 scorable scenarios, or the last build is still running or failed | Add scorable scenarios until the held-out Test split reaches at least 4 (11+ total scorable scenarios) and ensure the build is **Ready** |
+| HTTP 429 `rl_session_limit` or `max_concurrent_sessions_exceeded` | Live RL sessions across your processes exceeded the organization limit of 20 (or TRL's single-process generation batch exceeded `max_concurrent_sessions`) | Keep total training concurrency at `12` across all processes (`12 // N` per worker) so blind evaluations retain their default 8 slots; in TRL lower `per_device_train_batch_size * steps_per_generation` |
+| `consecutive_drops_exceeded` stops the training run | More than `max(3 * limit, 30)` consecutive episodes failed transiently or returned ungraded | Run `GET /check_key`, inspect recent session records with `GET /sessions/{session_id}`, and fix environment or policy endpoint issues before resuming |
+| `ActionAmbiguous` raised during `ep.call(...)` | Network stream dropped mid-flight on a tool call so the server could not confirm whether a write committed | Catch `alk.trainer.ActionAmbiguous` and drop the episode; never retry a write under a new action ID or score it `0.0` |
+| HTTP 400 `unknown_field` on `POST /simulate/api/rl/v1/runs/` | Request body included `split` or an unrecognized key inside `policy` | Remove `split` (Path B always runs `train`) and pass only `base_url` and `api_key` inside `policy` |
+| HTTP 400 `evaluation_tasks_fixed` on `POST /simulate/api/rl/v1/evaluations/` | Request included `tasks`, `task_specs`, `task_ids`, `task`, `split`, or `splits` | Remove task and split filters; blind evaluations always run across the full held-out Test split |
+| Path B or evaluation rejects `policy.base_url` | Endpoint uses plain `http://`, localhost, or a private RFC1918 IP address | Expose your checkpoint inference server over a public `https://` URL with TLS |
+| `FutureAgiAgentLoop` in veRL raises `ValueError` on startup | `algorithm.adv_estimator` is still set to stock `grpo` instead of `fi_grpo` | Set `algorithm.adv_estimator=fi_grpo` and `+ray_kwargs.ray_init.runtime_env.worker_process_setup_hook=fi.alk.trainer_adapters.verl.register_verl` |
+
+Continue with [Lock versions](/docs/environments/guides/lock-versions) to manage versioned Train/Test locks on custom environments, or [Public benchmarks API](/docs/environments/reference/public-benchmarks-api) to import and lock public benchmarks with Train splits programmatically.
