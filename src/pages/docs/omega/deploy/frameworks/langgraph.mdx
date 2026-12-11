@@ -7,9 +7,157 @@ sourceRepo: "future-agi/omega"
 sourcePath: "docs/public-docs/deploy/frameworks/langgraph.md"
 ---
 
-The request shapes below are for the Python runtime's `omega-bridge/1` HTTP API.
-They describe that bridge contract, not automatic activation of every feature in
-Studio or a deployment persistence guarantee.
+The SDK example uses the deployment API at its base URL. The adapter sections
+describe the Python runtime's `omega-bridge/1` contract; they do not promise
+that every feature is enabled in Studio or that every deployment persists state.
+
+## Stream an Omega agent with the LangGraph SDK
+
+Use the deployment's **base URL**, without `/studio/v1`, for stock LangGraph clients. The SDK sends the deployment's access token as `x-api-key`. The same token can be sent as `Authorization: Bearer` when you call the Studio API. This example uses the keyless `support` entry, so it does not need a model-provider account.
+
+### Set up the example
+
+1. For a workspace deployment, open the `support-bot` project from the [deploy quickstart](/docs/omega/deploy/quickstart) and run `omega deploy --control-plane "$CONTROL_URL" --token-file "$WORKSPACE_TOKEN_FILE"`. Copy the printed `URL` and `Token file` paths into `URL` and `TOKEN_FILE`. Use the deployment token file, not the workspace token file or a `sha256:` digest. If deployment fails, run `omega deploy status --control-plane "$CONTROL_URL" --token-file "$WORKSPACE_TOKEN_FILE" --name support-bot`.
+2. To serve the same project yourself, start this in the repository root. If the port is in use, choose a different port and use the URL from the `URL` line. Keep the server process open while running the example.
+
+   ```bash
+   omega serve --project examples/docs/deploy/omega-deploy/support-bot \
+     --host 127.0.0.1 --port 8080 \
+     --token-file "$PWD/.omega/sdk-chat.token" --create-token-file
+   ```
+
+   In a separate terminal, set `URL=http://127.0.0.1:8080` and `TOKEN_FILE` to the absolute path of `.omega/sdk-chat.token`.
+
+3. Install the SDK in a client directory. The JavaScript example is tested with Node.js 22 and `@langchain/langgraph-sdk` **1.17.0**. For Python, the corresponding conformance pin is `langgraph-sdk` **0.4.14** (`python -m pip install 'langgraph-sdk==0.4.14'` in a Python 3.12 virtual environment).
+
+   ```bash
+   npm init -y
+   npm install --save-exact --ignore-scripts --no-audit --no-fund @langchain/langgraph-sdk@1.17.0
+   ```
+
+### Use `joinStream` to resume a stream
+
+Save the following as `resume.mjs` in the client directory (or copy `examples/docs/_fixtures/langgraph-agent-stream/resume.mjs` from the repository). Run `node resume.mjs "$URL" "$TOKEN_FILE"` against either setup. The example replays a completed turn, starts a new turn after the replay boundary, leaves the subscription after a live frame, and rejoins without resending the prompt. It then edits a saved message by ID.
+
+```mjs
+import { readFile } from "node:fs/promises";
+import { Client } from "@langchain/langgraph-sdk";
+
+const [apiUrl, tokenFile, assistant = "support"] = process.argv.slice(2);
+if (!apiUrl || !tokenFile) throw new Error("Usage: node resume.mjs <deployment-url> <token-file> [assistant]");
+const apiKey = (await readFile(tokenFile, "utf8")).trim();
+const client = new Client({ apiUrl, apiKey, callerOptions: { maxRetries: 0 } });
+const { thread_id: threadId } = await client.threads.create();
+const input = (content) => ({ messages: [{ role: "user", content }] });
+async function* join(lastEventId) {
+  const subscription = new AbortController();
+  try {
+    yield* client.threads.joinStream(threadId, {
+      streamMode: ["messages-tuple", "values"], lastEventId,
+      signal: AbortSignal.any([subscription.signal, AbortSignal.timeout(30_000)])
+    });
+  } finally {
+    subscription.abort();
+  }
+}
+const checkPart = (part) => {
+  if (part.event === "error") throw new Error(`${part.data.error}: ${part.data.message}`);
+};
+
+await client.runs.wait(threadId, assistant, { input: input("hello") });
+let runId;
+let cursor;
+for await (const part of join()) {
+  checkPart(part);
+  if (part.event === "studio.replayed") {
+    if (part.data.threadId !== threadId) throw new Error("The replay marker named a different thread.");
+    console.log("stored replay: ready");
+    ({ run_id: runId } = await client.runs.create(threadId, assistant, { input: input("another turn") }));
+  } else if (runId && part.event === "values" && part.id?.startsWith(`${runId}:`)) {
+    // Acknowledge a complete values frame, then leave the subscription without cancelling the run.
+    cursor = part.id;
+    break;
+  }
+}
+if (!cursor) throw new Error("Stream ended before a live frame; read thread state before starting another run.");
+
+// The demo waits for the run so the reconnect can check the stored suffix even with a one-piece model.
+await client.runs.join(threadId, runId);
+const run = await client.runs.get(threadId, runId);
+if (run.status !== "success") throw new Error(`Run ${runId} ended with status ${run.status}; read thread state.`);
+let caughtUp = false;
+let snapshot;
+for await (const part of join(cursor)) {
+  checkPart(part);
+  if (part.event === "studio.replayed") {
+    caughtUp = true;
+    break;
+  }
+  if (part.id === cursor) throw new Error("The acknowledged frame was repeated.");
+  if (part.event === "values") snapshot = part.data;
+}
+if (!caughtUp || snapshot?.messages?.length !== 4) throw new Error("Replay did not restore both turns; read thread state.");
+console.log(`rejoined: ${snapshot.messages.length} saved messages`);
+
+const { values: { messages } } = await client.threads.getState(threadId);
+const { id, type } = messages[0];
+const content = "hello (edited)";
+await client.threads.updateState(threadId, { values: { messages: [{ id, type, content }] } });
+const edited = await client.threads.getState(threadId);
+const runs = await client.runs.list(threadId);
+const editRun = runs.find((run) => run.run_id === edited.metadata.run_id);
+if (edited.values.messages[0].content !== content || edited.values.messages.length !== 4) {
+  throw new Error("The edit did not preserve both turns.");
+}
+console.log(`edit: ${editRun?.status}, next=${edited.next.join(",")}`);
+```
+
+With the keyless entry, the command prints:
+
+```text
+stored replay: ready
+rejoined: 4 saved messages
+edit: interrupted, next=final
+```
+
+`client.threads.joinStream(threadId, { streamMode, lastEventId })` follows a **thread** at the deployment root. This differs from `@future-agi/omega-sdk`'s `runs.joinStream(runId)`, which follows one run under `/studio/v1`.
+
+| `streamMode` | What to do with the frames |
+| --- | --- |
+| `messages-tuple` | For each `messages` event, append the `AIMessageChunk.content` delta by message `id`. The second tuple element is metadata such as `langgraph_node`. A one-piece model such as `echo` yields one whole-answer chunk. |
+| `messages` | An Omega agent sends `messages/metadata` once for a message, then cumulative `messages/partial` snapshots. Replace the text rather than appending it. On rejoin, accumulation starts at the cursor; keep your acknowledged prefix or reload the full message with `getState`. An Omega agent does not send `messages/complete`. |
+| `values` (JavaScript default when the mode is omitted) | Replace the checkpoint snapshot. If it contains `messages`, replace the chat transcript with that array: it holds the accumulated human and AI turns on the checkpoint's ancestry, including edits. A pre-answer checkpoint can omit `messages`; keep the transcript in that case. The Omega fields (`input`, `nodes`, `steps`) sit beside it. |
+| `run_modes` (Python SDK default) | Omega selects `values` and `messages-tuple`; it does not look up each run's start-time mode selection. |
+
+Pass an array to request several modes. The JavaScript SDK's TypeScript declaration for thread modes does not list the Omega additions; the `.mjs` example calls the SDK directly with the wire-supported names. With the content lane off, Studio does not synthesize a whole-answer chunk. Python LangGraph graph entries keep native state and message frames; the accumulated Omega agent `values.messages` projection described here applies to `agent` entries. The saved message ID matches the streamed answer's ID, so a UI can reconcile the two without duplicating it.
+
+A thread join sends the stored frames, then one `studio.replayed` with `{kind, threadId, runId: null, lastEventId}`. `data.lastEventId` is the replay cursor or `null` for an empty thread. On the wire the marker has no SSE `id:`. A history-only join stays open for a live run. After following live work, it closes when the followed runs finish; it does not emit a successful `end` event.
+
+On the native Studio thread route, each replayed run's `studio.end` arrives **after** `studio.replayed`; `studio.end` reports that run's `status`, not the end of the subscription. See [Resume a Studio stream](/docs/omega/deploy/stream-a-run#resume-a-studio-stream) for Studio's lifetime flags and cursor formats.
+
+Save the last processed event ID (`<runId>:<seq>` on a thread) and pass it as `lastEventId` on rejoin; the SDK sends `Last-Event-ID`. Read and apply all frames from an event before acknowledging its ID. The server resumes after that sequence in that run and replays later runs in thread order. If the cursor's run is absent from the thread, replay starts at the first retained run.
+
+For chat, serialize turns or reconcile with `getState(threadId)`: a single cursor is not a global sequence for concurrent runs. If you reload a saved snapshot, reconcile replay by message ID instead of appending older deltas to its text. The Python call is `client.threads.join_stream(thread_id, stream_mode="messages-tuple", last_event_id=cursor)`; for the async client, await `join_stream` before iterating.
+
+### Recover from a read error or a cut connection
+
+| What you see | What to do |
+| --- | --- |
+| HTTP 404 `{"detail":"Thread <id> not found"}` before SSE starts | Check the deployment URL, token file, and thread ID. A thread outside the token's permitted scope also reads as 404. The JavaScript SDK exposes the HTTP code as `error.status` and the response body as `error.text`. |
+| HTTP 422 before SSE starts: `Unsupported stream mode "bogus" in stream_modes` followed by the accepted choices | Replace the unsupported mode in the named parameter with a listed choice, or omit both mode parameters to stream `values` by default. |
+| HTTP 422 before SSE starts: `stream_mode selects "values" and stream_modes selects "messages-tuple"` | Send the selection in one parameter, for example `?stream_mode=values`. If your client sends both, use the same set of modes in each. |
+| SSE `error` with `{"error":"RunError","message":"The run stream failed."}` after HTTP 200 | The stream could not read or project the data. Preserve the last processed ID, try `client.threads.getState(threadId)`, then rejoin. If it repeats, give the operator the thread ID and cursor. A failed run instead emits `{"error":"RunError","message":"The run failed."}`; check `client.runs.get(threadId, runId)` before retrying the run. |
+| EOF or a transport exception without confirmation of the run's result | Treat the connection as lost, not the run as complete. Read `client.runs.get(threadId, runId)` and rejoin with the saved cursor. With the default disconnect policy the run can finish after you leave. Avoid posting a duplicate turn to recover the stream. |
+
+### Edit a saved chat message
+
+Read `client.threads.getState(threadId)`. Use the saved message's exact `id` and `type`, and send the new `content` in `client.threads.updateState(threadId, { values: { messages: [{ id, type, content }] } })`. Omit `asNode` and `checkpoint` to edit the current conversation. Re-read state: both pairs remain, with the message edited. This writes an extra Studio run with status `paused` (root run list: `interrupted`); the stock agent's checkpoint has `next: ["final"]`. The write does not execute a model call. Another turn on the same thread retains the edit; it does not regenerate an earlier reply.
+
+If `asNode: "input"` selects a checkpoint before the agent's answer, the projected message edit is refused without moving the thread head or creating a run. The root API returns HTTP 422 with this `detail`:
+
+> Cannot edit agent messages at a checkpoint before the agent answered. Call updateState with the message id and type from getState, without asNode or checkpoint.
+
+On the Studio route the error code is `agent_messages_before_answer`. Read the current state, then retry the edit by message ID as shown above. This refusal does not apply to declared `messages` channels or Python graph state writes.
 
 ## Export your compiled graph
 
