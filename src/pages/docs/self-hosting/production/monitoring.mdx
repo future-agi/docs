@@ -39,9 +39,86 @@ On Distributed, the collector serves `/healthz` on its admin port, `127.0.0.1:94
 curl -s http://localhost:9464/healthz
 ```
 
-Once the collector has sent more than 100 insert batches since it started, it answers 503 while more than half of them have failed. Its JSON body carries the insert counters. Alert on it rather than just checking it: a 503 means spans are failing to reach ClickHouse and landing in the collector's dead-letter file (in `futureagi_fi-collector-data`) instead of being queryable.
+`/healthz` answers 503 only when the span counters `BatchesInserted` and `BatchesFailed` add up to more than 100 and `BatchesFailed` exceeds `BatchesInserted`.
+
+Alert on a 503. Treat it as a signal about batch totals since start-up, not about which rows are in ClickHouse. If both an insert and its dead-letter write fail, the rows count as lost, but the batch does not count toward the 503 threshold. The endpoint can still answer 200.
+
+The JSON body carries the insert counters under `stats`. Read them together with the writer series below. Besides a 503, watch these:
+
+- `RowsDeadLettered`: span rows written to the dead-letter file.
+- `RowsUnencodable`: span rows that could not be JSON-encoded, such as one with a NaN or infinite number. Such rows are left out of their insert and dead-lettered together in one write, with those values as null and a `_dead_letter_reason` field naming the columns, while the other spans of the batch are sent as usual. Once that write succeeds, they also count in `RowsDeadLettered`. They never count as failed batches, so on their own they never cause a 503.
+- `DeadLetterWriteFailures`: writes to the dead-letter file that failed. One write can hold many rows.
+- `RowsLost`: span rows in failed dead-letter writes. This is not an exact count of missing rows.
+
+If either `RowsLost` or `DeadLetterWriteFailures` is above zero, the body includes `"degraded": true` and a `degraded_reasons` list with one reason per nonzero counter: `rows_lost` or `dead_letter_write_failures`, respectively. When both counters are zero, both keys are absent. The counters are totals since startup, so once the keys appear, they remain until the collector restarts. Neither counter changes the HTTP status.
+
+On Distributed, the collector keeps its dead-letter file in the [`futureagi_fi-collector-data` volume](/docs/self-hosting/production/backups-restore#the-named-volumes). ClickHouse may already have stored rows from an insert the collector could not confirm. The file does not mark those rows, so check them against ClickHouse before replay. To replay the dead-letter file, see [Replay the dead-letter file](/docs/self-hosting/production/backups-restore#replay-the-dead-letter-file).
+
+The admin port also serves Prometheus metrics at `/metrics`, always with HTTP 200, even while `/healthz` answers 503. Only the `fi_collector_pii_masked_values_total` and `fi_collector_pii_project_*` series have labels:
+
+```bash
+curl -s http://localhost:9464/metrics
+```
+
+The counters are totals since the collector started:
+
+| Series | Type | What it counts |
+|---|---|---|
+| `fi_collector_writer_rows_accepted_total` | counter | Span rows the collector accepts into its write queue. This count does not confirm that the exporter received a response or that ClickHouse stored the rows. A row counts here before its insert, and it is in no other counter until the queue drains. Always present |
+| `fi_collector_writer_rows_inserted_total` | counter | Span rows for which ClickHouse returned a successful insert response. With asynchronous inserts, that response means ClickHouse accepted the rows, not that it committed them. Always present |
+| `fi_collector_writer_rows_dead_lettered_total` | counter | Span rows written to the dead-letter file. Always present |
+| `fi_collector_writer_dead_letter_write_failures_total` | counter | Writes to the dead-letter file that failed (one write can hold many rows). Always present |
+| `fi_collector_writer_rows_lost_total` | counter | Span rows in failed dead-letter writes. Always present. Actual loss can be lower: ClickHouse may have stored an unconfirmed insert, or the file may contain some lines from the failed write. |
+| `fi_collector_writer_curated_rows_dead_lettered_total` | counter | End-user, session and trace rows written to the curated dead-letter file. Always present |
+| `fi_collector_writer_curated_rows_lost_total` | counter | End-user, session and trace rows whose insert and dead-letter write both failed. Always present |
+| `fi_collector_start_time_seconds` | gauge | Process start, Unix seconds. Always present |
+| `fi_collector_usage_events_enabled` | gauge | 1 when usage events are written, 0 when they are off. Always present |
+| `fi_collector_usage_events_written_total`, `fi_collector_usage_events_dropped_total`, `fi_collector_usage_events_failed_total`, `fi_collector_usage_queue_depth` | counters, gauge | Usage events, only while they are on |
+| `fi_collector_session_id_non_scalar_total` | counter | Span `session.id` values that were a list or a map and were read as no session. Always present |
+| `fi_collector_pii_scrubbed_spans_total`, `fi_collector_pii_dropped_spans_total`, `fi_collector_pii_unscannable_values_total`, `fi_collector_pii_refusals_total`, `fi_collector_pii_stale_redacts_total`, `fi_collector_pii_grace_passes_total`, `fi_collector_pii_never_read_refusals_total` | counters | PII redaction totals. Always present |
+| `fi_collector_pii_masked_values_total{reason="budget"}`, `{reason="value_cap"}`, `{reason="other"}` | counter | Unscannable values by reason. Always present |
+| `fi_collector_pii_project_scrubbed_spans_total`, `_dropped_spans_total`, `_unscannable_values_total`, `_stale_redacts_total`, `_grace_passes_total`, `_refusals_total`, each with `{project_id="..."}` | counters | PII redaction counts per project, only once per-project counts exist |
+
+The collector writes end-user, session and trace rows (the curated rows) to their own tables, apart from the spans. Each insert into one of these tables has a timeout. Within it, the collector can retry if a network error or timeout prevents it from receiving an HTTP status. It can also retry a `429` or `5xx` response. If ClickHouse returns `200` but the response body is incomplete, the collector does not retry, because the insert may have committed.
+
+When the collector cannot confirm an insert of curated rows, it tries to save the encoded rows to the curated dead-letter file. That file sits beside the span dead-letter file. Its name starts with `curated_` (`curated_dead_letter.jsonl` by default). If the file write fails, the rows count in `fi_collector_writer_curated_rows_lost_total` instead. A row that cannot be encoded as JSON is left out of both the insert and the file. Failed curated rows never change the `/healthz` status.
+
+Before you replay the curated file, check each row against the table named in its `_dead_letter_table`. Do not replay this file into `spans`.
+
+Alert on the two span loss counters and the curated row loss counter, with one rule per counter:
+
+```yaml
+- alert: FiCollectorRowsLost
+  expr: increase(fi_collector_writer_rows_lost_total[5m]) > 0
+- alert: FiCollectorDeadLetterWriteFailures
+  expr: increase(fi_collector_writer_dead_letter_write_failures_total[5m]) > 0
+- alert: FiCollectorCuratedRowsLost
+  expr: increase(fi_collector_writer_curated_rows_lost_total[5m]) > 0
+```
+
+`increase()` needs two samples of a series. A pod that is already losing rows before its first scrape, for example one that starts during a rollout while ClickHouse is down, first appears with a counter above zero, so `increase()` reports nothing for that loss. Add a rule per counter on the raw value as well. It fires for new series too and, like the degraded body, keeps firing until the collector restarts:
+
+```yaml
+- alert: FiCollectorRowsLostSinceStart
+  expr: fi_collector_writer_rows_lost_total > 0
+- alert: FiCollectorDeadLetterWriteFailuresSinceStart
+  expr: fi_collector_writer_dead_letter_write_failures_total > 0
+- alert: FiCollectorCuratedRowsLostSinceStart
+  expr: fi_collector_writer_curated_rows_lost_total > 0
+```
+
+A `for:` clause does not close this gap for the `increase()` rules. Use it, if at all, on the raw-value rules.
+
+The collector accepts only uncompressed OTLP/gRPC messages. OTLP/HTTP accepts gzip. When the collector refuses a gRPC export for unsupported compression, it answers `UNIMPLEMENTED` and stores none of its spans. The `/healthz` body counts the refusal under `ingest.rejected` as `grpc/grpc_encoding/Unimplemented`. The collector also logs `OTLP request refused` with the reason `grpc_encoding`. It logs this line at most once a second, so the log is not a record of each request. On each `grpc_encoding` log line, `suppressed` counts the compression refusals omitted since the previous `grpc_encoding` line. To stop the refusals, turn off gRPC compression in the exporter, or send over OTLP/HTTP with gzip.
 
 Standalone does not publish the admin port: the `app` container's health check covers the collector, and its dead-letter file sits in `futureagi_app-data`. See [Backups & restore](/docs/self-hosting/production/backups-restore#the-named-volumes).
+
+A stopping collector can emit either or both of these warnings, and both are worth alerting on:
+
+- `shutdown_listener_deadline`: the listener deadline expired. `grpc_cut=true` means the collector forcibly stopped the gRPC server. `http_cut=true` means the HTTP server stopped waiting for open requests.
+- `shutdown_drain_deadline`: the collector ran out of drain time and reports counts since shutdown began. `rows_dead_lettered` and `curated_rows_dead_lettered` count span and curated rows written to their respective dead-letter files. `rows_lost` and `curated_rows_lost` count span and curated rows in failed dead-letter writes.
+
+  A nonzero lost count signals possible data loss, not an exact number of missing rows.
 
 ## Setup checks
 
@@ -62,11 +139,27 @@ TOKEN=$(docker compose exec -T app printenv AGENTCC_ADMIN_TOKEN)   # Distributed
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8090/-/metrics
 ```
 
-After editing the config file, run `docker compose restart app` (Distributed: `agentcc-gateway`). The API and the collector serve no Prometheus endpoint; watch the data stores with their own exporters.
+After editing the config file, run `docker compose restart app` (Distributed: `agentcc-gateway`). The API serves no Prometheus endpoint, and the collector's is described in [Collector health](#collector-health). Watch the data stores with their own exporters.
 
 ## PeerDB replication
 
-On Distributed with the `peerdb` or `all` profile, the Postgres-to-ClickHouse pipeline has its own console at [localhost:3001](http://localhost:3001). Mirror status there tells you whether trace analytics are keeping up with Postgres. A mirror in anything other than `running` means the dashboard is reading stale data. Re-running PeerDB init does not restart or resync a mirror: see [Analytics data is stale](/docs/self-hosting/troubleshooting#analytics-data-is-stale). Standalone and Helm sync through an outbox inside the app and have no PeerDB.
+On Distributed with the `peerdb` or `all` profile, the Postgres-to-ClickHouse pipeline has its own console at [localhost:3001](http://localhost:3001). Mirror status there tells you whether trace analytics are keeping up with Postgres. A mirror in anything other than `running` means the dashboard is reading stale data. Re-running PeerDB init does not restart or resync a mirror: see [Analytics data is stale](/docs/self-hosting/troubleshooting#analytics-data-is-stale). For rows inserted while a current-time default is in effect, `_peerdb_synced_at` records the time the row arrived in ClickHouse, not the time of the change in Postgres. An upgrade does not backfill earlier timestamps. Standalone and Helm sync through an outbox inside the app and have no PeerDB.
+
+## ClickHouse sync health
+
+On every setup, the API reports the health of the Postgres-to-ClickHouse sync as JSON, without authentication. With the default Compose address:
+
+```bash
+body=$(curl -fsS http://localhost:8000/api/health/clickhouse/) && printf '%s\n' "$body" | jq '{status, cdc_lag}'
+```
+
+On Helm, use your API URL, or forward the backend port first as in [Install for evaluation](/docs/self-hosting/helm#install-for-evaluation).
+
+`status` is `healthy`, `degraded`, `unhealthy` or `disabled`. `cdc_lag` gives the lag in seconds for each monitored CDC table, or `-1` when the lag could not be verified. The map can be empty. A table missing from it is not evidence of zero lag.
+
+Check both the HTTP response and the JSON body. Treat a failed request or a 503 as a failed check. With `-f`, `curl` prints an error and exits non-zero for either, and `jq` does not run. On a 200, check `status`: the endpoint answers 200 even when `status` is `unhealthy`.
+
+In outbox mode (the default on Standalone and Helm), when no change is waiting to sync, each ready, monitored CDC table reports a lag of 0 only when its expected capture triggers in Postgres are present, correctly defined, and enabled for normal writes. If any trigger is missing, disabled for normal writes, or has the wrong definition, for example after a restore, the table's lag is `-1` and `status` is `unhealthy`. The API also logs `CDC outbox capture triggers missing or disabled`.
 
 ## Helm
 
