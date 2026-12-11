@@ -102,7 +102,17 @@ export function mapPackageNames(text, options = {}) {
   out = out.replace(/node_modules\/@omega\/(?=[`"'\s]|$)/g, 'node_modules/');
   out = out.replace(/(?:npm (?:install|i)|pnpm add|yarn add|bun add) @omega\/(?:\.\.\.|\*)/g, 'install from the Omega workspace scope');
   // A scope wildcard describes a set of checkout packages, not an installable npm name.
-  out = out.replace(new RegExp(`${BEFORE}@omega/(?:\\*|\\.{3}|\\$\\{[^}]+\\}|(?=[\\s\x60"'.,;)\\]]|$))`, 'g'), (token) => {
+  // Keep literal `@omega/` and `@omega/*` scope warnings (e.g., "The `@omega/` names",
+  // "unrelated `@omega/*` registry packages", "the `@omega/*` packages") intact so readers
+  // do not lose the warning against the third-party @omega npm scope.
+  out = out.replace(new RegExp(`${BEFORE}@omega/(?:\\*|\\.{3}|\\$\\{[^}]+\\}|(?=[\\s\x60"'.,;)\\]]|$))`, 'g'), (token, offset) => {
+    if ((token === '@omega/' || token === '@omega/*') && out[offset - 1] === '`') {
+      const after = out.slice(offset + token.length);
+      const before = out.slice(Math.max(0, offset - 20), offset);
+      if (/^`\s+(?:names|registry|scope|packages)\b/i.test(after) || /(?:and|unrelated|the|those)\s+`$/i.test(before)) {
+        return token;
+      }
+    }
     if (report) note(report.scope, token, where);
     return 'Omega workspace packages';
   });
@@ -118,7 +128,18 @@ export function mapPackageNames(text, options = {}) {
       if (report) report.mapped += 1;
       return surround(mapped);
     }
+    // Preserve filesystem paths inside node_modules/@omega/<pkg>/... (e.g. in-image Python launcher paths).
+    if (out.slice(Math.max(0, packageOffset - 13), packageOffset) === 'node_modules/') {
+      return whole;
+    }
     recordUnpublished(name);
+    const workspaceDir = options.workspaceDirs?.get(`@omega/${name}`);
+    if (workspaceDir) {
+      const before = out.slice(Math.max(0, packageOffset - 24), packageOffset);
+      if (/^[/#]/.test(out.slice(tokenEnd)) || /\bfrom\s+`?$/.test(before)) {
+        return surround(workspaceDir);
+      }
+    }
     if (!prose || prose.isBare(packageOffset) || /^[/#]/.test(out.slice(tokenEnd))) return surround(name);
     const field = prose.descriptionAt(packageOffset);
     // description is the page's lead; metaDescription is a separately displayed preview.
