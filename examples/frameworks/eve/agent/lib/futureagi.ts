@@ -92,9 +92,9 @@ export class ScopeFilterSpanProcessor implements SpanProcessor {
   }
 }
 
-/** The OTLP/HTTP traces URL: FI_BASE_URL (default: hosted) + /tracer/v1/traces. */
+/** The OTLP/HTTP traces URL: FI_TRACES_URL or FI_BASE_URL (default: hosted) + /tracer/v1/traces. */
 export function futureAGITracesUrl(env: Env = process.env): string {
-  const base = (env.FI_BASE_URL || "https://api.futureagi.com").replace(/\/+$/, "");
+  const base = (env.FI_TRACES_URL?.trim() || env.FI_BASE_URL?.trim() || "https://api.futureagi.com").replace(/\/+$/, "");
   return `${base}/tracer/v1/traces`;
 }
 
