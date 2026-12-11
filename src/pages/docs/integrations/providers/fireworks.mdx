@@ -1,0 +1,163 @@
+---
+title: "Trace Fireworks AI chat completions"
+description: "Trace Fireworks AI chat completions made with the OpenAI Python or TypeScript client in Future AGI using the shared OpenAI instrumentor."
+---
+
+Trace Fireworks AI in Future AGI using the OpenAI client and [traceAI-openai](/docs/integrations/traceai/openai). Fireworks serves an OpenAI-compatible API, so the shared `OpenAIInstrumentor` traces it and labels each span with provider `fireworks`. You do not need a separate Fireworks instrumentor for new applications.
+
+This guide covers the OpenAI-compatible inference API, not the separate `fireworks-ai` SDK or its training and management APIs.
+
+## Install
+
+Use Python 3.10 to 3.13 and OpenAI SDK 1.69.0 or later. Install the versions used by the [companion example](https://github.com/future-agi/docs/tree/main/examples/providers/fireworks):
+
+```bash
+pip install traceAI-openai==0.1.16 fi-instrumentation-otel==1.5.1 openai==3.57.0
+```
+
+## Trace a chat completion
+
+Set your Fireworks key and model for the client and your Future AGI keys for tracing. Use a Fireworks model ID available to your account. For self-hosted Future AGI, also set `FI_TRACES_URL` to your collector URL (and `FI_BASE_URL` to your API URL if you also call platform APIs).
+
+```bash
+export FIREWORKS_API_KEY="YOUR_FIREWORKS_API_KEY"
+export FIREWORKS_MODEL="YOUR_FIREWORKS_MODEL_ID"
+export FI_API_KEY="YOUR_API_KEY"
+export FI_SECRET_KEY="YOUR_SECRET_KEY"
+```
+
+Register the tracer and instrument before creating the client:
+
+```python
+import os
+
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from openai import OpenAI
+from traceai_openai import OpenAIInstrumentor
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="fireworks-app",
+)
+OpenAIInstrumentor().instrument(tracer_provider=trace_provider)
+
+try:
+    with OpenAI(
+        api_key=os.environ["FIREWORKS_API_KEY"],
+        base_url="https://api.fireworks.ai/inference/v1",
+    ) as client:
+        response = client.chat.completions.create(
+            model=os.environ["FIREWORKS_MODEL"],
+            messages=[{"role": "user", "content": "Suggest two names for a weather app."}],
+        )
+        print(response.choices[0].message.content)
+finally:
+    trace_provider.force_flush()
+    trace_provider.shutdown()
+```
+
+In a long-running application, shut down the provider only when the application stops. Use `AsyncOpenAI` for asynchronous requests; the same instrumentor handles both clients and streaming responses.
+
+## View the trace
+
+In Future AGI, open **Observe**, select `fireworks-app`, and open the recent `ChatCompletion` span. Its provider is `fireworks`, and it shows the model, elapsed time, messages, and token usage when the API returns it.
+
+Provider attribution uses the client's API host, not the model name. Requests to `api.fireworks.ai` are labelled `fireworks` from traceAI-openai 0.1.13; a custom proxy or gateway keeps the `openai` label.
+
+## What is captured
+
+`OpenAIInstrumentor` wraps OpenAI SDK requests process-wide, including clients configured for other providers. For Fireworks it records request messages, the response, tool-call arguments, the model, and token usage when returned. Tool-call arguments belong to the model span; the instrumentor does not trace the execution of your tool functions.
+
+## Privacy
+
+Tracing captures request and response content by default. To hide content while retaining model and usage metadata, pass a `TraceConfig` when you instrument, instead of the plain call above:
+
+```python
+from fi_instrumentation import TraceConfig
+
+OpenAIInstrumentor().instrument(
+    tracer_provider=trace_provider,
+    config=TraceConfig(
+        hide_inputs=True,
+        hide_outputs=True,
+        hide_llm_invocation_parameters=True,
+        hide_error_details=True,
+    ),
+)
+```
+
+You can also set `FI_HIDE_INPUTS`, `FI_HIDE_OUTPUTS`, `FI_HIDE_LLM_INVOCATION_PARAMETERS` and `FI_HIDE_ERROR_DETAILS` to `true` in the environment. These settings change telemetry, not the request sent to Fireworks.
+
+## TypeScript
+
+The shared `@traceai/openai` instrumentation traces the OpenAI JavaScript SDK the same way and sets provider `fireworks` for requests to `api.fireworks.ai` from `@traceai/openai` 0.1.16. Install it with the Future AGI core package and the OpenAI SDK:
+
+```bash
+npm install @traceai/openai @traceai/fi-core openai
+```
+
+The example uses top-level `await`, so run it as an ES module. For example, save it as `fireworks.mts` and run `node fireworks.mts` with Node.js 22.23.4 or later.
+
+```typescript
+import OpenAI from "openai";
+import { register, ProjectType } from "@traceai/fi-core";
+import { OpenAIInstrumentation } from "@traceai/openai";
+
+const model = process.env.FIREWORKS_MODEL;
+if (!model) throw new Error("Set FIREWORKS_MODEL to a Fireworks model ID.");
+
+const provider = register({
+  projectName: "fireworks-app",
+  projectType: ProjectType.OBSERVE,
+});
+const instrumentation = new OpenAIInstrumentation();
+instrumentation.setTracerProvider(provider);
+instrumentation.manuallyInstrument(OpenAI);
+
+const client = new OpenAI({
+  apiKey: process.env.FIREWORKS_API_KEY,
+  baseURL: "https://api.fireworks.ai/inference/v1",
+});
+try {
+  const response = await client.chat.completions.create({
+    model,
+    messages: [{ role: "user", content: "Say hello in one sentence." }],
+  });
+  console.log(response.choices[0].message.content);
+} finally {
+  instrumentation.disable();
+  await provider.shutdown();
+}
+```
+
+The span is named `OpenAI Chat Completions`. Chat completions, legacy completions and embeddings are traced, including streams and failed requests; fully consume streams before shutting down the provider. To keep prompts, completions and error messages out of telemetry, pass `traceConfig: { hideInputs: true, hideOutputs: true, hideErrorDetails: true }` to `OpenAIInstrumentation`.
+
+`@traceai/fireworks` is deprecated. From `@traceai/fireworks` 0.1.2, its `FireworksInstrumentation` delegates to the shared instrumentor and takes the same constructor options, `setTracerProvider`, `manuallyInstrument` and `disable`, so replace it with `OpenAIInstrumentation` and remove the package. Earlier releases use their own instrumentation. With 0.1.2, if both are enabled, each request produces one span; the instrumentor that patched the SDK first applies its tracer provider and `traceConfig`, so disable both at shutdown.
+
+## Migrate from FireworksInstrumentor
+
+`FireworksInstrumentor` from `traceAI-fireworks` is deprecated. It emits a `DeprecationWarning` when enabled, but its import, `instrument()` and `uninstrument()` entry points remain, and applications on the older OpenAI SDK floor of 1.0.0 can keep using it while they upgrade.
+
+1. Upgrade to OpenAI SDK 1.69.0 or later and install `traceAI-openai`.
+2. Replace the `FireworksInstrumentor` import and setup with the `OpenAIInstrumentor` setup above. Move your existing `tracer_provider` and `TraceConfig` arguments to that call.
+3. Remove the old setup and uninstall `traceAI-fireworks` after checking that nothing else in your application imports it.
+
+<Warning>
+If you keep both instrumentors enabled during migration, upgrade both packages first. traceAI-fireworks 0.1.1 and earlier do not step aside for the shared instrumentor, so each call produces two spans. If you cannot upgrade, enable only `OpenAIInstrumentor`.
+</Warning>
+
+```bash
+pip install traceAI-openai==0.1.16 traceAI-fireworks==0.1.4
+```
+
+From traceAI-fireworks 0.1.2, the deprecated instrumentor checks on every call whether `OpenAIInstrumentor` is active and steps aside. `OpenAIInstrumentor` then owns the request span, and its tracer provider and privacy settings apply. Uninstrumenting either one does not disable the other. traceAI-fireworks 0.1.4 also declares `DEFERS_TO_SHARED_OPENAI`, which the traceAI core reads before turning the Fireworks integration on by default; an older release stays off by default.
+
+## Troubleshooting
+
+- **No traces:** instrument before creating the client, check your Future AGI keys and `FI_TRACES_URL` if self-hosted, and flush the provider before a short-lived process exits. See [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
+- **Provider shows `openai`:** use the exact `api.fireworks.ai` host and traceAI-openai 0.1.13 or later.
+- **Two spans per call:** upgrade both packages as shown above or remove `FireworksInstrumentor`.
+- **Python 3.14 installation fails:** traceAI-openai 0.1.16 requires Python 3.10 to 3.13.
+
+For the OpenAI-compatible endpoints Fireworks supports, see [Fireworks OpenAI compatibility](https://docs.fireworks.ai/tools-sdks/openai-compatibility).
