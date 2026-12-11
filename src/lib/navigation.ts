@@ -8,6 +8,7 @@
 
 import { integrationNavigation } from './integrations.mjs';
 import { sdkReferenceNavigation } from './sdk-reference.mjs';
+import { omegaNavigation } from './omega-navigation';
 
 export interface NavItem {
   title: string;
@@ -1796,6 +1797,17 @@ export const tabNavigation: NavTab[] = [
         ]
       },
     ]
+  },
+  {
+    tab: 'Omega',
+    icon: 'cpu',
+    href: '/docs/omega',
+    groups: omegaNavigation.flatMap((section) =>
+      section.groups.map((g) => ({
+        group: section.tab === g.group ? g.group : `${section.tab} — ${g.group}`,
+        items: g.items,
+      }))
+    ),
   },
 ];
 
