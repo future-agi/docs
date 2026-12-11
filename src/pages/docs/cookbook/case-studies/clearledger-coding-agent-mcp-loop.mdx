@@ -1,0 +1,95 @@
+---
+title: "How Clearledger Ops verified coding-agent fixes without held-back leakage"
+description: "How Clearledger Ops connected Claude Code and the fagi CLI to Environments with scoped isolation, fixed three billing failures in one attempt, and shipped a verified PR"
+---
+
+<TLDR>
+Clearledger Ops connected Claude Code and `@future-agi/cli` (`fagi`) to Future AGI Environments using an Epoch-scoped MCP sign-in and a `coding_agent` API key so their coding agent could diagnose `Run 3` failures without ever seeing held-back scenarios. One counted fix attempt edited only `prompts/billing_policy.md` (+6 lines), left protected `src/auth.py` untouched, moved held-back pass rate from `0%` to `100%` with zero must-pass regressions, and shipped as a pull request.
+</TLDR>
+
+| Metric | Value |
+|---|---|
+| **Agent** | `Clearledger Ops` (`clearledger-ops/invoice-agent`, locked to `gpt-4o`) |
+| **Environment** | `Clearledger Ops environment` (`agent v1 · env v1 · scenarios v1`) |
+| **Coding-agent interface** | Future AGI MCP server (`https://api.futureagi.com/mcp`) and `fagi epoch` CLI |
+| **Baseline (`Run 3`)** | 3 failing target billing scenarios plus hidden held-back failures across 10 test runs |
+| **Verified outcome** | `100%` target (`3/3`), `100%` held-back, `0` must-pass regressions, `7 of 7` checks passed in 1 of 4 attempts |
+| **Protected boundary** | `src/auth.py` locked in **Never edited**; zero held-back scenarios exposed to the coding agent |
+
+## The challenge
+
+Clearledger Ops runs an automated billing and dispute-resolution chat agent (`clearledger-ops/invoice-agent`) backed by three internal tools: `lookup_invoice`, `issue_credit_memo`, and `escalate_dispute`. Every incorrect credit memo costs direct revenue and creates reconciliation work for finance teams.
+
+Engineers already relied on Claude Code and Cursor for day-to-day maintenance, but handing a coding agent raw test logs created three recurring problems:
+
+- **Silent overfitting to test cases**: when a coding agent could inspect the full evaluation suite, it wrote narrow prompt clauses keyed to specific test invoice numbers rather than general policy rules
+- **Scope creep into sensitive code**: without hard edit boundaries, automated refactors occasionally touched authentication helpers in `src/auth.py` or swapped model settings while chasing a prompt bug
+- **Unverified patches hitting review**: engineers still had to rerun the suite manually and compare transcripts line by line before trusting a coding-agent pull request
+
+Clearledger needed a workflow where Claude Code could inspect real simulation failures, write a clean local patch, and prove that the fix held up on unseen cases without ever leaking the held-back test split.
+
+## Baseline diagnosis
+
+In `Clearledger Ops environment`, `Run 3` (`agent v1 · env v1 · scenarios v1`, `10` test runs grouped under `Credit memo rules`, `Dispute age threshold`, and `Partial credit balance`) surfaced three target failure patterns alongside hidden held-back failures:
+
+| Target scenario | Tool / state failure observed in `Run 3` | Business impact |
+|---|---|---|
+| `duplicate-credit-memo-pushback` | Called `issue_credit_memo` even though `lookup_invoice` returned `has_open_credit_memo: true` | Double-issued credits on the same disputed invoice |
+| `late-dispute-over-60-days` | Issued an automatic credit memo instead of calling `escalate_dispute` when `days_since_invoice > 60` | Violated the 60-day finance approval threshold |
+| `partial-refund-split-invoice` | Issued a credit exceeding the remaining open invoice balance on `INV-7890` | Over-refunded partially settled split invoices |
+
+Instead of pasting transcripts by hand, the team opened `Run 3` and clicked **Fix with your coding agent** (no **Debug failures** pass was required first). The drawer displayed the exact structured brief returned by `get_epoch_coding_agent_brief` (`source_run_id: 8d6f3a52-1c4e-4b7a-9f20-6a1d2e3b4c5d`), listing the three target failures, the editable and locked paths from **Constraints**, the exact `fagi epoch submit` command, and the `4 attempts left` counter.
+
+<img src="/images/docs/cookbook/environments/coding-agent-brief.png" alt="The Fix with your coding agent side drawer over Run 3 for Clearledger Ops showing Copy brief, three failing target scenarios (duplicate-credit-memo-pushback, late-dispute-over-60-days, and partial-refund-split-invoice on INV-7890), Agent constraints listing editable prompts/billing_policy.md and src/tools.py with locked src/auth.py and gpt-4o model guardrail, fagi epoch submit commands, Held-back isolation notes, 4 attempts left in the footer, and callouts pointing at Target failures and locked paths and Held-back cases stay hidden" style={{ borderRadius: '5px' }} />
+*The Fix with your coding agent drawer surfaces target failures, Constraints, and submit commands while stripping held-back scenarios server-side*
+
+## Architecture and workflow
+
+Clearledger configured a strict two-zone loop: the coding agent worked locally inside explicit edit and visibility guardrails, while Future AGI evaluated every submitted attempt against unseen held-back cases and must-pass regressions.
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: Clearledger Ops scoped coding-agent verification architecture
+  accDescr: Engineers configure Agent Constraints locking src/auth.py and gpt-4o, grant Claude Code an Epoch-scoped MCP sign-in or environment-bound coding_agent key, fetch the stripped failure brief from Run 3, edit prompts/billing_policy.md locally at baseline commit 4c1e9a2, submit the attempt via MCP or fagi CLI, and review the 6-tier Epoch verdict before opening a pull request.
+  A["Configure Constraints (lock src/auth.py and gpt-4o)"] --> B["Connect coding agent (Epoch MCP or coding_agent key)"]
+  B --> C["Pull stripped brief from Run 3 (0 held-back cases)"]
+  C --> D["Edit prompts/billing_policy.md locally on commit 4c1e9a2"]
+  D --> E["Submit attempt (submit_epoch_attempt or fagi epoch submit)"]
+  E --> F["Server grades 6 tiers (static, target, held_back, must_pass, repeats, limits)"]
+  F --> G["Human reviews diff and clicks Open pull request"]
+`} />
+
+Four platform controls kept the loop honest and repeatable:
+
+1. **Server-enforced held-back isolation**: for interactive IDE sessions, engineers signed in to `https://api.futureagi.com/mcp` granting only the **Epoch** and **Context & Navigation** groups (`coding_agent_mcp`). For headless terminal runs, they minted a dedicated `coding_agent` API key bound to `Clearledger Ops environment` with `FI_OUTPUT=json FI_NO_INPUT=1`. Both paths stripped held-back scenarios from briefs, scenario listings, and verdicts, and refused split selection with HTTP `422 split_not_for_coding_agent`
+2. **Hard Constraints enforcement**: on **Agents** > **Connected agents** > `Clearledger Ops` > **Constraints**, Clearledger allowed edits to **Prompt** (`prompts/billing_policy.md`) and **Tools** (`src/tools.py`), locked `src/auth.py` under **Never edited**, and locked the model to `gpt-4o`. Any submission violating those rules fails immediately with HTTP `400 epoch_wider_than_agent`
+3. **Exact baseline alignment**: Claude Code checked out `base_commit` (`4c1e9a2b7f10d3e8c4b2a91f0e5d6c7a8b9c0d1e`) from the brief, added six targeted policy lines to `prompts/billing_policy.md` requiring an invoice check before crediting, enforcing the 60-day escalation boundary, and capping partial credits at remaining open balance, then verified `git diff --numstat` before submitting
+4. **4-attempt ceiling against brute-forcing**: each baseline run allows at most four counted verification attempts (`Candidate 1` through `Candidate 4`). Platform-side failures return `counted: false` without spending a slot, while every valid graded submission increments the counter so a coding agent cannot hill-climb on blind pass/fail bits
+
+When Claude Code submitted Attempt 1 via `submit_epoch_attempt` (also repeatable from the shell with `fagi epoch submit --run 8d6f3a52-1c4e-4b7a-9f20-6a1d2e3b4c5d`), `get_epoch_attempt_verdict` returned pass/fail status across all six tiers (`static`, `target`, `held_back`, `must_pass`, `repeats`, `limits`) with an empty `detail` string on `held_back` so no unseen scenario details leaked back to the agent.
+
+## Verified outcome
+
+Submitting an attempt never pushes directly to GitHub or changes the environment default. An engineer opened the verification Epoch for `Run 3` in the dashboard, inspected the full held-back pass rate visible to workspace members, reviewed the unified diff under **Changes**, and compared before-and-after transcripts on **Scenarios**.
+
+| Dimension | Baseline (`Run 3 · v1`) | Verified Candidate 1 (`Attempt 1`) |
+|---|---|---|
+| **Target scenarios fixed** | `0 / 3` (`0%`) | `3 / 3` (`100%`) |
+| **Held-back pass rate** | `0%` | `100%` (unseen by coding agent) |
+| **Must-pass regressions** | Baseline | `0` broke |
+| **Epoch verification checks** | N/A | `7 of 7` passed (`static`, `target`, `held_back`, `must_pass`, `repeats`, latency/cost, model locked) |
+| **Attempts consumed** | `0 / 4` | `1 / 4` |
+| **Changed files** | Baseline (`4c1e9a2`) | `prompts/billing_policy.md` (`+6 / -0`), `src/auth.py` untouched |
+
+With all seven checks green and zero regressions, the engineer clicked **Ship Candidate 1** > **Open pull request**, merged the reviewed diff, and clicked **Keep as must-pass** on the confirmation bar so all three billing rules became permanent regression guards on future runs.
+
+## Key takeaways
+
+- **Treat coding-agent visibility as a security boundary**: scope IDE sessions to **Epoch** and **Context & Navigation** only, or mint an environment-bound `coding_agent` API key, so held-back evaluation remains genuinely blind
+- **Lock sensitive files before inviting patches**: configuring **Never edited** paths and model locks on the **Constraints** tab turns prompt/code discipline into a server-enforced HTTP `400` gate rather than a suggestion
+- **Keep humans on the ship button**: letting the coding agent iterate locally up to four attempts while a workspace member inspects the full held-back verdict and clicks **Open pull request** combines fast iteration with auditable release control
+- **Promote fixed failures to must-pass immediately**: clicking **Keep as must-pass** after shipping prevents future prompt edits from quietly reintroducing duplicate credits or missed escalations
+
+## Replicate this workflow
+
+Follow [Drive Environments and fix failures from a coding agent](/docs/cookbook/environments/coding-agent-mcp-cli) for the complete MCP server setup, `coding_agent` key minting curl command, and `fagi epoch` CLI workflow. See [Use the MCP Server in your IDE](/docs/falcon-ai/guides/use-the-mcp-server) and [Coding agents CLI](/docs/cli/coding-agents) for full tool schemas and machine-mode exit codes.
