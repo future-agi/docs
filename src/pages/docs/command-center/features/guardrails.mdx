@@ -48,6 +48,10 @@ Agent Command Center includes 16 guardrail types covering common safety scenario
 
 The Stage column is where an organization's check runs: Hallucination Detection and Data Leakage Prevention read the response, and every other type reads the request. In a self-hosted gateway's `config.yaml`, each rule's `stage` sets where it runs.
 
+<Note>
+An organization's Webhook (BYOG) `url`, Future AGI Evaluation `base_url` and external provider endpoints (including the Crowdstrike token request) follow the same address policy as [providers an organization adds](/docs/command-center/features/self-hosted-models#private-and-local-provider-urls). Loopback, link-local and cloud metadata addresses are refused. Private and LAN addresses are refused unless a self-hosted gateway sets `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS=true`. Redirects are checked the same way. One exception: a Future AGI Evaluation `base_url` that is exactly the platform's own evaluation API is not refused by the address check. The gateway must still be able to reach it, and when the gateway sets `FI_BASE_URL`, that address replaces `https://api.futureagi.com`. See [Platform evaluation API](/docs/command-center/features/self-hosted-models#platform-evaluation-api).
+</Note>
+
 ---
 
 ## External Integrations
@@ -76,24 +80,27 @@ Each check has an action: what Agent Command Center does when the check triggers
 | Action | HTTP Status | Behavior |
 |---|---|---|
 | `block` | 403 | The request is refused with error code `content_blocked`. For a check on the response, the answer is withheld |
-| `warn` | 200 | The request proceeds. The response carries `x-agentcc-guardrail-triggered: true`, `x-agentcc-guardrail-action: warn`, and `x-agentcc-guardrails-triggered` with the names of the checks that triggered |
-| `log` | 200 | The request proceeds, and the trigger is recorded in the [request log](/docs/command-center/features/observability#which-requests-are-logged). The response carries the same headers, with `x-agentcc-guardrail-action: log` |
-| `mask` | 200 | PII Detection only: each match in the request is replaced with `***` before it is sent to the provider, and the request proceeds |
+| `warn` | 200 | The request proceeds. The response carries `x-agentcc-guardrail-triggered: true` and records the trigger in the request log |
+| `log` | 200 | The request proceeds, and the trigger is recorded in the [request log](/docs/command-center/features/observability#which-requests-are-logged). The response carries `x-agentcc-guardrail-triggered: true` |
+
+<Warning>
+The gateway only executes three actions: `block`, `warn`, and `log`. Passing `action: "mask"` does **not** mask PII; the gateway defaults unknown actions to `log`. To mask, redact, or hash PII before sending to the provider, configure `config.remediation` (`"mask"`, `"redact"`, or `"hash"`) on `pii-detection` (available in the dashboard under **Gateway > Guardrails > Policies**). See [PII Remediation Modes](#pii-remediation-modes).
+</Warning>
 
 <Tip>
-Start with `log` or `warn` to understand traffic patterns before switching to `block`.
+Start with `log` or `warn` (or a **Monitor** key policy under [Key guardrail policies](/docs/command-center/features/guardrail-policies)) to understand traffic patterns before switching to `block`.
 </Tip>
 
 ### Fail-open vs fail-closed
 
-What happens when a check itself fails (an error or a timeout) is the gateway's `guardrails.fail_open` setting:
+What happens when a check itself fails (an error or a timeout) is controlled by `fail_open`:
 
-- **Fail-open** (`true`, the default in a self-hosted gateway's config file): the request proceeds.
-- **Fail-closed** (`false`): the failure counts as a trigger with a score of 1.0, so a check with the action `block` refuses the request.
+- **Fail-closed (`false`, the default for organization configs in the dashboard and control plane)**: a blocking check failure refuses the request with HTTP `503` (`guardrail_unavailable` or `guardrail_misconfigured`) and `x-should-retry: false`
+- **Fail-open (`true`, the default in a standalone self-hosted `config.yaml` when omitted)**: the request proceeds when a check fails or times out
 
-A check that rewrites the request (a PII remediation or the action `mask`) and does not finish refuses the request either way, since its rewrite was not applied.
+A check that rewrites the request (a PII remediation) and does not finish refuses the request either way, since its rewrite was not applied.
 
-On **Gateway > Guardrails > Rules**, the Mode and Fail Open controls are read-only and show how the gateway runs your checks. The organization's `timeout_ms` sets how long each of its checks may run.
+On **Gateway > Guardrails > Rules**, **Mode** (`Parallel` or `Sequential`), **Fail Open** (default Off), and **Timeout (ms)** (default `5000`) are editable pipeline settings saved with your organization's guardrail config.
 
 ---
 
@@ -114,20 +121,24 @@ The published SDKs send model requests; they do not expose a `client.guardrails`
 
 ```bash
 pip install agentcc==1.0.0
-npm install --save-exact @agentcc/client@1.0.0
+npm install @futureagi/agentcc
 ```
 
 Set your organization's checks in the dashboard or in its org config. A self-hosted gateway can also run rules from its own config file.
+
+When you update an active set of organization guardrails, the gateway keeps using the previous settings until the new checks are ready. Each chat request uses one version of the organization's settings for both its input and output checks.
+
+If a speech WebSocket connection attempt returns HTTP 503 with `guardrail_config_updating`, wait at least one second before retrying (`Retry-After: 1`). If an update changes the guardrails for an open speech session, the gateway closes the session on the next text or binary message from the client or provider. The close code is `1008` and the reason is `guardrail_unavailable`. Reconnect to use the updated settings.
 
 <Tabs items={["Dashboard", "Organization config", "Self-hosted config.yaml"]}>
   <Tab title="Dashboard">
 
     1. Go to **Gateway > Guardrails** in the Future AGI dashboard and open the **Rules** tab
     2. Turn on a check (for example **PII Detection**) with its switch. A check you turn on starts with the action Block and a threshold of 0.80
-    3. Click the check's edit icon to set its **Action** (Block, Warn, or Log, and Mask for PII Detection), its **Confidence Threshold**, and any settings the check has, and click **Save**
+    3. Click the check's edit icon to set its **Action** (`Block`, `Warn`, or `Log`), its **Confidence Threshold**, and any settings the check has, and click **Save**
     4. Click **Save & Activate**
 
-    The **Overview** tab lists your checks and the stage each one runs at.
+    The **Overview** tab lists your organization's checks, and the **Policies** tab lets you create per-API-key guardrail policies (including **Monitor** vs **Enforce** mode and PII **Remediation** options). See [Key guardrail policies](/docs/command-center/features/guardrail-policies).
 
   </Tab>
   <Tab title="Organization config">
@@ -304,7 +315,7 @@ curl https://gateway.futureagi.com/v1/chat/completions \
 }
 ```
 
-With the action `warn`, as in the setup example above, the request proceeds and the response carries `x-agentcc-guardrail-action: warn` and `x-agentcc-guardrails-triggered: prompt-injection`.
+With the action `warn`, as in the setup example above, the request proceeds and the response carries `x-agentcc-guardrail-triggered: true`. The triggered check name and score are recorded in **Gateway > Request Logs**.
 
 ### Clean Request
 
@@ -370,12 +381,12 @@ Choose how to handle detected PII. With a remediation, PII Detection rewrites th
 
 | Mode | Setting | What the provider gets |
 |---|---|---|
-| Block | action `block` | Nothing: the request is refused with 403 |
-| Mask | `"remediation": "mask"`, or action `mask` | My email is \*\*\* and my SSN is \*\*\* |
-| Redact | `"remediation": "redact"` | My email is [REDACTED:email] and my SSN is [REDACTED:ssn] |
-| Hash | `"remediation": "hash"` | My email is [SHA:ff8d9819] and my SSN is [SHA:01a54629] |
+| Block | `action: "block"` | Nothing: the request is refused with 403 |
+| Mask | `config.remediation: "mask"` (with `action: "log"` or `"warn"`) | My email is \*\*\* and my SSN is \*\*\* |
+| Redact | `config.remediation: "redact"` (with `action: "log"` or `"warn"`) | My email is [REDACTED:email] and my SSN is [REDACTED:ssn] |
+| Hash | `config.remediation: "hash"` (with `action: "log"` or `"warn"`) | My email is [SHA:ff8d9819] and my SSN is [SHA:01a54629] |
 
-Set a remediation in the check's `config`, with the action `log` or `warn` so that the rewritten request proceeds (with `block`, a request with PII is still refused):
+Set `remediation` in the check's `config` (or choose **Remediation** in **Gateway > Guardrails > Policies**), with `action` set to `log` or `warn` so the rewritten request proceeds (with `block`, a request with PII is still refused; setting `action: "mask"` alone without `config.remediation` logs without rewriting):
 
 <Tabs items={["Organization config", "Self-hosted config.yaml"]}>
   <Tab title="Organization config">
@@ -459,7 +470,7 @@ for chunk in client.chat.completions.create(
 ```
 
 ```typescript TypeScript
-import { AgentCC } from "@agentcc/client";
+import { AgentCC } from "@futureagi/agentcc";
 
 const client = new AgentCC({
   apiKey: "sk-agentcc-your-key",
@@ -524,9 +535,9 @@ Streaming checks use only the rules in `config.yaml`. Guardrails set up in the d
 
 ## Per-request guardrail overrides
 
-An organization's checks run as the organization configured them, and no request header or SDK setting changes them, except a check that shares its name with a rule in a self-hosted gateway's `config.yaml`, which runs as that rule (see [Setting Up Guardrails](#setting-up-guardrails), **Self-hosted config.yaml**). Leave the `guardrails` section of the SDK's `GatewayConfig` unset. The gateway does not apply it (it names it in `x-agentcc-config-ignored`), and the SDK also sends its `input_guardrails` and `output_guardrails` names in `x-agentcc-guardrail-policy`, which takes one of the values below, not names, so on a gateway with rules in its `config.yaml` such a request is refused (403, or 400 `invalid_policy` for a key that allows overrides).
+An organization's checks run as the organization configured them, and no request header changes them, except a check that shares its name with a rule in a self-hosted gateway's `config.yaml`, which runs as that rule (see [Setting Up Guardrails](#setting-up-guardrails), **Self-hosted config.yaml**), or on speech relays.
 
-On a self-hosted gateway, a request can change how the rules in the gateway's own `config.yaml` run, with the `X-Guardrail-Policy` header (or its alias `x-agentcc-guardrail-policy`):
+On a self-hosted gateway, a request can change how the rules in the gateway's own `config.yaml` run using the `X-Guardrail-Policy` header:
 
 | Value | Effect on the `config.yaml` rules |
 |---|---|
@@ -633,6 +644,8 @@ Block requests that contain specific words or phrases with the **Blocklist** che
 
 A request that says "Share the CONFIDENTIAL roadmap" is refused with "Request blocked by guardrail: keyword-blocklist — Blocked keywords found: confidential". Set `"whole_word": true` in the check's `config` to match whole words only.
 
+In the control plane API, you can also manage named organization word lists through `/agentcc/blocklists/` (including `POST /agentcc/blocklists/{id}/add-words/` and `POST /agentcc/blocklists/{id}/remove-words/`), and validate CEL rule syntax before saving `expression` guardrails with `POST /agentcc/guardrail-configs/validate-cel/` (`{"expression": "..."}`).
+
 ---
 
 ## Guardrail Feedback
@@ -644,14 +657,14 @@ Record whether a guardrail decision was right. In the dashboard, go to **Gateway
 ## Next Steps
 
 <CardGroup cols={2}>
+  <Card title="Key guardrail policies" href="/docs/command-center/features/guardrail-policies">
+    Attach Monitor or Enforce guardrail policies and PII remediation to specific API keys
+  </Card>
   <Card title="Routing" href="/docs/command-center/features/routing">
     Configure load balancing and failover
   </Card>
   <Card title="Virtual keys" href="/docs/command-center/concepts/virtual-keys">
     Access control per key, and per-key overrides of a self-hosted gateway's rules
-  </Card>
-  <Card title="How it works" href="/docs/command-center/concepts/core">
-    See where guardrails fit in the request pipeline
   </Card>
   <Card title="Rate limiting" href="/docs/command-center/features/rate-limiting">
     Control request throughput and spending

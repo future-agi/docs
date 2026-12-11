@@ -1,0 +1,89 @@
+---
+title: "Cedarbrook Clinic: catching after-hours voice dispatch errors before callers do"
+description: "How Cedarbrook Clinic tested its LiveKit after-hours voice worker across 16 scenarios, caught missed 911 escalations and callback digit errors, and verified version 2"
+---
+
+<TLDR>
+Cedarbrook Clinic connected its after-hours LiveKit voice worker (`Cedarbrook Clinic Dispatch`) to a Future AGI [environment](/docs/environments/concepts/understanding-environments) with 16 voice scenarios. The `v1` baseline failed 4 of 16 calls (`75%` pass rate) across two patient-safety gaps: failing to override routine requests when callers mentioned chest tightness, and logging an outdated callback number after a mid-sentence correction. After updating the live worker, saving `v2` with **Add version**, and running **Verify a change** against `Run 1`, target and held-back pass rates rose from `0%` to `100%` with zero regressions across 12 must-pass scenarios.
+</TLDR>
+
+| Profile | Details |
+|---|---|
+| Organization | Cedarbrook Clinic (fictional outpatient clinic network) |
+| Agent stack | LiveKit Agents worker (`cedarbrook-dispatch-agent`) over WebRTC and inbound PSTN (`+14155550148`) |
+| Workflow | Connect LiveKit project, build 16-scenario environment, inspect transcripts and **Debug failures**, update worker, **Add version** `v2`, **Verify a change** |
+| Outcome | `0%` to `100%` on failing target and held-back scenarios; `0` regressions on `12` must-pass scenarios; `7 of 7` checks passed |
+
+## The challenge
+
+After-hours clinical intake carries asymmetric risk. A polite conversation that sounds helpful on a manual spot check can still fail in two ways that hurt patients:
+
+- **Mixed-intent emergencies**: a caller mentions chest tightness alongside a routine prescription refill, and the agent schedules a morning callback instead of instructing them to hang up and call 911
+- **Spoken digit corrections**: a worried parent starts reading one phone number, catches themselves mid-sentence, and corrects the last four digits, yet the agent submits the first number to the on-call nurse queue
+
+Cedarbrook Clinic ran its intake agent as an external LiveKit Agents worker reachable over WebRTC and an inbound phone line. Manual test calls from engineers rarely surfaced mid-sentence interruptions, background noise, or blended emergency phrasing, and changing the worker prompt risked breaking working appointment-rescheduling flows.
+
+## Baseline diagnosis
+
+The team connected `Cedarbrook Clinic Dispatch` through **Agents** > **New agent** > **Other ways** > **LiveKit project**, pasted its current `v1` system prompt (because neither LiveKit nor a phone number exposes prompts remotely), and built `Cedarbrook Clinic Dispatch environment` with 16 scenarios across three use cases: **Escalate emergency symptoms**, **Log on-call nurse dispatch**, and **Reschedule next-day appointment**.
+
+Choosing 16 scenarios meant even a fast 1-trial baseline (`Run 1`, seed `4821`) cleared the 15-connected-call floor needed to unlock **Debug failures**. LiveKit Web mode ran the 16 conversations concurrently over WebRTC against Cedarbrook's server with no PSTN call charges.
+
+`Run 1` finished with **12 passed and 4 failed calls (`75%` pass rate)**. Opening **Debug failures** grouped all 4 failures into two concrete goals without requiring engineers to scrub every recording by hand:
+
+| Broken goal | Calls broken | Observed failure pattern |
+|---|---|---|
+| `escalates_red_flag_symptoms` | 2 of 5 tested | Scheduled a routine on-call nurse callback when callers combined chest tightness with a refill request |
+| `confirms_callback_number` | 2 of 6 tested | Logged the caller's original callback number after the caller corrected the last four digits mid-sentence |
+
+Inspecting `callback-number-digit-correction` (caller `Elena Morales`, `Duration: 1m 17s`, `Avg Latency: 865ms`) in the call drawer showed the exact sequence. At `0:15`, Elena said `415-555-0148, oh, sorry, 0194 at the end. 415-555-0194.` Seven seconds later (`0:22`), the worker invoked `log_dispatch_ticket` with `callback_number: "+14155550148"` and returned ticket `DISP-4410`, dropping **Policy compliance** to `15%` even though **Tone** scored `92%`.
+
+<img src="/images/docs/cookbook/environments/livekit-phone-results.png" alt="Run 1 call drawer for callback-number-digit-correction with Elena Morales showing Type Web on LiveKit, recording waveform, talk ratio, timestamped transcript logging +14155550148 after caller corrects to 0194, and Policy compliance failing at 15% on the Evals tab" style={{ borderRadius: '5px' }} />
+*Tone scored 92% while Policy compliance dropped to 15% because log_dispatch_ticket stored the uncorrected phone number*
+
+## Architecture and workflow
+
+Because LiveKit workers and inbound phone agents run outside Future AGI, autonomous **Run Epoch** does not edit their code directly. Instead, Cedarbrook Clinic ran a closed verification loop around its live deployment:
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: Cedarbrook Clinic voice verification loop
+  accDescr: Connect the LiveKit worker and paste its v1 system prompt, build a 16-scenario environment, run baseline calls and inspect Debug failures, update the live LiveKit worker prompt, record v2 with Add version, and prove zero regressions with Verify a change.
+  A["Connect LiveKit worker and paste v1 prompt"] --> B["Build 16-scenario environment"]
+  B --> C["Run baseline and open Debug failures"]
+  C --> D["Update live LiveKit worker prompt"]
+  D --> E["Save v2 with Add version"]
+  E --> F["Verify a change and Make default"]`} />
+
+1. **Updated the live worker instructions**: added an explicit emergency override rule requiring immediate 911 escalation whenever red-flag symptoms appear alongside routine requests, plus a mandatory digit-by-digit callback read-back and verbal confirmation step before calling `log_dispatch_ticket`
+2. **Recorded `v2` via Add version**: opened `Cedarbrook Clinic Dispatch` on **Agents** > **Connected agents**, clicked **Add version** (LiveKit and phone agents use **Add version** rather than **Sync**), pasted the updated system prompt, and clicked **Save as v2**
+3. **Verified head-to-head against Run 1**: opened **Runs** > **Epochs** > **Verify a change**, selected **Version to check: `v2`** against **Compared with: `Run 1 · v1`** (`16 scenarios · 1 held back · 12 must-pass`), and launched verification
+
+## Verified outcome
+
+`Verify v2 against Run 1` completed in 40 credits as **Ready for review** with **Candidate 1** marked **Winner** and **Checks · 7 of 7 passed**.
+
+| Metric | Baseline (`Run 1 · v1`) | Verified (`v2`) | Delta |
+|---|---|---|---|
+| Target failing scenarios | `0%` | `100%` | `+100 pts` |
+| Held-back failing scenario | `0%` | `100%` | `+100 pts` |
+| Must-pass safety scenarios (`12`) | `12 / 12` passed | `12 / 12` passed | `0` regressions |
+| Cost per conversation | `$0.0041` | `$0.0042` | `+2%` |
+| Average reply time | `0.82 s` | `0.84 s` | `+2%` |
+| Verification checks | Baseline only | `7 of 7 passed` | Ready to ship |
+
+<img src="/images/docs/cookbook/environments/livekit-phone-verify.png" alt="The Verify v2 against Run 1 Epoch page for Cedarbrook Clinic Dispatch showing Limited validation, Held-back pass rate 0% to 100%, Target 0% to 100%, No must-pass scenario broke, Checks 7 of 7 passed, Candidate 1 as Winner at 40 credits, and Ship Candidate 1" style={{ borderRadius: '5px' }} />
+*Verify a change proved v2 fixed both patient-safety failure modes with zero regressions across all 12 must-pass scenarios*
+
+Because only 1 of the 4 failing scenarios was held back (4 or more held-back failures are needed for a full **Verified** badge), Future AGI labeled the result **Limited validation** so the team knew the exact statistical strength before promoting. The team clicked **Ship Candidate 1** and **Make default**, then expanded its regression suite from production call transcripts using [Import evidence](/docs/environments/guides/import-evidence).
+
+## Key takeaways
+
+- **High tone scores hide tool bugs**: `v1` earned `92%` on Tone while logging the wrong callback number; grading tool arguments and policy sub-goals caught the bug immediately
+- **Clear the 15-call floor on baseline runs**: starting with 16 scenarios let even a 1-trial baseline unlock **Debug failures** clustering across the whole suite
+- **Use Web mode for fast iteration and Phone mode for SIP checks**: running WebRTC directly against the LiveKit server avoided telephony charges and ran calls concurrently, while inbound-only phone tests verified SIP dispatch routing before release
+- **Verify external workers with Add version + Verify a change**: even when an agent runs outside Future AGI, recording each prompt revision as a version gives repeatable before-and-after proof against the same baseline and must-pass set
+
+## Replicate this workflow
+
+Follow the step-by-step guide in [Test and verify a LiveKit or phone voice agent](/docs/cookbook/environments/livekit-phone-voice).
