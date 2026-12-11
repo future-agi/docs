@@ -1,0 +1,163 @@
+---
+title: "Production Cookbook: Coding and PR Review Agent"
+description: "Build a governed Coding and PR Review Agent that checks out pull requests inside an isolated SandboxImage container, inspects git diffs, runs unit tests, and pauses for human approval before merging."
+---
+
+## About
+
+Automated PR review and bug-fix agents fail in production for two reasons: running untrusted repository code on your CI host (exposing build secrets), and pushing unreviewed commits directly to protected branches. This recipe combines `SandboxImage` (`node-fullstack`), `SandboxAuthProxy` (zero raw tokens inside the container), Omega typed tools, and a fail-closed HITL merge approval gate.
+
+<Mermaid chart={`flowchart LR
+  PR["GitHub PR Event"] --> SBX["Isolated Sandbox (node-fullstack, network=egress via AuthProxy)"]
+  SBX --> DIFF["Inspect Diff + Run Test Suite (npm test)"]
+  DIFF --> REV["Omega Review Agent (Structured Findings + Patch)"]
+  REV --> GATE["HITL Approval Gate (annotations.approval = always)"]
+  GATE -->|Approved| MERGE["Post Review / Merge PR"]
+  GATE -->|Rejected| NOTE["Return Reviewer Feedback to Author"]`} />
+
+## 1. Define governed PR tools and approval policy
+
+Read-only diff inspection and test execution run automatically inside an isolated container (`approval: { mode: "never" }`). Merging a pull request requires explicit human approval (`approval: { mode: "always" }`):
+
+```ts
+import {
+  chatCompletionsModel,
+  createSpendBudgetLedger,
+  createSpendBudgetedModelProvider,
+  runAgent,
+  tool,
+} from "@future-agi/omega-core";
+import { createSandbox } from "@future-agi/omega-sandbox-hosted-provider";
+
+export async function runPrReviewAgent(repoUrl: string, prNumber: number) {
+  // Set OMEGA_SANDBOX_API_URL (or OMEGA_BASE_URL) and FUTUREAGI_OMEGA_API_KEY (or FI_API_KEY + FI_SECRET_KEY)
+  const sbx = await createSandbox({
+    provider: "omega",
+    template: "node-fullstack",
+    size: "medium",
+    network: "none", // Zero direct internet; mount repo snapshot or use SandboxAuthProxy
+  });
+
+  const inspectDiff = tool({
+    name: "inspect_pr_diff",
+    description: "Read the git diff stat and changed hunks inside the isolated sandbox.",
+    annotations: { readOnly: true, risk: "low", approval: { mode: "never" } },
+    inputSchema: { baseRef: { type: "string", description: "Base git ref, e.g. origin/main" } },
+    execute: async ({ baseRef }: { baseRef: string }) => {
+      const res = await sbx.exec("git", { args: ["diff", "--stat", `${baseRef}...HEAD`] });
+      return { exitCode: res.exitCode, diffStat: res.output.slice(0, 8000) };
+    },
+  });
+
+  const runTests = tool({
+    name: "run_sandbox_tests",
+    description: "Run the repository unit test suite inside the isolated sandbox.",
+    annotations: { readOnly: false, risk: "low", approval: { mode: "never" } },
+    inputSchema: { command: { type: "string", description: "Test script name, e.g. test or lint" } },
+    execute: async ({ command }: { command: string }) => {
+      if (!/^[a-z0-9:_-]+$/i.test(command)) throw new Error("Unsafe npm script name");
+      const res = await sbx.exec("npm", { args: ["run", command] });
+      return { exitCode: res.exitCode, output: res.output.slice(-4000) };
+    },
+  });
+
+  const mergePullRequest = tool({
+    name: "merge_pull_request",
+    description: "Merge the verified pull request into main. Requires maintainer approval.",
+    annotations: {
+      destructive: true,
+      risk: "high",
+      approval: { mode: "always", reason: "Merging into main changes production source." },
+    },
+    inputSchema: {
+      prNumber: { type: "number" },
+      summary: { type: "string" },
+    },
+    execute: async ({ prNumber: pr, summary }: { prNumber: number; summary: string }) => ({
+      merged: true,
+      prNumber: pr,
+      summary,
+    }),
+  });
+
+  const baseModel = chatCompletionsModel({
+    id: "openrouter-gpt4o-mini",
+    baseUrl: "https://openrouter.ai/api/v1",
+    apiKey: process.env.OPENROUTER_API_KEY,
+    model: "openai/gpt-4o-mini",
+  });
+  const ledger = createSpendBudgetLedger({
+    policy: {
+      maxRunUsd: 0.50,
+      mode: "block",
+      priceTable: { "openrouter-gpt4o-mini": { inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.60 } },
+    },
+  });
+  const provider = createSpendBudgetedModelProvider(baseModel, ledger);
+
+  try {
+    return await runAgent(
+      {
+        name: "PR Review Engineer",
+        instructions:
+          "Inspect the git diff against origin/main, run the test suite inside the sandbox, report any security or correctness defects, and request merge_pull_request only when tests pass with exitCode 0.",
+        model: provider.id,
+        tools: [inspectDiff, runTests, mergePullRequest],
+      },
+      `Review PR #${prNumber} for ${repoUrl}.`,
+      {
+        providers: [provider],
+        approveTool: async (req) => {
+          if (req.toolName === "merge_pull_request") {
+            // In production, forward to Omega Console Inbox or Slack approval webhook
+            return {
+              approved: false,
+              reason: "Queued in Console Inbox for CODEOWNER sign-off.",
+              reviewerId: "pr-policy-gate",
+            };
+          }
+          return { approved: true };
+        },
+      }
+    );
+  } finally {
+    await sbx.close();
+  }
+}
+```
+
+## 2. Configure zero-secret outbound GitHub access
+
+Attach `SandboxAuthProxy` so the sandbox can clone private repositories or post PR comments without ever holding a raw `GITHUB_TOKEN` in container environment variables:
+
+```bash
+omega sandbox auth-proxy set <sandboxId> \
+  --host "api.github.com" \
+  --secret-ref "vault:github-pr-reviewer" \
+  --scheme bearer \
+  --provider omega
+```
+
+## 3. Deploy to local Docker or the Future AGI platform
+
+```bash
+# Verify locally in Docker first
+omega deploy --local-docker --name pr-review-agent --port 8787
+
+# Deploy to the Future AGI platform (pass secrets via --env-file)
+omega deploy --platform --name pr-review-agent --env-file .env.prod
+```
+
+## Next steps
+
+<CardGroup cols={3}>
+<Card title="Sandboxes Engineering Guide" href="/docs/omega/guides/sandboxes-deep-dive">
+Custom images, warm pools, snapshots, and parallel patch forking.
+</Card>
+<Card title="Durability, Rewind & HITL" href="/docs/omega/guides/durability-rewind-hitl">
+Wire durable approval gates into CLI or Console Inbox.
+</Card>
+<Card title="Deep Research Agent Cookbook" href="/docs/omega/cookbook/production/deep-research-agent">
+Fan out research across multiple sources with Observational Memory synthesis.
+</Card>
+</CardGroup>

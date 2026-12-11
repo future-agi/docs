@@ -1,0 +1,187 @@
+---
+title: "Migrate from PydanticAI"
+description: "Migrate PydanticAI typed agents, dependency injection, tool validation, and TestModel suites to Omega structured outputs, Python fi.fleet / omega_client, and omega deploy."
+---
+
+## About
+
+PydanticAI brings strict Pydantic v2 output validation, typed dependency injection (`RunContext[Deps]`), and `TestModel` deterministic testing to Python agents. Teams pair PydanticAI with Future AGI or migrate core workflows to Omega when they need:
+
+- **Zero-rewrite deployment and observability for existing Python PydanticAI apps:** Route PydanticAI model calls through the Future AGI AI Gateway, instrument every span via `traceAI` OpenTelemetry, and deploy with `omega deploy` or Future AGI Deployments.
+- **Durable execution across process restarts and HITL approvals:** PydanticAI leaves durable checkpointing, human approval queues, and time-travel state forking to external orchestrators. Omega builds durable `FileWorkflowRunStore` / `PostgresWorkflowRunStore`, `0.373 ms` rewind, and approval inbox resume into the runtime.
+- **Governed multi-agent societies and catalogued connectors:** Combine `DynamicToolRouter` (BM25-IDF top-K routing across catalogued connector tools and MCP servers), AES-256-GCM `TenantAuthVault`, and `omega_client.Sandbox` directly from Python or TypeScript.
+
+## Concept map
+
+| PydanticAI (Python) | Omega (TypeScript) | Future AGI Python SDK (`futureagi` / `omega_client`) |
+| --- | --- | --- |
+| `Agent(model, output_type=MyModel)` | `agent({ output: jsonSchema })` + `app.runJson(...)` | Deploy PydanticAI via `omega deploy` / Future AGI Deployments or invoke via `omega_client.FleetClient` |
+| `@agent.tool` + Pydantic args | `tool({ inputSchema, execute })` | `omega_client.connectors` (catalogued connectors and MCP servers) |
+| `RunContext[MyDeps]` | Run identity fields (`orgId`, `workspaceId`, `userId`, `metadata`) + closures | `FleetClient(url, api_key)` (install `omega_client` from source: `python -m pip install ./sdks/python/omega_client`) + tenant-scoped `TenantAuthVault` |
+| `agent.run_stream()` | `onModelStreamEvent` (`model.stream.delta`) | `fleet.stream(agent_id, prompt)` (chunked SSE with `last_event_id` string cursor resume) |
+| `TestModel` / `FunctionModel` | `withReplay` wire-level provider replay (`@future-agi/omega-core/testing`) | `fi.evals` + `fagi epoch` eval-gated CI/CD |
+| `UsageLimits(request_limit=..., total_tokens_limit=...)` | `maxModelCalls`, `toolCallLimits`, `createSpendBudgetLedger({ policy: { maxRunUsd } })` | `fleet.budgets.set(...)` optimistic-concurrency workspace cost caps |
+| Logfire OTel | `InMemoryTraceSink` + OTLP exporter | `traceAI` zero-code OTLP canonical timeline |
+
+## Path A: Keep Python PydanticAI and add Future AGI infrastructure (zero rewrite)
+
+If your codebase is Python-first and PydanticAI's in-process ergonomics work well for you, keep your PydanticAI agents and adopt Future AGI for the Gateway, Sandboxes, Connectors, Fleet control plane, and Canary Deployments. Install `omega_client` from source (`python -m pip install ./sdks/python/omega_client`) and export `OMEGA_SANDBOX_API_URL` (or `OMEGA_BASE_URL`) plus `FUTUREAGI_OMEGA_API_KEY` (or `FI_API_KEY` and `FI_SECRET_KEY`) so `Sandbox.create(...)` connects to your sandbox API instead of falling back to `http://127.0.0.1:8080`:
+
+<CodeGroup titles={["Python (PydanticAI + Future AGI Gateway & Sandboxes)", "CLI (omega deploy)"]}>
+
+```python
+import os
+from pydantic import BaseModel
+from pydantic_ai import Agent
+from pydantic_ai.models.openai import OpenAIModel
+from pydantic_ai.providers.openai import OpenAIProvider
+from omega_client.connectors import DynamicToolRouter, get_connector_catalog
+from omega_client.sandbox import Sandbox
+
+class IncidentTriage(BaseModel):
+    severity: str
+    service: str
+    requires_page: bool
+    summary: str
+
+# 1. Route PydanticAI through Future AGI Go AI Gateway (0% BYOK markup + traceAI)
+gw_model = OpenAIModel(
+    "openai/gpt-4o-mini",
+    provider=OpenAIProvider(
+        base_url="https://gateway.futureagi.com/v1",
+        api_key=os.environ["AGENTCC_API_KEY"],
+    ),
+)
+
+triage_agent = Agent(
+    gw_model,
+    output_type=IncidentTriage,
+    system_prompt="Classify production alerts into strict IncidentTriage JSON.",
+)
+
+# 2. Dynamically select only top-5 relevant tools from the connector catalog via BM25-IDF
+router = DynamicToolRouter(get_connector_catalog())
+routed = router.route("Query PostgreSQL analytics table and send Slack alert", top_k=5)
+print(f"Selected {len(routed['matches'])} of {routed['totalCatalogTools']} tools ({routed['tokenReductionPct']}% token reduction)")
+
+# 3. Execute untrusted diagnostic scripts inside an isolated Sandbox container
+# Reads OMEGA_SANDBOX_API_URL (or OMEGA_BASE_URL) and FUTUREAGI_OMEGA_API_KEY (or FI_API_KEY + FI_SECRET_KEY)
+with Sandbox.create(
+    base_url=os.environ["OMEGA_SANDBOX_API_URL"],
+    api_key=os.environ["FUTUREAGI_OMEGA_API_KEY"],
+    template="python-ml",
+    network="none",
+) as sbx:
+    out = sbx.exec("python3 -c 'import duckdb; print(duckdb.__version__)'")
+    print(out.stdout)
+```
+
+```bash
+# Verify locally in Docker, then deploy to the Future AGI platform (pass DATABASE_URL in .env.prod if using PostgreSQL)
+omega deploy --local-docker --name incident-triage-py --port 8787
+omega deploy --platform --name incident-triage-py --env-file .env.prod
+```
+
+</CodeGroup>
+
+## Path B: Port structured extraction directly to Omega TypeScript (`app.runJson`)
+
+When you want durable workflows, approval gates, and multi-agent societies in one TypeScript runtime, `app.runJson` validates model output against JSON Schema and automatically runs a targeted repair turn if a field fails validation:
+
+<Tabs items={["Before (PydanticAI)", "After (Omega app.runJson)"]}>
+<Tab title="Before (PydanticAI)">
+
+```python
+from typing import Literal
+from pydantic import BaseModel
+from pydantic_ai import Agent
+
+class IncidentTriage(BaseModel):
+    severity: Literal["sev1", "sev2", "sev3"]
+    service: str
+    requires_page: bool
+    summary: str
+
+agent = Agent(
+    "openai:gpt-4o-mini",
+    output_type=IncidentTriage,
+    system_prompt="Classify the production alert strictly according to the schema.",
+)
+result = agent.run_sync(
+    "Alert: payments-api error rate jumped to 18.4% in us-east-1 for 4 minutes; checkout failures active."
+)
+print(result.output.model_dump())
+```
+
+</Tab>
+<Tab title="After (Omega app.runJson)">
+
+```ts
+import { agent, chatCompletionsModel, createOmega } from "@future-agi/omega-core";
+
+const openrouterMini = chatCompletionsModel({
+  id: "openrouter-gpt4o-mini",
+  baseUrl: "https://openrouter.ai/api/v1",
+  apiKey: process.env.OPENROUTER_API_KEY,
+  model: "openai/gpt-4o-mini",
+});
+
+const app = createOmega({
+  providers: [openrouterMini],
+  agents: [
+    agent({
+      id: "incident-classifier",
+      name: "incident-classifier",
+      instructions: "Classify the production alert strictly according to the output schema.",
+      model: openrouterMini.id,
+      output: {
+        type: "object",
+        required: ["severity", "service", "requiresPage", "summary"],
+        properties: {
+          severity: { type: "string", enum: ["sev1", "sev2", "sev3"] },
+          service: { type: "string" },
+          requiresPage: { type: "boolean" },
+          summary: { type: "string" },
+        },
+        additionalProperties: false,
+      },
+    }),
+  ],
+});
+
+const res = await app.runJson(
+  "incident-classifier",
+  "Alert: payments-api error rate jumped to 18.4% in us-east-1 for 4 minutes; checkout failures active."
+);
+console.log(res.value);
+```
+
+</Tab>
+</Tabs>
+
+### Example structured output (`app.runJson` with `openai/gpt-4o-mini`)
+
+```json
+{
+  "severity": "sev2",
+  "service": "payments-api",
+  "requiresPage": true,
+  "summary": "Error rate jumped to 18.4% in us-east-1 for 4 minutes; checkout failures active."
+}
+```
+
+Latency and token counts depend on the selected model and provider (read `res.usage` on the returned result when you want to log token usage).
+
+## Next steps
+
+<CardGroup cols={3}>
+<Card title="Deploy Any AI Agent" href="/docs/omega/guides/deploy-any-agent">
+Auto-detect Python and TypeScript agent repos, attach managed storage, and gate rollouts on evals.
+</Card>
+<Card title="Virtual MCP & Connectors" href="/docs/omega/guides/virtual-mcp-and-connectors">
+Catalogued enterprise connectors and custom MCP servers, BM25-IDF dynamic routing, and tenant-isolated Auth Vault in Python and TS.
+</Card>
+<Card title="AI Gateway & traceAI" href="/docs/omega/guides/ai-gateway-and-traceai">
+Route PydanticAI through the 45,677 RPS Go AI Gateway with zero-code OTLP tracing.
+</Card>
+</CardGroup>

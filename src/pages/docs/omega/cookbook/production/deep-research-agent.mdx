@@ -1,0 +1,158 @@
+---
+title: "Production Cookbook: Deep Research Agent"
+description: "Build a citation-grounded Deep Research Agent combining parallel tool fan-out, Grounded Observational Memory across sessions, structured executive briefs, and strict abstention."
+---
+
+## About
+
+Deep research agents fail when they either stuff 200K tokens of raw scraped pages into a single prompt (causing needle-in-a-haystack drops and high cost) or hallucinate citations when a source is missing. This cookbook pairs parallel read-only research tools with Omega's Zero-Vector-DB Governed Observational Memory (`resolveObservationalMemoryOptions`) and `app.runJson` structured report validation.
+
+<Mermaid chart={`flowchart LR
+  Q["Research Question"] --> FAN["Parallel Read-Only Source Fetchers (Docs / APIs / Internal KB)"]
+  FAN --> MEM["SqliteMemoryStore + Observational Memory (Bi-Temporal Source Provenance)"]
+  MEM --> RANK["BM25-IDF + Multi-Hop Conflict Resolution (factResolve: auto)"]
+  RANK --> SYNTH["app.runJson (Structured CitedReport Schema + strictAbstention)"]`} />
+
+## Complete runnable TypeScript implementation
+
+```ts
+import {
+  agent,
+  chatCompletionsModel,
+  createOmega,
+  resolveObservationalMemoryOptions,
+  SqliteMemoryStore,
+  tool,
+} from "@future-agi/omega-core";
+
+export interface SourceDocument {
+  id: string;
+  title: string;
+  publishedAt: string; // RFC 3339 with timezone for bi-temporal envelope
+  body: string;
+}
+
+export async function runDeepResearch(topic: string, corpus: SourceDocument[]) {
+  const om = resolveObservationalMemoryOptions({
+    enabled: true,
+    factResolve: "auto",
+    factResolveMode: "updates-and-conflicts",
+    sessionDigestMode: "always",
+    strictAbstention: true,
+  });
+
+  const store = await SqliteMemoryStore.open(".omega/deep-research.sqlite", {
+    ...om.storeOptions,
+    lexical: true,
+  });
+
+  // 1. Ingest primary sources with explicit source timestamps and provenance
+  for (const doc of corpus) {
+    await store.put({
+      scope: "workspace",
+      workspaceId: "research-desk",
+      kind: "semantic",
+      content: `[${doc.id}] ${doc.title}: ${doc.body}`,
+      tags: ["source", doc.id],
+      importance: 0.9,
+      metadata: { source: { docId: doc.id, timestamp: doc.publishedAt } },
+    });
+  }
+
+  // 2. Expose a read-only grounded search tool over the workspace memory store
+  const searchEvidence = tool({
+    name: "search_evidence",
+    description: "Search ingested research documents and return ranked passages with source IDs.",
+    annotations: { readOnly: true, risk: "low", approval: { mode: "never" } },
+    inputSchema: {
+      query: { type: "string", description: "Targeted sub-question or entity query" },
+      limit: { type: "number", description: "Number of passages to return (1-8)" },
+    },
+    execute: async ({ query, limit = 5 }: { query: string; limit?: number }) => {
+      const hits = await store.search({
+        text: query,
+        scopes: ["workspace"],
+        workspaceId: "research-desk",
+        limit: Math.min(Math.max(limit, 1), 8),
+      });
+      return hits.map((h) => ({
+        recordId: h.record.id,
+        score: Number(h.score.toFixed(2)),
+        reason: h.reason,
+        content: h.record.content,
+        publishedAt: (h.record.metadata?.source as { timestamp?: string } | undefined)?.timestamp ?? null,
+      }));
+    },
+  });
+
+  const provider = chatCompletionsModel({
+    id: "openrouter-gpt4o-mini",
+    baseUrl: "https://openrouter.ai/api/v1",
+    apiKey: process.env.OPENROUTER_API_KEY,
+    model: "openai/gpt-4o-mini",
+  });
+
+  const app = createOmega({
+    providers: [provider],
+    agents: [
+      agent({
+        id: "deep-researcher",
+        name: "Deep Researcher",
+        instructions:
+          "Call search_evidence for every sub-claim. Cite exact bracketed source IDs from retrieved evidence. If evidence conflicts across dates, state the newer finding and note what it superseded. If evidence is missing, put it in unansweredGaps instead of guessing.",
+        model: provider.id,
+        tools: [searchEvidence],
+        output: {
+          type: "object",
+          required: ["executiveSummary", "findings", "unansweredGaps"],
+          properties: {
+            executiveSummary: { type: "string" },
+            findings: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["claim", "sourceIds", "asOfDate"],
+                properties: {
+                  claim: { type: "string" },
+                  sourceIds: { type: "array", items: { type: "string" } },
+                  asOfDate: { type: "string" },
+                },
+              },
+            },
+            unansweredGaps: { type: "array", items: { type: "string" } },
+          },
+          additionalProperties: false,
+        },
+      }),
+    ],
+  });
+
+  try {
+    const report = await app.runJson("deep-researcher", topic, {
+      parallelToolCalls: true,
+      maxTurns: 8,
+    });
+    return report.value;
+  } finally {
+    await store.close();
+  }
+}
+```
+
+## Scaling to multi-agent wide research
+
+When a research brief spans 5+ independent domains (for example, market filings, GitHub repositories, pricing pages, and internal benchmarks), promote the single researcher into a parallel society with a dedicated fact-checker wave. See [Multi-Agent Society Research Team](/docs/omega/cookbook/production/multi-agent-society-research-team).
+
+## Next steps
+
+<CardGroup cols={3}>
+<Card title="Governed Memory Production Guide" href="/docs/omega/memory/production-guide">
+Tune factResolve, strictAbstention, and bi-temporal recall for long research histories.
+</Card>
+<Card title="Multi-Agent Society Research Team" href="/docs/omega/cookbook/production/multi-agent-society-research-team">
+Fan out research across parallel specialist agents with peer review.
+</Card>
+<Card title="Agents, Streaming & Structured Output" href="/docs/omega/guides/agents-streaming-structured-tools">
+Deep dive into app.runJson validation and parallel tool execution.
+</Card>
+</CardGroup>
