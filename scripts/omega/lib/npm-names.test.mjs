@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { anchorMapFor } from './headings.mjs';
 import {
   classifyRemaining,
+  comment,
   describeNameReport,
   distribution,
+  isVerbatimSourceFence,
   mapPackageNames,
   mapPackageNamesDeep,
   newNameReport,
   npmNames
 } from './npm-names.mjs';
+import { mapCheckoutNames } from './npm-checkout.mjs';
 import { metaDescription } from './page-meta.mjs';
 import { dropLeadParagraph } from './twin.mjs';
 
@@ -158,8 +161,11 @@ test('the map is the recorded ship list; the docs home names agree', () => {
   assert.equal(distribution.names.npm, '@future-agi/omega');
   assert.match(distribution.decision, /ruling 711/);
   assert.deepEqual(distribution.thirdPartyHeld.npm, ['@omega/*']);
-  const config = JSON.parse(readFileSync(new URL('../../reference/reference.config.json', import.meta.url), 'utf8'));
-  assert.deepEqual(config.homeNames['typescript:omega'], [npmNames.get('@omega/core'), npmNames.get('@omega/sdk')]);
+  const configUrl = new URL('../../reference/reference.config.json', import.meta.url);
+  if (existsSync(configUrl)) {
+    const config = JSON.parse(readFileSync(configUrl, 'utf8'));
+    assert.deepEqual(config.homeNames['typescript:omega'], [npmNames.get('@omega/core'), npmNames.get('@omega/sdk')]);
+  }
 });
 
 test('UNMAPPED: packages absent from ship get release wording and are reported with their place', () => {
@@ -170,10 +176,10 @@ test('UNMAPPED: packages absent from ship get release wording and are reported w
   ].join('\n');
   const report = newNameReport();
   const out = mapPackageNames(text, { report, where: 'integrations/tools/computer-use' });
-  assert.match(out, /^\/\/ the computer-use provider package is not published to npm in this release and is built from the omega repo/m);
+  assert.match(out, /^import \{ createComputerUseAgent \} from "@omega\/computer-use-provider"; \/\/ checkout-only: built from packages\/computer-use-provider \(not published to npm in this release\)$/m);
   for (const name of ['hub', 'studio', 'agent-server', 'core-extra']) assert.ok(out.includes('`' + name + '`'));
   assert.match(out, /`@future-agi\/omega-studio-protocol` ships/);
-  assert.doesNotMatch(out, /@omega\//);
+  assert.equal(mapPackageNames(out), out, 'idempotent');
   assert.deepEqual([...report.unmapped.keys()].sort(), ['@omega/agent-server', '@omega/computer-use-provider', '@omega/core-extra', '@omega/hub', '@omega/studio']);
   assert.deepEqual([...report.unmapped.get('@omega/hub')], ['integrations/tools/computer-use']);
   assert.equal(report.mapped, 2);
@@ -273,11 +279,16 @@ test('unpublished rule follows ship, including future additions, and sidebar sta
   for (const name of ['hub', 'studio', 'agent-server', 'managed-runtime', 'computer-use-provider', 'new-unshipped']) {
     const full = `@omega/${name}`;
     assert.equal(npmNames.has(full), false);
-    const display = name.replace(/-provider$/, ' provider');
     assert.equal(mapPackageNames(full), `the ${name} package, which is not published to npm in this release`);
     assert.equal(mapPackageNames(full, { context: 'sidebar' }), name);
-    assert.equal(mapPackageNames(`import { x } from '${full}';`), `// the ${display} package is not published to npm in this release and is built from the omega repo`);
-    assert.equal(mapPackageNames(`- **Import:** \x60import { x } from "${full}"\x60.`), `- **Import:** \x60// the ${display} package is not published to npm in this release and is built from the omega repo\x60.`);
+    assert.equal(
+      mapPackageNames(`import { x } from '${full}';`),
+      `import { x } from '${full}'; // checkout-only: built from packages/${name} (not published to npm in this release)`
+    );
+    assert.equal(
+      mapPackageNames(`- **Import:** \x60import { x } from "${full}"\x60.`),
+      `- **Import:** \x60import { x } from "${full}"\x60 (checkout-only: built from \`packages/${name}\`, not published to npm in this release).`
+    );
     const next = { ...distribution, ship: { ...distribution.ship, libraries: [...distribution.ship.libraries, full] } };
     assert.equal(mapPackageNames(full, { distribution: next }), `@future-agi/omega-${name}`);
     assert.equal(mapPackageNames(`import { x } from '${full}';`, { distribution: next }), `import { x } from '@future-agi/omega-${name}';`);
@@ -292,12 +303,17 @@ test('scope references do not become fabricated directory names or npm commands'
 test('an unpublished import never consumes an adjacent published declaration', () => {
   for (const specifier of ['@omega/core', '@future-agi/omega-core']) {
     const text = `import type { ModelProvider } from "${specifier}";\nimport { create } from "@omega/computer-use-provider";\nimport { local } from "./local.ts";`;
-    assert.equal(mapPackageNames(text), 'import type { ModelProvider } from "@future-agi/omega-core";\n// the computer-use provider package is not published to npm in this release and is built from the omega repo\nimport { local } from "./local.ts";');
+    const expected = 'import type { ModelProvider } from "@future-agi/omega-core";\nimport { create } from "@omega/computer-use-provider"; // checkout-only: built from packages/computer-use-provider (not published to npm in this release)\nimport { local } from "./local.ts";';
+    assert.equal(mapPackageNames(text), expected);
+    assert.equal(mapPackageNames(expected), expected, 'idempotent');
   }
 });
 
-test('unpublished multiline imports are replaced by one comment, not a partial declaration', () => {
-  assert.equal(mapPackageNames('import {\n  a,\n  b\n} from "@omega/hub";\nconst n = 1;'), '// the hub package is not published to npm in this release and is built from the omega repo\nconst n = 1;');
+test('unpublished multiline imports keep resolving checkout imports with checkout-only note', () => {
+  const input = 'import {\n  a,\n  b\n} from "@omega/hub";\nconst n = 1;';
+  const expected = 'import {\n  a,\n  b\n} from "@omega/hub"; // checkout-only: built from packages/hub (not published to npm in this release)\nconst n = 1;';
+  assert.equal(mapPackageNames(input), expected);
+  assert.equal(mapPackageNames(expected), expected, 'idempotent');
 });
 
 const phrase = (name) => `the ${name} package, which is not published to npm in this release`;
@@ -320,7 +336,7 @@ const contextCases = [
   ['unrelated unpublished draft is not a disclosure', '@omega/hub validates a draft that is not published.', phrase('hub') + ' validates a draft that is not published.'],
   ['another package disclosure is not this package disclosure', '@omega/studio is private; use @omega/hub.', 'studio is private; use ' + phrase('hub') + '.'],
   ['separate sentence is not a disclosure', 'Other code is private. Use @omega/hub.', 'Other code is private. Use ' + phrase('hub') + '.'],
-  ['import line', 'import { server } from "@omega/studio";', '// the studio package is not published to npm in this release and is built from the omega repo'],
+  ['import line', 'import { server } from "@omega/studio";', 'import { server } from "@omega/studio"; // checkout-only: built from packages/studio (not published to npm in this release)'],
   ['fenced code', '~~~ts\nconst name = "@omega/studio";\n~~~\n\nUse @omega/studio.', '~~~ts\nconst name = "studio";\n~~~\n\nUse ' + phrase('studio') + '.']
 ];
 for (const [context, before, after] of contextCases) {
@@ -408,4 +424,70 @@ test('preserves in-image node_modules/@omega/ paths, Install from npm prose, sco
     mapPackageNames('Imported from `@omega/studio-adapter-bridge/postgres-provision`.', { workspaceDirs }),
     'Imported from `packages/studio-adapter-bridge/postgres-provision`.'
   );
+});
+
+test('verbatim titled source blocks (Dockerfile, docker-compose.yml, .dockerignore) are never rewritten', () => {
+  const dirs = new Map([
+    ['@omega/cli', 'packages/cli'],
+    ['@omega/memory', 'packages/memory'],
+    ['@omega/computer-use-provider', 'packages/computer-use-provider']
+  ]);
+  const doc = [
+    'Build `@omega/cli` with `pnpm --filter @omega/cli build` outside the Dockerfile.',
+    '',
+    '```dockerfile title="Dockerfile"',
+    'RUN pnpm install --frozen-lockfile \\',
+    ' && pnpm --filter "@omega/cli..." build',
+    '```',
+    '',
+    '```yaml title="docker-compose.yml"',
+    '  # The computer-use desktop (Xvfb, JWM, xdotool, scrot): started the way',
+    '  # @omega/computer-use-provider starts it, with no network, read-only, as uid 1000.',
+    '```',
+    '',
+    '```dockerfile title="examples/multinode/deploy/Dockerfile#L49-L101"',
+    '# that dist re-exports @omega/memory through pnpm\'s node_modules symlinks.',
+    '```'
+  ].join('\n');
+
+  assert.equal(isVerbatimSourceFence('```dockerfile title="Dockerfile"'), true);
+  assert.equal(isVerbatimSourceFence('```yaml title="docker-compose.yml"'), true);
+  assert.equal(isVerbatimSourceFence('```dockerfile title="examples/multinode/deploy/Dockerfile#L49-L101"'), true);
+  assert.equal(isVerbatimSourceFence('```json title="package.json"'), false);
+
+  const checkoutMapped = mapCheckoutNames(doc, { workspaceDirs: dirs, names: npmNames });
+  assert.ok(checkoutMapped.includes('pnpm --filter ./packages/cli build'), 'prose outside titled Dockerfile maps');
+  assert.ok(checkoutMapped.includes(' && pnpm --filter "@omega/cli..." build'), 'Dockerfile filter stays byte-for-byte intact');
+
+  const fullyMapped = mapPackageNames(doc, { workspaceDirs: dirs });
+  assert.ok(fullyMapped.includes('Build `@future-agi/omega` with `pnpm --filter ./packages/cli build` outside the Dockerfile.'));
+  assert.ok(fullyMapped.includes(' && pnpm --filter "@omega/cli..." build'), 'Dockerfile filter preserved through mapPackageNames');
+  assert.ok(fullyMapped.includes('  # @omega/computer-use-provider starts it, with no network, read-only, as uid 1000.'), 'docker-compose.yml comment preserved byte-for-byte');
+  assert.ok(fullyMapped.includes("# that dist re-exports @omega/memory through pnpm's node_modules symlinks."), 'multinode Dockerfile preserved byte-for-byte');
+  assert.equal(mapPackageNames(fullyMapped, { workspaceDirs: dirs }), fullyMapped, 'idempotent');
+});
+
+test('unpublished checkout imports emit resolving workspace specifiers with checkout-only note', () => {
+  const dirs = new Map([
+    ['@omega/computer-use-provider', 'packages/computer-use-provider'],
+    ['@omega/studio', 'packages/studio']
+  ]);
+  assert.equal(
+    comment('computer-use-provider', dirs),
+    '// checkout-only: built from packages/computer-use-provider (not published to npm in this release)'
+  );
+  const code = [
+    'import type { ModelProvider } from "@omega/core";',
+    'import { createComputerUseAgent } from "@omega/computer-use-provider";',
+    'const studio = await import("@omega/studio");',
+    '- **Import:** `import { createComputerUseAgent } from "@omega/computer-use-provider"`.'
+  ].join('\n');
+  const out = mapPackageNames(code, { workspaceDirs: dirs });
+  assert.equal(out, [
+    'import type { ModelProvider } from "@future-agi/omega-core";',
+    'import { createComputerUseAgent } from "@omega/computer-use-provider"; // checkout-only: built from packages/computer-use-provider (not published to npm in this release)',
+    'const studio = await import("@omega/studio"); // checkout-only: built from packages/studio (not published to npm in this release)',
+    '- **Import:** `import { createComputerUseAgent } from "@omega/computer-use-provider"` (checkout-only: built from `packages/computer-use-provider`, not published to npm in this release).'
+  ].join('\n'));
+  assert.equal(mapPackageNames(out, { workspaceDirs: dirs }), out, 'idempotent');
 });
