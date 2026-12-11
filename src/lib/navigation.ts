@@ -979,6 +979,9 @@ export const tabNavigation: NavTab[] = [
               { title: 'Add sources', href: '/docs/environments/guides/add-sources' },
               { title: 'Add evaluations', href: '/docs/environments/guides/add-evaluations' },
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
+              { title: 'Watch a run live', href: '/docs/environments/guides/watch-a-run-live' },
+              { title: 'Stop and retry a run', href: '/docs/environments/guides/stop-and-retry-a-run' },
+              { title: 'Share a run', href: '/docs/environments/guides/share-a-run' },
               { title: 'Check run readiness', href: '/docs/environments/guides/check-run-readiness' },
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
               { title: 'Run outbound calls and voicemail cases', href: '/docs/environments/guides/outbound-voice' },
@@ -1665,6 +1668,24 @@ export const tabNavigation: NavTab[] = [
               { title: 'Cancel Execution', href: '/docs/api/test-executions/cancelexecution' },
               { title: 'Rerun Calls', href: '/docs/api/test-executions/reruncalls' },
               { title: 'Get Call Details', href: '/docs/api/test-executions/getcallexecutiondetails' },
+            ]
+          },
+          {
+            title: 'Simulation Live View',
+            items: [
+              { title: 'Get Live Run Snapshot', href: '/docs/api/live-view/get-live-run-snapshot' },
+              { title: 'List Live Run Events', href: '/docs/api/live-view/list-live-run-events' },
+              { title: 'Get Live Trial Evidence', href: '/docs/api/live-view/get-live-trial-evidence' },
+              { title: 'Stream Live Run Events', href: '/docs/api/live-view/stream-live-run-events' },
+              { title: 'Get Run Cost', href: '/docs/api/live-view/get-run-cost' },
+              { title: 'Get Resume Plan', href: '/docs/api/live-view/get-resume-plan' },
+              { title: 'Find Submitted Run', href: '/docs/api/live-view/find-submitted-run' },
+              { title: 'Get Run Share Link', href: '/docs/api/live-view/get-run-share-link' },
+              { title: 'Create Run Share Link', href: '/docs/api/live-view/create-run-share-link' },
+              { title: 'Revoke Run Share Link', href: '/docs/api/live-view/revoke-run-share-link' },
+              { title: 'Get Shared Run Report', href: '/docs/api/live-view/get-shared-run-report' },
+              { title: 'Create Run Group', href: '/docs/api/live-view/create-run-group' },
+              { title: 'Get Run Group', href: '/docs/api/live-view/get-run-group' },
             ]
           },
           {
