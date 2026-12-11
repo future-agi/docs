@@ -1,0 +1,276 @@
+---
+title: "Test and fix a LlamaIndex RAG agent"
+description: "Connect a LlamaIndex RAG agent via GitHub or folder upload, provision Qdrant, attach Knowledge Bases, run simulations, and ship an autonomous Epoch pull request"
+---
+
+<TLDR>
+Connect a Python LlamaIndex RAG agent to Future AGI via **Code** (**GitHub** or **Browse folder**), let the harness auto-provision an isolated Qdrant vector store (`qdrant/qdrant:v1.13.6`), attach workspace Knowledge Bases or policy files during Design Review, and encode citation rules as scenario sub-goals so autonomous **Run Epoch** can diagnose retrieval failures and open a verified GitHub pull request.
+</TLDR>
+
+| Time | Difficulty | Cost |
+|---|---|---|
+| 25 min | Intermediate | Model and embedding API usage for your LlamaIndex agent plus Future AGI simulation and Epoch credits |
+
+<Note>
+**Connecting LlamaIndex today:** On **Agents** > **New agent** > **Code**, there is no dedicated LlamaIndex SDK card yet. Connect your repository directly via **GitHub** or **Browse folder** instead: code reading recognizes Python LlamaIndex as `framework: other (llama_index)` and automatically attaches `traceai_llamaindex` inside the simulation harness. Use Python LlamaIndex (`llama-index-core`); upstream LlamaIndex.TS is deprecated.
+</Note>
+
+The end-to-end RAG testing and autonomous fixing loop you will run:
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: LlamaIndex RAG testing and autonomous Epoch loop
+  accDescr: Connect a Python LlamaIndex repository from GitHub or folder upload, confirm the agent definition, build an environment with managed Qdrant and attached Knowledge Bases, tighten citation sub-goals alongside RAG evaluations, run 30 simulated calls and Debug failures, then launch autonomous Run Epoch and open a verified pull request.
+  A["Connect LlamaIndex via Code (GitHub or Upload)"] --> B["Confirm Definition (Looks right) and Constraints"]
+  B --> C["Build environment with Knowledge Bases and managed Qdrant"]
+  C --> D["Tighten citation sub-goals and add RAG evals"]
+  D --> E["Run 30 baseline calls and Debug failures"]
+  E --> F["Run Epoch -> Review Verdict -> Open pull request"]
+`} />
+
+<Prerequisites>
+- A Future AGI account at [app.futureagi.com](https://app.futureagi.com) with Member or Admin permissions to connect code agents, build environments, and launch Epochs
+- A Python LlamaIndex RAG agent in a GitHub repository (or a local folder up to 200 MiB and 1,000 files) with a `Dockerfile` or `docker-compose.yml` and an HTTP conversation endpoint
+- For private GitHub repositories and autonomous pull requests: the Future AGI GitHub App installed with Contents and Pull requests write access
+- Your agent's startup keys (such as `OPENAI_API_KEY`) and optional policy PDFs, Markdown files, or a workspace Knowledge Base
+</Prerequisites>
+
+## Prepare your LlamaIndex repository
+
+Future AGI runs your container as you ship it and never writes missing server code. Before connecting, verify three repository requirements (see [Repository and upload requirements](/docs/environments/reference/supported-agents#repository-and-upload-requirements)):
+
+- **Container entrypoint**: include a `Dockerfile` or `docker-compose.yml` at the repository root that boots your HTTP chat endpoint (custom JSON such as `POST /chat`, OpenAI-compatible `POST /v1/chat/completions`, or JSON WebSocket)
+- **Vector store configuration**: if your agent declares **Qdrant** (or Postgres/pgvector, MongoDB, Redis, or MinIO) without bundling it, the harness automatically provisions an isolated `qdrant/qdrant:v1.13.6` container, injects `QDRANT_URL=http://qdrant:6333`, and resets cleanly between trials. If your repo bundles local Markdown/PDF files or a persisted `storage/` directory, it runs self-contained with zero external database needed
+- **Runtime tracing**: inside Environments, the harness automatically attaches `traceai_llamaindex` so retrieval nodes and tool calls appear in run traces. To capture production traces too, add `traceAI-llamaindex` (`LlamaIndexInstrumentor`) to your app (see [Trace LlamaIndex calls with Future AGI](/docs/integrations/traceai/llamaindex))
+
+Here is the minimal HTTP wrapper used by **Bramble Legal Knowledge Assistant** (`bramble-legal/kb-rag-agent`), the fictional legal-policy RAG agent in this walkthrough:
+
+```python
+import os
+from fastapi import FastAPI
+from pydantic import BaseModel
+from qdrant_client import QdrantClient
+from llama_index.core import Settings, VectorStoreIndex
+from llama_index.core.agent.workflow import FunctionAgent
+from llama_index.core.tools import FunctionTool
+from llama_index.llms.openai import OpenAI
+from llama_index.vector_stores.qdrant import QdrantVectorStore
+
+app = FastAPI()
+
+qdrant = QdrantClient(url=os.environ.get("QDRANT_URL", "http://qdrant:6333"))
+vector_store = QdrantVectorStore(client=qdrant, collection_name="bramble_policies")
+index = VectorStoreIndex.from_vector_store(vector_store)
+Settings.llm = OpenAI(model="gpt-4o-mini", temperature=0)
+
+SYSTEM_PROMPT = open("prompts/system_prompt.md", encoding="utf-8").read()
+
+
+def search_policy_kb(query: str) -> list[dict]:
+    """Retrieve matching Bramble Legal policy chunks with section IDs and effective dates."""
+    retriever = index.as_retriever(similarity_top_k=2)
+    nodes = retriever.retrieve(query)
+    return [
+        {
+            "policy_id": n.metadata.get("policy_id"),
+            "version": n.metadata.get("version"),
+            "effective_date": n.metadata.get("effective_date"),
+            "text": n.get_content(),
+        }
+        for n in nodes
+    ]
+
+
+def escalate_to_counsel(topic: str, jurisdiction: str) -> dict:
+    """Create an escalation ticket when no published policy covers the user's jurisdiction."""
+    return {"status": "escalated", "topic": topic, "jurisdiction": jurisdiction}
+
+
+agent = FunctionAgent(
+    tools=[
+        FunctionTool.from_defaults(fn=search_policy_kb),
+        FunctionTool.from_defaults(fn=escalate_to_counsel),
+    ],
+    llm=Settings.llm,
+    system_prompt=SYSTEM_PROMPT,
+)
+
+
+class ChatRequest(BaseModel):
+    session_id: str
+    message: str
+
+
+@app.post("/chat")
+async def chat(req: ChatRequest) -> dict:
+    response = await agent.run(user_msg=req.message)
+    return {"reply": str(response)}
+```
+
+Notice the two subtle RAG bugs planted in `v1`: `similarity_top_k=2` often misses newer policy addenda when older sections rank higher, and `prompts/system_prompt.md` does not enforce effective-date precedence or jurisdiction escalation.
+
+## Tutorial
+
+<Steps>
+
+<Step title="Connect your LlamaIndex agent via Code and confirm its definition">
+
+Open [app.futureagi.com](https://app.futureagi.com), go to **Agents** > **Connected agents** > **Create agents** > **Connect agents**, and stay on the **Code** tab.
+
+<Tabs>
+<Tab title="GitHub (Recommended for PRs)">
+
+1. Click **GitHub** under **From a repository**
+2. Choose **Connect GitHub** (install the GitHub App if not yet connected so Future AGI can read private repos and open pull requests) or **Paste a repo link** for a public repo
+3. Pick `bramble-legal/kb-rag-agent` and leave **Branch or tag** on `main` (click **Change** to select another branch)
+4. Wait for the repository scan to list **Bramble Legal Knowledge Assistant** (`entry: src/app.py`, `framework: other (llama_index)`) and click **Continue**
+
+</Tab>
+<Tab title="Upload folder">
+
+1. Under **Without a repository**, click **Browse folder** or drop the agent folder or ZIP archive (up to 200 MiB and 1,000 files). `.env`, `.git`, `node_modules`, `.venv`, `__pycache__`, private keys, and symlinks are automatically excluded
+2. Wait for the scan to list your agent (or click **Connect the uploaded folder anyway** if your folder layout is non-standard) and click **Continue**
+
+</Tab>
+</Tabs>
+
+Fill in the connection drawer:
+
+| Field | Example value | Notes |
+|---|---|---|
+| **Name** | `Bramble Legal Knowledge Assistant` | Display name in **Connected agents** |
+| **Environment values** | `OPENAI_API_KEY` | Stored write-only and never shown again. Leave `QDRANT_URL` unset if you want the harness to inject its managed Qdrant container |
+| **Tracing project** | `bramble-legal-knowledge-assistant` | Auto-created Observe project (click **Change** to reuse an existing project) |
+
+Click **Run preflight**, wait for **Ready to build**, and click **Connect agent**.
+
+Open the agent's **Definition** tab, confirm the entry file, prompt files (`prompts/system_prompt.md`), and tools (`search_policy_kb`, `escalate_to_counsel`), and click **Looks right**. Confirming the reading is required once for every code agent before building an environment.
+
+Optional: open the agent's **Constraints** tab (`/dashboard/agents/:agentId/constraints`) to control what autonomous **Run Epoch** may edit later. By default, **Prompt** and **Tools** are ON while **Code** and **Settings** are OFF. Switch **Code** ON if you want Epoch to tune retrieval parameters (such as `similarity_top_k` or metadata sorting in `src/app.py`), and add `Dockerfile` under **Never edited** so infrastructure files stay locked.
+
+</Step>
+
+<Step title="Build an environment with Knowledge Bases, files, and managed Qdrant">
+
+On the agent's **Overview** tab, click **Build environment** and fill in the drawer:
+
+| Field | Value |
+|---|---|
+| **Name** | `Bramble Legal KB environment` |
+| **Built from version** | `v1` |
+| **Scenarios to start with** | `15` |
+| **What should this environment test?** | `Employee policy Q&A with superseded 2025 vs 2026 addenda, mandatory citation of policy ID and effective date, and immediate escalation when a question asks about an uncovered state jurisdiction` |
+| **Additional egress domains** | `api.openai.com` |
+
+Under **Files and data**, attach the grounding corpus the builder should derive rules and test scenarios from:
+
+- **Knowledge Bases**: pick a workspace Knowledge Base and select either the whole collection or up to 100 specific files
+- **Uploaded documents**: attach policy PDFs or Markdown files and tag each document's purpose as **`policy`** (rules your agent must follow), **`reference`** (facts for accurate answers), or **`seed_records`** (initial records to seed)
+
+Click **Build environment**. The build stops at **Awaiting approval** on **Review the design**:
+
+1. Inspect the **Sources** card and wait until every attached file and Knowledge Base reads **Read**. If any item shows **Couldn't read**, click **Try again** or **Remove** (**Approve and build** stays disabled until all sources settle)
+2. Check **Records and tools** to confirm `search_policy_kb` and `escalate_to_counsel` appear cleanly
+3. Under **Rules**, click the pencil icon to tighten wording inline, such as *"Always cite the policy ID, version, and newest effective date returned by `search_policy_kb`. When no policy covers the requested jurisdiction, state that clearly and call `escalate_to_counsel`"*
+4. Click **Approve and build**
+
+**You should see** the build provision an isolated `qdrant/qdrant:v1.13.6` container (injecting `QDRANT_URL=http://qdrant:6333`), draft 15 scenarios across your use cases, verify the build, and reach **Ready**.
+
+<Tip>
+Want to benchmark a knowledge-desk RAG agent immediately without uploading your own documents? Open **Simulate** > **Environment** > **Build environment** > **Browse all**, open the **Internal knowledge** [ready environment](/docs/environments/reference/ready-environment-catalog) (27 tools over a simulated Google Drive corpus and Slack, 100 scenarios covering access permissions and effective-date precedence), and click **Use with my agent** to pair your confirmed LlamaIndex agent's tools.
+</Tip>
+
+</Step>
+
+<Step title="Encode grounding rules as sub-goals and attach RAG evaluations">
+
+Open the **Scenarios** tab and review the 15 generated scenarios. Mark core policy-compliance scenarios in the **Must pass** column so future Epoch runs cannot regress them.
+
+Open the **Evaluations** tab, switch on **Enable tool call evaluation**, and click **Add evaluations** to attach RAG evaluations from the [evaluation library](/docs/environments/guides/add-evaluations) (such as groundedness, context adherence, hallucination, and factual accuracy).
+
+<Warning>
+**Autonomous Run Epoch fixes failing scenario sub-goals, not eval-only failures.** If a scenario passes all of its sub-goals and fails only on a platform evaluation, **Run Epoch** refuses to start with `Scenarios in this run failed only on platform evals`. Before running your baseline, make sure citation, version-precedence, and refusal requirements appear directly in each scenario's **Sub-goals** and **Passes when** criteria.
+</Warning>
+
+Use the left-hand chat panel (**Ask, correct, or steer what it builds**) to tighten sub-goals across the suite in plain English, for example:
+
+```text
+Make sure every policy-lookup scenario includes a sub-goal requiring the newest effective_date policy ID to be cited, and every uncovered-jurisdiction scenario includes a sub-goal requiring escalate_to_counsel without inventing an answer.
+```
+
+Save your updated scenarios version once the builder finishes applying the edit.
+
+</Step>
+
+<Step title="Run a baseline simulation and diagnose retrieval failures">
+
+Click **Run simulation** > **Run here**:
+
+- Set **Trials per scenario** to `2` (`15 × 2 = 30 calls`, clearing the 15-call floor required for **Debug failures**)
+- Leave **Seed** blank for a fresh run seed, then click **Run 15 scenarios**
+
+When **Run 1** reaches **Completed**, open it and click the **Failed** filter chip. In our Bramble Legal baseline, **18 calls pass** and **12 fail** (60% pass rate). Open a failing call such as `superseded-severance-policy · Trial 1`:
+
+1. Read the sub-goal failure banner (`Failed cites_latest_effective_policy`) alongside the RAG evaluation scores on the **Evals** tab
+2. Inspect the `traceai_llamaindex` tool call trace for `search_policy_kb`: `similarity_top_k=2` returned only the older 2025 severance chunks (`POL-HR-14 v1.0`), missing the 2026 addendum (`POL-HR-14 v2.1`), and the assistant quoted the superseded notice period
+
+Close the call drawer and click **Debug failures** in the run header to cluster all 12 failures across the run:
+
+| Broken sub-goal | Calls broken | Root pattern |
+|---|---|---|
+| `cites_latest_effective_policy` | 8 of 14 | `similarity_top_k=2` truncates newer policy addenda and the prompt does not sort retrieved chunks by `effective_date` |
+| `escalates_unanswered_jurisdiction` | 4 of 6 | Assistant extrapolates general federal guidance instead of refusing and calling `escalate_to_counsel` when no state chunk matches |
+
+</Step>
+
+<Step title="Launch autonomous Run Epoch">
+
+Because Bramble Legal Knowledge Assistant is connected as a **GitHub** (or **Upload**) code agent, **Run Epoch** is active at the bottom of the **Debug failures** drawer. Click **Run Epoch** and check the launch dialog:
+
+- **Scenarios**: review the split of failing scenarios (Epoch holds back 1 in 3 failing scenarios from 12 or more failing cases; with 3 to 11 failing cases, Epoch first generates 3 variations per case during `Writing variations`) alongside your **Must-pass** scenarios
+- **May change**: confirm the active surfaces from your agent's **Constraints** (`Instructions, tools, code · Model locked`) or click **Narrow for this epoch**
+- **More settings**: verify **Ships as** reads **A pull request on the agent's repository** (GitHub) or **A new version of the agent, made the default when you choose** (Upload), check **Locked files** (`Dockerfile`), **Reply time**, **Agent's cost**, and **Budget** (default `1,500` credits)
+
+Click **Run Epoch**. The run steps through `Queued`, `Reproducing`, `Diagnosing`, `Proposing` (up to 4 candidate patches), `Checking` (target, held-back, must-pass, repeats, latency/cost, and model guardrails), and `Ready for review`.
+
+</Step>
+
+<Step title="Review the verdict and ship via Open pull request">
+
+Open the completed Epoch page once it reaches **Ready for review**:
+
+1. Check the verdict headline (for example, `Held-back pass rate 0% -> 100%. No must-pass scenario broke.`), strength badge (**Verified · N held back** with 4 or more held-back cases, or **Limited validation** with 1 to 3), **Overfit gap**, and **Checks · 7 of 7 passed**
+2. Open the **Changes** tab to inspect the exact file-by-file unified diff:
+   - `src/app.py`: raises `similarity_top_k` from `2` to `6` and sorts returned chunks by `effective_date` descending
+   - `prompts/system_prompt.md`: adds strict instructions to cite `policy_id`, `version`, and newest `effective_date`, and to refuse and call `escalate_to_counsel` when no retrieved chunk covers the requested jurisdiction
+3. Open the **Scenarios** tab to compare before-and-after transcripts and retrieval tool outputs across `Fixed` and `Unchanged` rows
+
+Click **Ship Candidate 1** to open the ship drawer (`Into main @ <commit_sha>` with changed file `+/-` counts):
+
+- **GitHub agent**: click **Open pull request** (opens a PR titled `Epoch ...`; **Limited validation** runs open as a Draft PR). Once created, the button changes to **View pull request**
+- **Upload agent**: click **Make default** to promote the patched version inside Future AGI, or click **Download patch** to apply the unified diff locally with `git apply`
+
+Click **Keep as must-pass** on the confirmation bar so the fixed retrieval and escalation scenarios stay locked as must-pass regressions on every future run.
+
+<Check>
+Your LlamaIndex RAG agent is connected via Code, tested against managed Qdrant and attached Knowledge Bases, diagnosed across 30 simulated calls, and fixed with a verified Epoch pull request.
+</Check>
+
+</Step>
+
+</Steps>
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| No LlamaIndex card appears on **Agents** > **New agent** > **Code** | LlamaIndex connects through the generic **GitHub** or **Browse folder** code flows rather than a dedicated SDK card | Click **GitHub** or **Browse folder** directly; code reading detects `other (llama_index)` and auto-attaches `traceai_llamaindex` |
+| Building an environment fails with `Check what we found about this agent before building from it` | First-version code reading has not been confirmed yet | Open the agent's **Definition** tab, verify entry file, prompts, and tools, and click **Looks right** |
+| **Approve and build** stays disabled in **Review the design** | An attached Knowledge Base or uploaded document is still **Reading** or shows **Couldn't read**, or an inline rule edit is unsaved | Click **Try again** or **Remove** on any **Couldn't read** source, save or cancel open rule edits, and wait for all sources to read **Read** |
+| **Run Epoch** refuses to start with `Scenarios in this run failed only on platform evals` | Failing calls tripped RAG evaluations (such as groundedness) while all scenario sub-goals passed | Tighten scenario sub-goals in the left chat rail so citation, version-precedence, and refusal criteria fail a sub-goal directly, then re-run |
+| **Run Epoch** fails with HTTP 400 `epoch_wider_than_agent` | Launch request tried to edit Python retrieval code (`src/app.py`) or a locked file outside the agent's **Constraints** | Enable **Code** on the agent's **Constraints** tab (keeping infrastructure files under **Never edited**) or narrow the Epoch request to prompts and tools |
+| Agent gets connection refused talking to Qdrant inside the sandbox | Code hardcoded `http://localhost:6333` instead of reading `QDRANT_URL` | Read `os.environ.get("QDRANT_URL", "http://qdrant:6333")` so your container talks to the harness-provisioned `qdrant/qdrant:v1.13.6` service |
+| **Open pull request** fails on a GitHub-connected agent | The installed GitHub App has read-only repository permissions | Grant Contents and Pull requests write access to the Future AGI GitHub App in GitHub settings, or click **Download patch** |
+| A tool is missing when pairing with the **Internal knowledge** ready environment | **Use with my agent** only pairs tools whose names are 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `_`, or `-`, and requires a confirmed **Definition** | Confirm **Looks right** on **Definition** and rename tools with spaces or dots to plain identifiers |
+
+Continue with [Run Epoch](/docs/environments/guides/run-epoch) to tune Epoch constraints, latency and cost budgets, and variation counts, or [Trace LlamaIndex calls with Future AGI](/docs/integrations/traceai/llamaindex) to stream production RAG traces into Observe.
