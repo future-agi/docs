@@ -57,3 +57,51 @@ test('computer-use docs emit resolving checkout imports instead of broken commen
     assert.doesNotMatch(txt, /\/\/ the computer-use provider package is not published to npm in this release and is built from the omega repo/, `${rel}: no comment-only import deletion`);
   }
 });
+
+test('no Omega doc references missing /videos/ assets or duplicate mcp-endpoint approval headings', () => {
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const rel = path.relative(ROOT, file);
+    const text = fs.readFileSync(file, 'utf8');
+    for (const m of text.matchAll(/<source\s+src="(\/videos\/[^"]+)"/g)) {
+      const asset = path.join(ROOT, 'public', m[1].replace(/^\//, ''));
+      assert.ok(fs.existsSync(asset), `${rel}: missing video asset ${m[1]}`);
+    }
+  }
+  const mcp = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/mcp-endpoint.mdx'), 'utf8');
+  const matches = mcp.match(/^## Answer an approval: accept, decline or cancel$/gm) || [];
+  assert.equal(matches.length, 1, 'mcp-endpoint.mdx must have exactly one approval heading');
+});
+
+test('tools index links google-workspace, serpapi-and-serper and wikipedia-arxiv, and every tool page it names exists', () => {
+  const idx = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/tools/index.mdx'), 'utf8');
+  for (const slug of ['google-workspace', 'serpapi-and-serper', 'wikipedia-arxiv', 'slack', 'stripe', 'artifact-service', 'remote-mcp-console']) {
+    assert.ok(idx.includes(`/docs/omega/integrations/tools/${slug}"`), `tools index links ${slug}`);
+    assert.ok(fs.existsSync(path.join(OMEGA_DIR, `integrations/tools/${slug}.mdx`)), `tools page exists: ${slug}`);
+  }
+});
+
+test('deploy pages document the published omega-client package, cite the public tag and keep image tags at 1.0.1', () => {
+  const read = (rel) => fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+  for (const rel of ['deploy/overview.mdx', 'deploy/connect-from-python.mdx']) {
+    assert.doesNotMatch(read(rel), /not a published (Python )?package|not as a published package/i, `${rel}: stale unpublished-package claim`);
+  }
+  assert.match(read('deploy/overview.mdx'), /pip install omega-client/, 'overview documents pip install omega-client');
+  assert.match(read('deploy/connect-from-python.mdx'), /pip install omega-client/, 'connect-from-python documents pip install omega-client');
+  for (const [rel, sha] of [['deploy/metrics.mdx', '9593e180'], ['deploy/custom-routes-reference.mdx', '9593e180'], ['deploy/deployment-operations.mdx', '6fb08253']]) {
+    assert.ok(!read(rel).includes(sha), `${rel}: stale commit ref ${sha}`);
+  }
+  const docker = read('deploy/docker.mdx');
+  assert.doesNotMatch(docker, /1\.0\.0/, 'docker.mdx: no stale 1.0.0 image or version refs');
+  const runtimes = read('deploy/run-the-image-runtimes.mdx');
+  assert.match(runtimes, /`omega-serve-runtime:local` is a local tag, not a published image/, 'run-the-image-runtimes separates the local runtime image');
+  assert.match(runtimes, /ghcr\.io\/future-agi\/omega-\*/, 'run-the-image-runtimes names the published ghcr.io/future-agi/omega-* images');
+});
+
+test('framework labels match the code catalogue and the deployments API lists scaling, runs and source/github', () => {
+  const fw = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/frameworks/index.mdx'), 'utf8');
+  assert.doesNotMatch(fw, /Runtime-child verified|Adapter guide available/, 'frameworks/index: labels not backed by the code');
+  const api = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/deployments-api.mdx'), 'utf8');
+  for (const route of ['/workspace/deployments/{id}/scaling`', '/workspace/deployments/{id}/runs?', '/workspace/deployments/{id}/source/github`']) {
+    assert.ok(api.includes(route), `deployments-api lists ${route}`);
+  }
+});
