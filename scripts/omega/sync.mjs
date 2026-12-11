@@ -62,7 +62,7 @@ const OWNED = [
 ];
 
 function parseArgs(argv) {
-  const args = { check: false, keepTemp: false };
+  const args = { check: false, keepTemp: false, allowLockDrift: false };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     const value = () => {
@@ -75,6 +75,7 @@ function parseArgs(argv) {
     else if (flag === '--out-dir') args.outDir = value();
     else if (flag === '--pin') args.pin = value();
     else if (flag === '--check') args.check = true;
+    else if (flag === '--allow-lock-drift') args.allowLockDrift = true;
     else if (flag === '--keep-temp') args.keepTemp = true;
     else if (flag === '--help' || flag === '-h') args.help = true;
     else throw new Error(`unknown option ${flag} (see --help)`);
@@ -356,8 +357,12 @@ async function main() {
     await writeStaged(stage, LOCK_FILE, `${JSON.stringify(lock, null, 2)}\n`);
 
     const diff = await compareOutput(stage, root, OWNED, LOCK_FILE);
+    if (args.allowLockDrift) {
+      diff.changed = diff.changed.filter((file) => file !== LOCK_FILE);
+      diff.added = diff.added.filter((file) => file !== LOCK_FILE);
+    }
     const differs = diff.added.length + diff.changed.length + diff.removed.length > 0;
-    if (differs && !diff.added.includes(LOCK_FILE) && !diff.changed.includes(LOCK_FILE)) diff.changed.push(LOCK_FILE);
+    if (differs && !args.allowLockDrift && !diff.added.includes(LOCK_FILE) && !diff.changed.includes(LOCK_FILE)) diff.changed.push(LOCK_FILE);
 
     // Report.
     const stubs = pages.filter((page) => page.status === 'stub').length;

@@ -88,22 +88,24 @@ const NOTES = [
     replace: '`.hasOwnProperty(`, `instanceof Object`, `` `${ `` or `String(`',
     with: '`.hasOwnProperty(`, `instanceof Object`, template literals, or `String(`'
   },
-  // Installed CLI prerequisite on self-hosting guide
+  // Installed CLI prerequisite on self-hosting guide (optional once upstream includes installed CLI guidance)
   {
     slug: 'deploy/self-hosting',
+    optional: true,
     replace: 'with a built checkout ([Installation](/docs/omega/get-started/installation)). Here, `omega` means `node packages/cli/dist/index.js`.',
     with: 'with the Omega CLI (`omega` 1.0.1+) installed on `PATH` ([Installation](/docs/omega/get-started/installation) — via `npm i -g @future-agi/omega`, Homebrew, or the standalone installer), or from a built source checkout.'
   },
-  // Clarify @omega/studio server vs published @future-agi/omega-studio-protocol
+  // Live Logs UI wording alignment (Future AGI app -> Deployments)
   {
-    slug: 'components/subagent-model',
-    replace: '// the studio package is not published to npm in this release and is built from the omega repo\nimport type { StudioRunView } from "@future-agi/omega-studio-protocol";',
-    with: '// @omega/studio (the Studio server) is built from the omega repo; @future-agi/omega-studio-protocol below is published on npm\nimport type { StudioRunView } from "@future-agi/omega-studio-protocol";',
-    all: true
+    slug: 'deploy/deployment-operations',
+    optional: true,
+    replace: "In a deployment's Logs section, filter by time range, detected level and literal text, then select **Apply filters**.",
+    with: "In **Future AGI app → Deployments** (a deployment's **Live Logs** section), text and level filters apply immediately and you can click **Refresh** to pull the latest log lines."
   },
-  // FileMemoryStore default AES-256-GCM encryption & keyfile backup
+  // FileMemoryStore default AES-256-GCM encryption & keyfile backup (optional once upstream handbook includes AES-256-GCM)
   {
     slug: 'reference/memory/00-quickstart',
+    optional: true,
     replace:
       'The file is one plain JSON document with the keys `version`, `records`, `blocks`, `links` and\n`operations`. It is not encrypted and has no hash chain — the SHA-256 chain belongs to the event\nlog ([Governance](/docs/omega/reference/memory/04-governance)); the operation log here carries SHA-256 digests once redacted.\nAnything you store is readable in the file, and a plain `delete` leaves the content in\n`operations` — use `verifiablyDeleteMemory` to erase ([Security §21.8](/docs/omega/reference/memory/21-security#218-verifiable-erasure--right-to-deletion)).',
     with:
@@ -111,16 +113,19 @@ const NOTES = [
   },
   {
     slug: 'reference/memory/12-operations',
+    optional: true,
     replace: '| On disk | one pretty-printed JSON document | append-only JSONL, one event per line |',
     with: '| On disk | one AES-256-GCM sealed envelope of the JSON document (plus `<file>.key` mode `0600` or `OMEGA_MEMORY_FILE_KEY`; `{ encryption: false }` writes plain JSON) | append-only JSONL, one event per line |'
   },
   {
     slug: 'reference/memory/12-operations',
+    optional: true,
     replace: '`JSON.stringify(document, null, 2)`.',
     with: '`JSON.stringify(document, null, 2)`, and seals the payload with AES-256-GCM when encryption is enabled (the default).'
   },
   {
     slug: 'reference/memory/12-operations',
+    optional: true,
     replace:
       '| `.omega/memory.json` | `omega memory`\'s default store | yes — `rename` means you get a whole generation |\n' +
       '| `.omega/chat-memory.json` | `omega chat`\'s store | yes |',
@@ -132,6 +137,7 @@ const NOTES = [
   },
   {
     slug: 'reference/memory/12-operations',
+    optional: true,
     replace: '### What to actually copy\n\n| Path | What it is | Safe to copy hot? |',
     with:
       '### What to actually copy\n\n' +
@@ -142,6 +148,7 @@ const NOTES = [
   },
   {
     slug: 'reference/memory/21-security',
+    optional: true,
     replace:
       'The memory layer does **not** implement application-level encryption at rest.\nEncryption is delegated to the backend:',
     with:
@@ -149,6 +156,7 @@ const NOTES = [
   },
   {
     slug: 'reference/memory/21-security',
+    optional: true,
     replace: '| SQLite / file-based | Disk encryption (e.g. FileVault, LUKS, BitLocker) | N/A (local) |',
     with:
       '| `FileMemoryStore` | **AES-256-GCM by default** (`<file>.key` mode `0600`, `OMEGA_MEMORY_FILE_KEY`, or `{ key }` / `{ keyFile }`; `encryption: false` opts out) | N/A (local) |\n' +
@@ -156,21 +164,25 @@ const NOTES = [
   },
   {
     slug: 'reference/memory/21-security',
+    optional: true,
     replace: '| Encryption at rest | Not implemented at application level | Backend responsibility (§21.10) |',
     with: '| Encryption at rest | AES-256-GCM by default for `FileMemoryStore` (`<file>.key` / `OMEGA_MEMORY_FILE_KEY`); backend-managed for external stores | External stores rely on backend encryption (§21.10) |'
   },
   {
     slug: 'reference/memory/21-security',
+    optional: true,
     replace: '| **No application-level encryption at rest** | Would disable BM25 and embedding indexing (§21.10) |',
     with: '| **External backends rely on backend-level encryption at rest** | `FileMemoryStore` encrypts at rest with AES-256-GCM by default (`<file>.key` or `OMEGA_MEMORY_FILE_KEY`); external database backends delegate encryption to the host/database so BM25 and vector indexing remain usable (§21.10) |'
   },
   {
     slug: 'reference/memory/22-faq',
+    optional: true,
     replace: '| Single-process persistence | `FileMemoryStore` | JSON file, no daemon |',
     with: '| Single-process persistence | `FileMemoryStore` | AES-256-GCM encrypted file by default (`<file>.key` or `OMEGA_MEMORY_FILE_KEY`; `{ encryption: false }` for plain JSON), no daemon |'
   },
   {
     slug: 'reference/memory/22-faq',
+    optional: true,
     replace: 'controls and audit controls are shipped; encryption at rest and SIEM export are\nthe operator\'s responsibility.',
     with: 'controls, audit controls, and default AES-256-GCM encryption at rest for\n`FileMemoryStore` (backed up via `omega memory key export` or `<file>.key`) are shipped; external database encryption at rest and SIEM export remain the operator\'s responsibility.'
   }
@@ -183,7 +195,7 @@ export function applySiteNotes(slug, text, stats, options = {}) {
     const anchors = [note.replace ?? note.before].flat();
     const anchor = anchors.find((candidate) => out.includes(candidate));
     if (anchor === undefined) {
-      stats.siteNotes.missing.push(slug);
+      if (!note.optional) stats.siteNotes.missing.push(slug);
       continue;
     }
     const at = out.indexOf(anchor);
@@ -219,6 +231,17 @@ export function applySiteNotes(slug, text, stats, options = {}) {
     out = heading.test(out) ? out.replace(heading, section + '\n\n') : out.trimEnd() + '\n\n' + section;
     out = out.trimEnd();
     stats.siteNotes.applied.push(slug);
+  }
+  // Replace stale pre-publish receipt disclaimers on published v1.0.1 reference pages
+  if (slug === 'reference/index' || slug === 'reference/sdk-api' || slug.startsWith('reference/packages/')) {
+    out = out.replace(
+      /This checkout has no publication receipt for (?:it|them); see \[Installation\]\(\/docs\/omega\/get-started\/installation\) for installation instructions\./g,
+      'Install published `@future-agi/omega*` packages from npm or build from source as shown in [Installation](/docs/omega/get-started/installation).'
+    );
+    out = out.replace(
+      /This checkout has no publication receipt for either of them\./g,
+      'Both packages are published on npm at `v1.0.1` (`npm install @future-agi/omega-sdk @future-agi/omega-core`).'
+    );
   }
   // Strip internal tracker parentheticals and normalize public prose labels outside code fences/inline code
   out = normalizePublicProse(out);

@@ -4,9 +4,9 @@
  * The distribution pin is independent of the docs source pin; future ship additions map normally.
  */
 import { readFileSync } from 'node:fs';
-import { mapCheckoutNames } from './npm-checkout.mjs';
+import { mapCheckoutNames, preserveVerbatimSourceBlocks } from './npm-checkout.mjs';
 import { descriptionFields, packageNameContext, proseContext } from './npm-context.mjs';
-export { readWorkspaceDirs } from './npm-checkout.mjs';
+export { isVerbatimSourceFence, preserveVerbatimSourceBlocks, readWorkspaceDirs } from './npm-checkout.mjs';
 
 export const distribution = JSON.parse(readFileSync(new URL('./npm-distribution.json', import.meta.url), 'utf8'));
 const namesFor = (d) => new Map([
@@ -20,9 +20,10 @@ const PACKAGE = new RegExp(`${BEFORE}@omega/(${NAME})(?![A-Za-z0-9_*-])`, 'g');
 // Include surrounding noun-phrase words so previews can extend them rather than duplicate them.
 const PACKAGE_PHRASE = new RegExp(`((?<![\\w])(?:[Tt]he|[Aa]n?|[Tt]his|[Tt]hat|[Ee]ach|[Ee]very|[Oo]ur|[Yy]our|[Ii]ts|[Mm]y|[Tt]heir)[ \\t]+)?${PACKAGE.source}([ \\t]+package\\b)?`, 'g');
 const GUARD_TOKEN = /@omega\/[^\s<>"'`\\]*/gi;
-const bare = (name) => name.replace(/-provider$/, ' provider');
 const unpublished = (name) => `the ${name} package, which is not published to npm in this release`;
-const comment = (name) => `// the ${bare(name)} package is not published to npm in this release and is built from the omega repo`;
+const checkoutDir = (name, workspaceDirs) => workspaceDirs?.get(`@omega/${name}`) ?? `packages/${name}`;
+export const comment = (name, workspaceDirs) =>
+  `// checkout-only: built from ${checkoutDir(name, workspaceDirs)} (not published to npm in this release)`;
 
 export function newNameReport() {
   return { mapped: 0, unmapped: new Map(), scope: new Map(), other: new Map() };
@@ -74,92 +75,108 @@ export function mapPackageNames(text, options = {}) {
   if (context === 'prose') text = scopeDescriptionNames(text, options, names);
   if (!/@(?:omega\/|future-agi\/omega)/i.test(text)) return text;
   const recordUnpublished = (name) => { if (report) note(report.unmapped, `@omega/${name}`, where); };
-  let out = mapCheckoutNames(text, { ...options, names });
-  if (context === 'prose') {
-    // Inline import instructions are code too (for example a page's **Import:** bullet).
-    out = out.replace(/`([^`\n]+)`/g, (whole, code) => {
-      const m = /^(?:import|export)\b.*['"]@omega\/([a-z0-9-]+)(?:\/[^'"]*)?['"];?$/.exec(code);
-      if (!m || names.has(`@omega/${m[1]}`)) return whole;
-      recordUnpublished(m[1]);
-      return '`' + comment(m[1]) + '`';
+  return preserveVerbatimSourceBlocks(text, (segment) => {
+    let out = mapCheckoutNames(segment, { ...options, names });
+    const stashed = [];
+    const stash = (value) => {
+      const idx = stashed.length;
+      stashed.push(value);
+      return `\u0000OMEGA_CHECKOUT_IMPORT_${idx}\u0000`;
+    };
+    if (context === 'prose') {
+      // Inline import instructions keep a resolving checkout import plus an explicit checkout-only note.
+      out = out.replace(/`([^`\n]+)`([ \t]*\(checkout-only:[^)\n]+\))?/g, (whole, code, existingNote) => {
+        const m = /^(?:import|export)\b.*['"]@omega\/([a-z0-9-]+)(?:\/[^'"]*)?['"];?$/.exec(code);
+        if (!m || names.has(`@omega/${m[1]}`)) return whole;
+        recordUnpublished(m[1]);
+        if (existingNote) return stash(whole);
+        const loc = checkoutDir(m[1], options.workspaceDirs);
+        return stash(`\`${code}\` (checkout-only: built from \`${loc}\`, not published to npm in this release)`);
+      });
+      // Keep the full import/export declaration (including multiline imports) so it resolves in a checkout,
+      // annotated with a checkout-only comment rather than replacing the import with a comment-only line.
+      out = out.replace(/^[ \t]*(?:import|export)\s+(?:(?:type\s+)?(?:\{[^}]*\}|\*[^;\n]*?|[A-Za-z_$][\w$]*(?:\s*,\s*\{[^}]*\})?)\s+from\s+)?(["'])([^"'\n]+)\1[ \t]*;?(?:[ \t]*\/\/[^\n]*)?[ \t]*(?=\n|$)/gm,
+        (whole, quote, specifier) => {
+          const match = /^@omega\/([a-z0-9-]+)(?:\/|$)/.exec(specifier);
+          if (!match || names.has(`@omega/${match[1]}`)) return whole;
+          recordUnpublished(match[1]);
+          if (/\/\/\s*checkout-only\b/i.test(whole)) return stash(whole);
+          return stash(`${whole.trimEnd()} ${comment(match[1], options.workspaceDirs)}`);
+        });
+      out = out.replace(/^.*(?:require|import)\(['"`]@omega\/([a-z0-9-]+)(?:\/[^'"`\n]*)?['"`]\).*$/gm,
+        (whole, name) => {
+          if (names.has(`@omega/${name}`) || /^\s*(?:export\s+)?(?:type|interface)\b/.test(whole)) return whole;
+          recordUnpublished(name);
+          if (/\/\/\s*checkout-only\b/i.test(whole)) return stash(whole);
+          return stash(`${whole.trimEnd()} ${comment(name, options.workspaceDirs)}`);
+        });
+    }
+    // Preserve the real parent directory; do not manufacture a node_modules path or install command.
+    out = out.replace(/node_modules\/@omega\/(?=[`"'\s]|$)/g, 'node_modules/');
+    out = out.replace(/(?:npm (?:install|i)|pnpm add|yarn add|bun add) @omega\/(?:\.\.\.|\*)/g, 'install from the Omega workspace scope');
+    // A scope wildcard describes a set of checkout packages, not an installable npm name.
+    // Keep literal `@omega/` and `@omega/*` scope warnings (e.g., "The `@omega/` names",
+    // "unrelated `@omega/*` registry packages", "the `@omega/*` packages") intact so readers
+    // do not lose the warning against the third-party @omega npm scope.
+    out = out.replace(new RegExp(`${BEFORE}@omega/(?:\\*|\\.{3}|\\$\\{[^}]+\\}|(?=[\\s\x60"'.,;)\\]]|$))`, 'g'), (token, offset) => {
+      if ((token === '@omega/' || token === '@omega/*') && out[offset - 1] === '`') {
+        const after = out.slice(offset + token.length);
+        const before = out.slice(Math.max(0, offset - 20), offset);
+        if (/^`\s+(?:names|registry|scope|packages)\b/i.test(after) || /(?:and|unrelated|the|those)\s+`$/i.test(before)) {
+          return token;
+        }
+      }
+      if (report) note(report.scope, token, where);
+      return 'Omega workspace packages';
     });
-    // Replace the entire declaration, including multiline imports, never a partial import statement.
-    out = out.replace(/^[ \t]*(?:import|export)\s+(?:(?:type\s+)?(?:\{[^}]*\}|\*[^;\n]*?|[A-Za-z_$][\w$]*(?:\s*,\s*\{[^}]*\})?)\s+from\s+)?(["'])([^"'\n]+)\1[ \t]*;?[ \t]*(?=\n|$)/gm,
-      (whole, quote, specifier) => {
-        const match = /^@omega\/([a-z0-9-]+)(?:\/|$)/.exec(specifier);
-        if (!match || names.has(`@omega/${match[1]}`)) return whole;
-        recordUnpublished(match[1]);
-        return comment(match[1]);
-      });
-    out = out.replace(/^.*(?:require|import)\(['"`]@omega\/([a-z0-9-]+)(?:\/[^'"`\n]*)?['"`]\).*$/gm,
-      (whole, name) => {
-        if (names.has(`@omega/${name}`) || /^\s*(?:export\s+)?(?:type|interface)\b/.test(whole)) return whole;
-        recordUnpublished(name);
-        return comment(name);
-      });
-  }
-  // Preserve the real parent directory; do not manufacture a node_modules path or install command.
-  out = out.replace(/node_modules\/@omega\/(?=[`"'\s]|$)/g, 'node_modules/');
-  out = out.replace(/(?:npm (?:install|i)|pnpm add|yarn add|bun add) @omega\/(?:\.\.\.|\*)/g, 'install from the Omega workspace scope');
-  // A scope wildcard describes a set of checkout packages, not an installable npm name.
-  // Keep literal `@omega/` and `@omega/*` scope warnings (e.g., "The `@omega/` names",
-  // "unrelated `@omega/*` registry packages", "the `@omega/*` packages") intact so readers
-  // do not lose the warning against the third-party @omega npm scope.
-  out = out.replace(new RegExp(`${BEFORE}@omega/(?:\\*|\\.{3}|\\$\\{[^}]+\\}|(?=[\\s\x60"'.,;)\\]]|$))`, 'g'), (token, offset) => {
-    if ((token === '@omega/' || token === '@omega/*') && out[offset - 1] === '`') {
-      const after = out.slice(offset + token.length);
-      const before = out.slice(Math.max(0, offset - 20), offset);
-      if (/^`\s+(?:names|registry|scope|packages)\b/i.test(after) || /(?:and|unrelated|the|those)\s+`$/i.test(before)) {
-        return token;
+    const prose = context === 'prose' ? proseContext(out) : null;
+    const seen = new Set();
+    const previewSeen = new Set();
+    out = out.replace(PACKAGE_PHRASE, (whole, determiner = '', name, noun = '', offset) => {
+      const packageOffset = offset + determiner.length;
+      const tokenEnd = packageOffset + '@omega/'.length + name.length;
+      const surround = (value) => determiner + value + noun;
+      const mapped = names.get(`@omega/${name}`);
+      if (mapped !== undefined) {
+        if (report) report.mapped += 1;
+        return surround(mapped);
+      }
+      // Preserve filesystem paths inside node_modules/@omega/<pkg>/... (e.g. in-image Python launcher paths).
+      if (out.slice(Math.max(0, packageOffset - 13), packageOffset) === 'node_modules/') {
+        return whole;
+      }
+      recordUnpublished(name);
+      const workspaceDir = options.workspaceDirs?.get(`@omega/${name}`);
+      if (workspaceDir) {
+        const before = out.slice(Math.max(0, packageOffset - 24), packageOffset);
+        if (/^[/#]/.test(out.slice(tokenEnd)) || /\bfrom\s+`?$/.test(before)) {
+          return surround(workspaceDir);
+        }
+      }
+      if (!prose || prose.isBare(packageOffset) || /^[/#]/.test(out.slice(tokenEnd))) return surround(name);
+      const field = prose.descriptionAt(packageOffset);
+      // description is the page's lead; metaDescription is a separately displayed preview.
+      const mentions = field?.key === 'metaDescription' ? previewSeen : seen;
+      const first = !mentions.has(name);
+      mentions.add(name);
+      if (!first || prose.disclosed(packageOffset, name)) return surround(name);
+      if (!field) return surround(unpublished(name));
+      // Preserve an existing determiner and package noun, adding only the missing words.
+      let wording = `${determiner || (prose.startsSentence(offset) ? 'The ' : 'the ')}${name}${noun || ' package'}, which is not published to npm in this release`;
+      if (/^\s+[\w`*]/.test(out.slice(offset + whole.length))) wording += ',';
+      return wording;
+    });
+    if (report) {
+      for (const token of out.match(GUARD_TOKEN) ?? []) {
+        const { kind, key } = classifyRemaining(token);
+        note(report[kind], key, where);
       }
     }
-    if (report) note(report.scope, token, where);
-    return 'Omega workspace packages';
+    if (stashed.length > 0) {
+      out = out.replace(/\u0000OMEGA_CHECKOUT_IMPORT_(\d+)\u0000/g, (_, idx) => stashed[Number(idx)]);
+    }
+    return out;
   });
-  const prose = context === 'prose' ? proseContext(out) : null;
-  const seen = new Set();
-  const previewSeen = new Set();
-  out = out.replace(PACKAGE_PHRASE, (whole, determiner = '', name, noun = '', offset) => {
-    const packageOffset = offset + determiner.length;
-    const tokenEnd = packageOffset + '@omega/'.length + name.length;
-    const surround = (value) => determiner + value + noun;
-    const mapped = names.get(`@omega/${name}`);
-    if (mapped !== undefined) {
-      if (report) report.mapped += 1;
-      return surround(mapped);
-    }
-    // Preserve filesystem paths inside node_modules/@omega/<pkg>/... (e.g. in-image Python launcher paths).
-    if (out.slice(Math.max(0, packageOffset - 13), packageOffset) === 'node_modules/') {
-      return whole;
-    }
-    recordUnpublished(name);
-    const workspaceDir = options.workspaceDirs?.get(`@omega/${name}`);
-    if (workspaceDir) {
-      const before = out.slice(Math.max(0, packageOffset - 24), packageOffset);
-      if (/^[/#]/.test(out.slice(tokenEnd)) || /\bfrom\s+`?$/.test(before)) {
-        return surround(workspaceDir);
-      }
-    }
-    if (!prose || prose.isBare(packageOffset) || /^[/#]/.test(out.slice(tokenEnd))) return surround(name);
-    const field = prose.descriptionAt(packageOffset);
-    // description is the page's lead; metaDescription is a separately displayed preview.
-    const mentions = field?.key === 'metaDescription' ? previewSeen : seen;
-    const first = !mentions.has(name);
-    mentions.add(name);
-    if (!first || prose.disclosed(packageOffset, name)) return surround(name);
-    if (!field) return surround(unpublished(name));
-    // Preserve an existing determiner and package noun, adding only the missing words.
-    let wording = `${determiner || (prose.startsSentence(offset) ? 'The ' : 'the ')}${name}${noun || ' package'}, which is not published to npm in this release`;
-    if (/^\s+[\w`*]/.test(out.slice(offset + whole.length))) wording += ',';
-    return wording;
-  });
-  if (report) {
-    for (const token of out.match(GUARD_TOKEN) ?? []) {
-      const { kind, key } = classifyRemaining(token);
-      note(report[kind], key, where);
-    }
-  }
-  return out;
 }
 
 /** Map string values, not object keys. Headings' ids and source/provenance paths remain untouched. */

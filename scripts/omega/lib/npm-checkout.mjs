@@ -21,8 +21,78 @@ export function readWorkspaceDirs(omegaDir) {
 const NAME = String.raw`(?:@omega/[a-z0-9]+(?:-[a-z0-9]+)*|@future-agi/omega(?:-[a-z0-9]+)*)`;
 const token = () => new RegExp(`${NAME}(?![A-Za-z0-9_*-])`, 'g');
 
+/**
+ * Titled source blocks that mirror repository container/compose/env files verbatim
+ * (e.g. Dockerfile, docker-compose.yml, .dockerignore, .env.example) must not be
+ * rewritten by checkout-path or npm-name substitution so they stay byte-for-byte
+ * faithful to upstream.
+ */
+export function isVerbatimSourceFence(fenceLine) {
+  const match = /^\s*(?:```|~~~)[^\n]*\btitle=(["'])([^"']+)\1/.exec(fenceLine);
+  if (!match) return false;
+  const title = match[2].replace(/#.*$/, '');
+  const base = title.split('/').pop() ?? '';
+  return /^(?:Dockerfile(?:\.[^/]+)?|.*\.Dockerfile|(?:docker-)?compose(?:\.[^/]+)?\.ya?ml|\.dockerignore|\.env(?:\.[^/]+)?)$/i.test(base);
+}
+
+/**
+ * Apply `transform` only to segments outside verbatim titled source fences,
+ * preserving those fenced blocks byte-for-byte.
+ */
+export function preserveVerbatimSourceBlocks(text, transform) {
+  if (typeof text !== 'string' || !/(?:```|~~~)[^\n]*\btitle=/.test(text)) {
+    return transform(text);
+  }
+  const lines = text.split('\n');
+  const segments = [];
+  let buffer = [];
+  let inFence = null; // { marker: '```' | '~~~', verbatim: boolean }
+
+  const flush = (verbatim) => {
+    if (buffer.length > 0) {
+      segments.push({ verbatim, text: buffer.join('\n') });
+      buffer = [];
+    }
+  };
+
+  for (const line of lines) {
+    const opener = /^\s*(```+|~~~+)/.exec(line);
+    if (!inFence) {
+      if (opener) {
+        const verbatim = isVerbatimSourceFence(line);
+        if (verbatim) {
+          flush(false);
+          inFence = { marker: opener[1][0], length: opener[1].length, verbatim: true };
+          buffer.push(line);
+        } else {
+          inFence = { marker: opener[1][0], length: opener[1].length, verbatim: false };
+          buffer.push(line);
+        }
+      } else {
+        buffer.push(line);
+      }
+    } else {
+      buffer.push(line);
+      const closer = /^\s*(```+|~~~+)\s*$/.exec(line);
+      if (closer && closer[1][0] === inFence.marker && closer[1].length >= inFence.length) {
+        if (inFence.verbatim) {
+          flush(true);
+        }
+        inFence = null;
+      }
+    }
+  }
+  flush(Boolean(inFence?.verbatim));
+
+  return segments.map((seg) => (seg.verbatim ? seg.text : transform(seg.text))).join('\n');
+}
+
 /** Earlier mapped pages/shards are accepted too, so composing divergent pages is idempotent. */
 export function mapCheckoutNames(text, { workspaceDirs = new Map(), names }) {
+  return preserveVerbatimSourceBlocks(text, (segment) => mapCheckoutNamesSegment(segment, { workspaceDirs, names }));
+}
+
+function mapCheckoutNamesSegment(text, { workspaceDirs = new Map(), names }) {
   const inverse = new Map([...names].map(([from, to]) => [to, from]));
   const directory = (name) => {
     const internal = inverse.get(name) ?? name;
