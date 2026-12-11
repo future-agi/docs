@@ -1,0 +1,174 @@
+---
+title: "OTLP ingestion contract"
+description: "Complete OTLP/HTTP and OTLP/gRPC contract for Future AGI's fi-collector: endpoints, auth, project routing, compression, limits, attribute aliases, sampling, PII redaction, and retention"
+---
+
+Future AGI's trace collector (`fi-collector`) accepts standard OpenTelemetry Protocol (OTLP) **traces only** over HTTP and gRPC and writes them into ClickHouse for [Observe](/docs/observe). It does not expose OTLP metrics or logs receivers.
+
+Use this reference when configuring raw OpenTelemetry SDKs, an OpenTelemetry Collector, non-traceAI exporters (such as OpenLLMetry, OpenInference, or Langfuse-compatible clients), or self-hosted deployments.
+
+## Endpoints and transports
+
+| Transport | Default port | Endpoint / RPC | Content types | Compression |
+|---|---|---|---|---|
+| **OTLP/HTTP** | `:4318` | `POST /v1/traces` and `POST /tracer/v1/traces` | `application/x-protobuf`, `application/json` | `gzip` (`x-gzip`) or `identity` (uncompressed) |
+| **OTLP/gRPC** | `:4317` | `opentelemetry.proto.collector.trace.v1.TraceService/Export` | Protobuf | **Uncompressed only** (`grpc-encoding: gzip` returns `UNIMPLEMENTED`) |
+
+- On Future AGI Cloud, point OTLP/HTTP exporters at `https://api.futureagi.com/tracer/v1/traces`
+- In traceAI SDKs, set `FI_BASE_URL` for the platform API (also the HTTP collector default), `FI_TRACES_URL` when the HTTP collector host differs from the API host (such as `http://localhost:4318` on self-hosted Docker Compose; read by Python `fi-instrumentation-otel >= 1.5.0` and TypeScript `@traceai/fi-core >= 1.4.0`), and `FI_GRPC_URL` for gRPC
+- Any HTTP method other than `POST` returns `405`. Any `Content-Type` other than `application/x-protobuf` or `application/json`, or any `Content-Encoding` other than `gzip` or `identity` (such as `br`, `deflate`, `zstd`, or double `gzip, gzip`), returns `415 Unsupported Media Type`
+
+<Warning>
+  Many OpenTelemetry gRPC exporters default to gzip compression. Disable compression (`OTEL_EXPORTER_OTLP_COMPRESSION=none` or `compression: none` in the OTel Collector `otlp` exporter) when sending over gRPC, or use OTLP/HTTP with `gzip`.
+</Warning>
+
+## Authentication and project routing
+
+### Authentication headers
+
+Keys are workspace-scoped and generated on the [keys page](https://app.futureagi.com/dashboard/keys).
+
+| Transport | Accepted credentials | Error on missing or invalid key |
+|---|---|---|
+| **OTLP/HTTP** | `X-Api-Key` and `X-Secret-Key` headers, OR `Authorization: Basic base64(api_key:secret_key)` (Langfuse SDK compatibility) | `401 Unauthorized` |
+| **OTLP/gRPC** | `x-api-key` and `x-secret-key` metadata only (no Basic auth) | `UNAUTHENTICATED` |
+
+### Project routing
+
+Every `ResourceSpans` in a batch must resolve to a project name in your workspace:
+
+1. **Resource attribute `project_name`** (takes precedence when non-empty string). Optional sibling resource attributes: `project_type` (`observe` default, or `experiment`) and `project_version_name`
+2. **Request header `X-Project-Name` or `FI-Project-Name`** (gRPC metadata `x-project-name` or `fi-project-name`): used only when a `ResourceSpans` omits or leaves `project_name` empty. If no project exists with that name in the workspace, the collector creates an Observe project automatically
+3. **Neither present**: the batch is rejected with HTTP `400` / gRPC `INVALID_ARGUMENT` (`no project_name`)
+
+Header validation rules (returning `400` / `INVALID_ARGUMENT` on violation):
+
+- Values are trimmed and must be valid UTF-8, 1 to 255 characters long, with at least one visible character
+- Disagreement between `X-Project-Name` and `FI-Project-Name`, duplicate header lines, commas, control characters, line/paragraph separators (`U+2028`, `U+2029`), or invisible Unicode format characters are rejected
+- One request can introduce at most **16 new project names** (`MaxNewProjectsPerRequest`). The first 16 are resolved/created before returning a retryable error, so retries make progress
+
+### Example OpenTelemetry environment configuration
+
+```bash
+export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="https://api.futureagi.com/tracer/v1/traces"
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS="X-Api-Key=YOUR_API_KEY,X-Secret-Key=YOUR_SECRET_KEY,X-Project-Name=my-chatbot"
+export OTEL_EXPORTER_OTLP_TRACES_COMPRESSION=gzip
+```
+
+## Payload and structural limits
+
+All limits below are collector defaults. Memory-constrained deployments can lower the HTTP body cap (`FI_OTLP_MAX_BODY_MIB`) and gRPC receive cap (`FI_GRPC_MAX_RECV_MIB`) automatically at startup to fit `FI_INGEST_BUDGET_MIB`.
+
+| Limit | Default | Error when exceeded |
+|---|---|---|
+| Max OTLP/HTTP body size (as sent and post-gzip decompression) | `16 MiB` | HTTP `413 Request Entity Too Large` |
+| Max OTLP/gRPC message size | `16 MiB` | gRPC `INVALID_ARGUMENT` |
+| Max encoded ClickHouse JSON bytes per request | `8×` HTTP body cap | HTTP `413` / gRPC `INVALID_ARGUMENT` |
+| Max spans per request (`maxSpansPerRequest`) | `65,536` | HTTP `413` / gRPC `INVALID_ARGUMENT` |
+| Max `ResourceSpans` per request (`maxResourceSpansPerRequest`) | `10,000` | HTTP `413` / gRPC `INVALID_ARGUMENT` |
+| Max attributes per request (`maxKeyValuesPerRequest`) | `1,048,576` | HTTP `413` / gRPC `INVALID_ARGUMENT` |
+| Max resource attributes per `ResourceSpans` (`maxResourceAttrBytes`) | `64 KiB` | HTTP `413` / gRPC `INVALID_ARGUMENT` |
+| Max attribute value nesting depth (`maxValueNesting`) | `64` levels | HTTP `400` / gRPC `INVALID_ARGUMENT` |
+| Max OTLP/JSON nesting depth (`maxJSONNesting`) | `512` levels | HTTP `400` / gRPC `INVALID_ARGUMENT` |
+| Max protobuf message decode nesting (`maxDecodeNesting`) | `10,000` levels | HTTP `400` / gRPC `INVALID_ARGUMENT` |
+| Max new project names per request (`MaxNewProjectsPerRequest`) | `16` | Retryable error after first 16 resolve |
+| Max HTTP headers / gRPC metadata (`maxHeaderBytes`) | `16 KiB` | Rejected at transport layer |
+| Body / message read timeout (`otlpReadTimeout`) | `30s` | HTTP `503` with `Retry-After` / gRPC `DEADLINE_EXCEEDED` |
+| Max concurrent gRPC streams | `32` per connection, `64` total across connections | HTTP/2 flow control (`32`/conn); gRPC `UNAVAILABLE` (over `64` total across connections) |
+| Ingest memory-budget wait (`FI_INGEST_MAX_WAIT`) | `2s` | HTTP `503` with `Retry-After: 1` / gRPC `UNAVAILABLE` |
+| Usage quota exceeded | Organization plan limit | HTTP `429` (no `Retry-After`) / gRPC `RESOURCE_EXHAUSTED` |
+| ClickHouse writer batch flush | `5,000` rows or `5s` | Background flush cadence |
+
+### Observed Property Catalog limits
+
+Custom span attributes are indexed for filter picker suggestions with per-span budgets:
+
+| Catalog limit | Default | Configurable ceiling |
+|---|---|---|
+| Keys indexed per span (`FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN`) | `128` | `4,096` |
+| Array members indexed per span (`FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN`) | `256` | `16,384` |
+| Max key size | `4 KiB` UTF-8 | Fixed |
+| Max scalar string value size | `16 KiB` UTF-8 (`4 KiB` per array member) | Fixed |
+
+## Attribute resolution and auto-pricing
+
+`fi-collector` maps multi-convention attributes (traceAI / Future AGI, OpenTelemetry GenAI, OpenLLMetry, and OpenInference) into Observe's indexed columns in priority order (first non-empty value wins):
+
+| Observe field | Attribute keys (highest priority first) |
+|---|---|
+| **Span kind** (`observation_type`) | `fi.span.kind`, `gen_ai.span.kind`, `llm.request.type`, `openinference.span.kind`, then fallback `gen_ai.operation.name` |
+| **Model** | `llm.model_name`, `gen_ai.request.model`, `gen_ai.response.model`, `llm.request.model` |
+| **Provider** | `gen_ai.provider.name`, `llm.system`, `gen_ai.system`, `llm.vendor`, `llm.provider` |
+| **Input tokens** | `llm.token_count.prompt`, `gen_ai.usage.input_tokens`, `llm.usage.prompt_tokens`, `gen_ai.usage.prompt_tokens` |
+| **Output tokens** | `llm.token_count.completion`, `gen_ai.usage.output_tokens`, `llm.usage.completion_tokens`, `gen_ai.usage.completion_tokens` |
+| **Total tokens** | `llm.token_count.total`, `gen_ai.usage.total_tokens`, `llm.usage.total_tokens` |
+| **Reported cost (USD)** | `gen_ai.cost.{total,input,output}`, `llm.cost.{total,prompt,completion}`, then fallback `gen_ai.usage.{total,input,output}_cost` |
+| **Identity & grouping** | `session.id`, `user.id`, `user.id.type`, `user.id.hash`, `user.metadata` (JSON string), `metadata`, `tag.tags`, `service.name` |
+| **Input / Output columns** | Exact keys `input.value`, `span.input`, `gen_ai.prompt`, `gen_ai.input.messages` (and `output.value`, `span.output`, `gen_ai.completion`, `gen_ai.output.messages`) |
+| **Structured messages & docs** | Indexed/overflow keys `llm.input_messages.*`, `llm.output_messages.*`, `gen_ai.prompt.*`, `gen_ai.completion.*`, `gen_ai.input.messages.*`, `gen_ai.output.messages.*`, `llm.messages`, `llm.tools.*`, `retrieval.documents`, `embedding.embeddings` |
+
+### Span kind normalization
+
+The collector recognizes twelve `observation_type` values: `llm`, `tool`, `retriever`, `embedding`, `reranker`, `agent`, `chain`, `guardrail`, `evaluator`, `conversation`, `internal`, and `unknown`.
+
+When only `gen_ai.operation.name` is set, these synonyms map automatically:
+
+| `gen_ai.operation.name` | Resolved span type |
+|---|---|
+| `chat`, `generate_content`, `text_completion` | `llm` |
+| `embeddings` | `embedding` |
+| `execute_tool` | `tool` |
+| `invoke` | `chain` |
+| `invoke_agent` | `agent` |
+
+### Auto-pricing, cache tokens, and reasoning tokens
+
+- When no explicit cost attribute is present on a span, `fi-collector` prices it from model and prompt/completion token counts (using OpenRouter rates when the provider or resource is OpenRouter)
+- For spans carrying detailed cache or reasoning token attributes (`gen_ai.usage.cache_read_tokens`, `gen_ai.usage.cache_write_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens`, `gen_ai.usage.output_tokens.reasoning`, `gen_ai.usage.reasoning.output_tokens`) without an explicit reported USD cost, normalized producers leave cost unestimated rather than manufacturing an uncached price
+- Normalized spans record `fi.cost.kind` as `provider_reported`, `estimated`, or `unknown`
+
+## Sampling architecture
+
+`fi-collector` performs **no head-based or tail-based ingestion sampling**: 100% of valid spans accepted by the collector are stored. If you want to sample before ingestion, configure sampling in your client SDK or an upstream OpenTelemetry Collector.
+
+All server-side sampling happens independently downstream after ingestion:
+
+| Downstream layer | Control | Default | Where to configure |
+|---|---|---|---|
+| **Error Feed scanning** | Project `sampling_rate` (0% to 100%) | `0%` (off) | Project **Settings** (`Configure Project`); see [Turn on Error Feed](/docs/error-feed/guides/turn-on-error-feed) |
+| **Eval Tasks** | Task `sampling_rate` (0% to 100%) or stratified `sampling_policy` (`rate` / `target_n`) | `100%` | [Setup evals](/docs/observe/guides/setup-evals) and **OBSERVE → Tasks** |
+| **Instant eval & Insights** | Per-run sample size (`500` to `5,000` presets for Instant eval; `10` to `1,000`, default `300`, for Insights) | Run-scoped | [Instant eval](/docs/observe/features/instant-eval) and [Insights](/docs/observe/features/insights) |
+
+## Server-side PII redaction
+
+In addition to SDK-side masking (`FI_HIDE_*` and `TraceConfig`), `fi-collector` enforces server-side project PII redaction when `FI_PII_SCRUB` is set to `enforce` (the default; set `FI_PII_SCRUB=off` to disable collector scrubbing):
+
+- Projects with `metadata.pii_redaction_enabled` enabled have span payloads scrubbed at ingestion before storage
+- The collector fails closed when PII settings or content redaction are temporarily unavailable, returning a retryable `503` with `Retry-After: 5` rather than storing unscrubbed payloads
+- If a single request exceeds the redaction work limit, affected values are stored as unscannable and reported in OTLP partial-success notices
+
+## Trace retention
+
+On Enterprise and Cloud plans, trace retention is enforced per organization from plan entitlements (`-1` represents unlimited retention):
+
+- **Daily soft delete** (`retention-soft-delete`, every 24 hours): marks traces older than the organization's retention window as soft-deleted so reads stop returning them
+- **Weekly hard delete** (`retention-hard-delete`, every 7 days): permanently purges data that was soft-deleted more than 90 days earlier
+- **Cascading analysis retirement**: when source traces expire or are deleted, saved [Instant eval](/docs/observe/features/instant-eval) runs, [Insights](/docs/observe/features/insights) reports, and committed [Metrics](/docs/observe/features/metrics) windows backed by those expired traces are retired whole rather than retaining copied quotes or partial counts
+
+## Keep exploring
+
+<CardGroup cols={2}>
+  <Card title="Export and endpoints" icon="server" href="/docs/observe/reference/export-formats">
+    SDK connection variables, CSV export status, and collector memory tuning
+  </Card>
+  <Card title="No traces appear" icon="circle-exclamation" href="/docs/observe/troubleshooting/no-traces-appearing">
+    Diagnose collector rejections, missing project names, and compression errors
+  </Card>
+  <Card title="Missing spans or fields" icon="eye" href="/docs/observe/troubleshooting/missing-attributes">
+    Troubleshoot SDK masking, server-side PII redaction, and property catalog limits
+  </Card>
+  <Card title="Spans" icon="layer-group" href="/docs/observe/concepts/spans">
+    Understand the twelve span types and how spans form traces
+  </Card>
+</CardGroup>
