@@ -289,6 +289,7 @@ export const tabNavigation: NavTab[] = [
                 title: 'Agentic',
                 items: [
                   { title: 'MCP & A2A', href: '/docs/command-center/features/mcp-a2a' },
+                  { title: 'Connected Accounts', href: '/docs/command-center/features/connected-accounts' },
                 ]
               },
             ]
@@ -928,6 +929,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'What you are billed for', href: '/docs/billing/concepts/what-you-are-billed-for' },
               { title: 'Pricing', href: '/docs/billing/reference/pricing' },
               { title: 'Manage your plan', href: '/docs/billing/guides/manage-your-plan' },
+              { title: 'Startup Plan', href: '/docs/billing/guides/startup-plan' },
               { title: 'Google Cloud Marketplace', href: '/docs/billing/guides/google-cloud-marketplace' },
               { title: 'Control spend', href: '/docs/billing/guides/control-spend' },
               { title: 'Capabilities & licensing', href: '/docs/billing/reference/capabilities' },
