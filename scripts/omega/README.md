@@ -55,6 +55,20 @@ A description longer than 160 characters also gets `metaDescription`, whole sent
 
 A page with nothing under its title but its lead (131 of the 133 stubs at the pinned commit) gets `unlisted: true` and a short note. For a CLI command, an SDK page or a package, the note points at the page that does cover it: the CLI's captured `--help`, the SDK export list or the Packages page. Unlisted pages are built, so links to them resolve, but the navigation leaves them out, the layout marks them `noindex` and keeps them out of Pagefind, and the llms files skip them. Stubs that do have a body (the Reference overview, the events map) are listed. The page ends with a note that names the source file and the commit it was generated from.
 
+## Staging patch and lock drift
+
+The Omega Docs Sync workflow checks the generated pages against the public source named by `omega.lock.json`. That source does not yet carry the v1.0.1 documentation fixes the pages were generated from, so they travel in `scripts/omega/fixtures/omega-v1.0.1-staging-docs.patch`, written against the commit in `scripts/omega/fixtures/omega-v1.0.1-staging-docs.json` (`baseCommit`).
+
+While the lock still names that commit and the patch applies cleanly, the workflow applies the patch to its checkout and runs `check:omega -- --allow-lock-drift`. A patched checkout is dirty, so `--allow-lock-drift` forgives only `omega.lock.json` (its tree and timestamp); every generated page is still compared byte for byte.
+
+`node scripts/omega/check-mode.mjs --omega <checkout>` makes that choice (`staging` or `strict`, with the reason on stderr) and is unit tested in `scripts/omega/lib/check-mode.test.mjs`. It answers `strict` as soon as any of these holds, with no workflow edit:
+
+- the lock was bumped, so its commit is no longer the patch's `baseCommit`;
+- the patch already reverse-applies, because the public source now contains it;
+- the patch no longer applies to the locked source.
+
+Strict mode applies no patch and passes no `--allow-lock-drift`. After a lock bump, run `npm run sync:omega -- --omega <checkout>` against the new public source and delete the patch and its manifest.
+
 ## Build memory
 
 The Omega pages bring the site to about 1,800 pages. With `mdx({ optimize: true })` in `astro.config.mjs`, `astro build` fits Node's default heap: about 1.2 GB of live heap and a 2.5 to 3 GB peak footprint, in about 70 seconds. CI builds with a 4096 MB heap limit (`.github/workflows/unified-checks.yml`), which is also the regression guard. Without `optimize` the same build needed an 8 GB heap, so if a build runs out of heap after a sync, check that setting before raising the limit.
