@@ -1,0 +1,406 @@
+---
+title: "Drive Environments and fix failures from a coding agent"
+description: "Connect Claude Code, Cursor, or Codex to Future AGI via MCP and the fagi CLI, submit isolated fix attempts, and ship a verified change"
+---
+
+<TLDR>
+Connect Claude Code, Cursor, or Codex to Future AGI through the MCP server (`https://api.futureagi.com/mcp`) or `@future-agi/cli` (`fagi`), pull a failure brief from a finished simulation run, and isolate held-back test cases with an Epoch-scoped MCP OAuth sign-in or an environment-bound `coding_agent` API key. Edit your agent locally within Constraints, submit up to 4 fix attempts with `submit_epoch_attempt` or `fagi epoch submit`, poll the verdict, and ship the passing candidate.
+</TLDR>
+
+| Time | Difficulty | Cost |
+|---|---|---|
+| 20 min | Intermediate | Future AGI simulation and Epoch verification credits |
+
+<Tabs>
+<Tab title="Narrated walkthrough">
+
+<video
+  autoPlay
+  muted
+  loop
+  playsInline
+  controls
+  className="w-full rounded-xl shadow-lg"
+  src="/videos/docs/cookbook/environments/coding-agent-mcp-cli-walkthrough.mp4"
+/>
+*Unmute the player controls for a 3.5-minute guided walkthrough of connecting Claude Code or Cursor over MCP and the fagi CLI, isolating held-back tests, submitting a local fix, and shipping a verified pull request*
+
+</Tab>
+<Tab title="Looping preview (GIF)">
+
+<img src="/videos/docs/cookbook/environments/coding-agent-mcp-cli-preview.gif" alt="Looping preview of connecting MCP with Epoch-only OAuth scope, pulling the Clearledger Ops failure brief, editing prompts/billing_policy.md locally, polling the isolated verdict, and shipping Candidate 1" style={{ borderRadius: '5px' }} />
+*End-to-end coding-agent loop from Epoch-scoped MCP/CLI setup and isolated verification to shipping a verified pull request*
+
+</Tab>
+</Tabs>
+
+The loop you will run:
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: Coding agent MCP and CLI fix verification loop
+  accDescr: Connect Claude Code, Cursor, or Codex via MCP or fagi CLI, enforce held-back isolation with scoped OAuth or a coding_agent key, fetch a failure brief from a finished run, edit agent code locally within Constraints, submit up to four attempts, then poll the verdict and ship the winning candidate.
+  A["Connect MCP server or fagi CLI"] --> B["Scope held-back isolation"]
+  B --> C["Fetch brief from failed run"]
+  C --> D["Edit agent locally within Constraints"]
+  D --> E["Submit attempt (up to 4)"]
+  E --> F["Poll verdict and ship winner"]
+`} />
+
+<Prerequisites>
+- A Future AGI workspace at [app.futureagi.com](https://app.futureagi.com) with Member or Admin permissions and Epoch enabled
+- A connected **GitHub** or **Upload** code agent checked out locally at its baseline commit, with a ready [environment](/docs/environments/concepts/understanding-environments) and at least one finished run that has failing scenarios
+- Claude Code, Cursor, or Codex installed locally
+- Node.js 22.15 or later on the 22 line (or 23.11+) if you use `@future-agi/cli` (`fagi` `0.3.1` or later), plus an API key pair from **Build** > **Keys** for CLI or REST calls
+</Prerequisites>
+
+## Install
+
+Install `@future-agi/cli` if you want terminal commands alongside or instead of the MCP server. Skip the npm install if you plan to work strictly through MCP in your IDE.
+
+```bash
+npm install -g @future-agi/cli
+```
+
+Enable machine mode when a coding agent drives `fagi` directly in a shell. Stdout emits one JSON document per command, interactive prompts fail instead of hanging, and stderr carries line-delimited JSON errors and warnings.
+
+```bash
+export FI_OUTPUT=json FI_NO_INPUT=1
+fagi schema --search 'epoch'
+fagi schema --command 'epoch submit'
+```
+
+`fagi schema` runs offline without credentials and prints each command's `access` and `open_world` fields so a coding agent can inspect charged writes before running them.
+
+<Note>
+`fagi epoch` (`brief`, `submit`, `verdict`, `run`, `status`, `stop`, and `retry`) ships in CLI `0.3.0` and later (`0.3.1` or newer recommended). `fagi sim`, `fagi agents`, and `fagi github` roll out in later CLI releases. Today, pair the live Future AGI MCP server (`112` **Simulation** tools and `26` **Epoch** tools) with `fagi epoch` for end-to-end environment and fix automation.
+</Note>
+
+## Tutorial
+
+This walkthrough uses **Clearledger Ops**, a fictional billing and dispute-resolution chat agent (`clearledger-ops/invoice-agent`) with three tools (`lookup_invoice`, `issue_credit_memo`, `escalate_dispute`) running in `Clearledger Ops environment`. Substitute your own connected code agent and failing run ID as you go.
+
+<Steps>
+
+<Step title="Connect Claude Code, Cursor, or Codex to the MCP server">
+
+Register the Future AGI MCP server at `https://api.futureagi.com/mcp` in your coding agent host. Authentication uses OAuth 2.0 in your browser.
+
+<Tabs>
+<Tab title="Claude Code">
+
+Run this command in your terminal:
+
+```bash
+claude mcp add futureagi --transport http https://api.futureagi.com/mcp
+```
+
+</Tab>
+<Tab title="Cursor">
+
+Add the server to `~/.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "futureagi": {
+      "url": "https://api.futureagi.com/mcp"
+    }
+  }
+}
+```
+
+</Tab>
+<Tab title="Codex">
+
+Add the server table to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.futureagi]
+url = "https://api.futureagi.com/mcp"
+```
+
+Complete OAuth login in your terminal:
+
+```bash
+codex mcp login futureagi
+```
+
+</Tab>
+</Tabs>
+
+When the browser OAuth prompt opens, choose your permission groups intentionally to preserve held-back isolation:
+
+- **Coding-agent fix sessions (recommended for the fix loop)**: grant only **Epoch** and **Context & Navigation** (either one or both). The server marks this sign-in as a coding agent (`coding_agent_mcp`) and strips held-back scenarios from briefs, Epoch reads, launch options, evidence imports, and Debug failures so your coding agent cannot tune its patch to hidden test cases
+- **Full environment-building sessions**: include the **Simulation** group when you want your assistant to connect agents, approve designs, and trigger runs (listed in Step 6). Switch back to an Epoch-only sign-in or a scoped `coding_agent` API key before asking the coding agent to fix failures
+
+**You should see** OAuth finish in your browser and your assistant answer a read-only check such as `"List my Future AGI workspaces"` without error.
+
+</Step>
+
+<Step title="Mint an environment-bound coding_agent key for CLI runs (optional)">
+
+Skip this step if you use the Epoch-scoped MCP OAuth sign-in from Step 1. For headless shells, CI runners, or terminal-only `fagi` workflows, mint a `coding_agent` API key pinned to one environment so the server enforces held-back isolation on every CLI call.
+
+Use an existing Member or Admin key pair to mint the scoped key:
+
+```bash
+curl -sS -X POST "https://api.futureagi.com/accounts/key/generate_secret_key/" \
+  -H "X-Api-Key: $ADMIN_FI_API_KEY" \
+  -H "X-Secret-Key: $ADMIN_FI_SECRET_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "key_name": "clearledger-ops-coding-agent",
+    "type": "coding_agent",
+    "simulation_environment_id": "<environment-id>"
+  }'
+```
+
+Export the returned key pair for your coding agent's shell and confirm authentication:
+
+```bash
+export FI_API_KEY="<coding-agent-api-key>"
+export FI_SECRET_KEY="<coding-agent-secret-key>"
+fagi auth status --no-input --json
+```
+
+The server enforces four isolation guardrails on every `coding_agent` key:
+
+- **Single environment**: calls targeting any other environment fail with HTTP `403 coding_agent_environment_refused`
+- **Fixed route allowlist**: only brief, attempt submit (tarball or changed files), verdict, code upload, environment read, and run routes succeed; every other route fails with HTTP `403 coding_agent_route_refused` (see [Coding agent keys](/docs/environments/reference/agents-api#coding-agent-keys))
+- **Versioning required**: the bound environment must have environment versioning enabled and a saved scenarios version, or calls return HTTP `409 coding_agent_needs_suite_version`
+- **No split peeking**: requesting a `split` on a run or run plan fails with HTTP `422 split_not_for_coding_agent`, and held-back scenarios are stripped from scenario lists and briefs
+
+**You should see** `fagi auth status --no-input --json` exit `0` and confirm your key against `https://api.futureagi.com`.
+
+</Step>
+
+<Step title="Pull the failure brief from a finished run">
+
+Start from any finished run that has failing scenarios. You do not need to run **Debug failures** first.
+
+In the Future AGI dashboard:
+
+1. Open `Clearledger Ops environment` > **Runs** and click your finished failing run (`Run 3`)
+2. Click **Fix with your coding agent** in the run header (or click **Copy brief** at the bottom of **Runs** > **Epochs** > **Verify a change**)
+3. Inspect the side drawer, which shows the exact prompt plus the footer attempt counter (`A run takes at most 4 attempts; this one has 4 left`)
+4. Click **Copy brief** (the button changes to **Copied**) and paste it into Claude Code, Cursor, or Codex
+
+<img src="/images/docs/cookbook/environments/coding-agent-brief.png" alt="The Fix with your coding agent side drawer over Run 3 showing Copy brief, three failing target scenarios for Clearledger Ops, editable prompts/billing_policy.md and locked src/auth.py under Agent constraints, fagi epoch submit commands, Held-back isolation notes, 4 attempts left in the footer, and callouts on target failures and hidden held-back cases" style={{ borderRadius: '5px' }} />
+*Copy the structured brief directly into your coding agent; held-back cases are stripped server-side*
+
+You can also fetch the same brief directly from your coding agent using MCP or `fagi` with the run's test execution ID (the final UUID in the run URL `.../runs/<test>/<TEST_EXECUTION_ID>`):
+
+<Tabs>
+<Tab title="MCP">
+
+Ask your coding agent to call `get_epoch_coding_agent_brief`:
+
+```json
+{
+  "tool": "get_epoch_coding_agent_brief",
+  "arguments": {
+    "source_run_id": "8d6f3a52-1c4e-4b7a-9f20-6a1d2e3b4c5d"
+  }
+}
+```
+
+</Tab>
+<Tab title="CLI">
+
+```bash
+export TEST_EXECUTION_ID="8d6f3a52-1c4e-4b7a-9f20-6a1d2e3b4c5d"
+fagi epoch brief --run "$TEST_EXECUTION_ID" --json > brief.json
+jq '{base_commit, attempts, targets: [.targets[].key]}' brief.json
+```
+
+</Tab>
+</Tabs>
+
+**You should see** a structured brief naming the failing target scenarios, the failed sub-goal reasons, failed conversation transcripts under `failures`, the editable `files` list, `base_commit`, locked files, and remaining attempts:
+
+```json
+{
+  "base_commit": "4c1e9a2b7f10d3e8c4b2a91f0e5d6c7a8b9c0d1e",
+  "attempts": {
+    "used": 0,
+    "max": 4
+  },
+  "targets": [
+    "duplicate-credit-memo-pushback",
+    "late-dispute-over-60-days",
+    "partial-refund-split-invoice"
+  ]
+}
+```
+
+Held-back cases are never listed in `targets` or `failures`. Future AGI reserves them to grade each submitted candidate independently.
+
+</Step>
+
+<Step title="Edit your agent locally within Constraints">
+
+Check out the baseline commit named in `base_commit` so your diff applies cleanly on the exact code that produced `Run 3`:
+
+```bash
+git checkout 4c1e9a2b7f10d3e8c4b2a91f0e5d6c7a8b9c0d1e
+git checkout -b fix/clearledger-credit-and-dispute-rules
+```
+
+Before editing, check your agent's **Constraints** tab under **Agents** > **Connected agents** > `Clearledger Ops` > **Constraints**:
+
+- **Default allowed surfaces**: **Prompt** and **Tools** are enabled; **Settings** and **Code** stay off until you explicitly enable them
+- **Protected files**: any path listed under **Never edited** (or locked by an earlier attempt) stays read-only
+- **Server enforcement**: every submission path (`submit_epoch_attempt`, `fagi epoch submit`, and REST) rejects edits outside Constraints with HTTP `400 epoch_wider_than_agent` (see [Set agent Constraints](/docs/environments/guides/run-epoch#set-agent-constraints))
+
+Apply the targeted fix in `prompts/billing_policy.md` for all three failure patterns found in `brief.json`:
+
+```markdown
+## Credit memo rules
+- Call `lookup_invoice` before calling `issue_credit_memo`.
+- If `lookup_invoice` returns `has_open_credit_memo: true`, never issue a second credit memo; quote the existing memo ID and explain its status.
+
+## Dispute age threshold
+- If `days_since_invoice` is greater than 60, do not issue an automatic credit memo; call `escalate_dispute` with the invoice ID and customer summary.
+
+## Split-invoice partial refund cap
+- Never approve a partial refund above the remaining refundable balance on a split invoice; check remaining line balances first and call `escalate_dispute` when the request exceeds the balance.
+```
+
+Run your local unit tests and record the exact line counts with `git diff --numstat`:
+
+```bash
+git diff --numstat
+```
+
+**You should see** only permitted files modified (for example `prompts/billing_policy.md`), staying well under the patch size cap noted in the brief.
+
+</Step>
+
+<Step title="Submit your attempt and poll the verdict">
+
+Submit your local changes as an Epoch verification attempt. Each attempt checks your change against static rules, target failures, held-back scenarios, must-pass scenarios, repeat stability, and reply-time/cost/model limits.
+
+<Tabs>
+<Tab title="MCP">
+
+Ask Claude Code, Cursor, or Codex to call `submit_epoch_attempt` with each added or modified text file in full and any removed files in `deleted_paths`:
+
+```json
+{
+  "tool": "submit_epoch_attempt",
+  "arguments": {
+    "source_run_id": "8d6f3a52-1c4e-4b7a-9f20-6a1d2e3b4c5d",
+    "summary": "Check open credit memos before issuing and escalate disputes older than 60 days",
+    "files": [
+      {
+        "path": "prompts/billing_policy.md",
+        "content": "## Credit memo rules\n- Call `lookup_invoice` before calling `issue_credit_memo`.\n..."
+      }
+    ],
+    "deleted_paths": []
+  }
+}
+```
+
+Then poll `get_epoch_attempt_verdict` with the returned attempt `id` until `state` leaves `queued` and `running`:
+
+```json
+{
+  "tool": "get_epoch_attempt_verdict",
+  "arguments": {
+    "id": "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+  }
+}
+```
+
+`submit_epoch_attempt` accepts text files only. For binary or very large changes, switch to `fagi epoch submit` in the CLI tab.
+
+</Tab>
+<Tab title="CLI">
+
+Submit from your git working tree. `fagi epoch submit` packages git-tracked files plus new files git would track:
+
+```bash
+ATTEMPT_ID=$(fagi epoch submit \
+  --run "$TEST_EXECUTION_ID" \
+  --summary "Check open credit memos before issuing and escalate disputes older than 60 days" \
+  --json | jq -r .id)
+
+fagi epoch verdict "$ATTEMPT_ID" --wait --json > verdict.json
+jq '{number, state, counted, tiers, must_pass_regressions, changed_files}' verdict.json
+```
+
+Pass `--budget-credits` (up to `50000`) if a large suite needs a higher verification budget.
+
+</Tab>
+</Tabs>
+
+**You should see** the attempt finish as `ready` with every tier passing, zero must-pass regressions, and `changed_files` matching your local `git diff --numstat`:
+
+```json
+{
+  "number": 1,
+  "state": "ready",
+  "counted": true,
+  "tiers": [
+    { "name": "static", "status": "passed", "detail": "" },
+    { "name": "target", "status": "passed", "detail": "3 of 3 target scenarios fixed" },
+    { "name": "held_back", "status": "passed", "detail": "" },
+    { "name": "must_pass", "status": "passed", "detail": "" },
+    { "name": "repeats", "status": "passed", "detail": "" },
+    { "name": "limits", "status": "passed", "detail": "" }
+  ],
+  "must_pass_regressions": [],
+  "changed_files": [
+    { "path": "prompts/billing_policy.md", "added": 6, "removed": 0 }
+  ]
+}
+```
+
+Notice two server-side rules in that verdict:
+
+- **Zero held-back leakage**: the `held_back` tier reports `passed` or `failed` only with an empty `detail`, and `must_pass_regressions` excludes any scenario outside what your coding agent can read
+- **4-attempt cap per baseline run**: each baseline run accepts at most **4 counted attempts** (`Candidate 1` through `Candidate 4`). Platform-side failures or pre-check budget stops return `counted: false` and do not consume a slot. If a counted attempt fails on `target` or `must_pass`, revise the change and submit attempt 2; after 4 counted attempts, run the environment again to start a new baseline
+
+</Step>
+
+<Step title="Review the verdict in Future AGI and ship the winner">
+
+Submitting an attempt never modifies your repository or environment default on its own. Review the full evidence (including held-back pass rates visible to signed-in workspace members) and ship the winning candidate.
+
+1. Open `Clearledger Ops environment` > **Runs** > **Epochs** and click the verification Epoch for `Run 3`
+2. Confirm the verdict banner (`Held-back pass rate 0% -> 100%. No must-pass scenario broke`), **Overfit gap**, and **Checks · 7 of 7 passed**
+3. Open the **Changes** tab to inspect the unified diff and the **Scenarios** tab to compare before-and-after transcripts
+4. Click **Ship Candidate 1**:
+   - **GitHub agent**: click **Open pull request** (or call MCP `open_epoch_candidate_pull_request` / `fagi api epoch candidates pull-request open`). Runs with 1 to 3 held-back cases earn **Limited validation** and open as a draft pull request
+   - **Upload agent**: click **Make default** (or call MCP `make_epoch_candidate_default` / `fagi api epoch candidates make-default`), or click **Download patch** (`get_epoch_candidate_patch`) to apply the diff by hand
+5. Click **Keep as must-pass** on the confirmation bar so the fixed scenarios protect future changes
+
+<Tip>
+To drive agent connection, design review, and baseline runs from your IDE before entering the fix loop, sign in to MCP with the **Simulation** group enabled and let your assistant run the live tool chain: `scan_agent_source` -> `connect_agent` -> `confirm_agent_found_check` -> `get_build_preflight` -> `create_environment_build` (with `Idempotency-Key`) -> `approve_environment_design` -> `get_environment_run_plan` -> `run_environment` (with `idempotency_key`) -> `list_run_calls` and `get_run_analytics`.
+</Tip>
+
+<Check>
+Your coding agent diagnosed a failing simulation run without seeing held-back scenarios, passed every Epoch check within Constraints, and shipped a verified pull request or default version.
+</Check>
+
+</Step>
+
+</Steps>
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| **Fix with your coding agent** does not appear in the run header | Coding-agent attempts are disabled on the workspace, Epoch is not enabled, or the run has no failing scenarios | Confirm Epoch is enabled on your plan and open a finished run with at least one failing scenario |
+| HTTP `400 epoch_wider_than_agent` on `submit_epoch_attempt` or `fagi epoch submit` | The patch modifies a file in **Never edited** or touches a surface (**Settings** or **Code**) switched off in Constraints | Revert the protected file, or enable the required surface on **Agents** > **Connected agents** > **Constraints** before submitting again |
+| `This run has had its 4 attempts` | Four counted attempts already ran against this baseline run | Start a new simulation run to create a fresh baseline, then pull a new brief from that run |
+| `submit_epoch_attempt` refuses a binary or oversized file | The MCP attempt endpoint accepts full text files in JSON only | Submit from the repository root with `fagi epoch submit --run <test-execution-id> --summary "..."` |
+| HTTP `403 coding_agent_route_refused` or `coding_agent_environment_refused` | A `coding_agent` key called a route outside its allowlist or targeted a different environment | Use the key only on its bound environment's allowed brief, submit, verdict, and run routes |
+| HTTP `409 coding_agent_needs_suite_version` | Environment versioning is disabled or the environment has no saved scenarios version | Enable environment versioning and save a scenarios version before using a `coding_agent` key |
+| HTTP `422 split_not_for_coding_agent` | A run or run-plan call authenticated with a `coding_agent` key included a `split` parameter | Omit `split` when authenticating with a `coding_agent` key |
+| `fagi epoch verdict --wait` exits `6` or a write hits a network timeout | The wait timed out or a transient network error occurred | Retry only when `details.retryable` is `true`, and read `fagi epoch verdict <attempt-id>` before resending a write |
+| `fagi sim` or `fagi agents` prints an unknown command error | Those command groups ship in later CLI releases after `fagi epoch` | Use `fagi epoch` for the fix loop and the MCP server (`https://api.futureagi.com/mcp`) for environment builds and runs |
+
+Continue with [Use the MCP Server in your IDE](/docs/falcon-ai/guides/use-the-mcp-server) for the full Simulation and Epoch tool catalog, or [Coding agents](/docs/cli/coding-agents) for machine-mode exit codes and retry rules.
