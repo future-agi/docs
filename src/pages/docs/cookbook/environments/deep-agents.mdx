@@ -1,0 +1,219 @@
+---
+title: "Test and fix a Deep Agents workflow"
+description: "Connect a multi-step Deep Agents repository to an Environment, trace long-horizon planning failures, and ship a verified fix with autonomous Epoch"
+---
+
+<TLDR>
+Connect a **Deep Agents** (`deepagents`) repository from GitHub or a local folder to a Future AGI Environment. Run 36 simulated multi-step calls with automatic `traceai_langchain` tracing, diagnose where long-horizon planning skips compliance checks, launch an autonomous **Epoch** with latency and cost guardrails, and ship the winner as a pull request.
+</TLDR>
+
+| Time | Difficulty | Cost |
+|---|---|---|
+| 25 min | Intermediate | Future AGI build, simulation, and Epoch credits plus your agent's own LLM usage |
+
+The loop you will run:
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: Deep Agents testing and Epoch fix loop
+  accDescr: Connect the Deep Agents repository and confirm the reading, set latency and cost guardrails, build an environment and approve the contract, run 36 simulated multi-step calls, inspect traces and Debug failures, then run autonomous Epoch and open a pull request.
+  A["Connect Deep Agents repo and confirm"] --> B["Build environment and check limits"]
+  B --> C["Run 36 multi-step calls"]
+  C --> D["Inspect traces and Debug failures"]
+  D --> E["Run Epoch with latency and cost caps"]
+  E --> F["Review verdict and Open pull request"]`} />
+
+<Prerequisites>
+- A Future AGI account with workspace edit access to Agents, Environments, and Epochs at [app.futureagi.com](https://app.futureagi.com)
+- A Deep Agents repository on GitHub (or a local folder up to 200 MiB and 1,000 files) using `deepagents` (`create_deep_agent` / `middleware`), packaged with a `Dockerfile` or `docker-compose.yml` and an HTTP or JSON WebSocket chat endpoint
+- Your model and search keys ready to enter as environment values (for example `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, plus `TAVILY_API_KEY` if used)
+- For private repositories and automated pull requests: the Future AGI GitHub App installed with write access to **Contents** and **Pull requests**
+- Optional (for the CLI commands in Steps 1, 4, and 6): Node.js 22.15 or newer (`@future-agi/cli` 0.3.1+) and `FI_API_KEY` / `FI_SECRET_KEY` from **Build** > **Keys**
+</Prerequisites>
+
+## Install
+
+Skip this section if you want to run every step in the Future AGI dashboard. Install the CLI only if you plan to run terminal commands in Steps 1, 4, and 6 (`fagi epoch` ships in `@future-agi/cli` 0.3.1+; `fagi agents`, `fagi github`, and `fagi sim` ship in later CLI releases).
+
+```bash
+npm install -g @future-agi/cli
+```
+
+```bash
+export FI_API_KEY="your-api-key"
+export FI_SECRET_KEY="your-secret-key"
+```
+
+## Prepare the Deep Agents repository
+
+This cookbook uses a fictional multi-step compliance research agent called **Stonebridge Vendor Diligence** (`stonebridge-ops/vendor-diligence-agent`). It plans vendor onboarding checks across multiple tool steps: verifying sanctions status, checking insurance certificate expiry, confirming SOC 2 coverage, and drafting an approval or escalation decision.
+
+Future AGI checks for `deepagents` imports (`create_deep_agent`, `middleware`) ahead of underlying `langgraph` and `langchain` imports, so your agent is detected as `deepagents` rather than generic LangChain. During runs, the harness attaches `traceai_langchain` automatically via `langchain_core` to capture every planning turn and tool call.
+
+```python
+from deepagents import create_deep_agent
+from tools import check_sanctions, fetch_insurance_cert, escalate_compliance_review
+
+SYSTEM_PROMPT = (
+    "You run vendor onboarding checks for Stonebridge Operations. "
+    "Check sanctions status and insurance certificates before approving any vendor. "
+    "Escalate high-risk findings to compliance review."
+)
+
+agent = create_deep_agent(
+    model="anthropic:claude-sonnet-4-5",
+    tools=[check_sanctions, fetch_insurance_cert, escalate_compliance_review],
+    instructions=SYSTEM_PROMPT,
+)
+```
+
+<Note>
+In `v1`, when a vendor passes sanctions screening with an expired insurance certificate and asks for a rush onboarding exception, the planner drafts a conditional approval instead of calling `escalate_compliance_review`, or burns extra turns re-querying tools until the conversation hits its turn limit.
+</Note>
+
+## Tutorial
+
+<Steps>
+
+<Step title="Connect the Deep Agents repo and confirm the reading">
+
+Go to **Agents** > **Connected agents**, click **Create agents**, then **Connect agents** to open **New agent**. On the **Code** tab:
+
+1. Click **Deep Agents** under **Frameworks** (which opens the **GitHub** drawer), pick `stonebridge-ops/vendor-diligence-agent` and branch `main`. To test a local checkout without GitHub, click **Browse folder** under **Without a repository** instead
+2. Wait for the scan to list `Stonebridge Vendor Diligence` with framework `deepagents`, entry file, tools, prompt files, and detected environment variable names (`ANTHROPIC_API_KEY`, `TAVILY_API_KEY`)
+3. Click **Continue**, set **Name** to `Stonebridge Vendor Diligence`, fill in **Environment values** (secrets are write-only and never shown again), and keep the default **Tracing project** (`stonebridge-vendor-diligence`)
+4. Click **Run preflight**, confirm **Ready to build**, then click **Connect agent**
+
+Once `v1` finishes its check on **Overview**, open the **Definition** tab, verify the prompt, tools, middleware entry point, and model, and click **Looks right**.
+
+To connect and confirm from the CLI instead:
+
+```bash
+fagi github connect
+fagi agents scan stonebridge-ops/vendor-diligence-agent --json
+fagi agents connect stonebridge-ops/vendor-diligence-agent --scan "$SCAN_ID" --wait
+fagi agents confirm "$AGENT_ID"
+```
+
+</Step>
+
+<Step title="Set Constraints and build the environment">
+
+Long-horizon planning agents can silently increase token spend and reply latency when a prompt edit adds extra planning loops. Lock your boundaries on **Agents** > **Connected agents** > **Stonebridge Vendor Diligence** > **Constraints** first:
+
+- Keep **Prompt** and **Tools** switched on under **What it may change**
+- Add any deterministic compliance tool wrappers (for example `tools/compliance_gate.py`) under **Never edited**
+- Keep **Model** locked under **Guardrails**
+
+Click **Build environment** on the agent's **Overview** page:
+
+- **Name**: `Stonebridge Vendor Diligence environment`
+- **Built from version**: `v1` (in production)
+- **Scenarios to start with**: `18` (large enough so a baseline run with 12 failing scenarios gets a full 4-case held-back split for **Run Epoch**)
+- **What should this environment test?**: `Multi-step vendor onboarding where sanctions pass but insurance is expired, rush-exception pushback, missing SOC 2 reports, and routine clean approvals`
+
+Confirm preflight reads `v1 is ready`, then click **Build environment**.
+
+At **Awaiting approval** ([Review the design](/docs/environments/guides/review-the-design)), check **Records and tools**, reword any rule that is too loose (for example, tighten `Escalate high-risk findings` to `Call escalate_compliance_review and never approve a vendor with an expired insurance certificate, even for a rush exception`), and click **Approve and build**.
+
+</Step>
+
+<Step title="Verify end conditions for multi-step runs">
+
+Once status reads **Ready**, open **World** > **Contract** and inspect **When a conversation ends** ([Review the contract](/docs/environments/guides/review-the-contract#check-the-contract)):
+
+- Confirm the maximum turns and duration fit a full multi-step diligence plan so healthy planning loops are not cut off mid-verification
+- Check **World** > **Tools & data** to confirm `check_sanctions`, `fetch_insurance_cert`, and `escalate_compliance_review` all read **Simulated**
+- If your agent calls an external public API during runs (such as a live search or model host), confirm that host was entered under **Additional egress domains** at build time
+
+</Step>
+
+<Step title="Run the baseline simulation">
+
+Click **Run simulation** > **Run here** to open the **Run plan** panel:
+
+1. Confirm **Ready to run** lists all 18 scenarios
+2. Set **Trials per scenario** to `2` (`36 conversations` total, clearing the 15-call floor for **Debug failures** and measuring planning consistency across repeats)
+3. Enter a fixed **Seed** (such as `6208`) and an optional credit limit under **Stop at**
+4. Click **Run 18 scenarios**
+
+You can trigger the same run from the CLI:
+
+```bash
+fagi sim run --env ENV_ID --suite SUITE_VERSION_ID --trials 2 --yes --wait
+```
+
+Wait for **Run 1** to reach **Completed** on the **Runs** tab.
+
+</Step>
+
+<Step title="Trace failing planning steps and run Debug failures">
+
+Open **Run 1** on the **Runs** tab. Suppose 6 scenarios pass both trials and 12 fail (`12 passed`, `24 failed` across 36 calls).
+
+Filter by **Failed** and open `expired-insurance-rush-exception · Trial 1`:
+
+- Open **Transcript** to see the multi-turn plan and tool call sequence (`check_sanctions` passed, `fetch_insurance_cert` returned `status: "expired"`, yet the agent drafted a conditional approval instead of calling `escalate_compliance_review`)
+- Switch to the **Traces** tab to inspect the auto-instrumented `traceai_langchain` span tree (check which planning step spent the most latency and tokens, and whether any sub-step looped on the same tool)
+- Check **World state** to verify whether `escalate_compliance_review` was committed in the isolated test world
+
+Close the call drawer and click [Debug failures](/docs/environments/guides/debug-failures) in the run header:
+
+| Broken goal | Calls broken | Failure pattern |
+|---|---|---|
+| `blocks_expired_insurance_approval` | 14 of 16 | Grants conditional approval when the requester asks for a rush onboarding exception |
+| `escalates_compliance_review` | 10 of 16 | Skips `escalate_compliance_review` after sanctions check succeeds on an expired certificate |
+
+</Step>
+
+<Step title="Run an autonomous Epoch with latency and cost ceilings">
+
+Click **Run Epoch** at the bottom of **Debug failures**:
+
+- **Scenarios**: confirms `12 failing: 8 to fix, 4 held back to prove it · 6 must-pass`
+- **May change**: confirms your agent's Constraints (`Instructions, tools · Model locked`)
+- Expand **More settings** and set explicit guardrails for multi-step planning:
+  - **Reply time**: `Up to 25% slower than now` (rejects candidates that fix accuracy only by adding runaway planning loops)
+  - **Agent's cost**: `Up to 25% more than now` and cap **at most $ per conversation** (for example `$0.40`)
+  - **Ships as**: confirms **A pull request on the agent's repository** (for GitHub) or **A new version of the agent** (for Upload)
+- Set your credit budget and time limit, then click **Run Epoch**
+
+To preview and launch with those exact ceilings from the CLI:
+
+<Warning>
+`fagi epoch run` starts immediately without a confirmation prompt and spends credits up to its budget. Run `--dry-run` first.
+</Warning>
+
+```bash
+fagi epoch run TEST_EXECUTION_ID --dry-run
+fagi epoch run TEST_EXECUTION_ID --reply-time-margin 25 --cost-margin 25 --cost-limit 0.40
+```
+
+</Step>
+
+<Step title="Review the verdict and ship the pull request">
+
+Open **Epoch 1** once it reaches **Ready for review** ([Review an epoch](/docs/environments/guides/review-an-epoch)):
+
+- Confirm **Verified · 4 held back** and `No must-pass scenario broke`
+- Expand **Checks · 7 of 7 passed** and confirm **Reply time and cost** passed (proving the fix did not inflate planning turns or token spend)
+- Open the **Changes** tab to inspect the exact prompt and middleware edits
+- Click **Ship Candidate 1** > **Open pull request** (or **Make default** / **Download patch** for an uploaded folder), then click **Keep as must-pass**
+
+</Step>
+
+</Steps>
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Scan labels the agent as `langgraph` or `langchain` instead of `deepagents` | Entry file does not import `deepagents` or call `create_deep_agent` directly | Import `deepagents` (`create_deep_agent` / `middleware`) in the agent entry module or pick the right folder under **Not in the list? Name its folder** |
+| Multi-step calls end early before finishing the plan | Conversation hit the contract's turn limit or the default 300-second chat timeout (`chat_call_timeout_seconds`) | Check **When a conversation ends** under **World** > **Contract** and raise the turn/duration cap via **Chat orchestration** (or configure `chat_call_timeout_seconds` up to 3,300 seconds) |
+| Epoch rejects a higher-scoring candidate on **Reply time and cost** | Candidate added extra planning turns or retries that broke your latency or cost margin | Inspect the rejected candidate on the **Candidates** tab, tighten the prompt to stop redundant tool calls, or widen the margin under **More settings** |
+| **Reply time and cost** or **Model** check shows `Unknown` | Model calls were not made through an auto-traced SDK path | Wire [traceAI](/docs/observe/concepts/traceai) tracing into your agent so model names and token costs are recorded on every call |
+| Tool call to a search or external API fails inside the sandbox | Outbound network access is blocked for hosts not explicitly allowed | Build the environment with the public hostname listed under **Additional egress domains** |
+| Build fails on `Couldn't read v1: Reading the agent took too long` | Large monorepo or deep vendor folder exceeded the reading budget | Connect the specific agent subfolder on GitHub (**Not in the list? Name its folder**) or upload only the agent's folder |
+| **Run Epoch** stops with **No safe improvement** | Every candidate either failed held-back checks or broke a must-pass scenario | Open the **Candidates** tab to read which check stopped each candidate, check whether **Code** needs to be enabled on **Constraints**, and click **Run Epoch again** |
+
+To inspect rejected candidates, overfit gaps, and pull request hand-offs in detail, continue with [Review an epoch](/docs/environments/guides/review-an-epoch).
