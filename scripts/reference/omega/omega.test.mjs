@@ -1,0 +1,288 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { sha256 } from '../lib/model.mjs';
+import { OMEGA_INDEX, omegaDrift } from './drift.mjs';
+import { newNameReport } from '../../omega/lib/npm-names.mjs';
+import { collectExtracted, mapShardText, planOmega, skippedLanguages, syncOmegaReference } from './step.mjs';
+
+const quiet = () => {};
+const tmp = (p) => mkdtempSync(join(tmpdir(), p));
+const put = (dir, file, value) => {
+  mkdirSync(join(dir, file, '..'), { recursive: true });
+  writeFileSync(join(dir, file), typeof value === 'string' ? value : `${JSON.stringify(value)}\n`);
+};
+const omegaShard = (id, commit, repo = 'future-agi/omega') => ({
+  schemaVersion: 1,
+  source: { id: 'omega', repo, commit, publicSourceLinks: false, generator: { name: 'g', version: '1' } },
+  package: { id, language: id.split(':')[0], name: id, slug: id.split(':')[1] },
+  modules: [],
+  symbols: [{ id: `${id}/index/A` }],
+});
+const git = (dir, ...args) => {
+  const r = spawnSync('git', ['-C', dir, '-c', 'user.name=test', '-c', 'user.email=', ...args], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+};
+
+// A stand-in for Omega's driver: same flags and output layout, shards carry `git rev-parse HEAD`.
+const FAKE_DRIVER = `
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const argv = process.argv.slice(2);
+const out = argv[argv.indexOf('--out') + 1];
+const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+const named = process.env.FAKE_WORKSPACE_NAMES;
+const shard = (id) => ({ schemaVersion: 1, source: { id: 'omega', repo: 'future-agi/omega', commit, publicSourceLinks: false, generator: { name: 'g', version: '1' } },
+  package: { id, language: id.split(':')[0], name: named ? '@omega/core' : id, slug: id.split(':')[1] }, modules: [], symbols: [{ id: id + '/index/A' }] });
+const write = (file, value) => { mkdirSync(join(out, file, '..'), { recursive: true }); writeFileSync(join(out, file), JSON.stringify(value) + '\\n'); };
+write('typescript/omega-a.json', shard('typescript:omega-a'));
+write('http/omega-web.openapi.json', { openapi: '3.1.0', paths: {} });
+if (process.env.FAKE_SKIP_PYTHON) console.log('reference: SKIPPED python: python3 cannot import griffe');
+else write('python/omega-p.json', shard('python:omega-p'));
+`;
+
+function fakeOmega() {
+  const dir = tmp('omega-co-');
+  git(dir, 'init', '-q');
+  put(dir, 'scripts/reference/extract.mjs', FAKE_DRIVER);
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-qm', 'extractor');
+  return { dir, commit: git(dir, 'rev-parse', 'HEAD') };
+}
+
+test('skippedLanguages reads the driver SKIPPED lines', () => {
+  const m = skippedLanguages('typescript: {}\nreference: SKIPPED python: no griffe here\nreference: 3 packages\n');
+  assert.deepEqual([...m], [['python', 'no griffe here']]);
+});
+
+test('collectExtracted copies Omega model shards only', () => {
+  const out = tmp('omega-out-');
+  put(out, 'typescript/omega-a.json', omegaShard('typescript:omega-a', 'a'.repeat(40)));
+  put(out, 'typescript/other.json', omegaShard('typescript:other', 'a'.repeat(40), 'someone/else'));
+  put(out, 'http/omega-web.openapi.json', { openapi: '3.1.0' });
+  const { files, notRendered } = collectExtracted(out);
+  assert.deepEqual([...files.keys()], ['typescript/omega-a.json']);
+  assert.deepEqual(notRendered, ['http/omega-web.openapi.json', 'typescript/other.json']);
+});
+
+test('the step writes the shards and index, removes stale Omega shards, keeps platform shards, and --check reproduces', () => {
+  const { dir, commit } = fakeOmega();
+  const data = tmp('omega-data-');
+  put(data, 'python/futureagi.json', omegaShard('python:futureagi', 'b'.repeat(40), 'future-agi/futureagi-sdk'));
+  put(data, 'typescript/omega-old.json', omegaShard('typescript:omega-old', 'c'.repeat(40)));
+  const platformBefore = readFileSync(join(data, 'python/futureagi.json'), 'utf8');
+
+  const r = syncOmegaReference({ omegaDir: dir, dataDir: data, omegaLock: { commit }, log: quiet });
+  assert.deepEqual(r.diff.added.sort(), [OMEGA_INDEX, 'python/omega-p.json', 'typescript/omega-a.json']);
+  assert.deepEqual(r.diff.removed, ['typescript/omega-old.json']);
+  assert.equal(existsSync(join(data, 'typescript/omega-old.json')), false);
+  assert.equal(readFileSync(join(data, 'python/futureagi.json'), 'utf8'), platformBefore);
+  const index = JSON.parse(readFileSync(join(data, OMEGA_INDEX), 'utf8'));
+  assert.equal(index.commit, commit);
+  assert.deepEqual(index.notRendered, ['http/omega-web.openapi.json']);
+  assert.deepEqual(index.packages.map((p) => [p.file, p.commit]), [['python/omega-p.json', commit], ['typescript/omega-a.json', commit]]);
+  assert.equal(index.packages[1].sha256, sha256(readFileSync(join(data, 'typescript/omega-a.json'), 'utf8')));
+
+  assert.equal(syncOmegaReference({ omegaDir: dir, dataDir: data, check: true, log: quiet }).differs, false);
+  const noPython = { ...process.env, FAKE_SKIP_PYTHON: '1' }; // skipping Python on the same commit changes nothing
+  assert.equal(syncOmegaReference({ omegaDir: dir, dataDir: data, check: true, env: noPython, log: quiet }).differs, false);
+  assert.deepEqual(omegaDrift({ dataDir: data, omegaLock: { commit } }), []);
+  const drift = omegaDrift({ dataDir: data, omegaLock: { commit: 'd'.repeat(40) } });
+  assert.equal(drift.length, 1);
+  assert.match(drift[0], new RegExp(`omega drift: 2 of 2 Omega shard\\(s\\).*pins \\(ddddddddd\\): 2 from ${commit.slice(0, 9)}`));
+
+  // A new Omega commit: --check now differs, and nothing is written.
+  put(dir, 'NOTE', 'x');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-qm', 'next');
+  const before = readFileSync(join(data, 'typescript/omega-a.json'), 'utf8');
+  assert.equal(syncOmegaReference({ omegaDir: dir, dataDir: data, check: true, log: quiet }).differs, true);
+  assert.equal(readFileSync(join(data, 'typescript/omega-a.json'), 'utf8'), before);
+});
+
+test('a skipped language keeps its committed shards, which then fail the drift check', () => {
+  const { dir, commit } = fakeOmega();
+  const data = tmp('omega-data-');
+  const old = 'e'.repeat(40);
+  put(data, 'python/omega-p.json', omegaShard('python:omega-p', old));
+  syncOmegaReference({ omegaDir: dir, dataDir: data, env: { ...process.env, FAKE_SKIP_PYTHON: '1' }, log: quiet });
+  const index = JSON.parse(readFileSync(join(data, OMEGA_INDEX), 'utf8'));
+  assert.deepEqual(index.keptFromEarlierRun, ['python/omega-p.json']);
+  assert.equal(index.packages.find((p) => p.file === 'python/omega-p.json').commit, old);
+  assert.match(omegaDrift({ dataDir: data, omegaLock: { commit } }).join('\n'), /1 of 2 Omega shard\(s\).*1 from eeeeeeeee/);
+});
+
+test('a dirty checkout, a checkout without extractors and a path collision are refused', () => {
+  const { dir } = fakeOmega();
+  writeFileSync(join(dir, 'scripts/reference/extract.mjs'), `${FAKE_DRIVER}\n// edited\n`);
+  assert.throws(() => syncOmegaReference({ omegaDir: dir, dataDir: tmp('omega-data-'), log: quiet }), /uncommitted changes/);
+  assert.throws(() => syncOmegaReference({ omegaDir: tmp('not-omega-'), dataDir: tmp('omega-data-'), log: quiet }), /has no scripts\/reference\/extract\.mjs/);
+
+  const data = tmp('omega-data-');
+  put(data, 'typescript/omega-a.json', omegaShard('typescript:omega-a', 'b'.repeat(40), 'future-agi/traceAI'));
+  const extracted = { files: new Map([['typescript/omega-a.json', { text: '{}' }]]), notRendered: [] };
+  assert.throws(() => planOmega({ dataDir: data, extracted, info: { commit: 'a'.repeat(40), tree: 'b'.repeat(40) } }), /is not an Omega shard; refusing/);
+});
+
+test('drift: no Omega data passes; a missing index, an edited shard or a missing omega.lock.json fail', () => {
+  const commit = 'a'.repeat(40);
+  assert.deepEqual(omegaDrift({ dataDir: tmp('omega-data-'), omegaLock: null }), []);
+
+  const data = tmp('omega-data-');
+  put(data, 'cli/omega.json', omegaShard('cli:omega', commit));
+  assert.match(omegaDrift({ dataDir: data, omegaLock: { commit } }).join('\n'), /but no omega-index\.json/);
+
+  const text = readFileSync(join(data, 'cli/omega.json'), 'utf8');
+  put(data, OMEGA_INDEX, { commit, packages: [{ file: 'cli/omega.json', sha256: sha256(text) }] });
+  assert.deepEqual(omegaDrift({ dataDir: data, omegaLock: { commit } }), []);
+  writeFileSync(join(data, 'cli/omega.json'), text.replace('index/A', 'index/B'));
+  assert.match(omegaDrift({ dataDir: data, omegaLock: { commit } }).join('\n'), /differs from its sha256/);
+  assert.match(omegaDrift({ dataDir: data, omegaLock: null }).join('\n'), /no omega\.lock\.json/);
+});
+
+// The Omega workspace names are not the published ones; the shards are written with the recorded publish names.
+const layout = (head, items) => `${head},\n  "modules": [],\n  "symbols": [\n${items.map((item) => `    ${JSON.stringify(item)}`).join(',\n')}\n  ]\n}\n`;
+const namedShard = () => {
+  const head = JSON.stringify(
+    {
+      schemaVersion: 1,
+      source: { id: 'omega', repo: 'future-agi/omega', commit: 'a'.repeat(40), publicSourceLinks: false, generator: { name: 'g', version: '1' } },
+      package: {
+        id: 'typescript:omega-core', language: 'typescript', name: '@omega/core', slug: 'omega-core',
+        registry: { kind: 'none', name: '@omega/core', published: false },
+        readme: { markdown: '# @omega/core\n\n`npm install @omega/core`\nSee @omega/hub and @omega/*.' }
+      }
+    },
+    null,
+    2
+  ).replace(/\n\}$/, '');
+  const items = [
+    { id: 'typescript:omega-core/index/A', importPaths: ['@omega/core', '@omega/memory/eval'], type: { text: 'import("@omega/core").A' }, hashes: { signature: '2732f985f65ebc05' } },
+    { id: 'typescript:omega-core/index/B', summary: 'Re-exported by @omega/sdk and @omega/cli' }
+  ];
+  return layout(head, items);
+};
+
+test('mapShardText writes recorded package names, keeps the layout, and reports what has no recorded name', () => {
+  const text = namedShard();
+  const report = newNameReport();
+  const mapped = mapShardText(text, { report, where: 'typescript/omega-core.json' });
+  assert.equal(mapped, text.replaceAll('@omega/core', '@future-agi/omega-core').replaceAll('@omega/memory', '@future-agi/omega-memory').replaceAll('@omega/sdk', '@future-agi/omega-sdk').replaceAll('@omega/cli', '@future-agi/omega').replaceAll('@omega/hub', 'the hub package, which is not published to npm in this release').replaceAll('@omega/*', 'Omega workspace packages'));
+  assert.equal(mapped.split('\n').length, text.split('\n').length, 'one element per line, as the extractor wrote it');
+  const shard = JSON.parse(mapped);
+  assert.equal(shard.package.name, '@future-agi/omega-core');
+  assert.equal(shard.package.registry.name, '@future-agi/omega-core');
+  assert.equal(shard.package.readme.markdown, '# @future-agi/omega-core\n\n`npm install @future-agi/omega-core`\nSee the hub package, which is not published to npm in this release and Omega workspace packages.');
+  assert.deepEqual(shard.symbols[0].importPaths, ['@future-agi/omega-core', '@future-agi/omega-memory/eval']);
+  assert.deepEqual(shard.symbols[0].hashes, { signature: '2732f985f65ebc05' });
+  assert.deepEqual([...report.unmapped.keys()], ['@omega/hub']);
+  assert.deepEqual([...report.scope.keys()], ['@omega/*']);
+  assert.equal(mapShardText(mapped), mapped, 'idempotent');
+  assert.equal(mapShardText('{"a":1}\n'), '{"a":1}\n');
+});
+
+test('mapShardText refuses a package name in an object key rather than guess', () => {
+  assert.throws(() => mapShardText('{"dependencies":{"@omega/core":"workspace:*"}}\n', { where: 'cli/omega.json' }), /cli\/omega\.json: mapping the package names changed more than string values/);
+});
+
+test('collectExtracted maps package names, and the index records the sha256 of the text as written', () => {
+  const out = tmp('omega-out-');
+  put(out, 'typescript/omega-core.json', namedShard());
+  const report = newNameReport();
+  const extracted = collectExtracted(out, undefined, report);
+  const { text, shard } = extracted.files.get('typescript/omega-core.json');
+  assert.equal(shard.package.name, '@future-agi/omega-core');
+  assert.equal(text, mapShardText(namedShard()));
+  assert.ok(report.mapped >= 8);
+  const { next } = planOmega({ dataDir: tmp('omega-data-'), extracted, info: { commit: 'a'.repeat(40), tree: 'b'.repeat(40) } });
+  const index = JSON.parse(next.get(OMEGA_INDEX));
+  assert.equal(index.packages[0].sha256, sha256(text));
+  assert.equal(index.packages[0].bytes, Buffer.byteLength(text));
+});
+
+test('the step writes publish names, passes the drift check, and --check reproduces the mapped shards', () => {
+  const { dir, commit } = fakeOmega();
+  const data = tmp('omega-data-');
+  const env = { ...process.env, FAKE_WORKSPACE_NAMES: '1' };
+  const lines = [];
+  syncOmegaReference({ omegaDir: dir, dataDir: data, omegaLock: { commit }, env, log: (line) => lines.push(line) });
+  assert.equal(JSON.parse(readFileSync(join(data, 'typescript/omega-a.json'), 'utf8')).package.name, '@future-agi/omega-core');
+  assert.ok(lines.some((line) => /npm names: 2 package-name occurrence\(s\) mapped/.test(line)));
+  assert.deepEqual(omegaDrift({ dataDir: data, omegaLock: { commit } }), []);
+  assert.equal(syncOmegaReference({ omegaDir: dir, dataDir: data, check: true, env, log: quiet }).differs, false);
+  // Shards still holding the workspace name are out of date: a run with the mapping would change them.
+  const stale = JSON.parse(readFileSync(join(data, 'typescript/omega-a.json'), 'utf8'));
+  stale.package.name = '@omega/core';
+  writeFileSync(join(data, 'typescript/omega-a.json'), `${JSON.stringify(stale)}\n`);
+  assert.equal(syncOmegaReference({ omegaDir: dir, dataDir: data, check: true, env, log: quiet }).differs, true);
+});
+
+test('shards use bare names for unshipped packages, retaining JSON layout and provenance', () => {
+  for (const name of ['hub', 'studio', 'agent-server', 'managed-runtime', 'computer-use-provider', 'future-private']) {
+    const text = JSON.stringify({ name: `@omega/${name}`, importPath: `@omega/${name}/tools`, type: { text: `import("@omega/${name}").A` }, hashes: { signature: 'untouched' } }, null, 2) + '\n';
+    const mapped = mapShardText(text);
+    assert.equal(mapped, text.replaceAll(`@omega/${name}`, name));
+    assert.equal(mapShardText(mapped), mapped);
+  }
+});
+
+test('shard string values retain checkout contexts through JSON escaping', () => {
+  const workspaceDirs = new Map([['@omega/core', 'packages/engine']]);
+  const values = [
+    ['pnpm --filter "@omega/core..." build', 'pnpm --filter "./packages/engine..." build'],
+    ['"@omega/core": "workspace:*"', '"packages/engine": "workspace:*"'],
+    ['```json title="package.json"\n{"name":"@omega/core"}\n```', '```json title="package.json"\n{"name":"packages/engine"}\n```'],
+    ['```yaml title="pnpm-workspace.yaml"\npackages:\n  - "@omega/core"\n```', '```yaml title="pnpm-workspace.yaml"\npackages:\n  - "packages/engine"\n```'],
+    ['packages/@omega/core/src/a.ts', 'packages/engine/src/a.ts'],
+    ['"@omega/core": minor', '"packages/engine": minor # directory shown instead of the workspace package name'],
+    ["Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@omega/core'", 'Error [ERR_MODULE_NOT_FOUND]: Cannot find package [workspace name omitted; see packages/engine]'],
+    ['git tag named `@omega/core@<version>`', 'git tag named `[workspace name omitted; see packages/engine]@<version>`']
+  ];
+  for (const [before, after] of values) {
+    const input = JSON.stringify({ readme: { markdown: before } }, null, 2) + '\n';
+    assert.equal(mapShardText(input, { workspaceDirs }), JSON.stringify({ readme: { markdown: after } }, null, 2) + '\n');
+  }
+});
+
+test('shard context rule: decoded Markdown distinguishes prose, labels, types and imports', () => {
+  const markdown = [
+    '# @omega/studio',
+    '',
+    'Use @omega/studio. Then @omega/studio runs.',
+    '',
+    '| @omega/studio | `@omega/hub` |',
+    'See [@omega/hub](/hub).',
+    '```ts',
+    'import { server } from "@omega/studio";',
+    'type Server = import("@omega/studio").Server;',
+    '```'
+  ].join('\n');
+  const input = { package: { name: '@omega/studio', readme: { markdown } }, modules: [{ importPath: '@omega/studio', summary: '@omega/studio is private.' }], symbols: [{ type: { text: 'import("@omega/studio").Server' } }] };
+  const text = JSON.stringify(input, null, 2) + '\n';
+  const mapped = mapShardText(text);
+  const out = JSON.parse(mapped);
+  assert.equal(out.package.name, 'studio');
+  assert.equal(out.modules[0].importPath, 'studio');
+  assert.equal(out.modules[0].summary, 'studio is private.');
+  assert.equal(out.symbols[0].type.text, 'import("studio").Server');
+  assert.equal(out.package.readme.markdown, [
+    '# studio', '',
+    'Use the studio package, which is not published to npm in this release. Then studio runs.', '',
+    '| studio | `hub` |', 'See [hub](/hub).', '```ts',
+    '// the studio package is not published to npm in this release and is built from the omega repo',
+    'type Server = import("studio").Server;', '```'
+  ].join('\n'));
+  assert.equal(mapped.split('\n').length, text.split('\n').length);
+  assert.equal(mapShardText(mapped), mapped);
+});
+
+test('shard policy follows the distribution when a formerly private package ships', async () => {
+  const { distribution } = await import('../../omega/lib/npm-names.mjs');
+  const next = { ...distribution, ship: { ...distribution.ship, libraries: [...distribution.ship.libraries, '@omega/hub'] } };
+  assert.equal(mapShardText('{"name":"@omega/hub"}\n', { distribution: next }), '{"name":"@future-agi/omega-hub"}\n');
+});

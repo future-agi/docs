@@ -1,0 +1,220 @@
+---
+title: "Fetch prompts in production"
+description: "Load a prompt by name, label or version, understand the 5-minute cache and stale fallback, and compile it into messages"
+---
+
+## About
+
+Your application fetches a [prompt](/docs/prompt/concepts/understanding-prompts) by name and [label](/docs/prompt/concepts/versions-and-labels), so you can change what is live by moving a label instead of redeploying. This guide covers what a production fetch does: which version you get, what the Python SDK caches, what happens when the Future AGI API is unreachable, and how `compile()` turns the template into chat messages.
+
+The full list of prompt calls is in the [SDK & API reference](/docs/prompt/reference/sdk-api). This page is about running them safely under load.
+
+<Note>
+The cache described here exists in the Python SDK only. The TypeScript client has no cache and no stale fallback: every `getTemplateByName()` call is a network request. See [TypeScript](#typescript) for a pattern you can copy.
+</Note>
+
+## Fetch and compile
+
+<CodeGroup titles={["Python", "TypeScript"]}>
+
+```python Python
+from fi.prompt import Prompt
+
+# FI_API_KEY and FI_SECRET_KEY are read from the environment.
+prompt = Prompt.get_template_by_name("support-agent", label="Production")
+
+messages = prompt.compile(
+    company_name="Acme",
+    customer_question="Where is my order?",
+    history=[{"role": "user", "content": "I ordered a jacket yesterday."}],
+)
+model = prompt.template.model_configuration.model_name
+
+# Pass `messages` and `model` to your LLM client, for example:
+# client.chat.completions.create(model=model, messages=messages)
+print(model, messages)
+```
+
+```typescript TypeScript
+import { Prompt } from "@future-agi/sdk";
+
+// FI_API_KEY and FI_SECRET_KEY are read from the environment.
+const tpl = await Prompt.getTemplateByName("support-agent", { label: "Production" });
+const prompt = new Prompt(tpl); // getTemplateByName returns a PromptTemplate, wrap it to call compile()
+
+const messages = prompt.compile({
+  company_name: "Acme",
+  customer_question: "Where is my order?",
+  history: [{ role: "user", content: "I ordered a jacket yesterday." }],
+} as any);
+
+console.log(tpl.model_configuration?.model_name, messages);
+```
+
+</CodeGroup>
+
+The Python call returns a `Prompt`; the TypeScript call returns a `PromptTemplate` that you wrap before compiling.
+
+## Which version you get
+
+<Mermaid chart={`flowchart TD
+  accTitle: How get_template_by_name picks a version
+  accDescr: If you pass a version, that version is returned. Otherwise if you pass a label, the version carrying that label is returned. If you pass neither, the SDK asks for the Production label and, when no version carries it, falls back to the template default, then the latest committed version, then the latest draft.
+  A["get_template_by_name(name, label, version)"] --> B{"version passed?"}
+  B -->|yes| V["That version. No fallback"]
+  B -->|no| C{"label passed?"}
+  C -->|yes| L["Version carrying the label. No fallback"]
+  C -->|no| P{"Version labelled Production?"}
+  P -->|yes| PV["That version"]
+  P -->|no| D["Template default version, else latest committed, else latest draft"]`} />
+
+| You pass | Request | If nothing matches |
+|---|---|---|
+| `version="v2"` | Exact version. Wins over `label` if you pass both | Error: no version `v2` for this template |
+| `label="Staging"` | The version carrying that label. Matching ignores case | `TemplateNotFound`. No fallback |
+| Neither | The `Production` label first | Falls back to the template's default version, then the latest committed version, then the latest draft |
+
+Two consequences matter in production:
+
+- A label sits on exactly one version of a template, and assigning it moves it. Moving `Production` from `v3` to `v2` is a rollback.
+- A label-less call can return a draft, but only when the template has no `Production` label, no default and no committed version. An explicit `version` can return a draft too. Labels cannot be assigned to drafts, so a labelled fetch never does. Pass `label="Production"` in production code so you never silently serve an unreviewed draft.
+
+## The cache
+
+The Python SDK keeps a process-local cache of fetched templates.
+
+| Property | Value |
+|---|---|
+| Scope | One cache per Python process, shared by every `Prompt.get_template_by_name()` call. It is not shared between processes or hosts |
+| Key | The name, plus `version` if you passed one, otherwise plus `label` if you passed one. `("support-agent", label="Staging")` and `("support-agent")` are separate entries |
+| Lifetime | 300 seconds (5 minutes) from the moment the entry was stored |
+| Hit | A call inside the 300 seconds returns the cached template with no network request |
+| Miss | After 300 seconds the next call fetches again, synchronously. There is no background refresh on this path |
+| Setting | The 300 seconds is the `DEFAULT_TTL_SEC` constant in `fi.prompt.cache`. `get_template_by_name()` has no per-call TTL argument |
+
+<Warning>
+Moving a label does not reach running processes immediately. When you call `get_template_by_name()` for each logical use, a fresh cache entry can delay the change for up to 5 minutes; the next call after expiry attempts a refetch. To refetch sooner, invalidate the entry below and call `get_template_by_name()` again. Neither expiry nor invalidation refreshes a `Prompt` object you already hold, and a failed refetch can still return stale content.
+</Warning>
+
+### Cached templates are shared
+
+A cache hit hands you a `Prompt` that wraps the same template object other callers got. `compile()` only reads it, so it is safe. `generate()` and `improve()` write to `template.messages` in place, so calling either on a prompt you fetched for serving changes what the next caller in the process sees. Treat fetched prompts as read-only.
+
+### Invalidate an entry
+
+Remove entries by key prefix:
+
+```python
+from fi.prompt.cache import prompt_cache
+
+prompt_cache.invalidate("support-agent")
+```
+
+The match is `startswith` on the key, so `"support-agent"` also removes entries for `support-agent-v2`, and removes every label and version entry for `support-agent`. Pass `"support-agent|label:Staging"` to remove one entry. The next call fetches from the API.
+
+## When the API is unreachable
+
+If the fetch fails for any reason (network error, timeout, 5xx, a deleted template) and the process already holds an entry for that key, the SDK returns the old entry, logs `Using stale cached template '<name>' due to fetch failure`, and your application keeps running. Expired entries are never evicted, so the last good copy stays available for the life of the process.
+
+The SDK logs through the `fi.utils.logging` logger, which does not pass records to your root logger. In a server with no handler on that logger, the stale-fallback warning reaches stderr through Python's last-resort handler. To send it to your own logging setup:
+
+```python
+import logging
+logging.getLogger("fi.utils.logging").propagate = True  # send SDK log records, including the stale-fallback warning, to your handlers
+```
+
+Know the limits before you rely on it:
+
+- **A cold process has no fallback.** The stale copy only exists after one successful fetch in that process. A pod that starts while the API is down raises the underlying error.
+- **A failing call is slow before it falls back.** Each request is attempted 3 times, 1 second apart, with a 200 second timeout per attempt. A refused connection falls back in about 2 seconds. A hanging API can hold a call far longer. `get_template_by_name()` does not take a timeout argument.
+- **A missing `Production` label costs one extra request.** On a call without `label` or `version`, the label lookup returns not found, and the SDK then requests the default version. Assign the label so the first fetch takes one request.
+- **Stale means the last version that process saw**, not the current `Production`. A rollback made while the API was down is not applied.
+
+### Starting safely
+
+Warm the SDK cache at startup, then call `get_template_by_name()` for each logical use so its TTL check can run. Keep a last-resort copy in your own code for a cold start with the API down.
+
+```python
+from typing import Optional
+
+from fi.prompt import Prompt
+
+FALLBACK_MESSAGES = [
+    {"role": "system", "content": "You are a support agent for Acme. Be brief and polite."},
+]
+
+def load_support_prompt() -> Optional[Prompt]:
+    try:
+        return Prompt.get_template_by_name("support-agent", label="Production")
+    except Exception as exc:  # TemplateNotFound, network errors, auth errors
+        print(f"support-agent unavailable: {exc}")
+        return None
+
+load_support_prompt()  # Warm the SDK cache; don't retain this Prompt forever.
+
+def support_messages(**variables):
+    prompt = load_support_prompt()  # Check the SDK cache on every logical use.
+    return prompt.compile(**variables) if prompt else FALLBACK_MESSAGES
+```
+
+A successful startup fetch fills the cache. Later uses return the cached template while it is fresh and attempt a refetch after it expires, with the SDK's stale fallback if the API is down. `compile()` does not refresh a held `Prompt`; keeping the startup object in a global would bypass both TTL checks and cache invalidation.
+
+## Compile
+
+`compile()` returns a list of `{"role", "content"}` messages.
+
+| Template contains | `compile()` does |
+|---|---|
+| `{{name}}` or `{{ name }}` | Replaces it with `str(value)` of the keyword argument `name` |
+| A variable you did not pass | Leaves `{{name}}` in the text. It does not raise, so check your output in tests |
+| A placeholder entry (`history`) and a list for it | Inlines each message at that position. Each item needs `role` and `content`, otherwise `ValueError`. Variables inside the history content are substituted too |
+| A placeholder entry and no list | Leaves the placeholder entry in the output as it is. Pass a list (an empty list inserts nothing) |
+| Non-text `content` | The Python SDK flattens `content` to a string. The TypeScript SDK keeps structured parts and substitutes only text fields |
+
+<Note>
+Variable names match `\w+` (letters, digits, underscore). A name with a hyphen or a dot is not substituted.
+</Note>
+
+## TypeScript
+
+`getTemplateByName()` runs the same version and label resolution as Python, including the `Production` fallback, but nothing is cached and there is no stale fallback. If you call it per request you add one to two HTTP calls to every request and depend on the API being up. Wrap it with a small cache you control:
+
+```typescript
+import { Prompt } from "@future-agi/sdk";
+
+const TTL_MS = 5 * 60 * 1000;
+const cache = new Map<string, { at: number; tpl: any }>();
+
+export async function getPrompt(name: string, label = "Production"): Promise<Prompt> {
+  const key = `${name}|${label}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < TTL_MS) return new Prompt(hit.tpl);
+  try {
+    const tpl = await Prompt.getTemplateByName(name, { label });
+    cache.set(key, { at: Date.now(), tpl });
+    return new Prompt(tpl);
+  } catch (err) {
+    if (hit) return new Prompt(hit.tpl); // serve the last good copy
+    throw err;
+  }
+}
+```
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `TemplateNotFound` for a label | No version of that template carries the label (labels are per template) | Assign it: see [Versions & Labels](/docs/prompt/concepts/versions-and-labels). Commit first: a draft cannot carry a label |
+| A label assigned at commit does not appear | `commit_current_version(label=...)` logs `Failed to assign label` and still returns `True` when the label does not exist | Create the label first, or use the system labels Production, Staging and Development, then assign again |
+| Still serving the old version after moving a label | A fresh cache entry, a held `Prompt` object, or a failed refetch returning stale content | Fetch on every logical use; to refetch sooner, call `prompt_cache.invalidate("<name>")` and fetch again. Check for fetch failures |
+| Each uncached fetch without `label` or `version` makes two requests | No `Production` label, so the SDK looks up the label and then requests the default version | Assign `Production` to a committed version |
+| Fetch fails at startup while the API is down | A cold process has no cached copy | Retry with backoff, or ship a fallback as shown above |
+| Output contains `{{customer_question}}` | You did not pass that keyword to `compile()` | Pass every variable the template uses |
+| Changes to a fetched prompt show up in other requests | The cached template object is shared | Do not call `generate()` or `improve()` on a fetched prompt |
+
+## Next Steps
+
+- [SDK & API reference](/docs/prompt/reference/sdk-api): every prompt call, in Python and TypeScript
+- [Versions & Labels](/docs/prompt/concepts/versions-and-labels): how promote and rollback work
+- [Commit & compare versions](/docs/prompt/guides/commit-and-compare-versions): create the version a label points at
+- [Prompt FAQ & fixes](/docs/prompt/troubleshooting): other call errors
