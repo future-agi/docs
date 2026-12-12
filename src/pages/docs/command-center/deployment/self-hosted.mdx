@@ -256,7 +256,7 @@ Keys with `key_type: "internal"` can use the providers in `config.yaml`. A `mana
 | `server.max_request_body_size` | `52428800` | Max request body (50MB). `config.example.yaml` and the Future AGI Helm chart set it to `10485760` (10MB). |
 | `server.max_header_bytes` | `1048576` | Max request header size (1MB) |
 | `server.default_request_timeout` | `60s` | Timeout for a request that sets none of its own. Also `AGENTCC_DEFAULT_REQUEST_TIMEOUT`. |
-| `server.max_request_timeout` | `server.write_timeout` | The longest any synchronous request may run. Also `AGENTCC_MAX_REQUEST_TIMEOUT`. See [Request timeouts](#request-timeouts). |
+| `server.max_request_timeout` | `server.write_timeout` | The longest a synchronous request may run, except on the MCP endpoint. Also `AGENTCC_MAX_REQUEST_TIMEOUT`. See [Request timeouts](#request-timeouts). |
 | `server.tls.enabled` | `false` | Enable native HTTPS listener (`AGENTCC_TLS_ENABLED`) |
 | `server.tls.port` | `8443` | HTTPS port (`AGENTCC_TLS_PORT`) |
 | `server.tls.cert_file` / `key_file` | none | PEM certificate and private key paths (`AGENTCC_TLS_CERT_FILE`, `AGENTCC_TLS_KEY_FILE`) |
@@ -278,19 +278,35 @@ holds it, and the serving provider can cut it shorter still.
 
 | Set it | Where | Scope |
 |---|---|---|
-| Per request | `x-agentcc-timeout: 180s` or `x-agentcc-request-timeout: 180000` | One call, any endpoint |
+| Per request | `x-agentcc-timeout: 180s` or `x-agentcc-request-timeout: 180000` | One call, any endpoint except MCP |
 | Per model | `routing.model_timeouts`, or Routing in the dashboard | Every call for that model |
 | Per gateway | `server.default_request_timeout` | Every call that sets nothing else |
 | Ceiling | `server.max_request_timeout` | Holds all three above for synchronous requests |
 
-Unset, the ceiling is `server.write_timeout`. A larger value is lowered to it
-with a warning, because the response write fails there whatever the request
-deadline says. A `server.default_request_timeout` above the ceiling stops the
-gateway at startup.
+With MCP enabled, the MCP endpoint, the paths under it and its OAuth
+protected-resource metadata are outside this list: neither the ceiling nor the
+timeout headers apply there. Each MCP tool call is bounded by that MCP server's
+own timeout when it sets one, otherwise by `mcp.tool_call_timeout`.
 
-For async chat jobs, an attempt can use the full `routing.model_timeouts` value
-even when it is longer than this ceiling. The provider's `default_timeout` can
-still end it sooner (see below).
+Unset, the ceiling is `server.write_timeout`. You can set it higher: the gateway
+moves the response write deadline past each request's own deadline, so the
+request can still answer. Where the connection cannot take a later write
+deadline, `server.write_timeout` still bounds the response write. A
+`server.default_request_timeout` above the ceiling stops the gateway at startup.
+
+For synchronous chat completions, a valid timeout header limits the whole
+request, fallbacks included. Without one, when the request, its organization
+(with fallbacks enabled) or `routing.model_fallbacks` gives the requested model
+a fallback chain, the request keeps at least `server.default_request_timeout`,
+held at the ceiling. A shorter per-model timeout can then end a non-streaming
+attempt on the primary model and leave time for a fallback.
+
+The ceiling does not hold async chat jobs: a job runs to the timeout its request
+resolves, even when that is longer than `server.max_request_timeout`, and
+`async.max_job_timeout` caps the whole job. Unset, it is the longest of `server.default_request_timeout`,
+any `routing.model_timeouts` entry and any provider's `default_timeout` in
+`config.yaml`. The provider's `default_timeout` can still end a call sooner (see
+below).
 
 One more limit sits outside this list: each provider builds its own HTTP client
 from `providers.<id>.default_timeout`, and that covers the whole exchange,
@@ -298,8 +314,10 @@ including reading a streamed response. It can only shorten a call, never
 extend one, so raising a per-model timeout means raising the provider's
 timeout with it. A provider created from the dashboard starts at 60 seconds.
 
-The response carries `x-agentcc-timeout-ms`, which is the limit that applied
-after all of the above.
+A synchronous response carries `x-agentcc-timeout-ms`, which is the limit that
+applied to the call after all of the above. It does not include the extra time
+kept for fallbacks. The `202 Accepted` that queues an async job does not carry
+it.
 
 ## Provider configuration reference
 
