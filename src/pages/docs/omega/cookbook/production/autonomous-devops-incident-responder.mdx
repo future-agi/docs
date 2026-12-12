@@ -1,0 +1,181 @@
+---
+title: "Production Cookbook: Autonomous DevOps Incident Responder"
+description: "Build a SIGKILL-safe DevOps Incident Responder that correlates production alerts, recalls past incident runbooks from Governed Memory, drafts a remediation plan, and requires human sign-off before rolling back."
+---
+
+## About
+
+Incident response agents run under the highest operational stakes: a bad automated rollback or database restart turns a partial degradation into a full outage, while a worker crash mid-remediation can trigger duplicate pager actions. This cookbook pairs Governed Workspace Memory (so the responder recalls your latest PostgreSQL 17 / 45-second RTO runbook instead of stale docs), durable workflow checkpoints (`FileWorkflowRunStore` / `PostgresWorkflowRunStore`), and a mandatory human approval gate before executing any production mutation.
+
+<Mermaid chart={`flowchart LR
+  ALT["PagerDuty / Alert Webhook (signed-webhook-v1)"] --> MEM["Recall Latest Runbooks (Bi-Temporal Memory)"]
+  MEM --> TRI["Triage Agent (Check SLOs + Logs, Read-Only Tools)"]
+  TRI --> PLAN["Draft Rollback / Mitigation Plan"]
+  PLAN --> GATE["Durable Approval Gate (omega workflow approve / Console Inbox)"]
+  GATE -->|Approved| REM["Execute Remediation (Idempotent Side-Effect Key)"]
+  GATE -->|Rejected| ESC["Escalate to On-Call Commander"]`} />
+
+## 1. Signed webhook trigger + durable approval-gated incident workflow
+
+```ts
+import {
+  agent,
+  chatCompletionsModel,
+  createOmega,
+  FileMemoryStore,
+  FileWorkflowRunStore,
+  tool,
+  type AgentWorkflow,
+} from "@future-agi/omega-core";
+
+const checkMetrics = tool({
+  name: "get_service_slo",
+  description: "Query live p99 latency, error rate, and region health for a service.",
+  annotations: { readOnly: true, risk: "low", approval: { mode: "never" } },
+  inputSchema: { service: { type: "string" } },
+  execute: ({ service }: { service: string }) => ({
+    service,
+    region: "us-east-1",
+    errorRatePct: 18.4,
+    p99Ms: 912,
+    latestDeploy: "rev-2026-12-03-04",
+  }),
+});
+
+export async function startIncidentResponse(incidentId: string, alertText: string) {
+  // 1. Recall the latest runbooks from persistent workspace memory (respects updates/supersession links)
+  const memory = new FileMemoryStore(".omega/acme-memory.json", { lexical: true });
+  const runbookHits = await memory.search({
+    text: alertText,
+    scopes: ["workspace"],
+    workspaceId: "acme-payments",
+    limit: 3,
+  });
+  const runbookContext = runbookHits.map((h) => `- ${h.record.content}`).join("\n");
+
+  const provider = chatCompletionsModel({
+    id: "openrouter-gpt4o-mini",
+    baseUrl: "https://openrouter.ai/api/v1",
+    apiKey: process.env.OPENROUTER_API_KEY,
+    model: "openai/gpt-4o-mini",
+  });
+
+  const triager = agent({
+    id: "incident-triager",
+    name: "Incident Triager",
+    instructions:
+      "Inspect live metrics via get_service_slo, cross-check the supplied runbook notes, and propose one concrete, minimal rollback or failover action.",
+    model: provider.id,
+    tools: [checkMetrics],
+  });
+
+  const workflow: AgentWorkflow = {
+    id: "devops-incident-responder",
+    name: "DevOps Incident Responder",
+    entryNodeIds: ["input"],
+    nodes: [
+      { id: "input", kind: "input" },
+      {
+        id: "triage",
+        kind: "agent",
+        label: "Correlate alert and runbooks",
+        config: {
+          agentId: "incident-triager",
+          input: "Incident {{input.incidentId}}: {{input.alert}}\n\nRecalled runbooks:\n{{input.runbooks}}",
+        },
+      },
+      {
+        id: "rollback_gate",
+        kind: "approval",
+        label: "On-call commander rollback approval",
+        config: {
+          approvalId: "prod-rollback-approval",
+          reason: "Approve production rollback or failover execution.",
+          inputFrom: "nodes.triage.content",
+        },
+      },
+      {
+        id: "execute_remediation",
+        kind: "output",
+        config: {
+          input: {
+            action: "execute_rollback",
+            incidentId: "{{input.incidentId}}",
+            plan: "{{nodes.triage.content}}",
+            approverReason: "{{nodes.rollback_gate.reason}}",
+          },
+        },
+      },
+      {
+        id: "escalate",
+        kind: "output",
+        config: {
+          input: {
+            action: "escalate_manual",
+            incidentId: "{{input.incidentId}}",
+            reason: "{{nodes.rollback_gate.reason}}",
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: "e1", source: "input", target: "triage" },
+      { id: "e2", source: "triage", target: "rollback_gate" },
+      { id: "e3", source: "rollback_gate", target: "execute_remediation", kind: "branch", condition: { path: "output.approved", equals: true } },
+      { id: "e4", source: "rollback_gate", target: "escalate", kind: "fallback" },
+    ],
+  };
+
+  const app = createOmega({ providers: [provider], agents: [triager] });
+  const runStore = new FileWorkflowRunStore(".omega/workflow-runs.json");
+
+  const payload = { incidentId, alert: alertText, runbooks: runbookContext };
+  const run = await app.runWorkflow(workflow, payload);
+  const saved = await runStore.save({ workflow, input: { input: payload }, run });
+  return { runId: saved.id, status: run.status };
+}
+```
+
+## 2. Triggering securely from PagerDuty / Alertmanager (`omega-client`)
+
+Use HMAC-SHA256 `signed-webhook-v1` triggers in Python (`pip install omega-client`) so unauthenticated requests can never wake your responder:
+
+```python
+# pip install omega-client
+from omega_client import FleetClient
+
+import os
+with FleetClient(url=os.environ.get("OMEGA_PLATFORM_FA_URL", "https://app.futureagi.com") + "/omega/api", api_key=os.environ["FI_API_KEY"]) as fleet:
+    trig = fleet.triggers.create("devops-incident-responder")
+    receipt = fleet.triggers.fire(
+        trig.id,
+        {"incident": "INC-902", "severity": "sev1"},
+        secret=trig.secret,
+        event_id="evt_902",
+    )
+    print("Signed trigger receipt:", receipt.event_id)
+```
+
+## 3. On-call approval from terminal (zero repeated LLM calls)
+
+```bash
+omega workflow approvals --json
+omega workflow approve <runId> \
+  --approval prod-rollback-approval \
+  --reason "Confirmed error spike correlates with rev-2026-12-03-04" \
+  --json
+```
+
+## Next steps
+
+<CardGroup cols={3}>
+<Card title="Durability, Rewind & HITL" href="/docs/omega/guides/durability-rewind-hitl">
+Understand encrypted store keys, SIGKILL recovery, and time-travel state forking.
+</Card>
+<Card title="Governed Memory Production Guide" href="/docs/omega/memory/production-guide">
+Keep runbooks current with updates supersession links and bi-temporal recall.
+</Card>
+<Card title="TUI & CLI Power Guide" href="/docs/omega/guides/cli-and-tui-power-guide">
+Operate incident fleets directly from `omega fleet` and `omega deploy`.
+</Card>
+</CardGroup>

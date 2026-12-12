@@ -1,0 +1,150 @@
+---
+title: "Production Cookbook: SQL and Warehouse Data Analyst"
+description: "Build a read-only SQL and Warehouse Data Analyst agent with schema introspection, parameterized query guardrails, sandboxed DuckDB/Python chart analysis, and structured JSON output."
+---
+
+## About
+
+Text-to-SQL agents break in production when models invent non-existent columns, run unbounded `SELECT *` table scans, or execute destructive DDL/DML (`DROP`, `UPDATE`, `DELETE`) injected through user prompts. This cookbook separates read-only schema discovery, deterministic SQL AST/prefix validation, row-capped query execution, and `app.runJson` typed analytical output.
+
+<Mermaid chart={`flowchart LR
+  Q["Natural Language Question"] --> SCH["list_warehouse_schema (Read-Only Tool)"]
+  SCH --> SQL["run_readonly_sql (SELECT-Only Guard + LIMIT 200 + Timeout)"]
+  SQL --> SBX["Optional SandboxCodeInterpreter (Python DuckDB / Pandas Aggregates)"]
+  SBX --> OUT["app.runJson (Structured AnalysisReport: sql, rows, takeaway, caveats)"]`} />
+
+## Complete implementation with read-only SQL firewall and structured output
+
+```ts
+import { agent, chatCompletionsModel, createOmega, tool, type JsonObject } from "@future-agi/omega-core";
+
+const SCHEMA = {
+  orders_daily: {
+    columns: ["day DATE", "region TEXT", "plan TEXT", "gross_usd NUMERIC", "refund_usd NUMERIC", "orders INT"],
+    description: "Daily aggregated billing metrics by region and subscription plan.",
+  },
+};
+
+const FORBIDDEN_SQL = /\b(insert|update|delete|drop|alter|truncate|create|grant|revoke|copy|attach)\b/i;
+
+function assertSafeReadOnlySelect(sql: string): string {
+  const trimmed = sql.trim().replace(/;+\s*$/, "");
+  if (!/^(select|with)\b/i.test(trimmed)) {
+    throw new Error("SQL policy firewall: only SELECT or WITH queries are permitted.");
+  }
+  if (trimmed.includes(";")) {
+    throw new Error("SQL policy firewall: multi-statement SQL is refused.");
+  }
+  if (FORBIDDEN_SQL.test(trimmed)) {
+    throw new Error("SQL policy firewall: write or DDL keyword detected.");
+  }
+  return /\blimit\s+\d+/i.test(trimmed) ? trimmed : `${trimmed} LIMIT 200`;
+}
+
+export async function runWarehouseAnalyst(
+  question: string,
+  executeReadOnlySql: (safeSql: string) => Promise<JsonObject[]>
+) {
+  const listSchema = tool({
+    name: "list_warehouse_schema",
+    description: "Inspect approved read-only warehouse tables and column types before writing SQL.",
+    annotations: { readOnly: true, risk: "low", approval: { mode: "never" } },
+    inputSchema: {},
+    execute: () => SCHEMA,
+  });
+
+  const runSql = tool({
+    name: "run_readonly_sql",
+    description: "Run a single read-only SELECT query against the analytics replica (auto-capped at 200 rows).",
+    annotations: { readOnly: true, risk: "low", approval: { mode: "never" } },
+    inputSchema: {
+      sql: { type: "string", description: "Single read-only SELECT query" },
+    },
+    execute: async ({ sql }: { sql: string }) => {
+      const safeSql = assertSafeReadOnlySelect(sql);
+      const rows = await executeReadOnlySql(safeSql);
+      return { executedSql: safeSql, rowCount: rows.length, rows: rows.slice(0, 50) };
+    },
+  });
+
+  const provider = chatCompletionsModel({
+    id: "openrouter-gpt4o-mini",
+    baseUrl: "https://openrouter.ai/api/v1",
+    apiKey: process.env.OPENROUTER_API_KEY,
+    model: "openai/gpt-4o-mini",
+  });
+
+  const app = createOmega({
+    providers: [provider],
+    maxTurns: 6,
+    agents: [
+      agent({
+        id: "sql-analyst",
+        name: "Warehouse SQL Analyst",
+        instructions:
+          "Always inspect list_warehouse_schema first. Write minimal, explicit-column SELECT queries via run_readonly_sql. Return exact executed SQL, key metrics, and caveats in the required JSON schema.",
+        model: provider.id,
+        tools: [listSchema, runSql],
+        output: {
+          type: "object",
+          required: ["headline", "executedSql", "metrics", "caveats"],
+          properties: {
+            headline: { type: "string" },
+            executedSql: { type: "string" },
+            metrics: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["label", "value"],
+                properties: { label: { type: "string" }, value: { type: "string" } },
+              },
+            },
+            caveats: { type: "array", items: { type: "string" } },
+          },
+          additionalProperties: false,
+        },
+      }),
+    ],
+  });
+
+  const result = await app.runJson("sql-analyst", question);
+  return result.value;
+}
+```
+
+## Pairing with sandboxed DuckDB / Python analytics
+
+For multi-step statistical analysis or CSV/Parquet transformations, pair the SQL tool with a prebuilt analytics image or workspace template (`template="python-ml"`, or a custom container image built from `SandboxImage.to_dockerfile()` with `duckdb` and `pandas` baked in) running in `network="none"` mode. Install `omega-client` (`pip install omega-client`) and set `OMEGA_SANDBOX_API_URL` plus `FUTUREAGI_OMEGA_API_KEY` (or `FI_API_KEY` and `FI_SECRET_KEY`):
+
+<Note>
+`SandboxImage(...).pip_install(...)` generates a deterministic Dockerfile (`img.to_dockerfile()`) and content digest (`img.digest`) for building/pushing a custom OCI image, while `Sandbox.create(image=...)` sends `base_image` and `metadata.image_digest` rather than running `pip` inline. To `import duckdb` inside a `network="none"` sandbox, pass a prebuilt image or template that already includes `duckdb` (or install it once in an egress-enabled setup sandbox and snapshot it).
+</Note>
+
+```python
+from omega_client.sandbox import Sandbox, SandboxImage
+from omega_client.sandbox_extras import SandboxCodeInterpreter
+
+# 1. Generate a deterministic Dockerfile and build/push your analytics OCI image:
+#    img = SandboxImage.debian_slim("3.12").pip_install("duckdb>=1.1.0", "pandas==2.2.3")
+#    print(img.to_dockerfile())  # -> docker build -t ghcr.io/<your-org>/omega-duckdb:latest . && docker push ...
+
+# 2. Launch that prebuilt DuckDB image inside a network="none" sandbox:
+with Sandbox.create(image="ghcr.io/<your-org>/omega-duckdb:latest", network="none") as sbx:
+    interp = SandboxCodeInterpreter(sbx)
+    out = interp.run("import duckdb; print(duckdb.sql('SELECT 42 AS answer').fetchall())")
+    print(out.stdout)
+```
+
+## Next steps
+
+<CardGroup cols={3}>
+<Card title="Agents, Streaming & Structured Output" href="/docs/omega/guides/agents-streaming-structured-tools">
+Learn how app.runJson validates and repairs structured analytical schemas.
+</Card>
+<Card title="Sandboxes Engineering Guide" href="/docs/omega/guides/sandboxes-deep-dive">
+Build custom Python/DuckDB SandboxImages with warm pools.
+</Card>
+<Card title="Virtual MCP & Connectors" href="/docs/omega/guides/virtual-mcp-and-connectors">
+Connect Snowflake, BigQuery, Postgres, and Slack through TenantAuthVault.
+</Card>
+</CardGroup>

@@ -1,0 +1,203 @@
+---
+title: "Migrate from AutoGen and AG2"
+description: "Move AutoGen v0.4, AG2, and Microsoft Agent Framework group chats and code-execution agents to Omega Societies, Teams, per-agent sandboxed computers, and governed budgets."
+---
+
+## About
+
+AutoGen (v0.2 / v0.4) and AG2 popularized conversational multi-agent teams (`AssistantAgent`, `UserProxyAgent`, `RoundRobinGroupChat`, `SelectorGroupChat`, and `Swarm`) paired with Docker code execution. Teams move to Omega and Future AGI when unconstrained turn-taking group chats become unpredictable in cost, hard to verify deterministically, or slow to scale past a handful of agents.
+
+Omega keeps the multi-agent collaboration model while putting structure, hard budgets, and execution checks in the runtime:
+
+- **Dependency-aware waves instead of unbounded group chat:** `runSociety` decomposes goals into typed subtasks with `dependsOn` edges, peer-review rounds, and cross-squad work stealing, verified up to `1,000` agents (`29,534 tasks/s`, `203.16 ms` median wall) and `2,000` agents (`30,608 tasks/s`) with `0` dropped messages and `0` deadlocks.
+- **Per-agent sandboxed computers:** Instead of mounting a shared host Docker socket into `LocalCommandLineCodeExecutor`, each agent gets an isolated sandbox container (`81.49 ms` warm claim, non-root `userns-remap`, explicit egress allowlists) plus SHA-256 artifact handoff on a shared blackboard.
+- **Hard pre-inference USD budgets:** One `OmegaSpendBudgetLedger` caps total spend across the planner and every worker before dispatch (`$0.00` overshoot under 10x concurrent races).
+- **Zero-rewrite bridge for Python teams:** Keep existing AutoGen or AG2 Python services running right away by routing their model calls through the Go AI Gateway, executing code in `omega_client.Sandbox` (`pip install omega-client` or `python3 -m pip install ./sdks/python/omega_client`; configure `OMEGA_SANDBOX_API_URL` / `OMEGA_BASE_URL`, `FUTUREAGI_OMEGA_API_KEY` or `FI_API_KEY` + `FI_SECRET_KEY`, and optional `OMEGA_WORKSPACE_ID` per [Sandbox setup & authentication](/docs/omega/get-started/migrate/from-modal-e2b-daytona-sandbox#setup--authentication)), and deploying via Future AGI Deployments or `omega deploy`.
+
+## Concept map
+
+| AutoGen / AG2 concept | Omega / Future AGI equivalent | Notes and concrete differences |
+| --- | --- | --- |
+| `AssistantAgent` | `agent({ name, instructions, model, tools })` + `runAgent` | Plain immutable spec object; reusable across solo runs, teams, workflows, and societies |
+| `UserProxyAgent` (human approval) | `annotations: { approval: { mode: "always" } }` + `approveTool`, or `approvalStep` | Fail-closed policy firewall (`0.039 ms` p50) + durable CLI/Console approval inbox |
+| `RoundRobinGroupChat` | `defineTeam` or [Round-robin & group chat](/docs/omega/orchestration/round-robin-and-group-chat) | Bounded `maxTurns`, explicit termination, and deterministic checkpointing |
+| `SelectorGroupChat` / `Swarm` | `createSwarm` / `createOmega` handoffs / `runSociety` | Model-driven handoffs (`omega_handoff`) or dependency-graph society waves |
+| `DockerCommandLineCodeExecutor` | `createSandbox({ provider: "omega" })` or `omega_client.Sandbox` | Warm pools, live resize via Future AGI Sandboxes, zero host Docker socket exposure |
+| `MaxMessageTermination` / `TokenUsageTermination` | `termination: { maxWallClockMs, maxMessages, maxRounds }` + `createSpendBudgetLedger` | Hard dollar cap blocks requests pre-inference instead of stopping after overrun |
+| `MagenticOneGroupChat` | `runSocietyTree` / `runVerifiedTaskTree` | Failing subtasks retry with verifier evidence or split automatically |
+| `save_state()` / `load_state()` | `FileWorkflowRunStore` / `PostgresWorkflowRunStore` + `updateWorkflowState` | Survives real OS `SIGKILL` (`0` duplicate side-effects) with `0.373 ms` rewind/fork |
+
+## Side-by-side: code-review team migration
+
+<Tabs items={["Before (AutoGen v0.4 Python)", "After (Omega Society TypeScript)", "Hybrid Bridge (Keep Python + AI Gateway & Sandboxes)"]}>
+<Tab title="Before (AutoGen v0.4 Python)">
+
+```python
+import asyncio
+from autogen_agentchat.agents import AssistantAgent
+from autogen_agentchat.conditions import MaxMessageTermination
+from autogen_agentchat.teams import RoundRobinGroupChat
+from autogen_ext.models.openai import OpenAIChatCompletionClient
+
+async def main():
+    model = OpenAIChatCompletionClient(model="gpt-4o-mini")
+    researcher = AssistantAgent(
+        "researcher",
+        model_client=model,
+        system_message="List 3 concrete security controls for containerized AI agents.",
+    )
+    reviewer = AssistantAgent(
+        "reviewer",
+        model_client=model,
+        system_message="Review each control and add one concrete verification check.",
+    )
+    team = RoundRobinGroupChat(
+        [researcher, reviewer],
+        termination_condition=MaxMessageTermination(max_messages=4),
+    )
+    result = await team.run(task="Create a container security checklist for AI coding agents.")
+    print(result.messages[-1].content)
+
+asyncio.run(main())
+```
+
+</Tab>
+<Tab title="After (Omega Society TypeScript)">
+
+```ts
+import {
+  chatCompletionsModel,
+  createMockDecompositionProvider,
+  createSpendBudgetLedger,
+  createSpendBudgetedModelProvider,
+  runSociety,
+} from "@future-agi/omega-core";
+
+const baseProvider = chatCompletionsModel({
+  id: "openrouter-gpt4o-mini",
+  baseUrl: "https://openrouter.ai/api/v1",
+  apiKey: process.env.OPENROUTER_API_KEY,
+  model: "openai/gpt-4o-mini",
+});
+
+// One hard USD cap covers every member in the society before inference fires
+const ledger = createSpendBudgetLedger({
+  policy: {
+    maxRunUsd: 0.25,
+    mode: "block",
+    priceTable: {
+      "openrouter-gpt4o-mini": { inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.60 },
+    },
+  },
+});
+const workerProvider = createSpendBudgetedModelProvider(baseProvider, ledger);
+
+const ROLES = [
+  { name: "researcher", description: "gathers technical security requirements", required: true },
+  { name: "reviewer", description: "reviews checklists for concrete verification gaps", required: true },
+];
+const CANDIDATES = [
+  { id: "ana", name: "Ana", capabilities: "gathers technical security requirements" },
+  { id: "cy", name: "Cy", capabilities: "reviews checklists for concrete verification gaps" },
+];
+const PLAN = [
+  {
+    id: "research",
+    objective: "List 3 concrete security controls for running AI coding agents in containers.",
+    role: "explore",
+    dependsOn: [],
+    successCriterion: "3 numbered container security controls",
+  },
+  {
+    id: "review",
+    objective: "Review the 3 controls and add 1 concrete verification check for each.",
+    role: "review",
+    dependsOn: ["research"],
+    successCriterion: "verification check per control",
+  },
+];
+
+const result = await runSociety(
+  "Create and peer-review a 3-point container security checklist",
+  CANDIDATES,
+  { societyId: "container-sec-review" },
+  {
+    roles: ROLES,
+    decompositionProvider: createMockDecompositionProvider(PLAN),
+    workerProvider,
+    maxPeerRounds: 0,
+    termination: { maxWallClockMs: 60_000 },
+  }
+);
+
+console.log("status:", result.status);
+console.log("receipt:", result.orchestrationReceipt.status);
+console.log(result.mergedArtifact);
+```
+
+</Tab>
+<Tab title="Hybrid Bridge (Keep Python + AI Gateway & Sandboxes)">
+
+If your team wants to keep AutoGen Python code while adopting Future AGI sandboxes, managed memory, and AI Gateway, install `omega_client` from source (`python -m pip install ./sdks/python/omega_client`) and export `OMEGA_SANDBOX_API_URL` (or `OMEGA_BASE_URL`) plus `FUTUREAGI_OMEGA_API_KEY` (or `FI_API_KEY` and `FI_SECRET_KEY`) so `Sandbox.create(...)` connects to your sandbox API instead of falling back to `http://127.0.0.1:8080`:
+
+```python
+import os
+from autogen_ext.models.openai import OpenAIChatCompletionClient
+from omega_client.sandbox import Sandbox
+
+# 1. Route AutoGen through Future AGI Go AI Gateway (0% BYOK markup + traceAI)
+model = OpenAIChatCompletionClient(
+    model="openai/gpt-4o-mini",
+    base_url="https://gateway.futureagi.com/v1",
+    api_key=os.environ["AGENTCC_API_KEY"],
+)
+
+# 2. Replace DockerCommandLineCodeExecutor with an isolated Sandbox
+# Reads OMEGA_SANDBOX_API_URL (or OMEGA_BASE_URL) and FUTUREAGI_OMEGA_API_KEY (or FI_API_KEY + FI_SECRET_KEY)
+with Sandbox.create(
+    base_url=os.environ["OMEGA_SANDBOX_API_URL"],
+    api_key=os.environ["FUTUREAGI_OMEGA_API_KEY"],
+    template="python-dev",
+    network="none",
+) as sbx:
+    res = sbx.exec("python3 -m pytest -q")
+    print(res.exit_code, res.stdout)
+```
+
+Verify locally with Docker or ship to Future AGI Deployments:
+
+```bash
+omega deploy --local-docker --name autogen-sec-team --port 8787
+# Run locally in Docker, or deploy to Future AGI via Future AGI → Agent infrastructure → Deployments:
+omega deploy --local-docker --name autogen-sec-team --env-file .env.prod
+```
+
+</Tab>
+</Tabs>
+
+## Migrating AutoGen code execution to per-agent sandboxed computers
+
+AutoGen's `LocalCommandLineCodeExecutor` executes model-generated shell commands on your host process unless you manage custom Docker daemons yourself. In Omega:
+
+1. Use `createSandbox({ provider: "omega", network: "none" })` (TypeScript) or `omega_client.Sandbox` (Python) for isolated code execution with zero host Docker socket exposure.
+2. In multi-agent societies, assign each worker its own sandboxed computer (`AgentComputerPool`) and pass verified SHA-256 artifacts between agents over the blackboard instead of sharing a mutable host directory.
+3. Attach `SandboxAuthProxy` when a sandboxed agent must call an external API: credentials are injected at the outbound proxy boundary so untrusted code inside the container never sees raw secrets.
+
+## Honest differences and boundaries
+
+- **Unconstrained 10-speaker open-ended chats:** AG2 and AutoGen excel at open-ended free-form roundtable debates where any speaker can interrupt arbitrarily. Omega's societies intentionally structure work into dependency waves, explicit peer-review rounds, and verifier-gated task trees to eliminate deadlocks and cost runaways.
+- **Native Python agent runtime:** Omega's core society runtime executes in TypeScript on Node.js (`>= 22.18`). Python teams invoke societies via `fi.fleet` / `omega_client` or deploy existing AutoGen Python services via `omega deploy` and the Future AGI Deployments UI.
+
+## Next steps
+
+<CardGroup cols={3}>
+<Card title="1,000-Agent Societies Guide" href="/docs/omega/guides/societies-at-scale">
+Scheduler architecture, per-agent sandboxed computers, and verified December 2026 scale benchmarks.
+</Card>
+<Card title="Sandboxes Engineering Guide" href="/docs/omega/guides/sandboxes-deep-dive">
+Custom images, live resize, GPUs, live previews, and outbound Auth Proxy.
+</Card>
+<Card title="Migrate from CrewAI" href="/docs/omega/get-started/migrate/from-crewai">
+Side-by-side CrewAI tasks, crews, and flows ported to Omega.
+</Card>
+</CardGroup>

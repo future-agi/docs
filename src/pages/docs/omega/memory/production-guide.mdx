@@ -1,0 +1,462 @@
+---
+title: "Governed Memory Production Guide: Setup, Observational Memory, Logs, and Tuning"
+description: "Complete production guide to Omega Zero-Vector-DB Governed Observational Memory: demo walkthrough, local SQLite and HA PostgreSQL setup, illustrative recall and conflict-supersession logs, GDPR erasure receipts, temporal tuning, and troubleshooting."
+omegaAppliesTo: ["SDK", "CLI"]
+omegaRequires: ["hosted"]
+---
+
+## About
+
+Most agent memory layers bolt a vector database onto your app, embed raw chat transcripts into floating-point chunks, and hope cosine similarity happens to return the current fact instead of a stale contradiction from three weeks ago. When an email leaks into memory, a policy changes, or a user files a GDPR Article 17 deletion request, you are left guessing what is still sitting inside the vector index.
+
+Omega treats memory as a **governed, deterministic subsystem** that runs before the model call:
+
+- **Zero vector DB required:** Grounded Observational Memory and **Living Memory** (Bitemporal Active Reconstructive Memory with lossless raw-turn preference preservation, session-fair round-robin multi-session aggregation, Stage-3 cross-session completeness verification, crisp attribution-mismatch framing, and BM25-IDF precision zoom) achieve **Internal evaluation** across **full `LongMemEval-S` (`500/500`: `97.00%` `Opus`, `95.40%` `Sonnet`, `92.80%` `gpt-6.2-sol`, `100%` abstention)**, **full `BEAM 100K/500K/1M` (`84.47% / 80.45% / 81.78%` at `>10×` compression)**, **full `LoCoMo10` (`1,986` Qs: `98.64%` J1 / `96.17%` J2 Cat 1–4 + `94.62%` Cat 5)**, **`MAB FactCon @262K` (`96%` SH at `51.7×` compression / `62%` MH, `+41 pp`, `p = 2.72e-8`)**, and **`ConvoMem 600` (`89.33%` overall, `LONG 86.67%`, `+42.33 pp` vs FC128k at `31.37×` compression)** with `$0` vector-database infrastructure.
+- **Fail-closed tenancy and write guards:** Every `put()` passes through `createMemoryWriteGate()` (auto-redacting PII and refusing secrets with `MemoryWriteBlockedError`), stamps bi-temporal `omegaTemporal` envelopes, and enforces per-tenant scope gates (`0` cross-tenant leaks across `384` sweeps).
+- **Tamper-evident audit logs and verifiable GDPR erasure:** Every mutation appends to a hash-chained operation log (`record.put`, `link.create`, `record.delete`). `verifiablyDeleteMemory()` erases the record, redacts prior audit payloads, re-anchors the hash chain with a store MAC, and returns a verifiable deletion receipt (`auditContentResidual: false`, `physicalResidual: false`, `verified: true`).
+
+## Live 30-second demo: Governed Memory across an OS process restart
+
+This walkthrough demonstrates an Omega Governed Memory run across an OS process restart (`PID 33100 -> OS process restart -> PID 33142`, OpenRouter `openai/gpt-4o-mini`): multi-session fact ingestion, PII write-guard redaction, fail-closed secret refusal, `updates` conflict supersession, cross-process recall with score breakdown and turn citations, and hash-chained GDPR erasure.
+
+<div class="my-6 rounded-xl overflow-hidden border border-[var(--color-border-default)] bg-[#0b0e14]">
+  <div class="px-4 py-2.5 text-xs text-[var(--color-text-secondary)] border-t border-[var(--color-border-default)] flex flex-wrap justify-between gap-2">
+    <span>Illustrative process-restart capture: PID 33100 -> OS restart -> PID 33142 (13.86 ms recall, 0 cross-tenant leaks)</span>
+    <span>Verified live execution capture · zero vector DB · cryptographic GDPR erasure</span>
+  </div>
+</div>
+
+## Architecture
+
+<Mermaid chart={`flowchart LR
+  TURN["Conversation Turn / Fact"] --> WG["Write Gate (PII Redact + Secret Refusal)"]
+  WG --> ENV["Bi-Temporal Envelope (validFrom, recordedAt, ingestSeq)"]
+  ENV --> STORE["MemoryStore (SQLite / HA Postgres / File / 30 Backends)"]
+  STORE --> OPLOG["Hash-Chained Operation Log (record.put, link.create, chain_reanchor)"]
+  STORE --> OBS["Observational Memory (Session Digests + Epoch Reflector)"]
+  QUERY["Next Turn Query + Tenant Identity"] --> ADMIT["Fail-Closed Tenant & Scope Gate"]
+  STORE --> ADMIT
+  OBS --> ADMIT
+  ADMIT --> RANK["BM25-IDF + Recency + Importance + Multi-Hop Conflict Resolver"]
+  RANK --> PACK["Grounded Context Pack (Turn Citations + Explainable Scores)"]`} />
+
+## 1. Setup guides: local SQLite, HA PostgreSQL, and Observational Memory
+
+Watch a real 28-second walkthrough of the **Omega Memory Explorer**, **TrajectDB** trajectory view, and **Agent Learning Studio** memory consolidation live in Omega Console:
+
+<div class="my-6 rounded-xl overflow-hidden border border-[var(--color-border-default)] bg-[#0b0e14]">
+  <div class="px-4 py-2.5 text-xs text-[var(--color-text-secondary)] border-t border-[var(--color-border-default)] flex flex-wrap justify-between gap-2">
+    <span>Omega Console walkthrough: Memory Explorer, TrajectDB trajectories, Learning Studio consolidation &amp; memory-backed chat</span>
+    <span>1280×720 live browser capture</span>
+  </div>
+</div>
+
+Start with one store and switch backends later without changing a single line of agent code. Ranking runs identically in your process across all 30 stores.
+
+<Tabs items={["Local SQLite (Single Host)", "HA PostgreSQL (Multi-Replica Production)", "Observational Memory Preset (Zero Vector DB)"]}>
+<Tab title="Local SQLite (Single Host)">
+
+`SqliteMemoryStore` gives you WAL-mode crash safety, monotonic `ingestSeq` ordering, BM25 lexical ranking, and zero external services on one machine:
+
+```ts
+import { runAgent, SqliteMemoryStore } from "@future-agi/omega-core";
+
+const store = await SqliteMemoryStore.open(".omega/acme-memory.sqlite", {
+  lexical: true,
+  ingestSeq: true,
+});
+
+try {
+  await store.put({
+    scope: "workspace",
+    workspaceId: "acme-payments",
+    kind: "semantic",
+    content: "Primary ledger migrated to PostgreSQL 17 active-active; failover RTO is 45 seconds.",
+    tags: ["architecture", "database", "rto"],
+    importance: 0.98,
+  });
+
+  const result = await runAgent(
+    {
+      name: "Infra Analyst",
+      instructions: "Answer from workspace memory. Be concise and cite dates when available.",
+      model: "openrouter:openai/gpt-4o-mini",
+      memory: { enabled: true, scopes: ["workspace"] },
+    },
+    "What database and failover RTO does acme-payments run?",
+    { memory: store, run: { workspaceId: "acme-payments" } }
+  );
+
+  console.log("recalled:", result.memoriesRecalled?.length);
+  console.log("answer:", result.content);
+} finally {
+  await store.close();
+}
+```
+
+</Tab>
+<Tab title="HA PostgreSQL (Multi-Replica Production)">
+
+For Kubernetes deployments or multi-replica API servers, install `pg` (`npm install pg`) and use `PgVectorMemoryStore` over your PostgreSQL + `pgvector` cluster (passing `DATABASE_URL` via your deployment secrets). The default `psql:` bridge runs statements through the `psql` CLI binary on `PATH` (no built-in pool); for pooled multi-replica servers, pass your own `PgVectorQueryClient` backed by `pg.Pool` via `client:`. Give every tenant its own prefix and enforce `"multi-tenant"` fail-closed mode:
+
+```ts
+import { Pool } from "pg";
+import { agent, runAgent } from "@future-agi/omega-core";
+import {
+  PgVectorMemoryStore,
+  bindPayload,
+  type PgVectorQueryClient,
+} from "@future-agi/omega-memory";
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL!, max: 20 });
+const client: PgVectorQueryClient = {
+  async query(sql, payload) {
+    const result = await pool.query(bindPayload(sql, payload));
+    const last = (Array.isArray(result) ? result : [result]).filter((r) => r.rows.length > 0).at(-1);
+    const out = last?.rows[0]?.out;
+    return typeof out === "string" ? JSON.parse(out) : out;
+  },
+  close: () => pool.end(),
+};
+
+// Or, when `psql` is on PATH and pooling is not needed:
+// const store = await PgVectorMemoryStore.open({ psql: { connectionString: process.env.DATABASE_URL! }, tenancy: "multi-tenant", lexical: true });
+const store = await PgVectorMemoryStore.open({
+  client,
+  tenancy: "multi-tenant",
+  lexical: true,
+});
+
+const accountDesk = agent({
+  name: "Account Desk",
+  instructions: "Answer strictly from admitted tenant workspace memory.",
+  model: "openrouter:openai/gpt-4o-mini",
+  memory: { enabled: true, scopes: ["workspace"] },
+});
+
+try {
+  // Multi-tenant mode refuses writes without orgId before touching Postgres
+  await store.put({
+    scope: "workspace",
+    orgId: "org_acme",
+    workspaceId: "acme-payments",
+    kind: "procedural",
+    content: "Invoices above 50,000 USD require VP Finance co-signature.",
+    tags: ["finance", "policy"],
+    importance: 0.9,
+  });
+
+  const result = await runAgent(
+    accountDesk,
+    "What approval is required for a 75,000 USD invoice?",
+    {
+      memory: store,
+      run: { orgId: "org_acme", workspaceId: "acme-payments" },
+    }
+  );
+  console.log(result.content);
+} finally {
+  await store.close();
+}
+```
+
+<Note>
+If you enable an optional vector embedder on `PgVectorMemoryStore`, call `await store.indexVectors()` after batch imports: `put()` intentionally keeps write latency predictable and does not block on synchronous vector indexing.
+</Note>
+
+</Tab>
+<Tab title="Observational Memory Preset (Zero Vector DB)">
+
+`resolveObservationalMemoryOptions` bundles Omega's benchmark-winning Zero-Vector-DB settings into clean option bags for your store, runtime, retrieval policy, and context assembly:
+
+```ts
+import {
+  FileMemoryStore,
+  createMemoryWriteGate,
+  resolveObservationalMemoryOptions,
+} from "@future-agi/omega-core";
+
+const om = resolveObservationalMemoryOptions({
+  enabled: true,
+  factResolve: "auto",                   // Auto-activates when timeline compression ratio > 8 or epochs exist
+  factResolveMode: "updates-and-conflicts", // Emits resolved-facts banner only on updates, conflicts, or multi-hop chains
+  factResolveMaxHops: 2,                 // Multi-hop bridge depth (1..3)
+  sessionDigestMode: "always",           // Attach chronological session digests on every turn
+  sessionDigestReflector: true,          // Hierarchical epoch reflection for 100K-1M+ token histories
+  standingDirectives: true,              // Track user preferences and standing rules separately
+  strictAbstention: true,                // Refuse unsupported claims instead of hallucinating
+  lexicalWhenUnembedded: true,           // BM25 lexical recall with zero embedding API calls
+});
+
+const store = new FileMemoryStore(".omega/acme-memory.json", {
+  ...om.storeOptions,                    // { ingestSeq: true, lexicalWhenUnembedded: true }
+  lexical: true,
+  sourceTimeEnvelope: true,              // Attaches bi-temporal validFrom + recordedAt automatically
+  writeGate: createMemoryWriteGate(),    // PII redaction + secret refusal enabled by default
+});
+```
+
+</Tab>
+</Tabs>
+
+## 2. Illustrative memory logs and trace receipts
+
+The snippets below illustrate the structured outputs, conflict-supersession records, and deletion receipts produced by a multi-process run (`PID 33100 -> OS restart -> PID 33142`; exact CLI formatting such as `omega memory operations` outputs `<createdAt> <kind> <id>` lines for file stores):
+
+### A. Write guard: automatic PII redaction and fail-closed secret refusal
+
+When an agent attempts to store a message containing an email address (`priya.nair@acme-payments.example`), `createMemoryWriteGate()` redacts it before disk persistence and logs the detector verdict in `metadata.memoryGuard`:
+
+```json
+{
+  "id": "mem_43bee639-d808-4315-bd54-4fa0245c1dce",
+  "ingestSeq": 3,
+  "content": "Primary SRE escalation contact is [REDACTED:pii.email] and backup phone +1-415-555-0192.",
+  "memoryGuard": {
+    "protocol": "omega-memory-guard/v0",
+    "verdict": "flagged",
+    "blocked": false,
+    "redacted": true,
+    "findings": [
+      { "detector": "pii.email", "class": "pii", "field": "text", "start": 34 }
+    ]
+  }
+}
+```
+
+When an agent attempts to write a GitHub personal access token, the write gate refuses the mutation before writing a single byte to disk:
+
+```text
+MemoryWriteBlockedError: Memory write blocked by the store's write gate: secret.github-token.
+Remove the secret, or construct the store with writeGate: false to store content as given.
+```
+
+### B. Bi-temporal ingestion and conflict supersession (`updates` link)
+
+Session 1 (`2026-11-12`) records PostgreSQL 16 with a 15-minute RTO. Session 2 (`2026-11-29`) records the Q4 active-active migration to PostgreSQL 17 with a 45-second RTO and creates an explicit `updates` link between the two records:
+
+```json
+{
+  "id": "memop_eb67e28a-535d-4cb6-a239-ee7f4a56ed8a",
+  "kind": "link.create",
+  "createdAt": "2026-12-03T02:44:43.825Z",
+  "linkId": "memlink_94349de2-9ed3-4c74-9e67-16a1d583e75a",
+  "after": {
+    "id": "memlink_94349de2-9ed3-4c74-9e67-16a1d583e75a",
+    "sourceId": "mem_00c01d6c-7f48-4c09-866c-e38fc5bbb241",
+    "targetId": "mem_2d52c05b-281b-4e9b-a53b-bd4d2884cc8c",
+    "kind": "updates",
+    "weight": 0.7,
+    "metadata": {
+      "reason": "Q4 active-active migration superseded PostgreSQL 16 / 15m RTO"
+    }
+  }
+}
+```
+
+### C. Fresh OS process restart recall (`PID 33100 -> PID 33142`) and explainable scores
+
+After Process 1 terminates, Process 2 (`PID 33142`) opens the on-disk store with zero shared RAM (`13.86 ms` total open + search), retrieves ranked records with full `omegaTemporal` and `source` provenance, and hands them to `runAgent`:
+
+```json
+{
+  "pid": 33142,
+  "searchMs": 13.86,
+  "agentMs": 1540,
+  "recalledCount": 3,
+  "crossTenantLeakCount": 0,
+  "topHit": {
+    "id": "mem_00c01d6c-7f48-4c09-866c-e38fc5bbb241",
+    "score": 12.5,
+    "reason": "Matched 4 keyword tokens with importance and recency weighting. BM25 rarity-weighted match on 4 terms (and, databas, failov).",
+    "ingestSeq": 4,
+    "temporal": {
+      "protocol": "omega-memory-temporal/v1",
+      "validFrom": "2026-11-29T16:40:00Z",
+      "recordedAt": "2026-12-03T02:44:43.801Z",
+      "coverage": "asserted"
+    },
+    "source": { "sessionId": "sess-2026-11-29", "turn": 2, "timestamp": "2026-11-29T16:40:00Z" }
+  },
+  "liveAnswer": "Acme-payments is currently running on PostgreSQL 17 with a failover RTO of 45 seconds. This replaced PostgreSQL 16, which had a failover RTO target of 15 minutes. The update occurred on November 29, 2026.",
+  "usage": { "inputTokens": 1174, "outputTokens": 55, "totalTokens": 1229 }
+}
+```
+
+### D. Verifiable GDPR Article 17 erasure receipt and hash-chain re-anchor
+
+Calling `verifiablyDeleteMemory(store, recordId, { reason, requestedBy })` deletes the record, scrubs its prior payload from the operation log, re-anchors the integrity chain with a keyed MAC, and returns an auditable compliance receipt:
+
+```json
+{
+  "protocol": "omega-memory-deletion/v0",
+  "recordId": "mem_43bee639-d808-4315-bd54-4fa0245c1dce",
+  "deletedAt": "2026-12-03T02:44:46.076Z",
+  "found": true,
+  "deleted": true,
+  "contentSha256": "527d62c52a02bfc487b5a72ad2f0accb1caac7be2d15e5a1252a28ee52587195",
+  "scope": "user",
+  "auditEntriesRedacted": 1,
+  "auditContentResidual": false,
+  "physicalResidual": false,
+  "verified": true,
+  "reason": "GDPR Article 17 user erasure request #4091",
+  "requestedBy": "privacy-ops@acme-payments.example"
+}
+```
+
+Inspecting the store afterward via CLI confirms the re-anchored operation log (`chain_reanchor`, `mac`, `priorHeadMac`):
+
+```bash
+omega memory operations --store .omega/acme-memory.json --limit 10 --json
+omega memory search --store .omega/acme-memory.json --workspace-id acme-payments \
+  --query "PostgreSQL failover RTO" --json
+```
+
+## 3. Temporal and multi-session tuning playbook
+
+Use these empirically validated settings from our internal December 2026 **Living Memory**, `LongMemEval-S` (`500/500`), `BEAM 100K/500K/1M & 10M` (`1,800` + `200/200`), `LoCoMo10` (`1,986`), `MAB FactCon @262K`, `ConvoMem` (`600`), and Living Action Memory (`40×5`) evaluations (artifacts on request; keyless CI subset runs in public CI):
+
+| Workload profile | Recommended Memory tuning | Why |
+| --- | --- | --- |
+| **Multi-session factual QA & long haystacks (`< 150K` tokens)** | **Living Memory** (`reconstructive: true`, `sessionDigestMode: "always"`) | Internal evals: **`97.00%`** (`Opus`) / `95.40%` (`Sonnet`) / `92.80%` (`gpt-6.2-sol`) on full `LongMemEval-S` (`500/500`) and **`98.64% / 96.17%`** Cat 1–4 + **`94.62%`** Cat 5 on full `LoCoMo10` (`1,986` Qs) with zero vector DB |
+| **Multi-month / `100K–1M+` token histories with frequent state updates** | **Living Memory** + `factResolve: "auto"`, `sessionDigestReflector: true`, `factResolveMaxHops: 2` | Internal evals: **`84.47%` (100K) / `80.45%` (500K) / `81.78%` (1M)** on full unassisted `BEAM` (`1,800/1,800` at `>10×` compression) and **`86.67%` `LONG`** on `ConvoMem` (`+42.33 pp` vs `FC128k` at `31.37×` compression) |
+| **`262K+` multi-hop conflict-heavy corpora** | **Living Memory** + `factResolve: true`, `factResolveMaxHops: 3`, `factResolveVerifyBridge: true` | Internal evals: **`96.00%`** SH (`51.7×` compression) and **`62.00%`** MH (`+41.00 pp` vs `C-BM25`, `p = 2.72e-8`, `31.2×` compression) on `MAB FactCon @262K` |
+| **Personalized recommendation & preference assistants** | Living Memory raw-turn `[PREFERENCE:...]` preservation + `standingDirectives: true` | Preserves implicit and explicit preferences losslessly across digest compression (`96.67%` `LongMemEval-S` `single-session-preference`, `90.0%` `ConvoMem` preference) |
+| **Regulated enterprise / multi-tenant SaaS** | `tenancy: "multi-tenant"`, `sourceTimeEnvelope: true`, `ingestSeq: true`, default `createMemoryWriteGate()` | Fail-closed tenant isolation, exact equal-timestamp ordering, PII redaction, $O(1)$ Dreaming rollback (`20/20` poison rollback, `20` cycles in `8 ms`), and auditable GDPR erasure receipts |
+
+## 4. Memory Dreaming (`omega memory dream`)
+
+Long-running agents accumulate episodic turns, duplicate echoes, superseded facts, and stale low-value traces. **Memory Dreaming** is Omega's governed, deterministic, budget-bounded **4-phase sleep consolidation engine** with cron/idle scheduling, single-flight locking, auditable `DreamReceipt` snapshots, and **1-click byte-exact rollback**.
+
+### The 4-phase sleep cycle
+
+| Phase | Name | What it does | Governance invariant |
+| --- | --- | --- | --- |
+| **Phase 1** | **Slow-Wave Replay & Abstraction** | Clusters recent unconsolidated `episodic` memories per tenant into concise `semantic` facts and summaries. | Preserves `consolidatedFrom` provenance links; strictly idempotent on re-run. |
+| **Phase 2** | **REM Contradiction & Echo Reconciliation** | Runs contradiction reconciliation, echo demotion, and bitemporal supersession (`validTo`, `invalidatedAt`, `supersededBy`). | Policy-cleared updates auto-apply; high-stakes ambiguous conflicts (pinned or human-authored) are flagged with an `openDecisionId` for human review rather than overwritten. |
+| **Phase 3** | **Cross-Session Pattern & Lesson Synthesis** | Synthesizes recurring cross-session user preferences and operational lessons (`minSessionsForLesson >= 2`). | Strictly bounded by `maxCostUsd` / `maxTokens` and `dryRun`; deduplicated by `lessonFingerprint`. |
+| **Phase 4** | **Synaptic Pruning, Compaction & Reversible Receipt** | Evicts decayed records, purges expired entries, compacts low-value clutter, and records an auditable `DreamReceipt` with pre-dream snapshot SHA-256. | Source-protected pruning never deletes live `consolidatedFrom` citations; `rollbackDreamCycle(dreamId)` restores byte-exact pre-dream state. |
+
+### CLI & TUI (`omega memory dream` and `/dream`)
+
+Preview, execute, schedule, inspect, or roll back sleep consolidation cycles directly from the CLI or interactive TUI (`/dream`):
+
+```bash
+# 1. Dry-run preview with strict cost & token guards
+omega memory dream run --store .omega/acme-memory.json --dry-run --max-cost 0.05 --max-tokens 25000 --json
+
+# 2. Run a live 4-phase dream cycle and inspect the receipt
+omega memory dream run --store .omega/acme-memory.json --scope workspace --max-cost 0.10 --json
+
+# 3. Configure nightly UTC cron + idle-time consolidation (single-flight locked)
+omega memory dream schedule --store .omega/acme-memory.json --cron "0 3 * * *" --idle-after 30m --max-cost 0.10
+omega memory dream status --store .omega/acme-memory.json
+
+# 4. Inspect receipts and perform byte-exact rollback if needed
+omega memory dream history --store .omega/acme-memory.json --json
+omega memory dream rollback <dreamId> --store .omega/acme-memory.json
+```
+
+### TypeScript (`@future-agi/omega-sdk`) & Python (`omega_client`) SDKs
+
+<Note>
+**Needs a hosted Omega EE server:** The HTTP dreaming endpoints (`/os/memory/dream/run`, `/os/memory/dream/schedule`, `/os/memory/dream/history`, `/os/memory/dream/:id/rollback`) called by `client.memory.dream*()` and **Omega Console** are served by the Omega Enterprise OS daemon (`OMEGA_URL`), not by the open-source `omega serve` Studio server. For local OSS stores without a hosted server, use `omega memory dream ...` in the CLI or `DreamingEngine` / `rollbackDreamCycle` directly from `@future-agi/omega-memory/dreaming`.
+</Note>
+
+<Tabs items={["TypeScript (@future-agi/omega-sdk)", "Python (omega_client)"]}>
+<Tab title="TypeScript (@future-agi/omega-sdk)">
+
+```ts
+import { connect } from "@future-agi/omega-sdk";
+
+const client = connect(process.env.OMEGA_URL!, { token: process.env.OMEGA_API_KEY! });
+
+// Preview or execute a 4-phase dream cycle
+const receipt = await client.memory.dream({
+  scope: "workspace",
+  dryRun: false,
+  maxCostUsd: 0.1,
+  maxTokens: 25_000,
+});
+console.log(receipt.dreamId, receipt.metrics);
+
+// Schedule automatic nightly + idle-time consolidation
+await client.memory.scheduleDream({
+  enabled: true,
+  cron: "0 3 * * *",
+  idleAfterMs: 30 * 60 * 1000,
+  maxCostUsd: 0.1,
+});
+
+// List past dream receipts and roll back byte-exact if required
+const history = await client.memory.dreamHistory({ limit: 10 });
+await client.memory.rollbackDream(receipt.dreamId);
+```
+
+</Tab>
+<Tab title="Python (omega_client)">
+
+```python
+import os
+from omega_client import get_sync_client
+
+# Or: connect(os.environ["OMEGA_URL"], os.environ["OMEGA_API_KEY"])
+client = get_sync_client(
+    url=os.environ["OMEGA_URL"],
+    api_key=os.environ["OMEGA_API_KEY"],
+)
+
+# Run a budget-bounded 4-phase dream cycle (returns DreamReceipt TypedDict)
+receipt = client.memory.dream(
+    scope="workspace",
+    dry_run=False,
+    max_cost_usd=0.10,
+    max_tokens=25_000,
+)
+print(receipt["dreamId"], receipt["metrics"])
+
+# Configure cron + idle-time schedule
+client.memory.schedule_dream(
+    enabled=True,
+    cron="0 3 * * *",
+    idle_after_ms=30 * 60 * 1000,
+    max_cost_usd=0.10,
+)
+
+# Inspect history and execute 1-click byte-exact rollback
+history = client.memory.dream_history(limit=10)
+client.memory.rollback_dream(receipt["dreamId"])
+```
+
+</Tab>
+</Tabs>
+
+### Omega Console 1-click rollback
+
+In **Omega Console**, open **Memory → Dreaming** (`?view=dreaming`, backed by `/os/memory/dream/run`, `/os/memory/dream/schedule`, `/os/memory/dream/history`, and `/os/memory/dream/:id/rollback`) to toggle cron and idle-time schedules, run dry-run previews, inspect exact before/after record diffs (`episodesMerged`, `conflictsResolved`, `lessonsSynthesized`, `recordsPruned`, `tokensReclaimed`, `costUsd`), and execute **1-click byte-exact rollback** on any previous dream receipt.
+
+## 5. Production troubleshooting matrix
+
+| Symptom | Root cause | Exact fix |
+| --- | --- | --- |
+| **New session recalls 0 facts from previous session** | Default automatic memory writes turns under `scope: "session"`, which stays bound to one `sessionId`. | Set `memory: { enabled: true, scopes: ["user", "session"], writeScope: "user" }` and pass `run: { userId }`. |
+| **`store.search()` returns empty array even though records exist** | Fail-closed scope admission: a `workspace` record is never admitted unless the query names `workspaceId`, and a `user` record requires `ownerId`. | Pass matching `scopes` and `workspaceId` / `ownerId` (and `orgId` in `multi-tenant` mode). |
+| **`MemoryWriteBlockedError` thrown on legitimate text** | Default `createMemoryWriteGate()` matched a secret token pattern (`secret.github-token`, AWS key, PEM header). | Scrub secrets before ingestion (recommended), or customize detectors via `createMemoryWriteGate({ ... })`. |
+| **`omegaTemporal` missing from stored records** | `sourceTimeEnvelope: true` requires `metadata.source.timestamp` to be a full ISO 8601 timestamp with explicit timezone (`Z` or `+HH:MM`); date-only strings like `"2026-11-12"` are ignored. | Always write full RFC 3339 timestamps such as `"2026-11-12T09:15:00Z"`. |
+| **Vector similarity not updating on `PgVectorMemoryStore`** | `put()` writes records without blocking on remote embedder calls. | Call `await store.indexVectors()` (or `refreshRetrievalIndex()`) after batch ingestion. |
+| **Agent over-abstains on subjective recommendation questions** | `strictAbstention: true` enforces strict literal-fact support gates. | Use `strictAbstention: false` with `standingDirectives: true` for open-ended preference workloads. |
+
+## Next steps
+
+<CardGroup cols={3}>
+<Card title="Memory Benchmarks (Dec 2026)" href="/docs/omega/memory/benchmarks">
+Full sealed LoCoMo, LongMemEval_S, BEAM 1M, and MAB FactCon tables with CIs and p-values.
+</Card>
+<Card title="Memory Systems Compared" href="/docs/omega/help/background/memory-comparison">
+Head-to-head comparison vs Mastra OM, Mem0, Zep, Letta, Hindsight, Supermemory, and cognee.
+</Card>
+<Card title="Migrate from Mem0, Zep & Letta" href="/docs/omega/get-started/migrate/memory-from-mem0-and-others">
+Port existing Mem0, Zep, and Letta memory pipelines cleanly to Omega.
+</Card>
+</CardGroup>

@@ -1,0 +1,154 @@
+---
+title: "Production Cookbook: Customer Support Agent with Inline Policy Firewall"
+description: "Build a Customer Support Agent with inline tool-approval policies, PII write-guard redaction, verifiable GDPR deletion, and hard per-ticket spend caps."
+---
+
+## About
+
+Customer support agents touch live orders, customer PII, and real refunds. Giving the model unrestricted access to Stripe or Zendesk APIs invites prompt-injection exploits, while requiring human review on every read-only order lookup kills latency. This cookbook enforces an inline tool-approval policy (`Auto` for reads and refunds up to `$50`). Refunds over `$50` are denied by this inline policy; no approval request is created. For restart-safe human approvals parked in Console Inbox or `omega workflow approve`, wire this agent to a durable approval store or workflow approval node (see [Recipe 13: Durable approval inbox](/docs/omega/cookbook/13-durable-approval-inbox) and [Recipe 35: Human-approved release workflow](/docs/omega/cookbook/35-human-approved-release-workflow)).
+
+<Mermaid chart={`flowchart LR
+  TKT["Customer Ticket"] --> MEM["Memory Write Gate ([REDACTED:pii.email])"]
+  MEM --> AG["Support Agent"]
+  AG -->|"lookup_order (Auto)"| ORD["Read-Only Order API"]
+  AG -->|"issue_refund <= $50 (Auto)"| REF1["Instant Refund"]
+  AG -->|"issue_refund > $50"| BLOCK["Blocked by Inline Firewall (wire durable approval node to park for human review)"]`} />
+
+## Complete implementation with tiered tool policy and PII write guard
+
+```ts
+import {
+  chatCompletionsModel,
+  createMemoryWriteGate,
+  createSpendBudgetLedger,
+  createSpendBudgetedModelProvider,
+  FileMemoryStore,
+  runAgent,
+  tool,
+  type ToolApprovalHandler,
+} from "@future-agi/omega-core";
+
+const ORDERS: Record<string, { customer: string; amountUsd: number; status: string }> = {
+  "ORD-88219": { customer: "acct_priya", amountUsd: 140, status: "delivered_damaged" },
+  "ORD-88220": { customer: "acct_diego", amountUsd: 28, status: "late_delivery" },
+};
+
+const lookupOrder = tool({
+  name: "lookup_order",
+  description: "Read-only order status lookup.",
+  annotations: { readOnly: true, risk: "low", approval: { mode: "never" } },
+  inputSchema: { orderId: { type: "string" } },
+  execute: ({ orderId }: { orderId: string }) => ORDERS[orderId] ?? { error: "Order not found" },
+});
+
+const issueRefund = tool({
+  name: "issue_refund",
+  description: "Issue a customer refund in USD. Refunds over $50 are denied by the inline policy.",
+  annotations: {
+    destructive: true,
+    risk: "high",
+    approval: { mode: "always", reason: "Refunds move customer funds." },
+  },
+  inputSchema: {
+    orderId: { type: "string" },
+    amountUsd: { type: "number" },
+    reason: { type: "string" },
+  },
+  execute: ({ orderId, amountUsd, reason }: { orderId: string; amountUsd: number; reason: string }) => ({
+    refunded: true,
+    orderId,
+    amountUsd,
+    reason,
+  }),
+});
+
+// Inline policy firewall: auto-approve refunds <= $50; route > $50 to human supervisor
+const refundPolicyFirewall: ToolApprovalHandler = async (req) => {
+  if (req.toolName === "issue_refund") {
+    const amount = Number(req.arguments.amountUsd ?? 0);
+    if (amount > 50) {
+      return {
+        approved: false,
+        reason: `Refund of $${amount} exceeds $50 auto-approval ceiling; blocked by in-process approval policy handler.`,
+        reviewerId: "support-policy-firewall",
+      };
+    }
+  }
+  return { approved: true, reviewerId: "support-policy-firewall" };
+};
+
+export async function handleSupportTicket(userId: string, ticketText: string) {
+  // Default writeGate redacts customer email/PII before writing to disk
+  const memory = new FileMemoryStore(".omega/support-memory.json", {
+    lexical: true,
+    writeGate: createMemoryWriteGate(),
+  });
+  await memory.put({
+    scope: "user",
+    ownerId: userId,
+    kind: "episodic",
+    content: ticketText,
+    tags: ["ticket"],
+    importance: 0.7,
+  });
+
+  const baseModel = chatCompletionsModel({
+    id: "openrouter-gpt4o-mini",
+    baseUrl: "https://openrouter.ai/api/v1",
+    apiKey: process.env.OPENROUTER_API_KEY,
+    model: "openai/gpt-4o-mini",
+  });
+  const ledger = createSpendBudgetLedger({
+    policy: {
+      maxRunUsd: 0.10, // Hard per-ticket cost ceiling
+      mode: "block",
+      priceTable: { "openrouter-gpt4o-mini": { inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.60 } },
+    },
+  });
+  const provider = createSpendBudgetedModelProvider(baseModel, ledger);
+
+  return runAgent(
+    {
+      name: "Support Resolution Agent",
+      instructions:
+        "Look up the order with lookup_order before taking action. If the order is damaged or late, call issue_refund for the exact order amount. If a refund is rejected by policy, politely inform the customer that a supervisor is reviewing their case.",
+      model: provider.id,
+      tools: [lookupOrder, issueRefund],
+      memory: { enabled: true, scopes: ["user"] },
+    },
+    ticketText,
+    {
+      providers: [provider],
+      memory,
+      run: { userId },
+      approveTool: refundPolicyFirewall,
+    }
+  );
+}
+```
+
+## Handling GDPR right-to-erasure requests
+
+When a customer requests data deletion under GDPR Article 17, erase their stored memory records with a verifiable receipt (`auditContentResidual: false`, `physicalResidual: false`, `verified: true`):
+
+```bash
+omega memory list --store .omega/support-memory.json --user acct_priya --json
+omega memory delete <memoryId> --store .omega/support-memory.json --verify \
+  --reason "GDPR Article 17 customer request" \
+  --requested-by privacy-ops@acme.example \
+  --receipt-out ./gdpr-receipt.json --json
+```
+
+## Next steps
+
+<CardGroup cols={3}>
+<Card title="Governed Memory Production Guide" href="/docs/omega/memory/production-guide">
+See real verbatim PII redaction logs and GDPR erasure receipts.
+</Card>
+<Card title="Durability, Rewind & HITL" href="/docs/omega/guides/durability-rewind-hitl">
+Pause and resume high-value approvals durably across process restarts.
+</Card>
+<Card title="Omega Console" href="/docs/omega/deploy/console-integrations">
+Manage team support agents and Inbox approvals in the web UI.
+</Card>
+</CardGroup>

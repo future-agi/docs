@@ -1,0 +1,191 @@
+---
+title: "Durable Execution, SIGKILL Recovery, Time-Travel Rewind, and HITL Approvals"
+description: "Build crash-safe Omega workflows that survive real OS SIGKILL crashes with zero duplicate side-effects, pause for human approval via CLI or Console, and rewind or fork state in 0.373 ms."
+---
+
+## About
+
+Long-running agents fail in production when a worker restarts mid-run, an external API times out after a payment or PR has already fired, or an engineer needs to inspect and replay a bad turn without re-running expensive upstream steps. Omega solves this at the runtime layer with four verified guarantees:
+
+- **Synchronous durable checkpoints (`SIGKILL`-safe):** Verified across `20/20` real OS `SIGKILL` crashes (`0/80` duplicate side-effects), `600/600` GCP Linux `ARCH-01/02/03` crash recoveries (`0/700` duplicates), and `120/120` multi-process `SIGKILL` society tasks (`6/6` post-commit duplicates intercepted via `SqliteSideEffectLedger` WAL `INSERT OR IGNORE`, median recovery `390.97 ms`).
+- **Deterministic Time-Travel Rewind and Fork (`0.373 ms` p50):** Inspect any historical superstep checkpoint with `workflowStateHistory`, patch an intermediate node's output with `updateWorkflowState`, and branch execution from that exact checkpoint without re-calling upstream LLMs.
+- **Durable Human-in-the-Loop (HITL) approvals:** Pause a workflow at an `approval` node, close the process completely, and resume hours later from a separate process via `omega workflow approve`, `fi.fleet`, or Omega Console Inbox with zero repeated model calls.
+- **Fail-closed encrypted run stores:** `FileWorkflowRunStore`, `SqliteWorkflowRunStore`, and `PostgresWorkflowRunStore` encrypt stored run state using `OMEGA_STORE_KEY` (or `~/.omega/store.key`) and refuse to overwrite or silently reset on a key mismatch.
+
+<Mermaid chart={`sequenceDiagram
+  participant S as Service Process 1
+  participant ST as Encrypted WorkflowRunStore
+  participant H as Human / CLI / Console Inbox
+  participant R as Resume / Fork Process 2
+  S->>ST: Step 1 (Agent Draft) -> Checkpoint cp_1 (running)
+  S->>ST: Step 2 (Approval Gate) -> Checkpoint cp_2 (waiting)
+  Note over S: Process 1 exits cleanly or dies via SIGKILL
+  H->>ST: omega workflow approvals --json (inspect draft)
+  H->>R: omega workflow approve <runId> --approval release-approval
+  R->>ST: Load cp_2 (draft restored, 0 LLM calls) -> Step 3 (Publish)
+  R->>ST: updateWorkflowState(cp_1, patchedDraft) -> Deterministic Fork (0.373 ms)`} />
+
+## 1. Durable approval-gated workflow with cross-process CLI resume
+
+This complete example runs an LLM drafting step, halts at a durable approval gate saved in `FileWorkflowRunStore`, resumes from a separate OS process via `omega workflow approve` (making zero extra LLM calls), and demonstrates deterministic time-travel state forking:
+
+```ts
+import { agent, chatCompletionsModel, createOmega, FileWorkflowRunStore, updateWorkflowState, workflowStateHistory } from "@future-agi/omega-core";
+
+const openrouterMini = chatCompletionsModel({
+  id: "openrouter-gpt4o-mini",
+  baseUrl: "https://openrouter.ai/api/v1",
+  apiKey: process.env.OPENROUTER_API_KEY,
+  model: "openai/gpt-4o-mini",
+});
+
+const releaseWorkflow = {
+  id: "human-approved-release",
+  name: "Human-approved release",
+  entryNodeIds: ["input"],
+  nodes: [
+    { id: "input", kind: "input" },
+    {
+      id: "draft",
+      kind: "agent",
+      label: "Draft release note",
+      config: { agentId: "release-writer", input: "Version {{input.version}}. Highlights: {{input.changes}}" },
+    },
+    {
+      id: "approval",
+      kind: "approval",
+      label: "Release manager sign-off",
+      config: {
+        approvalId: "release-approval",
+        reason: "Verify release note before publishing.",
+        inputFrom: "nodes.draft.content",
+      },
+    },
+    {
+      id: "publish",
+      kind: "output",
+      config: {
+        input: {
+          action: "publish",
+          version: "{{input.version}}",
+          notes: "{{nodes.draft.content}}",
+          approvedReason: "{{nodes.approval.reason}}",
+        },
+      },
+    },
+    {
+      id: "hold",
+      kind: "output",
+      config: {
+        input: {
+          action: "hold",
+          version: "{{input.version}}",
+          rejectedReason: "{{nodes.approval.reason}}",
+        },
+      },
+    },
+  ],
+  edges: [
+    { id: "e1", source: "input", target: "draft" },
+    { id: "e2", source: "draft", target: "approval" },
+    { id: "e3", source: "approval", target: "publish", kind: "branch", condition: { path: "output.approved", equals: true } },
+    { id: "e4", source: "approval", target: "hold", kind: "fallback" },
+  ],
+} as const;
+
+const writer = agent({
+  id: "release-writer",
+  name: "Release Writer",
+  instructions: "Write a 1-sentence engineering release note. No markdown headers.",
+  model: openrouterMini.id,
+  tools: [],
+});
+
+const app = createOmega({ providers: [openrouterMini], agents: [writer] });
+const runStore = new FileWorkflowRunStore(".omega/workflow-runs.json");
+
+// Process 1: Draft via LLM, pause at approval gate, persist encrypted checkpoint
+const input = { version: "2.4.0", changes: "Added 0.373 ms deterministic time-travel rewind and live sandbox resize." };
+const firstRun = await app.runWorkflow(releaseWorkflow, input);
+const saved = await runStore.save({ workflow: releaseWorkflow, input: { input }, run: firstRun });
+console.log("Paused runId:", saved.id, "status:", firstRun.status);
+```
+
+Now inspect and approve from a completely separate terminal session or CI job (zero extra LLM calls):
+
+```bash
+# List pending human approvals waiting in the durable store
+omega workflow approvals --json
+
+# Approve and resume directly from the waiting checkpoint
+omega workflow approve <runId> \
+  --approval release-approval \
+  --reason "Verified against staging smoke" \
+  --json
+
+# Inspect full superstep evidence trail
+omega workflow evidence <runId> --json
+```
+
+## 2. Deterministic time-travel rewind and branch fork
+
+Once a workflow has completed supersteps in `runStore`, inspect its checkpoint timeline and create a deterministic branch fork from any completed superstep:
+
+```ts
+// List checkpoints newest-first
+const history = await workflowStateHistory(runStore, saved.id);
+
+// IMPORTANT: Fork from the exact superstep checkpoint where `draft` finished (superstep 1)
+const afterDraft = history.find((h) => h.superstep === 1)!;
+
+const forked = await updateWorkflowState(runStore, releaseWorkflow, saved.id, {
+  checkpointId: afterDraft.checkpointId,
+  nodeId: "draft",
+  output: {
+    content: "Version 2.4.0 introduces deterministic sub-millisecond rewind and zero-downtime sandbox resize.",
+  },
+});
+
+console.log("Forked checkpoint:", forked.checkpoint.id);
+```
+
+## 3. Production store backends and `SIGKILL` durability
+
+Choose your workflow persistence store based on concurrency:
+
+| Environment | Store class | Crash & multi-writer behavior |
+| --- | --- | --- |
+| Local dev / single host | `FileWorkflowRunStore` | Cross-process file lock + atomic rename + encrypted at rest via `OMEGA_STORE_KEY` |
+| High-throughput single node | `SqliteWorkflowRunStore` | SQLite WAL mode with transactional durable task-journal upserts (`ON CONFLICT(idempotency_key) DO UPDATE`); `INSERT OR IGNORE` deduplication belongs to the separate society ledger |
+| Multi-node Kubernetes / HA | `PostgresWorkflowRunStore` | Row-level lease claims, worker heartbeats, shared across replicas |
+| Hosted Future AGI deployments | `PostgresWorkflowRunStore` + `DATABASE_URL` secret | Connect your managed PostgreSQL instance via deployment secrets for automatic run-lease recovery |
+
+## 4. `TrajectDB v1.12.0` (Enterprise / Managed Runtime): Step-`t` Counterfactual Time-Travel & Auto Production-to-Eval Compiler
+
+Building on deterministic checkpoint rewind (`0.373 ms` p50), Future AGI Enterprise Edition (`packages/managed-runtime/src/counterfactual-timetravel.ts`) pairs **`TrajectDB v1.12.0`** (`future-agi/trajectdb@v1.12.0` / `0006b3eebb8f`) with content-addressed `TrajectoryCapsule` snapshots containing CoW workspace digests, deterministic `VcrReplayTape` recordings, prompt-prefix digests, and hash-chained execution proof certificates:
+
+- **Zero-prefix-replay bifurcation (`0.257 ms`) & zero-copy CoW branching (`22.1 µs`):** `bifurcateAtStep(capsule, stepIndex, interventions[])` forks multiple counterfactual interventions from exact step `t` (verified at `t = 6` of an 8-step capsule across `4` parallel branches: `skippedPrefixSteps = 6`, **`replayedPrefixSteps = 0`**, wall-clock **`0.257 ms`**, bit-identical replay digests). At storage scale, `TrajectDB v1.12.0` supports `22.1 µs` zero-copy `CREATE BRANCH` (`0 B` copied), `22.4 µs` Context-Compaction DAG rehydration, and `1B` spans in `58.81 GB` (`~$1.18/mo`) Cold GCS.
+- **Auto Production-to-Eval Compiler (`0` PII leaks):** `compileIncidentToEvalCase(capsule, resolution)` compiles production failures into PII-scrubbed deterministic offline regression eval fixtures (`0` residual PII leaks across emails, secrets, and identifiers), ready for direct `DLPack v1.0` / `TDBDL1` (`33.79 GB/s`) RLVR training streams.
+- **GDPR-safe Proof-Carrying Execution-to-SIEM & post-quantum audit linkage:** `linkCapsulePcaeReceiptsToSiemAudit` binds Proof-Carrying Execution proof receipts into the PII-free SHA-256 SIEM chain core (`siemChainValid = true`, `siemPcaeLinked = true` both before and after GDPR Right-to-Erasure sweeps), complemented by `TrajectDB v1.12.0`'s offline-verifiable dual-signed (`ML-DSA-65 + Ed25519`) `PROVE TRACE`, `PROVE ERASURE`, and `VERIFY COMPLIANCE` proofs. See the dedicated [TrajectDB v1.12.0 Guide](/docs/omega/guides/trajectdb) for full hyperscale, physical AI, edge `.tdb` / `214.7 KiB` WASM, and `pg-mirror` CDC details.
+
+## Production gotchas caught by real-key testing
+
+<Warning>
+1. **Always `await runStore.save(...)`:** `FileWorkflowRunStore.save` acquires a cross-process file lock asynchronously. Omitting `await` returns a Promise instead of the saved run record.
+2. **Fork only at completed step checkpoints:** Calling `updateWorkflowState` against a `waiting` approval checkpoint fails closed with `WorkflowForkError: patch_requires_after_step_checkpoint` and tells you the exact `useCheckpointId` of the preceding finished superstep.
+3. **Keep `OMEGA_STORE_KEY` consistent across processes:** Encrypted workflow stores refuse to decrypt if a second process runs with a different `HOME` or `OMEGA_STORE_KEY`. In production containers or CI workers, export one shared 32-byte base64 `OMEGA_STORE_KEY` from your secrets vault.
+</Warning>
+
+## Next steps
+
+<CardGroup cols={3}>
+<Card title="Governed Memory Production Guide" href="/docs/omega/memory/production-guide">
+Pair durable workflows with crash-safe Governed Observational Memory.
+</Card>
+<Card title="1,000-Agent Societies" href="/docs/omega/guides/societies-at-scale">
+See multi-process SIGKILL recovery across 120-task societies.
+</Card>
+<Card title="Customer Support HITL Cookbook" href="/docs/omega/cookbook/production/customer-support-hitl-firewall">
+Full refund approval workflow with policy firewall and PII redaction.
+</Card>
+</CardGroup>

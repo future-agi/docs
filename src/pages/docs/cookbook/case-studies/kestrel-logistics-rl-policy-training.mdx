@@ -1,0 +1,94 @@
+---
+title: "How Kestrel Logistics trained an 8B tool-calling policy with RL on Environments"
+description: "How Kestrel Logistics froze Train and Test splits, trained an 8B returns policy with GRPO over ORS and Path B, and scored checkpoints blindly"
+---
+
+<TLDR>
+Kestrel Logistics replaced a high-cost frontier returns model with a fine-tuned 8B checkpoint (`kestrel-policy-8b-grpo-step-400`) by training over Future AGI's `/simulate/api/rl/v1/*` Open Reward Standard (ORS) and Path B APIs using `fi.alk.trainer_adapters`. Freezing immutable Train/Test splits, dropping ungraded trials (`result.usable == False`) instead of scoring them `0.0`, and budgeting 12 train plus 8 eval sessions lifted blind Test-split pass rate from `52.2%` to `84.4%` with zero test-task leakage.
+</TLDR>
+
+| Metric | Value |
+|---|---|
+| **Team / checkpoint** | **Kestrel Logistics RL** (`kestrel-policy-8b-grpo-step-400`, fine-tuned from `Qwen3-8B`) |
+| **Target world** | `retail@retail_base` (`RL ready` locked Train/Test release) plus locked workspace returns suite |
+| **Training stack** | `fi.alk.trainer` ORS loop, `fi.alk.trainer_adapters` (`trl` and `verl` `fi_grpo`), Path B `POST /runs/` |
+| **Concurrency budget** | 20 live org sessions split into 12 training sessions (4 workers x 3) + 8 blind evaluation sessions |
+| **Baseline blind Test score (`step-0`)** | `47 / 90` (`52.2%`, 95% Wilson CI `[42.0%, 62.2%]`, 3 trials across 30 Test tasks) |
+| **Trained blind Test score (`step-400`)** | `76 / 90` (`84.4%`, 95% Wilson CI `[75.6%, 90.5%]`, `0` ungraded, `test_exposures: 2`) |
+
+<Note>
+Kestrel Logistics ran this workflow API-first and SDK-first. In the Future AGI dashboard, the team used the **Environment catalog** (`RL ready` and `Eval only` badges) and **Overview** > **Lock versions** to freeze Train and Test splits; there is no dedicated RL Access tab mounted in the dashboard UI yet, so all rollouts, trainer adapters, and blind Test-split evaluations ran over `/simulate/api/rl/v1/*`, `fi.alk.trainer`, and MCP (`create_rl_run`, `list_rl_run_episodes`).
+</Note>
+
+## The challenge
+
+Kestrel Logistics processes high-volume order status and return-eligibility conversations where tool accuracy directly controls refund payouts. Running a frontier model across peak-season traffic kept quality high, but per-conversation token spend and p95 latency pushed the team to train a dedicated 8B tool-calling policy.
+
+Kestrel's first internal GRPO experiments against ad-hoc mock scripts failed to generalize to production for two concrete reasons:
+
+- **Silent reward poisoning from ungraded timeouts**: whenever a sandbox dropped mid-episode or a judge call failed, the custom wrapper coerced `None` to `0.0`, penalizing valid multi-turn trajectories and driving the policy toward premature refusals
+- **Accidental test contamination**: engineers reused the same scenario pool for debugging, rollout sampling, and checkpoint checks, producing flattering offline curves that collapsed on unseen customer variations
+
+Kestrel needed hosted multi-turn worlds with strict server-side Train/Test separation, deterministic grading semantics that distinguish ungraded runs from wrong answers, and blind checkpoint evaluation.
+
+## Baseline diagnosis
+
+Before running any gradient updates, Kestrel verified environment availability in the **Environment catalog** filtered to **Release: Locked release**, confirming `Train / Test · RL ready` badges rather than `Test · Eval only` suites (such as `tau-bench-airline` or `Terminal-Bench 2.0`, which refuse training with HTTP `403 benchmark_test_only`).
+
+<img src="/images/docs/cookbook/environments/rl-trainer-catalog-lock.png" alt="The Future AGI environment catalog filtered by Release: Locked release showing 8 of 9 environments, including Train / Test · RL ready cards for tau-bench Retail, Retail Order Desk, SWE-rebench v2, Banking Compliance Desk, GSM8K, and HR Operations Desk with a callout pointing at RL ready reading Train / Test split allows RL training, alongside Test · Eval only cards for tau-bench Airline and Terminal-Bench 2.0 with a callout pointing at Eval only reading Test-only suite refuses training" style={{ borderRadius: '5px' }} />
+*Kestrel filtered the environment catalog by Locked release to select Train / Test · RL ready worlds and exclude Test · Eval only benchmarks*
+
+The team authenticated with an `rl_trainer` API key pair (`X-Api-Key` and `X-Secret-Key`, since browser JWTs and OAuth tokens are refused with HTTP `403`), ran zero-credit `GET /simulate/api/rl/v1/check_key`, confirmed `GET /retail@retail_base/splits` exposed only `[{"name": "train", "type": "train"}]`, and ran a blind baseline evaluation on the un-tuned 8B checkpoint (`step-0`, `mode: "hosted_agent"`, `trials: 3` across `30` Test tasks = `90` trials).
+
+The base model passed `47 of 90` blind Test trials (`52.2%`, 95% Wilson CI `[42.0%, 62.2%]`). Running `fi.alk.trainer_adapters.difficulty_report` and inspecting Train-split `grading.observations.sub_goals` from Path B rollouts exposed three dominant failure modes:
+
+| Train-split failure mode | Frequency on `step-0` | Observed policy behavior |
+|---|---|---|
+| **Skipped return-window lookup** | `19%` of train episodes | Called `refund` immediately after `look_up_order` without calling `return_policy`, refunding out-of-window deliveries |
+| **Hallucinated order identifiers** | `14%` of train episodes | Guessed placeholder `ORD-` numbers instead of asking the caller when no order ID was provided |
+| **Duplicate refund retries** | `9%` of train episodes | Re-issued `refund` after a slow response, causing the server to score the episode `0.0` even when sub-goals read met |
+
+## Architecture and workflow
+
+Kestrel combined Path A on-policy training (ORS through `fi.alk.trainer_adapters`) with Path B hosted-agent rollout checks and blind Test-split evaluations under one shared 20-session organization budget.
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: Kestrel Logistics RL training and blind evaluation architecture
+  accDescr: Select an RL-ready release in the catalog or freeze Lock versions on a workspace environment, verify API keys with zero credits, run Path A GRPO training with 12 concurrent sessions dropping ungraded trials, validate hosted-agent rollouts with Path B POST /runs/, and score milestone checkpoints blindly on the Test split with 8 concurrent sessions.
+  A["Catalog RL ready or Overview Lock versions"] --> B["Verify rl_trainer key (GET /check_key, train-only /splits)"]
+  B --> C["Path A GRPO via fi.alk.trainer_adapters (12 live sessions)"]
+  C --> D["Drop ungraded trials (result.usable == False, ActionAmbiguous)"]
+  D --> E["Validate hosted-agent policy via Path B (POST /runs/)"]
+  E --> F["Blind Test evaluation (POST /evaluations/, 8 live sessions)"]
+`} />
+
+Four implementation choices drove clean convergence without gradient collapse or rate-limit stalls:
+
+1. **Enforced `result.usable` drop discipline**: every Path A episode branched on `result.usable` and caught `alk.trainer.ActionAmbiguous` without retrying writes under a fresh action ID. In TRL (`fi.alk.trainer_adapters.trl`), returning `None` from `get_reward()` kept ungraded rows inside TRL's `unscorable_mask` (with no secondary reward function scoring every row). In veRL (`fi.alk.trainer_adapters.verl`), Kestrel enabled `algorithm.adv_estimator=fi_grpo` and `TokenTrace` so ungraded rows carried `0.0` advantage without shifting peer group mean or standard deviation, and tool/user turns stayed masked out of policy gradients
+2. **Shaped training signal without altering evaluation truth**: during Train rollouts, Kestrel passed `reward_fn=subgoal_mean` to reward partial progress across decided sub-goals while respecting server-level failures (such as duplicate writes where `result.reward == 0.0`), and pruned tasks outside the 3% to 70% pass-rate band with `difficulty_report` to keep GRPO group variance informative. All checkpoint decisions still used the untouched environment verdict on the blind Test split
+3. **Respected the 20-session organization cap (12 train + 8 eval)**: an organization holds at most 20 live RL sessions across all processes (`ORG_SESSION_LIMIT = 20`). Because blind Test evaluations reserve up to 8 sessions by default, Kestrel divided the remaining 12 training slots across 4 veRL workers (`max_concurrent_sessions = 3` per worker) and relied on the built-in consecutive-drop circuit breaker (`max(3 * limit, 30)`) to fail fast on infrastructure misconfigurations
+4. **Validated hosted-agent integration via Path B and blind Test evaluations**: at `step-200` and `step-400`, Kestrel served the checkpoint behind a public HTTPS OpenAI-compatible endpoint, verified end-to-end hosted-agent behavior with Path B (`POST /simulate/api/rl/v1/runs/`, `trials: 4`, no `split` field), and ran `POST /simulate/api/rl/v1/evaluations/` (`mode: "hosted_agent"`, `trials: 3`) to collect aggregate-only Test scores without exposing a single Test task ID
+
+## Verified outcome
+
+Kestrel tracked blind Test-split performance across only two post-baseline exposures (`test_exposures: 2`) to prevent indirect overfitting to the held-out Test score:
+
+| Checkpoint | Blind Test passed / total | Pass rate | 95% Wilson CI | Ungraded | Validation flags |
+|---|---|---|---|---|---|
+| `step-0` (base `Qwen3-8B`) | `47 / 90` | `52.2%` | `[42.0%, 62.2%]` | `0` | `coverage_too_low: false`, `limited_validation: false` |
+| `step-200` (mid-run) | `65 / 90` | `72.2%` | `[62.2%, 80.4%]` | `1` (dropped cleanly) | `coverage_too_low: false`, `limited_validation: false` |
+| `kestrel-policy-8b-grpo-step-400` | `76 / 90` | `84.4%` | `[75.6%, 90.5%]` | `0` | `coverage_too_low: false`, `limited_validation: false` |
+
+The 32.2 percentage-point gain on unseen Test tasks closed the gap with Kestrel's previous frontier-model prompt while keeping every rollout verifiable by canonical `environment` and `suite` SHA-256 provenance digests.
+
+## Key takeaways
+
+- **Never coerce `None` rewards to `0.0`**: branching on `result.usable` (or using `fi.alk.trainer_adapters` with TRL `unscorable_mask` / veRL `fi_grpo`) stops transient sandbox drops from poisoning policy gradients
+- **Budget training sessions around the 20-session org cap**: reserve 8 sessions for blind evaluations and divide the remaining 12 across your worker processes (`12 // N`) so evaluation runs never collide with rollouts under HTTP `429 rl_session_limit`
+- **Verify `RL ready` before allocating GPU hours**: confirm `Train / Test · RL ready` in the catalog or publish **Lock versions** (requiring at least 11 scorable scenarios so Test reaches 4) and run zero-credit `GET /check_key` first
+- **Treat blind Test evaluations as a scarce budget**: monitor `test_exposures`, `coverage_too_low`, and `pass_rate_wilson_95` rather than polling the Test split on every training step
+
+## Replicate this workflow
+
+Follow [Train agent weights with RL using Environments](/docs/cookbook/environments/rl-trainer-ors) for runnable `fi.alk.trainer` code, TRL, veRL, and Tinker adapter configs, Path B `POST /runs/` calls, and blind `POST /evaluations/` payloads. See [Lock versions](/docs/environments/guides/lock-versions) and [Public benchmarks API](/docs/environments/reference/public-benchmarks-api) to freeze custom or public benchmark Train/Test splits.

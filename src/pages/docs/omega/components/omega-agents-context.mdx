@@ -1,0 +1,260 @@
+---
+# Site-owned guide covering Omega Agents v1.0.0 context and limit defaults.
+title: "Omega Agents context and limits"
+description: "Configure conversation compaction and opt-in output offload, understand local session storage, and inspect run limits and recovery information."
+metaDescription: "Omega Agents context options, default compaction, session caps, workspace tool limits, and budget-stop handling."
+descriptionInBody: true
+omegaEvidence: "Verified against Omega v1.0.0"
+omegaEvidenceNote: "Defaults, option ranges, and runtime behavior match Omega v1.0.0 (`@future-agi/omega-agent-harness`)."
+omegaAppliesTo: ["SDK", "CLI"]
+sourceRepo: "future-agi/omega"
+sourcePath: "docs/public-docs/components/omega-agents-context.md"
+---
+
+Omega Agents has configurable run and session limits. **Local sessions enable summary compaction by default** (`context: { compaction: false }` disables it; ephemeral runs require explicit opt-in). **Output offload is off unless explicitly enabled** (`context: { offload: true }` or an options object). Offload replaces eligible long tool results with excerpts and retrieval ids; compaction asks the configured model to summarize older conversation history. Neither makes a conversation unlimited.
+
+**At a glance:**
+
+- **Import:** `import { createOmegaAgent } from "@future-agi/omega-agent-harness/agents"`
+- **Storage:** local sessions by default, including a generated session id when you omit one. Choose `persistence: "ephemeral"` for independent invocations without stored session state.
+- **Compaction:** on by default for local sessions (default ceiling at 80% of the model context window, with window-pressure firing earlier at 75% less the summary output reserve, or half of `maxSessionMessages`). Explicit `compaction: true` / options / CLI `--compact` uses `atTokens: 24000`.
+- **Reference:** [Omega Agents options](/docs/omega/components/omega-agents-options) and [Get started](/docs/omega/get-started).
+
+Supply an existing absolute `workspaceRoot` and a configured tool-capable provider. Provider calls may require credentials, network access and payment; these are not keyless demonstrations.
+
+## When to use
+
+- **Long tool results:** enable offload when an excerpt is usually enough, with expansion available when more text is needed.
+- **Growing conversations:** keep default local compaction enabled (or configure custom thresholds from the start) with headroom below session caps.
+- **A stopped run:** inspect its status, stored boundary and write outcomes before deciding how to continue.
+
+## When not to use
+
+- **A short independent task:** leave context options absent and explicitly choose `persistence: "ephemeral"` if you do not want session storage or default local compaction. Omitting `sessionId` alone does not do that.
+- **Exact archival history:** compaction is lossy. Keep a separate application record when exact text matters; the bounded observation representation is not a verbatim archive.
+- **Larger workspace files:** offload acts on tool results; it does not raise file-access limits.
+
+## Smallest working example
+
+This example uses ephemeral persistence (so local compaction stays off) and enables only offload. Call `inspectLog(workspaceRoot, provider)` from your application with your own `logs/checkout.log`.
+
+```ts
+import {
+  createOmegaAgent,
+  type CreateOmegaAgentOptions
+} from "@future-agi/omega-agent-harness/agents";
+
+type Provider = NonNullable<CreateOmegaAgentOptions["provider"]>;
+
+export async function inspectLog(workspaceRoot: string, provider: Provider) {
+  const agent = await createOmegaAgent({
+    provider,
+    workspaceRoot,
+    persistence: "ephemeral",
+    context: { offload: true }
+  });
+  try {
+    for await (const event of agent.stream(
+      "Find the first ERROR line in logs/checkout.log and quote it."
+    )) {
+      if (event.type === "context" && event.action === "offloaded") {
+        console.log(event.id, event.tool, event.chars);
+      }
+      if (event.type === "finish") return event.result;
+    }
+    throw new Error("The stream ended without a result");
+  } finally {
+    await agent.close();
+  }
+}
+```
+
+- `offload: true` selects a 6,000-character threshold (`atChars`, range 1,000–1,000,000). An offloaded result produces a `context` event and increments `result.context.offloaded`.
+- The excerpt uses the first 1,600 and last 600 characters. With offload enabled, the model can request `omega_expand` with the output id. Expansion is another planned tool call, not an automatic fetch.
+- Expansion returns up to 32,000 characters of source text; longer text is represented by head and tail plus a truncation marker, not the entire output.
+- Ephemeral output storage lasts for that invocation. Local sessions store outputs under their session directory, with defaults of 64 entries and 4,000,000 serialized bytes, evicting older entries as needed. An id can stop resolving after eviction or deletion.
+- A failed durable offload save admits the full tool result instead of an excerpt. Offload is not a strict prompt-size ceiling.
+
+## Compact older turns
+
+`context.compaction` uses the run's provider for summaries, sharing `maxModelCalls`, cancellation and the run deadline. Local persistence (`persistence: "local"`, the default) enables summary compaction automatically; set `context: { compaction: false }` to disable it. Ephemeral runs require `compaction: true` or an options object.
+
+Its usual triggers are estimated tokens and message count. Window pressure (75% of the model context window less the summary output reserve) or helper-input pressure (75% of the helper input allowance) can trigger earlier; small text-only spans can defer the message-count trigger.
+
+For a continuing local conversation, this example configures compaction explicitly alongside offload, and disables automatic memory to keep the example focused on session history:
+
+```ts
+import {
+  createOmegaAgent,
+  type CreateOmegaAgentOptions
+} from "@future-agi/omega-agent-harness/agents";
+
+type Provider = NonNullable<CreateOmegaAgentOptions["provider"]>;
+
+export async function runShift(
+  workspaceRoot: string,
+  provider: Provider,
+  tasks: readonly string[]
+) {
+  const agent = await createOmegaAgent({
+    provider,
+    workspaceRoot,
+    persistence: "local",
+    memory: false,
+    maxSessionMessages: 10_000,
+    context: {
+      compaction: { keepRecentMessages: 8, maxConsecutiveFailures: 2 },
+      offload: true
+    }
+  });
+  try {
+    console.log("session", agent.sessionId);
+    for (const task of tasks) {
+      const result = await agent.run(task);
+      console.log(result.status, result.session, result.context);
+      if (result.status !== "completed") break;
+    }
+  } finally {
+    await agent.close();
+  }
+}
+```
+
+Tasks on this handle use its generated session id. To continue in a new handle, keep the id and matching provider/tool/feature configuration, then call `run({ task, sessionId })`. Enabling or disabling compaction or offload changes session feature identity; start a new session rather than changing either on an existing differently configured one.
+
+Compaction defaults:
+
+- `atTokens`: for the local-session default (when `context.compaction` is omitted), **80% of the selected model's context window** (acting as a ceiling, since the window-pressure trigger at 75% less the summary output reserve usually fires first). When you explicitly pass `compaction: true`, an options object without `atTokens`, or CLI `--compact`, the default is **24,000** estimated tokens (range 4,000–10,000,000).
+- `atMessages`: default and upper bound is the greater of half of `maxSessionMessages` (rounded down — **5,000** at the default `maxSessionMessages` of 10,000) and `keepRecentMessages + 4`.
+- `keepRecentMessages`: **8** (range 2–200). The recent tail is retained verbatim while older messages are summarized; the runtime appends current todos to a nonempty summary.
+- `maxSummaryChars`: **6,000** (range 200–100,000).
+- `maxSummaryCalls`: optional per-invocation helper ceiling (range 1–32). When absent, there is no additional successful-summary cap beyond the shared `maxModelCalls` budget.
+- `maxConsecutiveFailures`: **2** (range 1–8); empty, throwing or non-shrinking paid summary attempts count toward it. See [How it behaves under failure](#how-it-behaves-under-failure).
+
+## Session caps
+
+| Option | Default | Allowed range |
+| --- | --- | --- |
+| `maxSessionMessages` | 10,000 | 2–10,000 |
+| `maxSessionBytes` | 64,000,000 | 4,096–64,000,000 |
+
+Session caps default to their ceilings so a default run reaches its own turn limit before hitting session storage limits. These limits apply to local session state, not all files in the workspace. Offloaded output storage has its own limits.
+
+- **Before a new task:** admission reserves room for at least two more messages and checks a byte allowance for the task. An over-limit open throws `OmegaAgentSessionError` with `code: "limit"` and a `recovery` message before model dispatch.
+- **Compaction is not a rescue for a full session:** that admission check happens before restored-history compaction. Use a new session or raise the relevant cap (up to the ceiling) when admission refuses it.
+- **During a run:** an over-limit transcript or state write is refused; the previous stored boundary is retained. Inspect `result.status`, `result.error`, and `result.session` rather than assuming the final answer was saved.
+
+## Read a budget stop
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `maxTurns` | 500 | Tool-bearing turns (ceiling 1,000); a final-answer request may follow. |
+| `maxModelCalls` | 600 | Model requests (ceiling 1,000), including summary helpers and finalization. |
+| `maxToolCalls` | 5,000 | Planned tool calls (range 0–100,000), including rejected calls. |
+| `maxDurationMs` | 14,400,000 (4 h) | Run deadline (ceiling 86,400,000 ms), including in-process approval waits. |
+| `toolTimeoutMs` | Lower of 10,000 and `maxDurationMs` | Timeout for a tool body after approval. |
+
+When only `maxModelCalls` is set, `maxTurns` defaults to `min(500, maxModelCalls - 2)` (at least 1). When only `maxTurns` is set, `maxModelCalls` defaults to `min(1000, max(600, maxTurns + 2))`.
+
+Call-limit stops normally return `budget_exhausted`; a deadline stop returns `timed_out`. `result.budget`, when present, describes the stop. Settlement and persistence can continue after cancellation, so the deadline is not an exact wall-clock return time. Time spent in a durably suspended approval is excluded from active run time.
+
+This helper reads a result without assuming that every run hit a limit or had a stored session:
+
+```ts
+import type {
+  OmegaAgentRunResult
+} from "@future-agi/omega-agent-harness/agents";
+
+export function reportStop(result: OmegaAgentRunResult) {
+  console.log(result.status, result.error);
+  const budget = result.budget;
+  if (!budget) return;
+  console.log(budget.dimension, budget.used, budget.limit, budget.reason);
+  console.log("completed writes", budget.completedWrites);
+  console.log("unknown effects", budget.uncertainWrites);
+  if (budget.committed) console.log("stored boundary", budget.committed);
+  console.log(budget.continuation);
+}
+```
+
+| Field | Interpretation |
+| --- | --- |
+| `dimension` | `model_calls`, `tool_calls`, `time`, `tokens`, `usd` or `capability`. |
+| `used`, `limit` | Dimension-specific reported usage and limit; do not assume every counter includes one refused call. |
+| `committed` | Local session boundary: `sessionId`, `revision`, `messages`, `durable`, `execution`; may be absent. |
+| `completedWrites` | Write calls that returned success, labeled by tool and call id. |
+| `uncertainWrites` | Started writes without a successful result; inspect effects before retrying. |
+| `continuation` | Recovery guidance based on the stop and stored session state. |
+
+Do not infer that `completed` means every tool succeeded, or that a budget stop means no effects occurred. Inspect write outcomes and whether the stored session is durable and idle before continuing. An interrupted or unrecorded session needs investigation, not an automatic retry.
+
+## Workspace tool limits
+
+The built-in workspace tools use these bounds; offload and compaction do not relax them.
+
+| Tool | Limit or behavior |
+| --- | --- |
+| Workspace file access | 256,000-byte read/write bound; relative paths within the selected workspace. Hidden/protected names, path traversal, symbolic links and hard-linked files are refused. Protected names include credentials, secrets, tokens, keys and receipts. |
+| `file_read` | Configured for at most 40,000 content characters per call. |
+| `file_list` | Configured for 200 entries per page; workspace listings beyond a 1,000-entry window are refused. |
+| `file_write`, `workspace_edit` | Approval required; writes reject NUL and text over the byte cap. Edits require an exact single match and UTF-8 text. |
+| `workspace_search` | Literal search; 25 results by default, up to 100. Traversal checks file, entry, byte and time budgets and limits depth to 8. Files over 20,000 bytes, binary files and non-UTF-8 files are skipped. Matched text is capped at 12,000 characters. |
+
+A search's `truncated` or `skipped` fields mean it is not exhaustive. Refusals are tool outcomes to inspect, not evidence that a task was completed. These path and content checks are not a substitute for application-level data handling or isolation.
+
+## Context events and stats
+
+| `context` action | Meaning | Fields |
+| --- | --- | --- |
+| `offloaded` | A tool result was represented by an excerpt. | `id`, `tool`, `chars` |
+| `compacted` | A summary was adopted. | `when`, `turn`, `messagesBefore`, `messagesAfter`, `estTokensBefore`, `estTokensAfter` |
+| `compaction-skipped` | A summary was skipped, for example for pending approval or insufficient shared call budget. | `turn`, `reason` |
+
+`result.context` is present when either option is configured (including default local compaction). It contains `compactions`, `summarizerCalls`, `summarizerUsage` and `offloaded`, plus `refusal` on a compaction policy stop. Summary requests also count in `result.modelCalls`. `observeOmegaAgent` maps these events to the `context` kind; its bounded JSON representation may truncate long strings.
+
+## Options
+
+The [Omega Agents options](/docs/omega/components/omega-agents-options) reference describes these public types:
+
+| Type | Fields relevant here |
+| --- | --- |
+| `OmegaAgentContextOptions` | `compaction` (`boolean \| OmegaAgentCompactionOptions`; default on for local persistence, `false` disables, opt-in for ephemeral), `offload` (`true \| OmegaAgentOffloadOptions`; omit to disable). |
+| `OmegaAgentCompactionOptions` | `atTokens`, `atMessages`, `keepRecentMessages`, `maxSummaryChars`, `maxSummaryCalls`, `maxConsecutiveFailures`. |
+| `OmegaAgentOffloadOptions` | `atChars`, `maxEntries`, `maxBytes`. |
+| `CreateOmegaAgentOptions` | `persistence`, `memory`, run limits, session caps and `context`. Optional `maxTokens` and `maxUsd` are separate spend controls requiring provider support. |
+
+In the CLI (`omega agents`), `--compact` explicitly enables compaction with the 24,000-token threshold and `--offload` enables output offload. `--max-turns`, `--max-model-calls`, `--max-tool-calls` and `--timeout-ms` set run limits. `--ephemeral` opts out of local session storage and cannot be combined with `--session`; `--no-memory` disables automatic memory without disabling local sessions.
+
+## How it behaves under failure
+
+- **Invalid context thresholds or numeric caps:** `createOmegaAgent` rejects them before provider resolution or workspace setup.
+- **Session admission refusal:** `run`/`stream` throws `OmegaAgentSessionError`; inspect `code`, `phase` and `recovery`. Errors after opening instead surface in the run result and session status.
+- **Summary skip:** a pending approval or insufficient shared model-call budget can skip a helper without rewriting history. A skipped helper is not a paid failed attempt.
+- **Compaction policy refusal:** the run returns `failed` with `result.context.refusal`, code `OMEGA_COMPACTION_REFUSED`, and a reason such as `consecutive_failures`, `summary_call_limit`, `summary_input_limit` or `summary_unavailable`. The last committed transcript remains the continuation boundary. Do not treat an empty summary as indefinite permission to keep trying.
+- **Oversized summary input:** the complete older span is refused rather than summarized from a clipped excerpt. Raising `atTokens` does not enlarge the helper-input bound; preserve the old session and start a new concise task. For large tool outputs, enable both compaction and offload from the start.
+- **Missing or refused expansion:** an unknown/evicted id or invalid stored output produces a failed tool result. A durable offload save failure instead falls back to admitting the full result.
+- **Call/time stop:** inspect `result.budget` if present. There is no automatic continuation of the task in this guide.
+
+## Limits
+
+<Warning title={"Limits"}>
+
+- Compaction is model-written and lossy; it is not an exact archive or a promise to stay under every limit.
+- Context token estimates use a character-based approximation, not the provider's tokenizer. Offload applies to tool results, not arbitrary user/assistant dialogue.
+- Ephemeral outputs are not retained across invocations; local outputs can be evicted. An excerpt is not the full source, and expansion can still truncate it.
+- `when: "before-run"` is emitted for compactions at turn 0, including a review after the first tool turn; do not interpret that label alone as proof of timing.
+- Call/time caps are not token or spending caps. Optional `maxTokens`/`maxUsd` need provider estimation/output-limit support; USD limits also need pricing. No token or USD ceiling is enabled by these examples.
+
+</Warning>
+
+## Related
+
+- [Omega Agents](/docs/omega/components/omega-agents) — the public handle, tools and session configuration.
+- [Omega Agents options](/docs/omega/components/omega-agents-options) — complete field-by-field option reference.
+- [Context engineering](/docs/omega/components/context-engineering) — context management on the core runtime.
+
+## Next steps
+
+1. Start with [Get started](/docs/omega/get-started) to install Omega v1.0.0.
+2. Choose persistence and context options (`compaction` / `offload`) before creating a continuing session.
+3. Read [Omega Agents options](/docs/omega/components/omega-agents-options) for the full option tables and behavior details.
