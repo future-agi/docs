@@ -5,13 +5,13 @@ description: "Reference for Agent Command Center error JSON format, 4xx and 5xx 
 
 ## About
 
-All Agent Command Center errors follow a consistent JSON format with machine-readable codes. This page covers the error structure, HTTP status codes, and retry strategies.
+Agent Command Center returns errors as JSON, usually in the OpenAI-compatible error format with machine-readable codes. This page covers the error structure, HTTP status codes, and retry strategies.
 
 ---
 
 ## Error format
 
-All errors from Agent Command Center follow the same JSON structure:
+The examples on this page use the standard OpenAI-compatible error object:
 
 ```json
 {
@@ -25,6 +25,8 @@ All errors from Agent Command Center follow the same JSON structure:
 ```
 
 The `type` field groups errors into categories. The `code` field identifies the specific error. Use `code` for programmatic error handling.
+
+Check the HTTP status and the route's response format before reading `error.code`. For example, a batch lookup can return HTTP `404` with `{"error":"batch not found"}`, and native Google GenAI routes carry the gateway code as the `reason` of a `google.rpc.ErrorInfo` entry in `error.details`.
 
 For OpenAI-compatible OCR, text completions, chat completions (including stream setup) and image generation, the gateway recognizes a decodable `error` object with a nonempty `message`. It converts numeric provider codes to strings, but may replace the top-level code. Check `error.metadata.provider_code` and `error.metadata.provider_status` when present. The gateway does not forward the provider's `param`. For an attributed upstream `400`, `422` or `429` with a recognized error object but no usable provider code, the client gets `provider_400`, `provider_422` or `provider_429`, respectively. Without a recognized error object, these upstream statuses return HTTP `502` with the corresponding `provider_<status>` code. Other errors generally default to `provider_<upstream status>`. Provider authentication failures and model restrictions have distinct gateway codes. For Perplexity chat, a `404` without a recognized error object maps to `400` with `route_not_supported_upstream`; a recognized `404` stays `404`. Handle errors by status and code, not message text.
 
@@ -71,7 +73,7 @@ For OpenAI-compatible OCR, text completions, chat completions (including stream 
 
 | Header | When sent | Description |
 |---|---|---|
-| `x-agentcc-upstream-status` | When the route exposes the provider status as a header | Original provider HTTP status. Attributed provider errors report it in `error.metadata.provider_status`. |
+| `x-agentcc-upstream-status` | When the route exposes the provider status as a header | Original provider HTTP status. For attributed OpenAI-compatible errors, check `error.metadata.provider_status`. On native Google GenAI routes, look for the `google.rpc.ErrorInfo` entry in `error.details`; its `metadata.provider_status` gives the provider status and `reason` gives the gateway code. |
 | `x-should-retry` | `503` `guardrail_unavailable` or `guardrail_misconfigured` | Set to `false` so clients do not automatically replay a call refused fail-closed |
 | `Retry-After` | May accompany a gateway rate limit, `503` `server_overloaded` (value `1`) or `503` `guardrail_config_updating`. The gateway can use a provider's retry delay for routing retries without returning it to the client. | Wait for the indicated number of seconds or HTTP-date before retrying. |
 
@@ -241,6 +243,28 @@ def call_with_retry(max_attempts=4):
         if response.headers.get("x-should-retry") == "false":
             response.raise_for_status()
 
+        # Stop on errors that a retry cannot fix
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        error = body.get("error") if isinstance(body, dict) else None
+        if isinstance(error, dict):
+            refusal = error.get("refusal") or {}
+            metadata = error.get("metadata") or {}
+            if (
+                refusal.get("retryable") is False
+                or metadata.get("error_class") == "provider_credits"
+                or error.get("code") in (
+                    "budget_exceeded",
+                    "org_budget_exceeded",
+                    "quota_exceeded",
+                    "usage_paused",
+                    "provider_auth_failed",
+                )
+            ):
+                response.raise_for_status()
+
         if response.status_code in (429, 500, 502, 503, 504):
             if attempt < max_attempts - 1:
                 retry_after = response.headers.get("Retry-After")
@@ -265,9 +289,9 @@ def call_with_retry(max_attempts=4):
 |---|---|---|
 | 400 | No | Bad request, fix the input |
 | 401 | No | Bad credentials, fix the API key |
-| 402 | No | Insufficient credits, top up the managed key |
+| 402 | Conditional | Check the code and remedy. Add credits for an exhausted balance, honor `Retry-After` for an in-flight credit hold, or remove the per-request cost limit (or use chat completions or Messages) for `call_cap_unenforceable` |
 | 403 | No | Blocked by guardrail, RBAC, IP ACL, or provider lock |
-| 404 | No | Model not found, fix the model name |
+| 404 | No | Check the resource and route. Verify the model for `model_not_found`, the submitting key and batch ID for a batch lookup, or the upstream route for a provider `404` |
 | 408 | Conditional | Client/request timeout; safe only if idempotent |
 | 413 | No | Input or file too large, reduce request size |
 | 429 | Conditional | Retry temporary rate limits with backoff, honoring `Retry-After` when present. For gateway limits, use `x-ratelimit-reset-requests` if available. Resolve exhausted provider credits, `budget_exceeded`, `org_budget_exceeded`, `quota_exceeded` or `usage_paused` before retrying. |
