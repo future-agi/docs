@@ -916,7 +916,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Integrations', href: '/docs/admin-settings/integrations' },
               { title: 'MCP Server', href: '/docs/admin-settings/mcp-server' },
               { title: 'SSO & SAML', href: '/docs/admin-settings/sso-saml' },
-              { title: 'Usage Summary', href: '/docs/admin-settings/usage-summary' },
+              { title: 'Usage & Billing', href: '/docs/admin-settings/usage-summary' },
               { title: 'License', href: '/docs/admin-settings/license' },
             ]
           },
