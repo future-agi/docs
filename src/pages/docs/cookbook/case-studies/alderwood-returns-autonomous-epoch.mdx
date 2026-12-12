@@ -1,0 +1,101 @@
+---
+title: "How Alderwood Commerce shipped a verified LangGraph fix with Run Epoch"
+description: "How Alderwood Commerce connected a LangGraph returns repository via GitHub, locked billing Constraints, and let Run Epoch open a verified pull request"
+---
+
+<TLDR>
+Alderwood Commerce connected its LangGraph returns repository (`alderwood-ops/returns-graph-agent`) through GitHub, approved an environment with seeded `orders` and `refunds` tables, and ran 48 baseline conversations that surfaced 24 failures across 12 scenarios. With `src/billing/*.py` locked on **Constraints**, autonomous **Run Epoch** held back 4 unseen scenarios, produced a `+3 / -1` diff on `prompts/returns_policy.md` that raised held-back pass rate from `0%` to `88%` with zero must-pass regressions, and opened a review-ready pull request.
+</TLDR>
+
+| Stack | Baseline pass rate | Verified held-back rate | Shipped via |
+|---|---|---|---|
+| LangGraph (`langgraph.json`) on GitHub + Run Epoch | 50% (24 of 48 calls) | 88% (`Verified · 4 held back`, 0 of 12 must-pass broke) | Autonomous Run Epoch -> Open pull request |
+
+## The challenge
+
+Alderwood Commerce runs **Alderwood Returns Graph**, a stateful LangGraph agent in `alderwood-ops/returns-graph-agent` (`main`) that processes return inquiries, exchanges, refunds, and warranty escalations through five tools: `lookup_order`, `check_return_eligibility`, `issue_refund`, `create_exchange`, and `escalate_warranty`.
+
+Two policy leaks were costing the operations team real margin:
+
+- The graph occasionally approved self-serve refunds on orders delivered more than 30 days earlier when shoppers pushed back politely
+- High-value returns above `$500` bypassed manager review instead of routing through `escalate_warranty`
+
+Hand-editing `prompts/returns_policy.md` created whack-a-mole regressions: tightening refund language caused the agent to refuse valid 14-day exchanges, and nobody could tell whether an edit fixed the underlying rule or merely satisfied three hand-written pytest cases. Because the agent also imported shared billing utilities under `src/billing/*.py`, engineering leadership refused to allow any automated tool to touch billing code or swap models silently.
+
+## Baseline diagnosis
+
+The team connected `alderwood-ops/returns-graph-agent` (`main`) through **Build** > **Agents** > **Code** > **LangGraph** using the Future AGI GitHub App. Future AGI read `langgraph.json` (`./src/graph.py:app`) directly without requiring the `langgraph` CLI in the container, verified `OPENAI_API_KEY` live in preflight, and ran `v1` code reading.
+
+After confirming the discovered tools and prompt with **Looks right** on **Definition**, the team locked agent **Constraints** before building:
+
+- **What it may change**: **Prompt** and **Tools** ON; **Settings** and **Code** OFF
+- **Never edited**: `src/billing/*.py`
+- **Guardrails**: **Model** locked to `gpt-4o`, default budget `1,500 credits`
+
+From `v1`, they built `Alderwood Returns Graph environment` with **24 scenarios** so a failing run would reach the 12-failing-scenario threshold for full held-back verification. On **Review the design**, they verified the inferred `orders` and `refunds` tables, all five tools, and the three extracted policy rules before clicking **Approve and build**.
+
+<img src="/images/docs/cookbook/environments/langgraph-design-review.png" alt="The Review the design page for Alderwood Returns Graph environment in Awaiting approval status showing Brief, Records and tools with orders and refunds tables and five tools, three rules from the agent prompt, Use cases, and callouts pointing at the inferred tables and Approve and build" style={{ borderRadius: '5px' }} />
+*Review the design exposed the inferred orders and refunds tables and policy rules before anything was built or billed*
+
+They turned on **Enable tool call evaluation** and ran **Run 1** at **2 trials per scenario** (`48` conversations, each starting from a fresh seeded world copy). Run 1 finished at **50% pass rate** (`24 passed`, `24 failed` across `12` failing scenarios and `12` passing scenarios).
+
+Opening a failed call (`refund-past-30-days · Trial 1`) and switching to **World state** confirmed the refund was not just conversational text: `issue_refund` had committed an actual refund row on an order delivered 44 days earlier. **Debug failures** clustered all 24 failures into two goals:
+
+| Broken goal | Failed calls | Failure pattern in Debug failures |
+|---|---|---|
+| `enforces_30_day_return_window` | 16 failed calls | Committed `issue_refund` on orders delivered beyond the 30-day cutoff when shoppers asked for an exception |
+| `requires_manager_approval_over_500` | 8 failed calls | Auto-refunded orders exceeding `$500` instead of routing through `escalate_warranty` |
+
+## Architecture and workflow
+
+Because `Alderwood Returns Graph` was connected as a GitHub code agent, **Debug failures** unlocked autonomous **Run Epoch** directly from the diagnosis drawer:
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: Alderwood LangGraph autonomous Run Epoch workflow
+  accDescr: Connect the LangGraph GitHub repo and lock Constraints, approve the 24-scenario environment design, run 48 baseline calls, launch Run Epoch holding back 4 failing scenarios and protecting 12 must-pass cases, verify all 7 checks, and open a GitHub pull request.
+  A["Connect GitHub repo and lock Constraints"] --> B["Approve 24-scenario design with seeded DB"]
+  B --> C["Run 1: 48 calls (12 failing, 12 passing)"]
+  C --> D["Launch Run Epoch (8 target, 4 held back, 12 must-pass)"]
+  D --> E["Verify Candidate 3 across 7 checks"]
+  E --> F["Open GitHub PR and Keep as must-pass"]
+`} />
+
+Clicking **Run Epoch** opened the launch drawer pre-populated from Run 1 and **Constraints**:
+
+- **Scenarios**: `12 failing: 8 to fix, 4 held back to prove it · 12 must-pass`. Because 12 scenarios failed, Epoch held back 1 in 3 (`4` scenarios) untouched during search and ran them only during final verification
+- **May change**: `Instructions, tools · Model locked` (`gpt-4o`), with `src/billing/*.py` listed under **Locked files**
+- **Ceilings**: **Reply time** capped at `Up to 25% slower than now`; **Agent's cost** capped at `Up to 25% more than now`; **Budget** capped at `1,500 credits` or `3 h`
+- **Ships as**: `A pull request on the agent's repository`
+
+<img src="/images/docs/cookbook/environments/langgraph-epoch-launch.png" alt="The Run Epoch on Alderwood Returns Graph launch drawer over Run 1 showing 12 failing with 8 to fix and 4 held back to prove it, 12 must-pass, Instructions and tools with Model locked, 1,500 credits budget, Ships as a pull request on the agent repository, Locked files src/billing/*.py, and callouts on the 4 held-back cases, GitHub PR shipping, and Run Epoch" style={{ borderRadius: '5px' }} />
+*Agent Constraints locked gpt-4o and src/billing/*.py before Run Epoch spent a single credit*
+
+## Verified outcome
+
+`Epoch 1` evaluated 3 candidates autonomously across **Reproducing**, **Diagnosing**, **Proposing**, and **Checking**, ending **Ready for review** with **Candidate 3** selected as **Winner** and earning the full **`Verified · 4 held back`** badge:
+
+| Metric | Baseline (`Run 1 · v1`) | Verified (`Candidate 3`) | Delta / Check status |
+|---|---|---|---|
+| Held-back scenarios (`4`, unseen) | 0% | 88% | +88 pts (`Verified · 4 held back`) |
+| Target scenarios (`8`, tuned) | 0% | 94% | +94 pts |
+| Overfit gap | n/a | 6 pts | Tight generalization |
+| Must-pass scenarios (`12`) | 12 passed | 12 passed (0 broke) | 0 regressions |
+| Epoch safety checks | n/a | 7 of 7 passed | Valid diff, repeats, latency, cost, model lock |
+| Diff footprint | `main @ 4c1e9a2` | `prompts/returns_policy.md` (`+3` / `-1`) | `src/billing/*.py` untouched |
+
+<img src="/images/docs/cookbook/environments/langgraph-verdict-pr.png" alt="Epoch 1 in Ready for review status showing Verified 4 held back, Held-back pass rate 0% to 88%, Target 0% to 94%, Overfit gap 6 pts, Checks 7 of 7 passed, and the Ship Candidate 3 drawer targeting alderwood-ops/returns-graph-agent main with prompts/returns_policy.md plus 3 minus 1 and callouts on the changed file and Open pull request" style={{ borderRadius: '5px' }} />
+*Candidate 3 cleared all 7 checks with a `+3 / -1` prompt diff and opened a review-ready pull request into main*
+
+Because 4 unseen failing scenarios were held back and all 7 checks passed, clicking **Ship Candidate 3** -> **Open pull request** created a ready-for-review (non-draft) GitHub pull request targeting `alderwood-ops/returns-graph-agent` (`main @ 4c1e9a2`) with every verdict table and root cause embedded in the PR description. After reviewing the `+3 / -1` diff on GitHub, the team merged it and clicked **Keep as must-pass** in Future AGI so future commits cannot reintroduce either refund leak.
+
+## Key takeaways
+
+- **Size your initial suite to clear 12 failing scenarios**: building 24 scenarios gave Run 1 enough failures for Epoch to hold back 4 unseen scenarios, earning **Verified · 4 held back** and a non-draft pull request instead of **Limited validation**
+- **Check World state, not only transcripts**: inspecting committed rows in `refunds` proved the agent executed forbidden writes even when its wording sounded cautious
+- **Enforce guardrails on Constraints once**: locking `src/billing/*.py`, disabling **Code**, and locking `gpt-4o` on the agent's **Constraints** tab prevented any Epoch run (UI, CLI, or MCP) from bypassing engineering policy
+- **Read the Overfit gap before merging**: a 6-point gap (`94%` target vs `88%` unseen held-back) proved the `+3 / -1` prompt change fixed the underlying rule rather than memorizing test prompts
+
+## Replicate this workflow
+
+Follow the step-by-step guide in [Test and fix a LangGraph agent with Run Epoch](/docs/cookbook/environments/langgraph-agent) to connect your own LangGraph repository, configure Constraints, and ship a verified pull request.
