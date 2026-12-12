@@ -10,6 +10,8 @@ export const redirectMap: Record<string, string> = {
   // Fix My Agent became Epoch; the old guide's readers land on starting one
   '/docs/simulation/guides/fix-my-agent': '/docs/environments/guides/run-epoch',
   '/docs/simulation/guides/environments': '/docs/environments',
+  // Short environments path linked from earlier product UI
+  '/docs/environments/supported-agents': '/docs/environments/reference/supported-agents',
   // Prototype was deprecated and removed from the dashboard; its pages now point at Evaluation
   '/docs/prototype': '/docs/evaluation',
   '/docs/prototype/concepts/understanding-prototype': '/docs/evaluation',
