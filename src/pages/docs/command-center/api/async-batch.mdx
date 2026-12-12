@@ -9,7 +9,7 @@ Agent Command Center supports three modes for deferred or bulk processing:
 
 - **Async inference**: Sends a single chat completion with `x-agentcc-async: true` and returns a `job_id` you poll at `GET /v1/async/{job_id}`
 - **Scheduled completions**: Schedules a completion to run at a future timestamp (`POST /v1/scheduled`), with optional webhook delivery
-- **Batch processing**: Submits a JSON array of chat completion requests with an API key (`POST /v1/batches`), runs them concurrently, and returns a `batch_id` you poll at `GET /v1/batches/{batch_id}`
+- **Batch processing**: Submits a JSON object whose `requests` array holds the chat completion requests, with an API key (`POST /v1/batches`), runs them concurrently, and returns a `batch_id` you poll at `GET /v1/batches/{batch_id}`
 
 <Note>
 `/v1/batches` is the gateway's own JSON batch API, not the OpenAI file batch API. You send the chat completion requests inline in a JSON body and read the results from the batch itself. It does not take an `input_file_id`, a JSONL file or a `completion_window`, and items run at standard provider rates. A body in the OpenAI shape has no `requests` array and returns `400`.
@@ -270,16 +270,16 @@ curl https://gateway.futureagi.com/v1/batches/batch-3f2c9a1e7b6d4c0f8a5e2b1d9c7f
   -H "Authorization: Bearer sk-agentcc-your-key"
 ```
 
-The answer has the fields of the submit answer, plus `error_code` when set. Once the batch has finished (`completed`, `cancelled` or `failed`), it also has `results` and `summary`, and `completed_at` once every item has stopped running. A batch that ends `failed` with `owner_lost` has no `completed_at`. A finished batch is kept for one hour, then reads return `404`.
+The answer has the fields of the submit answer, plus `error_code` when set. Once the batch has finished (`completed`, `cancelled` or `failed`), it also has `results` and `summary`, and `completed_at` once every item has stopped running. A batch with `error_code: owner_lost` can lack `completed_at` if the owner did not record completion. A later final write can supply `completed_at` without changing the `failed` status. A finished batch is kept for about an hour. On a gateway with `redis.enabled`, Redis keeps the batch for one hour from its last refresh, normally the final save. A replica's local copy is removed by a cleanup that runs every five minutes once `completed_at` is more than an hour old. Reads return `404` once the batch has been removed.
 
 | Status | Description |
 |---|---|
 | `processing` | Items are queued or running |
 | `completed` | Every item has run. Single items can still have failed: check each result's `status` |
 | `failed` | Every item failed, or, on a gateway with `redis.enabled`, the replica running the batch lost its lease (`error_code: owner_lost`) |
-| `cancelled` | The batch was cancelled, or the submitting key was revoked, expired or deactivated while it ran (`error_code: key_revoked`). Items that had not started are recorded as `cancelled`. Once the key is revoked, expired or deactivated, requests with it get `401`, so an operator reads this state with the admin token through `GET /-/batches/{batch_id}` with the batch's `org_id` |
+| `cancelled` | The batch was cancelled explicitly, or a queued item found the submitting key missing, inactive, expired or assigned to another organization (`error_code: key_revoked`). If every item has already started, revocation does not necessarily cancel the batch. Items that had not started are recorded as `cancelled`. Once the key is revoked, expired or deactivated, requests with it get `401`, so an operator reads this state with the admin token through `GET /-/batches/{batch_id}` with the batch's `org_id` |
 
-Each entry in `results` has `index` (the item's position in `requests`), `status` (`success`, `error`, `cancelled`, or `pending` for an item still running when the batch was cancelled), `request_id` (the item's request log entry), `response` (the chat completion, on success), `error` (on failure), `cost`, `cost_known`, `billable`, `input_tokens` and `output_tokens`.
+Each entry in `results` has `index` (the item's zero-based position in `requests`), `status`, `cost`, `cost_known` and `billable`. `cost` is `null` when it is not known. `status` is `success`, `error`, `cancelled` or `pending`. `pending` means no outcome has been recorded for the item yet; it can also remain after `owner_lost`. A success can include `response` (the chat completion) and an error includes `error`. `request_id` (the item's request log entry) is present when one was assigned, and `input_tokens` and `output_tokens` are left out when they are zero.
 
 `summary` has `completed`, `failed` and `cancelled` (how many items succeeded, failed and were cancelled), `total_cost`, `cost_known`, `unpriced_requests`, `billable_failed_requests`, `total_input_tokens` and `total_output_tokens`.
 
@@ -290,7 +290,7 @@ curl https://gateway.futureagi.com/v1/batches \
   -H "Authorization: Bearer sk-agentcc-your-key"
 ```
 
-The answer is `{"object": "list", "data": [...], "batches": [...]}`, with the same rows under `data` and `batches`. It lists every batch of the calling key that the gateway still holds, sorted by `batch_id`, in one response with no paging parameters. Each row has `batch_id`, `status`, `error_code` (when set), `org_id`, `key_id`, `total`, `counts` (`completed`, `failed`, `cancelled`), `created_at` and `completed_at`. Rows carry no `results`: read the batch for them.
+The answer is `{"object": "list", "data": [...], "batches": [...]}`, with the same rows under `data` and `batches`. It lists every batch of the calling key that the gateway still holds, sorted by `batch_id`, in one response with no paging parameters. Each row has `batch_id`, `status`, `org_id`, `key_id`, `total`, `counts` (`completed`, `failed`, `cancelled`) and `created_at`. `error_code` and `completed_at` appear only when set. Rows carry no `results`: read the batch for them.
 
 ### Cancelling a batch
 
@@ -305,17 +305,18 @@ The answer has `object`, `id`, `batch_id`, `org_id`, `status` and, when set, `er
 
 | Status | Code | When |
 |---|---|---|
-| `400` | `invalid_request` | The body is not valid JSON, `requests` is missing or empty, it has more than 1,000 items, or an item is `null` |
-| `401` | | The API key is missing, inactive, expired or revoked |
-| `402` | `call_cap_unenforceable` | The submit carries a per-request cost limit header. Send the batch without it |
-| `403` | | The caller's address is refused by the gateway's or the organization's IP rules |
-| `404` | | `{"error": "batch not found"}`: the id is unknown, the batch belongs to another key, or a finished batch has passed its one-hour retention |
+| `400` | `invalid_request` | The gateway cannot decode the body as one JSON object within its 10 MB read limit, `requests` is missing or empty, it has more than 1,000 items, or an item is `null` |
+| `401` | `invalid_api_key` | The API key is missing, invalid, inactive, expired or revoked |
+| `402` | `call_cap_unenforceable` | Omit per-request cost limit headers on submit. If a strict admission cap applies to the caller, only synchronous chat is supported, not batch routes |
+| `403` | `permission_denied` | The gateway's, organization's or API key's IP rules refuse the caller's address |
+| `404` | | `{"error": "batch not found"}`: the id is unknown, the batch belongs to another key, or the batch has been removed |
 | `503` | `batch_state_unavailable` | The shared batch state could not be read or written. On a submit, nothing ran: submit again shortly. On a read or cancel, ask again, and do not treat the batch as gone |
+| `503` | `auth_store_unavailable` | The gateway could not check the API key's state in Redis. Wait for `Retry-After: 1` before retrying |
 | `503` | `server_overloaded` | The gateway refused this attempt before processing it. Wait for `Retry-After` and send it again |
 
 ### Several replicas
 
-With `redis.enabled`, every batch is stored in Redis, so any replica can list, read or cancel it. The replica that accepted a batch runs its items, and other replicas do not resume it. If that replica loses its lease while the batch is processing, the batch ends `failed` with `error_code: owner_lost`. Run Redis with `maxmemory-policy noeviction`. When Redis cannot be reached, batch routes return `503` `batch_state_unavailable` rather than falling back to memory. Without Redis, a batch exists only on the replica that accepted it, and only that replica lists, reads or cancels it.
+With `redis.enabled`, every batch is stored in Redis, so any replica can list, read or cancel it. The replica that accepted a batch runs its items, and other replicas do not resume it. If that replica loses its lease while the batch is processing, the batch ends `failed` with `error_code: owner_lost`. Run Redis with `maxmemory-policy noeviction`. Redis-backed batches do not switch to memory-only storage. A required batch-store operation that fails returns `503` `batch_state_unavailable`. If Redis is unavailable during API-key verification, the request can instead return `503` `auth_store_unavailable` before reaching the batch handler. Without Redis, a batch exists only on the replica that accepted it, and only that replica lists, reads or cancels it.
 
 ### Operator access with the admin token
 
