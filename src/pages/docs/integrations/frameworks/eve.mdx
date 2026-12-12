@@ -23,12 +23,12 @@ npm install @vercel/otel @opentelemetry/sdk-trace-base
 export FI_API_KEY="your-futureagi-api-key"
 export FI_SECRET_KEY="your-futureagi-secret-key"
 export FI_PROJECT_NAME="eve-weather-agent"     # the Observe project the traces land in
-# Self-hosted Future AGI only. Traces go to $FI_BASE_URL/tracer/v1/traces.
-# export FI_BASE_URL="http://localhost:4318"   # default: https://api.futureagi.com
+# Self-hosted Future AGI only (overrides FI_BASE_URL; default: https://api.futureagi.com).
+# export FI_TRACES_URL="http://localhost:4318"
 # export FI_CAPTURE_CONTENT=1                  # opt in to prompts, outputs and tool payloads
 ```
 
-Set `FI_BASE_URL` to the origin only. The code adds `/tracer/v1/traces`.
+Set `FI_TRACES_URL` (or `FI_BASE_URL`) to the origin only; `FI_TRACES_URL` takes precedence over `FI_BASE_URL` when both are set. The code adds `/tracer/v1/traces`.
 
 ## 3. Add the instrumentation files
 
@@ -163,9 +163,9 @@ export class ScopeFilterSpanProcessor implements SpanProcessor {
   }
 }
 
-/** The OTLP/HTTP traces URL: FI_BASE_URL (default: hosted) + /tracer/v1/traces. */
+/** The OTLP/HTTP traces URL: FI_TRACES_URL or FI_BASE_URL (default: hosted) + /tracer/v1/traces. */
 export function futureAGITracesUrl(env: Env = process.env): string {
-  const base = (env.FI_BASE_URL || "https://api.futureagi.com").replace(/\/+$/, "");
+  const base = (env.FI_TRACES_URL?.trim() || env.FI_BASE_URL?.trim() || "https://api.futureagi.com").replace(/\/+$/, "");
   return `${base}/tracer/v1/traces`;
 }
 
@@ -217,7 +217,7 @@ The root span is named after the agent. Each user turn starts a trace unless it 
 
 | eve span | Future AGI type | What you see |
 | --- | --- | --- |
-| `invoke_agent <agent>` | unknown (see [Limitations](#limitations)) | Duration, the turn's total input and output tokens, status |
+| `invoke_agent <agent>` | agent | Duration, the turn's total input and output tokens, status |
 | `agent.step` | unknown | Duration, step index |
 | `chat <model>` | llm | Model, provider (the AI SDK provider id), input and output tokens, finish reason |
 | `execute_tool <tool>` | tool | Tool name, tool call id, duration, `error.type` and ERROR status when the tool fails |
@@ -263,26 +263,26 @@ export default otel({
 
 `tracePolicy` applies to every destination, including Vercel Agent Runs on Vercel, and eve also uses the resolved decision to pick Workflow run-data retention. Read eve's notes on both before widening it.
 
-With content on, inspect `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.system_instructions`, `gen_ai.tool.call.arguments` and `gen_ai.tool.call.result` in the span's Attributes panel. Whether the Input and Output panes also display those messages depends on your Future AGI collector version.
+With content on, Future AGI promotes `gen_ai.input.messages` and `gen_ai.output.messages` into the Input and Output panes and retains `gen_ai.system_instructions`, `gen_ai.tool.call.arguments`, and `gen_ai.tool.call.result` in the span's Attributes panel.
 
 ## How it behaves
 
 - **Flushing.** The recipe's processor forwards `forceFlush()` and `shutdown()` to its batch processor. Let eve manage the provider lifecycle rather than registering a second provider. A forced process termination can lose queued spans.
 - **Streaming.** One `chat` span per model call, ended when the stream ends, not one span per chunk.
-- **Sessions.** Each turn is a separate trace. Turns of the same eve session share `gen_ai.conversation.id` and `agent.run.id`. Future AGI does not group them as a session, because eve sets no `session.id`; filter on `gen_ai.conversation.id` to see a conversation.
+- **Sessions.** Each turn is a separate trace. Turns of the same eve session share `gen_ai.conversation.id` and `agent.run.id`, which Future AGI automatically maps to `session.id` for session grouping.
 - **Retries.** Do not assume exactly-once spans for retried steps.
 
 ## Limitations
 
-- **The root and step spans show type "unknown".** Future AGI maps `chat` spans to llm and `execute_tool` spans to tool, but not `gen_ai.operation.name=invoke_agent`. `agent.step` reports `gen_ai.operation.name=workflow`, eve's own label for a step (it is in scope `eve.agent` and is kept). The tree, timing and status are correct.
-- **Content display depends on the collector.** If the Input and Output panes are empty with `FI_CAPTURE_CONTENT=1`, inspect the message attributes directly. Do not enable content capture just to diagnose missing metadata.
+- **Step spans show type "unknown".** Future AGI maps `invoke_agent` spans to `agent`, `chat` spans to `llm`, and `execute_tool` spans to `tool`. `agent.step` reports `gen_ai.operation.name=workflow`, eve's own label for a step (it is in scope `eve.agent` and is kept), so step spans display as `unknown` with their tree, timing, and status intact.
+- **Content panes require `FI_CAPTURE_CONTENT=1`.** With content capture on, Future AGI promotes `gen_ai.input.messages` and `gen_ai.output.messages` into the Input and Output panes (and keeps the raw attributes). Do not enable content capture just to diagnose missing metadata.
 - **Tokens appear twice in a trace.** `invoke_agent` carries the turn's totals and each `chat` span carries its own usage. A sum over every span of a trace counts the turn twice.
 - **Provider** shows the AI SDK provider id, for example `openai-compatible.chat`.
 
 ## Troubleshooting
 
 - **`eve build` fails with `Found removed instrumentation file "agent/instrumentation.ts"`.** The file is from a pre-0.62 guide. Move the setup into the three files above.
-- **No traces in the project.** Check that `otel.ts` sets `project_name` on the resource (a missing `project_name` makes the collector reject the batch), that both `FI_API_KEY` and `FI_SECRET_KEY` are set, and that `FI_BASE_URL` is an origin without a path.
+- **No traces in the project.** Check that `otel.ts` sets `project_name` on the resource (a missing `project_name` makes the collector reject the batch), that both `FI_API_KEY` and `FI_SECRET_KEY` are set, and that `FI_TRACES_URL` (or `FI_BASE_URL`) is an origin without a path.
 - **Dozens of `workflow.*` and `step.*` spans.** The destination uses `traceExporter`. Use `spanProcessors: [futureAGISpanProcessor()]` so the scope filter runs.
 - **`FI_CAPTURE_CONTENT=1` but no prompts from a deployed agent.** eve's ceiling excludes the conversation. Widen `otel({ tracePolicy })` as shown in [Privacy](#privacy).
 - **`Cannot select model ... modelContextWindowTokens`.** eve needs `modelContextWindowTokens` on `defineAgent` for a model it cannot look up in the AI Gateway catalog. Unrelated to tracing.

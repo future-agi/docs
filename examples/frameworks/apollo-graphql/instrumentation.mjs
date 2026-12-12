@@ -9,7 +9,7 @@ import { GraphQLInstrumentation } from "@opentelemetry/instrumentation-graphql";
 import { HttpInstrumentation } from "@opentelemetry/instrumentation-http";
 import { FiSanitizingExporter } from "./fi-exporter.mjs";
 
-const baseUrl = (process.env.FI_BASE_URL ?? "https://api.futureagi.com").replace(/\/+$/, "");
+const baseUrl = (process.env.FI_TRACES_URL?.trim() || process.env.FI_BASE_URL?.trim() || "https://api.futureagi.com").replace(/\/+$/, "");
 const projectName = process.env.FI_PROJECT_NAME ?? "apollo-server-4";
 
 const processor = new tracing.BatchSpanProcessor(
