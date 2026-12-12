@@ -5,39 +5,41 @@ description: "Reference for the x-agentcc-* headers in Agent Command Center: con
 
 ## About
 
-Agent Command Center reads `x-agentcc-*` request headers to control per-request behavior (caching, sessions, routing) and writes `x-agentcc-*` response headers to report what happened (which provider, latency, cost, cache status).
+Agent Command Center reads request headers (`Authorization`, `x-api-key`, `x-agentcc-*`, `X-Guardrail-Policy`, `Cache-Control`, `Idempotency-Key`) to authenticate and control per-request behavior, and writes response headers to report routing, cost, latency, cache, guardrail, credit, and error metadata.
 
-The Agent Command Center SDK handles these automatically. If you're using the OpenAI SDK or cURL, set them manually or use `create_headers()` to generate them.
+Pass these headers directly with the OpenAI SDK (`default_headers` / `extra_headers`), Anthropic SDK, or cURL.
 
 ---
 
 ## Request headers
 
+### Authentication
+
+| Header | Value | Description |
+|---|---|---|
+| `Authorization` | `Bearer sk-agentcc-...` | Primary authentication header for `/v1/*` inference endpoints (and `Bearer <admin-token>` for `/-/*` admin endpoints) |
+| `x-api-key` | `sk-agentcc-...` | Alternative virtual key header accepted across `/v1/*` endpoints (used by Anthropic SDKs on `/v1/messages` and Cartesia/Deepgram clients) |
+| `x-agentcc-provider-key` | string | Caller-supplied upstream provider key for internal keys calling `/v1/decisions` or `/v1/systemone`. See [Decision models](/docs/command-center/features/decision-models) |
+
 ### Tracking and correlation
 
 | Header | Value | Description |
 |---|---|---|
-| `x-agentcc-trace-id` | string | Custom trace ID for distributed tracing. If omitted, the gateway generates one. |
-| `x-agentcc-session-id` | string | Group related requests into a logical session for analytics. |
-| `x-agentcc-session-name` | string | Human-readable label for the session (used alongside `session-id`). |
-| `x-agentcc-session-path` | string | Hierarchical path within a session, e.g. `/search/rerank`. |
-| `x-agentcc-request-id` | string | Client-generated request ID for idempotency and log correlation. |
-| `x-agentcc-user-id` | string | User identifier for per-user tracking, budgets, and analytics. |
+| `x-agentcc-trace-id` | string | Custom trace ID for distributed tracing. If omitted, the gateway generates a ULID |
+| `x-agentcc-session-id` | string | Group related requests into a logical session for analytics (can also be passed in body `metadata.session_id`) |
+| `x-agentcc-metadata` | JSON string or `k=v,k2=v2` | Arbitrary key-value pairs for cost attribution, logging, and filtering. Example: `{"team":"ml","env":"prod"}` or `team=ml,env=prod` |
 
-### Metadata and properties
-
-| Header | Value | Description |
-|---|---|---|
-| `x-agentcc-metadata` | JSON string | Arbitrary key-value pairs for cost attribution and filtering. Example: `{"team":"ml","env":"prod"}` |
-| `x-agentcc-property-{key}` | string | Individual key-value properties. `x-agentcc-property-env: prod` is equivalent to including `"env":"prod"` in metadata. |
+<Note>
+`x-agentcc-request-id` is a **response-only** header: the gateway always generates a fresh ULID per request and ignores any incoming `x-agentcc-request-id`. Use `x-agentcc-trace-id` for caller-supplied correlation IDs, and pass custom dimensions such as `user_id` inside `x-agentcc-metadata`.
+</Note>
 
 ### Cache control
 
 | Header | Value | Description |
 |---|---|---|
-| `x-agentcc-cache-ttl` | integer (seconds) | Override the cache TTL for this request. |
-| `x-agentcc-cache-namespace` | string | Route to a specific cache namespace for isolation (e.g. `prod`, `staging`). |
-| `x-agentcc-cache-force-refresh` | `true` | Bypass cache, fetch a fresh response from the provider, and update the cache with the new result. |
+| `x-agentcc-cache-ttl` | Go duration (`300s`, `5m`) | Override the cache TTL for this request (must include a Go duration unit such as `s`, `m`, or `h`; bare numbers without a unit are ignored) |
+| `x-agentcc-cache-namespace` | string | Route to a specific cache namespace for isolation (e.g., `prod`, `staging`) |
+| `x-agentcc-cache-force-refresh` | `true` | Bypass cache read, fetch a fresh response from the provider, and update the cache with the new result |
 | `Cache-Control` | `no-store` | Disable caching entirely for this request. The response is not read from or written to cache. |
 
 ### Routing control
@@ -45,20 +47,30 @@ The Agent Command Center SDK handles these automatically. If you're using the Op
 | Header | Value | Description |
 |---|---|---|
 | `x-agentcc-provider-lock` | string | Force this request to a specific provider, bypassing the routing strategy. Example: `openai`. |
-| `x-agentcc-complexity-override` | string | Override complexity-based routing tier. Pass the tier name (e.g. `simple`, `moderate`, `complex`). |
+| `x-agentcc-complexity-override` | string | Override complexity-based routing tier. Pass the tier name (e.g., `simple`, `moderate`, `complex`) |
 
 ### Guardrails
 
 | Header | Value | Description |
 |---|---|---|
-| `x-agentcc-guardrail-policy` | string | Comma-separated list of guardrail policy IDs to apply to this request. Overrides org-level guardrail config. |
+| `X-Guardrail-Policy` | `log-only`, `disabled`, or `strict` | Per-request guardrail override mode for self-hosted gateway keys (`config.yaml` or `/-/keys`) with `metadata.allow_policy_override: "true"` (otherwise returns HTTP `403`). `allow_policy_override` is reserved on cloud control-plane virtual keys (`/agentcc/api-keys/`). Invalid values return HTTP `400` (`invalid_policy`) |
 
-### Gateway config (full override)
+### Async, streaming, batch, and MCP
 
 | Header | Value | Description |
 |---|---|---|
-| `x-agentcc-config` | JSON string | Full `GatewayConfig` serialized as JSON. Overrides all per-request settings (cache, retry, fallback, guardrails, routing, timeouts). The Agent Command Center SDK's `GatewayConfig.to_headers()` generates this automatically. |
-| `x-agentcc-request-timeout` | integer (ms) | Total request timeout in milliseconds. Also set automatically when using `TimeoutConfig.total` in the SDK. |
+| `x-agentcc-async` | `true` | Queue a chat completion for asynchronous execution (`202 Accepted` with `job_id`). Poll `GET /v1/async/{job_id}` |
+| `x-agentcc-async-job-result-ttl` | integer (seconds) | Override how long an async job result is retained after completion |
+| `x-agentcc-include-metadata` | `true` or `1` | Append `agentcc_metadata` (`cost`, `latency_ms`) to the terminal event of streaming responses (`/v1/chat/completions`, `/v1/messages`, `/v1/responses`) |
+| `X-Agentcc-Agent-Depth` | integer | Tracks agent recursion depth on MCP tool calls to prevent infinite tool-call loops (enforced against `mcp.max_agent_depth`, default `10`) |
+| `Idempotency-Key` | printable ASCII (up to 255 chars) | Deduplicates `POST /-/batches` and `POST /v1/videos` submissions for the same owner/organization |
+| `X-Agentcc-Batch-Owner` | string | Sets the owner scope for `/-/batches` submit, read, and cancel calls |
+
+### Timeouts
+
+| Header | Value | Description |
+|---|---|---|
+| `x-agentcc-request-timeout` | integer (ms) | Total request timeout in milliseconds |
 | `x-agentcc-timeout` | duration (`180s`, `3m`) | The same setting as a Go duration. Accepted on every endpoint. When both headers are sent, this one wins. |
 
 Either header is held at `server.max_request_timeout`, and at the serving
@@ -70,27 +82,41 @@ A value that does not parse is ignored rather than rejected.
 
 ## Response headers
 
-### Always present
+### Core headers
 
 | Header | Example | Description |
 |---|---|---|
-| `x-agentcc-request-id` | `req-a1b2c3` | Unique identifier for this request. Use this when filing support tickets or searching logs. |
-| `x-agentcc-trace-id` | `trace-x7y8z9` | Trace ID for distributed tracing. Matches the request header if one was sent. |
+| `x-agentcc-request-id` | `01JEXAMPLE...` | Unique ULID generated for this request. Use this when searching logs or filing support tickets |
+| `x-agentcc-trace-id` | `trace-x7y8z9` | Trace ID for distributed tracing. Matches the caller's `x-agentcc-trace-id` if sent, otherwise a generated ULID |
 | `x-agentcc-provider` | `openai` | Which provider served this request. |
 | `x-agentcc-model-used` | `gpt-4o-2024-08-06` | Actual model returned by the provider. May differ from the requested model if routing redirected the request. |
 | `x-agentcc-latency-ms` | `342` | Total gateway latency in milliseconds, including the provider call. |
 | `x-agentcc-timeout-ms` | `30000` | The limit that bounded this request: whichever is shortest of the timeout you asked for, `server.max_request_timeout`, and the serving provider's `default_timeout`. Gateway error responses can omit this header, so its absence on a 504 does not identify where the timeout occurred. Check the response body and gateway logs to distinguish a gateway timeout from one returned by a proxy or ingress. |
 
-### Conditional
+### Conditional headers
 
 | Header | Present when | Value |
 |---|---|---|
-| `x-agentcc-cost` | Model has pricing data | Estimated cost in USD (e.g. `0.00234`). Returns `0` on exact cache hits. |
+| `x-agentcc-cost` | Model has pricing data | Estimated cost in USD (e.g., `0.00234`). Absent or `0` on exact cache hits |
 | `x-agentcc-cache` | Caching is enabled | `hit`, `hit_exact`, `hit_semantic`, `miss`, or `skip` |
 | `x-agentcc-guardrail-triggered` | A guardrail fired | `true` |
-| `x-agentcc-fallback-used` | A provider fallback occurred | `true` |
-| `x-agentcc-routing-strategy` | A routing policy is active | Strategy name: `round-robin`, `weighted`, `least-latency`, `cost-optimized`, `adaptive`, `fastest` |
-| `x-agentcc-credits-remaining` | Managed key with credit balance | Remaining USD balance (e.g. `12.50`) |
+| `x-agentcc-fallback-used` | A provider or model fallback occurred | `true` |
+| `x-agentcc-routing-strategy` | The requested model has routing targets on the gateway | Strategy name: `round-robin`, `weighted`, `least-latency`, `cost-optimized`, `adaptive`, or `fastest` |
+| `x-agentcc-provider-locked` | Provider lock applied | Provider ID locked for the request |
+| `x-agentcc-complexity-tier` | Complexity routing ran | Selected complexity tier name |
+| `x-agentcc-race-winner` | `fastest` routing ran | Provider ID that won the parallel race |
+| `x-agentcc-translation-drops` | Provider translation dropped unsupported fields | Comma-separated list of dropped parameter names |
+| `x-agentcc-metadata-error` | `x-agentcc-metadata` was malformed or truncated | Validation error reason |
+| `x-agentcc-credits-used` | Managed key with credit balance | USD deducted for this request |
+| `x-agentcc-credits-remaining` | Managed key with credit balance | Remaining USD balance (e.g., `12.50`) |
+
+### Error and retry headers
+
+| Header | Present when | Value |
+|---|---|---|
+| `x-agentcc-upstream-status` | Upstream provider returned an error status | HTTP status code returned by the upstream provider (e.g., `429`, `503`), letting you distinguish upstream errors from gateway refusals |
+| `x-should-retry` | Guardrail fail-closed refusal (`503` `guardrail_unavailable` or `guardrail_misconfigured`) | `false` (signals callers not to replay an already completed call) |
+| `Retry-After` | Rate limit (`429`), upstream rate limit, or speech guardrail update (`503` `guardrail_config_updating`) | Seconds or HTTP-date to wait before retrying |
 
 ### Rate limit headers
 
@@ -100,7 +126,7 @@ Present when rate limiting is enabled for the key or org.
 |---|---|
 | `x-ratelimit-limit-requests` | Maximum requests allowed per minute |
 | `x-ratelimit-remaining-requests` | Requests remaining in the current window |
-| `x-ratelimit-reset-requests` | Unix timestamp when the window resets |
+| `x-ratelimit-reset-requests` | Seconds until the rate limit window resets |
 
 ---
 
@@ -183,80 +209,61 @@ curl -i -X POST https://gateway.futureagi.com/v1/chat/completions \
 
 ## Setting request headers
 
-### Agent Command Center SDK
+### OpenAI SDK
 
-The SDK accepts tracking parameters directly on each `create()` call:
+Pass `default_headers` on the client or `extra_headers` on individual calls:
 
-```python
-from agentcc import AgentCC
-
-client = AgentCC(
-    api_key="sk-agentcc-your-key",
-    base_url="https://gateway.futureagi.com",
-)
-
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello"}],
-    session_id="sess-abc",
-    trace_id="trace-123",
-    user_id="user-42",
-    request_metadata={"team": "ml", "feature": "search"},
-    properties={"env": "prod"},
-)
-```
-
-For gateway config, pass a `GatewayConfig` to the client constructor (applies to all requests) or override per-request with `extra_headers`:
-
-```python
-from agentcc import AgentCC, GatewayConfig, CacheConfig, RetryConfig
-
-# Client-level config (applies to all requests)
-client = AgentCC(
-    api_key="sk-agentcc-your-key",
-    base_url="https://gateway.futureagi.com",
-    config=GatewayConfig(
-        cache=CacheConfig(ttl=300, namespace="prod"),
-        retry=RetryConfig(max_retries=3),
-    ),
-)
-
-# Per-request override
-override = GatewayConfig(cache=CacheConfig(force_refresh=True))
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello"}],
-    extra_headers=override.to_headers(),
-)
-```
-
-### OpenAI SDK with create_headers()
-
-Use `create_headers()` to generate all `x-agentcc-*` headers for the OpenAI SDK:
-
-```python
+<CodeGroup>
+```python Python
 from openai import OpenAI
-from agentcc import create_headers, GatewayConfig, CacheConfig
-
-headers = create_headers(
-    config=GatewayConfig(cache=CacheConfig(strategy="semantic", ttl=600)),
-    trace_id="trace-abc",
-    session_id="sess-123",
-    user_id="user-42",
-    metadata={"team": "ml", "env": "production"},
-)
 
 client = OpenAI(
     api_key="sk-agentcc-your-key",
     base_url="https://gateway.futureagi.com/v1",
-    default_headers=headers,
+    default_headers={
+        "x-agentcc-cache-namespace": "prod",
+        "x-agentcc-metadata": '{"team":"ml","env":"production"}',
+    },
 )
 
 response = client.chat.completions.create(
     model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello"}],
+    messages=[{"role": "user", "content": "What is the capital of France?"}],
+    extra_headers={
+        "x-agentcc-session-id": "sess-abc",
+        "x-agentcc-trace-id": "trace-123",
+        "x-agentcc-cache-force-refresh": "true",
+    },
 )
 ```
+
+```typescript TypeScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  apiKey: "sk-agentcc-your-key",
+  baseURL: "https://gateway.futureagi.com/v1",
+  defaultHeaders: {
+    "x-agentcc-cache-namespace": "prod",
+    "x-agentcc-metadata": JSON.stringify({ team: "ml", env: "production" }),
+  },
+});
+
+const response = await client.chat.completions.create(
+  {
+    model: "gpt-4o",
+    messages: [{ role: "user", content: "What is the capital of France?" }],
+  },
+  {
+    headers: {
+      "x-agentcc-session-id": "sess-abc",
+      "x-agentcc-trace-id": "trace-123",
+      "x-agentcc-cache-force-refresh": "true",
+    },
+  },
+);
+```
+</CodeGroup>
 
 ### cURL
 
@@ -267,13 +274,12 @@ curl -X POST https://gateway.futureagi.com/v1/chat/completions \
   -H "Authorization: Bearer sk-agentcc-your-key" \
   -H "x-agentcc-session-id: sess-abc" \
   -H "x-agentcc-trace-id: trace-123" \
-  -H "x-agentcc-user-id: user-42" \
-  -H "x-agentcc-metadata: {\"team\":\"ml\",\"env\":\"prod\"}" \
-  -H "x-agentcc-cache-ttl: 300" \
+  -H "x-agentcc-metadata: {\"team\":\"ml\",\"env\":\"prod\",\"user_id\":\"user-42\"}" \
+  -H "x-agentcc-cache-ttl: 300s" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "gpt-4o",
-    "messages": [{"role": "user", "content": "Hello"}]
+    "messages": [{"role": "user", "content": "What is the capital of France?"}]
   }'
 ```
 
@@ -289,7 +295,7 @@ curl -X POST https://gateway.futureagi.com/v1/chat/completions \
     Configure cache strategies and per-request cache control
   </Card>
   <Card title="Configuration" href="/docs/command-center/concepts/configuration">
-    Full GatewayConfig reference and override hierarchy
+    Configuration hierarchy and per-request overrides
   </Card>
   <Card title="Cost tracking" href="/docs/command-center/features/cost-tracking">
     Use metadata headers for cost attribution by team and feature
