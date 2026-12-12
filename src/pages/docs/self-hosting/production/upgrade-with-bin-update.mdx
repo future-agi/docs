@@ -94,6 +94,23 @@ Settings come from, in order: command-line flags, the process environment, `upda
 
 For the signing settings (`FUTURE_AGI_UPDATE_TRUSTED_IDENTITY`, `FUTURE_AGI_UPDATE_COSIGN_PUBLIC_KEY` and others), see [Settings](https://github.com/future-agi/future-agi/blob/v1.60.0/deploy/update/README.md#settings) in the `bin/update` README.
 
+### Attest the backup for a staged update
+
+When `apply --stage` starts a stage, it also passes `FUTURE_AGI_UPDATE_BACKUP_ATTEMPT_ID` and `FUTURE_AGI_UPDATE_BACKUP_ATTESTATION_FILE` to the hook. They belong to that one attempt: don't export them or put them in `update.conf`. An ordinary `apply` does not pass them. To record that the backup completed, have the hook write the attempt ID and one newline into that file, in place, after every backup step has succeeded, then exit `0`:
+
+```sh
+# Run after all backup steps have succeeded; propagate failures from those steps.
+if [ -n "${FUTURE_AGI_UPDATE_BACKUP_ATTESTATION_FILE:-}" ]; then
+    printf '%s\n' "$FUTURE_AGI_UPDATE_BACKUP_ATTEMPT_ID" > "$FUTURE_AGI_UPDATE_BACKUP_ATTESTATION_FILE" || exit 1
+fi
+```
+
+Don't replace the file, reuse an ID, or have a background process write it later. The response records the hook's own claim that its backup completed, not a restore test.
+
+- If the hook leaves the file empty, or you stage with `--allow-no-backup`, the stage still succeeds and prints `Notice: no verified backup completion was recorded for this stage.` Plain `apply` refuses that stage as stale. Running `apply --stage` again resumes the same stage without a backup, so it adds no proof. To get proof, roll the stage back and stage again with an attesting hook (on a production install, before you run the initialization jobs). To finish without proof, run the `apply --acknowledge-stale-stage` command that the notice prints. Neither resuming with `apply --stage` nor finishing with `--acknowledge-stale-stage` runs the backup again.
+- If the file is not empty but holds anything other than this attempt's ID and one newline, staging stops with `invalid backup hook attestation; nothing was changed` and the env file stays as it was. Fix the hook and stage again.
+- A non-zero hook exit stops the update even when the file holds the right response.
+
 ## Upgrade a Standalone or Distributed install
 
 <Steps>
@@ -127,7 +144,7 @@ For the signing settings (`FUTURE_AGI_UPDATE_TRUSTED_IDENTITY`, `FUTURE_AGI_UPDA
     ./bin/update apply
     ```
 
-    To back up, pin, pull and verify now and restart later, run `./bin/update apply --stage`, then `./bin/update apply --acknowledge-stale-stage` when you are ready. Without the flag, finishing a staged update is refused (exit `3`, `stale_stage`) and changes nothing. The finish command that `check` and `apply --stage` print does not include it. The second `apply` does not take another backup, and the flag does not take one either. Database migrations run at the restart, and the backup they would be restored from is the one taken when you staged, so stage right before the restart you plan.
+    To back up, pin, pull and verify ahead of the restart, run `./bin/update apply --stage`, then `./bin/update apply` when you are ready. Plain `apply` finishes the stage only when it is at most 24 hours old and your backup hook [attested completion](#attest-the-backup-for-a-staged-update) for it within the last hour. Otherwise the finish is refused (exit `3`, `stale_stage`) and changes nothing. To finish such a stage anyway, run `./bin/update apply --acknowledge-stale-stage`. The finish command that `check` and `apply --stage` print does not include the flag, though a stage without backup proof also prints a notice with the flagged command. The second `apply` does not take another backup, and the flag does not take one either. Database migrations run at the restart, and the backup they would be restored from is the one taken when you staged, so stage right before the restart you plan.
   </Step>
 </Steps>
 
@@ -140,12 +157,12 @@ git fetch --tags && git checkout vX.Y.Z
 ./bin/update --production check
 ./bin/update --production apply --stage   # back up, pin, pull, verify; restarts nothing
 # run the release's initialization jobs here, on the staged images
-./bin/update --production apply --acknowledge-stale-stage   # restart onto the release and verify it
+./bin/update --production apply   # restart onto the release and verify it (see step 3)
 ```
 
 1. `apply --stage` runs your backup hook, writes only the seven version pins in `deploy/.env.production`, pulls the images, verifies each against the signed digest, and restarts nothing. The old release keeps running.
 2. Run the release's initialization jobs, as [`deploy/README.md` › Performing that initialization](https://github.com/future-agi/future-agi/blob/v1.60.0/deploy/README.md#performing-that-initialization-first-install) lists them, with the Compose command that `apply --stage` prints. That command carries this install's `--env-file` and both compose files. Run the jobs the release notes call for. Every release with database migrations needs step 1. Run the jobs from a shell that does not export any key of the env file, because Compose prefers an exported variable over the env file.
-3. `apply --acknowledge-stale-stage` starts the stack with the same env file and compose files and `up -d --no-build --wait`, then verifies it. Without the flag, the finish is refused (exit `3`, `stale_stage`) and changes nothing, and the command that `check` and `apply --stage` print does not include it. The flag takes no new backup.
+3. `apply` starts the stack with the same env file and compose files and `up -d --no-build --wait`, then verifies it. It finishes only when the stage is at most 24 hours old and your backup hook [attested completion](#attest-the-backup-for-a-staged-update) within the last hour, so pulling and verifying the images, the initialization jobs and the start of the finish all have to fall within one hour of the backup completing. Otherwise the finish is refused (exit `3`, `stale_stage`) and changes nothing. To finish such a stage, run `./bin/update --production apply --acknowledge-stale-stage`. The finish command that `check` and `apply --stage` print does not include the flag, though a stage without backup proof also prints a notice with the flagged command. Neither form runs the backup hook again.
 
 A plain `--production apply` with nothing staged is refused before the backup. Run the jobs soon after staging: the backup taken at `apply --stage` is the one to restore from, so take a fresh one first if the old release kept writing data in between. To abandon a staged update, roll it back.
 
@@ -179,6 +196,8 @@ Rollback does not revert database migrations. If the previous version cannot sta
 | `4` | Failed before anything restarted | Nothing restarted. Usually the previous versions are running again. If the run was finishing a stopped or staged update, that update is still pending and the message gives the commands to finish it or roll it back |
 | `5` | Failed while containers were being replaced | The env file selects the new release. Inspect the stack with the command the message prints, then run `apply` again to finish, or `rollback --receipt PATH --yes` |
 | `130` | Interrupted (Ctrl-C, `SIGTERM`, `SIGHUP`) | Same as `4` or `5`, depending on how far it got. The message says whether anything changed |
+
+An exit `3` with `bin/update: configuration changed since this update was staged` means `apply` is resuming a pending stage whose installation, configuration, profile or trust settings differ from the staged ones. `--acknowledge-stale-stage` does not get past it, and neither form of `apply` touches the stack. Run the printed `rollback --yes` command to abandon the stage, restore the target release's deployment files, then upgrade again. For an install that `./bin/install` manages, run `./bin/install --no-up -y`, then `./bin/update apply`. For a production install, reconcile the selected env file, run `./bin/update --production apply --stage` with the same `--env-file` and release options, then initialize and finish. `bin/update: immutable_release_changed` is a separate refusal about the signed release files: don't try to fix it by editing `.env` or bypassing verification.
 
 If the process is killed outright, for example by a power loss, the next `apply` or `rollback` recovers the unfinished run first. The [`bin/update` README](https://github.com/future-agi/future-agi/blob/v1.60.0/deploy/update/README.md#when-something-fails) covers recovery in detail.
 
