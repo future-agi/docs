@@ -181,7 +181,7 @@ Full proxy for the OpenAI Assistants API. Create assistants, manage threads, sen
 | GET | `/v1/async/{job_id}` | Get async job status and result |
 | DELETE | `/v1/async/{job_id}` | Cancel async job |
 
-Async jobs are created by sending a regular chat completion request with async mode enabled. The batch API is available via admin endpoints below.
+Async jobs are created by sending a regular chat completion request with async mode enabled. To run many chat completions in one call, use [Batches](#batches).
 
 ---
 
@@ -193,6 +193,19 @@ Async jobs are created by sending a regular chat completion request with async m
 | GET | `/v1/scheduled` | List scheduled jobs |
 | GET | `/v1/scheduled/{job_id}` | Get scheduled job |
 | DELETE | `/v1/scheduled/{job_id}` | Cancel scheduled job |
+
+---
+
+## Batches
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/v1/batches` | Submit a batch of chat completion requests |
+| GET | `/v1/batches` | List the calling key's batches |
+| GET | `/v1/batches/{batch_id}` | Get batch status, summary, and results |
+| POST | `/v1/batches/{batch_id}/cancel` | Cancel a batch |
+
+Every route needs an API key and answers only for batches that key submitted. This is the gateway's own JSON batch API, not the OpenAI file batch API. See [Async & batch](/docs/command-center/api/async-batch#batch-processing) for request bodies, examples and statuses, and [Batch jobs](#batch-jobs) for limits and errors.
 
 ---
 
@@ -303,9 +316,9 @@ Requires admin token.
 | GET | `/-/admin/providers/{id}/rotation` | Get rotation status |
 | POST | `/-/admin/providers/{id}/rotate/promote` | Promote rotated key |
 | POST | `/-/admin/providers/{id}/rotate/rollback` | Rollback rotation |
-| POST | `/-/batches` | Submit batch job |
-| GET | `/-/batches/{batch_id}` | Get batch status |
-| POST | `/-/batches/{batch_id}/cancel` | Cancel batch |
+| GET | `/-/batches` | List batches across organizations (metadata only) |
+| GET | `/-/batches/{batch_id}` | Get batch status and results (`org_id` query parameter) |
+| POST | `/-/batches/{batch_id}/cancel` | Cancel batch (`org_id` query parameter) |
 | GET | `/-/admin/video/capabilities` | Report configured video providers and artifact storage capabilities |
 | POST | `/-/admin/video/killswitch` | Toggle the runtime video generation kill switch |
 | POST | `/-/admin/video/jobs/{id}/attach` | Re-attach an orphaned video job to its upstream provider task |
@@ -315,15 +328,15 @@ Requires admin token.
 
 ### Batch jobs
 
-The control plane calls the `/-/batches` routes when you submit, read or cancel a batch job from gateway settings.
+Submit, list, read and cancel batches with an API key through the [`/v1/batches` routes](#batches). Gateway operators can list, read and cancel batches with the admin token through the `/-/batches` routes above.
 
-- **Owner.** `POST /-/batches` requires a delegated request from the control plane. An admin token alone cannot submit a batch. The batch belongs to the delegated caller's organization. Delegated reads and cancellations use that organization; a batch belonging to another organization returns `404` with "batch not found", as for an unknown batch. For administrative reads or cancellations of a specific batch, supply its organization in the `org_id` query parameter. Administrative listing with `GET /-/batches` can include batches from all organizations.
-- **Body.** A JSON object, up to 10 MB, with `requests` (a non-empty array of chat completion requests) and an optional `max_concurrency`.
-- **Idempotency key.** Use 1 to 128 ASCII letters, digits, colons, underscores, periods or hyphens. An invalid nonempty key returns `400`. On a gateway without `redis.enabled`, while the replica retains the batch, submitting the same key to that replica for the same owner, requests and `max_concurrency` returns the existing batch. Changing the requests or concurrency returns `422`. For a retry, use the same replica and key; do not assume cross-replica or 24-hour deduplication. With `redis.enabled`, submit without an `Idempotency-Key` so that any replica can read or cancel the batch. The gateway settings page does not send an `Idempotency-Key`.
-- **Submit answers.** A successful submit returns `202` with `batch_id`, the current `status`, `total`, `max_concurrency` and `created_at`. For a submit without an `Idempotency-Key`, `503` `batch_state_unavailable` means the gateway could not store the batch and no items ran. Submit again shortly. A `503` with `server_overloaded` means the gateway refused this attempt before processing it. Wait for `Retry-After` and reuse the same `Idempotency-Key` if you sent one.
-- **Reads.** `GET /-/batches/{batch_id}` returns `processing`, `completed`, `cancelled` or `failed`. Finished batches include `results` and a `summary`. A batch can fail if every item fails. A finished batch is kept for one hour. If the batch store can't be reached, reads and cancels return `503`, not `404`.
-- **Several replicas.** With `redis.enabled`, a batch submitted without an `Idempotency-Key` is stored in shared Redis, so any replica can read or cancel it. The accepting replica runs the items. If it loses its lease while the batch is processing, the batch becomes `failed` with `error_code: owner_lost`. Other replicas do not resume it. Separately, an OpenAI-compatible chat call can be retried once after a connection failure before a response arrives. Run Redis with `maxmemory-policy noeviction`. Without Redis or `cluster.enabled`, a batch exists only on the replica that accepted it. With `cluster.enabled` and without `redis.enabled`, the gateway refuses delegated batch requests with `401` `service_envelope_rejected`.
-- **Upgrading.** Upgrade the control plane first, then the gateways. Use a control plane and gateways that support delegated batch requests. Send `Idempotency-Key` only after every gateway is upgraded, because an older gateway ignores it.
+- **Owner.** A batch belongs to the API key that submitted it, and to that key's organization. Only that key can list, read or cancel it through `/v1/batches`. A batch of another key, including another key of the same organization, returns `404` with `{"error": "batch not found"}`, as for an unknown batch. For an admin read or cancel, pass the batch's organization in the `org_id` query parameter; it must equal the batch's `org_id`, and is left out for a batch submitted by a key without an organization. With any other `org_id`, the batch returns `404`. The admin listing `GET /-/batches` includes batches from all organizations and returns metadata rows only.
+- **Body.** A JSON object, up to 10 MB, with `requests` (1 to 1,000 chat completion requests, none of them `null`) and an optional `max_concurrency`. A missing `max_concurrency`, or a value of `0` or less, uses `10`; a value above the number of items uses the number of items. Each item runs as a non-streaming chat completion under the submitting key.
+- **Retries.** `POST /v1/batches` does not read an `Idempotency-Key` header. Every accepted submit is a separate batch, so list the key's batches before you submit again after a submit that got no answer.
+- **Submit answers.** A successful submit returns `202` with `object`, `id`, `batch_id`, `org_id`, `key_id`, the current `status`, `total`, `max_concurrency` and `created_at`. A body that is not valid JSON, an empty or missing `requests`, more than 1,000 items or a `null` item returns `400` `invalid_request`. A submit that carries a per-request cost limit header returns `402` `call_cap_unenforceable`. A `503` `batch_state_unavailable` means the gateway could not store the batch and no items ran. Submit again shortly. A `503` with `server_overloaded` means the gateway refused this attempt before processing it. Wait for `Retry-After` and submit again.
+- **Reads.** `GET /v1/batches/{batch_id}` returns `processing`, `completed`, `cancelled` or `failed`. Finished batches include `results` and a `summary`, and `completed_at` once every item has stopped running. A batch fails if every item fails. A batch whose submitting key is revoked, expires or is deactivated while it runs ends `cancelled` with `error_code: key_revoked`; requests with that key then get `401`, so an operator reads the batch with the admin token through `GET /-/batches/{batch_id}` with the batch's `org_id`. A finished batch is kept for one hour. If the batch store can't be reached, reads and cancels return `503` `batch_state_unavailable`, not `404`.
+- **Listing.** `GET /v1/batches` returns every batch of the calling key that the gateway still holds, sorted by `batch_id`, in one response with no paging parameters. The same rows appear under `data` and `batches`. Rows carry `batch_id`, `status`, `error_code`, `org_id`, `key_id`, `total`, `counts`, `created_at` and `completed_at`, and no results.
+- **Several replicas.** With `redis.enabled`, every batch is stored in shared Redis, so any replica can list, read or cancel it. The accepting replica runs the items. If it loses its lease while the batch is processing, the batch becomes `failed` with `error_code: owner_lost`. Other replicas do not resume it. A cancel sent to another replica can still answer `processing`; read the batch again for its final status. Separately, an OpenAI-compatible chat call can be retried once after a connection failure before a response arrives. Run Redis with `maxmemory-policy noeviction`. Without Redis, a batch exists only on the replica that accepted it, and only that replica lists, reads or cancels it.
 
 ---
 
