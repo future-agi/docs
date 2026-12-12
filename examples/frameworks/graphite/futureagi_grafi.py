@@ -188,7 +188,12 @@ def create_tracer_provider(
     project_name = project_name or os.environ.get("FI_PROJECT_NAME") or "graphite-app"
     if capture_content is None:
         capture_content = os.environ.get("FI_CAPTURE_CONTENT", "").lower() in _TRUE
-    base_url = (base_url or os.environ.get("FI_BASE_URL") or "https://api.futureagi.com").rstrip("/")
+    base_url = (
+        base_url
+        or os.environ.get("FI_TRACES_URL")
+        or os.environ.get("FI_BASE_URL")
+        or "https://api.futureagi.com"
+    ).rstrip("/")
     api_key = api_key or os.environ.get("FI_API_KEY")
     secret_key = secret_key or os.environ.get("FI_SECRET_KEY")
     if not api_key or not secret_key:

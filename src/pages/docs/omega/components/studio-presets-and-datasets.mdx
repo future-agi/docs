@@ -1,0 +1,160 @@
+---
+# Site-owned guide. sourceRepo and sourcePath retain the original source provenance, not sync ownership.
+title: "Studio presets, datasets and experiments"
+description: "Try versioned run settings, capture turns as local JSONL dataset rows, and score agents with deterministic experiments in Omega Studio."
+metaDescription: "Use local Omega Studio presets, datasets, and deterministic experiments with explicit execution choices, redaction, and storage limits."
+descriptionInBody: true
+omegaAppliesTo: ["CLI", "SDK"]
+sourceRepo: "future-agi/omega"
+sourcePath: "docs/public-docs/components/studio-presets-and-datasets.md"
+---
+
+A **preset** is a named, versioned configuration for one Studio entry. A **dataset** stores inputs and reference outputs locally as JSONL. An **experiment** re-runs your entry across a dataset and scores each row with deterministic checks. In the Studio UI, presets appear as **Agents…** (via a turn's `⋯` menu or a node's gear icon), alongside **Tests…**, and test runs. Read [Omega Studio](/docs/omega/components/studio) first.
+
+<Tip title="At a glance">
+
+- **Where in the UI:** Open a turn's `⋯` menu → **Agents…** (or click the **gear icon** on an agent node), **Tests…**, or **Evaluators…**; click **Keep as a test** on any step to save a turn to a dataset.
+- **Local HTTP API:** `/studio/v1/entries/{entryId}/presets`, `/studio/v1/datasets`, and `/studio/v1/experiments`.
+- **TypeScript client:** Import `StudioClient` from `@future-agi/omega-studio-protocol/client`.
+- **Errors:** See [How it behaves under failure](#how-it-behaves-under-failure).
+
+</Tip>
+
+## When to use
+
+- **Try a prompt, model, or tool-subset change without editing source.** Save a versioned preset and select it for your next turn ([Smallest working example](#smallest-working-example)).
+- **Supply validated run context.** Declare `contextSchema` on an entry in `omega.studio.json`, then configure matching preset context ([Options](#options)).
+- **Turn real edge cases into regression tests.** Capture any turn from one of its steps ([Keep a step as a dataset row](#keep-a-step-as-a-dataset-row)).
+- **Verify behavior after a prompt or code change.** Run a dataset against deterministic judges ([Score an entry with an experiment](#score-an-entry-with-an-experiment)).
+
+## When not to use
+
+- **The change belongs permanently in source code.** Edit the agent in your IDE or directly inside [Studio's inline Code Editor](/docs/omega/components/studio#2-edit-node-code-directly-inside-studio-built-in-code-editor). Preset saves leave source files untouched; **Copy as JSON** exports the selected preset for review.
+- **You need LLM-as-a-judge or cloud evaluation.** Local Studio experiments run deterministic judges only. Use [Workflow evals](/docs/omega/production/evals) or Future AGI [Evaluation](/docs/evaluation) for model-graded scoring.
+- **You cannot retain the turn's data or repeat tool side effects.** Do not capture or replay mutating turns without fixture tools. See [Limits](#limits).
+
+## Smallest working example
+
+Start Studio in your Omega project (Node.js 22.18+ for built-in TypeScript stripping, or with `tsx` installed in your project):
+
+```bash
+omega dev
+```
+
+Before sending a message, use fixture providers or read-only tools unless you deliberately intend live model and tool calls.
+
+<Steps>
+
+<Step title="Run one turn">
+Select a runnable `agent` or `workflow` entry and send a message to create a turn.
+</Step>
+
+<Step title="Open Agents and create a preset">
+Open the turn's `⋯` menu → **Agents…** (or click the **gear icon** on the agent node card). Select **The graph as written** → **New agent**.
+</Step>
+
+<Step title="Configure and save">
+Name it **Brief**, set its instructions to `Answer in at most ten words.` (leave `context` empty unless the entry declares a matching `contextSchema`), optionally toggle **Make it the default**, and click **Save agent** (subsequent edits show **Save as v2**, **Save as v3**, and so on). Once saved, you can switch presets with **Use for next run** or **Make it the default**.
+</Step>
+
+<Step title="Run with your new preset">
+Send another message with **Brief** selected. Studio applies the preset for that run without editing your source file.
+</Step>
+
+</Steps>
+
+## Options
+
+Every field in a preset's `config` is optional; omitted fields inherit the values from your source code.
+
+| Field | What it sets |
+| --- | --- |
+| `model` | The changeable agent's model provider ID (e.g. `openai:gpt-4o-mini`). |
+| `instructions` | The changeable agent's system instructions. |
+| `tools` | A subset of that agent's allowed tools (cannot invent new tool implementations). |
+| `context` | An object validated against the entry's declared `contextSchema`, passed as `metadata.context`. A run request's own context takes precedence and is also validated when a schema is declared. |
+| `nodes` | Per-node declared configurable fields; eligible agent nodes also accept `model`, `instructions`, `temperature`, and `tools` without explicitly declaring those four fields. |
+| `metadata` | Descriptive notes or tags on the preset version (not read at execution time). |
+
+Top-level `model`, `instructions`, and `tools` require a single changeable agent. For multi-agent workflows, configure each agent via `nodes` (or its node gear icon). Inline agent specs inside plain graphs are not changeable through presets; `temperature` is a node-level setting rather than a top-level field.
+
+Saving a modified configuration creates and activates a new version. Submitting a configuration identical to the latest version is rejected (`422 invalid_preset`). Click **Use vN** to roll back to an earlier version, or **Changes** to view a diff between versions. Over the API, omitting `preset` uses the entry's default preset (if set); passing `preset: null` runs **As written**.
+
+## Chat with an agent entry
+
+For a module-based `agent` entry, each message starts a run on its thread. A runnable module exports an `app` (`createOmega(...)`); an entry without a runnable `app` returns `409 entry_unavailable`. JSON agents created via `omega init` automatically build an app from `omega.capabilities.json`.
+
+Editing an earlier message creates a conversation branch; retrying a reply creates another attempt with the same input while preserving earlier attempts in the transcript. Subsequent turns include prior user messages and successful assistant replies (not failed or cancelled ones). These branching rules do not apply to `omega-agent` harness entries, whose sessions are append-only.
+
+## Keep a step as a dataset row
+
+Open any step of a turn, click **Keep as a test**, enter a dataset name, and click **Keep**. Entering a new name creates the dataset automatically, and **Tests…** appears in the menu once the entry has applicable datasets.
+
+Each row stores the **run's starting input and run output** (not only the single node's input/output pair), with the selected step recorded as provenance (`runId`, `nodeId`, `superstep`, `entryId`). For multi-turn chats, the saved input can include earlier messages—review it before keeping sensitive data.
+
+Over the API, call `POST /studio/v1/datasets/{datasetName}/rows` with either a `step` reference or manual `input` / `output`. With the default store, datasets live as JSON Lines files at `.omega/studio/datasets/<name>.jsonl`. Reading a dataset validates all non-blank lines rather than silently skipping malformed rows.
+
+## Score an entry with an experiment
+
+<Warning title="Experiments execute your entry live">
+
+Starting an experiment executes your entry again—it is **not** an offline replay. **During experiment runs, Studio automatically approves tool calls that use its tool-approval hook.** Review your entry's model, tools, and potential side effects first, and use fixture providers or read-only tools unless you intend live execution. Workflow `approval` / `wait` nodes and breakpoints can still pause a row.
+
+</Warning>
+
+Open **Tests…**, choose a dataset, select a **Setting** (preset) and **Checks** (evaluators), and click **Run tests**. Over the API, call `POST /studio/v1/experiments` with `dataset`, `entry`, optional `preset`, and optional `evaluators`. It returns `202` and executes in the background; poll `/studio/v1/experiments/{experimentId}` for progress.
+
+Rows execute sequentially as stored Studio runs, pinned to the exact preset version active when the experiment started. Each result shows pass/fail, weighted score, and reasons, with **Open this turn** linking straight to the stored run.
+
+The API's default evaluator checks only that the run succeeded. A row's saved reference `output` is **not automatically compared as an expected answer** unless you configure a check. Supported deterministic judge kinds:
+
+- **Output judges:** `output.contains`, `output.exact`, `output.regex`
+- **Workflow & trajectory judges:** `workflow.status`, `workflow.no_failed_steps`, `workflow.node.completed`, `workflow.node.sequence`, `workflow.agent.called`, `workflow.agent.sequence`, `workflow.tool.called`, `workflow.max_supersteps`, `workflow.max_duration_ms`
+
+A scored row passes when its weighted score reaches `1` and every required judge passes.
+
+## How it behaves under failure
+
+| Condition | Result |
+| --- | --- |
+| Preset context has no declared schema or fails validation | `422 invalid_context`, naming the failing path. |
+| A run sets `metadata.configurable` on an entry with declared node fields | `400 invalid_run`; pass those fields through a preset instead. |
+| A resume sets `metadata.studioPreset` or alters context/node values | `400` for reserved preset metadata; `409` for changed context or node values. |
+| A dataset contains a malformed JSONL row | Reading that dataset returns `409 invalid_dataset` with the line number; the dataset listing remains readable. |
+| A new preset configuration matches the latest version | `422 invalid_preset`; no duplicate version is created. |
+| A run pauses for a workflow approval, wait, or breakpoint | That experiment row waits before subsequent rows execute (distinct from auto-approved tool calls). |
+| `omega dev` stops before an experiment finishes | The experiment is marked `interrupted` and does not restart automatically. |
+
+## Limits
+
+<Warning title="Limits">
+
+- Presets, datasets, and experiments live in your local Studio store (`.omega/studio/`). Preset saves never edit your source files.
+- Local storage does not mean offline execution: runs invoke whatever models and tools your project configures.
+- Dataset writes apply Studio's exact-value redactor to inputs and outputs (including object keys), though known manifest values shorter than 8 characters are not redacted and other PII/secrets may remain. Inspect `.jsonl` files before sharing or committing them.
+- Datasets accept up to **10,000 rows** (`409 invalid_dataset` above that); a single experiment accepts at most **500 rows** (`422 invalid_experiment` above that).
+- Preset names allow up to **120 characters**; top-level instructions, descriptions, and version notes allow up to **32,000 characters** each.
+
+</Warning>
+
+## Related
+
+<CardGroup cols={2}>
+<Card title="Omega Studio" href="/docs/omega/components/studio">
+60-second quickstart, inline code editing, breakpoints, and time-travel forking.
+</Card>
+<Card title="Workflow evals" href="/docs/omega/production/evals">
+Model-graded and CI evaluation outside Studio's local test runs.
+</Card>
+</CardGroup>
+
+## Next steps
+
+<CardGroup cols={2}>
+<Card title="omega dev, omega serve and omega deploy" href="/docs/omega/reference/cli/serve">
+Complete CLI flags for local development and production serving.
+</Card>
+<Card title="Testing" href="/docs/omega/production/testing">
+Design deterministic and regression test suites for your Omega project.
+</Card>
+</CardGroup>

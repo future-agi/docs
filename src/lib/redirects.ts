@@ -1,11 +1,15 @@
 // Auto-generated redirect map: old Mintlify URLs → new docs URLs
 // 275 redirects from futureagi.mintlify.app
+import { omegaRedirects } from './omega-redirects.mjs';
+
 export const redirectMap: Record<string, string> = {
+  ...omegaRedirects,
   '/docs/integrations/coding-agents/hook-to-otlp': '/docs/integrations/coding-agents',
   // Scenario rows live in a dataset; this endpoint is documented under Datasets
   '/docs/api/scenarios/addemptyrowstodataset': '/docs/api/datasets/add-empty-rows',
   // Fix My Agent became Epoch; the old guide's readers land on starting one
   '/docs/simulation/guides/fix-my-agent': '/docs/environments/guides/run-epoch',
+  '/docs/simulation/guides/environments': '/docs/environments',
   // Short environments path linked from earlier product UI
   '/docs/environments/supported-agents': '/docs/environments/reference/supported-agents',
   // Prototype was deprecated and removed from the dashboard; its pages now point at Evaluation
@@ -425,6 +429,11 @@ export const redirectMap: Record<string, string> = {
   '/docs/falcon-ai/features/chat': '/docs/falcon-ai/guides/chat-with-falcon-ai',
   '/docs/falcon-ai/features/mcp-connectors': '/docs/falcon-ai/concepts/mcp-connectors',
   '/docs/falcon-ai/features/skills': '/docs/falcon-ai/concepts/skills',
+    // In-app Skills workspace help links
+  '/docs/skills/campaigns': '/docs/skills/guides/repository-rollouts',
+  '/docs/skills/migration': '/docs/skills/guides/import-skills',
+  '/docs/skills/reviewed-releases': '/docs/skills/guides/reviews',
+  '/docs/skills/rollout-recovery': '/docs/skills/guides/repository-rollouts',
   '/docs/skills/trace-skills': '/docs/skills/guides/skill-loads-in-traces',
   '/docs/knowledge-base/concepts/concept': '/docs/knowledge-base/concepts/understanding-knowledge-base',
   '/docs/knowledge-base/features/sdk': '/docs/knowledge-base/guides/manage-with-the-sdk',
