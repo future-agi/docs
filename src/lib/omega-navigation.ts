@@ -3578,10 +3578,6 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
                 "href": "/docs/omega/reference/packages/gateway"
               },
               {
-                "title": "@future-agi/omega-memory",
-                "href": "/docs/omega/reference/packages/memory"
-              },
-              {
                 "title": "packages/hub",
                 "href": "/docs/omega/reference/packages/hub"
               },
@@ -3656,6 +3652,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
               {
                 "title": "@future-agi/omega-workflow-runtime-adapter",
                 "href": "/docs/omega/reference/packages/workflow-runtime-adapter"
+              },
+              {
+                "title": "@future-agi/omega-memory",
+                "href": "/docs/omega/reference/packages/memory"
               }
             ]
           }
@@ -3727,6 +3727,14 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/reference/cli/a2a"
           },
           {
+            "title": "omega auth",
+            "href": "/docs/omega/reference/cli/auth"
+          },
+          {
+            "title": "omega chat",
+            "href": "/docs/omega/reference/cli/chat"
+          },
+          {
             "title": "omega code-worker",
             "href": "/docs/omega/reference/cli/code-worker"
           },
@@ -3775,6 +3783,18 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/reference/cli/interrupts"
           },
           {
+            "title": "omega login",
+            "href": "/docs/omega/reference/cli/login"
+          },
+          {
+            "title": "omega mcp",
+            "href": "/docs/omega/reference/cli/mcp"
+          },
+          {
+            "title": "omega memory",
+            "href": "/docs/omega/reference/cli/memory"
+          },
+          {
             "title": "omega optimize",
             "href": "/docs/omega/reference/cli/optimize"
           },
@@ -3793,6 +3813,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           {
             "title": "omega serve",
             "href": "/docs/omega/reference/cli/serve"
+          },
+          {
+            "title": "omega setup",
+            "href": "/docs/omega/reference/cli/setup"
           },
           {
             "title": "omega society",
@@ -3854,8 +3878,21 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
               {
                 "title": "Trace file",
                 "href": "/docs/omega/reference/file-formats/trace-file"
+              },
+              {
+                "title": "Workflow file",
+                "href": "/docs/omega/reference/file-formats/workflow"
               }
             ]
+          }
+        ]
+      },
+      {
+        "group": "Errors",
+        "items": [
+          {
+            "title": "Error reference",
+            "href": "/docs/omega/reference/errors"
           }
         ]
       },
@@ -3867,6 +3904,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/reference/connector-catalog"
           },
           {
+            "title": "Model prices",
+            "href": "/docs/omega/reference/model-prices"
+          },
+          {
             "title": "Eval judges",
             "href": "/docs/omega/reference/eval-judges"
           }
@@ -3875,6 +3916,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
       {
         "group": "Support matrix",
         "items": [
+          {
+            "title": "Support matrix",
+            "href": "/docs/omega/reference/support-matrix"
+          },
           {
             "title": "Supported environments",
             "href": "/docs/omega/reference/supported-environments"
