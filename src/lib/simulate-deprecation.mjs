@@ -10,8 +10,8 @@ export const SIMULATE_DEPRECATION_TITLE = 'Run Simulation and Scenarios are depr
 /** @param {(href: string, text: string) => string} link */
 function sentences(link) {
   return [
-    'Run Simulation and Scenarios, under Simulate in the sidebar, will be removed no earlier than 11 December 2026.',
-    `Use ${link('/docs/environments', 'Environment')} (and Epochs, where your plan includes them), also under Simulate, to test your agent before release; they are not affected.`,
+    'The announced retirement date for the classic dashboard was no earlier than 11 December 2026. Your workspace may no longer show Scenarios or Run Simulation. Dashboard availability does not determine whether a legacy API is available.',
+    `Start new tests in ${link('/docs/environments', 'RL Environments')}. Epochs may be available separately.`,
     'Replay Sessions (Replay Calls in voice projects) in Observe and simulation from the Prompt Workbench are retired along with them and have no replacement.',
     'The simulation test mode in Evaluations stays and shows Environment runs; runs from Run Simulation will no longer be listed there.',
   ].join(' ');
