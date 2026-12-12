@@ -136,14 +136,14 @@ export function mapPackageNames(text, options = {}) {
       const packageOffset = offset + determiner.length;
       const tokenEnd = packageOffset + '@omega/'.length + name.length;
       const surround = (value) => determiner + value + noun;
+      // Preserve filesystem paths inside node_modules/@omega/<pkg>/... (e.g. local checkout symlinks and in-image launcher paths).
+      if (out.slice(Math.max(0, packageOffset - 13), packageOffset) === 'node_modules/') {
+        return whole;
+      }
       const mapped = names.get(`@omega/${name}`);
       if (mapped !== undefined) {
         if (report) report.mapped += 1;
         return surround(mapped);
-      }
-      // Preserve filesystem paths inside node_modules/@omega/<pkg>/... (e.g. in-image Python launcher paths).
-      if (out.slice(Math.max(0, packageOffset - 13), packageOffset) === 'node_modules/') {
-        return whole;
       }
       recordUnpublished(name);
       const workspaceDir = options.workspaceDirs?.get(`@omega/${name}`);
