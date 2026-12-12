@@ -491,3 +491,16 @@ test('unpublished checkout imports emit resolving workspace specifiers with chec
   ].join('\n'));
   assert.equal(mapPackageNames(out, { workspaceDirs: dirs }), out, 'idempotent');
 });
+
+test('node_modules/@omega/* filesystem symlink paths are preserved verbatim', () => {
+  const snippet = [
+    'mkdir -p .omega/subagent-model-studio/node_modules/@omega',
+    'ln -sfn "$(cd packages/core && pwd -P)" .omega/subagent-model-studio/node_modules/@omega/core'
+  ].join('\n');
+  const out = mapPackageNames(snippet);
+  assert.ok(
+    out.includes('node_modules/@omega/core'),
+    `expected node_modules/@omega/core to stay intact, got:\n${out}`
+  );
+  assert.equal(mapPackageNames(out), out, 'idempotent');
+});
