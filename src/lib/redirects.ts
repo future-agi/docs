@@ -424,6 +424,11 @@ export const redirectMap: Record<string, string> = {
   '/docs/falcon-ai/features/chat': '/docs/falcon-ai/guides/chat-with-falcon-ai',
   '/docs/falcon-ai/features/mcp-connectors': '/docs/falcon-ai/concepts/mcp-connectors',
   '/docs/falcon-ai/features/skills': '/docs/falcon-ai/concepts/skills',
+    // In-app Skills workspace help links
+  '/docs/skills/campaigns': '/docs/skills/guides/repository-rollouts',
+  '/docs/skills/migration': '/docs/skills/guides/import-skills',
+  '/docs/skills/reviewed-releases': '/docs/skills/guides/reviews',
+  '/docs/skills/rollout-recovery': '/docs/skills/guides/repository-rollouts',
   '/docs/skills/trace-skills': '/docs/skills/guides/skill-loads-in-traces',
   '/docs/knowledge-base/concepts/concept': '/docs/knowledge-base/concepts/understanding-knowledge-base',
   '/docs/knowledge-base/features/sdk': '/docs/knowledge-base/guides/manage-with-the-sdk',

@@ -209,10 +209,10 @@ export const tabNavigation: NavTab[] = [
         ]
       },
       {
-        group: 'Agent Command Center',
+        group: 'AI Gateway',
         icon: 'server',
         items: [
-          { title: 'Agent Command Center', href: '/docs/command-center' },
+          { title: 'AI Gateway', href: '/docs/command-center' },
           { title: 'Quickstart', href: '/docs/command-center/quickstart' },
           {
             title: 'Concepts',
