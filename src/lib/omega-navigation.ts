@@ -622,7 +622,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/guides/swarm-command-center-computer-use"
           },
           {
-            "title": "TrajectDB v1.12.0 — Database for Super Intelligence",
+            "title": "TrajectDB v1.12.0",
             "href": "/docs/omega/guides/trajectdb"
           },
           {
