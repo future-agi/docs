@@ -25,6 +25,16 @@ export const apiNavigation: ApiNavGroup[] = [
     ]
   },
   {
+    "title": "Audit logs",
+    "items": [
+      {
+        "title": "List audit log events",
+        "href": "/docs/api/audit-logs/listauditlogs",
+        "method": "GET"
+      }
+    ]
+  },
+  {
     "title": "Personas",
     "items": [
       {
