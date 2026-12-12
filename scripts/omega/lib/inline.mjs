@@ -86,7 +86,18 @@ export function escapeMdxText(text) {
     if (character === '\\' && index + 1 < text.length && ASCII_PUNCTUATION.test(text[index + 1])) {
       out += text.slice(index, index + 2);
       index += 1;
-    } else if (character === '{' || character === '}' || character === '<') {
+    } else if (character === '<') {
+      // Preserve narrowly defined empty ID-only anchor elements (<a id="..."></a>)
+      // so fragment links (such as refusal codes) resolve in rendered MDX without
+      // permitting arbitrary inline HTML.
+      const anchor = text.slice(index).match(/^<a id="([A-Za-z0-9_-]+)"><\/a>/);
+      if (anchor) {
+        out += anchor[0];
+        index += anchor[0].length - 1;
+      } else {
+        out += '\\<';
+      }
+    } else if (character === '{' || character === '}') {
       out += `\\${character}`;
     } else {
       out += character;

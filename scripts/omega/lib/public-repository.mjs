@@ -78,7 +78,10 @@ export function rewriteRepositoryLinks(text, setting = publicRepositorySetting()
   });
   out = out.replace(new RegExp(`\\[((?:[^\\[\\]\\n]|\\[[^\\]\\n]*\\])*)\\]\\((${INTERNAL})\\)`, 'g'), (whole, label, url) => {
     const target = repositoryTarget(url, setting);
-    return target.href ? `[${label}](${target.href})` : `\`${target.text}\``;
+    if (target.href) return `[${label}](${target.href})`;
+    const trimmed = label.trim();
+    if (!trimmed || trimmed === target.text || trimmed === `\`${target.text}\``) return `\`${target.text}\``;
+    return `${label} (\`${target.text}\`)`;
   });
   out = out.replace(new RegExp(`git clone (${INTERNAL})`, 'g'), (_, url) =>
     setting ? `git clone https://github.com/${setting.repo}.git` : '# Clone the Omega repository using the URL provided with your repository access.');
