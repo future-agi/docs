@@ -3578,6 +3578,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
                 "href": "/docs/omega/reference/packages/gateway"
               },
               {
+                "title": "@future-agi/omega-memory",
+                "href": "/docs/omega/reference/packages/memory"
+              },
+              {
                 "title": "packages/hub",
                 "href": "/docs/omega/reference/packages/hub"
               },
