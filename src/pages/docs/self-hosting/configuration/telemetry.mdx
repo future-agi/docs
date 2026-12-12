@@ -10,7 +10,7 @@ A self-hosted install makes one kind of call home on its own: deployment telemet
 <TLDR>
 After the first account is created, the install registers once with `api.futureagi.com`. Registration includes the email addresses of its owner, admin, staff and superuser accounts. The install then sends usage counts every 6 hours. In the background it sends journey events for sign-ups, sign-ins, API key creation and eligible API, agent and MCP requests. Request events include the method, route template, status, duration and auth method. Events can include pseudonymous actor ids and organization and workspace ids. It never sends traces, prompts, outputs, datasets or keys.
 
-To turn deployment telemetry off, install with `./bin/install --no-analytics` or set `FUTURE_AGI_ANALYTICS=off`, `DO_NOT_TRACK=1` or `FUTURE_AGI_TELEMETRY_DISABLED=true`. On Helm, set `config.analytics=false`. With telemetry off, no registration, heartbeat or event is sent.
+To turn deployment telemetry off, install with `./bin/install --no-telemetry` or set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env`. On Helm, set `config.telemetry=false`. With telemetry off, the install sends no deployment registration, usage heartbeat or journey event. An Enterprise licence heartbeat is separate.
 
 The only other connections made by default are litellm's price-list download, the setup step's download of the ready environments from GitHub, the model server's downloads from the Hugging Face Hub, and the assets users' browsers load from public hosts. An Enterprise licence adds its own heartbeat. Every other outside service stays off until you give it a key.
 </TLDR>
@@ -19,11 +19,11 @@ The only other connections made by default are litellm's price-list download, th
 
 | Connection | On by default? | Destination | Controlled by |
 |---|---|---|---|
-| Deployment telemetry | **Yes** | `FUTURE_AGI_TELEMETRY_URL` (unset or empty: `https://api.futureagi.com`) | `FUTURE_AGI_ANALYTICS=off`, `DO_NOT_TRACK=1`, `FUTURE_AGI_TELEMETRY_DISABLED=true` or `manage.py analytics disable`; on Helm, `config.analytics=false`. See [Turn it off](#turn-it-off) |
+| Deployment telemetry | **Yes** | `FUTURE_AGI_TELEMETRY_URL` (unset: `https://api.futureagi.com`) | `FUTURE_AGI_TELEMETRY_DISABLED=true` or `./bin/install --no-telemetry`; on Helm, `config.telemetry=false`. See [Turn it off](#turn-it-off) |
 | HubSpot lead sync | No | `api.hubapi.com` | `HUBSPOT_API_TOKEN` |
 | Slack "new user" message | No | Your webhook | `SLACK_WEBHOOK_CHANNEL` |
 | Slack internal alerts | No | Your webhook | `ERROR_LOGS_WEBHOOK` |
-| PostHog (server) | No. In this release a self-hosted install sends no server-side events to PostHog, even with the key set. | `POSTHOG_HOST` | `POSTHOG_API_KEY`; see [Third-party services](#third-party-services) |
+| PostHog (server) | No. Off until you set `POSTHOG_API_KEY`, and off while deployment telemetry is off | `POSTHOG_HOST` | `POSTHOG_API_KEY`; see [Third-party services](#third-party-services) |
 | reCAPTCHA | No | `www.google.com/recaptcha` | `RECAPTCHA_SECRET_KEY`, `RECAPTCHA_ENABLED` |
 | Sentry | No | Your DSN | `SENTRY_DSN` |
 | Email | No (printed to the app log) | Mailgun | `MAILGUN_API_KEY` |
@@ -43,9 +43,9 @@ Model providers, SSO providers and integrations you add in the product are calle
 
 Future AGI uses deployment telemetry to count the installs that are running, which versions they run, and roughly how much they are used. It never includes anything you send through the product.
 
-**Registration**, once per install. The app tries to register right after the first account is created, whether through the sign-up page or `python manage.py create_user`, which `./bin/install` runs. It runs on a background thread, so the sign-up page returns without waiting for it. `create_user` waits for it before exiting, which takes a few seconds, longer if the telemetry URL does not answer: three tries, each bounded by `FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS`, which `./bin/install` sets to 2 for that command unless you set it. If that attempt fails, the scheduled job below retries it. Registration is sent again only if the install loses the signing secret it received the first time, or after an opt-out stored by an earlier version is cleared (see [Turn it back on](#turn-it-back-on)). Turning telemetry off sends nothing.
+**Registration**, once per install. The app tries to register right after the first account is created, whether through the sign-up page or `python manage.py create_user`, which `./bin/install` runs. It runs on a background thread, so the sign-up page returns without waiting for it. `create_user` waits for it before exiting, which takes a few seconds, longer if the telemetry URL does not answer: three tries, each bounded by `FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS`, which `./bin/install` sets to 2 for that command unless you set it. If that attempt fails, the scheduled job below retries it. While telemetry is on, the install registers if it has not registered yet, if an earlier version recorded only a minimal registration, or if it lost the signing secret it received the first time. Turning telemetry off sends nothing.
 
-**Heartbeats**, every `FUTURE_AGI_TELEMETRY_INTERVAL_HOURS` (6 by default), started by a recurring Temporal schedule with up to `FUTURE_AGI_TELEMETRY_JITTER_SECONDS` (30 minutes by default, and at most 30 minutes: a larger value is treated as `1800`, with a warning in the log) of random delay. Each heartbeat covers the previous fixed UTC window, for example 06:00 to 12:00, and holds counts only, across the whole install.
+**Heartbeats**, every `FUTURE_AGI_TELEMETRY_INTERVAL_HOURS` (6 by default), started by a recurring Temporal schedule with up to `FUTURE_AGI_TELEMETRY_JITTER_SECONDS` of random delay (`1800`, or 30 minutes, by default; set a whole number of seconds, 0 or more: a negative or non-integer value logs a warning and falls back to `1800`). Each heartbeat covers the previous fixed UTC window, for example 06:00 to 12:00, and holds counts only, across the whole install.
 
 **Events**, separately from the aggregate heartbeats. An event (`actor_request_completed`) is sent for every signed-in API request, from the browser UI or with an API key, and for every request that carries an `X-Agent-Id` or `X-MCP-Client` header. It records the method, the route pattern, the status code, the outcome, the duration and how the caller signed in, never the request or response body. Other requests without a signed-in caller are skipped, as are requests to `/telemetry/`, `/health`, `/ready`, `/static/`, `/admin/`, `/favicon.ico`, `/__debug__/`, `/swagger/` and `/redoc/`. Registration also queues `deployment_booted` and `telemetry_registered`; account creation can queue `user_created`, successful password sign-in can queue `user_logged_in`, and creating an API key queues `api_key_created`. These events are stored locally and trigger a best-effort background flush. Sending requires enabled self-hosted telemetry and a registration signing secret: it is not a synchronous upload on every login, and it does not wait for the six-hour heartbeat.
 
@@ -158,14 +158,14 @@ Event batches go to `/telemetry/events/`. The batch contains `schema_version`, `
 | `organization_id`, `workspace_id` | Organization and workspace identifiers when supplied, otherwise `null`. These are separate from the pseudonymous actor identifier. The password-login event includes the organization identifier. |
 | `operation_id`, `outcome`, `duration_ms`, `properties` | Operation metadata when supplied. Properties are restricted to `method`, `route`, `status_code`, `auth_method`, `feature`, `deployment_type` and `version`. |
 
-Turning usage analytics off, or an opt-out stored in the database, stops events from being sent. Any that are queued are deleted at the next flush or telemetry run, and never sent later, even after telemetry is turned back on.
+Turning telemetry off stops new events from being queued or sent. While it is off, each scheduled telemetry run deletes this install's buffered heartbeats and events; an event flush alone does not clear them. Anything still buffered when you turn telemetry back on can be sent.
 
 ### How it is sent
 
-- Each payload is an HTTPS `POST` of JSON to `FUTURE_AGI_TELEMETRY_URL` (`https://api.futureagi.com` when it is unset or empty) plus `/telemetry/register/`, `/telemetry/heartbeat/` or `/telemetry/events/`, with a `FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS` timeout (5 by default), tried up to 3 times. A payload over 512 KiB is not sent.
+- Each payload is an HTTPS `POST` of JSON to `FUTURE_AGI_TELEMETRY_URL` (`https://api.futureagi.com` when it is unset; if you set it, give the receiver's full base URL, since an empty value does not select the default) plus `/telemetry/register/`, `/telemetry/heartbeat/` or `/telemetry/events/`, with a `FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS` timeout (5 by default), tried up to 3 times. A payload over 512 KiB is not sent.
 - The registration response carries a per-install secret. Heartbeats and event batches are signed with it (HMAC-SHA256, in the `X-FAGI-Telemetry-Signature` header), so the receiver can reject forged ones.
 - A heartbeat that cannot be delivered is kept as a JSON file in `FUTURE_AGI_TELEMETRY_BUFFER_DIR`, a directory only the app's user can read, and sent on a later run, oldest first. Events are queued as JSON files in its `events` subdirectory until a flush delivers them. Files older than 30 days are deleted.
-- Telemetry failures are logged as warnings and never stop the app, a sign-up or a login. A request that cannot reach the receiver logs only the error type, the endpoint path and the receiver's scheme, host and port.
+- Telemetry failures are logged as warnings and never stop the app, a sign-up or a login. A request that cannot reach the receiver logs a warning with the endpoint path, the attempt number and the exception details.
 
 The receiving server sees the IP address the request comes from, as any HTTPS server does; the payload does not contain it. On Future AGI's side, the receiving service stores registrations and heartbeats and can pass registrations on to Future AGI's own CRM, product-analytics and team-chat tools.
 
@@ -175,8 +175,8 @@ Prompts, model outputs, trace or span contents and attributes, dataset rows, eva
 
 ## Turn it off
 
-- **At install:** `./bin/install --no-analytics` (Windows: `.\bin\install.ps1 -NoAnalytics`; the earlier `--no-telemetry` and `-NoTelemetry` do the same) writes `FUTURE_AGI_ANALYTICS=off` and `FUTURE_AGI_TELEMETRY_DISABLED=true` to `.env` before anything starts, so the install never registers. An off value of `DO_NOT_TRACK`, `FUTURE_AGI_ANALYTICS` or `FUTURE_AGI_TELEMETRY_DISABLED` in the shell that runs the installer does the same, and `.env` keeps it for later runs from any shell. On a re-run, an off value found only in this install's existing containers, running or stopped, is written to `.env` the same way before any container is recreated; if the installer cannot read an existing container, it stops unless off is already set or you pass `--analytics`. Before the stack starts, the installer prints the state: `Usage analytics: OFF (<reason>)`, or what deployment telemetry sends. On an existing install it also says that an opt-out recorded earlier keeps telemetry off, and that `manage.py analytics status` shows it.
-- **Standalone or Distributed, after install:** set `FUTURE_AGI_ANALYTICS=off`, `DO_NOT_TRACK=1` or `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env`, then recreate the containers. Both compose files pass all three to every backend process. Compose takes each value from the shell that runs `docker compose` when that shell sets it, even to an empty value, and from `.env` otherwise. With the production overlay, set them in `deploy/.env.production`: a value in the root `.env` has no effect there.
+- **At install:** `./bin/install --no-telemetry` (Windows: `.\bin\install.ps1 -NoTelemetry`) writes `FUTURE_AGI_TELEMETRY_DISABLED=true` to `.env` before anything starts, so the install never registers. Before it asks for the first account's email, the installer shows a telemetry notice with what is sent and how to opt out. Keep the opt-out in `.env` for later runs.
+- **Standalone or Distributed, after install:** set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env`, then recreate the containers. Both compose files pass it to every backend process. Compose takes the value from the shell that runs `docker compose` when that shell sets it, even to an empty value, and from `.env` otherwise. With the production overlay, set it in `deploy/.env.production`: a value in the root `.env` has no effect there. The compose files pass only `FUTURE_AGI_TELEMETRY_DISABLED` from `.env`; to use `DO_NOT_TRACK` or `FUTURE_AGI_ANALYTICS` instead, add it to the backend and worker environment in a compose override.
 
   ```bash
   docker compose up -d
@@ -184,56 +184,23 @@ Prompts, model outputs, trace or span contents and attributes, dataset rows, eva
 
   For the production overlay, run `docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d` instead.
 
-- **Helm:** `config.analytics=false` in your values sets `FUTURE_AGI_ANALYTICS=off` and `FUTURE_AGI_TELEMETRY_DISABLED=true` on the backend, the workers and the bootstrap job; no `config.extraEnv`, component `extraEnv` or `secrets.extra` value replaces them. The earlier `config.telemetry=false` does the same, and so does `global.airgap=true`, which also turns off the licence heartbeat (unless `license.heartbeat` is `true`), the price-list download and model serving's downloads. Otherwise the chart sets neither variable. Keep the setting in the values of every upgrade: `helm upgrade --reset-values`, or `-f` or `--set` values that omit it, drop it. For `DO_NOT_TRACK`, use `config.extraEnv`; a `DO_NOT_TRACK` in the shell that runs `helm` has no effect. See [Configure](/docs/self-hosting/helm#configure).
+- **Helm:** `config.telemetry=false` in your values sets `FUTURE_AGI_TELEMETRY_DISABLED=true` on the backend, the workers and the bootstrap job, and so does `global.airgap=true`, which also turns off the licence heartbeat (unless `license.heartbeat` is `true`), the price-list download and model serving's downloads. Keep the setting in the values of every upgrade: `helm upgrade --reset-values`, or `-f` or `--set` values that omit it, drop it. For `DO_NOT_TRACK` or `FUTURE_AGI_ANALYTICS`, use `config.extraEnv`; a value in the shell that runs `helm` has no effect. See [Configure](/docs/self-hosting/helm#configure).
 
-With usage analytics off, no registration, heartbeat or event is sent, and the next telemetry run deletes buffered heartbeats and events without sending them. It does not cover the Enterprise licence heartbeat, which has its own switch, `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED`, or integrations you set up with your own keys, such as HubSpot, Slack or Sentry: remove a key to turn that integration off. Analytics in users' browsers is set when the UI is built: see [The browser UI](#the-browser-ui).
+With telemetry off, no registration, heartbeat or event is sent, and while it stays off each scheduled telemetry run deletes this install's buffered heartbeats and events without sending them. The same switch stops server-side PostHog tracking. It does not turn off the Enterprise licence heartbeat, which has its own switch, `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED`, or turn off HubSpot, Slack or Sentry: configure those services separately. Analytics in users' browsers is set when the UI is built: see [The browser UI](#the-browser-ui).
 
-These values count as off: `DO_NOT_TRACK` set to anything but empty or `0`; `FUTURE_AGI_ANALYTICS` set to `off`, `0`, `false` or `no`, or to any other value except `on`, `1`, `true` or `yes`; `FUTURE_AGI_TELEMETRY_DISABLED` set to `true`, `1`, `yes` or `on`. Case and surrounding spaces are ignored, and an empty value counts as unset. Any one of them turns telemetry off, and `FUTURE_AGI_ANALYTICS=on` never overrides an off value or a stored opt-out.
+The app reads three switches, and any one of them turns telemetry off: `DO_NOT_TRACK` set to anything but empty or `0`; `FUTURE_AGI_ANALYTICS` set to anything except `on`, `1`, `true` or `yes`; `FUTURE_AGI_TELEMETRY_DISABLED` set to `true`, `1`, `yes` or `on`. Case and surrounding spaces are ignored, and an empty value counts as unset. `FUTURE_AGI_ANALYTICS=on` does not override either of the other two. Apply the setting to every backend and worker process.
 
 Enterprise licence activation and licence heartbeats are separate from deployment telemetry; see [Other outbound connections](#other-outbound-connections).
 
-### Record the opt-out in the database
-
-`manage.py analytics disable` records an opt-out in the install's database. Deployment telemetry stops at its next run and stays off even if the off setting is later lost, for example by an upgrade that drops your values, until you run `manage.py analytics enable`.
-
-```bash
-docker compose exec app python manage.py analytics disable       # Standalone
-docker compose exec backend python manage.py analytics disable   # Distributed
-kubectl -n futureagi exec deploy/futureagi-backend -c backend -- python manage.py analytics disable   # Helm
-```
-
-The recorded reason is that of the first off setting in the container, for example `do_not_track`, or `operator_command`. A second run keeps the first record. The `analytics` command never sends anything and never edits `.env`.
+Keep the off setting in your deployment configuration and carry it through every upgrade: telemetry reads only these environment settings, so an upgrade that drops your values turns it back on.
 
 ### Check the setting
 
-Run `manage.py analytics status` the same way:
-
-| Line | Meaning |
-|---|---|
-| `state=off reason=<reason>` | The usage analytics state. In this release it is always `off`; `reason` is the first reason found below. |
-| `legacy_sender=on` or `off` | Whether deployment telemetry, as this page describes it, is sent. |
-| `legacy_opt_out=stored: ...` | An opt-out stored by an earlier version holds telemetry off. The line names the command that clears it. |
-| `origin=...` | Where telemetry goes: `default` (`https://api.futureagi.com`); `override:` and the scheme, host and port of `FUTURE_AGI_TELEMETRY_URL`, with no default port, user name, path or query; or `override:(unparsable)`. |
-| `opt_out_at=... opt_out_reason=...` | When `analytics disable` recorded an opt-out, and why. |
-
-| Reason | Meaning |
-|---|---|
-| `mode_indeterminate` | The install could not confirm its deployment mode. |
-| `do_not_track` | `DO_NOT_TRACK` is set. |
-| `switch_off` | `FUTURE_AGI_ANALYTICS` is `off`, `0`, `false` or `no`. |
-| `legacy_opt_out` | `FUTURE_AGI_TELEMETRY_DISABLED` is `true`, `1`, `yes` or `on`. |
-| `switch_invalid` | `FUTURE_AGI_ANALYTICS` holds another value that is not an on value. |
-| `legacy_opt_out_persisted` | An opt-out stored by an earlier version. |
-| `opt_out_persisted` | The opt-out recorded by `analytics disable`. |
-| `notice_inactive` | None of the above. Deployment telemetry is sent while `legacy_sender=on`. |
+Check the three settings in the environment of each running backend and worker process. On its first registration attempt or scheduled telemetry run, each self-hosted process logs `deployment_telemetry_disclosure` once, with `mode=enabled` or `mode=opt_out`: see [See what your install sent](#see-what-your-install-sent).
 
 ### Turn it back on
 
-1. Remove every off setting: `FUTURE_AGI_ANALYTICS=off`, `DO_NOT_TRACK` and `FUTURE_AGI_TELEMETRY_DISABLED=true` from `.env` and from the shell that runs `docker compose`, or `config.analytics=false`, `config.telemetry=false`, `global.airgap=true` and any `DO_NOT_TRACK` in `config.extraEnv` from your Helm values. Then recreate the containers with `docker compose up -d`, or run `helm upgrade`. For the production overlay, remove the off settings from `deploy/.env.production` and use the overlay command in [Turn it off](#turn-it-off). `./bin/install --analytics` (`.\bin\install.ps1 -Analytics`) removes only the `FUTURE_AGI_ANALYTICS=off` line an installer wrote. It never writes an on value, leaves every other off setting for you to remove, and, if it finds an off `DO_NOT_TRACK` in the existing containers that `.env` does not set, still writes `FUTURE_AGI_ANALYTICS=off` and `FUTURE_AGI_TELEMETRY_DISABLED=true` to `.env`.
-2. If `analytics disable` recorded an opt-out, run `manage.py analytics enable`. It refuses while an off setting is still present and names the variable to remove.
-3. If `analytics status` prints `legacy_opt_out=stored`, run `manage.py analytics enable --clear-legacy-opt-out` and type `clear` at the prompt, or add `--yes`. On Helm, pass `-it` to `kubectl exec` to get the prompt. Plain `enable` leaves that opt-out in place, and `--yes` works only together with `--clear-legacy-opt-out`.
-
-Before `enable` clears an opt-out, it deletes the heartbeats and events deployment telemetry queued while it was off, so they are never sent. If it cannot read or empty that queue, it changes nothing and asks you to run it again as the user the telemetry worker runs as. `analytics status` names the `enable` command each stored opt-out needs.
+Remove every off setting: `FUTURE_AGI_TELEMETRY_DISABLED=true`, and any `DO_NOT_TRACK` or `FUTURE_AGI_ANALYTICS` off value, from `.env`, any compose override and the shell that runs `docker compose`, or `config.telemetry=false`, `global.airgap=true` and any off value in `config.extraEnv` from your Helm values. Then recreate the containers with `docker compose up -d`, or run `helm upgrade`. For the production overlay, remove the off settings from `deploy/.env.production` and use the overlay command in [Turn it off](#turn-it-off). Telemetry resumes once no off setting remains: the install registers if it needs to, and heartbeats and events still in the buffer can be sent. If you don't want earlier queued data sent, check that a scheduled run while telemetry was off emptied `FUTURE_AGI_TELEMETRY_BUFFER_DIR` before you turn it back on.
 
 ## Settings
 
@@ -243,10 +210,8 @@ Every setting of deployment telemetry, with its default in each setup (S Standal
 
 | Key | Default | Setups | What it does |
 |---|---|---|---|
-| `FUTURE_AGI_ANALYTICS` | unset | S D H | `off` (also `0`, `false` or `no`) turns usage analytics off, and so does any other value except `on`, `1`, `true` or `yes`. Empty counts as unset. `./bin/install --no-analytics` (`.\bin\install.ps1 -NoAnalytics`) writes `off` before anything starts; `--analytics` (`-Analytics`) removes only an `off` line the installer wrote and never writes `on`. Helm: `config.analytics=false`. |
-| `DO_NOT_TRACK` | unset | S D H | Any value other than empty or `0` turns usage analytics off. Helm: set it under `config.extraEnv`; a value in the shell that runs `helm` has no effect. |
-| `FUTURE_AGI_TELEMETRY_DISABLED` | `false` | S D H | `true` opts out (`1`, `yes` and `on` also work). It is the earlier opt-out and still turns usage analytics off, even with `FUTURE_AGI_ANALYTICS=on`: no registration, usage counts or journey events are sent, and buffered telemetry is deleted. `./bin/install --no-analytics` or `--no-telemetry` (`.\bin\install.ps1 -NoAnalytics` or `-NoTelemetry`) writes it, with `FUTURE_AGI_ANALYTICS=off`, before anything starts. Helm: `config.telemetry=false`. |
-| `FUTURE_AGI_TELEMETRY_URL` | unset | S D H | Where registrations, heartbeats and customer journey events go. Unset, they go to `https://api.futureagi.com`. Empty counts as unset. Set it only to send to another receiver, for example a test receiver; `manage.py analytics status` then prints `origin=override:` and its scheme, host and port only (no default port). |
+| `FUTURE_AGI_TELEMETRY_DISABLED` | `false` | S D H | `true` opts out (`1`, `yes` and `on` also work): no email addresses, heartbeats or events are sent, and buffered heartbeats and events are deleted; one minimal registration remains ([what it contains](#turn-it-off)). `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes it before anything starts. Helm: `config.telemetry=false`. |
+| `FUTURE_AGI_TELEMETRY_URL` | `https://api.futureagi.com` | S D H | Where registrations, heartbeats and event batches go. Change it only to test against another receiver. |
 | `FUTURE_AGI_TELEMETRY_INTERVAL_HOURS` | `6` | S D H | Heartbeat interval: 1, 2, 3, 4, 6, 8, 12 or 24. Other values fall back to 6. |
 | `FUTURE_AGI_TELEMETRY_JITTER_SECONDS` | `1800` | S D H | Maximum random delay added to each scheduled run, so installs do not all send at once. |
 | `FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS` | `5` | S D H | Timeout of each request. `./bin/install` runs its `create_user` with `2` unless this is set, so an unreachable telemetry URL delays the first account only briefly. |
@@ -259,7 +224,7 @@ Telemetry reports `FUTURE_AGI_VERSION`, the image tag, as `version`: see the `ve
 
 ## See what your install sent
 
-- Each process logs a `deployment_telemetry_disclosure` line the first time a telemetry run sees each setting: `mode=enabled` with what it sends and the receiver's scheme, host and port, or `mode=opt_out` with `sends=nothing`. `manage.py analytics status` shows the setting itself: see [Check the setting](#check-the-setting).
+- Each self-hosted process logs `deployment_telemetry_disclosure` once, on its first registration attempt or scheduled telemetry run: `mode=enabled` with what it sends and the configured receiver URL, or `mode=opt_out` with `sends=nothing`.
 - The last registration payload is kept in your own database. This works for Standalone and Distributed alike:
 
   ```bash
@@ -277,7 +242,7 @@ Each of these stays off until you set its key, and none is needed to run Future 
 |---|---|---|
 | HubSpot | `HUBSPOT_API_TOKEN` | Lead sync for Future AGI Cloud. Email and SSO sign-ups, and a user without an organization creating one, create or update a HubSpot contact, except while `ENV_TYPE` is `local`, the Compose default. Each login marks the contact as logged in, in the background, so HubSpot never delays or fails a login. Accounts created with a password chosen up front, as on the open-source sign-up page or with `manage.py create_user`, never create a contact, key or not. Without the key: no HubSpot request, no background thread, no log line above debug. |
 | Slack | `SLACK_WEBHOOK_CHANNEL`, `ERROR_LOGS_WEBHOOK` | `SLACK_WEBHOOK_CHANNEL` posts a "new user joined" message after an email or SSO sign-up, except while `ENV_TYPE` is `local`. `ERROR_LOGS_WEBHOOK` posts internal alerts, for example a failed HubSpot update or an unavailable embeddings service, never while `ENV_TYPE` is `local` or `test`. |
-| PostHog | `POSTHOG_API_KEY`, and `POSTHOG_HOST` (default `https://us.i.posthog.com`) | In this release, self-hosted installs send no server-side PostHog events for sign-up, login, SDK use or API requests. PostHog feature-flag checks return false even with the key set. Where PostHog events are enabled, an `api_request` event uses the signed-in user's id, not their email. It includes `organization_id` when authentication identifies an organization, and `workspace_id` only when it also identifies a workspace in that organization. Without `POSTHOG_API_KEY` no connection is made. Sign-up and login do not depend on PostHog. No server event goes to Mixpanel. Standalone lists Mixpanel under `Other hooks` when `MIX_PANEL_TOKEN` is set. |
+| PostHog | `POSTHOG_API_KEY`, and `POSTHOG_HOST` (default `https://us.i.posthog.com`) | Server-side PostHog is off by default. On a self-hosted install, setting `POSTHOG_API_KEY` turns on product events (sign-up, login, SDK use), events for API requests and PostHog feature-flag checks, unless deployment telemetry is off. With no key, or with telemetry off, no event is sent and feature-flag checks return false. Where PostHog events are enabled, an `api_request` event uses the signed-in user's id, not their email. It includes `organization_id` when authentication identifies an organization, and `workspace_id` only when it also identifies a workspace in that organization. Without `POSTHOG_API_KEY` no connection is made. Sign-up and login do not depend on PostHog. No server event goes to Mixpanel. Standalone lists Mixpanel under `Other hooks` when `MIX_PANEL_TOKEN` is set. |
 | reCAPTCHA | `RECAPTCHA_ENABLED`, `RECAPTCHA_SECRET_KEY` | Checks sign-up, login and token refresh. See below. |
 | Sentry | `SENTRY_DSN`, plus `SENTRY_ENABLED=true` while `ENV_TYPE` is `local` | Sends error reports to your Sentry project. `SENTRY_ENABLED=false` turns them off even with a DSN. |
 | Mailgun | `MAILGUN_API_KEY` | Sends invites and password resets. Without it, emails are written to the app log. |
@@ -297,8 +262,8 @@ The marketplace sign-up endpoints of Future AGI Cloud (`/accounts/aws-marketplac
 - **Ready environments.** The setup step downloads the ready environments the release pins from the `agent-learning-kit` releases on GitHub (following GitHub's redirects to its release-asset hosts) and registers each once; one already registered is not downloaded again. Without GitHub egress it logs `seed_ready_environments failed (continuing)` after one connect timeout, skips the rest, and the install starts with no ready environments. The next setup run tries again.
 - **Model downloads from the Hugging Face Hub.** The model server, `serving`, downloads each of its models the first time a feature asks for it. `serving` always runs on Distributed, and runs with the `ml` profile on Standalone and with `serving.enabled` on Helm. Pre-seed its model cache and set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` to stop the downloads.
 - **The browser UI.** Users' browsers load the UI's fonts from `fonts.googleapis.com` and `fonts.gstatic.com` and its icons from `api.iconify.design` on every page, and a few screens load a code editor, document previews, videos and logos from other public hosts. None of them is Future AGI. [The browser UI](#the-browser-ui) lists each host and what an install without it loses.
-- **The Enterprise licence.** With `EE_LICENSE_KEY` set, the app activates the licence with `https://api.futureagi.com` (`FUTURE_AGI_LICENSE_URL`) when a licensed feature first needs it, and sends a licence heartbeat every 24 hours. The heartbeat carries the licence id, the instance id, the version, the deployment type, a timestamp, a nonce and a sequence number, and the same usage counts as a telemetry heartbeat, for the last 24 hours. It is separate from deployment telemetry: none of the usage analytics settings stops it, and `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true` does.
-- **The installer.** `./bin/install` and `.\bin\install.ps1` pull images from Docker Hub, and on Distributed also from `ghcr.io` (the MinIO and PeerDB images), or build the Future AGI images with `--from-source`. Apart from that and the lookup below, they talk only to the stack they start. Before the stack starts, they print the usage analytics state, what deployment telemetry will send and how to turn it off (`--no-analytics`, `-NoAnalytics`).
+- **The Enterprise licence.** With `EE_LICENSE_KEY` set, the app activates the licence with `https://api.futureagi.com` (`FUTURE_AGI_LICENSE_URL`) when a licensed feature first needs it, and sends a licence heartbeat every 24 hours. The heartbeat carries the licence id, the instance id, the version, the deployment type, a timestamp, a nonce and a sequence number, and the same usage counts as a telemetry heartbeat, for the last 24 hours. It is separate from deployment telemetry: none of the deployment telemetry settings stops it, and `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true` does.
+- **The installer.** `./bin/install` and `.\bin\install.ps1` pull images from Docker Hub, and on Distributed also from `ghcr.io` (the MinIO and PeerDB images), or build the Future AGI images with `--from-source`. Apart from that and the lookup below, they talk only to the stack they start. Before they ask for the first account's email, they print a telemetry notice: what deployment telemetry sends and how to turn it off (`--no-telemetry`, `-NoTelemetry`).
 - **The installer's public-IP lookup.** When `VITE_HOST_API` in `.env` names a host other than `localhost` or `127.0.0.1`, the bash installer asks `https://ifconfig.io` (then `https://api.ipify.org` if that fails) for the host's public IP address, to print a public URL in its final summary. Those services see the request's IP address. With `VITE_HOST_API` unset or local, the default, it makes no such request, and the PowerShell installer never does.
 
 The LLM gateway's OpenTelemetry export, described in [Observability](/docs/command-center/features/observability), sends gateway traces to a collector you choose and is unrelated to deployment telemetry.
@@ -337,7 +302,7 @@ Analytics, error reports and ad pixels send nothing unless the UI was built with
 
 To run an install with no outbound access, or to keep it from trying to reach outside hosts:
 
-- Set `FUTURE_AGI_TELEMETRY_DISABLED=true` (or `DO_NOT_TRACK=1` or `FUTURE_AGI_ANALYTICS=off`), so no telemetry is sent.
+- Set `FUTURE_AGI_TELEMETRY_DISABLED=true` (on Helm, `config.telemetry=false` or `global.airgap=true`), so no telemetry is sent.
 - Set `LITELLM_LOCAL_MODEL_COST_MAP=True` so no process downloads the price list.
 - Leave the third-party keys above empty.
 - With an Enterprise licence, decide on the licence heartbeat: `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true` stops it.
