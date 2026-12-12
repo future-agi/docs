@@ -8,7 +8,7 @@ description: "Create accounts, invite your team, reset passwords, understand sig
 A self-hosted instance manages its own accounts. This page covers creating them from the installer, the command line or the UI, sending invites and password resets by email or without it, what happens after too many failed sign-ins or two-factor attempts, the sign-up limits, and single sign-on.
 
 <TLDR>
-The installer creates the first account. After that, use `create_user`, sign-up in the UI, or team invites. Without email, an administrator resets passwords with `reset_password`. Ten failed sign-ins lock an email address for an hour, unless an administrator clears the lock.
+The installer creates the first account, or you create it with `create_user` or on the sign-up page. After that, use team invites or `create_user`. On an open-source install, the sign-up page sends signed-out visitors to sign-in when the instance reports an active account. Without email, an administrator resets passwords with `reset_password`. By default, 10 failed sign-ins for the same email address from one IP address block that combination for an hour, and the account-wide limit is 30 failed sign-ins across all IP addresses.
 </TLDR>
 
 ## Create accounts
@@ -35,7 +35,7 @@ The password must pass the sign-up rules: at least 8 characters, not a common pa
 
 Other ways to add people:
 
-- **Sign-up in the UI.** Anyone who can reach the instance can create an account on the sign-up page.
+- **Sign-up in the UI.** On an open-source install, the sign-up page creates the first account. When the instance reports an active account, signed-out visitors who open `/auth/jwt/register` are sent to `/auth/jwt/login`. The sign-in page then shows `Need an account? Ask your workspace admin for an invite.` by default. If public sign-up is enabled, it shows **Create an account** instead. Before lockout, an unknown email address and a wrong password both show `Enter a valid Email and password combination`. On an open-source install, public API sign-up closes by default as soon as any account exists, even if it is inactive. Otherwise valid requests to `POST /accounts/signup/` then return `403` with `SIGNUP_CLOSED`. To keep public API sign-up open, set `SIGNUP_MODE=open` on the backend. If `SIGNUP_MODE` is unset or blank, `OSS_ALLOW_PUBLIC_SIGNUP=true` also works. On an install with an Enterprise Edition license, the sign-up page stays available after the first account is created. Registration is subject to the instance's email requirements and [sign-up limits](#sign-up-limits).
 - **Team invites.** Invite people from the app's settings. With [email](#email) set up, the invite is emailed. Without it, the invite dialog returns a link for each invitee to share yourself.
 - **Helm.** Set `bootstrap.admin.existingSecret` to a Secret with the keys `email`, `name` and `password`, and the bootstrap job creates the first account if no account with that email exists. See [Create the first account](/docs/self-hosting/helm#create-the-first-account).
 
@@ -80,33 +80,35 @@ On Distributed, use `backend` in place of `app`.
 
 ## Sign-in lockout
 
-After 10 failed sign-ins for one email address, including sign-ins to an address that has no account, that address is locked for 1 hour. After the tenth failure the sign-in page reads:
+By default, 10 failed sign-ins for the same email from one IP address block that combination for an hour. At 30 failed sign-ins for the same email across all IP addresses, the block applies to all IP addresses for an hour. Both limits apply even if the email has no account. When either limit is reached, the sign-in page reads:
 
 ```text
 Account temporarily blocked due to too many failed attempts.
 ```
 
-Each sign-in during the lock shows the time left, rounded up to the minute:
+When the API reports the time left on a sign-in block, the page rounds it up to the next minute. On Enterprise Edition, the separate request limit can instead show `Too many authentication attempts.` The time-left message reads:
 
 ```text
 Account temporarily blocked. Please try again in N minutes.
 ```
 
-The API's own messages differ: its tenth failure answers `Too many failed login attempts. Account blocked for 1 hour.`, and it rounds the minutes down. The next successful sign-in resets the count.
+The API's own messages differ: the failure that reaches either limit answers `Too many failed login attempts. Account blocked for 1 hour.`, and it rounds the minutes down. Passing the password step resets the account-wide failure count and the count for that email from the current IP address, even if two-factor verification is still required. Counts for other IP addresses are not reset.
 
-`reset_password` does not clear the lock. To clear it sooner, delete the lock's two cache keys, with the address in lowercase:
+`reset_password` does not clear the lock. To clear it sooner, delete its cache keys. This clears the block across all IP addresses and the block for the email and the IP address you name, where `203.0.113.7` stands for the client address the API sees (the connection's address or, when the connection comes from a proxy listed in `AUTH_TRUSTED_PROXY_CIDRS` and carries a usable `X-Forwarded-For` header, the client address the API reads from that proxy's `X-Forwarded-For` header):
 
 ```bash
-docker compose exec app python manage.py shell -c "from django.core.cache import cache; cache.delete_many(['user_blocked_you@example.com', 'login_attempts_you@example.com'])"
+docker compose exec app python manage.py shell -c "from django.core.cache import cache; from accounts.services.auth_security_rate import account_attempt_keys, login_attempt_keys; cache.delete_many([*account_attempt_keys('you@example.com'), *login_attempt_keys('you@example.com', '203.0.113.7')])"
 ```
 
 On Distributed, use `backend` in place of `app`. On Standalone, restarting `app` also clears every lock, because the Redis inside it keeps nothing on disk.
 
-On an open-source install the lock is per address only, so anyone who can reach the sign-in page can lock out any address they know, the administrator's included, and lock it again every hour. On an install with an Enterprise Edition license, each IP address is also limited to 10 sign-in and sign-up requests an hour.
+With an Enterprise Edition license, the API's request limit for that email from that IP address can still refuse sign-in with `Too many authentication attempts.` after the command, for up to an hour after those failures. A reset link completed from that IP address clears that limit as well.
+
+Both failed sign-in limits apply on open-source and Enterprise Edition installs. By default, Enterprise Edition also limits sign-in and sign-up requests separately for each email and IP address pair. When `AUTH_TRUSTED_PROXY_CIDRS` is set, additional per-IP limits apply across email addresses. Successful sign-ins normally release their request slots; successful sign-ups stay counted.
 
 Two-factor verification after the password step has its own, separate limits, per sign-in session and per account. See [Verification limits](/docs/admin-settings/profile-security#verification-limits). `reset_password` does not clear them either. A password reset link does, or wait for the window to pass.
 
-When Postgres or Redis is down, sign-in answers with a 503 and the message below. That failure does not count toward the lock. Check the services on the [first-run setup](/docs/self-hosting/configuration/launch-mode) screen at `/setup`.
+When Postgres or Redis is unavailable, sign-in can return `503` with `LOGIN_SERVICE_UNAVAILABLE` and the message below. On Enterprise Edition, a Redis outage can instead return `503` with `AUTH_RATE_LIMIT_UNAVAILABLE` (`Admission unavailable.`). These errors don't mean a wrong password. If Redis goes down during sign-in, an attempt already reserved for the account may remain counted. Check the Postgres and Redis logs (in Standalone, Redis logs to `docker compose logs app`). On an open-source install, you can also read the [setup checks](/docs/self-hosting/production/monitoring#setup-checks) from the API at `GET /api/setup-checks/`.
 
 ```text
 Sign-in is temporarily unavailable. Please try again in a moment.
@@ -116,11 +118,11 @@ Sign-in is temporarily unavailable. Please try again in a moment.
 
 For an account with [two-factor authentication](/docs/admin-settings/profile-security) on, each sign-in's verification step allows 5 attempts. Across all its sign-ins, an account also gets at most 15 verification attempts in 15 minutes and 50 in 24 hours, with an authenticator code, a recovery code or a passkey. Past the per-sign-in limit, the verification session ends and the user signs in again. Past an account limit, verification answers `Invalid or expired verification session.` until that window ends.
 
-Completing a password reset through a reset link (emailed, or returned in the browser with `OSS_RETURN_PASSWORD_RESET_LINK=true`) clears the account's counted verification attempts, so the user can verify again at once. The `reset_password` command does not clear them, and neither the link nor the command lifts the [sign-in lock](#sign-in-lockout).
+Completing a password reset through a reset link (emailed, or returned in the browser with `OSS_RETURN_PASSWORD_RESET_LINK=true`) clears the account's counted verification attempts, so the user can verify again at once. The `reset_password` command clears neither the verification counts nor the [sign-in lock](#sign-in-lockout). Completing a reset link also clears the account-wide sign-in block and the block for that email from the IP address that completed the reset. Blocks specific to other IP addresses remain in place.
 
 ## Sign-up limits
 
-On an install with an Enterprise Edition license where `ENV_TYPE` is not `local`, sign-up is capped at 3 new accounts per client IP address and 5 per email domain. Twelve shared mail provider domains (`gmail.com`, `yahoo.com`, `outlook.com`, `hotmail.com`, `live.com`, `googlemail.com`, `icloud.com`, `me.com`, `proton.me`, `protonmail.com`, `aol.com` and `msn.com`) are capped at 500 each instead (`SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY`). Each cap counts over 24 hours from the first counted sign-up, and only sign-ups that create an account count. An open-source install, or any install with `ENV_TYPE=local` (the Compose default), is never capped.
+When public sign-up is available, both open-source and Enterprise Edition installs apply daily account-creation caps by default: 3 accounts per client IP address and 5 per email domain. Twelve shared mail provider domains (`gmail.com`, `yahoo.com`, `outlook.com`, `hotmail.com`, `live.com`, `googlemail.com`, `icloud.com`, `me.com`, `proton.me`, `protonmail.com`, `aol.com` and `msn.com`) are capped at 500 each instead (`SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY`). Each cap counts over 24 hours from the first counted sign-up, and only sign-ups that create an account count. These daily caps do not apply with `ENV_TYPE=local` (the Compose default), or with `ENV_TYPE=test` on open-source installs. Enterprise Edition's separate request limits still apply by default.
 
 When a cap is reached, sign-up answers with a 403, creates no account, and returns one of these:
 
@@ -129,9 +131,9 @@ When a cap is reached, sign-up answers with a 403, creates no account, and retur
 | `SIGNUP_IP_RATE_LIMITED` | `Too many accounts have been created from your network recently. Please try again later.` |
 | `SIGNUP_DOMAIN_RATE_LIMITED` | `Too many accounts have been created for your email domain recently. Please try again later.` |
 
-The per-IP cap counts an IPv6 address per /64 block, and an IPv4-mapped IPv6 address as its IPv4 address. A client IP in a private IPv4 range (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), a loopback, link-local or unspecified address, or one that cannot be read skips the per-IP cap, while the per-domain cap still applies. A private IPv6 address is counted per /64 like any other. Behind a proxy that does not pass the client's address through, every sign-up looks like it comes from such an address, so the per-IP cap is off. Each skipped sign-up logs a `signup_ip_cap_skipped` warning with the reason `non_public_client_ip` or `unreadable_client_ip`.
+The per-IP cap counts an IPv6 address per /64 block, and an IPv4-mapped IPv6 address as its IPv4 address. A client IP in a private IPv4 range (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), a loopback, link-local or unspecified address, or one that cannot be read skips the per-IP cap, while the per-domain cap still applies. A private IPv6 address is counted per /64 like any other. Behind a proxy that is not listed in `AUTH_TRUSTED_PROXY_CIDRS`, or that does not pass a usable `X-Forwarded-For` header, the API uses the proxy's connection address, so sign-ups through that proxy share its per-IP cap unless that address is one of those skipped above. Each skipped sign-up logs a `signup_ip_cap_skipped` warning with the reason `non_public_client_ip` or `unreadable_client_ip`.
 
-The caps are counted in Redis. When Redis is down, sign-up on an install with the caps answers with a 503 and the same `Sign-in is temporarily unavailable. Please try again in a moment.` message, and creates no account.
+The caps are counted in Redis. If Redis is unavailable when the API checks the daily caps, sign-up returns `503` with `LOGIN_SERVICE_UNAVAILABLE` and the same `Sign-in is temporarily unavailable. Please try again in a moment.` message, and creates no account. On Enterprise Edition, the earlier request-limit check can instead return `503` with `AUTH_RATE_LIMIT_UNAVAILABLE` (`Admission unavailable.`).
 
 ## Roles and permissions
 
