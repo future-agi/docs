@@ -1069,18 +1069,72 @@ export const tabNavigation: NavTab[] = [
       },
       {
         group: 'Environments',
-        icon: 'layers',
+        icon: 'robot',
         items: [
           { title: 'Environments Cookbooks', href: '/docs/cookbook/environments' },
-          { title: 'Vapi Voice Agent', href: '/docs/cookbook/environments/vapi-voice-agent' },
-          { title: 'Retell Voice Agent', href: '/docs/cookbook/environments/retell-voice-agent' },
-          { title: 'Retell Chat Agent', href: '/docs/cookbook/environments/retell-chat-agent' },
-          { title: 'LiveKit Voice Agent', href: '/docs/cookbook/environments/livekit-voice-agent' },
-          { title: 'Phone Number Agent', href: '/docs/cookbook/environments/phone-number-agent' },
-          { title: 'Code Agent from GitHub or Folder', href: '/docs/cookbook/environments/code-agent-from-github-or-folder' },
-          { title: 'Ready Environment with Your Agent', href: '/docs/cookbook/environments/ready-environment-with-your-agent' },
-          { title: 'Run from a Coding Agent', href: '/docs/cookbook/environments/run-from-a-coding-agent' },
-          { title: 'Terminal and CI', href: '/docs/cookbook/environments/terminal-and-ci' },
+          {
+            title: 'Voice & Chat Providers',
+            collapsible: true,
+            items: [
+              { title: 'Test and verify a Vapi or Retell AI voice agent', href: '/docs/cookbook/environments/vapi-retell-voice' },
+              { title: 'Test and verify a Retell AI chat agent', href: '/docs/cookbook/environments/retell-chat' },
+              { title: 'Test and verify a LiveKit or phone voice agent', href: '/docs/cookbook/environments/livekit-phone-voice' },
+            ]
+          },
+          {
+            title: 'Agent Frameworks',
+            collapsible: true,
+            items: [
+              { title: 'Test and fix a LangGraph agent with Run Epoch', href: '/docs/cookbook/environments/langgraph-agent' },
+              { title: 'Test and fix an OpenAI Agents SDK agent with Run Epoch', href: '/docs/cookbook/environments/openai-agents-sdk' },
+              { title: 'Test and fix a Claude Agent SDK agent with Run Epoch', href: '/docs/cookbook/environments/claude-agent-sdk' },
+              { title: 'Test and fix a CrewAI multi-agent crew', href: '/docs/cookbook/environments/crewai-agent' },
+              { title: 'Test and fix a Google ADK multi-agent orchestrator', href: '/docs/cookbook/environments/google-adk-agent' },
+              { title: 'Test and fix a Pydantic AI tool-calling agent', href: '/docs/cookbook/environments/pydantic-ai-agent' },
+              { title: 'Test and fix a LangChain SQL agent', href: '/docs/cookbook/environments/langchain-sql-agent' },
+              { title: 'Test and fix a Deep Agents workflow', href: '/docs/cookbook/environments/deep-agents' },
+              { title: 'Test and fix a LlamaIndex RAG agent', href: '/docs/cookbook/environments/llamaindex-rag-agent' },
+            ]
+          },
+          {
+            title: 'Protocols, Benchmarks, RL & CUA',
+            collapsible: true,
+            items: [
+              { title: 'Test and fix a custom HTTP chat agent', href: '/docs/cookbook/environments/http-endpoint-chat' },
+              { title: 'Drive Environments and fix failures from a coding agent', href: '/docs/cookbook/environments/coding-agent-mcp-cli' },
+              { title: 'Import and run a public benchmark', href: '/docs/cookbook/environments/public-benchmark-run' },
+              { title: 'Train agent weights with RL using Environments', href: '/docs/cookbook/environments/rl-trainer-ors' },
+              { title: 'Evaluate and iterate on a browser or computer-use agent', href: '/docs/cookbook/environments/browser-cua-agent' },
+            ]
+          },
+          {
+            title: 'Core Setup & CI Workflows',
+            collapsible: true,
+            items: [
+              { title: 'Vapi Voice Agent', href: '/docs/cookbook/environments/vapi-voice-agent' },
+              { title: 'Retell Voice Agent', href: '/docs/cookbook/environments/retell-voice-agent' },
+              { title: 'Retell Chat Agent', href: '/docs/cookbook/environments/retell-chat-agent' },
+              { title: 'LiveKit Voice Agent', href: '/docs/cookbook/environments/livekit-voice-agent' },
+              { title: 'Phone Number Agent', href: '/docs/cookbook/environments/phone-number-agent' },
+              { title: 'Code Agent from GitHub or Folder', href: '/docs/cookbook/environments/code-agent-from-github-or-folder' },
+              { title: 'Ready Environment with Your Agent', href: '/docs/cookbook/environments/ready-environment-with-your-agent' },
+              { title: 'Run from a Coding Agent', href: '/docs/cookbook/environments/run-from-a-coding-agent' },
+              { title: 'Terminal and CI', href: '/docs/cookbook/environments/terminal-and-ci' },
+            ]
+          },
+        ]
+      },
+      {
+        group: 'Case Studies',
+        icon: 'book',
+        items: [
+          { title: 'Case Studies', href: '/docs/cookbook/case-studies' },
+          { title: 'How Harborline Logistics stopped mid-call ZIP code errors on Vapi', href: '/docs/cookbook/case-studies/harborline-voice-delivery-desk' },
+          { title: 'How Alderwood Commerce shipped a verified LangGraph fix with Run Epoch', href: '/docs/cookbook/case-studies/alderwood-returns-autonomous-epoch' },
+          { title: 'Cedarbrook Clinic: catching after-hours voice dispatch errors before callers do', href: '/docs/cookbook/case-studies/cedarbrook-clinical-voice-dispatch' },
+          { title: 'Alder Freight: isolating and fixing a multi-agent CrewAI payout bug with Run Epoch', href: '/docs/cookbook/case-studies/alder-freight-multi-agent-claims' },
+          { title: 'How Clearledger Ops verified coding-agent fixes without held-back leakage', href: '/docs/cookbook/case-studies/clearledger-coding-agent-mcp-loop' },
+          { title: 'How Kestrel Logistics trained an 8B tool-calling policy with RL on Environments', href: '/docs/cookbook/case-studies/kestrel-logistics-rl-policy-training' },
         ]
       },
       {
@@ -1424,6 +1478,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Reference',
             items: [
               { title: 'Configuration and output', href: '/docs/cli/configuration-and-output' },
+              { title: 'Tracing config file', href: '/docs/cli/config-file' },
               { title: 'Call any endpoint', href: '/docs/cli/api' },
             ]
           },
