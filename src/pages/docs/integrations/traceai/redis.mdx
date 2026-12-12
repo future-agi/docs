@@ -1,0 +1,135 @@
+---
+title: "Redis vector search (traceAI)"
+description: "Trace Redis vector search through RedisVL and redis-py FT.SEARCH in Future AGI with traceAI-redis and verify spans, index names and result counts."
+---
+
+## About
+
+The `traceAI-redis` package traces Redis vector search. `RedisInstrumentor` patches RedisVL's `SearchIndex.search`, `load` and `query`, and redis-py's `Search.search`, `create_index` and `dropindex` (the `FT.SEARCH`, `FT.CREATE` and `FT.DROPINDEX` commands).
+
+Spans are plain OpenTelemetry client spans. They do not set `gen_ai.span.kind`, so Observe lists them with the span type **Unknown** (Observe falls back to that type when a span has no kind). When you call the database inside a traced pipeline (a LangChain retriever, an agent run, or your own parent span) the database spans nest under that parent, which is how you see retrieval latency inside a whole RAG request.
+
+## Prerequisites
+
+| Requirement | Value |
+| --- | --- |
+| Python | 3.10 to 3.13 (`>=3.10,<3.14`) |
+| Package | `traceAI-redis` (PyPI) |
+| Client libraries | `redis >= 4.5.0` and `redisvl >= 0.1.0` |
+| Future AGI keys | `FI_API_KEY` and `FI_SECRET_KEY` |
+| Server | Redis with the search module, for example Redis Stack |
+
+## 1. Install
+
+```bash
+pip install traceAI-redis redis redisvl
+```
+
+---
+
+## 2. Set environment variables
+
+```python
+import os
+
+os.environ["FI_API_KEY"] = "your-futureagi-api-key"
+os.environ["FI_SECRET_KEY"] = "your-futureagi-secret-key"
+```
+
+---
+
+## 3. Register a trace provider
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="redis_project",
+)
+```
+
+---
+
+## 4. Instrument
+
+```python
+from traceai_redis import RedisInstrumentor
+
+RedisInstrumentor().instrument(tracer_provider=trace_provider)
+```
+
+Call `instrument()` before you create or use the database client's patched methods. Patching is done on the library classes, so clients you created earlier are covered too.
+
+---
+
+## 5. Use Redis as usual
+
+The query below assumes an index already created with a vector field named `embedding`:
+
+```python
+from redisvl.index import SearchIndex
+from redisvl.query import VectorQuery
+
+index = SearchIndex.from_existing("docs_index", redis_url="redis://localhost:6379")
+
+query = VectorQuery(
+    vector=[0.1, 0.2, 0.3],
+    vector_field_name="embedding",
+    return_fields=["text"],
+    num_results=3,
+)
+results = index.query(query)
+```
+
+---
+
+## What you see in Observe
+
+One span per call:
+
+| Span name | Wraps |
+| --- | --- |
+| `redis vector_search` | `SearchIndex.search` (RedisVL) |
+| `redis query` | `SearchIndex.query` (RedisVL) |
+| `redis load` | `SearchIndex.load` (RedisVL) |
+| `redis ft_search` | `Search.search` (redis-py `FT.SEARCH`) |
+| `redis ft_create` | `Search.create_index` |
+| `redis ft_dropindex` | `Search.dropindex` |
+
+Attributes that every span from this package carries:
+
+| Attribute | Value |
+| --- | --- |
+| `db.system` | `redis` |
+| `db.operation.name` | The operation, for example `query` |
+| `db.namespace` and `db.vector.collection.name` | Collection, table or index name |
+
+Operation-specific attributes:
+
+| Attribute | Set on |
+| --- | --- |
+| `db.vector.query.type` | `vector_search` for `SearchIndex.search`; `knn` for `FT.SEARCH` whose query text contains KNN |
+| `db.vector.query.top_k`, `db.vector.query.field`, `db.vector.query.return_fields` | `SearchIndex.search`, read from the query object when available |
+| `db.vector.results.count` | `search`, `query` (list length) and `ft_search` (the reply's `total`) |
+| `db.vector.upsert.count` | `load` (number of records) |
+
+Open **Observe**, select the project you named in `register(...)`, and open **Tracing**. You see `redis <operation>` spans with the index name, query type and result count. If nothing arrives, work through [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| Index name shows `unknown` | The index object exposes no `name`, `index_name` or `_name`. Create it through RedisVL so the name is available. |
+| No spans from async RedisVL (`AsyncSearchIndex`) | Only the synchronous `SearchIndex` and redis-py `Search` classes are patched. |
+| No spans for plain `GET`/`SET` | Only search-module commands are traced, not the generic Redis commands. |
+
+
+## Next steps
+
+- [LLM provider integrations](/docs/integrations/traceai/openai) to trace the generation step of the same pipeline
+- [All traceAI integrations](/docs/integrations/traceai)
+- [`register()` reference](/docs/sdk/tracing/register) and [environment variables](/docs/sdk/tracing/environment-variables)
+- [Add your own attributes, metadata and tags](/docs/sdk/tracing/add-attributes-metadata-tags) to the spans this package creates
+- [Spans](/docs/observe/concepts/spans) and [traces](/docs/observe/concepts/traces) explained

@@ -1,0 +1,142 @@
+---
+title: "vLLM (traceAI)"
+description: "Trace a self-hosted vLLM OpenAI-compatible server in Future AGI with traceAI-vllm: install, set the server URL, instrument, and verify spans in Observe."
+---
+
+## About
+
+The `traceAI-vllm` package traces chat completions sent to a vLLM server through its OpenAI-compatible API. Because a vLLM server can live at any address, the instrumentor matches the client's `base_url` against a list of server addresses. The default list is `["localhost:8000"]`; pass `vllm_base_urls` for any other host or port.
+
+
+## Prerequisites
+
+| Requirement | Value |
+| --- | --- |
+| Python | 3.10 to 3.13 (`>=3.10,<3.14`) |
+| Package | `traceAI-vllm` (PyPI) |
+| Client library | `openai >= 1.0.0` |
+| Future AGI keys | `FI_API_KEY` and `FI_SECRET_KEY` |
+| Server | A running vLLM server, for example `vllm serve meta-llama/Llama-3.1-8B-Instruct` |
+
+## 1. Install
+
+```bash
+pip install traceAI-vllm openai
+```
+
+---
+
+## 2. Set environment variables
+
+Create API keys in Future AGI, then export them next to your vLLM key. See [environment variables](/docs/sdk/tracing/environment-variables) for the full list, including `FI_BASE_URL` for self-hosted deployments.
+
+```python
+import os
+
+os.environ["FI_API_KEY"] = "your-futureagi-api-key"
+os.environ["FI_SECRET_KEY"] = "your-futureagi-secret-key"
+```
+
+---
+
+## 3. Register a trace provider
+
+`register()` creates the Observe project (if it does not exist yet) and returns the tracer provider that exports spans to Future AGI. See the [`register()` reference](/docs/sdk/tracing/register).
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="vllm_project",
+)
+```
+
+---
+
+## 4. Instrument
+
+Create the instrumentor. If your server is not at `localhost:8000`, list its address (host and port, without the scheme) in `vllm_base_urls`.
+```python
+from traceai_vllm import VLLMInstrumentor
+
+# Default: only clients whose base_url contains "localhost:8000" are traced
+VLLMInstrumentor().instrument(tracer_provider=trace_provider)
+
+# A server on another host or port:
+# VLLMInstrumentor(vllm_base_urls=["gpu-box:9000"]).instrument(tracer_provider=trace_provider)
+```
+
+---
+
+## 5. Call vLLM as usual
+
+Use the `openai` client against your vLLM server. vLLM does not require a real key unless you started it with `--api-key`.
+```python
+from openai import OpenAI
+
+client = OpenAI(api_key="EMPTY", base_url="http://localhost:8000/v1")
+
+response = client.chat.completions.create(
+    model="meta-llama/Llama-3.1-8B-Instruct",
+    messages=[
+        {"role": "system", "content": "You are a concise assistant."},
+        {"role": "user", "content": "Explain continuous batching in two sentences."},
+    ],
+    temperature=0.2,
+)
+print(response.choices[0].message.content)
+```
+
+Streaming (`stream=True`) and `AsyncOpenAI` are traced too. The span is closed when the stream is fully consumed.
+```python
+stream = client.chat.completions.create(
+    model="meta-llama/Llama-3.1-8B-Instruct",
+    messages=[{"role": "user", "content": "Write a haiku about throughput."}],
+    stream=True,
+    stream_options={"include_usage": True},
+)
+for chunk in stream:
+    if chunk.choices and chunk.choices[0].delta.content:
+        print(chunk.choices[0].delta.content, end="")
+```
+
+---
+
+## What you see in Observe
+
+Each call produces one root span named `vLLM Chat Completions`.
+
+| Attribute | Value |
+| --- | --- |
+| `gen_ai.span.kind` | `LLM` |
+| `gen_ai.provider.name` | `vllm` |
+| `gen_ai.request.model` | The model you passed (replaced by the model name in the response when one is returned) |
+| `gen_ai.request.parameters` | JSON of `max_tokens`, `temperature`, `top_p`, `stop`, `frequency_penalty`, `presence_penalty` when you set them |
+| `gen_ai.input.messages.N.message.role` / `.message.content` | Every input message, in order |
+| `input.value` | JSON of the model, messages and extra keyword arguments |
+| `gen_ai.output.messages.0.message.role` / `.message.content` | The first choice |
+| `output.value` | Non-streaming: the response as JSON. Streaming: a JSON list of the raw chunks |
+| `gen_ai.usage.input_tokens`, `.output_tokens`, `.total_tokens` | From `usage` in the response (for streams, from the final chunk, so set `stream_options={"include_usage": True}`) |
+
+Failed calls set the span status to `ERROR`, record the exception, and re-raise it to your code.
+
+Open **Observe**, select the project you named in `register(...)`, and open **Tracing**. You see a trace per call with a `vLLM Chat Completions` span, the served model name, the token counts and the latency. If nothing arrives, work through [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| No spans appear, no errors (the most common case) | The client `base_url` does not contain any entry of `vllm_base_urls`. The default is only `localhost:8000`. A server at `localhost:9000` or `gpu-box:8000` is not traced until you pass `VLLMInstrumentor(vllm_base_urls=["gpu-box:8000"])`. |
+| Spans for completions but not embeddings | Only `chat.completions.create` (sync and async) is patched. Legacy `completions.create` and `embeddings.create` are not traced by this package. |
+| Token counts are empty on streams | Pass `stream_options={"include_usage": True}`. |
+| Install fails on Python 3.14 | The package metadata requires Python below 3.14. Use 3.10 to 3.13. |
+
+
+## Next steps
+
+- [All traceAI integrations](/docs/integrations/traceai)
+- [`register()` reference](/docs/sdk/tracing/register) and [environment variables](/docs/sdk/tracing/environment-variables)
+- [Add your own attributes, metadata and tags](/docs/sdk/tracing/add-attributes-metadata-tags) to the spans this package creates
+- [Spans](/docs/observe/concepts/spans) and [traces](/docs/observe/concepts/traces) explained

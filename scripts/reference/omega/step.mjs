@@ -1,0 +1,252 @@
+// The Omega step of scripts/reference/sync.mjs (`--omega <checkout>`).
+//
+// The extractors live in the Omega repository (DESIGN section 3.1) and Omega CI
+// tests them. This step runs them on an Omega checkout, exactly as Omega's own
+// CI does, into a temporary directory (nothing is written into the checkout),
+// then copies the shards the renderer can draw into src/data/reference/ byte for
+// byte, except that a recorded workspace package name (`@omega/<name>`, a scope that
+// belongs to a third party) is written as its publish name (`@future-agi/omega-<name>`;
+// see mapShardText), and writes omega-index.json: the Omega commit and
+// tree, and each shard's commit and sha256 (of the text as written here).
+// check:reference compares that commit with omega.lock.json (drift.mjs).
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { LANGS } from '../../../src/lib/reference/load.mjs';
+import { describeNameReport, mapPackageNames, mapPackageNamesDeep, newNameReport, readWorkspaceDirs } from '../../omega/lib/npm-names.mjs';
+import { packageNameContext } from '../../omega/lib/npm-context.mjs';
+import { sha256 } from '../lib/model.mjs';
+import { npmHeadingAliases } from './npm-headings.mjs';
+import { unpublishedImportNotices } from './npm-imports.mjs';
+import { OMEGA_INDEX, OMEGA_REPO, isOmegaShard, readOmegaIndex, readOmegaShards, short } from './drift.mjs';
+
+/** Omega's extraction driver, relative to the checkout. */
+export const EXTRACTOR = 'scripts/reference/extract.mjs';
+const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+function git(dir, args) {
+  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed in ${dir}: ${(r.stderr ?? '').trim()}`);
+  return r.stdout.trim();
+}
+
+/** The commit, tree and dirty state of an Omega checkout; throws when it has no reference extractors. */
+export function checkoutInfo(omegaDir) {
+  if (!existsSync(join(omegaDir, EXTRACTOR))) {
+    throw new Error(`${omegaDir} has no ${EXTRACTOR}: it is not an Omega checkout, or its commit predates the reference extractors`);
+  }
+  return {
+    commit: git(omegaDir, ['rev-parse', 'HEAD']),
+    tree: git(omegaDir, ['rev-parse', 'HEAD^{tree}']),
+    dirty: git(omegaDir, ['status', '--porcelain', '--untracked-files=no']) !== '',
+  };
+}
+
+/** The languages Omega's driver skipped for a missing optional tool ("reference: SKIPPED python: <why>"), as a Map. */
+export function skippedLanguages(stdout) {
+  const out = new Map();
+  for (const m of stdout.matchAll(/^reference: SKIPPED ([\w-]+): (.*)$/gm)) out.set(m[1], m[2]);
+  return out;
+}
+
+/** Runs `node scripts/reference/extract.mjs --out <outDir> --api-surface <surfaceDir>` in the checkout. */
+export function runExtractor({ omegaDir, outDir, surfaceDir, env = process.env }) {
+  const r = spawnSync(process.execPath, [EXTRACTOR, '--out', outDir, '--api-surface', surfaceDir], { cwd: omegaDir, env, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const stdout = r.stdout ?? '';
+  if (r.status !== 0) {
+    const tail = `${stdout}${r.stderr ?? ''}`.trim().split('\n').slice(-25).join('\n');
+    throw new Error(`Omega's extractor failed (exit ${r.status ?? r.signal}):\n${tail}`);
+  }
+  return { stdout, skipped: skippedLanguages(stdout) };
+}
+
+/**
+ * A shard's text with every recorded package name written as its publish name: the package's `name` and
+ * `registry.name`, module and symbol import paths, signatures, readme and doc text, diagnostics. The text is
+ * edited, not re-serialized, so the extractor's one-element-per-line layout is kept byte for byte; the result
+ * must parse to exactly the original's string values mapped (a package name in an object KEY, or any other
+ * change, throws). Packages absent from ship use bare metadata names and context-aware Markdown in
+ * prose fields; checkout contexts use manifest-derived paths. JSON strings are decoded before mapping.
+ * Provenance
+ * (`source`, `hashes`) holds no package names and is untouched.
+ */
+export function mapShardText(text, options = {}) {
+  const { report = null, where = '' } = options;
+  const policy = { ...options, context: 'shard' };
+  // Track only JSON containers/keys: prose fields use Markdown policy, type/specifier fields
+  // stay bare. Decode individual string values without reserializing the extractor's layout.
+  const stack = [];
+  const valueContext = () => {
+    const parent = stack.at(-1);
+    return parent?.kind === '{' ? packageNameContext(parent.key, parent.context) : parent?.context ?? 'shard';
+  };
+  const mapped = text.replace(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]/g, (raw) => {
+    const parent = stack.at(-1);
+    if (raw === '{' || raw === '[') {
+      stack.push({ kind: raw, context: valueContext(), key: '', wantsKey: raw === '{' });
+    } else if (raw === '}' || raw === ']') stack.pop();
+    else if (raw === ',' && parent?.kind === '{') parent.wantsKey = true;
+    if (!raw.startsWith('"')) return raw;
+    const value = JSON.parse(raw);
+    if (parent?.wantsKey) {
+      parent.key = value;
+      parent.wantsKey = false;
+      if (mapPackageNames(value, { ...policy, report: null }) !== value) {
+        throw new Error(`${where || 'shard'}: mapping the package names changed more than string values (a name in an object key?); refusing to write it`);
+      }
+      return raw;
+    }
+    const next = mapPackageNames(value, { ...policy, context: valueContext(), report: null });
+    return next === value ? raw : JSON.stringify(next);
+  });
+  const expected = mapPackageNamesDeep(JSON.parse(text), { ...policy, report, where });
+  if (!isDeepStrictEqual(JSON.parse(mapped), expected)) {
+    throw new Error(`${where || 'shard'}: mapping the package names changed more than string values (a name in an object key?); refusing to write it`);
+  }
+  return mapped;
+}
+
+/**
+ * The extractor's output files the renderer can draw: `<language>/<name>.json` model shards from Omega, for a
+ * language in the renderer's list (src/lib/reference/load.mjs). Everything else (the omega web OpenAPI document
+ * under http/) is listed in `notRendered` and not copied. Each shard's text has its package names mapped
+ * (mapShardText); `report` collects what was mapped and what has no recorded name.
+ */
+export function collectExtracted(outDir, langs = LANGS, report = null, options = {}) {
+  const files = new Map();
+  const notRendered = [];
+  const walk = (dir) => {
+    for (const e of readdirSync(dir).sort()) {
+      const p = join(dir, e);
+      if (statSync(p).isDirectory()) { walk(p); continue; }
+      const file = relative(outDir, p).split(sep).join('/');
+      const parts = file.split('/');
+      let shard = null;
+      if (parts.length === 2 && langs.includes(parts[0]) && file.endsWith('.json')) {
+        try { shard = JSON.parse(readFileSync(p, 'utf8')); } catch { shard = null; }
+      }
+      if (!isOmegaShard(shard) || !shard.package?.id || shard.package.language !== parts[0]) { notRendered.push(file); continue; }
+      const original = readFileSync(p, 'utf8');
+      const text = mapShardText(original, { ...options, report, where: file });
+      const mappedShard = text === original ? shard : JSON.parse(text);
+      const headingAliases = npmHeadingAliases(shard.package.readme?.markdown, mappedShard.package.readme?.markdown);
+      const importNotices = unpublishedImportNotices(shard, options);
+      files.set(file, { text, shard: mappedShard, headingAliases, importNotices });
+    }
+  };
+  if (existsSync(outDir)) walk(outDir);
+  return { files, notRendered };
+}
+
+/**
+ * What the data directory should hold after this run: `next` (file -> text, including omega-index.json),
+ * `remove` (Omega files a fresh run no longer produces) and `kept` (committed shards of a skipped language).
+ * The index lists a kept shard under keptFromEarlierRun only when it comes from another commit, so a run that
+ * skips Python on the commit the Python shard already has changes nothing (and `--check` passes, as Omega's own
+ * `extract.mjs --check` does when it skips).
+ */
+export function planOmega({ dataDir, extracted, skipped = new Map(), info }) {
+  const current = readOmegaShards(dataDir);
+  const owned = new Set([...current.map((s) => s.file), ...(readOmegaIndex(dataDir)?.packages ?? []).map((e) => e.file)]);
+  const next = new Map([...extracted.files].map(([f, { text }]) => [f, text]));
+  const kept = [];
+  const stale = []; // kept shards from another commit: what a full run would have replaced
+  for (const s of current) {
+    if (!skipped.has(s.file.split('/')[0]) || next.has(s.file)) continue;
+    next.set(s.file, s.text);
+    kept.push(s.file);
+    if (s.shard.source.commit !== info.commit) stale.push(s.file);
+  }
+  for (const f of next.keys()) {
+    if (!owned.has(f) && existsSync(join(dataDir, f))) throw new Error(`${f} exists and is not an Omega shard; refusing to overwrite it`);
+  }
+  const priorRows = new Map((readOmegaIndex(dataDir)?.packages ?? []).map((row) => [row.file, row]));
+  const packages = [...next].sort(([a], [b]) => byName(a, b)).map(([file, text]) => {
+    const sh = JSON.parse(text);
+    const headingAliases = { ...priorRows.get(file)?.headingAliases, ...extracted.files.get(file)?.headingAliases };
+    // Recompute for fresh output (so a distribution addition removes its notice).
+    // Only a skipped language retains its earlier producer metadata.
+    const importNotices = (extracted.files.has(file) ? extracted.files.get(file).importNotices : priorRows.get(file)?.importNotices) ?? {};
+    return { id: sh.package.id, language: sh.package.language, file, commit: sh.source.commit, symbols: sh.symbols.length, bytes: Buffer.byteLength(text), sha256: sha256(text),
+      ...(Object.keys(headingAliases).length ? { headingAliases } : {}),
+      ...(Object.keys(importNotices).length ? { importNotices } : {}) };
+  });
+  const index = {
+    schemaVersion: 1,
+    generator: 'scripts/reference/sync.mjs --omega',
+    extractor: `${OMEGA_REPO}:${EXTRACTOR}`,
+    repo: OMEGA_REPO,
+    commit: info.commit,
+    tree: info.tree,
+    ...(info.dirty ? { dirty: true } : {}),
+    ...(stale.length ? { keptFromEarlierRun: stale.sort() } : {}),
+    notRendered: extracted.notRendered,
+    packages,
+  };
+  next.set(OMEGA_INDEX, `${JSON.stringify(index, null, 2)}\n`);
+  return { next, remove: [...owned].filter((f) => !next.has(f)).sort(), kept };
+}
+
+/** added / changed / removed file lists between the plan and the data directory. */
+export function diffPlan(dataDir, plan) {
+  const diff = { added: [], changed: [], removed: plan.remove.filter((f) => existsSync(join(dataDir, f))) };
+  for (const [f, text] of plan.next) {
+    const p = join(dataDir, f);
+    if (!existsSync(p)) diff.added.push(f);
+    else if (readFileSync(p, 'utf8') !== text) diff.changed.push(f);
+  }
+  return diff;
+}
+
+export function applyPlan(dataDir, plan, diff) {
+  for (const f of [...diff.added, ...diff.changed]) {
+    mkdirSync(dirname(join(dataDir, f)), { recursive: true });
+    writeFileSync(join(dataDir, f), plan.next.get(f));
+  }
+  for (const f of diff.removed) rmSync(join(dataDir, f), { force: true });
+}
+
+/**
+ * The whole step. Returns { info, diff, differs }; with `check` nothing is written.
+ * `omegaLock` (parsed omega.lock.json or null) only feeds a note: the drift itself is check:reference's job.
+ */
+export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, check = false, allowDirty = false, env = process.env, log = console.log }) {
+  const info = checkoutInfo(omegaDir);
+  if (info.dirty && !allowDirty) {
+    throw new Error(`${omegaDir} has uncommitted changes to tracked files, so the shards would claim commit ${short(info.commit)} without matching it (commit or discard them; --allow-dirty is for local experiments, and check:reference fails on its output)`);
+  }
+  const tmp = mkdtempSync(join(tmpdir(), 'omega-reference-'));
+  try {
+    const t0 = Date.now();
+    const { skipped } = runExtractor({ omegaDir, outDir: join(tmp, 'out'), surfaceDir: join(tmp, 'api-surface'), env });
+    const names = newNameReport();
+    const extracted = collectExtracted(join(tmp, 'out'), LANGS, names, { workspaceDirs: readWorkspaceDirs(omegaDir) });
+    for (const [f, { shard }] of extracted.files) {
+      if (shard.source.commit !== info.commit) throw new Error(`${f} records commit ${short(shard.source.commit)}, but the checkout is at ${short(info.commit)}`);
+    }
+    const plan = planOmega({ dataDir, extracted, skipped, info });
+    const diff = diffPlan(dataDir, plan);
+    const differs = diff.added.length + diff.changed.length + diff.removed.length > 0;
+
+    const langs = {};
+    let symbols = 0;
+    for (const { shard } of extracted.files.values()) { langs[shard.package.language] = (langs[shard.package.language] ?? 0) + 1; symbols += shard.symbols.length; }
+    const perLang = Object.entries(langs).map(([l, n]) => `${n} ${l}`).join(', ');
+    log(`omega: ${extracted.files.size} shards (${perLang}), ${symbols} symbols from ${OMEGA_REPO}@${short(info.commit)} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+    for (const line of describeNameReport(names)) log(`omega: npm names: ${line}`);
+    for (const [lang, why] of skipped) log(`omega: SKIPPED ${lang}: ${why}`);
+    if (plan.kept.length) log(`omega: kept ${plan.kept.length} committed shard(s) of a skipped language as they are: ${plan.kept.join(', ')}`);
+    if (extracted.notRendered.length) log(`omega: not copied (the renderer has no page type for them): ${extracted.notRendered.join(', ')}`);
+    if (omegaLock?.commit && omegaLock.commit !== info.commit) {
+      log(`omega: note: the checkout is at ${short(info.commit)} but omega.lock.json pins ${short(omegaLock.commit)}; check:reference fails until \`npm run sync:omega\` syncs the docs pages from this same commit`);
+    }
+    if (!omegaLock) log('omega: note: there is no omega.lock.json; check:reference fails until `npm run sync:omega` writes one');
+    log(`omega: ${diff.added.length} added, ${diff.changed.length} changed, ${diff.removed.length} removed${check ? ' (check: nothing written)' : ''}`);
+    if (!check && differs) applyPlan(dataDir, plan, diff);
+    return { info, diff, differs };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}

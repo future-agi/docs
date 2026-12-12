@@ -5,7 +5,7 @@
  * A method describes the connection path, not a support or testing badge.
  * Run `npm run test:integrations` when changing this file.
  *
- * @typedef {'providers'|'frameworks'|'coding'|'gateways'|'voice'|'java'|'apps'|'import'|'export'} IntegrationCategory
+ * @typedef {'providers'|'frameworks'|'coding'|'gateways'|'voice'|'vector-dbs'|'java'|'apps'|'import'|'export'} IntegrationCategory
  * @typedef {{id: string, name: string, href: string, category: IntegrationCategory,
  * summary: string, method: string, logo: string, aliases?: string[], sharedGuide?: boolean}} Integration
  * @typedef {{id: IntegrationCategory, name: string, description: string}} Category
@@ -18,6 +18,7 @@ export const integrationCategories = [
   { id: 'coding', name: 'Coding agents', description: 'Connect coding-agent sessions, turns and tools.' },
   { id: 'gateways', name: 'Gateways', description: 'Trace proxied requests, using the connection method in each guide.' },
   { id: 'voice', name: 'Voice & realtime', description: 'Follow conversations across your voice stack.' },
+  { id: 'vector-dbs', name: 'Vector databases', description: 'Capture vector search, retrieval and upsert spans.' },
   { id: 'java', name: 'Java', description: 'Set up JVM tracing with a startup agent, client wrappers or native OpenTelemetry.' },
   { id: 'apps', name: 'Apps & workflows', description: 'Connect chat applications and visual workflows.' },
   { id: 'import', name: 'Import traces', description: 'Bring existing traces into Future AGI.' },
@@ -51,7 +52,6 @@ export const integrations = [
   { id: 'azure-apim', name: 'Azure API Management', href: '/docs/integrations/gateways/azure-apim', category: 'gateways', summary: 'Forward application spans through a Consumption-tier egress policy.', method: 'APIM OTLP egress', logo: 'generic-cloud' },
   { id: 'openai-csharp', name: 'OpenAI C#', href: '/docs/integrations/providers/openai-csharp', category: 'providers', summary: 'Trace non-streaming OpenAI .NET chat calls.', method: 'Native OTLP', logo: 'openai', aliases: ['OpenAI .NET', 'OpenAI CSharp'] },
   { id: 'azure-openai-csharp', name: 'Azure OpenAI C#', href: '/docs/integrations/providers/azure-openai-csharp', category: 'providers', summary: 'Trace non-streaming .NET chat calls to the Azure v1 endpoint.', method: 'Native OTLP', logo: 'generic-cloud', aliases: ['Azure OpenAI .NET', 'CSharp'] },
-  { id: 'dotnet', name: '.NET', href: '/docs/integrations/traceai/dotnet', category: 'frameworks', summary: 'Export OpenTelemetry spans from .NET and C# apps using fi-instrumentation-otel.', method: 'NuGet SDK', logo: 'generic-framework', aliases: ['C#', 'CSharp', 'fi-instrumentation-otel'] },
   { id: 'openrouter-agent', name: 'OpenRouter Agent', href: '/docs/integrations/frameworks/openrouter-agent', category: 'frameworks', summary: 'Trace non-streaming agent loops and tools through lifecycle hooks.', method: 'Hook-to-OTLP', logo: 'generic-framework' },
   { id: 'hermes-agent', name: 'Hermes Agent CLI', href: '/docs/integrations/coding-agents/hermes-agent', category: 'coding', summary: 'Trace prompts, model calls, tools and sessions with one-command setup and content capture on by default.', method: 'traceAI plugin', logo: 'generic-framework' },
   { id: 'github-copilot', name: 'GitHub Copilot', href: '/docs/integrations/coding-agents/github-copilot', category: 'coding', summary: 'Trace Copilot CLI and VS Code Copilot Chat model usage and tools with one-command setup.', method: 'traceAI launcher', logo: 'generic-framework' },
@@ -214,16 +214,35 @@ export const integrations = [
 
   { id: 'n8n', name: 'n8n', href: '/docs/integrations/traceai/n8n', category: 'apps', summary: 'Use Future AGI prompts in visual n8n workflows.', method: 'Prompt API', logo: 'n8n' },
   { id: 'librechat', name: 'LibreChat', href: '/docs/integrations/no-code/librechat', category: 'apps', summary: 'Forward agent runs and backend spans from LibreChat.', method: 'OTel collector', logo: 'librechat' },
-  { id: 'open-webui', name: 'Open WebUI', href: '/docs/integrations/no-code/open-webui', category: 'apps', summary: 'Trace individual Chat Completions requests from a self-hosted Open WebUI chat.', method: 'Pipe Function', logo: 'open-webui', aliases: ['OpenWebUI', 'traceAI-openwebui', 'Traced model'] },
+  { id: 'open-webui', name: 'Open WebUI', href: '/docs/integrations/no-code/open-webui', category: 'apps', summary: 'Trace Chat Completions requests from self-hosted Open WebUI 0.11.4–0.12.x.', method: 'Pipe Function', logo: 'open-webui', aliases: ['OpenWebUI', 'traceAI-openwebui', 'Traced model'] },
   { id: 'lobechat', name: 'LobeHub', href: '/docs/integrations/no-code/lobechat', category: 'apps', summary: 'Export server-side agent runs from self-hosted LobeHub.', method: 'OTel collector', logo: 'lobehub', aliases: ['LobeChat'] },
 
-  { id: 'langfuse-import', name: 'Langfuse import', href: '/docs/integrations/import/langfuse', category: 'import', summary: 'Import existing traces and scores from your account.', method: 'Trace import', logo: 'langfuse' },
+  { id: 'langfuse-import', name: 'Langfuse import', href: '/docs/integrations/import/langfuse', category: 'import', summary: 'Langfuse historical import reference (not enabled in Connectors UI; use Langfuse SDK for live traces).', method: 'Reference', logo: 'langfuse' },
   { id: 'datadog', name: 'Datadog', href: '/docs/integrations/export/datadog', category: 'export', summary: 'Forward logs and metrics to your monitoring stack.', method: 'Data export', logo: 'datadog' },
   { id: 'posthog', name: 'PostHog', href: '/docs/integrations/export/posthog', category: 'export', summary: 'Send LLM usage events to product analytics.', method: 'Data export', logo: 'posthog' },
   { id: 'mixpanel', name: 'Mixpanel', href: '/docs/integrations/export/mixpanel', category: 'export', summary: 'Connect LLM usage events with product behavior.', method: 'Data export', logo: 'mixpanel' },
-  { id: 'pagerduty', name: 'PagerDuty', href: '/docs/integrations/export/pagerduty', category: 'export', summary: 'Route Future AGI alerts to your on-call team.', method: 'Alerts', logo: 'pagerduty' },
-  { id: 'cloud-storage', name: 'Cloud storage', href: '/docs/integrations/export/cloud-storage', category: 'export', summary: 'Archive trace data in S3, Azure Blob or Google Cloud.', method: 'Data export', logo: 'generic-cloud', aliases: ['AWS', 'S3', 'Azure', 'GCS'] },
-  { id: 'message-queues', name: 'Message queues', href: '/docs/integrations/export/message-queues', category: 'export', summary: 'Stream events to Amazon SQS or Google Pub/Sub.', method: 'Data export', logo: 'generic-queue', aliases: ['AWS', 'SQS', 'PubSub', 'Pub/Sub'] },
+  { id: 'pagerduty', name: 'PagerDuty', href: '/docs/integrations/export/pagerduty', category: 'export', summary: 'Route Observe alert monitors to PagerDuty with an Events API v2 routing key.', method: 'Monitor alerts', logo: 'pagerduty' },
+  { id: 'cloud-storage', name: 'Cloud storage', href: '/docs/integrations/export/cloud-storage', category: 'export', summary: 'Archive Agent Command Center logs in Amazon S3 (Azure Blob and GCS not enabled in UI).', method: 'Data export', logo: 'generic-cloud', aliases: ['AWS', 'S3', 'Azure', 'GCS'] },
+  { id: 'message-queues', name: 'Message queues', href: '/docs/integrations/export/message-queues', category: 'export', summary: 'Amazon SQS and Google Pub/Sub export reference (not enabled in Connectors UI in this release).', method: 'Reference', logo: 'generic-queue', aliases: ['AWS', 'SQS', 'PubSub', 'Pub/Sub'] },
+
+  // Unified-docs preserved integrations (Omega, direct OTLP, traceAI providers, frameworks & vector DBs)
+  { id: 'omega', name: 'Omega', href: '/docs/integrations/omega', category: 'frameworks', summary: 'Trace Omega 1.0 agent runs automatically in Observe and route model calls through Agent Command Center.', method: 'Built-in tracing', logo: 'generic-framework', aliases: ['Omega v1.0', 'Omega OS'] },
+  { id: 'dotnet', name: '.NET', href: '/docs/integrations/traceai/dotnet', category: 'frameworks', summary: 'Export OpenTelemetry spans from .NET and C# apps using fi-instrumentation-otel.', method: 'NuGet SDK', logo: 'generic-framework', aliases: ['C#', 'CSharp', 'fi-instrumentation-otel'] },
+  { id: 'opentelemetry', name: 'OpenTelemetry (OTLP)', href: '/docs/integrations/opentelemetry', category: 'frameworks', summary: 'Export traces to Future AGI from any OpenTelemetry SDK or Collector.', method: 'Native OTLP', logo: 'generic-framework', aliases: ['OTLP', 'OTel'] },
+  { id: 'a2a', name: 'A2A (traceAI)', href: '/docs/integrations/traceai/a2a', category: 'frameworks', summary: 'Propagate trace context across Agent2Agent calls with traceAI-a2a.', method: 'traceAI SDK', logo: 'generic-framework', aliases: ['Agent2Agent'] },
+  { id: 'beeai-traceai', name: 'BeeAI (traceAI)', href: '/docs/integrations/traceai/beeai', category: 'frameworks', summary: 'Trace the IBM BeeAI Framework with traceAI-beeai.', method: 'traceAI SDK', logo: 'generic-framework' },
+  { id: 'claude-agent-sdk', name: 'Claude Agent SDK (Python)', href: '/docs/integrations/traceai/claude-agent-sdk', category: 'frameworks', summary: 'Trace Python Claude Agent SDK conversations, tools and subagents.', method: 'traceAI SDK', logo: 'anthropic' },
+
+
+  { id: 'chromadb', name: 'Chroma', href: '/docs/integrations/traceai/chromadb', category: 'vector-dbs', summary: 'Trace Chroma collection queries, inserts, updates and deletes.', method: 'traceAI SDK', logo: 'generic-database', aliases: ['ChromaDB'] },
+  { id: 'lancedb', name: 'LanceDB', href: '/docs/integrations/traceai/lancedb', category: 'vector-dbs', summary: 'Trace LanceDB table operations and vector search queries.', method: 'traceAI SDK', logo: 'generic-database' },
+  { id: 'milvus', name: 'Milvus', href: '/docs/integrations/traceai/milvus', category: 'vector-dbs', summary: 'Trace Milvus search, query, insert, upsert and collection calls.', method: 'traceAI SDK', logo: 'generic-database' },
+  { id: 'mongodb', name: 'MongoDB Atlas', href: '/docs/integrations/traceai/mongodb', category: 'vector-dbs', summary: 'Trace MongoDB Atlas $vectorSearch aggregations and collection reads.', method: 'traceAI SDK', logo: 'generic-database' },
+  { id: 'pgvector', name: 'pgvector', href: '/docs/integrations/traceai/pgvector', category: 'vector-dbs', summary: 'Trace pgvector similarity queries run through psycopg or psycopg2.', method: 'traceAI SDK', logo: 'generic-database', aliases: ['PostgreSQL'] },
+  { id: 'pinecone', name: 'Pinecone', href: '/docs/integrations/traceai/pinecone', category: 'vector-dbs', summary: 'Trace Pinecone upsert, query, fetch, update and delete calls.', method: 'traceAI SDK', logo: 'pinecone' },
+  { id: 'qdrant', name: 'Qdrant', href: '/docs/integrations/traceai/qdrant', category: 'vector-dbs', summary: 'Trace Qdrant upsert, query, retrieve, scroll and delete calls.', method: 'traceAI SDK', logo: 'generic-database' },
+  { id: 'redis', name: 'Redis', href: '/docs/integrations/traceai/redis', category: 'vector-dbs', summary: 'Trace Redis vector search through RedisVL and redis-py FT.SEARCH.', method: 'traceAI SDK', logo: 'generic-database' },
+  { id: 'weaviate', name: 'Weaviate', href: '/docs/integrations/traceai/weaviate', category: 'vector-dbs', summary: 'Trace Weaviate near_vector, near_text, hybrid and bm25 queries.', method: 'traceAI SDK', logo: 'generic-database' },
 ];
 
 // Overview aids are links, not product-logo cards. Keep them in the same source.
@@ -249,6 +268,14 @@ export const integrationAliases = {
   '/docs/integrations/google-genai': '/docs/integrations/traceai/google_genai',
   '/docs/integrations/openai-agents': '/docs/integrations/traceai/openai_agents',
   '/docs/integrations/smol-agents': '/docs/integrations/traceai/smol_agents',
+  '/docs/integrations/traceai/cerebras': '/docs/integrations/providers/cerebras',
+  '/docs/integrations/traceai/cohere': '/docs/integrations/providers/cohere',
+  '/docs/integrations/traceai/deepseek': '/docs/integrations/providers/deepseek',
+  '/docs/integrations/traceai/fireworks': '/docs/integrations/providers/fireworks',
+  '/docs/integrations/traceai/huggingface': '/docs/integrations/providers/huggingface',
+  '/docs/integrations/traceai/minimax': '/docs/integrations/providers/minimax',
+  '/docs/integrations/traceai/vllm': '/docs/integrations/providers/vllm',
+  '/docs/integrations/traceai/xai': '/docs/integrations/providers/xai',
 };
 
 /** @param {ReadonlyArray<Integration>} entries */

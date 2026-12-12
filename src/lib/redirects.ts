@@ -1,15 +1,27 @@
+import { omegaRedirects } from './omega-redirects.mjs';
+import { referenceRedirects } from './reference/redirects.mjs';
+import { allMenuPages } from './navigation';
+
 // Auto-generated redirect map: old Mintlify URLs → new docs URLs
 // 275 redirects from futureagi.mintlify.app
-import { omegaRedirects } from './omega-redirects.mjs';
-
 export const redirectMap: Record<string, string> = {
   ...omegaRedirects,
+  // Short-path aliases to the Omega Foundational OS guide
+  '/docs/omega/concepts/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
+  '/docs/omega/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
+  '/docs/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
+  // Legacy .html paths printed by omega CLI diagnostics -> unified /docs/omega/* routes
+  '/reference/cli/deploy.html': '/docs/omega/reference/cli/deploy',
+  '/help/known-issues.html': '/docs/omega/help/known-issues',
+  '/help/troubleshooting/models-and-keys.html': '/docs/omega/help/troubleshooting/models-and-keys',
+  '/help/troubleshooting/model-provider-errors.html': '/docs/omega/help/troubleshooting/model-provider-errors',
+  '/help/troubleshooting/evals-and-releases.html': '/docs/omega/help/troubleshooting/evals-and-releases',
+  '/help/troubleshooting/societies-and-subagents.html': '/docs/omega/help/troubleshooting/societies-and-subagents',
   '/docs/integrations/coding-agents/hook-to-otlp': '/docs/integrations/coding-agents',
   // Scenario rows live in a dataset; this endpoint is documented under Datasets
   '/docs/api/scenarios/addemptyrowstodataset': '/docs/api/datasets/add-empty-rows',
   // Fix My Agent became Epoch; the old guide's readers land on starting one
   '/docs/simulation/guides/fix-my-agent': '/docs/environments/guides/run-epoch',
-  '/docs/simulation/guides/environments': '/docs/environments',
   // Prototype was deprecated and removed from the dashboard; its pages now point at Evaluation
   '/docs/prototype': '/docs/evaluation',
   '/docs/prototype/concepts/understanding-prototype': '/docs/evaluation',
@@ -63,6 +75,9 @@ export const redirectMap: Record<string, string> = {
   '/docs/installation': '/docs/sdk',
   // billing-pricing.mdx deleted as legacy
   '/docs/admin-settings/billing-pricing': '/docs/admin-settings',
+  // API pages emptied and dropped from the API sidebar in 061f140b; the empty files built as blank pages, so they were deleted
+  '/docs/api/run-tests/getcallexecutions': '/docs/api/run-tests/gettestexecutions',
+  '/docs/api/run-tests/updatetestcomponents': '/docs/api/run-tests/getruntestdetails',
   '/docs/observability': '/docs/integrations/traceai',
   '/docs/tracing': '/docs/integrations/traceai',
   // guessable URLs that 404 (register A8, A12, A14)
@@ -427,11 +442,12 @@ export const redirectMap: Record<string, string> = {
   '/docs/falcon-ai/features/chat': '/docs/falcon-ai/guides/chat-with-falcon-ai',
   '/docs/falcon-ai/features/mcp-connectors': '/docs/falcon-ai/concepts/mcp-connectors',
   '/docs/falcon-ai/features/skills': '/docs/falcon-ai/concepts/skills',
-    // In-app Skills workspace help links
+  // In-app Skills workspace help links
   '/docs/skills/campaigns': '/docs/skills/guides/repository-rollouts',
   '/docs/skills/migration': '/docs/skills/guides/import-skills',
   '/docs/skills/reviewed-releases': '/docs/skills/guides/reviews',
   '/docs/skills/rollout-recovery': '/docs/skills/guides/repository-rollouts',
+  '/docs/simulation/guides/environments': '/docs/environments',
   '/docs/skills/trace-skills': '/docs/skills/guides/skill-loads-in-traces',
   '/docs/knowledge-base/concepts/concept': '/docs/knowledge-base/concepts/understanding-knowledge-base',
   '/docs/knowledge-base/features/sdk': '/docs/knowledge-base/guides/manage-with-the-sdk',
@@ -499,6 +515,45 @@ export const redirectMap: Record<string, string> = {
   '/docs/tracing/auto/togetherai': '/docs/integrations/traceai/togetherai',
   '/docs/tracing/auto/vercel': '/docs/integrations/traceai/vercel',
   '/docs/tracing/auto/vertexai': '/docs/integrations/traceai/vertexai',
+
+  // Omega pages the release-line sync (release/omega-launch 2afe4a0cc) no longer generates.
+  // The tutorials were written on Omega's development line and never merged into the release
+  // line, so their tested examples are not part of the release; they go to the tutorials index
+  // until they land there. The memory comparison log is excluded by Omega's own builder, which
+  // sends it to the reader's version of the comparison.
+  '/docs/omega/reference/memory/06-comparison': '/docs/omega/help/background/memory-comparison',
+  '/docs/omega/guides/foundational-multimodal-and-living-memory': '/docs/omega/memory/foundational-multimodal-and-living-memory',
+  '/docs/omega/tutorials/company-brain': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/content-builder': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/contract-review': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/corrective-rag': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/daily-briefing': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/drug-label-assistant': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/enrich-a-list': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/filing-analyst': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/general-agent': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/hr-policy-assistant': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/investment-committee': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/issue-to-pull-request': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/job-matcher': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/knowledge-router': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/lead-qualifier': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/local-deep-researcher': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/meeting-notes-to-actions': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/memory-benchmark': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/memory-that-consolidates': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/orders-and-returns': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/podcast-from-article': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/quiz-generator': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/regulation-qa': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/review-a-pull-request': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/shopping-assistant': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/simulate-users': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/trial-matcher': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/trip-planner': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/tutor-that-remembers': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/voice-311-line': '/docs/omega/tutorials',
+  '/docs/omega/tutorials/voice-companion': '/docs/omega/tutorials',
 
   // One Traces page: the tracing concepts copy was folded into the Observe one
   '/docs/tracing/concepts/traces': '/docs/observe/concepts/traces',
@@ -607,3 +662,42 @@ export const redirectMap: Record<string, string> = {
   '/docs/tracing/concepts/spans': '/docs/observe/concepts/spans',
   '/docs/tracing/concepts/traceai': '/docs/observe/concepts/traceai',
 };
+
+/**
+ * Reference redirects. '/reference/javascript/*' and former package slugs are live now.
+ * The old '/docs/api/**' pages stay (they still build, so their redirect would never
+ * fire): their targets are in apiRedirectMap, to be merged into redirectMap and the
+ * pages deleted when the reference goes live.
+ */
+const referenceMap = referenceRedirects();
+export const apiRedirectMap: Record<string, string> = Object.fromEntries(Object.entries(referenceMap).filter(([k]) => k.startsWith('/docs/')));
+for (const [from, to] of Object.entries(referenceMap)) if (from.startsWith('/reference/')) redirectMap[from] = to;
+
+/**
+ * Omega section folders with no page of their own (/docs/omega/get-started, /help, /deploy,
+ * /components, /production and the how-to and integration subfolders): a reader who trims a
+ * URL back to its folder got a 404. Each redirects to the first page under it in menu order,
+ * else the first page by path. Computed from the generated pages, so a folder that gains an
+ * index page in a later sync stops redirecting by itself.
+ */
+export function omegaFolderRedirects(files: string[], menuHrefs: string[]): Record<string, string> {
+  const route = (f: string) => f.replace(/^.*\/pages/, '').replace(/\.(md|mdx)$/, '').replace(/\/index$/, '');
+  const pages = new Set(files.map(route));
+  const out: Record<string, string> = {};
+  const folders = new Set<string>();
+  for (const page of pages) {
+    const parts = page.split('/');
+    for (let i = 4; i < parts.length; i++) folders.add(parts.slice(0, i).join('/'));
+  }
+  for (const folder of [...folders].sort()) {
+    if (pages.has(folder)) continue;
+    const under = (h: string) => h.startsWith(`${folder}/`) && pages.has(h);
+    const target = menuHrefs.find(under) ?? [...pages].filter(under).sort()[0];
+    if (target) out[folder] = target;
+  }
+  return out;
+}
+const omegaFiles = Object.keys(import.meta.glob('../pages/docs/omega/**/*.{md,mdx}'));
+for (const [from, to] of Object.entries(omegaFolderRedirects(omegaFiles, allMenuPages().map((p) => p.href.replace(/\/$/, ''))))) {
+  if (!(from in redirectMap)) redirectMap[from] = to;
+}

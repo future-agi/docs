@@ -1,0 +1,104 @@
+---
+title: "Token and cost tracking"
+description: "Where span token counts and cost come from, which attributes override the price table, how custom model prices apply, and where cost shows in Observe."
+---
+
+## About
+
+Every span has three usage fields: input tokens, output tokens, and cost in US dollars. Future AGI fills them when a span arrives, then sums them for traces, sessions, users, dashboards, and alerts. You almost never set them by hand: an instrumentor records the model and token counts, and the platform prices them. This page explains the rules so you can predict a number or find out why one is zero.
+
+## How a span gets its cost
+
+The platform tries these sources in order and stops at the first that applies.
+
+| Order | Source | When it applies |
+|---|---|---|
+| 1 | Cost you report on the span | The span has `gen_ai.cost.total` (or `llm.cost.total`). That value wins |
+| 2 | Input plus output cost you report | No total, but `gen_ai.cost.input` or `gen_ai.cost.output` (or `llm.cost.prompt`, `llm.cost.completion`) is present. Cost is their sum, and a missing side counts as 0 |
+| 3 | Your custom model | No reported cost, and your workspace (or default workspace's org-level table) defines an exact-name custom model matching the span's model id. Custom prices take precedence over the built-in table |
+| 4 | The built-in price table | No reported cost and no matching custom model; the span has a model in the built-in table and at least one of input or output tokens is above 0 |
+| 5 | Zero | None of the above. No model, no tokens, or an unknown model |
+
+A cost you report explicitly is respected even when it is 0: the platform will not replace it with a computed price.
+
+```python
+from fi_instrumentation import FITracer
+from fi_instrumentation.fi_types import FiSpanKindValues
+
+def call_model(tracer: FITracer, prompt: str) -> str:
+    with tracer.start_as_current_span("draft_reply", fi_span_kind=FiSpanKindValues.LLM) as span:
+        span.set_input(prompt)
+        span.set_attributes({
+            "gen_ai.request.model": "my-finetune-v3",
+            "gen_ai.usage.input_tokens": 1200,
+            "gen_ai.usage.output_tokens": 300,
+            "gen_ai.cost.total": 0.0042,   # your own number, in USD
+        })
+        answer = "..."
+        span.set_output(answer)
+        return answer
+```
+
+## Where token counts come from
+
+Instrumentors for providers (OpenAI, Anthropic, and others) read the usage object from the response and set the attributes for you. If you trace a model by hand, set them yourself. The platform reads the first of these keys that is present:
+
+| Field | Accepted attribute keys, in priority order |
+|---|---|
+| Input tokens | `llm.token_count.prompt`, `gen_ai.usage.input_tokens`, `llm.usage.prompt_tokens` |
+| Output tokens | `llm.token_count.completion`, `gen_ai.usage.output_tokens`, `llm.usage.completion_tokens` |
+| Total tokens | `llm.token_count.total`, `gen_ai.usage.total_tokens`, `llm.usage.total_tokens` |
+| Model | `llm.model_name`, `gen_ai.request.model`, `gen_ai.response.model`, `llm.request.model` |
+
+If no total is present, the platform stores input plus output as the total. The stored columns are `prompt_tokens`, `completion_tokens`, `total_tokens`, and `cost`.
+
+<Note>
+  Computed cost needs recorded token counts. If your instrumentation does not record them, the token columns stay 0, and so does a computed cost.
+</Note>
+
+## What the price table covers
+
+The built-in table is the open-source LiteLLM model price list, snapshotted into the platform. It prices input and output tokens per model, including the higher rate some models charge above 128,000 tokens of context. It does not price cached-token reads or writes, reasoning tokens, or per-second, per-image, or per-character billing. If your provider bills those, report the cost yourself with `gen_ai.cost.total`.
+
+Self-hosting: the collector reads a newer copy of the price file from the path in the `FI_PRICING_JSON` environment variable, so you can update prices without rebuilding.
+
+Model names must match exactly. `gpt-4o` is priced; `gpt-4o-2026-custom` is not unless it is in the table. A model that shows cost 0 usually fails this match.
+
+## Custom model prices
+
+For a fine-tuned, self-hosted, or custom-negotiated model, add a [custom model](/docs/evaluation/guides/custom-models) in settings and set its input and output cost **per million tokens**. For Observe projects (and any custom price overriding a catalogued model ID), when a span's model equals the custom model's **Model Name**, the platform computes cost as:
+
+```text
+cost = input_tokens * input_cost_per_million / 1,000,000 + output_tokens * output_cost_per_million / 1,000,000
+```
+
+Cost is computed once, when a span is ingested; changing or adding a price never reprices existing spans. Each collector caches a custom model lookup, including a not-found result, for 24 hours, so a new or changed custom price can take up to a day to apply to new spans. Matching is exact and case-sensitive, including provider prefixes such as `azure/gpt-4o`. Custom models are workspace-scoped (with default workspaces also reading org-level entries), and an exact-name custom model price takes precedence over the built-in price table.
+
+## Where cost shows up
+
+| Place | What you see |
+|---|---|
+| Span detail | **Tokens** and **Cost** chips on each span |
+| Trace table and Users tab | Trace table: **Total Cost** column. Users tab: **Total Cost ($)** filter. See [filters](/docs/observe/reference/filters) |
+| Agent graph | Per-node tokens and estimated LLM cost in the tooltip. See [Agent Graph](/docs/observe/guides/agent-graph) |
+| Dashboards | Metrics `cost`, `tokens`, `input_tokens`, `output_tokens` with any aggregation. See [Custom dashboards](/docs/observe/guides/custom-dashboards) |
+| Experiment runs | **Avg. Cost** per run. See [Compare app versions](/docs/observe/guides/compare-app-versions) |
+| Alerts | **Daily cost (USD)** (trailing day sum of span cost), token usage, and daily/monthly tokens spent. See [Setup alerts](/docs/observe/guides/setup-alerts) |
+
+Set cost on the span that called the model, not on its parents, so sums over spans do not count one call twice.
+
+## When cost is 0 or wrong
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Cost 0, tokens present | Model missing or not in the price table | Check the `gen_ai.request.model` spelling, add a custom model, or report `gen_ai.cost.total` |
+| Cost 0 and tokens 0 | The instrumentor did not capture usage (streaming, custom client) | Set the usage attributes yourself |
+| Cost higher or lower than your provider invoice | Cached tokens counted at the full input rate (OpenAI includes them in prompt tokens, so cost runs high), or cache and tiered pricing the table omits (Anthropic cache tokens are excluded from input tokens, so cost runs low) | Report `gen_ai.cost.total` |
+| Sums look doubled | Cost set on parent and child spans | Keep it on the model span only |
+| Dashboard number differs from trace | Range, granularity, or filter | [Dashboard numbers look wrong](/docs/observe/troubleshooting/dashboard-numbers-look-wrong) |
+
+## Next steps
+
+- [What a good trace looks like](/docs/observe/concepts/good-traces)
+- [Use custom models](/docs/evaluation/guides/custom-models)
+- [Semantic conventions](/docs/sdk/tracing/semantic-conventions) for every cost and usage attribute.
