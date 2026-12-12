@@ -26,6 +26,8 @@ All errors from Agent Command Center follow the same JSON structure:
 
 The `type` field groups errors into categories. The `code` field identifies the specific error. Use `code` for programmatic error handling.
 
+For upstream errors from OpenAI-compatible providers on OCR, text completions, chat (including errors before a stream starts) and image generation, the gateway keeps the provider's `message`, `type`, `param` and `code` when supplied. `error.param` can identify the rejected field, and `error.code` may be a provider string such as `"400"` or `"429"`. Without a usable code, the defaults are `invalid_request` for an upstream `400` or `422`, `rate_limit_exceeded` for `429`, and `provider_<upstream status>` otherwise. Handle these errors by status and `code`, not by matching the message text.
+
 ---
 
 ## HTTP status codes
@@ -46,7 +48,7 @@ The `type` field groups errors into categories. The `code` field identifies the 
 | 404 | `not_found` | `model_not_found` | Model not configured for any provider. Check `model_map` or use `provider/model` format |
 | 408 | `timeout_error` | `request_timeout` | Client or request timeout elapsed before completion |
 | 413 | `invalid_request_error` | `input_too_large` / `file_too_large` / `request_too_large` / `media_too_large` | Input tokens exceed 1.5x model context limit, uploaded file exceeds 512 MB, or request/media payload exceeds gateway size limit |
-| 429 | `rate_limit_error` | `rate_limit_exceeded` | Per-key or per-org RPM/TPM rate limit exceeded |
+| 429 | `rate_limit_error` | `rate_limit_exceeded` or provider code | Key, organization or upstream provider rate limit. Check `x-agentcc-upstream-status: 429` to identify an upstream limit and honor `Retry-After` when present |
 | 429 | `rate_limit_error` | `budget_exceeded` / `org_budget_exceeded` | Global or organization spend budget limit reached |
 | 429 | `rate_limit_error` | `quota_exceeded` / `usage_paused` | Monthly free-tier gateway request quota reached or organization gateway traffic paused |
 
@@ -58,6 +60,7 @@ The `type` field groups errors into categories. The `code` field identifies the 
 | 501 | `server_error` | `not_supported` / `not_configured` | Provider doesn't support this endpoint, or feature storage (e.g., `/v1/files`, `/v1/videos`) is not configured |
 | 502 | `upstream_error` | `provider_<status>` (e.g., `provider_404`, `provider_503`) | Upstream provider returned an error status; check `x-agentcc-upstream-status` |
 | 503 | `server_error` | `all_providers_unavailable` | All configured providers/targets failed or were exhausted |
+| 503 | `server_error` | `server_overloaded` | This gateway instance reached its `server.max_in_flight` concurrency limit. The request was refused before authentication; retry after `Retry-After` (1 second) |
 | 503 | `server_error` | `circuit_open` | Provider circuit breaker is open or at its half-open probe limit |
 | 503 | `guardrail` | `guardrail_unavailable` | A blocking guardrail check failed to run (for example, it timed out or its provider failed) and `fail_open` is off, so the request was refused. The response carries `x-should-retry: false` |
 | 503 | `guardrail` | `guardrail_misconfigured` | A blocking Future AGI Evaluation check has no Protect Template, so it cannot run, and `fail_open` is off, so the request was refused. Fix the check's configuration before retrying. The response carries `x-should-retry: false` |
@@ -70,7 +73,7 @@ The `type` field groups errors into categories. The `code` field identifies the 
 |---|---|---|
 | `x-agentcc-upstream-status` | Upstream provider returned a non-2xx HTTP status | The HTTP status code received from the upstream provider, helping distinguish provider errors from gateway refusals |
 | `x-should-retry` | `503` `guardrail_unavailable` or `guardrail_misconfigured` | Set to `false` so clients do not automatically replay a call refused fail-closed |
-| `Retry-After` | Rate limit (`429`), upstream rate limit, or `503` `guardrail_config_updating` | Delay (seconds or HTTP-date) to wait before retrying |
+| `Retry-After` | Rate limit (`429`), upstream rate limit, a provider `503` (returned as `502`) when the provider sent the header, `503` `server_overloaded` (value `1`), or `503` `guardrail_config_updating` | Delay (seconds or HTTP-date) to wait before retrying |
 
 ---
 
@@ -265,10 +268,10 @@ def call_with_retry(max_attempts=4):
 | 404 | No | Model not found, fix the model name |
 | 408 | Conditional | Client/request timeout; safe only if idempotent |
 | 413 | No | Input or file too large, reduce request size |
-| 429 | Conditional | Retry `rate_limit_exceeded` using `Retry-After` / `x-ratelimit-reset-requests`; do not blindly retry `budget_exceeded`, `org_budget_exceeded`, `quota_exceeded`, or `usage_paused` |
+| 429 | Conditional | Retry `rate_limit_exceeded`, or a provider code with `x-agentcc-upstream-status: 429`, using `Retry-After` / `x-ratelimit-reset-requests`; do not blindly retry `budget_exceeded`, `org_budget_exceeded`, `quota_exceeded`, or `usage_paused` |
 | 500 | Yes | Internal error, may be transient |
 | 502 | Yes | Upstream provider error, may recover |
-| 503 | Conditional | Retry `all_providers_unavailable`, `circuit_open`, or `guardrail_config_updating` (after `Retry-After`). Do **not** retry when `x-should-retry: false` (`guardrail_unavailable` / `guardrail_misconfigured`) |
+| 503 | Conditional | Retry `all_providers_unavailable`, `circuit_open`, `server_overloaded`, or `guardrail_config_updating` (after `Retry-After`). Do **not** retry when `x-should-retry: false` (`guardrail_unavailable` / `guardrail_misconfigured`) |
 | 504 | Yes | Gateway timeout, may succeed on retry |
 
 ### Using failover instead of retry
