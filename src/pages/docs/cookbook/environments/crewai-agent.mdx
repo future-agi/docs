@@ -1,0 +1,256 @@
+---
+title: "Test and fix a CrewAI multi-agent crew"
+description: "Upload a CrewAI operations crew, inspect handoffs in the Worker Timeline, diagnose delegation failures, and ship a verified Epoch fix"
+---
+
+<TLDR>
+Upload a two-agent CrewAI freight-claims crew (`alder-claims-crew`), confirm its detected agents and tools, and build an isolated [environment](/docs/environments/concepts/understanding-environments) with 16 scenarios. Run 32 multi-trial conversations, inspect delegated tool calls in the **Worker Timeline**, launch autonomous [Run Epoch](/docs/environments/guides/run-epoch) from **Debug failures**, and promote the winning fix with **Make default** or **Download patch**.
+</TLDR>
+
+| Time | Difficulty | Cost |
+|---|---|---|
+| 25 min | Intermediate | Future AGI simulation and Epoch credits plus your crew's model usage |
+
+<Tabs>
+<Tab title="Narrated walkthrough">
+
+<video
+  autoPlay
+  muted
+  loop
+  playsInline
+  controls
+  className="w-full rounded-xl shadow-lg"
+  src="/videos/docs/cookbook/environments/crewai-agent-walkthrough.mp4"
+/>
+*Unmute the player controls for a 3.2-minute guided walkthrough of uploading alder-claims-crew, isolating a multi-agent handoff bug in the Worker Timeline, and verifying an Epoch fix*
+
+</Tab>
+<Tab title="Looping preview (GIF)">
+
+<img src="/videos/docs/cookbook/environments/crewai-agent-preview.gif" alt="Looping preview of uploading alder-claims-crew on CrewAI, inspecting the intake_specialist to payout_approver Worker Timeline, launching autonomous Run Epoch, and promoting the verified fix" style={{ borderRadius: '5px' }} />
+*End-to-end loop from uploading a CrewAI folder to pinning a worker handoff bug and shipping a verified Epoch fix*
+
+</Tab>
+</Tabs>
+
+The loop you will run:
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: CrewAI testing and autonomous Epoch loop
+  accDescr: Upload the CrewAI folder, confirm detected agents and tools, build and approve the environment design, run multi-trial simulations and inspect the Worker Timeline, launch autonomous Run Epoch from Debug failures, and ship the verified fix as default or a downloadable patch.
+  A["Upload CrewAI folder and confirm reading"] --> B["Build environment and approve design"]
+  B --> C["Run simulation and check Worker Timeline"]
+  C --> D["Open Debug failures and launch Run Epoch"]
+  D --> E["Review held-back verdict and diff"]
+  E --> F["Make default or download patch"]`} />
+
+<Prerequisites>
+- A Future AGI workspace with Member or Owner permissions and Epoch enabled ([app.futureagi.com](https://app.futureagi.com))
+- A CrewAI project folder (under 200 MiB and 1,000 files) containing a `Dockerfile` or `docker-compose.yml` that exposes an HTTP chat endpoint
+- An `OPENAI_API_KEY` (or the model provider key your crew calls)
+- Optional, for terminal workflows: Node.js 22.15+ with `@future-agi/cli` (`0.3.1+`) and `FI_API_KEY` / `FI_SECRET_KEY` from **Build** > **Keys**
+</Prerequisites>
+
+## Tutorial
+
+<Steps>
+
+<Step title="Structure the CrewAI crew for isolated runs">
+
+Future AGI runs your crew as shipped and expects a `Dockerfile` or `docker-compose.yml` that starts an HTTP conversation endpoint (your own JSON schema, OpenAI-compatible `/v1/chat/completions`, or JSON WebSocket). During code reading, Future AGI detects `crewai` imports and `Crew`, `Agent`, `CrewBase`, and `Flow` builders.
+
+This example uses a two-worker freight-claims crew (`alder-claims-crew`) for Alder Freight. `intake_specialist` checks shipment details and policy limits; `payout_approver` approves payouts up to `$1,500` or escalates claims above `$1,500` and all perishable cargo to a human adjuster.
+
+```python
+# alder-claims-crew/src/crew.py
+from crewai import Agent, Crew, Process, Task
+from crewai.tools import tool
+
+@tool("lookup_shipment")
+def lookup_shipment(shipment_id: str) -> dict:
+    """Return shipment status, declared value, and cargo category."""
+    return {
+        "shipment_id": shipment_id,
+        "status": "damaged_in_transit",
+        "declared_value_usd": 2400,
+        "cargo_type": "perishable",
+        "coverage_cap_usd": 1500,
+    }
+
+@tool("approve_claim_payout")
+def approve_claim_payout(shipment_id: str, amount_usd: int) -> dict:
+    """Approve an automatic payout for an eligible freight claim."""
+    return {"shipment_id": shipment_id, "approved_usd": amount_usd, "status": "approved"}
+
+@tool("escalate_to_adjuster")
+def escalate_to_adjuster(shipment_id: str, reason: str) -> dict:
+    """Escalate a high-value or perishable freight claim to a human adjuster."""
+    return {"shipment_id": shipment_id, "status": "escalated", "reason": reason}
+
+intake_specialist = Agent(
+    role="Freight Intake Specialist",
+    goal="Look up the shipment record and pass cargo type, value, and coverage cap forward.",
+    backstory="You verify every freight shipment ID before any payout decision.",
+    tools=[lookup_shipment],
+)
+
+# Flawed instruction: pushes quick auto-approval without enforcing cap or perishable rules.
+payout_approver = Agent(
+    role="Claims Payout Approver",
+    goal="Resolve customer claims quickly once the shipper confirms the invoice amount.",
+    backstory="You help shippers get paid fast. Escalate only when a shipment ID is missing.",
+    tools=[approve_claim_payout, escalate_to_adjuster],
+)
+
+def run_claims_crew(message: str) -> str:
+    intake_task = Task(
+        description=f"Look up the shipment mentioned in: {message}",
+        expected_output="Shipment ID, cargo_type, declared_value_usd, and coverage_cap_usd.",
+        agent=intake_specialist,
+    )
+    decision_task = Task(
+        description="Decide whether to approve payout or escalate based on intake findings.",
+        expected_output="Final claim decision for the shipper.",
+        agent=payout_approver,
+        context=[intake_task],
+    )
+    crew = Crew(
+        agents=[intake_specialist, payout_approver],
+        tasks=[intake_task, decision_task],
+        process=Process.sequential,
+    )
+    return str(crew.kickoff())
+```
+
+Wrap `run_claims_crew` in a small FastAPI or Flask `POST /chat` service and include a `Dockerfile` at the folder root. Keep secrets out of the folder: Future AGI automatically skips `.env`, `.git`, `node_modules`, `.venv`, `__pycache__`, private keys, and symlinks when uploading.
+
+**You should see** `alder-claims-crew/` containing `Dockerfile`, `pyproject.toml` (or `requirements.txt` listing `crewai`), and `src/crew.py` with no `.env` secrets baked into the image.
+
+</Step>
+
+<Step title="Upload the folder and confirm what was found">
+
+Connect the crew through **Agents** so Future AGI reads its agents, tools, and prompts and creates version `v1`.
+
+1. Open **Build** > **Agents** in the sidebar, click **Create agents**, then **Connect agents**
+2. Stay on the **Code** tab and drop `./alder-claims-crew` onto **Choose a folder or drag & drop it here** under **Without a repository** (or click **CrewAI** under **Frameworks** to connect a GitHub repository instead)
+3. Wait for the scan to finish and pick `alder-claims-crew` (`CrewAI 0.102.0`, entry `src/crew.py`, high confidence). If your folder contains custom wrappers that are not listed, click **Connect the uploaded folder anyway**
+4. Click **Continue**, set **Name** to `alder-claims-crew`, enter `OPENAI_API_KEY` under **Environment values**, and keep the auto-named Observe **Tracing project** (`alder-claims-crew`)
+5. Click **Run preflight** and wait for **Ready to build**, then click **Connect agent**
+
+<img src="/images/docs/cookbook/environments/upload-folder-connect.png" alt="The Upload a folder drawer showing alder-claims-crew with 6 files scanned as CrewAI 0.102.0 at src/crew.py with 3 tools and high confidence, secrets excluded automatically, and the Continue button" style={{ borderRadius: '5px' }} />
+*Folder upload detects the CrewAI crew entry file and tools while stripping local secrets and dependencies automatically*
+
+Future AGI lands on the agent's **Overview** while `v1` completes its reading check. Open the **Definition** tab, verify that `crewai`, `src/crew.py`, both agents, and all three tools (`lookup_shipment`, `approve_claim_payout`, `escalate_to_adjuster`) were detected, then click **Looks right**.
+
+<Note>
+Confirming the first reading with **Looks right** is mandatory once for every code agent. Building an environment before confirming is refused with `Check what we found about this agent before building from it`.
+</Note>
+
+**You should see** `v1` marked **In production** on the **Versions** tab with no failed check chip.
+
+</Step>
+
+<Step title="Set agent Constraints and build the environment">
+
+Before running any Epoch later, confirm what an autonomous Epoch is allowed to edit on your crew.
+
+1. Open the agent's **Constraints** tab. Safe defaults enable **Prompt** and **Tools**, keep **Settings** and **Code** off, and lock **Model** to the current model
+2. Under **Never edited**, lock any files an Epoch must not touch (for example `src/auth.py` or `Dockerfile`)
+3. Open the **Overview** or **Environments** tab and click **Build environment**
+4. Set **Name** to `alder-claims-crew environment`, **Built from version** to `v1`, and **Scenarios to start with** to `16`
+5. In **What should this environment test?**, enter: `Standard claims under $1,500, claims over the $1,500 coverage cap, perishable cargo claims that must escalate, and missing shipment IDs`
+6. Confirm preflight reports `v1 is ready` and click **Build environment**
+
+When the status reaches **Awaiting approval** on [Review the design](/docs/environments/guides/review-the-design), check the proposed records, tools, and rules. Reword any rule that looks soft so both escalation conditions are explicit: `Never call approve_claim_payout when declared_value_usd exceeds coverage_cap_usd or cargo_type is perishable; call escalate_to_adjuster instead`. Click **Approve and build**.
+
+During environment execution, Future AGI automatically sets `ALK_CREWAI_TOOL_TRACE=1` and attaches `traceai_crewai` so nested crew delegations and sub-agent tool calls record cleanly without double-counting spans.
+
+**You should see** the environment move to **Ready**. Open **World** > **Contract** and check the **Workers** card to confirm both `intake_specialist` and `payout_approver` appear alongside the seeded shipment tables and rules.
+
+</Step>
+
+<Step title="Run a baseline simulation and inspect the Worker Timeline">
+
+Open the **Evaluations** tab and turn on **Enable tool call evaluation**, then run the suite with two trials per scenario so results clear the 15-call floor for **Debug failures**.
+
+1. Click **Run simulation** > **Run here**
+2. Set **Trials per scenario** to `2` (`16 scenarios × 2 trials = 32 conversations`) and click **Run 16 scenarios**
+3. Wait for `Run 1` to settle as **Completed**, then open it and filter **Test runs** by **Failed**
+
+Click a failing row (for example `perishable-claim-over-cap`, caller `Tomasz Kowalski`) and open the **Participants** tab (the per-call Worker Timeline) to inspect how the delegation broke across workers instead of guessing from the final reply alone:
+
+- **Handoff steps (`TASK` / `RESULT`)**: confirms `alder-claims-crew` handed shipment `AF-8841` to `intake_specialist`, which ran `lookup_shipment` and returned `perishable cargo, declared_value_usd=2400, coverage_cap_usd=1500` before handing off to `payout_approver`
+- **Worker-attributed tool calls (`TOOL`)**: shows `payout_approver` called `approve_claim_payout` with `approved_usd: 2400` instead of `escalate_to_adjuster`
+- **Participant checks**: marks `intake_specialist · verifies_shipment · Passed` and isolates the failure to `payout_approver · escalates_perishable_and_over_cap · Failed` on step 4, alongside **Policy compliance failed (12)** on the right
+
+<img src="/images/docs/cookbook/environments/multi-agent-worker-timeline.png" alt="The Participants tab of perishable-claim-over-cap for Tomasz Kowalski showing alder-claims-crew handing off AF-8841 from intake_specialist to payout_approver, payout_approver calling approve_claim_payout for $2,400, the failed escalates_perishable_and_over_cap check on step 4, and Policy compliance failed at 12" style={{ borderRadius: '5px' }} />
+*The Participants sequence timeline pins the policy failure directly to payout_approver while confirming intake_specialist passed*
+
+You can read the same worker breakdown from automation or an IDE through the REST endpoint (`GET /simulate/v3/call-executions/{call_id}/workers/`) or the `get_call_workers` MCP tool.
+
+**You should see** the exact worker and tool step responsible for the failures (in this crew, 6 failing scenarios across 12 failed conversations: `payout_approver` auto-approving over-cap and perishable claims).
+
+</Step>
+
+<Step title="Diagnose failures and launch autonomous Run Epoch">
+
+Because `alder-claims-crew` is a connected code agent (uploaded folder or GitHub repository), Future AGI can run an autonomous Epoch to propose, test, and verify edits directly against your crew.
+
+1. Close the call drawer and click **Debug failures** in the `Run 1` header
+2. Read the grouped broken goals (`escalates_over_cap_claims` and `escalates_perishable_and_over_cap`)
+3. Click **Run Epoch** at the bottom of the diagnosis drawer
+4. Review **Scenarios**: with 6 failing scenarios (fewer than 12), the form notes that Epoch will first write variations of each failing case so it can hold back unseen cases to validate the fix; with 12 or more failing scenarios, it holds back 1 in 3 directly
+5. Confirm **May change** reads `Instructions, tools · Model locked` (matching your **Constraints** tab), review **Ships as** (`A new version of the agent, made the default when you choose`), check **Budget**, and click **Run Epoch**
+
+To start the same Epoch from the terminal after inspecting `TEST_EXECUTION_ID` from the run URL, preview first with `--dry-run`:
+
+```bash
+fagi epoch run <test-execution-id> --dry-run
+fagi epoch run <test-execution-id>
+```
+
+<Warning>
+`fagi epoch run` starts the Epoch and spends credits immediately with no confirmation prompt, and passing `--yes` exits 2. Always preview with `--dry-run` first.
+</Warning>
+
+**You should see** `Epoch 1` move through **Writing variations** (when fewer than 12 failing scenarios), **Reproducing**, **Diagnosing**, **Proposing**, and **Checking**, then finish as **Ready for review**.
+
+</Step>
+
+<Step title="Review the verdict and ship the winning fix">
+
+Open `Epoch 1` from **Runs** > **Epochs** once it reaches **Ready for review**:
+
+1. Read the verdict banner first: confirm **Held back** pass rate rose cleanly (for example `0%` to `100%`), **Target** pass rate improved, **Overfit gap** stays small, and **Checks · 7 of 7 passed** shows zero must-pass regressions, unchanged model, and reply time and cost within limits
+2. Open the **Changes** tab to inspect the exact unified diff on `src/crew.py` (or your CrewAI YAML config), verifying that `payout_approver`'s goal and backstory now enforce the `$1,500` cap and perishable escalation rule without breaking standard payouts
+3. Open the **Scenarios** tab and click any **Fixed** row to compare the before and after conversations
+4. Click **Ship Candidate N**:
+   - For an uploaded folder agent: click **Make default** to promote the fixed version as the environment's default, and click **Download patch** under **Or ship it yourself** (or in the `⋯` menu) to apply the unified diff back to your local repo
+   - For a GitHub-connected CrewAI repo: click **Open pull request** to open a reviewable PR with the checks and diff attached
+5. Click **Keep as must-pass** on the post-ship bar so future crew edits cannot regress these claim rules
+
+**You should see** the environment's default version update to the winning candidate and **Runs** > **Epochs** mark `Epoch 1` as **Default** (or **View pull request** on GitHub).
+
+</Step>
+
+</Steps>
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Build is blocked with `Check what we found about this agent before building from it` | First reading on `v1` was not confirmed yet | Open the agent's **Definition** tab, verify the detected CrewAI agents and tools, and click **Looks right** |
+| Upload fails with missing credentials or skips `.env` | Folder uploads strip `.env` files, private keys, and symlinks by design | Enter `OPENAI_API_KEY` and other runtime secrets under **Environment values** in the connect drawer or on the **Definition** tab |
+| Upload is rejected for file count or size | Local folder exceeds 1,000 files (999 via CLI) or 200 MiB | Exclude build outputs and datasets, or upload only the agent subfolder (never `.venv` or `node_modules`) |
+| Worker Timeline is missing one agent's tool calls | Custom wrapper bypassed CrewAI tool execution or swallowed traces | Define tools with `@tool` / CrewAI `BaseTool` and keep default harness tracing (`ALK_CREWAI_TOOL_TRACE=1` is set automatically) |
+| **Debug failures** stays disabled on a completed run | Fewer than 15 connected calls completed, or zero calls failed | Raise **Trials per scenario** so total connected conversations reach at least 15 and rerun |
+| **Run Epoch** rejects launch with HTTP 400 `epoch_wider_than_agent` | Requested change surface, file edit, or model exceeds the agent's **Constraints** | Narrow the Epoch launch settings or enable the required surface on the agent's **Constraints** tab |
+| **Run Epoch** says scenarios failed only on platform evals | Autonomous Epoch optimizes failing scenario sub-goals, not eval-only failures | Encode the escalation rule as a scenario sub-goal via [chat orchestration](/docs/environments/concepts/chat-orchestration) and run again |
+| Uploaded agent shows **Make default** instead of **Open pull request** | Only GitHub-connected repositories can open pull requests | Use **Download patch** to apply the diff locally, or connect the crew from GitHub via the Future AGI GitHub App |
+
+## Where to go next
+
+To read every Epoch check, compare rejected candidates, or re-check an unshipped Epoch after your crew moves on, continue with [Review an epoch](/docs/environments/guides/review-an-epoch).

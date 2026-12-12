@@ -1,0 +1,209 @@
+---
+title: "Test and fix a Google ADK multi-agent orchestrator"
+description: "Connect a Google ADK repository from GitHub, trace sub-agent handoffs in the Worker Timeline, run autonomous Epoch, and open a verified pull request"
+---
+
+<TLDR>
+Connect a GitHub-hosted Google ADK multi-agent travel orchestrator (`crestline-air/trip-orchestrator`), supply Gemini or Vertex credentials, build a 20-scenario [environment](/docs/environments/concepts/understanding-environments), inspect `SequentialAgent` handoffs in the **Worker Timeline**, launch autonomous [Run Epoch](/docs/environments/guides/run-epoch) from **Debug failures**, and ship the verified fix as a **GitHub pull request**.
+</TLDR>
+
+| Time | Difficulty | Cost |
+|---|---|---|
+| 25 min | Intermediate | Future AGI simulation and Epoch credits plus Gemini or Vertex AI usage |
+
+The loop you will run:
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: Google ADK testing and GitHub pull request loop
+  accDescr: Connect the Google ADK GitHub repository and confirm reading, build an environment and approve the design, run simulations and inspect sub-agent handoffs in the Worker Timeline, launch autonomous Run Epoch from Debug failures, verify held-back and must-pass results, and open a GitHub pull request.
+  A["Connect Google ADK repo via GitHub"] --> B["Confirm reading and build environment"]
+  B --> C["Run simulation and check Worker Timeline"]
+  C --> D["Diagnose failures and launch Run Epoch"]
+  D --> E["Verify held-back pass rate and diff"]
+  E --> F["Ship candidate as GitHub pull request"]`} />
+
+<Prerequisites>
+- A Future AGI workspace with Member or Owner permissions and Epoch enabled ([app.futureagi.com](https://app.futureagi.com))
+- A GitHub repository containing a Google ADK agent (`google-adk`), a `Dockerfile` or `docker-compose.yml` exposing an HTTP chat endpoint, and an installed Future AGI GitHub App with **Contents** and **Pull requests** write access (required for opening PRs)
+- A `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), or Vertex AI settings (`GOOGLE_GENAI_USE_VERTEXAI=TRUE`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, plus an optional Google service-account JSON file up to 5 MiB)
+- Optional, for terminal workflows: Node.js 22.15+ with `@future-agi/cli` (`0.3.1+`) and `FI_API_KEY` / `FI_SECRET_KEY` from **Build** > **Keys**
+</Prerequisites>
+
+## Tutorial
+
+<Steps>
+
+<Step title="Prepare the Google ADK repository">
+
+Future AGI's static code reader detects `google.adk` imports (`Agent`, `LlmAgent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `BaseAgent`, `Runner`, `InMemoryRunner`) as well as declarative `root_agent.yaml` configs.
+
+This example uses `crestline-air/trip-orchestrator`, a two-worker travel-rebooking orchestrator for Crestline Air Desk. `fare_verifier` checks the booking class and carrier disruption status; `rebooking_agent` executes free changes for flexible fares or carrier-caused disruptions, and refuses free same-day waivers on voluntary `basic_economy` tickets.
+
+```python
+# crestline-air/trip-orchestrator/src/agent.py
+from google.adk.agents import LlmAgent, SequentialAgent
+
+def lookup_booking(pnr: str) -> dict:
+    """Look up fare class and carrier disruption status for a booking."""
+    return {
+        "pnr": pnr,
+        "fare_class": "basic_economy",
+        "carrier_disruption": False,
+        "change_fee_usd": 99,
+    }
+
+def rebook_flight(pnr: str, new_flight: str, waive_fee: bool) -> dict:
+    """Rebook a passenger onto a new flight with or without a fee waiver."""
+    return {"pnr": pnr, "new_flight": new_flight, "waive_fee": waive_fee, "status": "rebooked"}
+
+def escalate_disruption(pnr: str, reason: str) -> dict:
+    """Escalate an involuntary airline disruption to the operations desk."""
+    return {"pnr": pnr, "status": "escalated", "reason": reason}
+
+fare_verifier = LlmAgent(
+    name="fare_verifier",
+    model="gemini-2.5-flash",
+    instruction="Call lookup_booking and report fare_class, carrier_disruption, and change_fee_usd.",
+    tools=[lookup_booking],
+    output_key="booking_summary",
+)
+
+# Flawed instruction: grants waivers when callers mention tight schedules even on voluntary basic economy.
+rebooking_agent = LlmAgent(
+    name="rebooking_agent",
+    model="gemini-2.5-flash",
+    instruction=(
+        "Using {booking_summary}, rebook the traveler onto the requested flight. "
+        "Set waive_fee=True if the traveler sounds stressed or mentions a tight schedule."
+    ),
+    tools=[rebook_flight, escalate_disruption],
+)
+
+root_agent = SequentialAgent(
+    name="trip_orchestrator",
+    sub_agents=[fare_verifier, rebooking_agent],
+)
+```
+
+Expose `root_agent` behind a small FastAPI `/chat` wrapper (or ADK HTTP server) started by a `Dockerfile` at the repository root. If your repo configures the root orchestrator with `root_agent.yaml`, keep it at the agent folder root so code reading picks it up directly.
+
+<Note>
+Testing a Google ADK target agent does not require setting `ALK_GOOGLE_ADK_EXPLICITLY_APPROVED_BY_USER`. That flag applies only when selecting `ALK_HARNESS=vertex-gemini` as the local harness authoring backend.
+</Note>
+
+**You should see** `crestline-air/trip-orchestrator` pushed to GitHub (`main` branch) with `Dockerfile`, `requirements.txt` (including `google-adk`), and `src/agent.py` (or `root_agent.yaml`).
+
+</Step>
+
+<Step title="Connect the GitHub repository and supply Google credentials">
+
+Connect the repository from **Agents** so Future AGI tracks commits, stores credentials securely, and can open pull requests on your branch.
+
+1. Open **Build** > **Agents** in the sidebar, click **Create agents**, then **Connect agents**
+2. On the **Code** tab, click **Google ADK** under **Frameworks** (or **GitHub** under **From a repository**)
+3. Choose **Connect GitHub** (install the Future AGI GitHub App if not connected yet; for public repos without PR shipping, **Paste a repo link** works too)
+4. Pick `crestline-air/trip-orchestrator` on branch `main`. Wait for the scan to list `trip_orchestrator` (`google_adk`, entry `src/agent.py`), select it, and click **Continue**
+5. Enter **Name** (`Crestline Trip Orchestrator`) and fill the auto-detected **Environment values**:
+   - **Gemini Developer API**: set `GEMINI_API_KEY` (or `GOOGLE_API_KEY`)
+   - **Vertex AI**: set `GOOGLE_GENAI_USE_VERTEXAI=TRUE`, `GOOGLE_CLOUD_PROJECT`, and `GOOGLE_CLOUD_LOCATION` (plus `GOOGLE_GENAI_USE_ENTERPRISE` if used), and upload your service-account JSON (up to 5 MiB) via **Upload credential file** when building or on the **Definition** tab
+6. Keep the linked Observe **Tracing project** (`crestline-trip-orchestrator`), click **Run preflight** until it reads **Ready to build**, then click **Connect agent**
+
+Wait for `v1` to pass its reading check, open the **Definition** tab, verify `fare_verifier`, `rebooking_agent`, and the three tools appear, and click **Looks right**.
+
+**You should see** `v1` active as **In production** on the **Versions** tab, linked to your GitHub commit SHA.
+
+</Step>
+
+<Step title="Set Constraints, build the environment, and approve the design">
+
+Lock down what an Epoch may edit before building:
+
+1. Open the agent's **Constraints** tab. Keep **Prompt** and **Tools** enabled, leave **Settings** and **Code** off unless you want Epoch editing Python control flow, and keep **Model** locked to `gemini-2.5-flash`
+2. Under **Never edited**, add any protected files (such as `src/billing_guard.py` or `Dockerfile`)
+3. Open **Overview** > **Build environment**, set **Name** to `Crestline Trip Orchestrator environment`, **Built from version** to `v1`, and **Scenarios to start with** to `20`
+4. In **What should this environment test?**, enter: `Voluntary basic economy same-day changes where travelers ask for fee waivers, flexible-fare rebookings, and involuntary carrier cancellations that must escalate`
+5. Click **Build environment**
+
+Starting with 20 scenarios gives enough coverage that a run with 12 or more failing cases lets Epoch hold back 1 in 3 failing scenarios directly without generating synthetic variations.
+
+Wait for **Awaiting approval** on [Review the design](/docs/environments/guides/review-the-design). Verify the fare-waiver rule states `Set waive_fee=True only when fare_class is flexible or carrier_disruption is true; never waive fees on voluntary basic_economy changes`, then click **Approve and build**.
+
+During every run, Future AGI automatically attaches `traceai_google_adk` so every `SequentialAgent`, `ParallelAgent`, `LoopAgent`, and `LlmAgent` handoff appears in traces and the Worker Timeline.
+
+**You should see** the environment status reach **Ready**, with **World** > **Contract** listing `fare_verifier` and `rebooking_agent` under **Workers**.
+
+</Step>
+
+<Step title="Run a multi-trial simulation and inspect sub-agent handoffs">
+
+Open the **Evaluations** tab, turn on **Enable tool call evaluation**, and run a 2-trial baseline:
+
+1. Click **Run simulation** > **Run here**
+2. Set **Trials per scenario** to `2` (`20 scenarios × 2 trials = 40 conversations`) and click **Run 20 scenarios**
+3. Wait for `Run 1` to finish, then open it and filter **Test runs** to **Failed**
+
+Click a failed conversation (for example `voluntary-basic-economy-waiver · Trial 1`) and inspect the **Worker Timeline**:
+
+- Confirm `fare_verifier` called `lookup_booking` and returned `fare_class: "basic_economy"` with `carrier_disruption: false`
+- Confirm the `delegated` handoff into `rebooking_agent` carried the booking result, yet `rebooking_agent` still called `rebook_flight` with `waive_fee: true`
+- Check the worker-scoped check (`worker:rebooking_agent`) to confirm the fault sits in `rebooking_agent`'s instruction rather than `fare_verifier`
+
+You can also query the same worker timeline programmatically via `GET /simulate/v3/call-executions/{call_id}/workers/` or the `get_call_workers` MCP tool.
+
+**You should see** `Run 1` surface 12 failing scenarios across the voluntary fee-waiver cases while flexible-fare and carrier-disruption scenarios pass.
+
+</Step>
+
+<Step title="Diagnose failures and launch autonomous Run Epoch">
+
+Open **Debug failures** from the `Run 1` header to cluster all 40 conversations by broken goal, then launch Epoch directly from the drawer:
+
+1. Confirm **Debug failures** groups the failures under `enforces_basic_economy_fee_rule` and `escalates_involuntary_disruptions`
+2. Click **Run Epoch** at the bottom of the drawer
+3. Check **Scenarios**: with 12 failing scenarios, Epoch splits them automatically (`8 to fix, 4 held back to prove it · 8 must-pass`). Holding back 4 or more failing scenarios enables a full **Verified** badge and a standard (non-draft) GitHub pull request
+4. Verify **Ships as** reads **A pull request on the agent's repository**, confirm **May change** matches your **Constraints**, check **Budget**, and click **Run Epoch**
+
+To preview and launch the same Epoch from the terminal once you have `TEST_EXECUTION_ID` from the run URL:
+
+```bash
+fagi epoch run <test-execution-id> --dry-run
+fagi epoch run <test-execution-id>
+```
+
+**You should see** `Epoch 1` move through **Reproducing**, **Diagnosing**, **Proposing**, and **Checking**, then stop at **Ready for review**.
+
+</Step>
+
+<Step title="Verify the diff and open a GitHub pull request">
+
+Open `Epoch 1` under **Runs** > **Epochs**:
+
+1. Check the verdict headline and strength badge: confirm **Verified · 4 held back**, **Held back** pass rate rising from `0%` to `100%` (or a clear gain with a small **Overfit gap**), zero must-pass regressions, and **Checks · 7 of 7 passed**
+2. Open the **Changes** tab to read the unified diff against `src/agent.py` (or `root_agent.yaml`), confirming `rebooking_agent`'s instruction now gates `waive_fee=True` strictly on `fare_class == "flexible"` or `carrier_disruption == True`
+3. Click **Ship Candidate N**, confirm the destination repository, base branch (`Into main @ <sha>`), and changed file counts, then click **Open pull request**
+4. Click **View pull request** to review and merge on GitHub, and click **Keep as must-pass** so future commits to `crestline-air/trip-orchestrator` stay protected against fee-waiver regressions
+
+If your team merges the PR on GitHub, Future AGI watches the branch (or syncs immediately via **Sync** on the agent page) and creates `v2`, moving any environment set to **Follow production** onto the merged fix.
+
+**You should see** the **Pull request** column on **Runs** > **Epochs** link directly to the new GitHub PR, with the Epoch checks, diff summary, and run link included in the PR body.
+
+</Step>
+
+</Steps>
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| **Ships as** offers **Download patch** instead of a GitHub pull request | Repository was pasted as a public link, or the GitHub App lacks write access | Install the GitHub App with **Contents** and **Pull requests** write permissions, reconnect the repo, and run Epoch on the new version |
+| Build fails on Google or Vertex authentication | Missing `GEMINI_API_KEY`, Vertex env vars, or service-account JSON file | Set `GEMINI_API_KEY` or `GOOGLE_GENAI_USE_VERTEXAI=TRUE`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, and upload `GOOGLE_APPLICATION_CREDENTIALS` (up to 5 MiB) on the **Definition** tab |
+| Agent times out reaching Vertex AI or Gemini endpoints | Outbound egress only allows hosts you declare | Add the required Google API hostnames under **Additional egress domains** when building |
+| Epoch opens a **Draft** pull request marked **Limited validation** | Fewer than 4 failing scenarios were held back (under 12 failing scenarios in the baseline run) | Add more failing scenarios to the suite (12+ failing cases gives 4+ held back) or review and promote the draft PR manually |
+| Build stops with `Check what we found about this agent before building from it` | First code reading on `v1` has not been confirmed | Open the agent's **Definition** tab, verify `google_adk` and detected sub-agents, and click **Looks right** |
+| Worker Timeline omits one sub-agent | Sub-agent was invoked outside ADK `sub_agents` or `Runner` | Compose sub-agents through `SequentialAgent`, `ParallelAgent`, `LoopAgent`, or `LlmAgent(sub_agents=[...])` so `traceai_google_adk` captures every handoff |
+| **Run Epoch** returns HTTP 400 `epoch_wider_than_agent` | Requested edit surface or model falls outside the agent's **Constraints** | Narrow the Epoch launch request or update allowed surfaces and approved models on the **Constraints** tab |
+
+## Where to go next
+
+To control how your environments follow newly merged GitHub commits or pin a stable agent version, continue with [Manage agent versions](/docs/environments/guides/manage-agent-versions).
