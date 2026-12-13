@@ -56,9 +56,9 @@ Please skim these — they save back-and-forth in review:
 ```text
 1. Fork the repo (external) or pull the latest `dev` (internal)
 2. Create a branch:  git checkout -b docs/your-change
-3. Make your changes, preview locally with `pnpm dev`
-4. Check for broken links:  pnpm audit-links
-5. Confirm the site builds:  pnpm build
+3. Make your changes, preview locally with `npm run dev`
+4. Check for broken links:  npm run audit-links
+5. Confirm the site builds:  npm run build
 6. Push and open a PR against `dev`
 7. A maintainer reviews; once approved, changes flow `dev` → `main` → live site
 ```
@@ -69,7 +69,7 @@ Merging to `main` triggers an automated deploy to [docs.futureagi.com](https://d
 
 ## Quick start (local setup)
 
-**Prerequisites:** Node.js 18+ and `pnpm`.
+**Prerequisites:** Node.js 20+ and `npm` (pinned to `npm@10.8.2` in `package.json`).
 
 ```bash
 # Clone
@@ -77,10 +77,10 @@ git clone https://github.com/future-agi/docs.git
 cd docs
 
 # Install
-pnpm install
+npm ci
 
 # Run dev server at http://localhost:4321
-pnpm dev
+npm run dev
 ```
 
 ### Create a new page
@@ -88,7 +88,7 @@ pnpm dev
 The scaffold script creates the MDX file and wires it into the sidebar in one step:
 
 ```bash
-pnpm new-doc docs/evaluation/my-eval "My Custom Eval"
+npm run new-doc docs/evaluation/my-eval "My Custom Eval"
 ```
 
 See [WRITING_DOCS.md](./WRITING_DOCS.md) for the full authoring reference — components, navigation, frontmatter, images, and common pitfalls.
@@ -97,11 +97,11 @@ See [WRITING_DOCS.md](./WRITING_DOCS.md) for the full authoring reference — co
 
 | Command | What it does |
 |---|---|
-| `pnpm dev` | Start dev server with hot reload |
-| `pnpm build` | Production build + Pagefind search index |
-| `pnpm preview` | Serve the production build locally |
-| `pnpm new-doc <path> [title]` | Scaffold a new doc page |
-| `pnpm audit-links` | Check for broken internal links |
+| `npm run dev` | Start dev server with hot reload |
+| `npm run build` | Production build + Pagefind search index |
+| `npm run preview` | Serve the production build locally |
+| `npm run new-doc <path> [title]` | Scaffold a new doc page |
+| `npm run audit-links` | Check for broken internal links |
 
 ---
 

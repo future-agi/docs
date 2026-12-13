@@ -174,7 +174,7 @@ Temporal runs the platform's background work: evaluations, optimizations, schedu
 
 ### Standalone
 
-Standalone runs a Temporal dev server on SQLite inside the `app` container, without its web UI, and the worker runs inside the API process. It polls every queue except the simulation runner's, with these slots per queue:
+Standalone runs a Temporal dev server on SQLite inside the `app` container, without its web UI, and the worker runs inside the API process. It polls every queue except `simulation_runner`, with these slots per queue:
 
 | Key | Default | What it sets |
 |---|---|---|
@@ -207,7 +207,7 @@ TEMPORAL_ALL_QUEUES=false
 | `worker-agent-compass` | `agent_compass` | `TEMPORAL_COMPASS_MAX_ACTIVITIES`, `TEMPORAL_COMPASS_MAX_WORKFLOWS` | 50, 50 |
 | `worker-simulation-runner` | `simulation_runner` | `ALK_RUNNER_MAX_CONCURRENCY`, `TEMPORAL_SIMRUNNER_MAX_WORKFLOWS` | 4, 8 |
 
-`worker-simulation-runner` runs its own image, `futureagi/future-agi-simulation-runner`, for hosted voice simulations, and `workers` and `all` always start it. That image is `linux/amd64` only: on an arm64 host, such as Apple Silicon or AWS Graviton, Docker runs it under emulation, which on Linux needs `qemu-user-static`. See [Per-queue workers](/docs/self-hosting/configuration/profiles#per-queue-workers).
+`worker-simulation-runner` runs its own image, `futureagi/future-agi-simulation-runner`, for hosted RL environment runs, and `workers` and `all` always start it. That image is `linux/amd64` only: on an arm64 host, such as Apple Silicon or AWS Graviton, Docker runs it under emulation, which on Linux needs `qemu-user-static`. See [Per-queue workers](/docs/self-hosting/configuration/profiles#per-queue-workers).
 
 The `observability` or `all` profile adds the Temporal UI on [http://localhost:8085](http://localhost:8085) (`TEMPORAL_UI_PORT`) and the `temporal-admin-tools` container. The Temporal UI has no sign-in: see the warning under [PeerDB replication](/docs/self-hosting/configuration/system#peerdb-replication).
 
@@ -219,21 +219,21 @@ The `observability` or `all` profile adds the Temporal UI on [http://localhost:8
 
 On self-hosted Enterprise deployments that admit organizations to Omega surfaces (`console`, `studio`, `deployments`, `sandboxes`, `hub`) via the `omega_rollout` management command, bootstrap two separate active accounts before granting operator authority:
 
-1. **Create the approving superuser and the staff operator.** `omega_rollout grant-operator` requires `--by` to name an existing active superuser, `--email` to name a **different** active user who belongs to an organization and has `is_staff=True`, and `--reason` to record the audit justification. Running `omega_rollout allow` requires the acting operator to hold `is_staff=True` and the `omega_rollout.operate_rollout` permission granted by step 2. Create both accounts directly with the shell-free `create_user --superuser` and `create_user --staff` management flags:
+1. **Create the approving superuser and the staff operator.** `omega_rollout grant-operator` requires `--by` to name an existing active superuser, `--email` to name a **different** active user who belongs to an organization and has `is_staff=True`, and `--reason` to record the audit justification. On Standalone, `manage.py shell` is disabled during mutation-free startup, so create both accounts with `create_user` and pipe each password. The `create_user` command accepts `--email`, `--name` and a password prompt; pass `--superuser --staff` for the approver and `--staff` for the operator:
 
    ```bash
-   docker compose exec app python manage.py create_user \
+   printf '%s\n' "$APPROVER_PASSWORD" | docker compose exec -T app python manage.py create_user \
      --email approver@example.com \
      --name "Rollout Approver" \
-     --superuser
+     --superuser --staff
 
-   docker compose exec app python manage.py create_user \
+   printf '%s\n' "$OPERATOR_PASSWORD" | docker compose exec -T app python manage.py create_user \
      --email operator@example.com \
      --name "Rollout Operator" \
      --staff
    ```
 
-   Use `backend` in place of `app` on Distributed Compose, or `kubectl -n futureagi exec deploy/futureagi-backend -c backend --` on Helm.
+   Use `backend` in place of `app` on Distributed Compose, or run the same commands in the Helm backend pod.
 
 2. **Grant the rollout operator role (`omega_rollout.operate_rollout`).**
 
@@ -244,18 +244,20 @@ On self-hosted Enterprise deployments that admit organizations to Omega surfaces
      --reason "Bootstrap initial self-hosted rollout operator"
    ```
 
-3. **Resolve the exact organization ID through the owner's membership by email.** Every `create_user` run creates an `Organization` whose display name defaults to the email domain, so multiple organizations can share the same display name. You can copy the organization UUID from **Settings → Organization** in the web UI, or resolve it via `accounts.models.organization_membership.OrganizationMembership` by owner email:
+3. **Resolve the exact organization ID through the owner's membership by email.** Every `create_user` run creates an `Organization` whose display name defaults to the email domain, so multiple organizations can share the same display name. Copy the organization UUID from **Settings → Organization** in the web UI, or resolve the owner's organization with this read-only query. It uses the default `PG_USER=futureagi` and `PG_DB=futureagi`; replace those values if you changed them. Do not use a mutation-free Standalone app shell:
 
    ```bash
-   docker compose exec app python manage.py shell -c "
-   from accounts.models.organization_membership import OrganizationMembership
-   memberships = OrganizationMembership.objects.select_related('organization', 'user').filter(
-       user__email='owner@example.com'
-   ).order_by('organization_id')
-   for m in memberships:
-       print(m.organization.id, m.organization.name, m.role)
-   "
+   docker compose exec -T postgres psql -X -U futureagi -d futureagi -c "
+   SELECT m.organization_id, m.role
+   FROM accounts_organization_membership AS m
+   JOIN accounts_user AS u ON u.id = m.user_id
+   WHERE lower(u.email) = lower('owner@example.com')
+     AND u.is_active AND m.is_active
+     AND (m.level = 15 OR (m.level IS NULL AND m.role = 'Owner'))
+   ORDER BY m.organization_id;"
    ```
+
+   If it returns more than one row, stop and verify the target organization with its owner; never select the first result.
 
 4. **Admit the organization to each surface with `--org`, `--actor`, and `--reason`.**
 

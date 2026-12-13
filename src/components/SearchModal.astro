@@ -9,7 +9,7 @@
 <!-- Search Modal Overlay -->
 <div id="search-modal" class="search-modal-overlay" style="display: none;">
   <div class="search-modal-backdrop"></div>
-  <div class="search-modal-container">
+  <div class="search-modal-container" role="dialog" aria-modal="true" aria-label="Search the docs">
     <div class="search-modal-content">
       <!-- Search Input -->
       <div class="search-header">
@@ -20,32 +20,71 @@
           type="text"
           id="search-input"
           class="search-input"
-          placeholder="Search docs..."
+          placeholder="Search the docs..."
+          aria-label="Search the docs"
           autocomplete="off"
+          role="combobox"
+          aria-expanded="false"
+          aria-controls="search-results"
+          aria-autocomplete="list"
         />
         <kbd class="search-kbd">ESC</kbd>
       </div>
 
+      <!-- Scope: everything, guides, or the API reference (with language chips) -->
+      <div class="search-scope" role="group" aria-label="Search scope">
+        <button type="button" data-scope="all" aria-pressed="true">All</button>
+        <button type="button" data-scope="docs" aria-pressed="false">Docs</button>
+        <button type="button" data-scope="reference" aria-pressed="false">Reference</button>
+        <span class="sep" aria-hidden="true" data-ref-chips hidden></span>
+        <button type="button" data-lang="TypeScript" aria-pressed="false" data-ref-chips hidden>TypeScript</button>
+        <button type="button" data-lang="Python" aria-pressed="false" data-ref-chips hidden>Python</button>
+        <button type="button" data-lang="CLI" aria-pressed="false" data-ref-chips hidden>CLI</button>
+        <button type="button" data-lang="REST" aria-pressed="false" data-ref-chips hidden>REST</button>
+        <button type="button" data-lang="MCP" aria-pressed="false" data-ref-chips hidden>MCP</button>
+      </div>
+
       <!-- Results -->
-      <div id="search-results" class="search-results"></div>
+      <div id="search-results" class="search-results" role="listbox" aria-label="Search results"></div>
 
       <!-- AI Suggestions -->
       <div class="search-footer">
+        <p class="search-keys" aria-hidden="true"><kbd>↑</kbd> <kbd>↓</kbd> to navigate · <kbd>↵</kbd> to open · <kbd>esc</kbd> to close</p>
         <div class="search-ai-suggestions" id="ai-suggestions"></div>
       </div>
     </div>
   </div>
 </div>
 
+<!-- The identifier ranker: a bundled module (one cached file for every page), not inline, so the page HTML stays small. -->
+<script>
+import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
+(window as any).__refRank = { rankSymbols, unpackIndex };
+</script>
+
 <script is:inline>
 (function() {
   var pagefind = null;
-  var pagefindFailed = false; // set once Pagefind can't load or search; later queries use the fallback
-  var fallbackPages = null; // JSON fallback for dev mode, or when the Pagefind index is broken
-  var fallbackPromise = null;
+  var pagefindPromise = null;
+  var scope = 'all';
+  var refLang = '';
+  var symbolIndex = null;
+  var fallbackPages = null; // JSON fallback for dev mode
   var debounceTimer = null;
-  var searchSeq = 0; // only the most recent query may render results
+  var searchSeq = 0; // the latest query; a slower, older search never redraws over it
   var activeIndex = -1;
+  var releaseSearchFocus = null;
+  var returnFocusTo = null; // the control that opened the modal
+  // Safari does not focus a button on click, so a mouse opener leaves focus on <body>: remember the
+  // control the pointer last pressed, and give focus back to it when search closes.
+  // (Kept on window: this script can run again after a client-side navigation, the listener once.)
+  if (!window.__fagiSearchPress) {
+    window.__fagiSearchPress = true;
+    document.addEventListener('pointerdown', function(e) {
+      var el = e.target && e.target.closest ? e.target.closest('button, a[href], [role="button"]') : null;
+      window.__fagiLastPress = { el: el, t: Date.now() }; // el null: a press on no control
+    }, true);
+  }
 
   function escapeHtml(text) {
     var div = document.createElement('div');
@@ -64,18 +103,31 @@
     return escaped;
   }
 
+  // The first AI suggestion reads as a question (recheck: "How do I use list datasets?"): a task that starts
+  // with a verb is asked as it is ("How do I list datasets?"), a name in code ("createOmega", "list_datasets",
+  // "omega eval") as "How do I use …?", and a topic as "How do I work with …?".
+  var TASK_VERBS = /^(add|build|call|compare|configure|connect|create|debug|delete|deploy|detect|download|evaluate|export|find|get|import|install|list|log|monitor|optimize|read|remove|run|search|send|set|start|stop|test|trace|track|update|upload|write)$/i;
+  function howDoI(q) {
+    var words = q.split(/\s+/);
+    var code = /[_.\/()`]|[a-z][A-Z]|^-|\s-/.test(q) || /^omega\b/i.test(q);
+    if (!code && words.length > 1 && TASK_VERBS.test(words[0])) return 'How do I ' + words[0].toLowerCase() + ' ' + words.slice(1).join(' ') + '?';
+    if (code || words.length === 1) return 'How do I use ' + q + '?';
+    return 'How do I work with ' + q + '?';
+  }
+
   // Contextual AI suggestions based on search query
   function getAiSuggestions(query) {
     if (!query || !query.trim()) {
       return [
-        { q: 'How do I get started with FutureAGI?', label: 'Get started with FutureAGI' },
+        { q: 'How do I get started with Future AGI?', label: 'Get started with Future AGI' },
         { q: 'What evaluations are available?', label: 'Explore available evaluations' },
         { q: 'How do I set up tracing?', label: 'Set up LLM tracing' },
       ];
     }
     var q = query.trim();
+    var ask = howDoI(q);
     return [
-      { q: 'How do I set up ' + q + '?', label: 'How do I set up ' + q + '?' },
+      { q: ask, label: ask },
       { q: 'Explain ' + q + ' and show me a code example', label: 'Explain ' + q + ' with code' },
       { q: "I couldn't find what I need about " + q + ". Can you help?", label: "Didn't find it? Ask AI about " + q },
     ];
@@ -109,34 +161,94 @@
     });
   }
 
-  // Every caller awaits the same fetch, so a query typed while it loads
-  // doesn't render "No results" against an empty list.
-  function loadFallback() {
-    if (!fallbackPromise) {
-      fallbackPromise = fetch('/search-data.json')
-        .then(function(resp) { return resp.json(); })
-        .then(function(pages) { fallbackPages = pages; })
-        .catch(function() { fallbackPages = []; fallbackPromise = null; });
+  // Symbol indexes, one per interface (/reference/-/search/<lang>.json), each
+  // loaded the first time it is needed and kept for the page's life.
+  var LANGS = ['typescript', 'python', 'cli', 'rest', 'mcp'];
+  var LANG_ID = { TypeScript: 'typescript', Python: 'python', CLI: 'cli', REST: 'rest', MCP: 'mcp' };
+  var LANG_NAME = { typescript: 'TypeScript', python: 'Python', cli: 'CLI', rest: 'REST', mcp: 'MCP' };
+  var KIND_TOKEN = { class: 'class', dataclass: 'class', 'pydantic-model': 'class', exception: 'class', interface: 'interface', protocol: 'interface', 'typed-dict': 'interface', function: 'function', 'module-function': 'function', method: 'function', type: 'type', enum: 'enum', command: 'command', tool: 'tool', schema: 'interface' };
+  var KIND_LABEL = { 'module-function': 'function', 'typed-dict': 'TypedDict', 'pydantic-model': 'model', operation: 'endpoint', variable: 'constant' };
+  var indexes = {};
+  function loadIndex(lang) {
+    if (!indexes[lang]) {
+      indexes[lang] = fetch('/reference/-/search/' + lang + '.json')
+        .then(function(r) { return r.ok ? r.json() : { rows: [], base: '/reference' }; })
+        .then(function(j) { return window.__refRank && window.__refRank.unpackIndex ? window.__refRank.unpackIndex(j) : j; })
+        .catch(function() { return { rows: [], base: '/reference' }; });
     }
-    return fallbackPromise;
+    return indexes[lang];
+  }
+  function pageLang() {
+    var m = location.pathname.match(/^\/reference\/(typescript|python|cli|rest|mcp)(\/|$)/);
+    return m ? m[1] : '';
+  }
+  function loadSymbols() { var l = pageLang(); return l ? loadIndex(l) : Promise.resolve(null); }
+  function rowHtml(r, base) {
+    var rest = r[1] === 'operation';
+    var name = rest && r[7] ? r[7] : r[0];
+    // Show the package once, then its relative module path in the breadcrumb.
+    var mod = r[6] && r[6].indexOf(r[2] + '/') === 0 ? r[6].slice(r[2].length + 1) : r[6];
+    var crumb = r[2] + (mod && !rest ? ' \u203a ' + mod : '');
+    return '<a href="' + escapeHtml(base + r[4]) + '" class="result-item result-symbol">' +
+      '<span class="result-ident">' + (rest ? '<span class="result-method" data-m="' + escapeHtml((r[6] || '').split(' ')[0].toLowerCase()) + '">' + escapeHtml((r[6] || '').split(' ')[0]) + '</span>' : '<span class="result-kind" data-kind="' + (KIND_TOKEN[r[1]] || 'constant') + '">' + escapeHtml(KIND_LABEL[r[1]] || r[1]) + '</span>') +
+      '<span class="result-title result-mono">' + escapeHtml(name) + '</span></span>' +
+      '<span class="result-breadcrumb result-mono">' + escapeHtml(rest ? (r[6] || '') : crumb) + '</span>' +
+      (r[5] ? '<span class="result-excerpt">' + escapeHtml(r[5]) + '</span>' : '') + '</a>';
+  }
+  async function identifierHtml(query) {
+    if (scope === 'docs' || !window.__refRank) return '';
+    var q = query.trim();
+    var active = refLang ? [LANG_ID[refLang]] : (scope === 'reference' || pageLang() ? LANGS : ['typescript', 'python']);
+    var loaded = await Promise.all(active.map(loadIndex));
+    var rows = [].concat.apply([], loaded.map(function(x) { return x.rows; }));
+    var hits = window.__refRank.rankSymbols(rows, q, { limit: 8 });
+    var base = (loaded[0] && loaded[0].base) || '/reference';
+    if (hits.length) return '<div class="results-count">Symbols</div>' + hits.map(function(r) { return rowHtml(r, base); }).join('');
+    if (!refLang || scope !== 'reference') return '';
+    // No match in the chosen interface: count the others and offer to switch.
+    var others = LANGS.filter(function(l) { return l !== LANG_ID[refLang]; });
+    // An interface whose best hit is named by the query ('omega eval' is a CLI command) wins over one with more loose matches.
+    var lq = q.toLowerCase();
+    var counts = await Promise.all(others.map(function(l) { return loadIndex(l).then(function(x) { var h = window.__refRank.rankSymbols(x.rows, q, { limit: 50 }); var top = h[0] && String(h[0][0]).toLowerCase(); return [l, h.length, top === lq ? 2 : top && top.indexOf(lq) === 0 ? 1 : 0]; }); }));
+    var best = counts.filter(function(c) { return c[1] > 0; }).sort(function(a, b) { return b[2] - a[2] || b[1] - a[1]; })[0];
+    if (!best) return '';
+    return '<div class="results-count">Symbols</div><button type="button" class="result-item result-hint" data-switch-lang="' + LANG_NAME[best[0]] + '">No match in ' + escapeHtml(refLang) + ' \u00b7 ' + best[1] + (best[1] === 50 ? '+' : '') + ' match' + (best[1] === 1 ? '' : 'es') + ' in ' + LANG_NAME[best[0]] + ' \u2192</button>';
+  }
+
+  function pagefindOptions() {
+    if (scope === 'reference') {
+      var f = { section: 'Reference' };
+      if (refLang) f.language = refLang;
+      return { filters: f };
+    }
+    if (scope === 'docs') return { filters: { none: { section: 'Reference' } } };
+    return {};
   }
 
   async function initPagefind() {
-    if (pagefindFailed) { await loadFallback(); return null; }
     if (pagefind) return pagefind;
-    try {
-      var pf = await import('/pagefind/pagefind.js');
-      await pf.options({ excerptLength: 20 });
-      await pf.init();
-      pagefind = pf;
-      return pagefind;
-    } catch (e) {
-      // Pagefind not available (dev mode) — load JSON fallback
-      console.warn('Pagefind not available, using fallback search');
-      pagefindFailed = true;
-      await loadFallback();
-      return null;
-    }
+    if (pagefindPromise) return pagefindPromise;
+    pagefindPromise = (async function() {
+      try {
+        var mod = await import('/pagefind/pagefind.js');
+        await mod.options({ excerptLength: 20 });
+        await mod.init();
+        pagefind = mod;
+        return pagefind;
+      } catch (e) {
+        // Pagefind not available (dev mode) — load JSON fallback
+        console.warn('Pagefind not available, using fallback search');
+        pagefindPromise = null;
+        if (!fallbackPages) {
+          try {
+            var resp = await fetch('/search-data.json');
+            fallbackPages = await resp.json();
+          } catch (e2) { fallbackPages = []; }
+        }
+        return null;
+      }
+    })();
+    return pagefindPromise;
   }
 
   // Fallback search for dev mode (searches title + description + headings)
@@ -146,7 +258,7 @@
     var results = [];
     for (var i = 0; i < fallbackPages.length; i++) {
       var p = fallbackPages[i];
-      var hay = (p.title + ' ' + (p.description || '') + ' ' + (p.headings || []).join(' ') + ' ' + p.group + ' ' + p.tab + ' ' + p.href).toLowerCase();
+      var hay = (p.title + ' ' + (p.description || '') + ' ' + (p.headings || []).join(' ') + ' ' + p.group + ' ' + p.tab + ' ' + (p.item || '') + ' ' + p.href).toLowerCase();
       var allMatch = true;
       for (var j = 0; j < terms.length; j++) {
         if (hay.indexOf(terms[j]) === -1) { allMatch = false; break; }
@@ -177,30 +289,91 @@
 
     function getItems() { return resultsEl.querySelectorAll('.result-item'); }
 
-    function setActive(index) {
+    // The input is a combobox over the results list: each row is an option, the active one is
+    // announced through aria-activedescendant, and the first row is active as soon as results show,
+    // so Enter opens it without a first arrow press.
+    function setActive(index, scroll) {
       var items = getItems();
-      if (items.length === 0) return;
-      items.forEach(function(el) { el.classList.remove('result-active'); });
+      if (items.length === 0) { input.removeAttribute('aria-activedescendant'); return; }
+      items.forEach(function(el, i) {
+        el.classList.remove('result-active');
+        el.setAttribute('role', 'option');
+        el.setAttribute('aria-selected', 'false');
+        if (!el.id) el.id = 'search-opt-' + i;
+      });
       if (index < 0) index = items.length - 1;
       if (index >= items.length) index = 0;
       activeIndex = index;
       items[activeIndex].classList.add('result-active');
-      items[activeIndex].scrollIntoView({ block: 'nearest' });
+      items[activeIndex].setAttribute('aria-selected', 'true');
+      input.setAttribute('aria-activedescendant', items[activeIndex].id);
+      if (scroll !== false) items[activeIndex].scrollIntoView({ block: 'nearest' });
+    }
+    function rendered() {
+      var n = getItems().length;
+      for (var c = resultsEl.firstElementChild; c; c = c.nextElementSibling) if (!c.classList.contains('result-item')) c.setAttribute('role', 'presentation');
+      input.setAttribute('aria-expanded', n ? 'true' : 'false');
+      if (n) setActive(0, false); else { activeIndex = -1; input.removeAttribute('aria-activedescendant'); }
+    }
+    // Rows added later (infinite scroll) become options too.
+    if (!resultsEl._optObserver && 'MutationObserver' in window) {
+      resultsEl._optObserver = new MutationObserver(function() {
+        getItems().forEach(function(el, i) { if (!el.getAttribute('role')) { el.setAttribute('role', 'option'); el.setAttribute('aria-selected', 'false'); if (!el.id) el.id = 'search-opt-' + i; } });
+      });
+      resultsEl._optObserver.observe(resultsEl, { childList: true });
     }
 
-    window.openSearchModal = function() {
+    function setScope(next, lang) {
+      scope = next;
+      modal.querySelectorAll('[data-scope]').forEach(function(x) { x.setAttribute('aria-pressed', x.getAttribute('data-scope') === scope ? 'true' : 'false'); });
+      var showChips = scope === 'reference';
+      modal.querySelectorAll('[data-ref-chips]').forEach(function(x) { x.hidden = !showChips; });
+      var what = showChips ? 'Search the reference' : 'Search the docs';
+      input.setAttribute('placeholder', what + '...');
+      input.setAttribute('aria-label', what);
+      var dlg = modal.querySelector('[role=dialog]');
+      if (dlg) dlg.setAttribute('aria-label', what);
+      refLang = showChips ? (lang || '') : '';
+      modal.querySelectorAll('[data-lang]').forEach(function(x) { x.setAttribute('aria-pressed', x.getAttribute('data-lang') === refLang ? 'true' : 'false'); });
+    }
+    // opts: { query, scope: 'all' | 'docs' | 'reference', lang: 'TypeScript' | ... }.
+    // On /reference pages search opens in Reference scope with the page's interface.
+    window.openSearchModal = function(opts) {
+      opts = opts && typeof opts === 'object' && !(opts instanceof Event) ? opts : {};
       var m = document.getElementById('search-modal');
       var i = document.getElementById('search-input');
       if (m) {
+        var fresh = m.style.display !== 'flex';
+        if (fresh) {
+          var a = document.activeElement;
+          var press = window.__fagiLastPress;
+          returnFocusTo = a && a !== document.body ? a : (press && press.el && Date.now() - press.t < 1500 ? press.el : null);
+        }
+        if (window.__closeDrawer) {
+          if (document.documentElement.classList.contains('drawer-open')) returnFocusTo = document.getElementById('mobile-menu-button');
+          window.__closeDrawer(false);
+        }
         m.style.display = 'flex';
+        if (fresh && window.__containDocsFocus) releaseSearchFocus = window.__containDocsFocus([m]);
         document.body.style.overflow = 'hidden';
         initPagefind();
-        setTimeout(function() { if (i) i.focus(); }, 50);
-        updateAiSuggestions('');
+        var pl = pageLang();
+        if (opts.scope) setScope(opts.scope, opts.lang);
+        else if (fresh && /^\/reference(\/|$)/.test(location.pathname)) setScope('reference', pl ? LANG_NAME[pl] : '');
+        loadSymbols();
+        // Focus the box now, so keys typed the moment search opens land in it (launch review r3: with
+        // only the 50 ms timer, a quick reader's first letters were lost). The timer stays as a second
+        // try for a layout that is still settling, unless the reader has moved within the modal.
+        if (i) i.focus();
+        setTimeout(function() { if (i && m.style.display === 'flex' && !m.contains(document.activeElement)) i.focus(); }, 50);
+        if (opts.query && i) { i.value = opts.query; doSearch(opts.query); }
+        else updateAiSuggestions('');
       }
     };
 
-    window.closeSearchModal = function() {
+    window.closeSearchModal = function(returnFocus) {
+      if (releaseSearchFocus) { releaseSearchFocus(); releaseSearchFocus = null; }
+      searchSeq++; // a search still in flight must not draw into the closed modal
       var m = document.getElementById('search-modal');
       var i = document.getElementById('search-input');
       var r = document.getElementById('search-results');
@@ -208,7 +381,63 @@
       if (i) i.value = '';
       if (r) r.innerHTML = '';
       activeIndex = -1;
+      if (i) { i.setAttribute('aria-expanded', 'false'); i.removeAttribute('aria-activedescendant'); }
+      // Give focus back to the control that opened search.
+      var back = returnFocusTo;
+      returnFocusTo = null;
+      if (returnFocus !== false && back && back !== document.body && typeof back.focus === 'function' && document.contains(back)) {
+        back.focus();
+        // The header has two search buttons, one per layout. In WebKit with a classic scrollbar a
+        // window of about 1024 px changes layout when the modal hides the scrollbar and again when
+        // it comes back, so the button that opened search can be hidden for a moment: once the
+        // layout settles, focus whichever of the two is shown.
+        var pair = [document.getElementById('search-button'), document.getElementById('mobile-search-btn'), document.getElementById('mobile-menu-button')];
+        if (pair.indexOf(back) !== -1) {
+          var closedAt = Date.now();
+          var closedOn = location.href;
+          var settle = function() {
+            if (location.href !== closedOn) return; // closed by picking a result: the page has moved on
+            var press = window.__fagiLastPress;
+            if (press && press.t > closedAt) return; // the reader has clicked since
+            if (m && m.style.display === 'flex') return; // search is open again
+            // Focus is lost while it is on <body>, on a hidden element, or still in the closed modal.
+            var a = document.activeElement;
+            if (a && a !== document.body && a.getClientRects().length > 0 && !(m && m.contains(a))) return;
+            var shown = pair.filter(function(el) { return el && el.getClientRects().length > 0; })[0];
+            if (shown) shown.focus();
+          };
+          [80, 400, 1200].forEach(function(t) { setTimeout(settle, t); });
+        }
+      }
     };
+
+    modal.querySelectorAll('[data-scope]').forEach(function(b) {
+      if (b._scopeBound) return;
+      b._scopeBound = true;
+      b.addEventListener('click', function() {
+        setScope(b.getAttribute('data-scope'), refLang);
+        doSearch(input.value); input.focus();
+      });
+    });
+    if (!resultsEl._hintBound) {
+      resultsEl._hintBound = true;
+      resultsEl.addEventListener('click', function(e) {
+        var t = e.target.closest ? e.target.closest('[data-switch-lang]') : null;
+        if (!t) return;
+        setScope('reference', t.getAttribute('data-switch-lang'));
+        doSearch(input.value); input.focus();
+      });
+    }
+    modal.querySelectorAll('[data-lang]').forEach(function(b) {
+      if (b._langBound) return;
+      b._langBound = true;
+      b.addEventListener('click', function() {
+        var on = b.getAttribute('aria-pressed') !== 'true';
+        refLang = on ? b.getAttribute('data-lang') : '';
+        modal.querySelectorAll('[data-lang]').forEach(function(x) { x.setAttribute('aria-pressed', x === b && on ? 'true' : 'false'); });
+        doSearch(input.value); input.focus();
+      });
+    });
 
     if (backdrop && !backdrop._listener) {
       backdrop._listener = true;
@@ -221,7 +450,13 @@
       input.addEventListener('input', function(e) {
         clearTimeout(debounceTimer);
         activeIndex = -1;
-        debounceTimer = setTimeout(function() { doSearch(e.target.value); }, 150);
+        var q = e.target.value;
+        var seq = ++searchSeq;
+        // Symbol rows on this keystroke: ranking an index already in memory takes a
+        // few milliseconds (spec 3.6 S7: keystroke to results under 100 ms). The page
+        // search (Pagefind) is debounced and redraws the list with both.
+        showSymbols(q, seq);
+        debounceTimer = setTimeout(function() { doSearch(q, seq); }, 150);
       });
 
       input.addEventListener('keydown', function(e) {
@@ -234,9 +469,13 @@
           setActive(activeIndex - 1);
         } else if (e.key === 'Enter') {
           e.preventDefault();
+          if (activeIndex < 0 && items.length) activeIndex = 0;
           if (activeIndex >= 0 && activeIndex < items.length) {
+            if (items[activeIndex].tagName === 'BUTTON') { items[activeIndex].click(); return; }
+            // Read the target first: closing resets activeIndex and clears the list.
+            var href = items[activeIndex].getAttribute('href');
             window.closeSearchModal();
-            window.location.href = items[activeIndex].getAttribute('href');
+            if (href) window.location.href = href;
           }
         } else if (e.key === 'Escape') {
           window.closeSearchModal();
@@ -253,92 +492,182 @@
       '</a>';
     }
 
+    // Lifecycle breadcrumb ("Test › Evaluation") from the page's pagefind meta,
+    // falling back to the URL path for pages without it (e.g. the landing page).
+    // A reference page carries its own language and package breadcrumb, rather than a URL-derived label.
+    function resultBreadcrumb(item, url) {
+      var m = item.meta || {};
+      if (m.lifecycle) return m.section && m.section !== m.lifecycle ? m.lifecycle + ' › ' + m.section : m.lifecycle;
+      if (m.crumb) return m.crumb === 'Reference' ? m.crumb : 'Reference › ' + m.crumb;
+      return buildBreadcrumb(url);
+    }
+
+    // Title matching for the re-rank: lower-case words, plural "s" dropped.
+    function titleWords(text) {
+      return String(text || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(function(w) {
+        return w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w;
+      });
+    }
+    // 0: the title is the query (or "<query> Overview"); 1: it starts with the
+    // query; 2: it contains every query word; 3: a long query (a pasted error)
+    // contains most of the title's words; 4: anything else.
+    function titleTier(title, q) {
+      var t = titleWords(String(title || '').split(' | ')[0]);
+      if (!q.length || !t.length) return 4;
+      var tj = t.join(' '), qj = q.join(' ');
+      if (tj === qj || tj === qj + ' overview') return 0;
+      if (tj.indexOf(qj + ' ') === 0) return 1;
+      if (q.every(function(w) { return t.indexOf(w) !== -1; })) return 2;
+      if (q.length >= 4 && t.length >= 2) {
+        var hits = t.filter(function(w) { return q.indexOf(w) !== -1; }).length;
+        if (hits >= 2 && hits / t.length >= 2 / 3) return 3;
+      }
+      return 4;
+    }
+
+    // Words a URL lower-cases: "Cli" and "Typescript" read as "CLI" and "TypeScript".
+    var CRUMB_WORDS = { cli: 'CLI', mcp: 'MCP', rest: 'REST', api: 'API', sdk: 'SDK', llm: 'LLM', ai: 'AI', typescript: 'TypeScript', javascript: 'JavaScript' };
     function buildBreadcrumb(url) {
       var pathParts = url.replace(/\/$/, '').split('/').filter(Boolean);
       return pathParts.slice(0, -1).map(function(p) {
-        return p.replace(/-/g, ' ').replace(/\b\w/g, function(c) { return c.toUpperCase(); });
+        return p.split('-').map(function(w) { return CRUMB_WORDS[w] || w.replace(/^\w/, function(c) { return c.toUpperCase(); }); }).join(' ');
       }).join(' › ');
     }
 
-    async function doSearch(query) {
-      var seq = ++searchSeq;
-      updateAiSuggestions(query);
-
-      // Drop the previous query's infinite-scroll handler
+    // The symbol rows alone, before the page search answers (the input handler).
+    async function showSymbols(query, seq) {
+      if (!query || !query.trim() || scope === 'docs') return;
+      var html = await identifierHtml(query);
+      if (!html || seq !== searchSeq) return;
       resultsEl.onscroll = null;
+      resultsEl.innerHTML = html;
+      rendered();
+    }
+
+    async function doSearch(query, seq) {
+      if (seq === undefined) seq = ++searchSeq;
+      var stale = function() { return seq !== searchSeq; };
+      updateAiSuggestions(query);
+      resultsEl.onscroll = null; // the previous query's infinite scroll
 
       if (!query || !query.trim()) {
         resultsEl.innerHTML = '';
+        rendered();
         return;
+      }
+      // Dev mode has no Pagefind index, so the fallback below searches the guides only.
+      if (!pagefind && !fallbackPages) {
+        if (!resultsEl.querySelector('.result-item')) {
+          resultsEl.innerHTML = '<div class="search-loading" role="status" aria-live="polite">Loading search index\u2026</div>';
+        } else if (!resultsEl.querySelector('.search-loading')) {
+          resultsEl.insertAdjacentHTML('beforeend', '<div class="search-loading" role="status" aria-live="polite">Loading search index\u2026</div>');
+        }
       }
 
       var pf = await initPagefind();
-      if (seq !== searchSeq) return;
+      if (stale()) return;
 
       // --- Pagefind mode (production) ---
       if (pf) {
         try {
-          var search = await pf.search(query.trim());
-          if (seq !== searchSeq) return;
+          // Pagefind 1.4 splits index chunks alphabetically on raw tokens, so a word
+          // whose English Snowball stem sorts earlier (e.g. "memory" -> "memori",
+          // "policy" -> "polici", "summary" -> "summari") can land in the preceding
+          // chunk. Preload those stem prefixes so multi-word queries like
+          // "memory dreaming" always load the stemmed chunk before searching.
+          if (typeof pf.preload === 'function') {
+            var stemHints = query.trim().split(/[\s-]+/).reduce(function(acc, w) {
+              var clean = w.toLowerCase().replace(/[^a-z0-9]/g, '');
+              if (clean.length >= 2) acc.push(clean);
+              if (clean.length >= 4 && clean.endsWith('y')) acc.push(clean.slice(0, -1) + 'i');
+              if (clean.length >= 6 && clean.endsWith('ing')) acc.push(clean.slice(0, -3));
+              if (clean.length >= 5 && clean.endsWith('ed')) acc.push(clean.slice(0, -2));
+              return acc;
+            }, []);
+            if (stemHints.length) await pf.preload(stemHints.join(' '));
+          }
+          var cleanTerm = query.trim().replace(/[^a-zA-Z0-9_\s./:-]+/g, ' ').trim();
+          var search = cleanTerm ? await pf.search(query.trim(), pagefindOptions()) : { results: [] };
+          var identHtml = await identifierHtml(query);
+          if (stale()) return;
 
-          if (!search.results || search.results.length === 0) {
+          if (!search || !search.results || search.results.length === 0) {
+            if (identHtml) { resultsEl.innerHTML = identHtml; rendered(); return; }
             resultsEl.innerHTML = '<div class="no-results">' +
               '<div class="no-results-text">No results for "<strong>' + escapeHtml(query) + '</strong>"</div>' +
               '<div class="no-results-hint">Try different keywords or ask the AI assistant below</div>' +
             '</div>';
+            rendered();
             return;
           }
 
-          var toLoad = search.results.slice(0, 20);
-          var loaded = await Promise.all(toLoad.map(function(r) { return r.data(); }));
-          if (seq !== searchSeq) return;
+          // Pagefind ranks by term frequency, so a product's overview page often
+          // sits below pages that merely mention the product. Re-rank the top
+          // results by how well their title matches the query, keeping
+          // Pagefind's order within each tier. Cap HEAD at 12 so initial results
+          // render rapidly without blocking on 50 parallel fragment fetches.
+          var HEAD = 12;
+          var headData = await Promise.all(search.results.slice(0, HEAD).map(function(r) { return r.data(); }));
+          if (stale()) return;
+          var q = titleWords(query);
+          var ranked = headData
+            .map(function(item, i) { return { item: item, i: i, tier: titleTier(item.meta && item.meta.title, q) }; })
+            .sort(function(a, b) { return a.tier - b.tier || a.i - b.i; })
+            .map(function(x) { return x.item; });
+          var rest = search.results.slice(HEAD);
 
-          var html = '<div class="results-count">' + search.results.length + ' result' + (search.results.length > 1 ? 's' : '') + '</div>';
-          html += loaded.map(function(item) {
-            var url = item.url || '';
-            var title = item.meta && item.meta.title ? item.meta.title : 'Untitled';
-            return renderResultItem(url, escapeHtml(buildBreadcrumb(url)), escapeHtml(title), item.excerpt || '');
-          }).join('');
+          var renderItems = function(items) {
+            return items.map(function(item) {
+              var url = item.url || '';
+              var title = item.meta && item.meta.title ? item.meta.title : 'Untitled';
+              return renderResultItem(url, escapeHtml(resultBreadcrumb(item, url)), escapeHtml(title), item.excerpt || '');
+            }).join('');
+          };
 
+          var cap = scope === 'reference' && identHtml ? 5 : HEAD;
+          var html = identHtml + '<div class="results-count">' + (identHtml ? 'Docs' : search.results.length + ' result' + (search.results.length > 1 ? 's' : '')) + '</div>';
+          html += renderItems(ranked.slice(0, cap));
           resultsEl.innerHTML = html;
 
-          // Infinite scroll for remaining results
-          if (search.results.length > 20) {
-            var loadedCount = 20;
-            var allSearchResults = search.results;
-            resultsEl.onscroll = async function() {
-              if (loadedCount >= allSearchResults.length) return;
-              if (resultsEl.scrollTop + resultsEl.clientHeight >= resultsEl.scrollHeight - 80) {
-                var nextBatch = allSearchResults.slice(loadedCount, loadedCount + 20);
-                var nextLoaded = await Promise.all(nextBatch.map(function(r) { return r.data(); }));
-                if (seq !== searchSeq) return;
-                loadedCount += nextBatch.length;
-                var moreHtml = nextLoaded.map(function(item) {
-                  var url = item.url || '';
-                  var title = item.meta && item.meta.title ? item.meta.title : 'Untitled';
-                  return renderResultItem(url, escapeHtml(buildBreadcrumb(url)), escapeHtml(title), item.excerpt || '');
-                }).join('');
-                resultsEl.insertAdjacentHTML('beforeend', moreHtml);
+          // Infinite scroll for the remaining results: the rest of the re-ranked
+          // head first, then Pagefind's order.
+          var shown = cap;
+          var loading = false;
+          var onScroll = async function() {
+            if (loading || shown >= search.results.length) return;
+            if (resultsEl.scrollTop + resultsEl.clientHeight < resultsEl.scrollHeight - 80) return;
+            loading = true;
+            try {
+              var batch;
+              if (shown < ranked.length) {
+                batch = ranked.slice(shown, shown + 20);
+              } else {
+                var from = shown - ranked.length;
+                batch = await Promise.all(rest.slice(from, from + 20).map(function(r) { return r.data(); }));
               }
-            };
-          }
+              // A newer query replaced this handler while the batch loaded: drop it.
+              if (!batch.length || resultsEl.onscroll !== onScroll) return;
+              shown += batch.length;
+              resultsEl.insertAdjacentHTML('beforeend', renderItems(batch));
+            } finally {
+              loading = false;
+            }
+          };
+          resultsEl.onscroll = onScroll;
 
-          activeIndex = -1;
-          return;
+          rendered();
         } catch (e) {
-          // The index can be broken while init() still succeeds (for example a
-          // deploy that left pagefind-entry.json naming a missing index). Fall
-          // back to the title search rather than a dead-end error.
-          console.error('Pagefind search error, using fallback search:', e);
-          pagefind = null;
-          pagefindFailed = true;
-          await loadFallback();
-          if (seq !== searchSeq) return;
+          console.error('Pagefind search error:', e);
+          resultsEl.innerHTML = '<div class="no-results">Search error — try again</div>';
         }
+        return;
       }
 
-      // --- Fallback mode (dev, or broken index) — search titles + descriptions + headings ---
+      // --- Fallback mode (dev) — search titles + descriptions + headings ---
+      var identDev = await identifierHtml(query);
+      if (stale()) return;
       var results = fallbackSearch(query);
+      if (identDev && scope === 'reference') { resultsEl.innerHTML = identDev; rendered(); return; }
       var terms = query.trim().toLowerCase().split(/\s+/).filter(function(t) { return t; });
 
       if (results.length === 0) {
@@ -349,16 +678,18 @@
         return;
       }
 
-      var html = '<div class="results-count">' + results.length + ' result' + (results.length > 1 ? 's' : '') + '</div>';
+      var html = identDev + '<div class="results-count">' + results.length + ' result' + (results.length > 1 ? 's' : '') + '</div>';
       html += results.slice(0, 30).map(function(r) {
         var p = r.page;
-        var breadcrumb = escapeHtml(p.tab) + ' › ' + escapeHtml(p.group);
+        var breadcrumb = p.item
+          ? escapeHtml(p.item) + ' › ' + escapeHtml(p.tab) + (p.group && p.group !== p.tab ? ' › ' + escapeHtml(p.group) : '')
+          : escapeHtml(p.tab) + ' › ' + escapeHtml(p.group);
         var desc = p.description ? highlight(p.description, terms) : '';
         return renderResultItem(p.href, breadcrumb, highlight(p.title, terms), desc);
       }).join('');
 
       resultsEl.innerHTML = html;
-      activeIndex = -1;
+      rendered();
     }
 
     if (!window._escListener) {
@@ -366,18 +697,43 @@
       document.addEventListener('keydown', function(e) {
         var m = document.getElementById('search-modal');
         if (e.key === 'Escape' && m && m.style.display === 'flex') {
+          // Consume this press before restoring the underlying overlay's boundary.
+          e.preventDefault();
+          e.stopImmediatePropagation();
           window.closeSearchModal();
         }
       });
     }
   }
 
+  document.addEventListener('astro:before-swap', function() { if (window.closeSearchModal) window.closeSearchModal(false); });
   setupSearch();
   document.addEventListener('astro:page-load', setupSearch);
 })();
 </script>
 
 <style is:global>
+  /* Scope buttons (All, Docs, Reference, and the Reference language chips). The modal is on every
+     page, so its rules live here, never in a section stylesheet (scripts/tools/shared-styles-check.mjs). */
+  .search-scope { display: flex; flex-wrap: wrap; gap: 0.375rem; padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border-default); }
+  .search-scope button { font-size: 0.75rem; padding: 0.25rem 0.625rem; border-radius: 999px; border: 1px solid var(--color-border-default); background: transparent; color: var(--color-text-secondary); cursor: pointer; }
+  .search-scope button[aria-pressed=true] { background: var(--color-text-primary); color: var(--color-bg-primary); border-color: var(--color-text-primary); }
+  .search-scope button:focus-visible { outline: 2px solid var(--color-border-bright); outline-offset: 1px; }
+  .search-scope .sep { width: 1px; background: var(--color-border-default); margin: 0 0.25rem; }
+  /* Symbol rows (reference search): kind chip coloured by kind, mono name and breadcrumb. */
+  .result-symbol .result-ident { display: flex; gap: 0.5rem; align-items: center; min-width: 0; }
+  .result-mono { font-family: var(--font-mono); overflow-wrap: anywhere; }
+  .result-symbol .result-breadcrumb.result-mono { font-size: 0.75rem; }
+  .result-kind, .result-method { font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.02em; border-radius: 4px; padding: 0 0.35rem; flex-shrink: 0; border: 1px solid currentColor; color: var(--color-text-tertiary); }
+  .result-kind[data-kind="class"] { color: #c4b5fd; } .result-kind[data-kind="interface"] { color: #93c5fd; } .result-kind[data-kind="function"] { color: #86efac; }
+  .result-kind[data-kind="type"] { color: #5eead4; } .result-kind[data-kind="enum"] { color: #fcd34d; } .result-kind[data-kind="command"] { color: #f9a8d4; } .result-kind[data-kind="tool"] { color: #f0abfc; }
+  .result-method[data-m="get"] { color: #86efac; } .result-method[data-m="post"] { color: #93c5fd; } .result-method[data-m="put"], .result-method[data-m="patch"] { color: #fcd34d; } .result-method[data-m="delete"] { color: #fca5a5; }
+  html[data-theme="light"] .result-kind[data-kind="class"] { color: #6d28d9; } html[data-theme="light"] .result-kind[data-kind="interface"] { color: #1d4ed8; } html[data-theme="light"] .result-kind[data-kind="function"] { color: #166534; }
+  html[data-theme="light"] .result-kind[data-kind="type"] { color: #115e59; } html[data-theme="light"] .result-kind[data-kind="enum"] { color: #854d0e; } html[data-theme="light"] .result-kind[data-kind="command"] { color: #9d174d; } html[data-theme="light"] .result-kind[data-kind="tool"] { color: #a21caf; }
+  html[data-theme="light"] .result-method[data-m="get"] { color: #166534; } html[data-theme="light"] .result-method[data-m="post"] { color: #1d4ed8; } html[data-theme="light"] .result-method[data-m="put"], html[data-theme="light"] .result-method[data-m="patch"] { color: #854d0e; } html[data-theme="light"] .result-method[data-m="delete"] { color: #b91c1c; }
+  .result-hint { width: 100%; text-align: left; cursor: pointer; background: none; border: 0; font: inherit; color: var(--color-text-secondary); }
+  .search-keys { margin: 0 0 0.5rem; font-size: 0.75rem; color: var(--color-text-tertiary); }
+  .search-keys kbd { font-family: var(--font-mono); font-size: 0.6875rem; border: 1px solid var(--color-border-default); border-radius: 4px; padding: 0 0.25rem; }
   .search-modal-overlay {
     position: fixed;
     inset: 0;
@@ -403,8 +759,8 @@
   }
 
   .search-modal-content {
-    background: #18181b;
-    border: 1px solid #27272a;
+    background: var(--color-bg-elevated);
+    border: 1px solid var(--color-border-default);
     border-radius: 12px;
     box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
     overflow: hidden;
@@ -418,30 +774,40 @@
     align-items: center;
     gap: 12px;
     padding: 16px;
-    border-bottom: 1px solid #27272a;
+    border-bottom: 1px solid var(--color-border-default);
     flex-shrink: 0;
   }
 
-  .search-icon { width: 20px; height: 20px; color: #71717a; flex-shrink: 0; }
+  .search-icon { width: 20px; height: 20px; color: var(--color-text-muted); flex-shrink: 0; }
 
   .search-input {
     flex: 1;
     background: transparent;
     border: none;
-    outline: none;
+    min-width: 0;
     font-size: 16px;
-    color: #fafafa;
+    color: var(--color-text-primary);
   }
 
-  .search-input::placeholder { color: #71717a; }
+  .search-header:focus-within {
+    border-bottom-color: var(--color-border-bright);
+  }
+
+  .search-input:focus,
+  .search-input:focus-visible { outline: none; box-shadow: none; }
+  @media (max-width: 1023.98px) {
+    .search-scope button { min-height: 44px; }
+  }
+
+  .search-input::placeholder { color: var(--color-text-muted); }
 
   .search-kbd {
     padding: 4px 8px;
     font-size: 12px;
-    font-family: ui-monospace, monospace;
-    background: #27272a;
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+    background: var(--color-bg-hover);
     border-radius: 6px;
-    color: #a1a1aa;
+    color: var(--color-text-tertiary);
   }
 
   /* Results */
@@ -454,7 +820,7 @@
   .results-count {
     padding: 8px 16px 4px;
     font-size: 11px;
-    color: #71717a;
+    color: var(--color-text-muted);
   }
 
   .no-results {
@@ -462,15 +828,22 @@
     text-align: center;
   }
 
+  .search-loading {
+    padding: 20px 16px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--color-text-muted);
+  }
+
   .no-results-text {
-    color: #a1a1aa;
+    color: var(--color-text-tertiary);
     font-size: 14px;
   }
 
   .no-results-hint {
     margin-top: 8px;
     font-size: 12px;
-    color: #52525b;
+    color: var(--color-text-muted);
   }
 
   .result-item {
@@ -479,20 +852,20 @@
     text-decoration: none;
     cursor: pointer;
     transition: background 0.15s;
-    border-bottom: 1px solid #1e1e22;
+    border-bottom: 1px solid var(--color-border-subtle);
   }
 
   .result-item:last-child { border-bottom: none; }
 
   .result-item:hover,
   .result-item.result-active {
-    background: #27272a;
+    background: var(--color-bg-hover);
   }
 
   .result-breadcrumb {
     display: block;
     font-size: 11px;
-    color: #71717a;
+    color: var(--color-text-muted);
     line-height: 1.4;
     margin-bottom: 2px;
   }
@@ -501,7 +874,7 @@
     display: block;
     font-size: 14px;
     font-weight: 600;
-    color: #fafafa;
+    color: var(--color-text-primary);
     line-height: 1.5;
   }
 
@@ -509,7 +882,7 @@
   .result-excerpt {
     display: block;
     font-size: 12px;
-    color: #a1a1aa;
+    color: var(--color-text-tertiary);
     line-height: 1.6;
     margin-top: 4px;
     overflow: hidden;
@@ -524,11 +897,15 @@
     border-radius: 2px;
     padding: 0 1px;
   }
+  html[data-theme="light"] .result-excerpt mark {
+    background: rgba(124, 58, 237, 0.12);
+    color: #6d28d9;
+  }
 
   /* Footer */
   .search-footer {
     padding: 8px 12px;
-    border-top: 1px solid #27272a;
+    border-top: 1px solid var(--color-border-default);
     flex-shrink: 0;
   }
 
@@ -547,7 +924,7 @@
     background: transparent;
     border: none;
     border-radius: 8px;
-    color: #d4d4d8;
+    color: var(--color-text-secondary);
     font-size: 13px;
     cursor: pointer;
     text-align: left;
@@ -556,12 +933,12 @@
 
   .search-ai-btn:hover {
     background: rgba(139, 92, 246, 0.1);
-    color: #fafafa;
+    color: var(--color-text-primary);
   }
 
   .ai-icon { width: 14px; height: 14px; color: #8b5cf6; flex-shrink: 0; }
 
   .search-results::-webkit-scrollbar { width: 6px; }
   .search-results::-webkit-scrollbar-track { background: transparent; }
-  .search-results::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 3px; }
+  .search-results::-webkit-scrollbar-thumb { background: var(--color-border-accent); border-radius: 3px; }
 </style>
