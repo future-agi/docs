@@ -105,3 +105,66 @@ test('framework labels match the code catalogue and the deployments API lists sc
     assert.ok(api.includes(route), `deployments-api lists ${route}`);
   }
 });
+
+
+test('no unlabelled preload.ts or packages/*/dist commands remain outside contributing docs', () => {
+  const unlabelled = [];
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const rel = path.relative(OMEGA_DIR, file);
+    if (rel === 'get-started/installation.mdx' || rel.startsWith('contributing/')) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    for (const match of text.matchAll(/(^```[^\n]*\n[\s\S]*?^```|^`node\s+--import\s+tsx\s+--import\s+\.\/examples\/docs\/_shared\/preload\.ts[^`\n]*`$)/gm)) {
+      const block = match[0];
+      if (!/examples\/docs\/_shared\/preload\.ts|\bnode\s+packages\/[a-z0-9-]+\/dist\//.test(block)) continue;
+      const lookback = text.slice(Math.max(0, match.index - 700), match.index);
+      if (!/Repository verification command|From a source checkout|checkout-only|built checkout/i.test(lookback)) {
+        unlabelled.push(rel);
+        break;
+      }
+    }
+  }
+  assert.deepEqual(unlabelled, [], `unlabelled checkout/preload commands found in: ${unlabelled.join(', ')}`);
+});
+
+test('help, contributing, and showcases no longer claim the Omega repository is private', () => {
+  for (const rel of ['showcases/community.mdx', 'help/get-help.mdx', 'help/faq.mdx', 'contributing/index.mdx']) {
+    const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.doesNotMatch(text, /while the repository is private|while it is private/i, `${rel}: stale private-repository claim`);
+  }
+});
+
+test('checkout-captioned first-agent cookbook fence uses workspace imports and deploy pages keep real checkout specifiers', () => {
+  const firstAgent = fs.readFileSync(path.join(OMEGA_DIR, 'cookbook/01-first-agent.mdx'), 'utf8');
+  assert.ok(firstAgent.includes('import { runAgent, tool } from "@omega/core";'), '01-first-agent checkout fence imports @omega/core');
+  assert.ok(firstAgent.includes('import { lastToolOutputs, liveOrScripted } from "@omega/core/testing";'), '01-first-agent checkout fence imports @omega/core/testing');
+  for (const rel of ['deploy/custom-auth.mdx', 'deploy/slack-channel.mdx', 'deploy/frameworks/langgraph.mdx']) {
+    const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.doesNotMatch(text, /\bfrom `packages\/(?:agent-server|studio-adapter-bridge)(?:\/postgres-provision)?`/, `${rel}: must not import from bare repo directory`);
+    assert.match(text, /checkout/i, `${rel}: must carry a checkout-only label`);
+  }
+  for (const rel of ['deploy/python-agent.mdx', 'deploy/any-language.mdx', 'deploy/gateway-routing.mdx', 'deploy/frameworks/pydantic-ai.mdx']) {
+    const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.match(text, /checkout-built|source checkout/i, `${rel}: launcher path must be labelled checkout-built`);
+  }
+});
+
+test('memory handbook reflects default AES-256-GCM encryption and keyfile backups', () => {
+  for (const rel of ['reference/memory/00-quickstart.mdx', 'reference/memory/21-security.mdx', 'reference/memory/22-faq.mdx', 'reference/memory/12-operations.mdx']) {
+    const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.doesNotMatch(text, /It is not encrypted|does \*\*not\*\* implement application-level encryption at rest|hand-inspectable file/i, `${rel}: stale unencrypted claim`);
+  }
+  const ops = fs.readFileSync(path.join(OMEGA_DIR, 'reference/memory/12-operations.mdx'), 'utf8');
+  assert.ok(ops.includes('<store>.key'), '12-operations lists <store>.key');
+  assert.ok(ops.includes('OMEGA_MEMORY_FILE_KEY'), '12-operations lists OMEGA_MEMORY_FILE_KEY');
+  assert.ok(ops.includes('omega memory key export'), '12-operations lists omega memory key export');
+});
+
+test('tool pages do not mention undefined managed connectors and production cookbook has no hard-coded Fleet URL', () => {
+  for (const file of walkMdx(path.join(OMEGA_DIR, 'integrations/tools'))) {
+    const rel = path.relative(OMEGA_DIR, file);
+    const text = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(text, /\bmanaged connector\b/i, `${rel}: undefined managed connector phrase`);
+  }
+  const devops = fs.readFileSync(path.join(OMEGA_DIR, 'cookbook/production/autonomous-devops-incident-responder.mdx'), 'utf8');
+  assert.doesNotMatch(devops, /app\.futureagi\.com\/omega\/api|OMEGA_PLATFORM_FA_URL/, 'autonomous-devops-incident-responder must use OMEGA_CONSOLE_URL');
+});
