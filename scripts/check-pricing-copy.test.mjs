@@ -42,7 +42,7 @@ test("lintPricingCopy allows canonical Simulate copy and scoped AI Gateway 0% ma
   );
 });
 
-test("lintPricingCopy fails on 1.2x, 1.2×, 20% markup, 0% markup, 0.0% markup, and at-cost claims for Simulate/RL/Epochs", () => {
+test("lintPricingCopy fails on unapproved multiplier, zero-markup, and at-cost claims for Simulate/RL/Epochs", () => {
   withTempTree(
     {
       "src/pages/docs/billing/bad.mdx": [
@@ -57,6 +57,32 @@ test("lintPricingCopy fails on 1.2x, 1.2×, 20% markup, 0% markup, 0.0% markup, 
     (dir) => {
       const violations = lintPricingCopy(dir);
       assert.equal(violations.length, 6);
+    }
+  );
+});
+
+test("lintPricingCopy catches cross-column table rows, multi-sentence/heading+bullet context, and markup variants", () => {
+  withTempTree(
+    {
+      "src/pages/docs/billing/bypasses.mdx": [
+        "| **11** | **Simulate (RL Environments)** | Sandbox compute | 0% model markup |",
+        "| **12** | **Epochs** | Managed runs | 1.20x model usage |",
+        "Simulate runs execute in sandboxes. Model tokens pass through at 0% upstream markup.",
+        "RL environments use **0%** markup for managed models.",
+        "Simulate RL envs use 20.0% markup on upstream tokens.",
+        "",
+        "## Simulate & RL Environments",
+        "- Model calls run at 0% markup on managed providers.",
+        "- AI Gateway direct model usage remains at 0% markup.",
+      ].join("\n"),
+    },
+    (dir) => {
+      const violations = lintPricingCopy(dir);
+      assert.equal(violations.length, 6);
+      assert.deepEqual(
+        violations.map((v) => v.line),
+        [1, 2, 3, 4, 5, 8]
+      );
     }
   );
 });
