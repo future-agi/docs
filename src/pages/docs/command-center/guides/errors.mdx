@@ -190,17 +190,20 @@ The standard pattern for handling transient errors (rate-limit 429s and retryabl
 
 <Tab title="Python (OpenAI SDK)">
 
-To prevent the SDK from retrying budget 429s, set `max_retries=0` and implement application-level handling that retries only `rate_limit_exceeded` and retryable 5xx responses; do not retry `budget_exceeded`, `org_budget_exceeded`, `quota_exceeded`, or `usage_paused`:
+To prevent the SDK from retrying budget 429s, set `max_retries=0` and retry in your application instead. Retry connection errors, timeouts, retryable 5xx responses, and 429s other than `budget_exceeded`, `org_budget_exceeded`, `quota_exceeded`, or `usage_paused`, honoring `Retry-After`:
 
 ```python
 import time
-from openai import APIStatusError, OpenAI
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 
 client = OpenAI(
     base_url="https://gateway.futureagi.com/v1",
     api_key="sk-agentcc-your-key",
     max_retries=0,  # disable built-in retries so budget 429s are not retried
 )
+
+# A retry backoff does not clear these 429s
+NON_RETRYABLE_429_CODES = {"budget_exceeded", "org_budget_exceeded", "quota_exceeded", "usage_paused"}
 
 def call_with_retry(max_attempts=4):
     for attempt in range(max_attempts):
@@ -209,13 +212,18 @@ def call_with_retry(max_attempts=4):
                 model="gpt-4o",
                 messages=[{"role": "user", "content": "What is the capital of France?"}],
             )
+        except (APIConnectionError, APITimeoutError):
+            # max_retries=0 also turns off the SDK's retries for network errors and timeouts
+            if attempt == max_attempts - 1:
+                raise
+            time.sleep(min(2 ** attempt, 30))
+            continue
         except APIStatusError as exc:
             headers = exc.response.headers
             if headers.get("x-should-retry") == "false":
                 raise
             if exc.status_code == 429:
-                if exc.code != "rate_limit_exceeded":
-                    # Do not retry budget_exceeded, org_budget_exceeded, quota_exceeded, or usage_paused
+                if exc.code in NON_RETRYABLE_429_CODES:
                     raise
             elif exc.status_code not in (500, 502, 503, 504):
                 raise
