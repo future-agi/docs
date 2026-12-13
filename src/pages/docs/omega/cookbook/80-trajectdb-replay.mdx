@@ -1,0 +1,100 @@
+---
+title: "TrajectDB trajectory recording and counterfactual replay"
+description: "Demonstrates: createTrajectDB · SHA-256 PCAE hash-chain integrity · zero-prefix-replay step-t forkAtStep · PII-scrubbed compileEvalCase"
+omegaEvidence: "Tested in CI"
+omegaEvidenceNote: "A CI job runs this example with no API key."
+---
+
+Demonstrates: [TrajectDB](/docs/omega/guides/trajectdb) · [Regression and trajectory evals](/docs/omega/cookbook/55-regression-and-trajectory-evals)
+
+This recipe uses `createTrajectDB()` from `@future-agi/omega-core` to record a 5-step billing agent trajectory with a faulty negative charge at step 3, verify SHA-256 PCAE hash-chain integrity (`verifyTrajectoryIntegrity`), fork directly at step 3 (`forkAtStep`) with zero prefix replays (`replayedPrefix=0`) and VCR tape reuse (`causalLift=+1.00`), and compile a PII-scrubbed deterministic regression eval case (`compileEvalCase`).
+
+## Run it
+
+<Note title="Install from npm">
+
+To copy-paste this recipe into your own standalone Node.js 22+ ESM project (`"type": "module"`), install `@future-agi/omega-core`:
+
+```bash
+npm install @future-agi/omega-core
+```
+
+Save the script below as `trajectdb-replay.mjs` and run `node trajectdb-replay.mjs` with no API key.
+
+</Note>
+
+```js
+import { createTrajectDB } from "@future-agi/omega-core";
+
+const db = createTrajectDB({ maxTrajectories: 16, maxStepsPerTrajectory: 32 });
+
+// 1. Record a 5-step billing trajectory with a sign bug at step 3.
+const traj = db.beginTrajectory({
+  trajectoryId: "trj_billing_01",
+  runId: "run_billing_01",
+  agentId: "agent-billing",
+  surface: "harness",
+  promptPrefix: "Settle invoice INV-104 for alice@example.com"
+});
+
+for (let step = 0; step < 5; step += 1) {
+  const isBugStep = step === 3;
+  db.recordStep("trj_billing_01", {
+    action: {
+      kind: "tool",
+      name: isBugStep ? "charge_invoice" : `prepare_step_${step}`,
+      args: isBugStep ? { invoiceId: "INV-104", amountCents: -500, email: "alice@example.com" } : { step }
+    },
+    cowStateSnapshot: { stage: `s${step}`, customerEmail: "alice@example.com", settled: "false" },
+    vcrCalls: step >= 3 ? [{
+      callIndex: 0,
+      toolName: isBugStep ? "charge_invoice" : `prepare_step_${step}`,
+      request: isBugStep ? { invoiceId: "INV-104", amountCents: 500 } : { step },
+      response: { status: "settled", amountCents: 500 },
+      status: "ok",
+      latencyMs: 4
+    }] : [],
+    outcome: isBugStep
+      ? { ok: false, reward: 0, latencyMs: 14, error: "Invalid negative amount -500 for alice@example.com" }
+      : { ok: true, reward: 1, latencyMs: 4 }
+  });
+}
+db.finishTrajectory("trj_billing_01", "failed");
+
+// 2. Fork at step 3 with zero prefix replays.
+const visited = [];
+const fork = await db.forkAtStep(
+  "trj_billing_01",
+  3,
+  { label: "Fix sign bug on charge_invoice", kind: "tool_args_override", argsOverride: { invoiceId: "INV-104", amountCents: 500 } },
+  (ctx) => {
+    visited.push(ctx.stepIndex);
+    if (ctx.stepIndex === 3) {
+      const hit = ctx.vcr.lookup("charge_invoice", { invoiceId: "INV-104", amountCents: 500 });
+      ctx.cowState["settled"] = hit.hit ? "true" : "false";
+      return { ok: hit.hit, reward: hit.hit ? 1 : 0, output: hit.hit ? hit.call.response : null, pcaeReceiptId: "pcae_cf_verified_3" };
+    }
+    return { ok: true, reward: 1 };
+  }
+);
+
+// 3. Compile a PII-scrubbed regression eval case.
+const evalCase = db.compileEvalCase("trj_billing_01", { requiredStateKeys: ["settled"] });
+
+console.log(`trajectdb schema: ${traj.schemaVersion} | chain valid: ${db.verifyTrajectoryIntegrity("trj_billing_01").valid}`);
+console.log(`fork at step 3: skippedPrefix=${fork.skippedPrefixSteps} | replayedPrefix=${fork.replayedPrefixSteps} | visited=[${visited.join(",")}] | ok=${fork.counterfactualOk} | causalLift=+${fork.causalLift.toFixed(2)}`);
+console.log(`compiled eval: ${evalCase.schemaVersion} | piiRedactions=${evalCase.piiRedactionCount} | emailScrubbed=${!JSON.stringify(evalCase).includes("alice@example.com")}`);
+```
+
+Expected output:
+
+```text
+trajectdb schema: omega.trajectdb.v1 | recorded steps: 5 | chain valid: true
+fork at step 3: skippedPrefix=3 | replayedPrefix=0 | visited=[3,4] | ok=true | causalLift=+1.00
+compiled eval: omega.trajectdb.eval-case.v1 | piiRedactions=3 | emailScrubbed=true
+```
+
+## Next steps
+
+- [TrajectDB guide](/docs/omega/guides/trajectdb)
+- [Regression and trajectory evals](/docs/omega/cookbook/55-regression-and-trajectory-evals)

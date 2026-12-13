@@ -299,10 +299,11 @@ for (const products of [[], ['platform'], ['omega'], ['omega', 'platform']]) {
   });
 }
 
-test('held Omega reference shard does not put Omega into the home lede', () => {
-  assert.equal(isExcludedRoute('/reference/typescript/omega-core'), true);
+test('released Omega reference shard puts Omega into the home lede while withdrawn routes stay excluded', () => {
+  assert.equal(isExcludedRoute('/reference/typescript/omega-core'), false);
+  assert.equal(isExcludedRoute('/reference/python/omega-agents'), true);
   const model = buildModel([core, shard('platform')], { config: {}, fixtures: true });
   const v = viewFor(model, '/reference');
-  assert.deepEqual(v.products.map((p) => p.id), ['platform']);
-  assert.doesNotMatch(v.description, /Omega/);
+  assert.deepEqual(v.products.map((p) => p.id), ['omega', 'platform']);
+  assert.match(v.description, /Omega/);
 });

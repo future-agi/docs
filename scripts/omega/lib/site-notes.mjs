@@ -243,7 +243,18 @@ export function applySiteNotes(slug, text, stats, options = {}) {
       'Both packages are published on npm at `v1.0.1` (`npm install @future-agi/omega-sdk @future-agi/omega-core`).'
     );
   }
-  // Strip internal tracker parentheticals and normalize public prose labels outside code fences/inline code
+  // Add copy-paste npm install instructions right under ## Run it for every numbered cookbook page
+  if (/^cookbook\/\d{2}-/.test(slug)) {
+    out = addCookbookNpmQuickstart(slug, out);
+  }
+  // Clean awkward generated phrase in use-omega-as-a-langgraph-store
+  if (slug === 'how-to/memory/use-omega-as-a-langgraph-store') {
+    out = out.replace(
+      "through Omega's authenticated the agent-server package, which is not published to npm in this release, store",
+      "through Omega's authenticated deployment server store (checkout-only `agent-server`)"
+    );
+  }
+    // Strip internal tracker parentheticals and normalize public prose labels outside code fences/inline code
   out = normalizePublicProse(out);
   return out;
 }
@@ -328,4 +339,36 @@ export function structureCheck(source, body) {
   if (found.cards < wanted.cards + wanted.hero) missing.push(`${wanted.cards + wanted.hero} card grid(s) or hero(es) in the source, ${found.cards} here`);
   if (found.steps < wanted.steps) missing.push(`${wanted.steps} step list(s) in the source, ${found.steps} here`);
   return missing.length > 0 ? missing.join('; ') : null;
+}
+
+function addCookbookNpmQuickstart(slug, text) {
+  if (text.includes('<Note title="Install from npm">')) return text;
+  const pkgs = new Set();
+  for (const m of text.matchAll(/@future-agi\/omega(?:-[a-z0-9-]+)?/g)) {
+    pkgs.add(m[0]);
+  }
+  if (pkgs.size === 0) pkgs.add('@future-agi/omega-core');
+  const sorted = [...pkgs].sort((a, b) => {
+    if (a === '@future-agi/omega-core') return -1;
+    if (b === '@future-agi/omega-core') return 1;
+    return a.localeCompare(b);
+  });
+  const installCmd = `npm install ${sorted.join(' ')}`;
+  const block = [
+    '<Note title="Install from npm">',
+    '',
+    'To copy-paste this recipe into your own standalone Node.js 22+ ESM project (`"type": "module"`), install the published package(s) from npm:',
+    '',
+    '```bash',
+    installCmd,
+    '```',
+    '',
+    'The code snippets below already import from `' + sorted.join('`, `') + '`. The tabs below run the checked-in `examples/cookbook/` script directly from a source checkout.',
+    '',
+    '</Note>',
+    ''
+  ].join('\n');
+  const runHeading = /^## Run it\s*\n+/m;
+  if (!runHeading.test(text)) return text;
+  return text.replace(runHeading, (m) => `${m}${block}\n`);
 }

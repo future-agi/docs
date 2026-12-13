@@ -607,7 +607,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           },
           {
             "title": "Omega Foundational OS & Enterprise Architecture",
-            "href": "/docs/omega/guides/omega-2-0-foundational-os"
+            "href": "/docs/omega/guides/omega-foundational-os"
           },
           {
             "title": "Sandboxes Engineering Guide",
@@ -657,6 +657,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           {
             "title": "Studio presets, datasets and experiments",
             "href": "/docs/omega/components/studio-presets-and-datasets"
+          },
+          {
+            "title": "Omega Foundational OS & Enterprise Architecture",
+            "href": "/docs/omega/guides/omega-2-0-foundational-os"
           },
           {
             "title": "Harnesses & Platform Compared",
@@ -1100,6 +1104,14 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           {
             "title": "Secret and PII scanning on memory writes",
             "href": "/docs/omega/memory/write-guards-scanning"
+          },
+          {
+            "title": "BAR-Mem & Causal Credit Assignment",
+            "href": "/docs/omega/memory/bar-mem"
+          },
+          {
+            "title": "Living Memory Dreaming & O(1) Rollback",
+            "href": "/docs/omega/memory/dreaming"
           },
           {
             "title": "Foundational Multimodal & Living Memory",
@@ -3499,6 +3511,26 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             ]
           },
           {
+            "title": "76 · BAR-Mem multi-hop retrieval and causal credit",
+            "href": "/docs/omega/cookbook/76-bar-mem-causal-credit"
+          },
+          {
+            "title": "77 · Living memory dreaming and O(1) rollback",
+            "href": "/docs/omega/cookbook/77-dreaming-rollback"
+          },
+          {
+            "title": "78 · Multi-provider OAuth setup and credential inspection",
+            "href": "/docs/omega/cookbook/78-subscription-oauth-setup"
+          },
+          {
+            "title": "79 · Python omega-client SDK loopback verification",
+            "href": "/docs/omega/cookbook/79-python-omega-client"
+          },
+          {
+            "title": "80 · TrajectDB trajectory recording and counterfactual replay",
+            "href": "/docs/omega/cookbook/80-trajectdb-replay"
+          },
+          {
             "title": "Production Use-Case Cookbooks",
             "href": "/docs/omega/cookbook/production/autonomous-devops-incident-responder",
             "items": [
@@ -4092,6 +4124,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           {
             "title": "Upgrading",
             "href": "/docs/omega/help/upgrading"
+          },
+          {
+            "title": "Omega 1.0.1 release notes",
+            "href": "/docs/omega/releases/1.0.1"
           }
         ]
       },
@@ -4160,6 +4196,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           {
             "title": "This docs site",
             "href": "/docs/omega/contributing/docs-site"
+          },
+          {
+            "title": "Automated releases and publishing",
+            "href": "/docs/omega/contributing/auto-release"
           }
         ]
       }
