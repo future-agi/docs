@@ -5,6 +5,7 @@ import { allMenuPages } from './navigation';
 // Auto-generated redirect map: old Mintlify URLs → new docs URLs
 // 275 redirects from futureagi.mintlify.app
 export const redirectMap: Record<string, string> = {
+  '/docs/omega/releases/0.1.0': '/docs/omega/releases/1.0.0',
   ...omegaRedirects,
   // Short-path aliases to the Omega Foundational OS guide
   '/docs/omega/concepts/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',

@@ -221,6 +221,17 @@ test('deploy docs contain no internal 7-40 char commit hashes in prose', () => {
   assert.deepEqual(offenders, [], `unexpected commit hashes in deploy prose: ${offenders.join(', ')}`);
 });
 
+test('coding-pr-review-agent uploads PR snapshot before git diff and zero pages have stale v1.0.0 release footers', () => {
+  const prReview = fs.readFileSync(path.join(OMEGA_DIR, 'cookbook/production/coding-pr-review-agent.mdx'), 'utf8');
+  assert.match(prReview, /sbx\.upload\(/, 'coding-pr-review-agent.mdx must upload the snapshot tarball into the sandbox');
+  const stale = [];
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const text = fs.readFileSync(file, 'utf8');
+    if (text.includes('at release `v1.0.0`')) stale.push(path.relative(OMEGA_DIR, file));
+  }
+  assert.deepEqual(stale, [], `Omega pages still claim at release v1.0.0: ${stale.join(', ')}`);
+});
+
 test('package reference marks every row as on npm or checkout only, states one count and renders one table', () => {
   const text = fs.readFileSync(path.join(OMEGA_DIR, 'reference/index.mdx'), 'utf8');
   const published = new Set(npmNames.values());

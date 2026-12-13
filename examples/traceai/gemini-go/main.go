@@ -50,7 +50,7 @@ func newTracerProvider(ctx context.Context) (*sdktrace.TracerProvider, error) {
 	if apiKey == "" || secretKey == "" || project == "" {
 		return nil, errors.New("set FI_API_KEY, FI_SECRET_KEY and FI_PROJECT_NAME")
 	}
-	base := strings.TrimRight(envOr("FI_BASE_URL", "https://api.futureagi.com"), "/")
+	base := strings.TrimRight(envOr("FI_TRACES_URL", envOr("FI_BASE_URL", "https://api.futureagi.com")), "/")
 
 	exp, err := otlptracehttp.New(ctx,
 		otlptracehttp.WithEndpointURL(base+"/tracer/v1/traces"),

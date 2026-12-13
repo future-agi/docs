@@ -27,7 +27,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import {copyFile, mkdir, mkdtemp, readFile, rm, readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -321,6 +321,12 @@ async function main() {
       const shown = emptySlugs.has(page.slug) ? stubNote(page, (slug) => routes.get(slug)?.href) : body;
       // Descriptions are now plain text: code/link labels that were bare in the twin
       // become first prose mentions here. Reclassify the assembled page as refresh does.
+      if (page.slug === 'integrations/tools/hosted-sandboxes' && typeof page.description === 'string') {
+        page.description = page.description.replace('Daytona or E2B hosts', 'Future AGI (omega), Modal, Daytona, or E2B hosts');
+      }
+      if (page.slug === 'deploy/tracing-relay' && typeof page.description === 'string') {
+        page.description = page.description.replace('FI_BASE_URL selects the collector base', 'FI_TRACES_URL (or FI_BASE_URL) selects the collector base');
+      }
       const content = mapPackageNames(pageFile(page, shown, info.commit, { unlisted, wording, publicRepository }), { workspaceDirs });
       await writeStaged(stage, `${PAGES_DIR}/${routes.get(page.slug).file}`, rewriteRepositoryLinks(content, publicRepository));
     }
@@ -377,6 +383,42 @@ async function main() {
           throw new Error(`deploy/docker.mdx titled block "${relFile}" differs from ${relFile} at locked Omega commit ${info.commit.slice(0, 12)}`);
         }
       }
+    }
+
+    // Verify site-owned policy hygiene: every siteOwnedPages entry has a recorded reason,
+    // every sourcePath in staged Omega pages exists in omegaDir, and zero pages claim "at release `v1.0.0`".
+    const policyJson = JSON.parse(await readFile(path.join(root, 'src/data/omega-site-policy.json'), 'utf8'));
+    const reasons = policyJson.siteOwnedReasons ?? {};
+    const missingReasons = (policyJson.siteOwnedPages ?? []).filter((slug) => typeof reasons[slug] !== 'string' || !reasons[slug].trim());
+    if (missingReasons.length > 0) {
+      throw new Error(`omega-site-policy.json siteOwnedPages missing siteOwnedReasons: ${missingReasons.slice(0, 10).join(', ')}`);
+    }
+    const stagedOmegaDir = path.join(stage, PAGES_DIR);
+    const badSourcePaths = [];
+    const staleV1Footers = [];
+    const walkStaged = async (dir) => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) { await walkStaged(full); continue; }
+        if (!entry.name.endsWith('.mdx')) continue;
+        const text = await readFile(full, 'utf8');
+        const rel = path.relative(stagedOmegaDir, full);
+        const fm = /^---\n([\s\S]*?)\n---/.exec(text);
+        if (fm) {
+          const sp = /^sourcePath:\s*["']?([^"'\n]+)["']?/m.exec(fm[1]);
+          if (sp && !existsSync(path.join(omegaDir, ...sp[1].split('/')))) {
+            badSourcePaths.push(`${rel} -> ${sp[1]}`);
+          }
+        }
+        if (text.includes('at release `v1.0.0`')) staleV1Footers.push(rel);
+      }
+    };
+    await walkStaged(stagedOmegaDir);
+    if (badSourcePaths.length > 0) {
+      throw new Error(`Omega pages reference missing upstream sourcePath(s): ${badSourcePaths.slice(0, 10).join(', ')}`);
+    }
+    if (staleV1Footers.length > 0) {
+      throw new Error(`Omega pages still carry stale "at release v1.0.0" footer: ${staleV1Footers.slice(0, 10).join(', ')}`);
     }
 
     const diff = await compareOutput(stage, root, OWNED, LOCK_FILE);

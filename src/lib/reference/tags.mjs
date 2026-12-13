@@ -7,6 +7,7 @@ const TAG_WORDS = { ai: 'AI', api: 'API', mcp: 'MCP', sdk: 'SDK', saml2: 'SAML2'
 // for what their endpoints do. Product names follow STYLE-GUIDE.md ('Agent Command Center').
 const TAG_NAMES = {
   agentcc: 'Agent Command Center',
+  'observe-public': 'Observe Public API',
   api: 'General',
   sdk: 'SDK endpoints',
   v1: 'Licensing and activation',

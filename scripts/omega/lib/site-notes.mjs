@@ -271,6 +271,252 @@ const NOTES = [
     replace: '`approve`: `packages/cli/src/cli-main.ts:5028-5186`; `expire`: `packages/cli/src/cli-main.ts:5331-5374`. `resume`: `packages/cli/src/cli-main.ts:5203-5329`',
     with: '`approve`: `packages/cli/src/cli-main.ts:5032-5186`; `expire`: `packages/cli/src/cli-main.ts:5335-5374`. `resume`: `packages/cli/src/cli-main.ts:5207-5329`'
   },
+  // Scrub removed legacy Anthropic OAuth helper names from changelog
+  {
+    slug: 'help/changelog',
+    optional: true,
+    replace:
+      '- `AnthropicMessagesProvider` never presents itself as Claude Code. `authMode: "oauth"` sends the token as `Authorization: Bearer`, with no `anthropic-beta: oauth-2025-04-20` header, `claude-code/<version>` user-agent or Claude Code system block. A Claude subscription token no longer works there. `ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK` and `ANTHROPIC_OAUTH_BETA_HEADER` are no longer exported. Use an Anthropic API key in code, and Claude Code itself for a subscription. [Upgrading](/docs/omega/help/upgrading#claude-subscriptions-run-through-claude-code)',
+    with:
+      '- `AnthropicMessagesProvider` uses standard `Authorization: Bearer` authentication when `authMode: "oauth"` is configured for bearer-authenticated gateways. Claude plan subscription credentials are not supported on the Messages API; use an Anthropic API key (`ANTHROPIC_API_KEY`) in code, or run Claude Code directly for a subscription. [Upgrading](/docs/omega/help/upgrading#claude-subscriptions-run-through-claude-code)'
+  },
+  // Replace 404 Discussions show-and-tell link with working GitHub Issues / Hub submit path
+  {
+    slug: 'contributing/index',
+    optional: true,
+    replace:
+      '| Something to show | Post it in [Show and tell](https://github.com/future-agi/omega/discussions/categories/show-and-tell), a category of this repository\'s Discussions. The form asks for a link and a demo. Tick "Add it to the Hub for me" and a maintainer can open the Hub pull request for you | Nothing |',
+    with:
+      '| Something to show | Open a showcase issue on [GitHub Issues](https://github.com/future-agi/omega/issues) or submit your package directly at [Submit to the Hub](/hub/submit) | Nothing |'
+  },
+  // Drop unresolved #zep-and-graphiti anchor on reference/memory/01-model
+  {
+    slug: 'reference/memory/01-model',
+    optional: true,
+    replace: '[Memory compared: Zep and Graphiti](/docs/omega/help/background/memory-comparison#zep-and-graphiti)',
+    with: '[Memory compared](/docs/omega/help/background/memory-comparison)'
+  },
+  // MEM-07: Align built-in model price table documentation with shipped model-list-prices
+  {
+    slug: 'components/models-and-providers',
+    optional: true,
+    replace:
+      '// Your vendor\'s price per million tokens. Omega has built-in prices only for Vertex AI, so a\n// budget on any other vendor needs this entry. A price above the real one makes the cap stricter.',
+    with:
+      '// Override the built-in list price with your own contracted per-million-token rates.\n// A price above the real one makes the cap stricter.'
+  },
+  {
+    slug: 'components/models-and-providers',
+    optional: true,
+    replace:
+      '1. At most 5 US cents for the run, priced from the entry for the provider\'s id. Without that entry, the budget refuses the first call before it is sent.',
+    with:
+      '1. At most 5 US cents for the run, priced from the entry for the provider\'s id. Models listed in the built-in table (including `openai:gpt-4o-mini` and Vertex AI models) can also be priced without a custom `priceTable`; passing `priceTable` overrides the built-in table with your contracted rates and rejects models absent from your table.'
+  },
+  {
+    slug: 'components/models-and-providers',
+    optional: true,
+    replace:
+      '- A budget prices each call by the provider\'s id, so a paid provider needs a `priceTable` entry. With no `priceTable`, built-in prices cover `vertex:gemini-3.5-flash` (any location) and `vertex-maas:zai-org/glm-5-maas` (global only).',
+    with:
+      '- A budget prices each call by the provider\'s id. When `priceTable` is omitted, Omega falls back to its built-in list prices (see [Model prices](/docs/omega/reference/model-prices), which cover Vertex AI, OpenAI including `openai:gpt-4o-mini`, Anthropic, and Gemini API models); models outside that table need a `priceTable` entry.'
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace:
+      '// Your vendor\'s price per million tokens. Omega has built-in prices only for Vertex AI, so a\n// budget on any other vendor needs this entry. A price above the real one makes the cap stricter.',
+    with:
+      '// Your contracted price per million tokens (overrides Omega\'s built-in list prices when supplied).\n// A price above the real one makes the cap stricter.'
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace:
+      'Built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service',
+    with:
+      'Built-in list prices cover Vertex AI, OpenAI (including `openai:gpt-4o-mini`), Anthropic, and Gemini API models listed in [Model prices](/docs/omega/reference/model-prices)'
+  },
+  {
+    slug: 'production/cost-and-budgets',
+    optional: true,
+    replace:
+      '1. `spendBudget` is an option of `runAgent` and `createOmega`. Omega ships prices for Vertex AI only, so a budget on any other vendor needs a `priceTable` entry for the model.',
+    with:
+      '1. `spendBudget` is an option of `runAgent` and `createOmega`. Supply `priceTable` for your contracted rates or for models not covered by Omega\'s built-in list prices ([Model prices](/docs/omega/reference/model-prices)).'
+  },
+  {
+    slug: 'production/cost-and-budgets',
+    optional: true,
+    replace:
+      'Omitted, the built-in table in `OMEGA_KNOWN_MODEL_PRICES` applies. It lists Vertex AI Gemini 3.5 Flash and GLM-5 on Vertex AI model-as-a-service (`vertex-maas:zai-org/glm-5-maas`). GLM-5 is priced on the global route only: Google publishes no regional rate for it, so an id naming a region is unpriced.',
+    with:
+      'Omitted, the built-in table in `OMEGA_KNOWN_MODEL_PRICES` applies (derived from `model-list-prices`, covering Vertex AI, OpenAI including `openai:gpt-4o-mini`, Anthropic, and Gemini API models; see [Model prices](/docs/omega/reference/model-prices)). Regional Vertex AI routes without a published rate (such as regional `vertex-maas:zai-org/glm-5-maas`) or unlisted custom models require an explicit `priceTable` entry.'
+  },
+  {
+    slug: 'production/cost-and-budgets',
+    optional: true,
+    replace:
+      '2. No table: the built-in prices apply, and they do not know `openai:gpt-4o-mini`.',
+    with:
+      '2. No table: the built-in list prices apply for known models (including `openai:gpt-4o-mini` and Vertex AI models); unknown/custom models without a built-in price are refused in `block` mode until added to `priceTable`.'
+  },
+  {
+    slug: 'production/cost-and-budgets',
+    optional: true,
+    replace:
+      '- Omega\'s built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service.',
+    with:
+      '- Omega\'s built-in list prices cover the vendor models listed in [Model prices](/docs/omega/reference/model-prices) (including Vertex AI, OpenAI, Anthropic, and Gemini API models); custom or unlisted models require your own `priceTable`.'
+  },
+  // Managed sandboxes: document all 4 shipped managed providers (omega, modal, daytona, e2b)
+  {
+    slug: 'integrations/tools/hosted-sandboxes',
+    optional: true,
+    replace:
+      'Run an agent\'s commands and files on a machine that Daytona or E2B hosts, through the same `SandboxProvider` contract as the local and container providers.',
+    with:
+      'Run an agent\'s commands and files on a managed machine hosted by Future AGI (`omega`), Modal (`modal`), Daytona (`daytona`), or E2B (`e2b`), through the same `SandboxProvider` contract as the local and container providers.'
+  },
+  {
+    slug: 'integrations/tools/hosted-sandboxes',
+    optional: true,
+    replace:
+      '| | Daytona | E2B | Docker container |\n| --- | --- | --- | --- |\n| Factory | `createDaytonaSandboxProvider` | `createE2BSandboxProvider` | `createContainerSandboxProvider` |\n| Key | `DAYTONA_API_KEY` | `E2B_API_KEY` | none |\n| Where commands run | a Daytona sandbox | an E2B sandbox | a container on your host |\n| Network cut off | `networkBlockAll: true` | `allowInternetAccess: false` | `network: "none"`, the default |\n| Image | `snapshot` or `dockerfile` | `template` | `image` |\n| Lifetime backstop | `ttlMinutes`, default 60 | `timeoutSec`, default 1800 | none |',
+    with:
+      '| | Future AGI (`omega`) | Modal (`modal`) | Daytona (`daytona`) | E2B (`e2b`) | Docker container |\n| --- | --- | --- | --- | --- | --- |\n| Factory | `createOmegaHostedSandboxProvider` | `createModalSandboxProvider` | `createDaytonaSandboxProvider` | `createE2BSandboxProvider` | `createContainerSandboxProvider` |\n| Key / env | `OMEGA_SANDBOX_API_KEY` + `OMEGA_SANDBOX_BASE_URL` | `MODAL_TOKEN_ID` + `MODAL_TOKEN_SECRET` | `DAYTONA_API_KEY` | `E2B_API_KEY` | none |\n| Where commands run | a Future AGI hosted sandbox | a Modal sandbox | a Daytona sandbox | an E2B sandbox | a container on your host |\n| Network cut off | service policy / `network` | Modal sandbox policy | `networkBlockAll: true` | `allowInternetAccess: false` | `network: "none"`, the default |\n| Image | template / image | Modal image / app | `snapshot` or `dockerfile` | `template` | `image` |\n| Lifetime backstop | server TTL | Modal timeout | `ttlMinutes`, default 60 | `timeoutSec`, default 1800 | none |'
+  },
+  {
+    slug: 'integrations/tools/hosted-sandboxes',
+    optional: true,
+    replace:
+      '- **Import:** `import { createDaytonaSandboxProvider, createE2BSandboxProvider } from "@future-agi/omega-sandbox-hosted-provider"`.',
+    with:
+      '- **Import:** `import { createOmegaHostedSandboxProvider, createModalSandboxProvider, createDaytonaSandboxProvider, createE2BSandboxProvider, createSandbox } from "@future-agi/omega-sandbox-hosted-provider"`.'
+  },
+  {
+    slug: 'integrations/tools/sandboxes',
+    optional: true,
+    replace:
+      '- **Managed sandbox services:** Daytona and E2B ship ([Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes)). For another, implement `SandboxProvider` and prove it with the kit, as below.',
+    with:
+      '- **Managed sandbox services:** Future AGI (`omega`), Modal (`modal`), Daytona (`daytona`), and E2B (`e2b`) ship in `@future-agi/omega-sandbox-hosted-provider` ([Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes)). For any other backend, implement `SandboxProvider` and prove it with the kit, as below.'
+  },
+  {
+    slug: 'integrations/tools/sandboxes',
+    optional: true,
+    replace:
+      '- **Run on Daytona or E2B:** [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes). **Wrap another service, such as Modal:** [Bring your own backend](#bring-your-own-backend).',
+    with:
+      '- **Run on Future AGI (`omega`), Modal, Daytona, or E2B:** [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes). **Wrap another custom service:** [Bring your own backend](#bring-your-own-backend).'
+  },
+  {
+    slug: 'integrations/tools/sandboxes',
+    optional: true,
+    replace:
+      '- **Expecting a ready adapter for a managed service besides Daytona and E2B:** [Bring your own backend](#bring-your-own-backend).',
+    with:
+      '- **Expecting a ready adapter for a service outside Future AGI (`omega`), Modal, Daytona, and E2B:** [Bring your own backend](#bring-your-own-backend).'
+  },
+  {
+    slug: 'integrations/tools/sandboxes',
+    optional: true,
+    replace:
+      '- `mode: "remote"` needs `provider` (`e2b` or `daytona`), registered in the process: `omega` registers both, an SDK program calls `registerHostedSandboxProviders()`. See [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes#use-it-from-a-spec).\n- Only Daytona and E2B ship as managed providers ([Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes)); write any other.',
+    with:
+      '- `mode: "remote"` needs `provider` (`omega`, `modal`, `daytona`, or `e2b`), registered in the process via `registerHostedSandboxProviders()` (or instantiated directly with `createSandbox({ provider, ... })`). See [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes#use-it-from-a-spec).\n- `@future-agi/omega-sandbox-hosted-provider` ships adapters for Future AGI (`omega`), Modal (`modal`), Daytona (`daytona`), and E2B (`e2b`); implement `SandboxProvider` for any other backend.'
+  },
+  // Make evaluate-answer-correctness-and-guidelines snippet standalone with typed scriptedJudge helper
+  {
+    slug: 'how-to/production/evaluate-answer-correctness-and-guidelines',
+    optional: true,
+    before: '<CodeBlock title={"packages/core/src/answer-correctness-evaluators.test.ts"} language="ts">',
+    insert: [
+      'Define a local test judge provider (passing the required `supports: ["text"]` capability) or pass any real model provider from `createProviderFromModel(...)`:',
+      '',
+      '```ts',
+      'import {',
+      '  evaluateCorrectness,',
+      '  evaluateGuidelines,',
+      '  createCorrectnessScorer,',
+      '  type ModelProvider',
+      '} from "@future-agi/omega-core";',
+      '',
+      'const scriptedJudge = (json: string): ModelProvider => ({',
+      '  id: "scripted-judge",',
+      '  supports: ["text"],',
+      '  generate: async () => ({ content: json, toolCalls: [], finishReason: "stop" })',
+      '});',
+      '```',
+      ''
+    ].join('\n')
+  },
+  // Make event-driven workflow human-input snippet standalone with explicit imports
+  {
+    slug: 'how-to/workflows/run-an-event-driven-workflow-human-input',
+    optional: true,
+    before: '<CodeBlock title={"packages/core/src/event-workflow.test.ts"} language="ts">',
+    insert: [
+      'Import the workflow helpers from `@future-agi/omega-core` before running the excerpt:',
+      '',
+      '```ts',
+      'import {',
+      '  createEventWorkflow,',
+      '  humanResponseEvent,',
+      '  inputRequiredEvent,',
+      '  workflowEvent',
+      '} from "@future-agi/omega-core";',
+      '```',
+      ''
+    ].join('\n')
+  },
+  // Reference CLI team: document omega team add and omega team list alongside stop-reply
+  {
+    slug: 'reference/cli/team',
+    optional: true,
+    replace: 'omega team stop-reply <teamId> <messageId> [--reason <text>]',
+    with:
+      'omega team add <agentId> --entry <id> [--json] [--url <url>] [--token <token>]\n' +
+      'omega team list --entry <id> [--json] [--url <url>] [--token <token>]\n' +
+      'omega team stop-reply <teamId> <messageId> [--reason <text>]'
+  },
+  {
+    slug: 'reference/cli/team',
+    optional: true,
+    before: '## omega team stop-reply',
+    insert: [
+      '## omega team add and omega team list',
+      '',
+      'Manage the agents attached to an entry\'s team on an Omega Studio server:',
+      '',
+      '- **`omega team list --entry <id> [--json]`** reads `GET /studio/v1/entries` and prints the agents on that entry (and whether each agent is currently on the team).',
+      '- **`omega team add <agentId> --entry <id> [--json]`** sends a single non-retried `POST /studio/v1/entries/<entry>/team` request to add `<agentId>` (1 to 200 non-blank characters) to the entry\'s team.',
+      '',
+      'Pass `--url <url>` / `--token <token>` (or set `OMEGA_URL` and `OMEGA_API_KEY`) to target your Studio server.',
+      ''
+    ].join('\n')
+  },
+  // Python client reference: document full omega-client 1.0.1 public API catalog (Async, Sandboxes, Fleet, Tracing, Prompts, Evals)
+  {
+    slug: 'deploy/python-client-reference',
+    optional: true,
+    before: '## Related',
+    insert: [
+      '## Additional `omega-client` 1.0.1 public APIs',
+      '',
+      'Beyond the synchronous deployment `Client`, `omega-client` `1.0.1` exports async, sandbox, fleet, tracing, prompt, and evaluation APIs from `omega_client`:',
+      '',
+      '| Surface | Key exports | Purpose |',
+      '| --- | --- | --- |',
+      '| Async & LangGraph-compatible entrypoints | `get_client()`, `get_sync_client()`, `RemoteGraph`, `as_tool`, `OmegaStore` | Asyncio client (`omega_client.aio`), LangGraph-style constructors (`OMEGA_URL` / `OMEGA_API_KEY`), remote graph adapter, tool wrapper, and LangGraph `BaseStore` |',
+      '| Hosted Sandboxes | `Sandbox`, `AsyncSandbox`, `SandboxFiles`, `AsyncSandboxFiles`, `SandboxImage`, `BuiltSandboxImage`, `ExecResult`, `ExecStreamEvent`, `SnapshotInfo`, `VolumeInfo`, `VolumeMount`, `PortInfo`, `SandboxMetrics`, `SandboxError` | Create, exec (`exec`, `exec_stream`), snapshot/restore, mount volumes, forward ports, and manage files/logs in hosted sandboxes |',
+      '| Sandbox extras | `SandboxCodeInterpreter`, `SandboxGit`, `SandboxPorts`, `SandboxProcesses`, `SandboxAuthProxy`, `SandboxImageRegistry`, `OmegaLangChainSandbox`, `WarmPoolStatus`, `FRONTIER_SANDBOX_TEMPLATES`, `get_frontier_template`, `image_from_dockerfile` | Stateful code execution, git helpers, warm pools, auth proxy rules, custom Dockerfile builds, and LangChain sandbox adapter |',
+      '| Fleet control plane | `FleetClient`, `AsyncFleetClient`, `FleetAgent`, `FleetRun`, `FleetRunMessage`, `FleetApproval`, `FleetApprovalDecision`, `FleetBudget`, `FleetBudgetCap`, `FleetSchedule`, `FleetScheduleRun`, `FleetTrigger`, `FleetEventStream`, `AsyncFleetEventStream`, `FleetError` | Manage deployed agent fleets, runs, human approvals, budgets, cron schedules, triggers, and SSE event streams |',
+      '| Tracing, prompts & evals | `FileTraceSink`, `InMemoryTraceSink`, `set_trace_sink`, `trace_sink`, `traced`, `wrap_openai`, `Trace`, `TraceNode`, `Prompt`, `compile_prompt`, `evaluate`, `aevaluate` | Local/remote trace inspection, prompt template compilation, and sync/async evaluation runners |',
+      ''
+    ].join('\n')
+  },
+
   {
     slug: 'integrations/tools/computer-use-streaming',
     optional: true,
