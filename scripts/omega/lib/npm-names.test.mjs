@@ -415,15 +415,18 @@ test('preserves in-image node_modules/@omega/ paths, Install from npm prose, sco
     mapPackageNames('Do not substitute unrelated `@omega/` registry packages.', { workspaceDirs }),
     'Do not substitute unrelated `@omega/` registry packages.'
   );
-  // Unpublished imports/subpaths with workspaceDirs resolve to repository paths instead of bare unrelated npm names
+  // Unpublished imports/subpaths with workspaceDirs keep their real workspace specifier and carry a checkout-only label
   assert.equal(
     mapPackageNames('Import `startAgentServer` from `@omega/agent-server`.', { workspaceDirs }),
-    'Import `startAgentServer` from `packages/agent-server`.'
+    'Import `startAgentServer` from `@omega/agent-server` (checkout-only workspace package in `packages/agent-server`).'
   );
   assert.equal(
     mapPackageNames('Imported from `@omega/studio-adapter-bridge/postgres-provision`.', { workspaceDirs }),
-    'Imported from `packages/studio-adapter-bridge/postgres-provision`.'
+    'Imported from `@omega/studio-adapter-bridge/postgres-provision` (checkout-only workspace package in `packages/studio-adapter-bridge`).'
   );
+  // Idempotent on re-application
+  const once = mapPackageNames('Import `startAgentServer` from `@omega/agent-server`.', { workspaceDirs });
+  assert.equal(mapPackageNames(once, { workspaceDirs }), once);
 });
 
 test('verbatim titled source blocks (Dockerfile, docker-compose.yml, .dockerignore) are never rewritten', () => {

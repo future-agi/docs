@@ -42,7 +42,7 @@ import { describeNameReport, mapPackageNames, mapPackageNamesDeep, newNameReport
 import { buildOmegaSite, omegaCommit, readOmegaSite } from './lib/omega-site.mjs';
 import { applyOutput, compareOutput, writeStaged } from './lib/output.mjs';
 import { badgeFields, describe, endsWithColon, firstProse, loadBadgeWording, metaDescription } from './lib/page-meta.mjs';
-import { publicBlob, publicRepositorySetting, rewriteRepositoryLinks } from './lib/public-repository.mjs';
+import { pinPublicRepositoryToCommit, publicBlob, publicRepositorySetting, rewriteRepositoryLinks } from './lib/public-repository.mjs';
 import { createProvenance, sourceFences } from './lib/provenance.mjs';
 import { ASSETS_DIR, PAGES_DIR, planRoutes } from './lib/routes.mjs';
 import { retainedSitePages, addRetainedNavigation, siteOwnedSlugs } from './lib/site-policy.mjs';
@@ -163,7 +163,9 @@ function pageFile(page, body, commit, { unlisted, wording, publicRepository }) {
   const short = metaDescription(description);
   const blobUrl = publicRepository ? publicBlob(source, '', publicRepository) : null;
   const footer = blobUrl
-    ? `*Generated from [\`${source}\`](${blobUrl}) in the Omega repository (${publicRepository.repo}) at release \`${publicRepository.ref}\` (\`${commit.slice(0, 12)}\`).*`
+    ? (publicRepository.allowCommitSha
+        ? `*Generated from [\`${source}\`](${blobUrl}) in the Omega repository (${publicRepository.repo}) at commit \`${commit.slice(0, 12)}\`.*`
+        : `*Generated from [\`${source}\`](${blobUrl}) in the Omega repository (${publicRepository.repo}) at release \`${publicRepository.ref}\` (\`${commit.slice(0, 12)}\`).*`)
     : `*Generated from \`${source}\` in the Omega repository (${REPO}) at commit \`${commit.slice(0, 12)}\`.*`;
   return [
     '---',
@@ -211,8 +213,9 @@ async function main() {
   const root = path.resolve(args.outDir ?? DEFAULT_ROOT);
   if (!existsSync(path.join(root, 'package.json'))) throw new Error(`${root} is not the docs repository (no package.json)`);
 
-  const publicRepository = publicRepositorySetting();
+  const rawPublicRepository = publicRepositorySetting();
   const info = omegaCommit(omegaDir, args.pin);
+  const publicRepository = pinPublicRepositoryToCommit(rawPublicRepository, info.commit);
   if (info.dirty) console.warn(`warning: ${omegaDir} has uncommitted changes; the pages will not match commit ${info.commit}`);
   const temp = await mkdtemp(path.join(os.tmpdir(), 'omega-sync-'));
   try {
@@ -352,9 +355,29 @@ async function main() {
     await writeStaged(stage, NAV_FILE, navigationModule({ sections, repo: REPO, commit: publicRepository?.ref ?? info.commit }));
 
     const excluded = pages.filter((page) => isExcluded(page.slug)).map((page) => page.slug);
-    const lock = { repo: REPO, commit: info.commit, ...(publicRepository?.ref ? { ref: publicRepository.ref } : {}), tree: info.tree, pages: pages.length - excluded.length + retainedOnly.length, ...(excluded.length ? { excluded } : {}), generatedAt: new Date().toISOString() };
+    const lockRef = rawPublicRepository?.ref;
+    const lock = { repo: REPO, commit: info.commit, ...(lockRef ? { ref: lockRef } : {}), tree: info.tree, pages: pages.length - excluded.length + retainedOnly.length, ...(excluded.length ? { excluded } : {}), generatedAt: new Date().toISOString() };
     if (info.dirty) lock.dirty = true;
     await writeStaged(stage, LOCK_FILE, `${JSON.stringify(lock, null, 2)}\n`);
+
+    // Verify titled Dockerfile / .dockerignore / docker-compose.yml blocks in deploy/docker.mdx match the locked checkout byte for byte.
+    const dockerPagePath = path.join(root, PAGES_DIR, 'deploy', 'docker.mdx');
+    if (existsSync(dockerPagePath)) {
+      const dockerMdx = await readFile(dockerPagePath, 'utf8');
+      for (const relFile of ['.dockerignore', 'Dockerfile', 'docker-compose.yml']) {
+        const upstreamPath = path.join(omegaDir, relFile);
+        if (!existsSync(upstreamPath)) continue;
+        const expectedBlock = (await readFile(upstreamPath, 'utf8')).replace(/\r\n/g, '\n').trimEnd();
+        const escaped = relFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp('^```[^\\n]*title="' + escaped + '"[^\\n]*\\n([\\s\\S]*?)\\n```$', 'm');
+        const m = re.exec(dockerMdx);
+        if (!m) throw new Error(`deploy/docker.mdx is missing titled block for ${relFile}`);
+        const actualBlock = m[1].replace(/\r\n/g, '\n').trimEnd();
+        if (actualBlock !== expectedBlock) {
+          throw new Error(`deploy/docker.mdx titled block "${relFile}" differs from ${relFile} at locked Omega commit ${info.commit.slice(0, 12)}`);
+        }
+      }
+    }
 
     const diff = await compareOutput(stage, root, OWNED, LOCK_FILE);
     if (args.allowLockDrift) {
