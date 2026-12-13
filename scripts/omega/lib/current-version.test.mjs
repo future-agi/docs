@@ -20,12 +20,14 @@ const mdxFiles = (dir) =>
     return entry.isDirectory() ? mdxFiles(full) : entry.name.endsWith('.mdx') ? [full] : [];
   });
 
+// Backticks are optional: the v1.0.1 source types `1.0.0`, while a source that states the
+// version through its release token syncs as plain 1.0.1.
 const CURRENT_VERSION_PHRASES = [
-  /builds version `v?(\d+\.\d+\.\d+)`/,
-  /packages are version `v?(\d+\.\d+\.\d+)`/,
-  /`@future-agi` scope, each at `(\d+\.\d+\.\d+)`/,
-  /omega-model-response-provider`, each at `(\d+\.\d+\.\d+)`/,
-  /GA `v(\d+\.\d+\.\d+)`/,
+  /builds version `?v?(\d+\.\d+\.\d+)/,
+  /packages are version `?v?(\d+\.\d+\.\d+)/,
+  /`@future-agi` scope, each at `?(\d+\.\d+\.\d+)/,
+  /omega-model-response-provider`, each at `?(\d+\.\d+\.\d+)/,
+  /GA `?v(\d+\.\d+\.\d+)/,
   /to install Omega v(\d+\.\d+\.\d+)/,
   /omega-workspace@(\d+\.\d+\.\d+) pack:cli/,
   /\/omega-cli-(\d+\.\d+\.\d+)\.tgz/
