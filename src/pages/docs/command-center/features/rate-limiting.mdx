@@ -14,21 +14,21 @@ Rate limiting controls how many requests a key or org can make per minute. Budge
 - **Prevent abuse**: Cap RPM per key so one user can't monopolize gateway capacity
 - **Control spending**: Set monthly budgets per org so teams can't exceed their allocation
 - **Reseller billing**: Give each customer key a credit balance that auto-deducts per request
-- **Protect provider quotas**: Global RPM limits prevent hitting provider rate limits
+- **Protect provider quotas**: Organization-wide RPM limits cap the requests an organization's keys send together
 
 ---
 
 ## Rate limiting
 
-Agent Command Center supports rate limits at three levels: global, per-org, and per-key.
+Agent Command Center supports rate limits at three levels: gateway default, per-org, and per-key.
 
 | Level | Scope | How to set |
 |---|---|---|
-| **Global** | All requests to the gateway | `config.yaml` |
-| **Per-org** | All requests from one organization | Org config via admin API |
+| **Gateway default** | Default RPM for each API key, counted per key | `config.yaml` (`rate_limiting.global_rpm`) |
+| **Per-org** | An organization's keys, counted together (`global_rpm`, `global_tpm`) or as a default for each key (`per_key_rpm`) | Org config via admin API |
 | **Per-key** | Requests using a specific API key | Key config (RPM and TPM) |
 
-The most restrictive limit applies. If the global limit is 1000 RPM and a key's limit is 100 RPM, that key is capped at 100 RPM.
+For each key, one RPM limit applies: the key's own RPM setting takes precedence, followed by the organization's `per_key_rpm` on covered routes, then the gateway's `rate_limiting.global_rpm`. Organization-wide limits are separate counters shared by the organization's keys on covered routes, and are checked as well.
 
 ### Configuration
 
@@ -62,7 +62,7 @@ Send `POST /agentcc/org-configs/` with your `X-Api-Key` and `X-Secret-Key` heade
 **Self-hosted config.yaml:**
 
 ```yaml
-# Global rate limit (all requests)
+# Default RPM per key
 rate_limiting:
   enabled: true
   global_rpm: 1000
@@ -78,7 +78,7 @@ auth:
 
 ### Response headers
 
-Every response includes rate limit headers:
+When the gateway evaluates a request-per-minute limit, the response can include these headers. They can be absent, for example when no RPM limit applies or an organization-wide limit refuses the request:
 
 | Header | Description |
 |---|---|
@@ -88,18 +88,20 @@ Every response includes rate limit headers:
 
 ### Error response (429)
 
-When a rate limit is exceeded:
+On OpenAI-compatible endpoints, a gateway rate-limit refusal returns HTTP 429. `error.param` names the limiting setting, and `Retry-After` gives the delay in seconds. For example, a key's own RPM limit returns:
 
 ```json
 {
   "error": {
     "type": "rate_limit_error",
     "code": "rate_limit_exceeded",
-    "message": "Rate limit exceeded. Please retry after the window resets.",
-    "param": null
+    "message": "Rate limit exceeded: this API key's own requests per minute (rate_limit_rpm = 100). Please retry after 42 seconds.",
+    "param": "rate_limit_rpm"
   }
 }
 ```
+
+A key's own TPM limit uses the code `token_rate_limit_exceeded` with `param` set to `rate_limit_tpm`.
 
 ### Retry logic
 
@@ -261,20 +263,18 @@ When a hard budget is exceeded, new requests return HTTP `429` with `"type": "ra
 
 Managed keys have a USD credit balance that auto-deducts the cost of each request. When credits run out, requests are blocked.
 
-**Create a managed key with credits:**
+**Create a managed key with credits:** on a standalone self-hosted gateway, set `key_type: managed` and `credit_balance` on the key's `auth.keys` entry in `config.yaml`. `POST /-/keys` does not accept these fields, and a gateway synced with the Future AGI control plane refuses `config.yaml` keys other than `internal` ones.
 
-```bash
-curl -X POST https://gateway.futureagi.com/-/keys \
-  -H "Authorization: Bearer your-admin-token" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "customer-key",
-    "key_type": "managed",
-    "credit_balance": 25.00
-  }'
+```yaml
+auth:
+  keys:
+    - name: "customer-key"
+      key: "sk-agentcc-..."
+      key_type: managed
+      credit_balance: 25.00
 ```
 
-**Add more credits:**
+**Add credits to an existing managed key** (this updates the balance that gateway holds):
 
 ```bash
 curl -X POST "https://gateway.futureagi.com/-/keys/key_123/credits" \

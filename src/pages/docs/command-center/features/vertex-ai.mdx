@@ -121,7 +121,7 @@ In the dashboard, the prefix reaches Vertex AI only when the model is in the pro
 
 ### When Google AI Studio serves the same model
 
-The **Google (Gemini)** provider is named `google`. When it and `vertex` both list `gemini-3.6-flash`, a request for the bare name `gemini-3.6-flash` goes to `google`: providers that list the same name are tried in name order.
+The **Google (Gemini)** provider is named `google`. When it and `vertex` both list `gemini-3.6-flash`, and your organization has no routing strategy, a request for the bare name `gemini-3.6-flash` goes to `google`: the gateway tries the providers that list the same name in provider-ID order, so `google` precedes `vertex`. A routing strategy configured for your organization can spread bare-name chat requests across both.
 
 To send a model to Vertex AI every time, use the `vertex/` prefix. To make Vertex AI the default for the bare name, list the model on the Vertex AI provider only. In `config.yaml`, a bare name that two providers list is spread across both by the [routing strategy](/docs/command-center/features/routing), so the same two options apply.
 
@@ -160,20 +160,20 @@ A request ends at the shortest of three limits: the provider Timeout, the timeou
 When your project runs out of Vertex AI quota, Google answers `RESOURCE_EXHAUSTED`. On `/v1/chat/completions` you get HTTP 429 with `error.code` set to `provider_RESOURCE_EXHAUSTED`.
 
 <Warning>
-Agent Command Center sends one attempt to your Vertex AI provider and returns the 429. The **Retry** and **Provider Failover** settings in **Gateway > Fallbacks** do not apply to a model that only your organization's providers serve. On a self-hosted gateway they apply when failover is on and two or more providers in `config.yaml` serve the model. The [Gemini API route](#gemini-api-route) never retries.
+Unless **Retry**, **Provider Failover** or **Model Fallback Chains** is on in **Gateway > Fallbacks**, Agent Command Center sends one attempt to your Vertex AI provider and returns the 429. For chat, **Retry** can repeat an eligible 429 on the same provider, and **Provider Failover** can try another of your organization's providers that serves the model. On a self-hosted gateway they apply when failover is on and two or more providers in `config.yaml` serve the model. The [Gemini API route](#gemini-api-route) never retries.
 </Warning>
 
 To absorb 429s:
 
 - **Retry in your client** with exponential backoff and jitter. The OpenAI SDK retries a 429 twice by default; raise it with `OpenAI(..., max_retries=5)`
-- **Add a model fallback chain.** In **Gateway > Fallbacks**, turn on **Model Fallback Chains** and add a chain, for example `vertex/gemini-3.6-flash`, then `google/gemini-3.6-flash`. While the toggle is on, a Vertex AI call that fails with 429, 500, 502, 503 or 504 moves to the next eligible model. Every model in the chain must be in one of your providers' model lists. The gateway skips any model or provider the request is not allowed to use. For a fallback model to be eligible, the calling key's `providers` list must allow a provider that serves it. The gateway also skips a model whose hard per-model budget is used up. An active [routing policy](/docs/command-center/features/routing#configuring-a-routing-strategy) can replace a model's chain
+- **Add a model fallback chain.** In **Gateway > Fallbacks**, turn on **Model Fallback Chains** and add a chain, for example `vertex/gemini-3.6-flash`, then `google/gemini-3.6-flash`. While the toggle is on, a Vertex AI call that fails with 429, 500, 502, 503 or 504 moves to the next eligible model while the request has time left. If your organization sets its own failover status codes, they replace that list. A streamed request moves to another model only before any output is sent. Each model in the chain must be served by one of your providers or be a managed model your organization can use. A model that would move the request between your own provider keys and Future AGI credits is skipped unless the gateway allows mixed billing. The gateway skips any model or provider the request is not allowed to use. For a fallback model to be eligible, the calling key's `providers` list must allow a provider that serves it. The gateway also skips a model whose hard per-model budget is used up. An active [routing policy](/docs/command-center/features/routing#configuring-a-routing-strategy) can replace a model's chain
 - **Raise the quota.** A steady stream of 429s means the project needs more Vertex AI quota; retries only smooth out short bursts
 
 ---
 
 ## Gemini API route
 
-The gateway also accepts requests in Google's Gemini API format and forwards them to Vertex AI unchanged:
+The gateway also accepts requests in Google's Gemini API format. It applies your configured request checks, including any remediation that rewrites the request, before it forwards the request to Vertex AI:
 
 ```bash
 curl -X POST "https://gateway.futureagi.com/v1beta/models/vertex/gemini-3.6-flash:generateContent" \
@@ -185,7 +185,7 @@ curl -X POST "https://gateway.futureagi.com/v1beta/models/vertex/gemini-3.6-flas
   }'
 ```
 
-Send your gateway key in the `Authorization` header, as above. Use `:streamGenerateContent` for a streamed response. The response is Vertex AI's own, and an error comes back with Vertex AI's status and body.
+Send your gateway key in the `Authorization` header, as above. Use `:streamGenerateContent` for a streamed response. A successful response uses the Gemini API format. An error comes back in Google's error format, and the gateway can normalize its status, message and details: for example, a 401 or 403 that rejects the service account returns 502 with the reason `provider_auth_failed` in `details`, and without Vertex AI's text.
 
 <Note>
 The Vertex AI API itself is not served. The Google Gen AI SDK with `vertexai=True` calls paths such as `/v1beta1/projects/<project>/locations/<location>/...`, and the gateway answers 404 `Unknown endpoint`. The Google Gen AI SDK is not supported with Vertex AI through the gateway; use `/v1/chat/completions` or the route above over HTTP.
@@ -200,8 +200,8 @@ The Vertex AI API itself is not served. The Google Gen AI SDK with `vertexai=Tru
 | 404 `Publisher model ... was not found` | The location does not serve the model, or the project cannot use it | Switch the location to `global`, or pick a region that serves the model |
 | 404 `Unknown endpoint: /v1beta1/projects/...` | The client calls the Vertex AI API, for example the Google Gen AI SDK with `vertexai=True` | Call `/v1/chat/completions` with `vertex/<model>` |
 | `model_not_found`, or "is not available for this API key" | The model is not in the Vertex AI provider's model list | Add the model ID to the provider |
-| 401 `provider_UNAUTHENTICATED` | The service-account key was deleted or disabled | Create a new key and paste it into the provider |
-| 403 `provider_PERMISSION_DENIED` | The service account cannot call Vertex AI, or the Vertex AI API is off in the project | Grant the service account access to Vertex AI and turn on the API |
+| 502 `provider_auth_failed` | Vertex AI rejected the service account: the key was deleted or disabled, the service account cannot call Vertex AI, or the Vertex AI API is off in the project | Check the service account configured for Vertex AI and its project permissions. Create another key and paste it into the provider, grant the service account access to Vertex AI, or turn on the API |
+| 403 `provider_model_not_permitted` | Vertex AI does not permit that model for the project | Check whether the model is available to the project in the provider's location |
 | 429 `provider_RESOURCE_EXHAUSTED` | The project is out of Vertex AI quota, grounding included | See [Rate limits and retries](#rate-limits-and-retries) |
 | 504 after about 60 seconds | The call ran past the provider Timeout | Raise **Timeout** on the provider |
 | 400 `unsupported_tool` | No tool in the request is one Vertex AI can run | Use a function or a tool listed in [Grounding and other Gemini tools](#grounding-and-other-gemini-tools) |

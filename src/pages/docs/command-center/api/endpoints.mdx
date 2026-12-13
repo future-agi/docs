@@ -181,18 +181,20 @@ Full proxy for the OpenAI Assistants API. Create assistants, manage threads, sen
 | GET | `/v1/async/{job_id}` | Get async job status and result |
 | DELETE | `/v1/async/{job_id}` | Cancel async job |
 
-Async jobs are created by sending a regular chat completion request with async mode enabled. The batch API is available via admin endpoints below.
+Async jobs are created by sending a regular chat completion request with async mode enabled, using a key with `key_type: "internal"`.
 
 ---
 
-## Scheduled completions
+## Batches
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/v1/scheduled` | Schedule a completion for later |
-| GET | `/v1/scheduled` | List scheduled jobs |
-| GET | `/v1/scheduled/{job_id}` | Get scheduled job |
-| DELETE | `/v1/scheduled/{job_id}` | Cancel scheduled job |
+| POST | `/v1/batches` | Submit a batch of chat completion requests with a gateway API key |
+| GET | `/v1/batches` | List the batches this key submitted |
+| GET | `/v1/batches/{batch_id}` | Get batch status, summary, and results |
+| POST | `/v1/batches/{batch_id}/cancel` | Cancel an in-progress batch |
+
+Delegated batches use the `/-/batches` routes under [Admin: operations](#batch-jobs). The `/v1/scheduled` routes return `501` (`endpoint_not_configured`): scheduled completions are not available.
 
 ---
 
@@ -315,15 +317,15 @@ Requires admin token.
 
 ### Batch jobs
 
-The `/-/batches` routes take the admin token. The control plane calls them when you submit, read or cancel a batch job from gateway settings.
+`POST /-/batches` accepts only a verified delegated request; an admin token alone cannot submit a batch. To submit a batch with a gateway API key, use `POST /v1/batches`, as [Async & batch](/docs/command-center/api/async-batch#batch-processing) describes.
 
-- **Owner.** Every batch has an owner. The control plane sends an `X-Agentcc-Batch-Owner` header set to the organization it acts for. Without the header, the batch belongs to the admin token that submitted it. Reading or cancelling a batch must use the same owner: the same header value or, without it, the same admin token. Otherwise the gateway returns `404` with "batch not found", as for an unknown batch. After you rotate the admin token, batches submitted without the header can no longer be read or cancelled, so send the header if batches must outlast a rotation.
+- **Owner.** A delegated batch belongs to the verified caller's organization. To read or cancel it with the admin token, pass that organization's ID as `?org_id=<organization-id>`. With a replicated store, the gateway also accepts an `X-Agentcc-Batch-Owner` header when `org_id` is absent. Any other organization gets `404` with "batch not found", as for an unknown batch.
 - **Body.** A JSON object, up to 10 MB, with `requests` (a non-empty array of chat completion requests) and an optional `max_concurrency`.
-- **Idempotency key.** A submit can send an `Idempotency-Key` header of printable ASCII, up to 255 characters; any other key returns `400`. Resubmitting with the same key and owner returns the first batch, with the same `batch_id`, and runs nothing new. With Redis, this holds for 24 hours or while the batch is stored; without Redis, it holds while the replica that accepted the batch keeps it. The same key with different requests returns `422`. A key whose batch is no longer stored returns `409`, and nothing is submitted.
-- **Submit answers.** An accepted batch returns `202` with `batch_id`, `status` (`processing`), `total`, `max_concurrency` and `created_at`. If the gateway can't confirm the batch was accepted, it returns `202` with `status` set to `outcome_unknown` and the `batch_id`. Read that batch before you submit again, or resubmit with the same `Idempotency-Key`. A `503` means the batch store couldn't be reached and the batch will never run, so you can submit again.
-- **Reads.** `GET /-/batches/{batch_id}` returns a status of `processing`, `completed`, `cancelled` or `not_accepted`; `not_accepted` is a batch that was never accepted and never runs. Completed and cancelled batches include `results` and a `summary`. A finished batch is kept for one hour. If the batch store can't be reached, reads and cancels return `503`, not `404`.
-- **Several replicas.** With `redis.enabled`, batches are kept in Redis, so any replica can read and cancel them. One replica runs a batch's items, and another resumes the batch if it stops. Each item is sent to the provider at most once. An item that was already sent when its replica stopped gets the error "interrupted: the replica running this item stopped; it was not retried". Run Redis with `maxmemory-policy noeviction`. Without Redis, a batch exists only on the replica that accepted it.
-- **Upgrading.** Upgrade the control plane first, then the gateways. Batches that an older control plane submits without the owner header belong to the admin token. Send `Idempotency-Key` from your own clients only after every gateway is upgraded, because an older gateway ignores it.
+- **Idempotency key.** A submit can send an `Idempotency-Key` header of 1 to 128 ASCII letters, digits, `:`, `_`, `.`, or `-`; any other key returns `400`. Resubmitting with the same key, owner, requests and `max_concurrency` returns the first batch, with the same `batch_id`, and runs nothing further. Changing the requests or `max_concurrency` for a retained key returns `422`. With Redis, the gateway remembers a used key for a time after its batch expires and answers `409` for it, and nothing is submitted; without Redis, deduplication lasts only while the replica that accepted the batch keeps it.
+- **Submit answers.** A confirmed submission returns `202` with `batch_id`, the batch's current `status`, `total`, `max_concurrency` and `created_at`. If the gateway can't confirm the batch was accepted, it returns `202` with `status` set to `outcome_unknown` and the `batch_id`. Read that batch before you submit again, or resubmit with the same `Idempotency-Key`. A `503` means the batch store couldn't be reached and the batch will never run, so you can submit again.
+- **Reads.** `GET /-/batches/{batch_id}` returns a status of `processing`, `completed`, `failed`, `cancelled` or `not_accepted`; `not_accepted` is a batch that was never accepted and never runs. Completed, failed and cancelled batches include `results` and a `summary`. A finished batch is kept for one hour. If the batch store can't be reached, reads and cancels return `503`, not `404`.
+- **Several replicas.** With `redis.enabled`, batches are kept in Redis, so any replica can read a batch or request its cancellation. The replica that took a batch runs its items. If it loses its lease, an unkeyed batch ends as `failed` with `owner_lost`; for a keyed batch, a replacement replica can finalize the batch but does not run the remaining items. Each item is sent to the provider at most once. An item that was already sent when its replica stopped gets the error "interrupted: the replica running this item stopped; it was not retried". Run Redis with `maxmemory-policy noeviction`. Without Redis, a batch exists only on the replica that accepted it.
+- **Upgrading.** Upgrade the control plane first, then the gateways. Send `Idempotency-Key` from your own clients only after every gateway is upgraded, because an older gateway ignores it.
 
 ---
 
@@ -334,7 +336,7 @@ The `/-/batches` routes take the admin token. The control plane calls them when 
 | GET | `/healthz` | Liveness probe |
 | GET | `/livez` | Liveness probe (alias) |
 | GET | `/readyz` | Readiness probe |
-| POST | `/-/reload` | Reload config from file |
+| POST | `/-/reload` | Reload routing settings from the config file (restart to apply provider or key changes) |
 | GET | `/-/config` | Server config summary |
 | GET | `/-/model-catalogue/source` | Active model catalog source (`bundled` or remote URL) and sync metadata |
 | GET | `/-/metrics` | Prometheus metrics |

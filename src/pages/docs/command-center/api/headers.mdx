@@ -37,7 +37,7 @@ The gateway sets its own ULID in the `x-agentcc-request-id` response header, and
 
 | Header | Value | Description |
 |---|---|---|
-| `x-agentcc-cache-ttl` | Go duration (`300s`, `5m`) | Override the cache TTL for this request (must include a Go duration unit such as `s`, `m`, or `h`; bare numbers without a unit are ignored) |
+| `x-agentcc-cache-ttl` | Whole seconds or a Go duration (`300`, `300s`, `5m`) | Override the cache TTL for this request. The gateway limits the override to 60 seconds through 30 days and ignores negative or unparseable values |
 | `x-agentcc-cache-namespace` | string | Route to a specific cache namespace for isolation (e.g., `prod`, `staging`) |
 | `x-agentcc-cache-force-refresh` | `true` | Bypass cache read, fetch a fresh response from the provider, and update the cache with the new result |
 | `Cache-Control` | `no-store` | Disable caching entirely for this request. The response is not read from or written to cache. |
@@ -63,8 +63,8 @@ The gateway sets its own ULID in the `x-agentcc-request-id` response header, and
 | `x-agentcc-async-job-result-ttl` | integer (seconds) | Override how long an async job result is retained after completion |
 | `x-agentcc-include-metadata` | `true` or `1` | Append `agentcc_metadata` (`cost`, `latency_ms`) to the terminal event of streaming responses (`/v1/chat/completions`, `/v1/messages`, `/v1/responses`) |
 | `X-Agentcc-Agent-Depth` | integer | Tracks agent recursion depth on MCP tool calls to prevent infinite tool-call loops (enforced against `mcp.max_agent_depth`, default `10`) |
-| `Idempotency-Key` | printable ASCII (up to 255 chars) | Deduplicates `POST /-/batches` and `POST /v1/videos` submissions for the same owner/organization |
-| `X-Agentcc-Batch-Owner` | string | Sets the owner scope for `/-/batches` submit, read, and cancel calls |
+| `Idempotency-Key` | 1 to 128 ASCII letters, digits, `:`, `_`, `.`, or `-` on `POST /-/batches` | Deduplicates delegated `POST /-/batches` and `POST /v1/videos` submissions for the same owner/organization |
+| `X-Agentcc-Batch-Owner` | string | On admin reads and cancellations of `/-/batches`, names the batch's organization when `?org_id=` is absent and the gateway has a replicated batch store |
 
 ### Timeouts
 
@@ -73,9 +73,11 @@ The gateway sets its own ULID in the `x-agentcc-request-id` response header, and
 | `x-agentcc-request-timeout` | integer (ms) | Total request timeout in milliseconds |
 | `x-agentcc-timeout` | duration (`180s`, `3m`) | The same setting as a Go duration. Accepted on every endpoint. When both headers are sent, this one wins. |
 
-Either header is held at `server.max_request_timeout`, and at the serving
-provider's own `default_timeout`. Read `x-agentcc-timeout-ms` on the response
-for the limit that was actually applied, which may be lower than you asked for.
+For synchronous requests, either header is held at `server.max_request_timeout`,
+and at the serving provider's own `default_timeout`. Read `x-agentcc-timeout-ms`
+on the response for the limit that was actually applied, which may be lower than
+you asked for. Queued async chat jobs use `async.max_job_timeout` as their
+ceiling instead, and their `202` response omits `x-agentcc-timeout-ms`.
 A value that does not parse is ignored rather than rejected.
 
 ---
@@ -90,21 +92,20 @@ A value that does not parse is ignored rather than rejected.
 | `x-agentcc-trace-id` | `trace-x7y8z9` | Trace ID for distributed tracing. Matches the caller's `x-agentcc-trace-id` if sent, otherwise a generated ULID |
 | `x-agentcc-provider` | `openai` | Which provider served this request. |
 | `x-agentcc-model-used` | `gpt-4o-2024-08-06` | Actual model returned by the provider. May differ from the requested model if routing redirected the request. |
-| `x-agentcc-latency-ms` | `342` | Total gateway latency in milliseconds, including the provider call. |
+| `x-agentcc-latency-ms` | `342` | Elapsed gateway time in milliseconds when the headers are sent. On a stream, this is not the stream's full duration. |
 | `x-agentcc-timeout-ms` | `30000` | The limit that bounded this request: whichever is shortest of the timeout you asked for, `server.max_request_timeout`, and the serving provider's `default_timeout`. Gateway error responses can omit this header, so its absence on a 504 does not identify where the timeout occurred. Check the response body and gateway logs to distinguish a gateway timeout from one returned by a proxy or ingress. |
 
 ### Conditional headers
 
 | Header | Present when | Value |
 |---|---|---|
-| `x-agentcc-cost` | Model has pricing data | Estimated cost in USD (e.g., `0.00234`). Absent or `0` on exact cache hits |
-| `x-agentcc-cache` | Caching is enabled | `hit`, `hit_exact`, `hit_semantic`, `miss`, or `skip` |
+| `x-agentcc-cost` | Model has pricing data | Estimated cost in USD (e.g., `0.00234`). Absent on cache hits |
+| `x-agentcc-cache` | Caching is enabled | Detailed status, for example `hit_exact`, `hit_semantic`, `miss`, `skip`, `skip_org_disabled`, or `skip_bypass` |
 | `x-agentcc-guardrail-triggered` | A guardrail fired | `true` |
 | `x-agentcc-fallback-used` | A provider or model fallback occurred | `true` |
 | `x-agentcc-routing-strategy` | The requested model has routing targets on the gateway | Strategy name: `round-robin`, `weighted`, `least-latency`, `cost-optimized`, `adaptive`, or `fastest` |
 | `x-agentcc-provider-locked` | Provider lock applied | Provider ID locked for the request |
 | `x-agentcc-complexity-tier` | Complexity routing ran | Selected complexity tier name |
-| `x-agentcc-race-winner` | `fastest` routing ran | Provider ID that won the parallel race |
 | `x-agentcc-translation-drops` | Provider translation dropped unsupported fields | Comma-separated list of dropped parameter names |
 | `x-agentcc-metadata-error` | `x-agentcc-metadata` was malformed or truncated | Validation error reason |
 | `x-agentcc-credits-used` | Managed key with credit balance | USD deducted for this request |
@@ -114,13 +115,13 @@ A value that does not parse is ignored rather than rejected.
 
 | Header | Present when | Value |
 |---|---|---|
-| `x-agentcc-upstream-status` | Upstream provider returned an error status | HTTP status code returned by the upstream provider (e.g., `429`, `503`), letting you distinguish upstream errors from gateway refusals |
+| `x-agentcc-upstream-status` | Some upstream failures, such as inspected provider rejections | When present, the HTTP status code returned by the upstream provider (e.g., `429`, `503`). On chat errors, also check `error.metadata.provider_status` when available |
 | `x-should-retry` | Guardrail fail-closed refusal (`503` `guardrail_unavailable` or `guardrail_misconfigured`) | `false` (signals callers not to replay an already completed call) |
 | `Retry-After` | Rate limit (`429`), upstream rate limit, or speech guardrail update (`503` `guardrail_config_updating`) | Seconds or HTTP-date to wait before retrying |
 
 ### Rate limit headers
 
-Present when rate limiting is enabled for the key or org.
+Present when the gateway evaluates a request-per-minute limit for the request. They can be absent, for example when no RPM limit applies or an organization-wide limit refuses the request.
 
 | Header | Description |
 |---|---|
