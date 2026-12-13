@@ -89,3 +89,41 @@ test('lintDocsPolicies catches retired cookbook labels, stale SDK metric counts,
     assert.ok(rules.has('mcp-tools-catalog-drift'));
   });
 });
+
+test('self-hosting docs describe the current environment terminology and safe prerequisites', () => {
+  const page = (relativePath) => fs.readFileSync(relativePath, 'utf8');
+  const profiles = page('src/pages/docs/self-hosting/configuration/profiles.mdx');
+  const reference = page('src/pages/docs/self-hosting/configuration/reference.mdx');
+  const system = page('src/pages/docs/self-hosting/configuration/system.mdx');
+  const telemetry = page('src/pages/docs/self-hosting/configuration/telemetry.mdx');
+  const helm = page('src/pages/docs/self-hosting/helm.mdx');
+  const checklist = page('src/pages/docs/self-hosting/production/checklist.mdx');
+  const updater = page('src/pages/docs/self-hosting/production/upgrade-with-bin-update.mdx');
+  const automatic = page('src/pages/docs/self-hosting/automatic-updates.mdx');
+  const rollback = page('src/pages/docs/self-hosting/production/upgrades-rollback.mdx');
+  const users = page('src/pages/docs/self-hosting/user-management.mdx');
+
+  assert.match(profiles, /Hosted RL environment runs/);
+  assert.match(reference, /RL environments in hosted sandboxes/);
+  assert.match(telemetry, /RL environment runs started/);
+  assert.doesNotMatch(profiles, /Hosted voice simulations run/);
+  assert.doesNotMatch(reference, /Agent simulations in hosted sandboxes/);
+  assert.doesNotMatch(reference, /simulation's scenarios/);
+  assert.doesNotMatch(telemetry, /under Simulate/);
+
+  assert.match(helm, /cosign 2\.5 or later/);
+  assert.match(helm, /GitHub CLI \(`gh`\)/);
+  assert.match(helm, /Helm 4 for OCI digest pulls/);
+  assert.match(checklist, /--non-interactive/);
+  assert.match(checklist, /FRONTEND_URL/);
+
+  assert.match(updater, /future-agi-update-manifest\.json/);
+  assert.match(updater, /manual upgrade steps/);
+  assert.match(automatic, /both `future-agi-update-manifest\.json` and `future-agi-update-manifest\.sigstore\.json`/);
+  assert.match(rollback, /Check the target release assets/);
+
+  assert.match(system, /create_user/);
+  assert.match(system, /--org <ORGANIZATION_ID>/);
+  assert.doesNotMatch(system, /--org-id/);
+  assert.doesNotMatch(users, /NO_STARTUP_DB_MUTATIONS=false.*manage\.py shell/);
+});
