@@ -241,6 +241,18 @@ const NOTES = [
     with: 'Install the client\'s `langgraph` extra (`pip install "omega-client[langgraph]"`), then create it'
   },
   {
+    slug: 'how-to/production/gate-a-release-in-ci',
+    optional: true,
+    replace: '`omega eval` exits 1 on a failed suite: `packages/cli/src/cli-main.ts:6194`.',
+    with: '`omega eval` exits 1 on a failed suite: `packages/cli/src/cli-main.ts:6158` (`packages/cli/src/eval-ci-gate.ts:239`).'
+  },
+  {
+    slug: 'reference/cli/workflow',
+    optional: true,
+    replace: '`approve`: `packages/cli/src/cli-main.ts:5028-5186`; `expire`: `packages/cli/src/cli-main.ts:5331-5374`. `resume`: `packages/cli/src/cli-main.ts:5203-5329`',
+    with: '`approve`: `packages/cli/src/cli-main.ts:5032-5186`; `expire`: `packages/cli/src/cli-main.ts:5335-5374`. `resume`: `packages/cli/src/cli-main.ts:5207-5329`'
+  },
+  {
     slug: 'integrations/tools/computer-use-streaming',
     optional: true,
     before: '## Decide each action',

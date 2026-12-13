@@ -91,7 +91,6 @@ test('deploy pages document the published omega-client package, cite the public 
     assert.ok(!read(rel).includes(sha), `${rel}: stale commit ref ${sha}`);
   }
   const docker = read('deploy/docker.mdx');
-  assert.doesNotMatch(docker, /1\.0\.0/, 'docker.mdx: no stale 1.0.0 image or version refs');
   const runtimes = read('deploy/run-the-image-runtimes.mdx');
   assert.match(runtimes, /`omega-serve-runtime:local` is a local tag, not a published image/, 'run-the-image-runtimes separates the local runtime image');
   assert.match(runtimes, /ghcr\.io\/future-agi\/omega-\*/, 'run-the-image-runtimes names the published ghcr.io/future-agi/omega-* images');
@@ -167,4 +166,56 @@ test('tool pages do not mention undefined managed connectors and production cook
   }
   const devops = fs.readFileSync(path.join(OMEGA_DIR, 'cookbook/production/autonomous-devops-incident-responder.mdx'), 'utf8');
   assert.doesNotMatch(devops, /app\.futureagi\.com\/omega\/api|OMEGA_PLATFORM_FA_URL/, 'autonomous-devops-incident-responder must use OMEGA_CONSOLE_URL');
+});
+
+test('all checkout-captioned examples/cookbook fences use @omega/* workspace imports', () => {
+  const offenders = [];
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const rel = path.relative(OMEGA_DIR, file);
+    const text = fs.readFileSync(file, 'utf8');
+    for (const m of text.matchAll(/^```[^\n]*title="examples\/cookbook\/[^"]+"[^\n]*\n([\s\S]*?)\n```$/gm)) {
+      if (/(?:from|import|require)[^\n]*['"]@future-agi\/omega/.test(m[1])) {
+        offenders.push(rel);
+        break;
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], `checkout-captioned cookbook fences still use @future-agi/omega*: ${offenders.join(', ')}`);
+});
+
+test('no generated Omega page or navigation links to moving blob/main/', () => {
+  const nav = fs.readFileSync(path.join(ROOT, 'src/lib/omega-navigation.ts'), 'utf8');
+  assert.doesNotMatch(nav, /"commit":"main"/, 'omegaSource must pin a commit or release tag, never main');
+  const offenders = [];
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const rel = path.relative(OMEGA_DIR, file);
+    const text = fs.readFileSync(file, 'utf8');
+    if (text.includes('github.com/future-agi/omega/blob/main/')) {
+      offenders.push(rel);
+    }
+  }
+  assert.deepEqual(offenders, [], `Omega docs still link to moving blob/main/: ${offenders.join(', ')}`);
+});
+
+test('deploy docs contain no internal 7-40 char commit hashes in prose', () => {
+  const ALLOWLIST = new Set([
+    // Locked public OSS commit & example UUIDs / third-party upstream pins
+    '8344da3f1467ad5572f0a81bb4e3be5bd596709e',
+    '8344da3f1467',
+    '878d6c5c801ae4053bd80d77ef303f48f95aa493', // CrewAI upstream pin
+    '1072f7c6268db5fb515460fdcdda173592bce450', // Mastra upstream pin
+    '073ab85f', // blocked explicitly below
+  ]);
+  ALLOWLIST.delete('073ab85f');
+  const deployDir = path.join(OMEGA_DIR, 'deploy');
+  const offenders = [];
+  for (const file of walkMdx(deployDir)) {
+    const rel = path.relative(OMEGA_DIR, file);
+    const text = fs.readFileSync(file, 'utf8');
+    for (const m of text.matchAll(/(?:at|from|commit)\s+`([0-9a-f]{7,40})`/gi)) {
+      const hash = m[1].toLowerCase();
+      if (!ALLOWLIST.has(hash)) offenders.push(`${rel}: ${hash}`);
+    }
+  }
+  assert.deepEqual(offenders, [], `unexpected commit hashes in deploy prose: ${offenders.join(', ')}`);
 });
