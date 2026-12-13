@@ -5,13 +5,13 @@ description: "Reference for Agent Command Center error JSON format, 4xx and 5xx 
 
 ## About
 
-All Agent Command Center errors follow a consistent JSON format with machine-readable codes. This page covers the error structure, HTTP status codes, and retry strategies.
+Agent Command Center errors on OpenAI-compatible endpoints follow a consistent JSON format with machine-readable codes. This page covers the error structure, HTTP status codes, and retry strategies.
 
 ---
 
 ## Error format
 
-All errors from Agent Command Center follow the same JSON structure:
+Errors from OpenAI-compatible endpoints, such as `/v1/chat/completions`, follow this JSON structure, and the tables below use its fields. The [native Anthropic and Gemini](/docs/command-center/api/native-protocols) handlers return errors in their provider's format. Errors returned before those handlers run can use this OpenAI-compatible format, including a missing gateway key on the Gemini route.
 
 ```json
 {
@@ -26,6 +26,8 @@ All errors from Agent Command Center follow the same JSON structure:
 
 The `type` field groups errors into categories. The `code` field identifies the specific error. Use `code` for programmatic error handling.
 
+The tables and examples show the usual `type` and `code` for each error. When the key has an **Enforce** [key policy](/docs/command-center/features/guardrail-policies) with a blocking check, the gateway keeps the HTTP status but can return `type: server_error` and `code: request_failed`, without the original `param`, for errors outside a small set of preserved codes. Preserved codes include `content_blocked`, `guardrail_unavailable`, `invalid_api_key`, `permission_denied`, `missing_model` and `invalid_json`. Codes such as `invalid_routing_field`, `provider_lock_not_allowed`, `budget_exceeded` and `org_budget_exceeded` are not preserved.
+
 ---
 
 ## HTTP status codes
@@ -35,19 +37,20 @@ The `type` field groups errors into categories. The `code` field identifies the 
 | Status | Type | Code | Meaning |
 |---|---|---|---|
 | 400 | `invalid_request_error` | `invalid_json` | Request body is not valid JSON |
-| 400 | `invalid_request_error` | `missing_model` | `model` field is missing from the request |
+| 400 | `invalid_request_error` | `missing_model` | No model was supplied. On `/v1/chat/completions`, neither `model` nor `models` supplied a primary model. `fallbacks` requires `model` |
+| 400 | `invalid_request_error` | `invalid_routing_field` | A routing field is invalid. `error.param` names the field, such as `models` or `fallbacks`. For these lists, send one only: up to five distinct nonblank model ID strings in `models`, or up to three objects with a nonblank `model` in `fallbacks` |
 | 400 | `invalid_request_error` | `missing_messages` | `messages` field is missing or empty |
 | 400 | `invalid_request_error` | `invalid_policy` | Invalid `X-Guardrail-Policy` header value |
 | 401 | `authentication_error` | `invalid_api_key` | API key is missing, invalid, expired, or revoked |
 | 402 | `insufficient_credits` | `payment_required` | Managed virtual key credit balance is depleted; top up credits to continue |
 | 403 | `permission_error` | `permission_denied` | Key is blocked by IP ACL, RBAC, model/provider restriction, or policy-override permission |
 | 403 | `guardrail_error` | `content_blocked` | A guardrail whose action is `block` stopped the request. Guardrails set to `warn` or `log` return 200 instead |
-| 403 | `permission_error` | `provider_lock_not_allowed` | A provider lock names a provider the key may not use. On `/v1/chat/completions`, a key other than `internal` or `managed`, such as `byok`, locked the request to a provider the organization has not enabled with its own credentials; a queued chat job under such a lock fails with this code too. On `/v1/decisions` and `/v1/systemone`, any key but `internal` locked the request to a provider that is not one of the organization's own (with auth off, one not in the gateway's `config.yaml`). See [Provider lock](/docs/command-center/features/routing#provider-lock-sticky-routing) |
+| 403 | `permission_error` | `provider_lock_not_allowed` | A provider lock names a provider the key may not use. On `/v1/chat/completions`, on a gateway that does not offer managed models, a key other than `internal` or `managed`, such as `byok`, locked the request to a `config.yaml` provider that is not managed and that the organization has not enabled with its own credentials (with managed models offered, this case returns a model-specific error such as `model_not_found`, `model_not_permitted` or `future_agi_credits_off`, or else `permission_denied`). The gateway checks the lock before it accepts an async chat submission, so a refused lock is answered synchronously and no job is queued. On `/v1/decisions` and `/v1/systemone`, any key but `internal` locked the request to a provider that is not one of the organization's own (with auth off, one not in the gateway's `config.yaml`). See [Provider lock](/docs/command-center/features/routing#provider-lock-sticky-routing) |
 | 404 | `not_found` | `model_not_found` | Model not configured for any provider. Check `model_map` or use `provider/model` format |
 | 408 | `timeout_error` | `request_timeout` | Client or request timeout elapsed before completion |
 | 413 | `invalid_request_error` | `input_too_large` / `file_too_large` / `request_too_large` / `media_too_large` | Input tokens exceed 1.5x model context limit, uploaded file exceeds 512 MB, or request/media payload exceeds gateway size limit |
 | 429 | `rate_limit_error` | `rate_limit_exceeded` | Per-key or per-org RPM/TPM rate limit exceeded |
-| 429 | `rate_limit_error` | `budget_exceeded` / `org_budget_exceeded` | Global or organization spend budget limit reached |
+| 429 | `insufficient_quota` | `budget_exceeded` / `org_budget_exceeded` | A hard spend budget limit was reached: `budget_exceeded` for a budget in `config.yaml`, `org_budget_exceeded` for one in the organization config |
 | 429 | `rate_limit_error` | `quota_exceeded` / `usage_paused` | Monthly free-tier gateway request quota reached or organization gateway traffic paused |
 
 ### Server errors (5xx)
@@ -115,20 +118,18 @@ Check the `x-ratelimit-remaining-requests` and `x-ratelimit-reset-requests` resp
 
 ### Budget exceeded (429)
 
-Global budget limits return `"code": "budget_exceeded"` and per-organization budget limits return `"code": "org_budget_exceeded"`. Both use `"type": "rate_limit_error"`:
+A hard budget block returns HTTP `429`. In the usual OpenAI-compatible error body, it uses `error.type: insufficient_quota`. The code is `budget_exceeded` for a budget in `config.yaml` or `org_budget_exceeded` for one in the organization config. When an **Enforce** key policy with a blocking check applies, the same `429` can carry `server_error` / `request_failed` instead (see [Error format](#error-format)). Native Gemini uses numeric `error.code: 429` and reports the gateway reason in `error.details`. Example (selected fields):
 
 ```json
 {
   "error": {
-    "message": "Organization monthly budget of $500.00 exceeded",
-    "type": "rate_limit_error",
-    "param": null,
+    "type": "insufficient_quota",
     "code": "org_budget_exceeded"
   }
 }
 ```
 
-Budget resets at the start of the next period (daily/weekly/monthly). Increase the budget in [Rate limiting & budgets](/docs/command-center/features/rate-limiting) or wait for the reset.
+Daily, weekly and monthly budgets reset at the start of their next period. You can wait for that reset or [raise the limit](/docs/command-center/features/rate-limiting). A `total` budget never resets, so raise its limit to resume spending.
 
 ### Insufficient credits (402)
 

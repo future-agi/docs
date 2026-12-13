@@ -239,7 +239,7 @@ auth:
 
 The `models` field is optional. If omitted, the key can access all models.
 
-Keys with `key_type: "internal"` can use the providers in `config.yaml`. A `managed` key can be served by a `config.yaml` provider only under an accepted [provider lock](/docs/command-center/features/routing#provider-lock-sticky-routing), including that lock's fallback, failover and async jobs, and the cost is paid from the key's credits. A `byok` key is never served by a `config.yaml` provider. A key without `key_type` is a `byok` key, which can use only the providers an organization adds in a connected Future AGI app, so on a gateway you run on its own its requests fail with 403 `model "<model>" is not available for this API key`. Requests made with an internal key get no `request.trace` log line and are not sent to a connected Future AGI app, and on chat completions the gateway does not apply the key's `providers` list to the providers that serve the requested model. It does apply it to the providers that serve a model in `routing.model_fallbacks`, and it still enforces `models`.
+Keys with `key_type: "internal"` can use the providers in `config.yaml`. Organization keys (`byok` and `managed`) use the organization's own providers. If the organization has opted in to managed models, they can also use eligible models on providers marked `managed`. A `byok` key cannot use ordinary, non-managed `config.yaml` providers. On a gateway that does not offer managed models, a `managed` key can also be served by a non-managed `config.yaml` provider under an accepted [provider lock](/docs/command-center/features/routing#provider-lock-sticky-routing), including that lock's fallback and failover, with the cost paid from the key's credits. A key without `key_type` is a `byok` key. It gets its providers from a connected Future AGI app, where the organization adds them or opts in to managed models, so on a gateway you run on its own its requests fail with 403 `model "<model>" is not available for this API key`. Requests made with an internal key get no `request.trace` log line and are not sent to a connected Future AGI app, and on chat completions the gateway does not apply the key's `providers` list to the providers that serve the requested model. It does apply it to the providers that serve a model in `routing.model_fallbacks`, and it still enforces `models`.
 
 ## Server configuration reference
 
@@ -256,7 +256,7 @@ Keys with `key_type: "internal"` can use the providers in `config.yaml`. A `mana
 | `server.max_request_body_size` | `52428800` | Max request body (50MB). `config.example.yaml` and the Future AGI Helm chart set it to `10485760` (10MB). |
 | `server.max_header_bytes` | `1048576` | Max request header size (1MB) |
 | `server.default_request_timeout` | `60s` | Timeout for a request that sets none of its own. Also `AGENTCC_DEFAULT_REQUEST_TIMEOUT`. |
-| `server.max_request_timeout` | `server.write_timeout` | The longest any request may run. Also `AGENTCC_MAX_REQUEST_TIMEOUT`. See [Request timeouts](#request-timeouts). |
+| `server.max_request_timeout` | `server.write_timeout` | Ceiling on a synchronous inference request's deadline, which covers all upstream attempts. Final checks on a stream held back for blocking response guardrails, and the final response write, can finish after that deadline. Also `AGENTCC_MAX_REQUEST_TIMEOUT`. See [Request timeouts](#request-timeouts). |
 | `server.tls.enabled` | `false` | Enable native HTTPS listener (`AGENTCC_TLS_ENABLED`) |
 | `server.tls.port` | `8443` | HTTPS port (`AGENTCC_TLS_PORT`) |
 | `server.tls.cert_file` / `key_file` | none | PEM certificate and private key paths (`AGENTCC_TLS_CERT_FILE`, `AGENTCC_TLS_KEY_FILE`) |
@@ -273,20 +273,38 @@ overriding the file at all. The gateway logs a warning when that happens.
 
 ### Request timeouts
 
-A request's deadline is the first of these that is set. The ceiling then
-holds it, and the serving provider can cut it shorter still.
+A request's deadline is the first of these that is set (chat completions
+differ; see below). The ceiling then holds it, and the serving provider can
+cut it shorter still.
 
 | Set it | Where | Scope |
 |---|---|---|
-| Per request | `x-agentcc-timeout: 180s` or `x-agentcc-request-timeout: 180000` | One call, any endpoint |
-| Per model | `routing.model_timeouts`, or Routing in the dashboard | Every call for that model |
+| Per request | `x-agentcc-timeout: 180s` or `x-agentcc-request-timeout: 180000` | One inference request |
+| Per model | `routing.model_timeouts`, or Routing in the dashboard | Sets the requested model's timeout and can limit a direct non-streaming chat primary attempt. It does not give each fallback a separate timer. |
 | Per gateway | `server.default_request_timeout` | Every call that sets nothing else |
 | Ceiling | `server.max_request_timeout` | Holds all three above |
 
-Unset, the ceiling is `server.write_timeout`. A larger value is lowered to it
-with a warning, because the response write fails there whatever the request
-deadline says. A `server.default_request_timeout` above the ceiling stops the
-gateway at startup.
+For synchronous `/v1/chat/completions`, a valid request timeout header
+overrides model timeouts and caps all attempts together. Otherwise, the
+requested model's timeout sets the initial request limit, with organization
+settings taking precedence over `config.yaml`. If the gateway finds a nonempty
+fallback plan when it sets the deadline, it raises that limit to at least
+`server.default_request_timeout`, subject to `server.max_request_timeout`. A
+direct non-streaming primary attempt can time out sooner. Model fallbacks share
+the remaining request time. Provider failover can separately limit each target
+and its retries with `per_attempt_timeout`. On chat completions without a
+request timeout header, `x-agentcc-timeout-ms` reports the primary model's
+resolved timeout, lowered if the serving provider reports a shorter client
+timeout. The whole request can run longer than this value.
+
+Unset, the ceiling is `server.write_timeout`. A larger value you set is kept:
+the gateway extends the response write deadline to cover the request deadline
+where the connection supports it. A `server.default_request_timeout` above the
+ceiling stops the gateway at startup.
+
+The MCP endpoint uses separate timeouts, including `mcp.tool_call_timeout` for
+tool calls. Async chat jobs use `async.max_job_timeout` rather than the HTTP
+request ceiling.
 
 One more limit sits outside this list: each provider builds its own HTTP client
 from `providers.<id>.default_timeout`, and that covers the whole exchange,
@@ -294,8 +312,12 @@ including reading a streamed response. It can only shorten a call, never
 extend one, so raising a per-model timeout means raising the provider's
 timeout with it. A provider created from the dashboard starts at 60 seconds.
 
-The response carries `x-agentcc-timeout-ms`, which is the limit that applied
-after all of the above.
+When present, `x-agentcc-timeout-ms` reports the resolved timeout, lowered if
+the serving provider reports a shorter client timeout. For synchronous chat
+without a request timeout header, the starting value is the primary model's
+resolved timeout, as described above, and the whole request can run longer than
+the reported value. The `202` response of an async chat completion and the
+native Gemini route do not carry this header.
 
 ## Provider configuration reference
 
@@ -315,7 +337,7 @@ Each provider in the `providers:` section supports:
 
 ## Connecting to a Future AGI app
 
-A gateway connected to a Future AGI app (the control plane) loads API keys and organization settings from it, sends it request logs when request logging is enabled, and serves the providers that organizations add in the dashboard. API keys created in the dashboard can use only their organization's providers, not `providers:` in `config.yaml`. The settings below apply only when the gateway is connected. Each has a `config.yaml` key and an environment variable; the variable wins when both are set.
+A gateway connected to a Future AGI app (the control plane) loads API keys and organization settings from it, sends it request logs when request logging is enabled, and serves the providers that organizations add in the dashboard. API keys created in the dashboard use their organization's providers. If the organization has opted in to managed models, they can also use eligible models on `config.yaml` providers marked `managed`. Other `config.yaml` providers are not available to them, except for the managed-key provider-lock case described under [Authentication](#authentication). The settings below apply only when the gateway is connected. Each has a `config.yaml` key and an environment variable; the variable wins when both are set.
 
 | Setting | Environment variable | Default | Description |
 |---------|----------------------|---------|-------------|
