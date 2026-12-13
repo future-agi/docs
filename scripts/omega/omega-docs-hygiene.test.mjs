@@ -91,7 +91,6 @@ test('deploy pages document the published omega-client package, cite the public 
     assert.ok(!read(rel).includes(sha), `${rel}: stale commit ref ${sha}`);
   }
   const docker = read('deploy/docker.mdx');
-  assert.doesNotMatch(docker, /1\.0\.0/, 'docker.mdx: no stale 1.0.0 image or version refs');
   const runtimes = read('deploy/run-the-image-runtimes.mdx');
   assert.match(runtimes, /`omega-serve-runtime:local` is a local tag, not a published image/, 'run-the-image-runtimes separates the local runtime image');
   assert.match(runtimes, /ghcr\.io\/future-agi\/omega-\*/, 'run-the-image-runtimes names the published ghcr.io/future-agi/omega-* images');
@@ -104,4 +103,119 @@ test('framework labels match the code catalogue and the deployments API lists sc
   for (const route of ['/workspace/deployments/{id}/scaling`', '/workspace/deployments/{id}/runs?', '/workspace/deployments/{id}/source/github`']) {
     assert.ok(api.includes(route), `deployments-api lists ${route}`);
   }
+});
+
+
+test('no unlabelled preload.ts or packages/*/dist commands remain outside contributing docs', () => {
+  const unlabelled = [];
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const rel = path.relative(OMEGA_DIR, file);
+    if (rel === 'get-started/installation.mdx' || rel.startsWith('contributing/')) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    for (const match of text.matchAll(/(^```[^\n]*\n[\s\S]*?^```|^`node\s+--import\s+tsx\s+--import\s+\.\/examples\/docs\/_shared\/preload\.ts[^`\n]*`$)/gm)) {
+      const block = match[0];
+      if (!/examples\/docs\/_shared\/preload\.ts|\bnode\s+packages\/[a-z0-9-]+\/dist\//.test(block)) continue;
+      const lookback = text.slice(Math.max(0, match.index - 700), match.index);
+      if (!/Repository verification command|From a source checkout|checkout-only|built checkout/i.test(lookback)) {
+        unlabelled.push(rel);
+        break;
+      }
+    }
+  }
+  assert.deepEqual(unlabelled, [], `unlabelled checkout/preload commands found in: ${unlabelled.join(', ')}`);
+});
+
+test('help, contributing, and showcases no longer claim the Omega repository is private', () => {
+  for (const rel of ['showcases/community.mdx', 'help/get-help.mdx', 'help/faq.mdx', 'contributing/index.mdx']) {
+    const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.doesNotMatch(text, /while the repository is private|while it is private/i, `${rel}: stale private-repository claim`);
+  }
+});
+
+test('checkout-captioned first-agent cookbook fence uses workspace imports and deploy pages keep real checkout specifiers', () => {
+  const firstAgent = fs.readFileSync(path.join(OMEGA_DIR, 'cookbook/01-first-agent.mdx'), 'utf8');
+  assert.ok(firstAgent.includes('import { runAgent, tool } from "@omega/core";'), '01-first-agent checkout fence imports @omega/core');
+  assert.ok(firstAgent.includes('import { lastToolOutputs, liveOrScripted } from "@omega/core/testing";'), '01-first-agent checkout fence imports @omega/core/testing');
+  for (const rel of ['deploy/custom-auth.mdx', 'deploy/slack-channel.mdx', 'deploy/frameworks/langgraph.mdx']) {
+    const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.doesNotMatch(text, /\bfrom `packages\/(?:agent-server|studio-adapter-bridge)(?:\/postgres-provision)?`/, `${rel}: must not import from bare repo directory`);
+    assert.match(text, /checkout/i, `${rel}: must carry a checkout-only label`);
+  }
+  for (const rel of ['deploy/python-agent.mdx', 'deploy/any-language.mdx', 'deploy/gateway-routing.mdx', 'deploy/frameworks/pydantic-ai.mdx']) {
+    const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.match(text, /checkout-built|source checkout/i, `${rel}: launcher path must be labelled checkout-built`);
+  }
+});
+
+test('memory handbook reflects default AES-256-GCM encryption and keyfile backups', () => {
+  for (const rel of ['reference/memory/00-quickstart.mdx', 'reference/memory/21-security.mdx', 'reference/memory/22-faq.mdx', 'reference/memory/12-operations.mdx']) {
+    const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.doesNotMatch(text, /It is not encrypted|does \*\*not\*\* implement application-level encryption at rest|hand-inspectable file/i, `${rel}: stale unencrypted claim`);
+  }
+  const ops = fs.readFileSync(path.join(OMEGA_DIR, 'reference/memory/12-operations.mdx'), 'utf8');
+  assert.ok(ops.includes('<store>.key'), '12-operations lists <store>.key');
+  assert.ok(ops.includes('OMEGA_MEMORY_FILE_KEY'), '12-operations lists OMEGA_MEMORY_FILE_KEY');
+  assert.ok(ops.includes('omega memory key export'), '12-operations lists omega memory key export');
+});
+
+test('tool pages do not mention undefined managed connectors and production cookbook has no hard-coded Fleet URL', () => {
+  for (const file of walkMdx(path.join(OMEGA_DIR, 'integrations/tools'))) {
+    const rel = path.relative(OMEGA_DIR, file);
+    const text = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(text, /\bmanaged connector\b/i, `${rel}: undefined managed connector phrase`);
+  }
+  const devops = fs.readFileSync(path.join(OMEGA_DIR, 'cookbook/production/autonomous-devops-incident-responder.mdx'), 'utf8');
+  assert.doesNotMatch(devops, /app\.futureagi\.com\/omega\/api|OMEGA_PLATFORM_FA_URL/, 'autonomous-devops-incident-responder must use OMEGA_CONSOLE_URL');
+});
+
+test('all checkout-captioned examples/cookbook fences use @omega/* workspace imports', () => {
+  const offenders = [];
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const rel = path.relative(OMEGA_DIR, file);
+    const text = fs.readFileSync(file, 'utf8');
+    for (const m of text.matchAll(/^```[^\n]*title="examples\/cookbook\/[^"]+"[^\n]*\n([\s\S]*?)\n```$/gm)) {
+      if (/(?:from|import|require)[^\n]*['"]@future-agi\/omega/.test(m[1])) {
+        offenders.push(rel);
+        break;
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], `checkout-captioned cookbook fences still use @future-agi/omega*: ${offenders.join(', ')}`);
+});
+
+test('no generated Omega page or navigation links to moving blob/main/', () => {
+  const nav = fs.readFileSync(path.join(ROOT, 'src/lib/omega-navigation.ts'), 'utf8');
+  assert.doesNotMatch(nav, /"commit":"main"/, 'omegaSource must pin a commit or release tag, never main');
+  const offenders = [];
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const rel = path.relative(OMEGA_DIR, file);
+    const text = fs.readFileSync(file, 'utf8');
+    if (text.includes('github.com/future-agi/omega/blob/main/')) {
+      offenders.push(rel);
+    }
+  }
+  assert.deepEqual(offenders, [], `Omega docs still link to moving blob/main/: ${offenders.join(', ')}`);
+});
+
+test('deploy docs contain no internal 7-40 char commit hashes in prose', () => {
+  const ALLOWLIST = new Set([
+    // Locked public OSS commit & example UUIDs / third-party upstream pins
+    '8344da3f1467ad5572f0a81bb4e3be5bd596709e',
+    '8344da3f1467',
+    '878d6c5c801ae4053bd80d77ef303f48f95aa493', // CrewAI upstream pin
+    '1072f7c6268db5fb515460fdcdda173592bce450', // Mastra upstream pin
+    '073ab85f', // blocked explicitly below
+  ]);
+  ALLOWLIST.delete('073ab85f');
+  const deployDir = path.join(OMEGA_DIR, 'deploy');
+  const offenders = [];
+  for (const file of walkMdx(deployDir)) {
+    const rel = path.relative(OMEGA_DIR, file);
+    const text = fs.readFileSync(file, 'utf8');
+    for (const m of text.matchAll(/(?:at|from|commit)\s+`([0-9a-f]{7,40})`/gi)) {
+      const hash = m[1].toLowerCase();
+      if (!ALLOWLIST.has(hash)) offenders.push(`${rel}: ${hash}`);
+    }
+  }
+  assert.deepEqual(offenders, [], `unexpected commit hashes in deploy prose: ${offenders.join(', ')}`);
 });

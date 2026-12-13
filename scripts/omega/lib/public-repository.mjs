@@ -10,9 +10,12 @@ const REF_ERROR = 'OMEGA_DOCS_PUBLIC_REF must be a branch or release tag, never 
 /** Public source links are opt-in build inputs, independent of the recorded source pin. */
 export function validatePublicRepository(value) {
   if (value == null) return null;
-  const { repo, ref } = value;
+  const { repo, ref, allowCommitSha = false } = value;
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo ?? '') || /(?:^|\/)\.{1,2}(?:\/|$)/.test(repo)) {
     throw new Error('OMEGA_DOCS_PUBLIC_REPO must be an owner/repository name');
+  }
+  if (allowCommitSha && typeof ref === 'string' && /^[0-9a-f]{40}$/i.test(ref)) {
+    return { repo, ref, allowCommitSha: true };
   }
   if (typeof ref !== 'string' || !ref || /[^A-Za-z0-9._/-]/.test(ref) || /^[0-9a-f]{7,40}$/i.test(ref) ||
       ref.includes('..') || ref.startsWith('/') || ref.endsWith('/') || ref.startsWith('-')) {
@@ -24,6 +27,19 @@ export function validatePublicRepository(value) {
     checkedRefs.add(ref);
   }
   return { repo, ref };
+}
+
+/**
+ * When the configured public ref is a moving branch (e.g. `main`), pin blob URLs and
+ * `omegaSource` to the immutable locked commit SHA so generated line links never drift.
+ */
+export function pinPublicRepositoryToCommit(setting, commit) {
+  const validated = validatePublicRepository(setting);
+  if (!validated) return null;
+  if (validated.ref === 'main' && typeof commit === 'string' && /^[0-9a-f]{40}$/i.test(commit)) {
+    return { repo: validated.repo, ref: commit, allowCommitSha: true };
+  }
+  return validated;
 }
 
 export function publicRepositorySetting(env = process.env) {
