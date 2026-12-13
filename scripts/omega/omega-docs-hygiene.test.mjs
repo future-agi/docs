@@ -129,7 +129,8 @@ test('by-vendor table rows stay sorted A to Z, Gateway uses futureagi:<catalogue
   const modelsIdx = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/models/index.mdx'), 'utf8');
   assert.ok(modelsIdx.includes('futureagi:<catalogue-id>'), 'models/index leads gateway row with futureagi:<catalogue-id>');
   const intIdx = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/index.mdx'), 'utf8');
-  assert.ok(intIdx.includes('/docs/omega/deploy/teams-channel'), 'integrations/index links Microsoft Teams');
+  assert.ok(intIdx.includes('Microsoft Teams'), 'integrations/index Channels card includes Microsoft Teams');
+  assert.ok(byVendor.includes('/docs/omega/deploy/teams-channel'), 'by-vendor links Microsoft Teams channel guide');
   const e2e = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/channels/end-to-end.mdx'), 'utf8');
   assert.ok(!e2e.includes('<slack-test-signing-secret>'), 'end-to-end removes stale placeholder note');
 });
