@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applySiteNotes, OMEGA_CURRENT_VERSION } from './site-notes.mjs';
 
-// OME-2575: every Omega page line that tells a reader which version is current says the
+// every Omega page line that tells a reader which version is current says the
 // version `omega --version` prints for the documented release. History (release notes,
 // changelog, "first public release", "Verified against" stamps) is not a current-version line.
 

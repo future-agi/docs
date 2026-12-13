@@ -34,7 +34,7 @@ const SITE_LLMS =
 
 const HUB_GUIDE = 'how-to/tools/use-the-omega-hub';
 
-/** The Omega release the site documents, as `omega --version` prints it (OME-2575). */
+/** The Omega release the site documents, as `omega --version` prints it. */
 export const OMEGA_CURRENT_VERSION = '1.0.1';
 
 const NOTES = [
@@ -61,7 +61,7 @@ const NOTES = [
     ],
     with: SITE_LLMS
   },
-  // Current-version lines (OME-2575): the v1.0.1 source still types `1.0.0` (or `0.1.0`).
+  // Current-version lines: the v1.0.1 source still types `1.0.0` (or `0.1.0`).
   // Optional, because the Omega source now states them with a release version token, which
   // syncs as plain text.
   ...[
