@@ -105,3 +105,38 @@ test('framework labels match the code catalogue and the deployments API lists sc
     assert.ok(api.includes(route), `deployments-api lists ${route}`);
   }
 });
+
+test('by-vendor table rows stay sorted A to Z, Gateway uses futureagi:<catalogue-id>, and Teams is linked', () => {
+  const byVendor = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/by-vendor.mdx'), 'utf8');
+  const lines = byVendor.split('\n');
+  let prev = '';
+  for (const line of lines) {
+    if (line.startsWith('| Vendor') || line.startsWith('| Area') || line.startsWith('| ---')) {
+      prev = '';
+      continue;
+    }
+    if (line.startsWith('| ')) {
+      const cell = line.split('|')[1].trim();
+      if (prev) {
+        assert.ok(prev.toLowerCase() <= cell.toLowerCase(), `by-vendor out of order: ${prev} > ${cell}`);
+      }
+      prev = cell;
+    } else if (!line.trim()) {
+      prev = '';
+    }
+  }
+  assert.ok(byVendor.includes('futureagi:<catalogue-id>'), 'by-vendor documents futureagi:<catalogue-id>');
+  const modelsIdx = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/models/index.mdx'), 'utf8');
+  assert.ok(modelsIdx.includes('futureagi:<catalogue-id>'), 'models/index leads gateway row with futureagi:<catalogue-id>');
+  const intIdx = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/index.mdx'), 'utf8');
+  assert.ok(intIdx.includes('/docs/omega/deploy/teams-channel'), 'integrations/index links Microsoft Teams');
+  const e2e = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/channels/end-to-end.mdx'), 'utf8');
+  assert.ok(!e2e.includes('<slack-test-signing-secret>'), 'end-to-end removes stale placeholder note');
+});
+
+test('hosted deploy docs name https://app.futureagi.com and link deployment-operations', () => {
+  const managed = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/managed-offering.mdx'), 'utf8');
+  assert.ok(managed.includes('https://app.futureagi.com'), 'managed-offering names https://app.futureagi.com');
+  const qs = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/quickstart.mdx'), 'utf8');
+  assert.ok(qs.includes('/docs/omega/deploy/deployment-operations'), 'deploy quickstart links deployment-operations');
+});

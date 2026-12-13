@@ -953,19 +953,78 @@ The tenant gate, `sessionId` included, fails closed: `packages/memory/src/stores
 
 ### Vercel AI SDK
 
-Build the tools per request, with the user id from your session: give the AI SDK's `tool` helper an `execute` function that calls `remember` or `recall` from `memoryTools`, and take only the fact or the question as the tool's input. For a streamed answer, call `contextFor` before the AI SDK's streaming call and pass the text it returns as the system prompt.
+Build the tools per request with the signed-in user ID from your session, or call `contextFor` before streaming and pass the returned context as the system prompt:
+
+```ts
+import { generateText, tool } from "ai";
+import { z } from "zod";
+import { memoryTools } from "./memory-tools.ts";
+
+const mem = memoryTools(store, session.userId);
+const { text } = await generateText({
+  model,
+  prompt: userMessage,
+  tools: {
+    remember: tool({
+      description: "Save a durable fact for this user.",
+      parameters: z.object({ fact: z.string() }),
+      execute: ({ fact }) => mem.remember(fact),
+    }),
+    recall: tool({
+      description: "Look up prior facts relevant to a question.",
+      parameters: z.object({ question: z.string() }),
+      execute: ({ question }) => mem.recall(question),
+    }),
+  },
+});
+```
 
 ### LangChain.js
 
-As a retriever, make the first step of your runnable sequence a function that calls `contextFor` with the question and passes `{ context, question }` on to the prompt template. As conversation memory, call `sessionHistory(store, chatId)`: `save` after each exchange, and `load` before the next one to put the chat's last exchanges, oldest first, into the prompt.
+Call `contextFor` at the start of a runnable sequence to inject retrieved memory, and pair it with `sessionHistory(store, chatId)` for short-term turns:
+
+```ts
+import { RunnableSequence } from "@langchain/core/runnables";
+
+const chain = RunnableSequence.from([
+  async (question: string) => ({
+    question,
+    context: await contextFor(store, session.userId, question),
+  }),
+  promptTemplate,
+  chatModel,
+]);
+```
 
 ### LlamaIndex.TS
 
-Call `contextFor` for the question, put the context and the question into one prompt, and pass it to your LLM's `complete` call.
+Call `contextFor` for the question, put the context and the question into one prompt, and pass it to your LLM's `complete` call:
+
+```ts
+const context = await contextFor(store, session.userId, question);
+const response = await llm.complete({
+  prompt: `Context:\n${context}\n\nQuestion: ${question}`,
+});
+```
 
 ### LangChain (Python)
 
-The store runs in Node, so serve it over HTTP first: [Serve memory over HTTP](/docs/omega/how-to/memory/serve-memory-over-http) builds a bridge that takes tenant ids from the caller's verified token. Then write a retriever whose document lookup posts the question to the bridge's search route with the signed-in user's token, and turns each result into a document.
+The store runs in Node, so serve it over HTTP first ([Serve memory over HTTP](/docs/omega/how-to/memory/serve-memory-over-http) builds a bridge that reads tenant IDs from the caller's verified token), then post queries from a Python retriever:
+
+```python
+import requests
+from langchain_core.documents import Document
+
+def retrieve_memory(query: str, user_token: str, bridge_url: str) -> list[Document]:
+    resp = requests.post(
+        f"{bridge_url}/search",
+        headers={"Authorization": f"Bearer {user_token}"},
+        json={"query": query, "limit": 5},
+        timeout=10,
+    )
+    resp.raise_for_status()
+    return [Document(page_content=item["text"], metadata=item) for item in resp.json()["results"]]
+```
 
 ### LlamaIndex (Python)
 

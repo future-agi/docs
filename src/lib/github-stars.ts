@@ -10,14 +10,15 @@
  */
 const cache = new Map<string, Promise<number | null>>();
 
-/** Canonical cross-surface star snapshot matching landing-page/public/stars.json (2.2k). */
+/** Offline fallback star snapshot for future-agi/future-agi (2.3k). */
 const PINNED_STARS: Record<string, number> = {
-  'future-agi/future-agi': 2200,
+  'future-agi/future-agi': 2324,
 };
 
 async function fetchStars(slug: string): Promise<number | null> {
   if ((process.env.GITHUB_STARS || '').toLowerCase() === 'off') return null;
-  if ((process.env.GITHUB_STARS_LIVE || '').toLowerCase() !== 'true' && slug in PINNED_STARS) {
+  const allowLive = (process.env.GITHUB_STARS_LIVE || '').toLowerCase() === 'true' || !!process.env.GITHUB_TOKEN;
+  if (!allowLive && slug in PINNED_STARS) {
     return PINNED_STARS[slug];
   }
   try {

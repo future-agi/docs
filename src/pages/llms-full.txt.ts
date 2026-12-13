@@ -10,6 +10,17 @@ import { simulateDeprecationMarkdown } from '../lib/simulate-deprecation.mjs';
 
 const SITE = 'https://docs.futureagi.com';
 const DOCS_DIR = path.join(process.cwd(), 'src/pages/docs');
+const NAV_HIDDEN_FILE = path.join(process.cwd(), 'scripts/tools/nav-hidden.json');
+
+async function loadNavHiddenRoutes(): Promise<Set<string>> {
+  try {
+    const raw = await fs.readFile(NAV_HIDDEN_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as { hidden?: { path?: string }[] };
+    return new Set((parsed.hidden ?? []).map((e) => normalizeHref(String(e?.path ?? ''))).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
 
 /**
  * Generate /llms-full.txt — full documentation content for LLMs.
@@ -46,9 +57,13 @@ export const GET: APIRoute = async () => {
   // Sweep src/pages/docs for any .mdx pages not already emitted. Cookbook
   // entries, release notes, FAQs, and pages added without a navigation
   // update get their full content included automatically.
+  const navHidden = await loadNavHiddenRoutes();
   const onDisk = await walkDocsPages(DOCS_DIR);
   const additional = onDisk
-    .filter(({ href }) => !seen.has(normalizeHref(href)))
+    .filter(({ href }) => {
+      const norm = normalizeHref(href);
+      return !seen.has(norm) && !navHidden.has(norm);
+    })
     .sort((a, b) => a.href.localeCompare(b.href));
 
   for (const { href, title } of additional) {

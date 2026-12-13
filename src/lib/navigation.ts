@@ -168,15 +168,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
         items: [
           { title: 'Overview', href: '/docs/product' },
           { title: 'Omega Console', href: '/docs/product/console' },
-          {
-            title: 'Omega Studio',
-            items: [
-              { title: 'Embed Studio in Future AGI', href: '/docs/product/studio' },
-              { title: 'Local Studio Guide & Tutorial', href: '/docs/omega/components/studio' },
-              { title: 'Presets, Datasets & Experiments', href: '/docs/omega/components/studio-presets-and-datasets' },
-              { title: 'Deploying from Studio', href: '/docs/omega/deploy/studio-deploy' },
-            ]
-          },
+          { title: 'Omega Studio', href: '/docs/product/studio' },
           { title: 'Deployments', href: '/docs/product/deployments' },
           { title: 'Sandboxes', href: '/docs/product/sandboxes' },
           { title: 'Omega Hub', href: '/docs/product/hub' },
@@ -233,10 +225,10 @@ export const tabNavigation: NavTab[] = filterNavigation([
         ]
       },
       {
-        group: 'Agent Command Center',
+        group: 'AI Gateway',
         icon: 'server',
         items: [
-          { title: 'Agent Command Center', href: '/docs/command-center' },
+          { title: 'AI Gateway', href: '/docs/command-center' },
           { title: 'Quickstart', href: '/docs/command-center/quickstart' },
           {
             title: 'Concepts',
@@ -279,6 +271,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
                   { title: 'Files & vector stores', href: '/docs/command-center/api/files' },
                   { title: 'Async & batch', href: '/docs/command-center/api/async-batch' },
                   { title: 'Request & response headers', href: '/docs/command-center/api/headers' },
+                  { title: 'Tools, connectors & Virtual MCP', href: '/docs/command-center/api/tools' },
                 ]
               },
               {
@@ -316,6 +309,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
                 title: 'Agentic',
                 items: [
                   { title: 'MCP & A2A', href: '/docs/command-center/features/mcp-a2a' },
+                  { title: 'Connectors & Virtual MCP', href: '/docs/command-center/features/connectors' },
                 ]
               },
             ]
@@ -470,6 +464,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Use custom models', href: '/docs/evaluation/guides/custom-models' },
               { title: 'Use decision models', href: '/docs/evaluation/guides/decision-models' },
               { title: 'Evaluate in CI/CD', href: '/docs/evaluation/guides/cicd' },
+              { title: 'Leaderboards & Judge Alignment', href: '/docs/evaluation/guides/leaderboards' },
               { title: 'Advanced usage', href: '/docs/evaluation/guides/advanced-usage' },
             ]
           },
@@ -962,6 +957,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Data Retention', href: '/docs/admin-settings/data-retention' },
               { title: 'Delete Data', href: '/docs/admin-settings/delete-data' },
               { title: 'License', href: '/docs/admin-settings/license' },
+              { title: 'Audit Log', href: '/docs/admin-settings/audit-log' },
             ]
           },
           { title: 'Roles & Permissions', href: '/docs/roles-and-permissions' },
@@ -976,6 +972,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Google Cloud Marketplace', href: '/docs/billing/guides/google-cloud-marketplace' },
               { title: 'Control spend', href: '/docs/billing/guides/control-spend' },
               { title: 'Capabilities & licensing', href: '/docs/billing/reference/capabilities' },
+              { title: 'Security Pack & Managed Credits', href: '/docs/billing/guides/security-pack' },
             ]
           },
           { title: 'FAQ', href: '/docs/faq' },
@@ -1408,6 +1405,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Instrumentors', href: '/docs/sdk/tracing/instrumentors' },
               { title: 'Environment variables', href: '/docs/sdk/tracing/environment-variables' },
               { title: 'Semantic conventions', href: '/docs/sdk/tracing/semantic-conventions' },
+              { title: 'Published packages reference', href: '/docs/sdk/tracing/packages-reference' },
             ]
           },
         ]
@@ -1469,6 +1467,17 @@ export const tabNavigation: NavTab[] = filterNavigation([
         items: [
           { title: 'Overview', href: '/docs/sdk/protect' },
         ]
+      },
+      {
+        group: 'Platform SDK Reference',
+        icon: 'code',
+        items: [
+          { title: 'Gateway Client (fi.gateway)', href: '/docs/sdk/reference/gateway-client' },
+          { title: 'Contexts & Credentials', href: '/docs/sdk/reference/contexts' },
+          { title: 'Skills SDK', href: '/docs/sdk/reference/skills' },
+          { title: 'SQL Query SDK', href: '/docs/sdk/reference/sql' },
+          { title: 'Telemetry & Attribution', href: '/docs/sdk/reference/telemetry' },
+        ]
       }
     ]
   },
@@ -1497,7 +1506,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Simulate',
             items: [
               { title: 'Simulate quickstart', href: '/docs/cli/simulate-quickstart' },
-              { title: 'Agents', href: '/docs/cli/agents' },
+              { title: 'Agents', href: '/docs/cli/agents', badge: 'Upcoming' },
               { title: 'Environments', href: '/docs/cli/environments' },
               { title: 'Scenarios, suites and personas', href: '/docs/cli/scenarios-suites-and-personas' },
               { title: 'Runs', href: '/docs/cli/runs' },
@@ -1510,7 +1519,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             items: [
               { title: 'Coding agents', href: '/docs/cli/coding-agents' },
               { title: 'Skills', href: '/docs/cli/skills' },
-              { title: 'Settings as code', href: '/docs/cli/settings-as-code' },
+              { title: 'Settings as code', href: '/docs/cli/settings-as-code', badge: 'Upcoming' },
             ]
           },
           {
@@ -1527,6 +1536,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             items: [
               { title: 'Configuration and output', href: '/docs/cli/configuration-and-output' },
               { title: 'Call any endpoint', href: '/docs/cli/api' },
+              { title: 'fagi api command reference', href: '/docs/cli/api-reference' },
             ]
           },
         ]
@@ -1555,6 +1565,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'List Projects', href: '/docs/api/observability/list-projects' },
               { title: 'List Traces', href: '/docs/api/observability/list-traces' },
               { title: 'List Observation Spans', href: '/docs/api/observability/list-spans' },
+              { title: 'Public Observe Query API', href: '/docs/api/observe-public' },
             ]
           },
           {
@@ -1570,6 +1581,12 @@ export const tabNavigation: NavTab[] = filterNavigation([
             items: [
               { title: 'List & Create Alert Rules', href: '/docs/api/alerts/list-and-create-alerts' },
               { title: 'Get, Update, Delete & Test Alert Rule', href: '/docs/api/alerts/manage-alert' },
+            ]
+          },
+          {
+            title: 'Webhooks & Connections',
+            items: [
+              { title: 'Webhooks, Connections & Platform Skills API', href: '/docs/api/webhooks' },
             ]
           },
           {
@@ -1701,6 +1718,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Run New Evals', href: '/docs/api/run-tests/runnewevalsontestexecution' },
               { title: 'Rerun Test Executions', href: '/docs/api/run-tests/reruntestexecutions' },
               { title: 'Delete Test Executions', href: '/docs/api/run-tests/deletetestexecutions' },
+              { title: 'Update Run Test', href: '/docs/api/run-tests/updateruntest' },
+              { title: 'Get Eval Config Structure', href: '/docs/api/run-tests/getevalconfigstructure' },
             ]
           },
           {
@@ -1713,6 +1732,9 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Cancel Execution', href: '/docs/api/test-executions/cancelexecution' },
               { title: 'Rerun Calls', href: '/docs/api/test-executions/reruncalls' },
               { title: 'Get Call Details', href: '/docs/api/test-executions/getcallexecutiondetails' },
+              { title: 'Delete Test Execution', href: '/docs/api/test-executions/deletetestexecution' },
+              { title: 'Update Call Execution Status', href: '/docs/api/test-executions/updatecallexecution' },
+              { title: 'Delete Call Execution', href: '/docs/api/test-executions/deletecallexecution' },
             ]
           },
           {
@@ -2202,7 +2224,7 @@ const lifecycleItems: (MenuItem | undefined)[] = [
       ...omegaTabs('deploy'),
       // Agent Command Center is Future AGI's LLM gateway (providers, routing,
       // guardrails, caching, cost): it lives under Deploy, not Monitor.
-      makeTab('Agent Command Center', [platformGroup('Docs', 'Agent Command Center')]),
+      makeTab('AI Gateway', [platformGroup('Docs', 'AI Gateway')]),
       makeTab('Protect', [platformGroup('Docs', 'Protect')]),
       makeTab('Prompts', [platformGroup('Docs', 'Prompt')]),
     ],

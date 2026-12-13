@@ -33,6 +33,8 @@ export const firstRuns = (
   [
     ['Build an agent with Omega', firstKnown(['/docs/omega/get-started/quickstart'])],
     ['Send your first trace', firstKnown(['/docs/get-started/send-your-first-trace'])],
+    ['Route your first LLM request', firstKnown(['/docs/get-started/route-your-first-llm-request'])],
+    ['Create a free account', 'https://app.futureagi.com'],
   ] as [string, string | undefined][]
 )
   .filter((r): r is [string, string] => !!r[1])
