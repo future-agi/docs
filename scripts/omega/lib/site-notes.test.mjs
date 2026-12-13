@@ -88,12 +88,30 @@ test('site-owned guide pages keep the checkout CLI form where their source uses 
   const cases = [
     ['orchestration/durable-runs', /^node packages\/cli\/dist\/index\.js runs list --run-store runs\.json$/m],
     ['orchestration/durable-runs', /^node packages\/cli\/dist\/index\.js worker --run-store runs\.sqlite --max-runs 10$/m],
+    ['orchestration/durable-runs', /^node packages\/cli\/dist\/index\.js run --spec examples\/docs\/orchestration\/durable-runs\/triage\.agent\.json --input "Ticket 103: the export is empty\." \\$/m],
     ['production/observability', /^node packages\/cli\/dist\/index\.js run --spec examples\/cookbook\/57-otlp-trace-export\//m],
     ['integrations/realtime/realtime-rooms', /^node packages\/cli\/dist\/index\.js release promote /m],
     ['integrations/channels/gateway', /gateway-home node packages\/cli\/dist\/index\.js gateway approve /m],
     ['integrations/channels/telegram', /> node packages\/cli\/dist\/index\.js gateway --platform telegram /m]
   ];
   for (const [slug, line] of cases) assert.match(omegaPage(slug), line, slug);
+  assert.doesNotMatch(omegaPage('orchestration/durable-runs'), /^omega run --spec examples\/docs\/orchestration\/durable-runs\//m);
+});
+
+test('no shell block mixes the checkout CLI form with a bare `omega` command (OME-2531)', () => {
+  // A block that runs `node packages/cli/dist/index.js` is copied into a checkout shell, where a bare
+  // `omega` line fails with "command not found" unless the block defines omega() itself.
+  const root = new URL('../../../src/pages/docs/omega/', import.meta.url);
+  const fence = /^[ \t]*```(?:bash|sh|shell|console|zsh)\b[^\n]*\n([\s\S]*?)^[ \t]*```/gm;
+  const bareOmega = /^[ \t]*(?:\$[ \t]+)?(?:[A-Z_][A-Z0-9_]*=\S*[ \t]+)*omega(?:[ \t].*)?$/m;
+  const mixed = [];
+  for (const file of readdirSync(root, { recursive: true }).map(String).filter((f) => f.endsWith('.mdx'))) {
+    for (const [, body] of readFileSync(new URL(file, root), 'utf8').matchAll(fence)) {
+      if (!body.includes('node packages/cli/dist/index.js') || /^\s*(?:function\s+)?omega\s*\(\)/m.test(body)) continue;
+      if (bareOmega.test(body)) mixed.push(`${file}: ${body.match(bareOmega)[0].trim()}`);
+    }
+  }
+  assert.deepEqual(mixed, []);
 });
 
 test('no page defines `omega` as itself (OME-2531)', () => {
