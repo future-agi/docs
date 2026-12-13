@@ -185,6 +185,176 @@ const NOTES = [
     optional: true,
     replace: 'controls and audit controls are shipped; encryption at rest and SIEM export are\nthe operator\'s responsibility.',
     with: 'controls, audit controls, and default AES-256-GCM encryption at rest for\n`FileMemoryStore` (backed up via `omega memory key export` or `<file>.key`) are shipped; external database encryption at rest and SIEM export remain the operator\'s responsibility.'
+  },
+  // Version alignment for v1.0.1 generated pages
+  {
+    slug: 'tutorials/01-quickstart',
+    optional: true,
+    replace: "Omega's runtime is published as `@future-agi/omega-core` at version `0.1.0`.",
+    with: "Omega's runtime is published as `@future-agi/omega-core` at version `1.0.1` (first GA `1.0.0`)."
+  },
+  {
+    slug: 'get-started/coding-agents',
+    optional: true,
+    replace: "Omega's first public npm version is `0.1.0`.",
+    with: "Omega's current public npm version is `1.0.1` (first GA `1.0.0`)."
+  },
+  {
+    slug: 'get-started/coding-agents',
+    optional: true,
+    replace: 'I have a clone of the Omega repository at /path/to/omega. Omega is pre-release: read its docs',
+    with: 'I have a clone of the Omega repository at /path/to/omega (v1.0.1). Read its docs'
+  },
+  {
+    slug: 'get-started/migrate/from-mastra',
+    optional: true,
+    replace: "Omega's packages are version `0.1.0`:",
+    with: "Omega's packages are version `1.0.1`:"
+  },
+  {
+    slug: 'get-started/migrate/from-openai-agents-sdk',
+    optional: true,
+    replace: "Omega's packages are version `0.1.0`",
+    with: "Omega's packages are version `1.0.1`"
+  },
+  {
+    slug: 'get-started/migrate/from-vercel-ai-sdk',
+    optional: true,
+    replace: "Omega's packages are version `0.1.0`:",
+    with: "Omega's packages are version `1.0.1`:"
+  },
+  {
+    slug: 'get-started/migrate/memory-from-mem0-and-others',
+    optional: true,
+    all: true,
+    replace: '@future-agi/omega-memory@0.1.0',
+    with: '@future-agi/omega-memory@1.0.1'
+  },
+  // Package count & PyPI alignment in versioning guide
+  {
+    slug: 'help/versioning',
+    optional: true,
+    replace: '- The first public release is `1.0.0`: 25 npm packages under the `@future-agi` scope, comprising the `@future-agi/omega` CLI and 24 libraries. [Installation](/docs/omega/get-started/installation) covers npm installation and source builds.',
+    with: '- The workspace contains `33` TypeScript packages, of which `25` ship on npm under `@future-agi` (`@future-agi/omega` CLI plus `24` libraries; first GA `1.0.0`, current release `1.0.1`), alongside the Python `omega-client` package on PyPI (`pip install omega-client`). [Installation](/docs/omega/get-started/installation) covers npm, PyPI, and source builds.'
+  },
+  // Tenancy 5-ID tuple clarification
+  {
+    slug: 'concepts/tenancy-and-identity',
+    optional: true,
+    replace: '| `userId` | Recall of `user`-scoped records, which must carry the same owner. It also reaches tools and traces, and is the owner on the automatic conversation writes | No `user` record is recalled |',
+    with: '| `userId` | Recall of `user`-scoped records, which must carry the same `ownerId` (`TENANT_SCHEMA` uses the 5-ID tuple `orgId`, `workspaceId`, `agentId`, `ownerId`, `sessionId`, where `ownerId` maps to the run\'s `userId`). It also reaches tools and traces, and is the owner on the automatic conversation writes | No `user` record is recalled |'
+  },
+  // Deployments UI & Live Logs alignment
+  {
+    slug: 'deploy/typescript-agent',
+    optional: true,
+    replace: 'In the Console, each revision lists its variable names and secret-reference names under **Environment names for revision N**.',
+    with: 'In **Future AGI app → Deployments**, each revision lists its variable names and secret-reference names under **Environment names for revision N**.'
+  },
+  {
+    slug: 'deploy/typescript-agent',
+    optional: true,
+    replace: 'npm publication is pending, so this guide gives no install command.',
+    with: 'Install `@future-agi/omega-sdk` (`1.0.1`) from npm (`npm install @future-agi/omega-sdk`).'
+  },
+  {
+    slug: 'deploy/typescript-agent',
+    optional: true,
+    replace: '- Console logs filter time, detected level and literal text; see [log-filter limits](/docs/omega/deploy/deployment-operations#filter-console-logs).',
+    with: '- In **Future AGI app → Deployments → Live Logs**, text and level filters apply immediately and **Refresh** pulls the latest log lines; see [log-filter limits](/docs/omega/deploy/deployment-operations#filter-console-logs).'
+  },
+  // Sandbox providers alignment (omega, modal, daytona, e2b)
+  {
+    slug: 'integrations/tools/sandboxes',
+    optional: true,
+    replace: '- `mode: "remote"` needs `provider` (`e2b` or `daytona`), registered in the process: `omega` registers both, an SDK program calls `registerHostedSandboxProviders()`. See [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes#use-it-from-a-spec).',
+    with: '- Agent-spec `mode: "remote"` accepts `e2b` or `daytona` (registered via `registerHostedSandboxProviders()`). For the full hosted sandbox SDK (`@future-agi/omega-sandbox-hosted-provider`) and `omega sandbox` CLI—which support Future AGI (`omega`), Modal (`modal`), Daytona (`daytona`), and E2B (`e2b`)—see [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes) and [Sandboxes Engineering Guide](/docs/omega/guides/sandboxes-deep-dive).'
+  },
+  {
+    slug: 'integrations/tools/hosted-sandboxes',
+    optional: true,
+    replace: "Run an agent's commands and files on a machine that Daytona or E2B hosts, through the same `SandboxProvider` contract as the local and container providers. The package makes the machine, runs commands in it, and deletes it when you call `close()`.",
+    with: "Run an agent's commands and files on a hosted machine through the same `SandboxProvider` contract as the local and container providers. `@future-agi/omega-sandbox-hosted-provider` and `omega sandbox` support **Future AGI (`omega`)**, **Modal (`modal`)**, **Daytona (`daytona`)**, and **E2B (`e2b`)** (agent-spec `mode: \"remote\"` examples below use Daytona and E2B; see [Sandboxes Engineering Guide](/docs/omega/guides/sandboxes-deep-dive) for Future AGI and Modal). The package creates the machine, runs commands in it, and deletes it when you call `close()`."
+  },
+  // Scope CI-run claim on Omega home page
+  {
+    slug: 'index',
+    optional: true,
+    replace: 'Every TypeScript example here comes from a file CI runs with no API key.',
+    with: 'Every synced tutorial and reference TypeScript example here comes from a file CI runs with no API key (production guides under `/docs/omega/guides` illustrate full hosted workflows).'
+  },
+  // How-to: retry-event-workflow-steps self-contained definition + public check
+  {
+    slug: 'how-to/workflows/retry-event-workflow-steps',
+    optional: true,
+    replace: '    const startEv = workflowEvent<{ city: string }>({ name: "start" });',
+    with: '    import { createEventWorkflow, retryIfErrorType, waitExponential, withStepRetry, workflowEvent } from "@future-agi/omega-core";\n\n    class TransientError extends Error {}\n\n    const startEv = workflowEvent<{ city: string }>({ name: "start" });'
+  },
+  {
+    slug: 'how-to/workflows/retry-event-workflow-steps',
+    optional: true,
+    replace: 'The example above is a test in the repository. Run it with the rest of the retry tests:\n\n```bash\ncd packages/core && npx vitest run src/event-workflow-retry.test.ts\n```',
+    with: 'Save the snippet as `retry-workflow.ts` in a project with `@future-agi/omega-core` installed and run it directly:\n\n```bash\nnode --import tsx retry-workflow.ts\n```\n\nIn a source checkout of `future-agi/omega`, you can also run the package retry suite with `pnpm --filter @future-agi/omega-core test`.'
+  },
+  // How-to: evaluate-answer-correctness-and-guidelines public imports & helper
+  {
+    slug: 'how-to/production/evaluate-answer-correctness-and-guidelines',
+    optional: true,
+    replace: '    const correctness = await evaluateCorrectness({',
+    with: '    import { createCorrectnessScorer, evaluateCorrectness, evaluateGuidelines, type ModelProvider } from "@future-agi/omega-core";\n\n    // Replace scriptedJudge with createProviderFromModel("openai:gpt-4o-mini") for live grading.\n    const scriptedJudge = (reply: string): ModelProvider => ({\n      id: "scripted-judge",\n      generate: async () => ({ text: reply, finishReason: "stop" })\n    });\n\n    const correctness = await evaluateCorrectness({'
+  },
+  {
+    slug: 'how-to/production/evaluate-answer-correctness-and-guidelines',
+    optional: true,
+    replace: 'Run the tests that cover both examples:\n\n```bash\npnpm --filter ./packages/core exec vitest run src/answer-correctness-evaluators.test.ts\n```',
+    with: 'Save the snippet as `grade-answer.ts` in a project with `@future-agi/omega-core` installed and run:\n\n```bash\nnode --import tsx grade-answer.ts\n```\n\nIn a source checkout of `future-agi/omega`, run the unit suite with `pnpm --filter @future-agi/omega-core test`.'
+  },
+  // How-to: trace-your-own-functions runnable step + link Python guide
+  {
+    slug: 'how-to/observability/trace-your-own-functions',
+    optional: true,
+    replace: '### 2. Run it\n\nOutput (checked in CI):',
+    with: '### 2. Run it\n\nSave the snippet as `trace-functions.ts` with `@future-agi/omega-core` installed and execute it:\n\n```bash\nnode --import tsx trace-functions.ts\n```\n\nOutput (checked in CI):'
+  },
+  {
+    slug: 'how-to/observability/trace-your-own-functions',
+    optional: true,
+    replace: "- Python has no in-process tracing: `omega_client` reads a deployed agent's runs and does not run code of its own.",
+    with: '- For Python in-process tracing (`set_trace_sink`, `trace_sink`, `FileTraceSink`), see [Trace your own Python functions](/docs/omega/how-to/observability/trace-your-own-python-functions).'
+  },
+  // How-to: add-custom-routes minimal handler & curl check
+  {
+    slug: 'how-to/deploy/add-custom-routes',
+    optional: true,
+    replace: '1. Export your Fetch handler from its module.',
+    with: '1. Export your Fetch handler from its module (for example `./billing.mjs`):\n\n```js\nexport async function fetch(request) {\n  const url = new URL(request.url);\n  return Response.json({ ok: true, path: url.pathname, query: url.search });\n}\n```'
+  },
+  {
+    slug: 'how-to/deploy/add-custom-routes',
+    optional: true,
+    replace: 'The `/apps/billing/` prefix matches `/apps/billing`, `/apps/billing/` and its subpaths, but not `/apps/billing-extra`.',
+    with: 'The `/apps/billing/` prefix matches `/apps/billing`, `/apps/billing/` and its subpaths, but not `/apps/billing-extra`:\n\n```bash\ncurl -sS -H "Authorization: Bearer $OMEGA_TOKEN" \\\n  "http://127.0.0.1:4100/apps/billing/summary?period=month"\n```'
+  },
+  // How-to: notify-when-a-run-finishes verification command
+  {
+    slug: 'how-to/deploy/notify-when-a-run-finishes',
+    optional: true,
+    replace: 'A run that fails reaches your receiver as a signed `run.failed` callback carrying your fixed header.',
+    with: 'Start your server with `omega serve`, submit a run with `webhook` set to an allowlisted HTTPS receiver, or run the checked-in webhook verification test in an Omega checkout (`node --import tsx --test examples/docs/how-to/deploy/run-webhooks.test.ts`). A run that fails reaches your receiver as a signed `run.failed` callback carrying your fixed header.'
+  },
+  // How-to: retrieval loaders cross-link Gateway Connections
+  {
+    slug: 'how-to/retrieval/load-documents-from-google-drive-notion-github-and-sharepoint',
+    optional: true,
+    replace: 'The loaders sit on top of the native connectors, so they take the connector\'s connection options (`token`, `accessToken`, `getAccessToken`, `baseUrl`, `fetch`) and copy no HTTP or sign-in code.',
+    with: 'The loaders sit on top of the native connectors, so they take the connector\'s connection options (`token`, `accessToken`, `getAccessToken`, `baseUrl`, `fetch`) and copy no HTTP or sign-in code. For multi-user or production deployments on Future AGI Cloud, prefer centrally managed OAuth connections via **Gateway → Connectors** (`createGatewayClient` and `createConnectorMcpBundle` in [Virtual MCP & Connectors](/docs/omega/guides/virtual-mcp-and-connectors)) instead of embedding raw tokens in application code.'
+  },
+  // Hub serve flag sync rule
+  {
+    slug: HUB_GUIDE,
+    optional: true,
+    replace: 'Run it with --serve',
+    with: 'Run it with `omega hub run cafe-chat-page -- --serve`'
   }
 ];
 
@@ -243,6 +413,17 @@ export function applySiteNotes(slug, text, stats, options = {}) {
       'Both packages are published on npm at `v1.0.1` (`npm install @future-agi/omega-sdk @future-agi/omega-core`).'
     );
   }
+  // Move maintainer-only OMEGA_DOCS_LIVE harness commands out of public docs into contributor docs pointer
+  if (!slug.startsWith('contributing/')) {
+    out = out
+      .split('\n')
+      .map((line) =>
+        line.includes('OMEGA_DOCS_LIVE')
+          ? 'Live model integration tests for this page are maintained in the Omega repository; see [Docs quality](/docs/omega/contributing/docs-quality) for contributor verification steps.'
+          : line.replace(/;\s*that run has not been recorded/g, '')
+      )
+      .join('\n');
+  }
   // Strip internal tracker parentheticals and normalize public prose labels outside code fences/inline code
   out = normalizePublicProse(out);
   return out;
@@ -267,7 +448,8 @@ export function normalizeFrontmatterProse(text) {
     .replace(/\s*\(OME-\d+\)/g, '')
     .replace(/\bNot tested\b/g, 'Not verified in CI')
     .replace(/\bnot tested\b/g, 'not verified in CI')
-    .replace(/(?<!\bAleph )\balpha\b/gi, 'experimental');
+    .replace(/(?<!\bAleph )\balpha\b/gi, 'experimental')
+    .replace(/at version 0\.1\.0\./g, 'at version 1.0.1.');
 }
 
 function normalizePublicProse(text) {

@@ -62,6 +62,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Migrate',
             items: [
               { title: 'Migrate from Langfuse', href: '/docs/get-started/migrate/langfuse' },
+              { title: 'Migrate from OpenRouter', href: '/docs/get-started/migrate/openrouter' },
+              { title: 'Omega Migration Hub (All Ecosystems)', href: '/docs/omega/get-started/migrate' },
             ]
           },
           {
@@ -169,6 +171,14 @@ export const tabNavigation: NavTab[] = filterNavigation([
           { title: 'Overview', href: '/docs/product' },
           { title: 'Omega Console', href: '/docs/product/console' },
           {
+            title: 'Console Guides',
+            items: [
+              { title: 'Models & Keys', href: '/docs/product/console/models-and-keys' },
+              { title: 'Always-On Agents & Automations', href: '/docs/product/console/always-on-agents' },
+              { title: 'Deliverables, Cloud Files & Replay', href: '/docs/product/console/deliverables-and-artifacts' },
+            ]
+          },
+          {
             title: 'Omega Studio',
             items: [
               { title: 'Embed Studio in Future AGI', href: '/docs/product/studio' },
@@ -178,6 +188,13 @@ export const tabNavigation: NavTab[] = filterNavigation([
             ]
           },
           { title: 'Deployments', href: '/docs/product/deployments' },
+          {
+            title: 'Deployments Guides',
+            items: [
+              { title: 'Agent Registry', href: '/docs/product/deployments/agent-registry' },
+              { title: 'Testing, Observing & Scaling', href: '/docs/product/deployments/operations-and-scaling' },
+            ]
+          },
           { title: 'Sandboxes', href: '/docs/product/sandboxes' },
           { title: 'Omega Hub', href: '/docs/product/hub' },
         ]
@@ -279,6 +296,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
                   { title: 'Files & vector stores', href: '/docs/command-center/api/files' },
                   { title: 'Async & batch', href: '/docs/command-center/api/async-batch' },
                   { title: 'Request & response headers', href: '/docs/command-center/api/headers' },
+                  { title: 'Tools, Connectors & Virtual MCP API', href: '/docs/command-center/api/tools' },
                 ]
               },
               {
@@ -316,6 +334,13 @@ export const tabNavigation: NavTab[] = filterNavigation([
                 title: 'Agentic',
                 items: [
                   { title: 'MCP & A2A', href: '/docs/command-center/features/mcp-a2a' },
+                  { title: 'Models & Auto routing', href: '/docs/command-center/features/models' },
+                  { title: 'Connected Accounts', href: '/docs/command-center/features/connected-accounts' },
+                  { title: 'Connectors & MCP Hub', href: '/docs/command-center/features/connectors' },
+                  { title: 'Managed Tools', href: '/docs/command-center/features/managed-tools' },
+                  { title: 'Virtual MCP Bundles', href: '/docs/command-center/features/virtual-mcp' },
+                  { title: 'MCP Analytics & Tool Calls', href: '/docs/command-center/features/mcp-analytics' },
+                  { title: 'MCP Security Controls', href: '/docs/command-center/features/mcp-security' },
                 ]
               },
             ]
@@ -452,6 +477,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Guides',
             items: [
               { title: 'Running Evaluations', href: '/docs/evaluation/guides/running-evaluations' },
+              { title: 'Leaderboards', href: '/docs/evaluation/guides/leaderboards' },
+              { title: 'Judge Alignment & Dataset QA', href: '/docs/evaluation/guides/judge-alignment' },
               {
                 title: 'Explore playground',
                 items: [
@@ -962,6 +989,9 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Data Retention', href: '/docs/admin-settings/data-retention' },
               { title: 'Delete Data', href: '/docs/admin-settings/delete-data' },
               { title: 'License', href: '/docs/admin-settings/license' },
+              { title: 'Audit Log', href: '/docs/admin-settings/audit-log' },
+              { title: 'Early Access', href: '/docs/admin-settings/early-access' },
+              { title: 'Updates (Self-Hosted)', href: '/docs/admin-settings/updates' },
             ]
           },
           { title: 'Roles & Permissions', href: '/docs/roles-and-permissions' },
@@ -973,6 +1003,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Pricing', href: '/docs/billing/reference/pricing' },
               { title: 'Manage your plan', href: '/docs/billing/guides/manage-your-plan' },
               { title: 'Startup Plan', href: '/docs/billing/guides/startup-plan' },
+              { title: 'Security Pack', href: '/docs/billing/guides/security-pack' },
+              { title: 'Managed Model Credits & CLI Usage', href: '/docs/billing/concepts/model-credits' },
               { title: 'Google Cloud Marketplace', href: '/docs/billing/guides/google-cloud-marketplace' },
               { title: 'Control spend', href: '/docs/billing/guides/control-spend' },
               { title: 'Capabilities & licensing', href: '/docs/billing/reference/capabilities' },
@@ -1408,6 +1440,12 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Instrumentors', href: '/docs/sdk/tracing/instrumentors' },
               { title: 'Environment variables', href: '/docs/sdk/tracing/environment-variables' },
               { title: 'Semantic conventions', href: '/docs/sdk/tracing/semantic-conventions' },
+              { title: 'Tracing Packages Reference', href: '/docs/sdk/tracing/packages-reference' },
+              { title: 'SDK Reference: Contexts', href: '/docs/sdk/reference/contexts' },
+              { title: 'SDK Reference: Gateway Client (fi.gateway)', href: '/docs/sdk/reference/gateway-client' },
+              { title: 'SDK Reference: Skills', href: '/docs/sdk/reference/skills' },
+              { title: 'SDK Reference: SQL', href: '/docs/sdk/reference/sql' },
+              { title: 'SDK Reference: Telemetry', href: '/docs/sdk/reference/telemetry' },
             ]
           },
         ]
@@ -1527,6 +1565,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             items: [
               { title: 'Configuration and output', href: '/docs/cli/configuration-and-output' },
               { title: 'Call any endpoint', href: '/docs/cli/api' },
+              { title: 'CLI API Reference (All 121 Operations)', href: '/docs/cli/api-reference' },
             ]
           },
         ]
@@ -1552,6 +1591,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Observability',
             items: [
               { title: 'OTLP Trace Ingestion', href: '/docs/api/observability/otlp-ingestion' },
+              { title: 'Public Observe API (/tracer/public/v1)', href: '/docs/api/observe-public' },
+              { title: 'Webhooks, Connections & Platform Skills API', href: '/docs/api/webhooks' },
               { title: 'List Projects', href: '/docs/api/observability/list-projects' },
               { title: 'List Traces', href: '/docs/api/observability/list-traces' },
               { title: 'List Observation Spans', href: '/docs/api/observability/list-spans' },
@@ -1618,6 +1659,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Update Custom Eval Config', href: '/docs/api/custom-eval-configs/update-custom-eval-config' },
               { title: 'Delete Custom Eval Config', href: '/docs/api/custom-eval-configs/delete-custom-eval-config' },
               { title: 'Check Config Exists', href: '/docs/api/custom-eval-configs/check-config-exists' },
+              { title: 'Run Custom Evaluation', href: '/docs/api/custom-eval-configs/run-evaluation' },
+              { title: 'Get Custom Eval by Name', href: '/docs/api/custom-eval-configs/get-custom-eval-by-name' },
             ]
           },
           {
@@ -1631,6 +1674,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Start Evals Process', href: '/docs/api/dataset-evals/start-evals-process' },
               { title: 'Delete Dataset Eval', href: '/docs/api/dataset-evals/delete-dataset-eval' },
               { title: 'Edit and Run Eval', href: '/docs/api/dataset-evals/edit-and-run-eval' },
+              { title: 'Stop User Eval', href: '/docs/api/dataset-evals/stop-user-eval' },
             ]
           },
           {
@@ -1669,6 +1713,9 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Get Agent Definition', href: '/docs/api/agent-definitions/getagentdefinition' },
               { title: 'Delete Agent Definitions', href: '/docs/api/agent-definitions/deleteagentdefinitions' },
               { title: 'Fetch from Provider', href: '/docs/api/agent-definitions/fetchassistantfromprovider' },
+              { title: 'Edit Agent Definition', href: '/docs/api/agent-definitions/editagentdefinition' },
+              { title: 'Delete Agent Definition', href: '/docs/api/agent-definitions/deleteagentdefinition' },
+              { title: 'List Agent Runs', href: '/docs/api/agent-definitions/listagentruns' },
             ]
           },
           {
@@ -1679,6 +1726,11 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Get Agent Version', href: '/docs/api/agent-versions/getagentversion' },
               { title: 'Get Version Call Executions', href: '/docs/api/agent-versions/getversioncallexecutions' },
               { title: 'Get Version Eval Summary', href: '/docs/api/agent-versions/getversionevalsummary' },
+              { title: 'Activate Agent Version', href: '/docs/api/agent-versions/activateagentversion' },
+              { title: 'Set Production Agent Version', href: '/docs/api/agent-versions/productionagentversion' },
+              { title: 'Restore Agent Version', href: '/docs/api/agent-versions/restoreagentversion' },
+              { title: 'Change Agent Version', href: '/docs/api/agent-versions/changeagentversion' },
+              { title: 'Delete Agent Version', href: '/docs/api/agent-versions/deleteagentversion' },
             ]
           },
           {
@@ -1719,6 +1771,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Datasets',
             items: [
               { title: 'List Datasets', href: '/docs/api/datasets/list-datasets' },
+              { title: 'Datasets API Directory', href: '/docs/api/datasets' },
+              { title: 'Refresh Explanation Summary', href: '/docs/api/datasets/refresh-explanation-summary' },
               { title: 'Get Dataset Table', href: '/docs/api/datasets/get-dataset-table' },
               { title: 'Download Dataset', href: '/docs/api/datasets/download-dataset' },
               { title: 'Create Dataset', href: '/docs/api/datasets/create-dataset' },
@@ -1795,6 +1849,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Annotation Scores',
             items: [
               { title: 'Create Score', href: '/docs/api/annotations/scores/create-score' },
+              { title: 'Get Annotation Score', href: '/docs/api/annotations/scores/get-score' },
+              { title: 'Update Annotation Score', href: '/docs/api/annotations/scores/update-score' },
               { title: 'Bulk Create Scores', href: '/docs/api/annotations/scores/bulk-create-scores' },
               { title: 'Get Scores for Source', href: '/docs/api/annotations/scores/get-scores-for-source' },
               { title: 'List Scores', href: '/docs/api/annotations/scores/list-scores' },
@@ -1820,6 +1876,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Get Queue', href: '/docs/api/annotations/queues/get-queue' },
               { title: 'Update Queue', href: '/docs/api/annotations/queues/update-queue' },
               { title: 'Delete Queue', href: '/docs/api/annotations/queues/delete-queue' },
+              { title: 'Restore Annotation Queue', href: '/docs/api/annotations/queues/restore-queue' },
+              { title: 'Hard-Delete Annotation Queue', href: '/docs/api/annotations/queues/hard-delete-queue' },
               { title: 'Update Status', href: '/docs/api/annotations/queues/update-status' },
               { title: 'Get Progress', href: '/docs/api/annotations/queues/get-progress' },
               { title: 'Get Analytics', href: '/docs/api/annotations/queues/get-analytics' },
@@ -1844,6 +1902,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Submit Annotations', href: '/docs/api/annotations/items/submit-annotations' },
               { title: 'Complete Item', href: '/docs/api/annotations/items/complete-item' },
               { title: 'Skip Item', href: '/docs/api/annotations/items/skip-item' },
+              { title: 'Bulk Review Queue Items', href: '/docs/api/annotations/items/bulk-review' },
               { title: 'Get Item Annotations', href: '/docs/api/annotations/items/get-item-annotations' },
               { title: 'Assign Items', href: '/docs/api/annotations/items/assign-items' },
               { title: 'Release Item', href: '/docs/api/annotations/items/release-item' },
