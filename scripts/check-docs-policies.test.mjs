@@ -56,6 +56,40 @@ test('lintDocsPolicies allows Environments routes and zero-token Falcon AI wordi
   });
 });
 
+test('lintDocsPolicies blocks unsafe API key sharing advice', () => {
+  withTempDocs({
+    'src/pages/docs/evaluation/bad.mdx': 'API keys are visible to the **Owner** role only. Ask an Owner to generate or share keys.\n',
+  }, (dir) => {
+    const violations = lintDocsPolicies(dir);
+    assert.equal(violations.length, 1);
+    assert.equal(violations[0].rule, 'unsafe-api-key-sharing');
+  });
+});
+
+test('lintDocsPolicies validates fagi CLI code fences against published 0.3.1 commands', () => {
+  withTempDocs({
+    'src/pages/docs/cli/bad.mdx': '```bash\nfagi deploy detect .\nfagi agents list\n```\n',
+    'src/pages/docs/cli/upcoming.mdx': 'Upcoming CLI release (not in published 0.3.1).\n```bash\nfagi agents list\nfagi eval test\n```\n',
+  }, (dir) => {
+    const violations = lintDocsPolicies(dir);
+    assert.equal(violations.length, 2);
+    assert.ok(violations.every((v) => v.rule === 'unverified-fagi-cli-command' && v.file === 'src/pages/docs/cli/bad.mdx'));
+  });
+});
+
+test('lintDocsPolicies catches retired cookbook labels, stale SDK metric counts, and removed MCP tools', () => {
+  withTempDocs({
+    'src/pages/docs/cookbook/sample.mdx': 'Endpoint: https://app.futureagi.com:50051\nOpen Prototype → Experiment_RAG.\n',
+    'src/pages/docs/sdk/evals/metrics/index.mdx': 'Browse all 76+ metrics.\n| `prompt_injection` | Guardrails | check |\n',
+    'src/pages/docs/falcon-ai/reference/mcp-tools.mdx': 'The server has 92 tools.\n| `run_simulation` | Write | old | none |\n',
+  }, (dir) => {
+    const rules = new Set(lintDocsPolicies(dir).map((v) => v.rule));
+    assert.ok(rules.has('retired-cookbook-label'));
+    assert.ok(rules.has('sdk-local-metrics-drift'));
+    assert.ok(rules.has('mcp-tools-catalog-drift'));
+  });
+});
+
 test('self-hosting docs describe the current environment terminology and safe prerequisites', () => {
   const page = (relativePath) => fs.readFileSync(relativePath, 'utf8');
   const profiles = page('src/pages/docs/self-hosting/configuration/profiles.mdx');

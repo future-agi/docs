@@ -591,7 +591,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
                       { title: 'Ground Truth Match', href: '/docs/evaluation/builtin/ground-truth-match' },
                       { title: 'BLEU Score', href: '/docs/evaluation/builtin/bleu' },
                       { title: 'ROUGE Score', href: '/docs/evaluation/builtin/rouge' },
-                      { title: 'Levenshtein Similarity', href: '/docs/evaluation/builtin/lavenshtein-similarity' },
+                      { title: 'Levenshtein Similarity', href: '/docs/evaluation/builtin/levenshtein-similarity' },
                       { title: 'Numeric Similarity', href: '/docs/evaluation/builtin/numeric-similarity' },
                       { title: 'Embedding Similarity', href: '/docs/evaluation/builtin/embedding-similarity' },
                       { title: 'Semantic List Contains', href: '/docs/evaluation/builtin/semantic-list-contains' },
