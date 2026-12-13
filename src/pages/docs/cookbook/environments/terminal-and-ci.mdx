@@ -258,7 +258,7 @@ jobs:
           node-version: "22"
 
       - name: Install fagi CLI
-        run: npm install -g @future-agi/cli
+        run: npm install -g @future-agi/cli@0.3.1
 
       - name: Verify auth and connectivity
         run: |
@@ -350,6 +350,131 @@ jobs:
 
 <Note>
 `fagi sim` and `fagi epoch` do not produce JUnit XML (`--junit-file` is available only on `fagi eval suite` and `fagi trace check`). Upload the JSON trial artifacts and gate on exit codes (`0` pass, `5` gate failed) instead.
+</Note>
+
+## Scheduled recurring runs (cron)
+
+Environment suites do not have a built-in server-side cron scheduler in `fagi` `0.3.1` (`fagi sim` starts one-off runs on demand). To run an environment suite daily or weekly with failure reporting, regression gating, and explicit execution limits, trigger the same pinned CLI workflow from GitHub Actions `schedule`:
+
+```yaml
+name: Scheduled Environment Suite
+
+on:
+  schedule:
+    # Run daily at 06:00 UTC
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-environment-suite-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  nightly-suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      FI_API_KEY: ${{ secrets.FI_API_KEY }}
+      FI_SECRET_KEY: ${{ secrets.FI_SECRET_KEY }}
+      FI_WORKSPACE_ID: ${{ vars.FI_WORKSPACE_ID }}
+      FI_OUTPUT: json
+      FI_NO_INPUT: "1"
+      ENV_ID: ${{ vars.FI_ENVIRONMENT_ID }}
+      BASE_RUN_ID: ${{ vars.FI_BASELINE_RUN_ID }}
+      FAIL_UNDER: "0.9"
+      TRIALS: "3"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install pinned fagi CLI
+        run: npm install -g @future-agi/cli@0.3.1
+
+      - name: Resolve default suite and agent version
+        id: plan
+        run: |
+          set -euo pipefail
+          SUITE_ID=$(fagi sim suites list --env "$ENV_ID" -o jsonl | jq -r 'select(.is_default == true) | .id')
+          AV_ID=$(fagi sim env versions list "$ENV_ID" --json | jq -r '.agent[] | select(.is_default == true and .pickable == true) | .id')
+          fagi sim run \
+            --env "$ENV_ID" \
+            --suite "$SUITE_ID" \
+            --agent-version "$AV_ID" \
+            --trials "$TRIALS" \
+            --dry-run \
+            --no-input \
+            --json > plan.json 2> plan.err
+          jq -e '.blocked == false' plan.json
+          echo "suite_id=$SUITE_ID" >> "$GITHUB_OUTPUT"
+          echo "agent_version_id=$AV_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Run scheduled suite with timeout and pass-rate gate
+        id: run
+        run: |
+          set -euo pipefail
+          status=0
+          fagi sim run \
+            --env "$ENV_ID" \
+            --suite "${{ steps.plan.outputs.suite_id }}" \
+            --agent-version "${{ steps.plan.outputs.agent_version_id }}" \
+            --trials "$TRIALS" \
+            --idempotency-key "sched-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --yes \
+            --wait \
+            --interval 5 \
+            --wait-timeout 45m \
+            --fail-under "$FAIL_UNDER" \
+            --no-input \
+            --json > run.json 2> run.err || status=$?
+          RUN_ID=$(jq -r '.job_id // empty' run.json || true)
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
+          exit "$status"
+
+      - name: Check regression against baseline
+        if: success() && env.BASE_RUN_ID != ''
+        run: |
+          fagi sim runs compare "${{ steps.run.outputs.run_id }}" \
+            --env "$ENV_ID" \
+            --against "$BASE_RUN_ID" \
+            --fail-on-regression \
+            --no-input \
+            --json > compare.json 2> compare.err
+
+      - name: Publish failure summary and artifacts
+        if: always()
+        run: |
+          mkdir -p scheduled-artifacts
+          cp -f plan.json plan.err run.json run.err compare.json compare.err scheduled-artifacts/ 2>/dev/null || true
+          if [ -n "${{ steps.run.outputs.run_id }}" ]; then
+            fagi sim runs results "${{ steps.run.outputs.run_id }}" \
+              --status failed,error \
+              --limit 50 \
+              --no-input \
+              --json > scheduled-artifacts/failed.json 2> scheduled-artifacts/failed.err || true
+          fi
+          {
+            echo "### Scheduled Environment Suite"
+            echo "- Environment: \`$ENV_ID\`"
+            echo "- Run ID: \`${{ steps.run.outputs.run_id }}\`"
+            echo "- Exit code: \`${{ steps.run.outputs.exit_code }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scheduled-simulation-${{ github.run_id }}
+          path: scheduled-artifacts/
+```
+
+<Note>
+Keep `timeout-minutes` on the CI job and `--wait-timeout` + `--trials` on `fagi sim run` to bound runtime and call volume per scheduled execution. `fagi sim run` exits `5` when `--fail-under` or `--fail-on-regression` fails and `8` when a run fails or cancels, which marks the scheduled workflow red and triggers GitHub Actions failure notifications.
 </Note>
 
 ## Exit code quick reference
