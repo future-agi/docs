@@ -219,6 +219,7 @@ test('deploy docs contain no internal 7-40 char commit hashes in prose', () => {
     }
   }
   assert.deepEqual(offenders, [], `unexpected commit hashes in deploy prose: ${offenders.join(', ')}`);
+});
 
 test('package reference marks every row as on npm or checkout only, states one count and renders one table', () => {
   const text = fs.readFileSync(path.join(OMEGA_DIR, 'reference/index.mdx'), 'utf8');
