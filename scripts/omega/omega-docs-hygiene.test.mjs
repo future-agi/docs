@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { npmNames, distribution } from './lib/npm-names.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OMEGA_DIR = path.join(ROOT, 'src/pages/docs/omega');
@@ -218,4 +219,47 @@ test('deploy docs contain no internal 7-40 char commit hashes in prose', () => {
     }
   }
   assert.deepEqual(offenders, [], `unexpected commit hashes in deploy prose: ${offenders.join(', ')}`);
+});
+
+test('package reference marks every row as on npm or checkout only, states one count and renders one table', () => {
+  const text = fs.readFileSync(path.join(OMEGA_DIR, 'reference/index.mdx'), 'utf8');
+  const published = new Set(npmNames.values());
+  const version = '1.0.1';
+  const lines = text.split('\n');
+  const header = lines.indexOf('| Package | npm | What it is for | Entry points | Bins | Cookbooks that use it |');
+  assert.ok(header > 0, 'table has an npm column');
+  let end = header + 2;
+  while (end < lines.length && lines[end].startsWith('| ')) end += 1;
+  const rows = lines.slice(header + 2, end);
+  // A blank line inside a Markdown table ends it, and the rows after it render as raw text.
+  const stray = lines.slice(end).filter((line) => /^\| \[`@/.test(line));
+  assert.deepEqual(stray, [], 'every package row is in the one table');
+  assert.equal(rows.length, 33, 'the table lists all 33 packages');
+  const onNpm = [];
+  const checkoutOnly = [];
+  for (const row of rows) {
+    const cells = row.split(' | ');
+    assert.equal(cells.length, 6, `six cells: ${row.slice(0, 80)}`);
+    const name = /^\| \[`([^`]+)`\]/.exec(row)?.[1];
+    assert.ok(name, `row names a package: ${row.slice(0, 80)}`);
+    if (published.has(name)) {
+      assert.equal(cells[1], `[${version}](https://www.npmjs.com/package/${name}/v/${version})`, `${name}: on npm at ${version}`);
+      onNpm.push(name);
+    } else {
+      assert.match(name, /^@omega\/[a-z0-9-]+$/, `${name}: an unpublished package is listed by its workspace name`);
+      assert.ok(!published.has(`@future-agi/omega-${name.slice('@omega/'.length)}`), `${name}: is published, so list it by its npm name`);
+      assert.equal(cells[1], 'checkout only', `${name}: marked checkout only`);
+      checkoutOnly.push(name);
+    }
+  }
+  assert.equal(onNpm.length, published.size, 'every published package has a row');
+  assert.equal(onNpm.length, 1 + distribution.ship.libraries.length);
+  // No @future-agi/omega* name anywhere on the page may be one that npm does not have.
+  for (const match of text.matchAll(/@future-agi\/omega(?:-[a-z0-9-]+)?/g)) {
+    assert.ok(published.has(match[0]), `${match[0]} is not published to npm`);
+  }
+  assert.match(text, new RegExp(`Omega has ${rows.length} packages; ${onNpm.length} are on npm at \`${version}\``), 'one stated count');
+  assert.match(text, new RegExp(`The other ${checkoutOnly.length} are checkout only`), 'checkout-only count');
+  assert.match(text, new RegExp(`All ${rows.length} packages are open source`), 'open-source count matches');
+  assert.doesNotMatch(text, /The 25 packages use the/, 'no stale count');
 });
