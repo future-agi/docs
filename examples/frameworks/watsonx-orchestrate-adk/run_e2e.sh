@@ -88,7 +88,7 @@ start_collector() { # project [docker -e args...]
   docker rm -f "$COLLECTOR_NAME" >/dev/null 2>&1 || true
   docker run -d --name "$COLLECTOR_NAME" --memory 256m -p "127.0.0.1:$COLLECTOR_PORT:4318" \
     -v "$HERE/otelcol.yaml:/etc/otelcol.yaml:ro" \
-    -e FI_TRACES_URL="http://host.docker.internal:$TAP_PORT/tracer/v1/traces" -e FI_API_KEY -e FI_SECRET_KEY \
+    -e FI_COLLECTOR_TRACES_ENDPOINT="http://host.docker.internal:$TAP_PORT/tracer/v1/traces" -e FI_API_KEY -e FI_SECRET_KEY \
     -e FI_PROJECT_NAME="$project" "$@" "$IMAGE" --config /etc/otelcol.yaml >/dev/null
   local i=0 code
   until code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$COLLECTOR_PORT/v1/traces") && [ "$code" != 000 ]; do
