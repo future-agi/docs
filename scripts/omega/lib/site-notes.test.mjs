@@ -126,3 +126,10 @@ test('the checked-in Hub guide is the sync output: every note already applied, n
   assert.ok(page.includes('Until the Hub is open to everyone, it answers only the organisations it has admitted, signed in with a Hub token, so [sign in first](#if-something-goes-wrong).'));
   assert.ok(page.includes('| Ask your Future AGI contact to have it admitted |'));
 });
+
+test('cookbook pages preserve node packages/cli/dist/index.js checkout CLI commands', () => {
+  const input = 'Run it:\n\n```bash\nnode packages/cli/dist/index.js prompt list --store "$STORE"\n```\n';
+  const out = applySiteNotes('cookbook/10-prompt-versioned-agent', input, newStats());
+  assert.ok(out.includes('node packages/cli/dist/index.js prompt list'));
+  assert.doesNotMatch(out, /^omega prompt list/m);
+});

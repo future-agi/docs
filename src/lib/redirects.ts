@@ -6,6 +6,9 @@ import { allMenuPages } from './navigation';
 // 275 redirects from futureagi.mintlify.app
 export const redirectMap: Record<string, string> = {
   ...omegaRedirects,
+  // Removed legacy Anthropic OAuth reference symbols redirect to omega-core overview
+  '/reference/typescript/omega-core/ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK': '/reference/typescript/omega-core',
+  '/reference/typescript/omega-core/ANTHROPIC_OAUTH_BETA_HEADER': '/reference/typescript/omega-core',
   // Short-path aliases to the Omega Foundational OS guide
   '/docs/omega/concepts/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
   '/docs/omega/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
