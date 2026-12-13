@@ -218,6 +218,7 @@ test('deploy docs contain no internal 7-40 char commit hashes in prose', () => {
     }
   }
   assert.deepEqual(offenders, [], `unexpected commit hashes in deploy prose: ${offenders.join(', ')}`);
+});
 
 test('the OAuth keyring guide never offers Anthropic OAuth sign-in and points to the API key', () => {
   const txt = fs.readFileSync(path.join(OMEGA_DIR, 'guides/tui-migrate-themes-oauth.mdx'), 'utf8');
