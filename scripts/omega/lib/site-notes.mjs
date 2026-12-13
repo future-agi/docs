@@ -185,6 +185,85 @@ const NOTES = [
     optional: true,
     replace: 'controls and audit controls are shipped; encryption at rest and SIEM export are\nthe operator\'s responsibility.',
     with: 'controls, audit controls, and default AES-256-GCM encryption at rest for\n`FileMemoryStore` (backed up via `omega memory key export` or `<file>.key`) are shipped; external database encryption at rest and SIEM export remain the operator\'s responsibility.'
+  },
+  // Checkout-only walkthroughs and checkout-built launcher clarifications
+  {
+    slug: 'components/omega-agents-operations',
+    optional: true,
+    before: 'For `omega dev`, install checkout dependencies',
+    insert: [
+      '<Note title="From a source checkout (contributors)">',
+      '',
+      'The walkthrough below creates `packages/studio/local-helper/` inside a built checkout of `https://github.com/future-agi/omega`. If you installed the CLI from npm (`npm i -g @future-agi/omega`), run `omega init my-agent && cd my-agent && omega dev` in any standalone directory instead.',
+      '',
+      '</Note>',
+      ''
+    ].join('\n')
+  },
+  {
+    slug: 'chat/approvals-and-safety',
+    optional: true,
+    before: '<CodeBlock title={"examples/docs/chat/ch1/release-session.ts"}',
+    insert: [
+      '<Note title="From a source checkout (contributors)">',
+      '',
+      'This script imports the repository test helper `./drive-chat.ts` from `examples/docs/chat/ch1/` inside a built checkout of `https://github.com/future-agi/omega`.',
+      '',
+      '</Note>',
+      ''
+    ].join('\n')
+  },
+  {
+    slug: 'deploy/python-agent',
+    optional: true,
+    replace: 'The launcher path is inside the Core runtime image, not on your host.',
+    with: 'The `/srv/omega/node_modules/@omega/studio-adapter-bridge/dist/runtimes.js` launcher path applies to a **checkout-built** Core runtime image (built from an Omega source checkout), not on your host.'
+  },
+  {
+    slug: 'deploy/any-language',
+    optional: true,
+    replace: 'Configure the installed launcher explicitly in `omega.studio.json`.',
+    with: 'For a **checkout-built** Core runtime image (built from an Omega source checkout), configure the launcher explicitly in `omega.studio.json`.'
+  },
+  {
+    slug: 'deploy/frameworks/pydantic-ai',
+    optional: true,
+    replace: [
+      'Its launcher is the installed\n`packages/studio-adapter-bridge/dist/runtimes.js`, run with Node from the project',
+      'Its launcher is the installed `packages/studio-adapter-bridge/dist/runtimes.js`, run with Node from the project'
+    ],
+    with: 'In an Omega source checkout, its launcher is the checkout-built\n`packages/studio-adapter-bridge/dist/runtimes.js`, run with Node from the project'
+  },
+  {
+    slug: 'deploy/python-client-reference',
+    optional: true,
+    replace: "Install the client's `langgraph` extra, then create it",
+    with: 'Install the client\'s `langgraph` extra (`pip install "omega-client[langgraph]"`), then create it'
+  },
+  {
+    slug: 'how-to/production/gate-a-release-in-ci',
+    optional: true,
+    replace: '`omega eval` exits 1 on a failed suite: `packages/cli/src/cli-main.ts:6194`.',
+    with: '`omega eval` exits 1 on a failed suite: `packages/cli/src/cli-main.ts:6158` (`packages/cli/src/eval-ci-gate.ts:239`).'
+  },
+  {
+    slug: 'reference/cli/workflow',
+    optional: true,
+    replace: '`approve`: `packages/cli/src/cli-main.ts:5028-5186`; `expire`: `packages/cli/src/cli-main.ts:5331-5374`. `resume`: `packages/cli/src/cli-main.ts:5203-5329`',
+    with: '`approve`: `packages/cli/src/cli-main.ts:5032-5186`; `expire`: `packages/cli/src/cli-main.ts:5335-5374`. `resume`: `packages/cli/src/cli-main.ts:5207-5329`'
+  },
+  {
+    slug: 'integrations/tools/computer-use-streaming',
+    optional: true,
+    before: '## Decide each action',
+    insert: [
+      '<Note title="Checkout-only package">',
+      '',
+      'The types and helpers used in the excerpts below (`ComputerUsePolicy`, `ComputerAction`, `anthropicComputerTool`, `parseGeminiComputerCall`, `runAnthropicComputerUse`) are imported from `@omega/computer-use-provider` (checkout-only workspace package in `packages/computer-use-provider`).',
+      '',
+      '</Note>',
+      ''
+    ].join('\n')
   }
 ];
 
@@ -218,9 +297,28 @@ export function applySiteNotes(slug, text, stats, options = {}) {
         )
     );
     out = out.replace(
+      /^- A built checkout:\s*(`pnpm install && pnpm build`[^\n]*)$/gm,
+      '- Omega CLI & packages installed from npm (`npm i -g @future-agi/omega`, `npm install @future-agi/omega-core`), or a built checkout of `https://github.com/future-agi/omega`: $1'
+    );
+    out = out.replace(
       /^(## Check that it works\s*\n)(?![\s\S]{0,160}source checkout)([\s\S]*?examples\/docs\/_shared\/preload\.ts)/m,
       '$1\n<Note title="Repository verification command">\nThe command below runs the checked-in test harness from a source checkout of `https://github.com/future-agi/omega`. In your own project, install `@future-agi/omega-core` (and `@future-agi/omega`) from npm and run your script directly with `node --import tsx <your-file>.ts`.\n</Note>\n\n$2'
     );
+    // Label any remaining unlabelled preload.ts or packages/*/dist commands (fenced or standalone inline)
+    const CHECKOUT_LABEL = '<Note title="From a source checkout (contributors)">\nThis command runs from a built source checkout of `https://github.com/future-agi/omega` (`pnpm install && pnpm build`). In a standalone npm project, install `@future-agi/omega-core` (and `@future-agi/omega`) from npm and run your script directly.\n</Note>\n\n';
+    const hasRecentCheckoutLabel = (text, index) => {
+      const lookback = text.slice(Math.max(0, index - 650), index);
+      return /Repository verification command|From a source checkout|checkout-only|built checkout/i.test(lookback);
+    };
+    out = out.replace(/(^```[^\n]*\n[\s\S]*?^```)/gm, (block, _m, offset) => {
+      if (!/examples\/docs\/_shared\/preload\.ts|\bnode\s+packages\/[a-z0-9-]+\/dist\//.test(block)) return block;
+      if (hasRecentCheckoutLabel(out, offset)) return block;
+      return CHECKOUT_LABEL + block;
+    });
+    out = out.replace(/^(`node\s+--import\s+tsx\s+--import\s+\.\/examples\/docs\/_shared\/preload\.ts[^`\n]*`)$/gm, (line, _m, offset) => {
+      if (hasRecentCheckoutLabel(out, offset)) return line;
+      return CHECKOUT_LABEL + line;
+    });
   }
   const landing = slug === 'deploy/index'
     ? [sitePolicy.texts['hosted-client-heading'], sitePolicy.texts['hosted-client-body']]
