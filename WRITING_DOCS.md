@@ -8,15 +8,15 @@ This guide covers everything you need to create and maintain pages on [docs.futu
 
 ```bash
 # 1. Create a new page (auto-adds to navigation)
-pnpm new-doc docs/section/page-name "Page Title"
+npm run new-doc docs/section/page-name "Page Title"
 
 # 2. Write content in the created .mdx file (no imports needed)
 
 # 3. Preview
-pnpm dev
+npm run dev
 
 # 4. Check for broken links before pushing
-pnpm audit-links
+npm run audit-links
 ```
 
 That's it. No layout paths. No import statements. Just frontmatter + content.
@@ -144,7 +144,7 @@ Run `npm run test:integrations` (Node 20 and Python 3), `npm run check:integrati
 
 ### Adding a Page to Navigation
 
-The `pnpm new-doc` command does this automatically. To do it manually:
+The `npm run new-doc` command does this automatically. To do it manually:
 
 ```typescript
 // Simple page link
@@ -551,12 +551,12 @@ to evaluate your AI application.
 
 ## Workflow
 
-1. **Create page**: `pnpm new-doc docs/section/page "Title"`
+1. **Create page**: `npm run new-doc docs/section/page "Title"`
 2. **Write content** — use components directly, no imports
 3. **Add images** to `public/images/docs/` if needed
-4. **Preview**: `pnpm dev`
-5. **Audit links**: `pnpm audit-links` (catches broken links before deploy)
-6. **Build check**: `pnpm build` (catches syntax errors)
+4. **Preview**: `npm run dev`
+5. **Audit links**: `npm run audit-links` (catches broken links before deploy)
+6. **Build check**: `npm run build` (catches syntax errors)
 7. **Push** to trigger deploy
 
 ---
@@ -565,12 +565,12 @@ to evaluate your AI application.
 
 | Command | What it does |
 |---------|-------------|
-| `pnpm dev` | Start dev server at `localhost:4321` |
-| `pnpm build` | Production build to `./dist/` |
-| `pnpm preview` | Preview production build locally |
-| `pnpm new-doc <path> [title]` | Create a new doc page + add to navigation |
-| `pnpm audit-links` | Find broken links and orphan pages |
-| `pnpm audit-links --verbose` | Also list orphan pages |
+| `npm run dev` | Start dev server at `localhost:4321` |
+| `npm run build` | Production build to `./dist/` |
+| `npm run preview` | Preview production build locally |
+| `npm run new-doc <path> [title]` | Create a new doc page + add to navigation |
+| `npm run audit-links` | Find broken links and orphan pages |
+| `npm run audit-links --verbose` | Also list orphan pages |
 
 ---
 
@@ -610,7 +610,7 @@ A `---` on its own line gets parsed as a frontmatter delimiter. Use `***` or `<h
 
 ### Link goes to 404
 
-Run `pnpm audit-links` to find broken links. Common causes:
+Run `npm run audit-links` to find broken links. Common causes:
 - Old path from Mintlify migration
 - Missing leading `/` in href
 - Page was moved/renamed but links weren't updated
@@ -930,5 +930,5 @@ For POST/PUT endpoints, the `requestBody` prop pre-fills the request body editor
 6. Add Response section with `<ResponseField>` entries for each field
 7. Add Errors section with common error codes (400, 401, 403, 404, 500)
 8. Add the page to `src/lib/navigation.ts` under the API tab
-9. Run `pnpm build` to verify the page renders correctly
+9. Run `npm run build` to verify the page renders correctly
 10. Never write code example sections -- they are auto-generated
