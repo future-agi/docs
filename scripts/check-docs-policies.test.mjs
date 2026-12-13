@@ -127,3 +127,17 @@ test('self-hosting docs describe the current environment terminology and safe pr
   assert.doesNotMatch(system, /--org-id/);
   assert.doesNotMatch(users, /NO_STARTUP_DB_MUTATIONS=false.*manage\.py shell/);
 });
+
+test('rejects Claude Pro/Max OAuth pooling and internal ticket IDs in public docs', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-policy-oauth-'));
+  try {
+    const file = path.join(dir, 'src/pages/docs/command-center/features/connected-accounts.mdx');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'Use anthropic-oauth for Claude Pro & Max.\n');
+    const violations = lintDocsPolicies(dir);
+    assert.ok(violations.some((v) => v.rule === 'no-claude-oauth'));
+    assert.ok(violations.some((v) => v.rule === 'no-internal-ids'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

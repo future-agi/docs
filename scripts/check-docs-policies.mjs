@@ -31,6 +31,11 @@ export const PUBLISHED_FAGI_SUBCOMMANDS = new Set([
 ]);
 
 export const UPCOMING_FAGI_SUBCOMMANDS = new Set(['settings', 'agents', 'github']);
+
+const CLAUDE_OAUTH_FORBIDDEN_RE = /\banthropic-oauth\b|Claude\s*\(\s*Pro\s*\/\s*Max\s*\)|Claude\s+Pro\s*(?:\/|&|and|or)\s*Max|login\s+(?:claude|anthropic)\s+--oauth|Continue to Claude Sign-In|omega\s+login\s+(?:claude|anthropic)\s+--oauth|ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK|ANTHROPIC_OAUTH_BETA_HEADER|Claude Code impersonation|ToS gray area|You are Claude Code, Anthropic's official CLI for Claude/i;
+const INTERNAL_TICKET_ID_RE = /\bOME-\d+\b|\b[A-Z0-9_-]+-EVIDENCE-r\d+\.json\b/;
+const ZERO_MARKUP_RE = /\b(?:0%|zero)\s+markup\b/i;
+
 const UPCOMING_FAGI_NOTICE_RE = /Upcoming CLI release|not in published|not included in|later CLI release|not shipped in[^\n]*0\.3\.1/i;
 
 export const POLICY_RULES = [
@@ -126,6 +131,52 @@ export function lintDocsPolicies(rootDir = ROOT) {
             message: 'MCP tools reference must match the current 16-group catalog and Free/Basic/Enterprise rate limits.',
           });
         }
+      }
+
+
+      if (CLAUDE_OAUTH_FORBIDDEN_RE.test(line)) {
+        violations.push({
+          rule: 'no-claude-oauth',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'Docs must not advertise Claude Pro/Max OAuth pooling or legacy Anthropic OAuth impersonation helpers.',
+        });
+      }
+
+      if (INTERNAL_TICKET_ID_RE.test(line)) {
+        violations.push({
+          rule: 'no-internal-ids',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'Public docs must not contain internal issue IDs or evidence filenames.',
+        });
+      }
+
+      if (
+        (rel.startsWith('src/pages/docs/command-center/') ||
+          rel.startsWith('src/pages/docs/product/console/') ||
+          rel.startsWith('src/pages/docs/get-started/migrate/')) &&
+        ZERO_MARKUP_RE.test(line)
+      ) {
+        violations.push({
+          rule: 'no-zero-percent-markup',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'Avoid claiming "0% markup" / "zero markup" for managed gateway credits.',
+        });
+      }
+
+      if (rel.startsWith('src/pages/docs/cookbook/falcon-ai/') && /\*\*Feed\*\*\s+tab/i.test(line)) {
+        violations.push({
+          rule: 'no-retired-feed-tab',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'Use the Error Feed sidebar page instead of the retired "**Feed** tab" label.',
+        });
       }
 
       if (rel === 'src/pages/docs/sdk/evals/metrics/index.mdx') {

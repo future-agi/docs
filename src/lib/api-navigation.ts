@@ -81,6 +81,21 @@ export const apiNavigation: ApiNavGroup[] = [
         "title": "Fetch assistant from provider",
         "href": "/docs/api/agent-definitions/fetchassistantfromprovider",
         "method": "POST"
+      },
+      {
+        "title": "Edit agent definition",
+        "href": "/docs/api/agent-definitions/editagentdefinition",
+        "method": "PATCH"
+      },
+      {
+        "title": "Delete agent definition",
+        "href": "/docs/api/agent-definitions/deleteagentdefinition",
+        "method": "DELETE"
+      },
+      {
+        "title": "List agent runs",
+        "href": "/docs/api/agent-definitions/listagentruns",
+        "method": "GET"
       }
     ]
   },
@@ -111,6 +126,31 @@ export const apiNavigation: ApiNavGroup[] = [
         "title": "Get eval summary for version",
         "href": "/docs/api/agent-versions/getversionevalsummary",
         "method": "GET"
+      },
+      {
+        "title": "Activate agent version",
+        "href": "/docs/api/agent-versions/activateagentversion",
+        "method": "POST"
+      },
+      {
+        "title": "Set production agent version",
+        "href": "/docs/api/agent-versions/productionagentversion",
+        "method": "POST"
+      },
+      {
+        "title": "Restore agent version",
+        "href": "/docs/api/agent-versions/restoreagentversion",
+        "method": "POST"
+      },
+      {
+        "title": "Change agent version",
+        "href": "/docs/api/agent-versions/changeagentversion",
+        "method": "POST"
+      },
+      {
+        "title": "Delete agent version",
+        "href": "/docs/api/agent-versions/deleteagentversion",
+        "method": "DELETE"
       }
     ]
   },
@@ -291,7 +331,17 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Get Custom Eval Config", "href": "/docs/api/custom-eval-configs/get-custom-eval-config", "method": "GET" },
       { "title": "Update Custom Eval Config", "href": "/docs/api/custom-eval-configs/update-custom-eval-config", "method": "PATCH" },
       { "title": "Delete Custom Eval Config", "href": "/docs/api/custom-eval-configs/delete-custom-eval-config", "method": "DELETE" },
-      { "title": "Check Config Exists", "href": "/docs/api/custom-eval-configs/check-config-exists", "method": "POST" }
+      { "title": "Check Config Exists", "href": "/docs/api/custom-eval-configs/check-config-exists", "method": "POST" },
+      {
+        "title": "Run custom evaluation",
+        "href": "/docs/api/custom-eval-configs/run-evaluation",
+        "method": "POST"
+      },
+      {
+        "title": "Get custom eval by name",
+        "href": "/docs/api/custom-eval-configs/get-custom-eval-by-name",
+        "method": "POST"
+      }
     ]
   },
   {
@@ -351,7 +401,12 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Get Eval Structure", "href": "/docs/api/dataset-evals/get-eval-structure", "method": "GET" },
       { "title": "Get Eval Template Names", "href": "/docs/api/dataset-evals/get-eval-template-names", "method": "POST" },
       { "title": "List Dataset Evals", "href": "/docs/api/dataset-evals/list-dataset-evals", "method": "GET" },
-      { "title": "Start Evals Process", "href": "/docs/api/dataset-evals/start-evals-process", "method": "POST" }
+      { "title": "Start Evals Process", "href": "/docs/api/dataset-evals/start-evals-process", "method": "POST" },
+      {
+        "title": "Stop user eval",
+        "href": "/docs/api/dataset-evals/stop-user-eval",
+        "method": "POST"
+      }
     ]
   },
   {
@@ -396,7 +451,17 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Duplicate Rows", "href": "/docs/api/datasets/duplicate-rows", "method": "POST" },
       { "title": "Delete Rows", "href": "/docs/api/datasets/delete-rows", "method": "DELETE" },
       { "title": "Update Cell Value", "href": "/docs/api/datasets/update-cell-value", "method": "POST" },
-      { "title": "Dataset Splits", "href": "/docs/api/datasets/splits", "method": "GET" }
+      { "title": "Dataset Splits", "href": "/docs/api/datasets/splits", "method": "GET" },
+      {
+        "title": "Datasets API directory",
+        "href": "/docs/api/datasets",
+        "method": "GET"
+      },
+      {
+        "title": "Refresh explanation summary",
+        "href": "/docs/api/datasets/refresh-explanation-summary",
+        "method": "POST"
+      }
     ]
   },
   {
@@ -455,7 +520,17 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Bulk Create Scores", "href": "/docs/api/annotations/scores/bulk-create-scores", "method": "POST" },
       { "title": "Get Scores for Source", "href": "/docs/api/annotations/scores/get-scores-for-source", "method": "GET" },
       { "title": "List Scores", "href": "/docs/api/annotations/scores/list-scores", "method": "GET" },
-      { "title": "Delete Score", "href": "/docs/api/annotations/scores/delete-score", "method": "DELETE" }
+      { "title": "Delete Score", "href": "/docs/api/annotations/scores/delete-score", "method": "DELETE" },
+      {
+        "title": "Get annotation score",
+        "href": "/docs/api/annotations/scores/get-score",
+        "method": "GET"
+      },
+      {
+        "title": "Update annotation score",
+        "href": "/docs/api/annotations/scores/update-score",
+        "method": "PATCH"
+      }
     ]
   },
   {
@@ -487,7 +562,17 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Remove Label", "href": "/docs/api/annotations/queues/remove-label", "method": "POST" },
       { "title": "Get or Create Default", "href": "/docs/api/annotations/queues/get-or-create-default", "method": "POST" },
       { "title": "Find Queues for Source", "href": "/docs/api/annotations/queues/find-queues-for-source", "method": "GET" },
-      { "title": "Annotation Queue Automation Rules", "href": "/docs/api/annotations/queues/automation-rules", "method": "POST" }
+      { "title": "Annotation Queue Automation Rules", "href": "/docs/api/annotations/queues/automation-rules", "method": "POST" },
+      {
+        "title": "Restore annotation queue",
+        "href": "/docs/api/annotations/queues/restore-queue",
+        "method": "POST"
+      },
+      {
+        "title": "Hard-delete annotation queue",
+        "href": "/docs/api/annotations/queues/hard-delete-queue",
+        "method": "POST"
+      }
     ]
   },
   {
@@ -504,13 +589,38 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Get Item Annotations", "href": "/docs/api/annotations/items/get-item-annotations", "method": "GET" },
       { "title": "Assign Items", "href": "/docs/api/annotations/items/assign-items", "method": "POST" },
       { "title": "Release Item", "href": "/docs/api/annotations/items/release-item", "method": "POST" },
-      { "title": "Review Queue Item", "href": "/docs/api/annotations/items/review-item", "method": "POST" }
+      { "title": "Review Queue Item", "href": "/docs/api/annotations/items/review-item", "method": "POST" },
+      {
+        "title": "Bulk review queue items",
+        "href": "/docs/api/annotations/items/bulk-review",
+        "method": "POST"
+      }
     ]
   },
   {
     "title": "Bulk Annotation",
     "items": [
       { "title": "Bulk Annotate Spans", "href": "/docs/api/annotations/bulk/bulk-annotate-spans", "method": "POST" }
+    ]
+  },
+  {
+    "title": "Public Observe API",
+    "items": [
+      {
+        "title": "Public Observe API (/tracer/public/v1)",
+        "href": "/docs/api/observe-public",
+        "method": "GET"
+      }
+    ]
+  },
+  {
+    "title": "Webhooks, Insights & Skills",
+    "items": [
+      {
+        "title": "Webhooks, Connections & Skills API",
+        "href": "/docs/api/webhooks",
+        "method": "GET"
+      }
     ]
   }
 ];

@@ -239,7 +239,8 @@ function omegaMain() {
   const dir = argv.find((a) => !a.startsWith('--')) ?? process.env.OMEGA_REPO; // the only value-taking flags are refused above
   if (!dir) throw new Error('--omega needs an Omega checkout: a path after it, or the OMEGA_REPO environment variable');
   const check = flag('--check');
-  const { differs } = syncOmegaReference({ omegaDir: resolve(dir), dataDir: DATA, omegaLock: readOmegaLock(), check, allowDirty: flag('--allow-dirty') });
+  const lock = existsSync(LOCK) ? JSON.parse(read(LOCK)) : null;
+  const { differs } = syncOmegaReference({ omegaDir: resolve(dir), dataDir: DATA, omegaLock: readOmegaLock(), registry: lock?.registry ?? null, check, allowDirty: flag('--allow-dirty') });
   if (check && differs) {
     console.error('omega: the committed Omega shards differ from a fresh extraction of that checkout: run npm run sync:reference -- --omega <checkout>');
     process.exit(1);

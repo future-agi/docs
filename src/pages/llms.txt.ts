@@ -89,6 +89,17 @@ export const GET: APIRoute = async () => {
     lines.push('');
   }
 
+  lines.push('## Per-Section LLMs Files');
+  lines.push('');
+  const topDirs = (await fs.readdir(DOCS_DIR, { withFileTypes: true }))
+    .filter((e) => e.isDirectory() && !e.name.startsWith('[') && !e.name.startsWith('_'))
+    .map((e) => e.name)
+    .sort();
+  for (const sec of topDirs) {
+    lines.push(`- ${sec}: [llms.txt](${SITE}/docs/${sec}/llms.txt) · [llms-full.txt](${SITE}/docs/${sec}/llms-full.txt)`);
+  }
+  lines.push('');
+
   lines.push('## Full Documentation');
   lines.push('');
   lines.push(
