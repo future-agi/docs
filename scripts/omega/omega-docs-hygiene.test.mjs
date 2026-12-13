@@ -262,6 +262,7 @@ test('package reference marks every row as on npm or checkout only, states one c
   assert.match(text, new RegExp(`The other ${checkoutOnly.length} are checkout only`), 'checkout-only count');
   assert.match(text, new RegExp(`All ${rows.length} packages are open source`), 'open-source count matches');
   assert.doesNotMatch(text, /The 25 packages use the/, 'no stale count');
+});
 
 test('the OAuth keyring guide never offers Anthropic OAuth sign-in and points to the API key', () => {
   const txt = fs.readFileSync(path.join(OMEGA_DIR, 'guides/tui-migrate-themes-oauth.mdx'), 'utf8');
