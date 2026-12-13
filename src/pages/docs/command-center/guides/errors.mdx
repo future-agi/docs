@@ -184,27 +184,49 @@ Configure [failover](/docs/command-center/features/routing#failover) to automati
 
 ### Exponential backoff
 
-The standard pattern for handling transient errors (rate-limit 429s and retryable 5xx) is exponential backoff. A 429 with `budget_exceeded`, `org_budget_exceeded`, `quota_exceeded`, or `usage_paused` is not transient, so the manual example raises it instead of retrying:
+The standard pattern for handling transient errors (rate-limit 429s and retryable 5xx) is exponential backoff. A 429 with `budget_exceeded`, `org_budget_exceeded`, `quota_exceeded`, or `usage_paused` is not transient, so raise it instead of retrying:
 
 <Tabs items={["OpenAI SDK", "Python (manual)"]}>
 
 <Tab title="Python (OpenAI SDK)">
 
-The OpenAI SDK has built-in retry logic with exponential backoff (and honors `Retry-After` and `x-should-retry: false` headers):
+To prevent the SDK from retrying budget 429s, set `max_retries=0` and implement application-level handling that retries only `rate_limit_exceeded` and retryable 5xx responses; do not retry `budget_exceeded`, `org_budget_exceeded`, `quota_exceeded`, or `usage_paused`:
 
 ```python
-from openai import OpenAI
+import time
+from openai import APIStatusError, OpenAI
 
 client = OpenAI(
     base_url="https://gateway.futureagi.com/v1",
     api_key="sk-agentcc-your-key",
-    max_retries=3,  # built-in retry with backoff
+    max_retries=0,  # disable built-in retries so budget 429s are not retried
 )
 
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "What is the capital of France?"}],
-)
+def call_with_retry(max_attempts=4):
+    for attempt in range(max_attempts):
+        try:
+            return client.chat.completions.create(
+                model="gpt-4o",
+                messages=[{"role": "user", "content": "What is the capital of France?"}],
+            )
+        except APIStatusError as exc:
+            headers = exc.response.headers
+            if headers.get("x-should-retry") == "false":
+                raise
+            if exc.status_code == 429:
+                if exc.code != "rate_limit_exceeded":
+                    # Do not retry budget_exceeded, org_budget_exceeded, quota_exceeded, or usage_paused
+                    raise
+            elif exc.status_code not in (500, 502, 503, 504):
+                raise
+
+            if attempt == max_attempts - 1:
+                raise
+            retry_after = headers.get("Retry-After")
+            wait = int(retry_after) if retry_after and retry_after.isdigit() else min(2 ** attempt, 30)
+            time.sleep(wait)
+
+response = call_with_retry()
 ```
 
 </Tab>
