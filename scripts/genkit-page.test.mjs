@@ -16,7 +16,7 @@ test('Genkit is discoverable as a maintained framework integration', () => {
 });
 
 test('Genkit primary recipe uses published packages and the OpenAI plugin', () => {
-  assert.match(page, /npm install @traceai\/genkit@0\.1\.2 @traceai\/fi-core@1\.4\.1 genkit@1\.44\.0 @genkit-ai\/compat-oai@1\.44\.0/);
+  assert.match(page, /npm install @traceai\/genkit@0\.1\.2 @traceai\/fi-core@1\.4\.2 genkit@1\.44\.0 @genkit-ai\/compat-oai@1\.44\.0/);
   assert.match(page, /export OPENAI_API_KEY="YOUR_OPENAI_API_KEY"/);
   assert.match(example, /import \{ openAI \} from "@genkit-ai\/compat-oai\/openai";/);
   assert.match(example, /plugins: \[openAI\(\)\], model: openAI\.model\("gpt-5\.6-luna"\)/);
