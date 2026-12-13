@@ -133,6 +133,11 @@ export const apiNavigation: ApiNavGroup[] = [
         "method": "GET"
       },
       {
+        "title": "Update a test run",
+        "href": "/docs/api/run-tests/updateruntest",
+        "method": "PATCH"
+      },
+      {
         "title": "Update test run components",
         "href": "/docs/api/run-tests/updatetestcomponents",
         "method": "PATCH"
@@ -176,6 +181,11 @@ export const apiNavigation: ApiNavGroup[] = [
         "title": "Add evaluation configurations",
         "href": "/docs/api/run-tests/addevalconfigs",
         "method": "POST"
+      },
+      {
+        "title": "Get evaluation config structure",
+        "href": "/docs/api/run-tests/getevalconfigstructure",
+        "method": "GET"
       },
       {
         "title": "Update evaluation configuration",
@@ -233,6 +243,11 @@ export const apiNavigation: ApiNavGroup[] = [
         "method": "POST"
       },
       {
+        "title": "Delete test execution",
+        "href": "/docs/api/test-executions/deletetestexecution",
+        "method": "DELETE"
+      },
+      {
         "title": "Rerun call executions",
         "href": "/docs/api/test-executions/reruncalls",
         "method": "POST"
@@ -241,6 +256,16 @@ export const apiNavigation: ApiNavGroup[] = [
         "title": "Get call execution details",
         "href": "/docs/api/test-executions/getcallexecutiondetails",
         "method": "GET"
+      },
+      {
+        "title": "Update call execution status",
+        "href": "/docs/api/test-executions/updatecallexecution",
+        "method": "PATCH"
+      },
+      {
+        "title": "Delete call execution",
+        "href": "/docs/api/test-executions/deletecallexecution",
+        "method": "DELETE"
       }
     ]
   },
@@ -370,7 +395,22 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Add Rows from HuggingFace", "href": "/docs/api/datasets/add-rows-from-huggingface", "method": "POST" },
       { "title": "Duplicate Rows", "href": "/docs/api/datasets/duplicate-rows", "method": "POST" },
       { "title": "Delete Rows", "href": "/docs/api/datasets/delete-rows", "method": "DELETE" },
-      { "title": "Update Cell Value", "href": "/docs/api/datasets/update-cell-value", "method": "POST" }
+      { "title": "Update Cell Value", "href": "/docs/api/datasets/update-cell-value", "method": "POST" },
+      { "title": "Dataset Splits", "href": "/docs/api/datasets/splits", "method": "GET" }
+    ]
+  },
+  {
+    "title": "Experiments",
+    "items": [
+      { "title": "Experiments Overview", "href": "/docs/api/experiments", "method": "" },
+      { "title": "Create Experiment", "href": "/docs/api/experiments/create-experiment", "method": "POST" },
+      { "title": "Read Experiments", "href": "/docs/api/experiments/read-experiments", "method": "GET" },
+      { "title": "Update Experiment", "href": "/docs/api/experiments/update-experiment", "method": "PUT" },
+      { "title": "Rerun Experiments", "href": "/docs/api/experiments/rerun-experiments", "method": "POST" },
+      { "title": "Rerun Experiment Cells", "href": "/docs/api/experiments/rerun-cells", "method": "POST" },
+      { "title": "Stop Experiment", "href": "/docs/api/experiments/stop-experiment", "method": "POST" },
+      { "title": "Delete Experiments", "href": "/docs/api/experiments/delete-experiments", "method": "DELETE" },
+      { "title": "Compare Configurations", "href": "/docs/api/experiments/compare-experiments", "method": "POST" }
     ]
   },
   {

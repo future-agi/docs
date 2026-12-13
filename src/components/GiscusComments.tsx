@@ -1,5 +1,10 @@
 import { useEffect, useRef } from 'react';
 
+/** The Giscus theme for the site theme on <html data-theme> (dark is the default). */
+function giscusTheme(): string {
+  return document.documentElement.getAttribute('data-theme') === 'light' ? 'noborder_light' : 'noborder_dark';
+}
+
 export default function GiscusComments({ pagePath }: { pagePath: string }) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -17,7 +22,7 @@ export default function GiscusComments({ pagePath }: { pagePath: string }) {
     script.setAttribute('data-reactions-enabled', '1');
     script.setAttribute('data-emit-metadata', '0');
     script.setAttribute('data-input-position', 'top');
-    script.setAttribute('data-theme', 'noborder_dark');
+    script.setAttribute('data-theme', giscusTheme());
     script.setAttribute('data-lang', 'en');
     script.setAttribute('data-loading', 'lazy');
     script.crossOrigin = 'anonymous';
@@ -25,6 +30,16 @@ export default function GiscusComments({ pagePath }: { pagePath: string }) {
 
     ref.current.appendChild(script);
   }, [pagePath]);
+
+  // Follow the site's theme switcher (BaseLayout dispatches `theme-change`).
+  useEffect(() => {
+    const onThemeChange = () => {
+      const frame = ref.current?.querySelector<HTMLIFrameElement>('iframe.giscus-frame');
+      frame?.contentWindow?.postMessage({ giscus: { setConfig: { theme: giscusTheme() } } }, 'https://giscus.app');
+    };
+    window.addEventListener('theme-change', onThemeChange);
+    return () => window.removeEventListener('theme-change', onThemeChange);
+  }, []);
 
   return (
     <div>
