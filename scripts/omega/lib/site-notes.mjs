@@ -34,6 +34,9 @@ const SITE_LLMS =
 
 const HUB_GUIDE = 'how-to/tools/use-the-omega-hub';
 
+/** The Omega release the site documents, as `omega --version` prints it (OME-2575). */
+export const OMEGA_CURRENT_VERSION = '1.0.1';
+
 const NOTES = [
   {
     slug: HUB_GUIDE,
@@ -58,6 +61,22 @@ const NOTES = [
     ],
     with: SITE_LLMS
   },
+  // Current-version lines (OME-2575): the v1.0.1 source still types `1.0.0` (or `0.1.0`).
+  // Optional, because the Omega source now states them with a release version token, which
+  // syncs as plain text.
+  ...[
+    ['index', 'The source tree builds version `1.0.0`, which'],
+    ['help/faq', 'under the `@future-agi` scope, each at `1.0.0`.'],
+    ...['from-crewai', 'from-genkit', 'from-google-adk', 'from-langchain', 'from-langgraph-persistence', 'from-langgraph']
+      .map((guide) => [`get-started/migrate/${guide}`, "Omega's packages are version `1.0.0`"]),
+    ...['from-mastra', 'from-openai-agents-sdk', 'from-vercel-ai-sdk']
+      .map((guide) => [`get-started/migrate/${guide}`, "Omega's packages are version `0.1.0`"])
+  ].map(([slug, replace]) => ({
+    slug,
+    optional: true,
+    replace,
+    with: replace.replace(/`\d+\.\d+\.\d+`/, `\`${OMEGA_CURRENT_VERSION}\``)
+  })),
   {
     slug: 'get-started/coding-agents',
     before: '## What an agent can read',
