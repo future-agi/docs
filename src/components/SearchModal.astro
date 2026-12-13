@@ -183,6 +183,17 @@ import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
     return m ? m[1] : '';
   }
   function loadSymbols() { var l = pageLang(); return l ? loadIndex(l) : Promise.resolve(null); }
+  var docsCatalogPromise = null;
+  function loadDocsCatalog() {
+    if (fallbackPages) return Promise.resolve(fallbackPages);
+    if (!docsCatalogPromise) {
+      docsCatalogPromise = fetch('/search-data.json')
+        .then(function(r) { return r.ok ? r.json() : []; })
+        .then(function(data) { fallbackPages = Array.isArray(data) ? data : []; return fallbackPages; })
+        .catch(function() { return []; });
+    }
+    return docsCatalogPromise;
+  }
   function rowHtml(r, base) {
     var rest = r[1] === 'operation';
     var name = rest && r[7] ? r[7] : r[0];
@@ -201,7 +212,8 @@ import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
     var active = refLang ? [LANG_ID[refLang]] : (scope === 'reference' || pageLang() ? LANGS : ['typescript', 'python']);
     var loaded = await Promise.all(active.map(loadIndex));
     var rows = [].concat.apply([], loaded.map(function(x) { return x.rows; }));
-    var hits = window.__refRank.rankSymbols(rows, q, { limit: 8 });
+    var limit = scope === 'reference' ? 8 : 3;
+    var hits = window.__refRank.rankSymbols(rows, q, { limit: limit });
     var base = (loaded[0] && loaded[0].base) || '/reference';
     if (hits.length) return '<div class="results-count">Symbols</div>' + hits.map(function(r) { return rowHtml(r, base); }).join('');
     if (!refLang || scope !== 'reference') return '';
@@ -360,7 +372,9 @@ import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
         var pl = pageLang();
         if (opts.scope) setScope(opts.scope, opts.lang);
         else if (fresh && /^\/reference(\/|$)/.test(location.pathname)) setScope('reference', pl ? LANG_NAME[pl] : '');
+        else if (fresh && /^\/docs(\/|$)/.test(location.pathname)) setScope('docs', '');
         loadSymbols();
+        loadDocsCatalog();
         // Focus the box now, so keys typed the moment search opens land in it (launch review r3: with
         // only the 50 ms timer, a quick reader's first letters were lost). The timer stays as a second
         // try for a layout that is still settling, unless the reader has moved within the modal.
@@ -505,19 +519,31 @@ import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
     // Title matching for the re-rank: lower-case words, plural "s" dropped.
     function titleWords(text) {
       return String(text || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(function(w) {
-        return w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w;
+        if (w.length > 4 && /ies$/.test(w)) return w.slice(0, -3) + 'y';
+        if (w.length > 3 && /s$/.test(w) && !/ss$/.test(w)) return w.slice(0, -1);
+        return w;
       });
     }
-    // 0: the title is the query (or "<query> Overview"); 1: it starts with the
-    // query; 2: it contains every query word; 3: a long query (a pasted error)
-    // contains most of the title's words; 4: anything else.
-    function titleTier(title, q) {
+    function wordMatch(cand, qWord) {
+      return cand === qWord || (qWord.length >= 4 && cand.indexOf(qWord) === 0) || (cand.length >= 4 && qWord.indexOf(cand) === 0);
+    }
+    // 0: exact title match; 0.5: title starts with or stem-matches query; 0.75: short title match;
+    // 1.5: title has every query word; 2.5: title+URL covers every query word; 3: long query overlap; 4: other.
+    function titleTier(title, q, url) {
       var t = titleWords(String(title || '').split(' | ')[0]);
+      var tCore = t.length > 1 && t[0] === 'omega' ? t.slice(1) : t;
+      var u = titleWords(String(url || '').replace(/^\/docs\//, '').replace(/\//g, ' '));
+      var combined = t.concat(u);
+      var qCore = q.filter(function(w) { return w !== 'get' && w !== 'how' && w !== 'to' && w !== 'the' && w !== 'a'; });
+      var effectiveQ = qCore.length ? qCore : q;
       if (!q.length || !t.length) return 4;
-      var tj = t.join(' '), qj = q.join(' ');
-      if (tj === qj || tj === qj + ' overview') return 0;
-      if (tj.indexOf(qj + ' ') === 0) return 1;
-      if (q.every(function(w) { return t.indexOf(w) !== -1; })) return 2;
+      var tj = t.join(' '), tcj = tCore.join(' '), qj = q.join(' '), eqj = effectiveQ.join(' ');
+      if (tj === qj || tj === eqj || tcj === qj || tcj === eqj || tj === qj + ' overview' || tj === eqj + ' overview') return 0;
+      if (tj.indexOf(qj + ' ') === 0 || tj.indexOf(eqj + ' ') === 0 || tcj.indexOf(qj + ' ') === 0 || tcj.indexOf(eqj + ' ') === 0) return 0.5;
+      if (effectiveQ.length === 1 && wordMatch(tCore[0], effectiveQ[0])) return 0.5;
+      if (effectiveQ.length === 1 && t.length <= 2 && t.some(function(c) { return wordMatch(c, effectiveQ[0]); })) return 0.75;
+      if (effectiveQ.every(function(w) { return t.some(function(c) { return wordMatch(c, w); }); })) return 1.5;
+      if (effectiveQ.every(function(w) { return combined.some(function(c) { return wordMatch(c, w); }); })) return 2.5;
       if (q.length >= 4 && t.length >= 2) {
         var hits = t.filter(function(w) { return q.indexOf(w) !== -1; }).length;
         if (hits >= 2 && hits / t.length >= 2 / 3) return 3;
@@ -536,7 +562,7 @@ import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
 
     // The symbol rows alone, before the page search answers (the input handler).
     async function showSymbols(query, seq) {
-      if (!query || !query.trim() || scope === 'docs') return;
+      if (!query || !query.trim() || scope !== 'reference') return;
       var html = await identifierHtml(query);
       if (!html || seq !== searchSeq) return;
       resultsEl.onscroll = null;
@@ -579,7 +605,9 @@ import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
             var stemHints = query.trim().split(/[\s-]+/).reduce(function(acc, w) {
               var clean = w.toLowerCase().replace(/[^a-z0-9]/g, '');
               if (clean.length >= 2) acc.push(clean);
+              if (clean.length >= 5 && clean.endsWith('ies')) acc.push(clean.slice(0, -3) + 'i');
               if (clean.length >= 4 && clean.endsWith('y')) acc.push(clean.slice(0, -1) + 'i');
+              if (clean.length >= 4 && clean.endsWith('s') && !clean.endsWith('ss')) acc.push(clean.slice(0, -1));
               if (clean.length >= 6 && clean.endsWith('ing')) acc.push(clean.slice(0, -3));
               if (clean.length >= 5 && clean.endsWith('ed')) acc.push(clean.slice(0, -2));
               return acc;
@@ -606,13 +634,75 @@ import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
           // results by how well their title matches the query, keeping
           // Pagefind's order within each tier. Cap HEAD at 12 so initial results
           // render rapidly without blocking on 50 parallel fragment fetches.
-          var HEAD = 12;
+          var HEAD = 40;
           var headData = await Promise.all(search.results.slice(0, HEAD).map(function(r) { return r.data(); }));
           if (stale()) return;
           var q = titleWords(query);
-          var ranked = headData
-            .map(function(item, i) { return { item: item, i: i, tier: titleTier(item.meta && item.meta.title, q) }; })
-            .sort(function(a, b) { return a.tier - b.tier || a.i - b.i; })
+          var onOmega = /^\/docs\/omega(\/|$)/.test(location.pathname);
+          // Merge canonical title matches from the docs catalog so long or index pages
+          // (whose BM25 rank can sit past HEAD) still surface immediately on title queries.
+          var merged = headData.slice();
+          if (scope !== 'reference' && q.length) {
+            var catalog = fallbackPages || await loadDocsCatalog();
+            if (stale()) return;
+            var normUrl = function(u) { return String(u || '').replace(/\/+$/, '') || '/'; };
+            var seenUrls = {};
+            merged.forEach(function(it) { seenUrls[normUrl(it.url)] = true; });
+            var boosted = [];
+            var seenGroups = {};
+            for (var ci = 0; ci < catalog.length; ci++) {
+              var cp = catalog[ci];
+              if (!cp || !cp.href || !cp.title) continue;
+              var gKey = (cp.source || '') + '|' + (cp.tab || '') + '|' + (cp.group || '');
+              var isGroupLanding = cp.group && !seenGroups[gKey];
+              if (cp.group) seenGroups[gKey] = true;
+              var ct = titleTier(cp.title, q, cp.href);
+              var gt = isGroupLanding ? titleTier(cp.group, q, cp.href) : 4;
+              var bestT = Math.min(ct, gt);
+              if (bestT <= 0.5 && !seenUrls[normUrl(cp.href)]) {
+                boosted.push({
+                  tier: bestT,
+                  sectionPenalty: onOmega ? (cp.href.indexOf('/docs/omega/') === 0 ? 0 : 1) : 0,
+                  item: {
+                    url: cp.href.endsWith('/') ? cp.href : cp.href + '/',
+                    meta: { title: gt < ct ? cp.group : cp.title, section: cp.group || '' },
+                    excerpt: cp.description || ''
+                  }
+                });
+              }
+            }
+            boosted
+              .sort(function(a, b) { return a.tier - b.tier || a.sectionPenalty - b.sectionPenalty; })
+              .slice(0, 12)
+              .forEach(function(b) {
+                seenUrls[normUrl(b.item.url)] = true;
+                merged.push(b.item);
+              });
+          }
+          var qFirst = q[0] || '';
+          var ranked = merged
+            .map(function(item, i) {
+              var url = item.url || '';
+              var isRef = url.indexOf('/reference/') === 0 ? 1 : 0;
+              var titleStr = (item.meta && item.meta.title) || '';
+              var tier = titleTier(titleStr, q, url);
+              var sectionPenalty = onOmega ? (url.indexOf('/docs/omega/') === 0 ? 0 : 1) : 0;
+              var parts = url.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+              var depth = parts.length;
+              var leaf = (parts[parts.length - 1] || '').toLowerCase();
+              var slugMatch = qFirst && (leaf === qFirst || leaf.indexOf(qFirst) === 0 || (q.length > 1 && leaf.indexOf(q[q.length - 1]) !== -1)) ? 0 : 1;
+              var tLen = titleWords(titleStr.split(' | ')[0]).length;
+              return { item: item, i: i, isRef: isRef, tier: tier, sectionPenalty: sectionPenalty, slugMatch: slugMatch, tLen: tLen, depth: depth };
+            })
+            .sort(function(a, b) {
+              if (scope !== 'reference' && a.isRef !== b.isRef) return a.isRef - b.isRef;
+              if (a.tier !== b.tier) return a.tier - b.tier;
+              if (a.tier <= 2.5 && a.sectionPenalty !== b.sectionPenalty) return a.sectionPenalty - b.sectionPenalty;
+              if (a.tier <= 0.75 && a.slugMatch !== b.slugMatch) return a.slugMatch - b.slugMatch;
+              if (a.tier <= 0.75 && a.tLen !== b.tLen) return a.tLen - b.tLen;
+              if (a.tier <= 1.5 && a.depth !== b.depth) return a.depth - b.depth;
+              return a.i - b.i;
+            })
             .map(function(x) { return x.item; });
           var rest = search.results.slice(HEAD);
 
@@ -625,8 +715,10 @@ import { rankSymbols, unpackIndex } from '../lib/reference/rank.mjs';
           };
 
           var cap = scope === 'reference' && identHtml ? 5 : HEAD;
-          var html = identHtml + '<div class="results-count">' + (identHtml ? 'Docs' : search.results.length + ' result' + (search.results.length > 1 ? 's' : '')) + '</div>';
-          html += renderItems(ranked.slice(0, cap));
+          var docsHeading = '<div class="results-count">' + (identHtml ? (scope === 'all' ? 'Guides' : 'Docs') : search.results.length + ' result' + (search.results.length > 1 ? 's' : '')) + '</div>';
+          var html = scope === 'reference'
+            ? identHtml + docsHeading + renderItems(ranked.slice(0, cap))
+            : docsHeading + renderItems(ranked.slice(0, Math.min(cap, 8))) + identHtml + (cap > 8 ? renderItems(ranked.slice(8, cap)) : '');
           resultsEl.innerHTML = html;
 
           // Infinite scroll for the remaining results: the rest of the re-ranked

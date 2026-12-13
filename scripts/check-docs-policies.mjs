@@ -54,6 +54,11 @@ export const POLICY_RULES = [
     pattern: /API keys are visible to the \*?\*?Owner\*?\*? role only|ask an owner(?: or admin)? (?:to (?:generate or )?share|for the pair)/i,
     message: 'API keys are personal under Build -> Keys (/dashboard/keys); never tell users to ask an Owner or Admin to share keys.',
   },
+  {
+    id: 'forbidden-anthropic-impersonation-text',
+    pattern: /ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK|ANTHROPIC_OAUTH_BETA_HEADER|usesImpersonationSystemBlock|Claude Code impersonat|ToS gray area|You are Claude Code,\s*Anthropic/i,
+    message: 'Public docs must not reference removed legacy Anthropic impersonation constants, hidden Claude Code system prompts, or ToS gray area wording.',
+  },
 ];
 
 const COOKBOOK_RETIRED_RULES = [
