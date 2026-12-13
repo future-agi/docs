@@ -84,6 +84,18 @@ test('site-owned cookbook pages keep the README checkout CLI form (OME-2531)', (
   assert.doesNotMatch(page30, /^omega memory delete /m);
 });
 
+test('site-owned guide pages keep the checkout CLI form where their source uses it (OME-2531)', () => {
+  const cases = [
+    ['orchestration/durable-runs', /^node packages\/cli\/dist\/index\.js runs list --run-store runs\.json$/m],
+    ['orchestration/durable-runs', /^node packages\/cli\/dist\/index\.js worker --run-store runs\.sqlite --max-runs 10$/m],
+    ['production/observability', /^node packages\/cli\/dist\/index\.js run --spec examples\/cookbook\/57-otlp-trace-export\//m],
+    ['integrations/realtime/realtime-rooms', /^node packages\/cli\/dist\/index\.js release promote /m],
+    ['integrations/channels/gateway', /gateway-home node packages\/cli\/dist\/index\.js gateway approve /m],
+    ['integrations/channels/telegram', /> node packages\/cli\/dist\/index\.js gateway --platform telegram /m]
+  ];
+  for (const [slug, line] of cases) assert.match(omegaPage(slug), line, slug);
+});
+
 test('no page defines `omega` as itself (OME-2531)', () => {
   for (const slug of ['how-to/tools/use-the-omega-hub', 'tutorials/share-your-agent']) {
     const page = omegaPage(slug);
@@ -92,7 +104,7 @@ test('no page defines `omega` as itself (OME-2531)', () => {
   const root = new URL('../../../src/pages/docs/omega/', import.meta.url);
   const selfDefined = readdirSync(root, { recursive: true })
     .filter((file) => String(file).endsWith('.mdx'))
-    .filter((file) => /`omega` (?:is|means) `omega`/.test(readFileSync(new URL(String(file), root), 'utf8')));
+    .filter((file) => /`omega` (?:is|means) `omega`|replace `omega` with `omega`/.test(readFileSync(new URL(String(file), root), 'utf8')));
   assert.deepEqual(selfDefined, []);
 });
 
