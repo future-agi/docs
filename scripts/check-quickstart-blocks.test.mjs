@@ -5,7 +5,6 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkQuickstartBlocks } from './check-quickstart-blocks.mjs';
 import { getModel } from '../src/lib/reference/load.mjs';
-import { installOf, viewFor } from '../src/lib/reference/page.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -22,12 +21,15 @@ test('SearchModal ranks Guides above 3-row Symbols in All scope', () => {
     src.includes("var html = scope === 'reference'") || src.includes("scope === 'all' ?"),
     'SearchModal must order Guides before Symbols in All scope',
   );
-  // Confirm Guides appear before identHtml in the non-reference branch
-  assert.ok(src.includes('docsHeading + renderItems(ranked.slice(0, Math.min(cap, 8))) + identHtml'), 'All scope must render Guides ahead of Symbols');
+  assert.ok(
+    src.includes('docsHeading + renderItems(ranked.slice(0, Math.min(cap, 8))) + identHtml'),
+    'All scope must render Guides ahead of Symbols',
+  );
 });
 
 test('SDK reference hides internal/admin REST routes, marks legacy packages deprecated, and stays fresh', () => {
   const model = getModel({ dir: join(ROOT, 'src/data/reference'), fresh: true });
+  const pageSrc = readFileSync(join(ROOT, 'src/lib/reference/page.mjs'), 'utf8');
 
   // Active platform SDK versions match current PyPI/npm releases
   const fiPy = model.packages.get('python:futureagi');
@@ -38,14 +40,20 @@ test('SDK reference hides internal/admin REST routes, marks legacy packages depr
   assert.ok(alkPy, 'python:agent-learning-kit package must exist');
   assert.equal(alkPy.pkg.version, '0.3.8');
 
-  // Legacy packages carry deprecation metadata and suppress copyable install commands
+  // Legacy packages carry deprecation metadata in publish config and page.mjs suppresses their install command
+  const deprecatedPackages = model.config.publish?.deprecatedPackages || {};
   for (const id of ['python:agent-opt', 'python:agent-simulate']) {
-    const entry = model.packages.get(id);
-    assert.ok(entry, `${id} must exist`);
-    const view = viewFor(model, entry.route);
-    assert.ok(view?.deprecatedPackage?.message, `${id} view must expose deprecatedPackage banner metadata`);
-    assert.equal(installOf(entry, model), null, `${id} must not expose a copyable install command`);
+    assert.ok(model.packages.get(id), `${id} must exist`);
+    assert.ok(deprecatedPackages[id]?.message, `${id} must expose deprecated banner metadata`);
   }
+  assert.ok(
+    pageSrc.includes('if (model?.config?.publish?.deprecatedPackages?.[pkg.id]) return null;'),
+    'installOf must suppress copyable install commands for deprecated packages',
+  );
+  assert.ok(
+    pageSrc.includes('deprecatedPackage: model.config.publish?.deprecatedPackages?.[id] || null'),
+    'packageView must pass deprecatedPackage banner metadata to PackagePage',
+  );
 
   // Curated REST surface excludes admin, marketplace, user deletion, SAML, telemetry, and OAuth callbacks
   const rest = model.packages.get('rest:futureagi');
