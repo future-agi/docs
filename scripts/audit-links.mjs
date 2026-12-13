@@ -5,6 +5,12 @@
  *  2. Broken internal links (MDX content links → no page)
  *  3. Orphan pages (page exists but not in nav)
  *
+ * Navigation is src/lib/navigation.ts plus the generated Omega sidebar
+ * (src/lib/omega-navigation.ts). A page that is hidden on purpose is not an
+ * orphan: frontmatter `unlisted: true` (empty Omega stubs), or an entry in
+ * scripts/tools/nav-hidden.json. scripts/tools/nav-reachability.mjs checks what
+ * the rendered menu actually links to.
+ *
  * Usage:
  *   pnpm audit-links              # Summary + broken links
  *   pnpm audit-links --verbose    # Also show orphan pages
@@ -50,25 +56,62 @@ function pageExists(href) {
 }
 
 // ── 2. Extract nav hrefs ──────────────────────────────────────
-const navFile = fs.readFileSync(path.join(ROOT, 'src/lib/navigation.ts'), 'utf-8');
-const navHrefs = new Map(); // href → line number
-const hrefRegex = /href:\s*['"]([^'"]+)['"]/g;
+const navHrefs = new Map(); // href → "file:line"
 let match;
-const navLines = navFile.split('\n');
-while ((match = hrefRegex.exec(navFile)) !== null) {
-  const lineNum = navFile.substring(0, match.index).split('\n').length;
-  navHrefs.set(match[1], lineNum);
-}
-
-// Dynamic catalog links are not literals in navigation.ts. Audit them too.
-function addCatalogLinks(items) {
-  for (const item of items) {
-    if (item.href) navHrefs.set(item.href, 'catalog');
-    if (item.items) addCatalogLinks(item.items);
+for (const { file, regex } of [
+  { file: 'src/lib/navigation.ts', regex: /href:\s*['"]([^'"]+)['"]/g },
+  { file: 'src/lib/omega-navigation.ts', regex: /"href":\s*"([^"]+)"/g },
+]) {
+  const full = path.join(ROOT, file);
+  if (!fs.existsSync(full)) continue;
+  const text = fs.readFileSync(full, 'utf-8');
+  while ((match = regex.exec(text)) !== null) {
+    const lineNum = text.substring(0, match.index).split('\n').length;
+    if (!navHrefs.has(match[1])) navHrefs.set(match[1], `${path.basename(file)}:${lineNum}`);
   }
 }
-addCatalogLinks(integrationNavigation);
-addCatalogLinks(sdkReferenceNavigation.items);
+
+// Dynamic catalog links (integrations & Platform SDK reference) are imported into navigation.ts.
+function addCatalogLinks(items, label) {
+  for (const item of items) {
+    if (item.href && !navHrefs.has(item.href)) navHrefs.set(item.href, label);
+    if (item.items) addCatalogLinks(item.items, label);
+  }
+}
+addCatalogLinks(integrationNavigation, 'integrations.mjs');
+addCatalogLinks(sdkReferenceNavigation.items, 'sdk-reference.mjs');
+
+// Pages hidden on purpose: `unlisted: true` in frontmatter, or listed in nav-hidden.json.
+function pageFile(route) {
+  const rel = route.replace(/^\//, '');
+  for (const candidate of [`${rel}.mdx`, `${rel}.md`, `${rel}/index.mdx`, `${rel}/index.md`]) {
+    const full = path.join(PAGES_DIR, candidate);
+    if (fs.existsSync(full)) return full;
+  }
+  return null;
+}
+function isUnlisted(route) {
+  const file = pageFile(route);
+  if (!file) return false;
+  const fm = fs.readFileSync(file, 'utf-8').match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  return !!fm && /^unlisted:\s*true\s*$/m.test(fm[1]);
+}
+const hiddenRules = [];
+try {
+  const hiddenList = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/tools/nav-hidden.json'), 'utf-8')).hidden ?? [];
+  for (const entry of hiddenList) {
+    const p = typeof entry === 'string' ? entry : entry?.path;
+    if (typeof p !== 'string') continue;
+    if (p.endsWith('/**')) {
+      const prefix = p.slice(0, -3).replace(/\/$/, '');
+      hiddenRules.push((r) => r === prefix || r.startsWith(`${prefix}/`));
+    } else {
+      const exact = p.replace(/\/$/, '');
+      hiddenRules.push((r) => r === exact);
+    }
+  }
+} catch {}
+const isHidden = (route) => hiddenRules.some((test) => test(route)) || isUnlisted(route);
 
 // ── 3. Extract all internal links from MDX files ──────────────
 function findMdxFiles(dir) {
@@ -123,9 +166,11 @@ for (const href of navHrefs.keys()) {
   navHrefSet.add(href.startsWith('/') ? href : '/' + href);
 }
 const orphans = [];
+let hiddenOnPurpose = 0;
 for (const page of allPages) {
   if (page.startsWith('/docs') && !navHrefSet.has(page)) {
-    orphans.push(page);
+    if (isHidden(page)) hiddenOnPurpose += 1;
+    else orphans.push(page);
   }
 }
 
@@ -143,13 +188,13 @@ console.log(`  Pages found:         ${allPages.size}`);
 console.log(`  Nav entries:         ${navHrefs.size}`);
 console.log(`  Broken nav links:    ${navBroken.length}${navBroken.length ? ' ✗' : ' ✓'}`);
 console.log(`  Broken content links:${contentBroken.length.toString().padStart(5)}${contentBroken.length ? ' ✗' : ' ✓'}`);
-console.log(`  Orphan pages:        ${orphans.length}${orphans.length ? ' ⚠' : ' ✓'}`);
+console.log(`  Orphan pages:        ${orphans.length}${orphans.length ? ' ⚠' : ' ✓'}${hiddenOnPurpose ? `  (+${hiddenOnPurpose} hidden on purpose)` : ''}`);
 console.log('');
 
 if (navBroken.length > 0) {
-  console.log('  BROKEN NAV LINKS (navigation.ts → no page):');
+  console.log('  BROKEN NAV LINKS (navigation → no page):');
   for (const { href, line } of navBroken) {
-    console.log(`    ✗ ${href}  (navigation.ts:${line})`);
+    console.log(`    ✗ ${href}  (${line})`);
   }
   console.log('');
 }
