@@ -133,7 +133,9 @@ test('rejects Claude Pro/Max OAuth pooling and internal ticket IDs in public doc
   try {
     const file = path.join(dir, 'src/pages/docs/command-center/features/connected-accounts.mdx');
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, 'Use anthropic-oauth for Claude Pro & Max.\n');
+    const synthId = ['OME', '9999'].join('-');
+    fs.writeFileSync(file, `Use anthropic-oauth for Claude Pro & Max (${synthId}).
+`);
     const violations = lintDocsPolicies(dir);
     assert.ok(violations.some((v) => v.rule === 'no-claude-oauth'));
     assert.ok(violations.some((v) => v.rule === 'no-internal-ids'));
