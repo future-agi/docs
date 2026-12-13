@@ -52,6 +52,14 @@ test('coding-agents keeps its existing note and source-builder distinction', () 
   assert.deepEqual(stats.siteNotes, { applied: ['get-started/coding-agents'], missing: [] });
 });
 
+test('site notes preserve checkout CLI invocations instead of rewriting them to omega', () => {
+  const stats = newStats();
+  const text = 'In a checkout, `omega` means `node packages/cli/dist/index.js`.\n```bash\nnode packages/cli/dist/index.js --version\n```';
+  const out = applySiteNotes('get-started/quickstart', text, stats);
+  assert.equal(out, text);
+  assert.ok(!out.includes('`omega` means `omega`'));
+});
+
 test('site notes leave unrelated pages unchanged', () => {
   const stats = newStats();
   const text = 'Every page is served as Markdown, with `llms.txt`.';

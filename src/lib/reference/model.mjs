@@ -177,6 +177,7 @@ function unquotePyTypes(o, depth = 0) {
 export function buildModel(shards, opts = {}) {
   const cfg = opts.config || referenceConfig();
   const excluded = excludedBy(cfg);
+  const deprecatedRest = (cfg.publish?.deprecatedRestPaths || []).map((r) => ({ re: new RegExp(r.pattern), message: r.message }));
   const excludedIds = new Set(); // excluded packages/symbols: links to these print as plain text
   const packages = new Map(); // id -> entry
   const modules = new Map(); // id -> { mod, pkgId, symbols: [], route, root }
@@ -214,6 +215,14 @@ export function buildModel(shards, opts = {}) {
       if (excluded(s)) { excludedIds.add(s.id); const m = modules.get(s.module); if (m) m.excluded = (m.excluded || 0) + 1; continue; }
       if (symbols.has(s.id)) { problems.push(`duplicate symbol ${s.id}`); continue; }
       if (pkg.language === 'python') { unquotePyTypes(s.signatures); unquotePyTypes(s.members); unquotePyTypes(s.extends); if (s.type && !['attribute', 'variable'].includes(s.kind)) s.type = unquoteForwardRefs(s.type); }
+      if (s.kind === 'operation' && s.rest?.path && !s.deprecated) {
+        const hit = deprecatedRest.find((d) => d.re.test(s.rest.path));
+        if (hit) {
+          s.deprecated = { message: hit.message };
+          if (!Array.isArray(s.rest.badges)) s.rest.badges = [];
+          if (!s.rest.badges.includes('deprecated')) s.rest.badges.push('deprecated');
+        }
+      }
       symbols.set(s.id, s);
       symModule.set(s.id, s.module);
       entry.symbolIds.push(s.id);
