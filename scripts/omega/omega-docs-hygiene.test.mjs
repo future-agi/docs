@@ -105,3 +105,15 @@ test('framework labels match the code catalogue and the deployments API lists sc
     assert.ok(api.includes(route), `deployments-api lists ${route}`);
   }
 });
+
+test('OME-2576: the OAuth keyring guide never offers Anthropic OAuth sign-in and points to the API key', () => {
+  const txt = fs.readFileSync(path.join(OMEGA_DIR, 'guides/tui-migrate-themes-oauth.mdx'), 'utf8');
+  const keyring = txt.split('\n').find((line) => line.includes('Multi-provider OAuth 2.0 keyring'));
+  assert.ok(keyring, 'keyring bullet exists');
+  const oauthVendors = keyring.split('device-code sign-in across')[1]?.split(', plus API keys')[0] ?? '';
+  assert.match(oauthVendors, /OpenAI/);
+  assert.doesNotMatch(oauthVendors, /Anthropic|Claude/, 'Anthropic is not an OAuth sign-in vendor');
+  assert.match(keyring, /Anthropic \(API key only/);
+  assert.doesNotMatch(txt, /omega login (?:--provider )?(?:anthropic|claude)(?![^\n]*--api-key)[^\n]*$/m, 'every Anthropic login line uses --api-key');
+  assert.doesNotMatch(txt, /(?:anthropic|claude)[^\n]*--(?:oauth|device|pkce)\b/i, 'no Anthropic OAuth flag');
+});
