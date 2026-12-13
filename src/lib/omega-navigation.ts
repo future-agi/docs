@@ -3783,6 +3783,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/reference/cli/interrupts"
           },
           {
+            "title": "omega living-agents",
+            "href": "/docs/omega/reference/cli/living-agents"
+          },
+          {
             "title": "omega login",
             "href": "/docs/omega/reference/cli/login"
           },
