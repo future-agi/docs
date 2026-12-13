@@ -55,3 +55,38 @@ test('lintDocsPolicies allows Environments routes and zero-token Falcon AI wordi
     assert.deepEqual(lintDocsPolicies(dir), []);
   });
 });
+
+test('lintDocsPolicies flags stale self-hosting code-executor privileged, built-in sandbox, sandbox profile, and local fallback claims', () => {
+  withTempDocs({
+    'src/pages/docs/self-hosting/stale.mdx': [
+      'Distributed runs code-executor with privileged: true.',
+      'Standalone uses a built-in sandbox for Python evals.',
+      'Set COMPOSE_PROFILES=sandbox to enable nsjail.',
+      'Set CODE_EXECUTOR_LOCAL_FALLBACK=true to run evals inside the worker.',
+      'Set codeExecutor.localFallback=true in Helm values.',
+    ].join('\n'),
+  }, (dir) => {
+    const violations = lintDocsPolicies(dir);
+    const rules = violations.map((v) => v.rule);
+    assert.deepEqual(rules, [
+      'selfhost-code-executor-privileged',
+      'selfhost-builtin-sandbox',
+      'selfhost-sandbox-profile-active',
+      'selfhost-code-executor-local-fallback',
+      'selfhost-code-executor-local-fallback',
+    ]);
+  });
+});
+
+test('lintDocsPolicies allows accurate unprivileged code-executor descriptions and legacy notes', () => {
+  withTempDocs({
+    'src/pages/docs/self-hosting/good.mdx': [
+      'code-executor runs without privileged: true (privileged: false with nsjail and seccomp).',
+      'There is no built-in sandbox inside the app container.',
+      'COMPOSE_PROFILES=sandbox is kept as a harmless legacy no-op.',
+      'CODE_EXECUTOR_LOCAL_FALLBACK=true has no effect because the runtime always refuses local fallback.',
+    ].join('\n'),
+  }, (dir) => {
+    assert.deepEqual(lintDocsPolicies(dir), []);
+  });
+});

@@ -206,9 +206,8 @@ export function applySiteNotes(slug, text, stats, options = {}) {
     }
     stats.siteNotes.applied.push(slug);
   }
-  // Normalize checkout-only CLI invocations and clarify npm install vs source-checkout test checks
+  // Clarify npm install vs source-checkout test checks without rewriting checkout-only CLI invocations
   if (slug !== 'get-started/installation' && slug !== 'contributing/index' && !slug.startsWith('contributing/')) {
-    out = out.replace(/\bnode packages\/cli\/dist\/index\.js\b/g, 'omega');
     out = out.replace(
       /^- A built checkout \(`pnpm install && pnpm build`[^)]*\)/gm,
       (line) =>

@@ -22,7 +22,7 @@ python3.13 -m venv .venv && .venv/bin/pip install -r requirements.txt
 export FI_API_KEY=... FI_SECRET_KEY=...
 export FI_PROJECT_NAME=my-mirascope-test
 export OPENAI_API_KEY=... MIRASCOPE_MODEL=openai/gpt-4o-mini
-# self-hosted Future AGI: export FI_BASE_URL=http://localhost:4318
+# self-hosted Future AGI (overrides FI_BASE_URL): export FI_TRACES_URL=http://localhost:4318
 # any OpenAI-compatible endpoint:  export OPENAI_BASE_URL=https://.../v1
 .venv/bin/python app.py chat
 ```
