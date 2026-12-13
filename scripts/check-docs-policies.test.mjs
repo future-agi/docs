@@ -90,6 +90,27 @@ test('lintDocsPolicies catches retired cookbook labels, stale SDK metric counts,
   });
 });
 
+test('lintDocsPolicies blocks retired Settings, Gateway, and Usage & Billing menu paths outside formerly notes and quoted strings', () => {
+  withTempDocs({
+    'src/pages/docs/billing/bad.mdx': [
+      'Open **Settings → Usage & Billing** to view invoices.',
+      'Go to **Settings > AI Providers** to add a key.',
+      'Connect Slack under **Settings > Integrations**.',
+      'Create a key in **Gateway > API Keys** or **Gateway > MCP Tools**.',
+      'Map models under **Agent Command Center > Settings > Model Mapping**.',
+    ].join('\n'),
+    'src/pages/docs/billing/ok.mdx': [
+      'Open **Settings → Billing** (formerly **Settings → Usage & Billing**).',
+      'Quoted backend message: `Connect GitHub in Settings > Integrations`.',
+      'Go to **AI Gateway → Providers (BYOK)** and **AI Gateway → Gateway keys**.',
+    ].join('\n'),
+  }, (dir) => {
+    const violations = lintDocsPolicies(dir);
+    assert.equal(violations.length, 5);
+    assert.ok(violations.every((v) => v.rule === 'retired-ui-menu-path' && v.file === 'src/pages/docs/billing/bad.mdx'));
+  });
+});
+
 test('self-hosting docs describe the current environment terminology and safe prerequisites', () => {
   const page = (relativePath) => fs.readFileSync(relativePath, 'utf8');
   const profiles = page('src/pages/docs/self-hosting/configuration/profiles.mdx');
