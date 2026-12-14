@@ -111,7 +111,7 @@ start_collector() { # project capture(true|false) fi-keys(FI|BAD) traces-url
   docker run -d --name "$CNAME" --memory 512m -p 127.0.0.1:$RECV_PORT:4318 \
     -v "$HERE/otelcol.yaml:/etc/otelcol/config.yaml:ro" \
     -e GATEWAY_TOKEN -e FI_API_KEY="$key" -e FI_SECRET_KEY="$secret" -e FI_PROJECT_NAME="$project" \
-    -e FI_CAPTURE_CONTENT="$capture" -e FI_TRACES_URL="$url" \
+    -e FI_CAPTURE_CONTENT="$capture" -e FI_COLLECTOR_TRACES_ENDPOINT="$url" \
     "otel/opentelemetry-collector-contrib:$OTELCOL_VERSION" --config /etc/otelcol/config.yaml >/dev/null || { fail "collector did not start"; return 1; }
   local tries=0
   # ready = the port answers (401 without the token is an answer)

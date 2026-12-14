@@ -93,7 +93,7 @@ def test_the_page_follows_the_docs_style_and_carries_no_secret():
     text = PAGE.read_text()
     assert chr(0x2014) not in text, "the docs style guide forbids em dashes"
     assert text.split("---", 2)[2].lstrip().startswith("## About")
-    assert "'traceAI-openai==0.1.16' 'fi-instrumentation-otel==1.5.1' 'openai==3.57.0'" in text
+    assert "'traceAI-openai==0.1.16' 'fi-instrumentation-otel==1.5.2' 'openai==3.57.0'" in text
     _, code = snippets()
     assert "finally:" in code and "provider.force_flush()" in code and "provider.shutdown()" in code
     assert 'COMETAPI_KEY="YOUR_COMETAPI_KEY"' in text  # placeholders only, no key in the page

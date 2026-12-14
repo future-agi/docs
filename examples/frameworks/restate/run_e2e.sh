@@ -81,7 +81,7 @@ start_collector() { # project [docker -e args...]
   docker rm -f "$COLLECTOR_NAME" >/dev/null 2>&1 || true
   docker run -d --name "$COLLECTOR_NAME" --memory 256m -p "127.0.0.1:$COLLECTOR_PORT:4318" \
     -v "$HERE/otelcol.yaml:/etc/otelcol.yaml:ro" \
-    -e FI_TRACES_URL="http://host.docker.internal:$TAP_PORT/tracer/v1/traces" -e FI_PROJECT_NAME="$project" "$@" \
+    -e FI_COLLECTOR_TRACES_ENDPOINT="http://host.docker.internal:$TAP_PORT/tracer/v1/traces" -e FI_PROJECT_NAME="$project" "$@" \
     "$IMAGE" --config /etc/otelcol.yaml >/dev/null
   # A published port accepts connections before the collector serves. Restate drops a batch it
   # cannot deliver, so wait until the receiver answers HTTP (405 to a GET) before starting Restate.
