@@ -65,7 +65,8 @@ test("Connect no-code agents matches FA UI CTAs and both destinations", () => {
   const connect = readDoc("get-started/connect-no-code-agents.mdx");
   assert.match(connect, /\*\*New agent\*\*/);
   assert.match(connect, /\*\*Connect agents\*\*/);
-  assert.match(connect, /\*\*Connect an agent\*\*/);
+  assert.match(connect, /\*\*Connect agent\*\* on an empty list/);
+  assert.doesNotMatch(connect, /\*\*Connect an agent\*\*/);
   assert.match(connect, /\/dashboard\/agents\/connect/);
   assert.match(connect, /\/dashboard\/simulate\/environments\?tab=build/);
 });

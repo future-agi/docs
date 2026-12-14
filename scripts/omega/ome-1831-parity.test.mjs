@@ -41,9 +41,18 @@ test("C0156: slash-commands.mdx uses canonical V2 plans and customize.mdx cites 
 test("C0191: sandboxes.mdx & hosted-sandboxes.mdx distinguish spec e2b/daytona limit from programmatic registerExtendedHostedSandboxProviders()", () => {
   const sandboxes = readOmega("integrations/tools/sandboxes.mdx");
   assert.match(sandboxes, /REMOTE_SANDBOX_PROVIDERS/);
+  assert.doesNotMatch(sandboxes, /Managed sandbox services:\*\* Daytona and E2B ship/);
+  assert.match(sandboxes, /Managed sandbox services:\*\* Daytona, E2B, Modal and an Omega sandbox server ship/);
+  assert.match(sandboxes, /Four managed providers ship: Daytona, E2B, Modal and an Omega sandbox server/);
   assert.match(sandboxes, /spec naming `modal` or `omega` fails schema validation/);
 
   const hosted = readOmega("integrations/tools/hosted-sandboxes.mdx");
   assert.match(hosted, /REMOTE_SANDBOX_PROVIDERS = \["e2b", "daytona"\]/);
   assert.match(hosted, /Programmatic.*createSandbox|programmatically with `createSandbox/i);
+});
+
+test("C0141: use-the-omega-hub.mdx shows the standalone `-- --serve` step", () => {
+  const hub = readOmega("how-to/tools/use-the-omega-hub.mdx");
+  assert.match(hub, /```bash\nomega hub run cafe-chat-page\n# Pass entry-specific flags \(such as --serve\) after --:\nomega hub run cafe-chat-page -- --serve\n```/);
+  assert.match(hub, /passes only the arguments after `--` to the entry/);
 });
