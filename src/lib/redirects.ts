@@ -75,9 +75,8 @@ export const redirectMap: Record<string, string> = {
   '/docs/installation': '/docs/sdk',
   // billing-pricing.mdx deleted as legacy
   '/docs/admin-settings/billing-pricing': '/docs/admin-settings',
-  // API pages emptied and dropped from the API sidebar in 061f140b; the empty files built as blank pages, so they were deleted
-  '/docs/api/run-tests/getcallexecutions': '/docs/api/run-tests/gettestexecutions',
-  '/docs/api/run-tests/updatetestcomponents': '/docs/api/run-tests/getruntestdetails',
+  // changelog.mdx retired: the old 2024 changelog was replaced by Release Notes
+  '/changelog': '/docs/release-notes',
   '/docs/observability': '/docs/integrations/traceai',
   '/docs/tracing': '/docs/integrations/traceai',
   // guessable URLs that 404 (register A8, A12, A14)
