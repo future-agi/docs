@@ -144,6 +144,29 @@ test('lintDocsPolicies blocks retired Settings, Gateway, and Usage & Billing men
   });
 });
 
+test('lintDocsPolicies blocks billing labels and flows the Billing page does not render', () => {
+  withTempDocs({
+    'src/pages/docs/billing/bad.mdx': [
+      'Go to **Settings → Billing → Advanced limits** and click **Add Budget**.',
+      'Edit your cap in the **Credits & spend limit** panel.',
+      'Switch to **Credit activity** to see each top-up.',
+      'Click **Buy credits** to pay with Stripe Checkout.',
+      'Invoices are under **Settings → Billing → History**.',
+      'See [Managed credits](/docs/billing/guides/credits).',
+    ].join('\n'),
+    'src/pages/docs/billing/ok.mdx': [
+      'Edit your cap under **Settings → Billing → Monthly Spend Limit**.',
+      'Go to **Settings → Billing → Usage Budgets** and click **Add Budget**.',
+      '**Invoice History** under **Settings → Billing** lists each period.',
+      'Quoted UI string: `Buy credits`.',
+    ].join('\n'),
+  }, (dir) => {
+    const violations = lintDocsPolicies(dir);
+    assert.equal(violations.length, 6);
+    assert.ok(violations.every((v) => v.rule === 'unshipped-billing-ui' && v.file === 'src/pages/docs/billing/bad.mdx'));
+  });
+});
+
 test('self-hosting docs describe the current environment terminology and safe prerequisites', () => {
   const page = (relativePath) => fs.readFileSync(relativePath, 'utf8');
   const profiles = page('src/pages/docs/self-hosting/configuration/profiles.mdx');
