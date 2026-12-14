@@ -322,9 +322,6 @@ async function main() {
       const shown = emptySlugs.has(page.slug) ? stubNote(page, (slug) => routes.get(slug)?.href) : body;
       // Descriptions are now plain text: code/link labels that were bare in the twin
       // become first prose mentions here. Reclassify the assembled page as refresh does.
-      if (page.slug === 'integrations/tools/hosted-sandboxes' && typeof page.description === 'string') {
-        page.description = page.description.replace('Daytona or E2B hosts', 'Future AGI (omega), Modal, Daytona, or E2B hosts');
-      }
       if (page.slug === 'deploy/tracing-relay' && typeof page.description === 'string') {
         page.description = page.description.replace('FI_BASE_URL selects the collector base', 'FI_TRACES_URL (or FI_BASE_URL) selects the collector base');
       }

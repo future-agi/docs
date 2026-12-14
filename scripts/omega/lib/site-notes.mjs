@@ -364,30 +364,6 @@ const NOTES = [
   },
   // MEM-07: Align built-in model price table documentation with shipped model-list-prices
   {
-    slug: 'components/models-and-providers',
-    optional: true,
-    replace:
-      '// Your vendor\'s price per million tokens. Omega has built-in prices only for Vertex AI, so a\n// budget on any other vendor needs this entry. A price above the real one makes the cap stricter.',
-    with:
-      '// Override the built-in list price with your own contracted per-million-token rates.\n// A price above the real one makes the cap stricter.'
-  },
-  {
-    slug: 'components/models-and-providers',
-    optional: true,
-    replace:
-      '1. At most 5 US cents for the run, priced from the entry for the provider\'s id. Without that entry, the budget refuses the first call before it is sent.',
-    with:
-      '1. At most 5 US cents for the run, priced from the entry for the provider\'s id. Models listed in the built-in table (including `openai:gpt-4o-mini` and Vertex AI models) can also be priced without a custom `priceTable`; passing `priceTable` overrides the built-in table with your contracted rates and rejects models absent from your table.'
-  },
-  {
-    slug: 'components/models-and-providers',
-    optional: true,
-    replace:
-      '- A budget prices each call by the provider\'s id, so a paid provider needs a `priceTable` entry. With no `priceTable`, built-in prices cover `vertex:gemini-3.5-flash` (any location) and `vertex-maas:zai-org/glm-5-maas` (global only).',
-    with:
-      '- A budget prices each call by the provider\'s id. When `priceTable` is omitted, Omega falls back to its built-in list prices (see [Model prices](/docs/omega/reference/model-prices), which cover Vertex AI, OpenAI including `openai:gpt-4o-mini`, Anthropic, and Gemini API models); models outside that table need a `priceTable` entry.'
-  },
-  {
     slug: 'get-started/first-real-model',
     optional: true,
     replace:
@@ -434,63 +410,6 @@ const NOTES = [
       '- Omega\'s built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service.',
     with:
       '- Omega\'s built-in list prices cover the vendor models listed in [Model prices](/docs/omega/reference/model-prices) (including Vertex AI, OpenAI, Anthropic, and Gemini API models); custom or unlisted models require your own `priceTable`.'
-  },
-  // Managed sandboxes: document all 4 shipped managed providers (omega, modal, daytona, e2b)
-  {
-    slug: 'integrations/tools/hosted-sandboxes',
-    optional: true,
-    replace:
-      'Run an agent\'s commands and files on a machine that Daytona or E2B hosts, through the same `SandboxProvider` contract as the local and container providers.',
-    with:
-      'Run an agent\'s commands and files on a managed machine hosted by Future AGI (`omega`), Modal (`modal`), Daytona (`daytona`), or E2B (`e2b`), through the same `SandboxProvider` contract as the local and container providers.'
-  },
-  {
-    slug: 'integrations/tools/hosted-sandboxes',
-    optional: true,
-    replace:
-      '| | Daytona | E2B | Docker container |\n| --- | --- | --- | --- |\n| Factory | `createDaytonaSandboxProvider` | `createE2BSandboxProvider` | `createContainerSandboxProvider` |\n| Key | `DAYTONA_API_KEY` | `E2B_API_KEY` | none |\n| Where commands run | a Daytona sandbox | an E2B sandbox | a container on your host |\n| Network cut off | `networkBlockAll: true` | `allowInternetAccess: false` | `network: "none"`, the default |\n| Image | `snapshot` or `dockerfile` | `template` | `image` |\n| Lifetime backstop | `ttlMinutes`, default 60 | `timeoutSec`, default 1800 | none |',
-    with:
-      '| | Future AGI (`omega`) | Modal (`modal`) | Daytona (`daytona`) | E2B (`e2b`) | Docker container |\n| --- | --- | --- | --- | --- | --- |\n| Factory | `createOmegaHostedSandboxProvider` | `createModalSandboxProvider` | `createDaytonaSandboxProvider` | `createE2BSandboxProvider` | `createContainerSandboxProvider` |\n| Key / env | `OMEGA_SANDBOX_API_KEY` + `OMEGA_SANDBOX_BASE_URL` | `MODAL_TOKEN_ID` + `MODAL_TOKEN_SECRET` | `DAYTONA_API_KEY` | `E2B_API_KEY` | none |\n| Where commands run | a Future AGI hosted sandbox | a Modal sandbox | a Daytona sandbox | an E2B sandbox | a container on your host |\n| Network cut off | service policy / `network` | Modal sandbox policy | `networkBlockAll: true` | `allowInternetAccess: false` | `network: "none"`, the default |\n| Image | template / image | Modal image / app | `snapshot` or `dockerfile` | `template` | `image` |\n| Lifetime backstop | server TTL | Modal timeout | `ttlMinutes`, default 60 | `timeoutSec`, default 1800 | none |'
-  },
-  {
-    slug: 'integrations/tools/hosted-sandboxes',
-    optional: true,
-    replace:
-      '- **Import:** `import { createDaytonaSandboxProvider, createE2BSandboxProvider } from "@future-agi/omega-sandbox-hosted-provider"`.',
-    with:
-      '- **Import:** `import { createOmegaHostedSandboxProvider, createModalSandboxProvider, createDaytonaSandboxProvider, createE2BSandboxProvider, createSandbox } from "@future-agi/omega-sandbox-hosted-provider"`.'
-  },
-  {
-    slug: 'integrations/tools/sandboxes',
-    optional: true,
-    replace:
-      '- **Managed sandbox services:** Daytona and E2B ship ([Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes)). For another, implement `SandboxProvider` and prove it with the kit, as below.',
-    with:
-      '- **Managed sandbox services:** Future AGI (`omega`), Modal (`modal`), Daytona (`daytona`), and E2B (`e2b`) ship in `@future-agi/omega-sandbox-hosted-provider` ([Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes)). For any other backend, implement `SandboxProvider` and prove it with the kit, as below.'
-  },
-  {
-    slug: 'integrations/tools/sandboxes',
-    optional: true,
-    replace:
-      '- **Run on Daytona or E2B:** [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes). **Wrap another service, such as Modal:** [Bring your own backend](#bring-your-own-backend).',
-    with:
-      '- **Run on Future AGI (`omega`), Modal, Daytona, or E2B:** [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes). **Wrap another custom service:** [Bring your own backend](#bring-your-own-backend).'
-  },
-  {
-    slug: 'integrations/tools/sandboxes',
-    optional: true,
-    replace:
-      '- **Expecting a ready adapter for a managed service besides Daytona and E2B:** [Bring your own backend](#bring-your-own-backend).',
-    with:
-      '- **Expecting a ready adapter for a service outside Future AGI (`omega`), Modal, Daytona, and E2B:** [Bring your own backend](#bring-your-own-backend).'
-  },
-  {
-    slug: 'integrations/tools/sandboxes',
-    optional: true,
-    replace:
-      '- `mode: "remote"` needs `provider` (`e2b` or `daytona`), registered in the process: `omega` registers both, an SDK program calls `registerHostedSandboxProviders()`. See [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes#use-it-from-a-spec).\n- Only Daytona and E2B ship as managed providers ([Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes)); write any other.',
-    with:
-      '- `mode: "remote"` needs `provider` (`omega`, `modal`, `daytona`, or `e2b`), registered in the process via `registerHostedSandboxProviders()` (or instantiated directly with `createSandbox({ provider, ... })`). See [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes#use-it-from-a-spec).\n- `@future-agi/omega-sandbox-hosted-provider` ships adapters for Future AGI (`omega`), Modal (`modal`), Daytona (`daytona`), and E2B (`e2b`); implement `SandboxProvider` for any other backend.'
   },
   // Make evaluate-answer-correctness-and-guidelines snippet standalone with typed scriptedJudge helper
   {
