@@ -66,7 +66,7 @@ test('VoltAgent uses the released processor and a discoverable Node.js example',
   assert.equal(catalog?.category, 'frameworks');
   assert.equal(catalog?.method, 'traceAI SDK');
   const install = page.match(/```bash\n(npm install[\s\S]*?)\n```/)?.[1];
-  for (const pin of ['@traceai/voltagent@0.1.1', '@traceai/fi-core@1.4.1', '@voltagent/core@2.11.0', 'ai@6.0.309', '@ai-sdk/openai@3.0.130', 'zod@4.6.7']) {
+  for (const pin of ['@traceai/voltagent@0.1.1', '@traceai/fi-core@1.4.2', '@voltagent/core@2.11.0', 'ai@6.0.309', '@ai-sdk/openai@3.0.130', 'zod@4.6.7']) {
     assert.ok(install?.includes(pin), pin);
   }
   assert.match(page, /setGlobalTracerProvider: false/);
@@ -132,7 +132,7 @@ test('AG2 guide uses released native-middleware setup without a public test diar
   assert.equal(entry?.category, 'frameworks');
   assert.equal(entry?.method, 'OTel + traceAI');
   for (const setting of [
-    '"traceAI-ag2==0.1.0"', '"ag2[gemini]==1.3.4"', '"fi-instrumentation-otel==1.5.1"',
+    '"traceAI-ag2==0.1.0"', '"ag2[gemini]==1.3.4"', '"fi-instrumentation-otel==1.5.2"',
     'from traceai_ag2 import setup', 'setup(agent, tracer_provider=trace_provider)',
     'project_type=ProjectType.OBSERVE', 'with using_session("weather-example"):',
     'python ag2_example.py',
@@ -162,8 +162,8 @@ test('LlamaIndex distinguishes deprecated TypeScript from the supported Python g
 
 test('LlamaIndex guide installs the released current-core compatibility fix', () => {
   const page = read('src/pages/docs/integrations/traceai/llamaindex.mdx');
-  assert.match(page, /pip install 'traceAI-llamaindex==0\.1\.11'/);
-  assert.match(page, /https:\/\/pypi\.org\/pypi\/traceAI-llamaindex\/0\.1\.11\/json/);
+  assert.match(page, /pip install 'traceAI-llamaindex==0\.1\.12'/);
+  assert.match(page, /https:\/\/pypi\.org\/project\/traceAI-llamaindex\/0\.1\.12\//);
 });
 
 test('OpenAI C# guide uses native chat tracing with authenticated traces-only export', () => {
@@ -653,7 +653,7 @@ test('Tavily uses the released package and is discoverable through the catalog',
   assert.equal(entry?.href, '/docs/integrations/traceai/tavily');
   assert.equal(entry?.category, 'frameworks');
   assert.equal(entry?.method, 'traceAI SDK');
-  for (const pin of ['traceAI-tavily==0.1.1', 'tavily-python==0.8.5', 'fi-instrumentation-otel==1.5.1']) {
+  for (const pin of ['traceAI-tavily==0.1.1', 'tavily-python==0.8.5', 'fi-instrumentation-otel==1.5.2']) {
     assert.ok(page.includes(pin), pin);
   }
   assert.match(page, /from traceai_tavily import TavilyInstrumentor/);

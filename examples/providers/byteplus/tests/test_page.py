@@ -39,7 +39,7 @@ def test_the_page_snippet_runs_and_is_traced_on_the_named_project(stub, collecto
     (span,) = llm_spans(collector)
     attrs = span["_attrs"]
     assert attrs["gen_ai.request.model"] == "your-model-or-endpoint-id"
-    assert attrs["gen_ai.provider.name"] == "openai"
+    assert attrs["gen_ai.provider.name"] == "byteplus"
     assert collector.spans()[0]["_resource"]["project_name"] == "my-chatbot"
     assert collector.spans()[0]["_resource"]["project_type"] == "observe"
 
@@ -62,7 +62,6 @@ def test_the_page_names_both_region_urls_and_the_coding_plan_warning():
 
 def test_qualification_and_release_scope_are_explicit():
     text = PAGE.read_text()
-    assert "ModelArk vendor qualification is pending" in text
-    assert "None is a BytePlus service receipt" in text
-    assert "merged to `dev` on 2026-10-28" in text
+    assert "set_client_provider" in text
+    assert "traceAI-openai==0.1.16" in text
     assert not re.search(r"not tested|untested|unverified", text, re.I)
