@@ -110,6 +110,31 @@ test('lintDocsPolicies validates fagi CLI code fences against published 0.3.1 co
   });
 });
 
+test('lintDocsPolicies checks fagi commands in prose inline code, not only code fences', () => {
+  withTempDocs({
+    // Phantom and upcoming commands presented as available in prose.
+    'src/pages/docs/product/bad.mdx': 'Deploy any agent with `fagi deploy detect .`.\nRotate keys with `fagi agents secrets set`.\n',
+    // A notice further down the page does not cover an earlier mention.
+    'src/pages/docs/cli/late-notice.mdx': 'Plan with `fagi settings plan`.\n\nUpcoming CLI release (not in published 0.3.1): settings.\n',
+    // Allowed: published commands, a notice above the mention, or a same-line upcoming / not-part-of note.
+    'src/pages/docs/cli/ok.mdx': [
+      'Run `fagi sim run` and `fagi eval suite`.',
+      'Upcoming CLI release (not in published `@future-agi/cli` 0.3.1): settings as code.',
+      'Then run `fagi settings plan --exit-code`.',
+    ].join('\n'),
+    'src/pages/docs/cli/same-line.mdx': 'Use `fagi agents push` (upcoming CLI release). `fagi deploy` is not part of `fagi`.\nPlain prose fagi deploy is not code.\n',
+  }, (dir) => {
+    const violations = lintDocsPolicies(dir);
+    const got = violations.map((v) => `${v.file}:${v.line}:${v.message.split('`')[1]}`).sort();
+    assert.deepEqual(got, [
+      'src/pages/docs/cli/late-notice.mdx:1:fagi settings',
+      'src/pages/docs/product/bad.mdx:1:fagi deploy',
+      'src/pages/docs/product/bad.mdx:2:fagi agents',
+    ]);
+    assert.ok(violations.every((v) => v.rule === 'unverified-fagi-cli-command'));
+  });
+});
+
 test('lintDocsPolicies catches retired cookbook labels, stale SDK metric counts, and removed MCP tools', () => {
   withTempDocs({
     'src/pages/docs/cookbook/sample.mdx': 'Endpoint: https://app.futureagi.com:50051\nOpen Prototype → Experiment_RAG.\n',

@@ -291,3 +291,14 @@ test('the OAuth keyring guide never offers Anthropic OAuth sign-in and points to
   assert.doesNotMatch(txt, /omega login (?:--provider )?(?:anthropic|claude)(?![^\n]*--api-key)[^\n]*$/m, 'every Anthropic login line uses --api-key');
   assert.doesNotMatch(txt, /(?:anthropic|claude)[^\n]*--(?:oauth|device|pkce)\b/i, 'no Anthropic OAuth flag');
 });
+
+test('OME-2160: subagent Studio troubleshooting and memory put tenant claim match the shipped CLI', () => {
+  const sub = fs.readFileSync(path.join(OMEGA_DIR, 'components/subagent-model.mdx'), 'utf8');
+  assert.doesNotMatch(sub, /require\.resolve\("@future-agi\/omega-core"\)/, 'ESM-only package cannot be require.resolve()d');
+  assert.match(sub, /import\.meta\.resolve\("@omega\/core"\)/);
+  assert.match(sub, /node_modules\/@omega\/core/);
+  const cli = fs.readFileSync(path.join(OMEGA_DIR, 'memory/cli.mdx'), 'utf8');
+  assert.doesNotMatch(cli, /tenant-scoped `put` without its id is refused/, 'CLI 1.0.1 stores such a record and exits 0');
+  assert.doesNotMatch(cli, /Refusing to store a memory record the read path would reject/);
+  assert.match(cli, /tenant-scoped `put` without its id still stores the record/);
+});

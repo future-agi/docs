@@ -746,6 +746,90 @@ const NOTES = [
     optional: true,
     replace: "[Show and tell](https://github.com/future-agi/omega/discussions/categories/show-and-tell), a category of the repository's Discussions:",
     with: '[GitHub Issues](https://github.com/future-agi/omega/issues) on the repository:'
+  },
+  // Subagent Studio troubleshooting resolves the symlinked @omega/core ESM entry directly
+  {
+    slug: 'components/subagent-model',
+    optional: true,
+    replace: [
+      "run `node -p 'require.resolve(\"@future-agi/omega-core\")'` from the sample project",
+      "run `node -p 'require.resolve(\"@omega/core\")'` from the sample project"
+    ],
+    with: "run `node --input-type=module -e 'console.log(import.meta.resolve(\"@omega/core\"))'` from the sample project"
+  },
+  // Memory CLI tenant & full-id clarifications matching shipped @future-agi/omega 1.0.1
+  {
+    slug: 'memory/cli',
+    optional: true,
+    replace: 'A tenant-scoped `put` without its id is refused. So is a `search` or `snapshot replay` that names no tenant while the store holds tenant-bound records.',
+    with: 'In `@future-agi/omega` `1.0.1`, a tenant-scoped `put` without its id still stores the record (exit `0`), so always pass its tenant flag or `search` cannot reach it. A `search` or `snapshot replay` that names no tenant while the store holds tenant-bound records is refused.'
+  },
+  {
+    slug: 'memory/cli',
+    optional: true,
+    replace: 'A block is a named piece of text that agents share, such as a style guide. `block create` makes one, `block update` edits it, `attach` and `detach` bind it to agents, and every change is an operation in the log:',
+    with: 'A block is a named piece of text that agents share, such as a style guide. `block create` makes one, `block update` edits it, `attach` and `detach` bind it to agents, and every change is an operation in the log. **Use the full id:** `omega memory block list` prints the full `memblock_<uuid>` (normalized as `memblock_1` below); pass that full id to `update`, `attach`, `detach`, and `link create`:'
+  },
+  {
+    slug: 'memory/cli',
+    optional: true,
+    replace: 'Every write is an operation in the store\'s log. `operations` prints the log oldest first and filters it; `project` summarises the store as a graph of nodes and edges with a timeline:',
+    with: 'Every write is an operation in the store\'s log. `operations` prints the log oldest first and filters it; `project` summarises the store as a graph of nodes and edges with a timeline. Pass the full record/block IDs (`mem_<uuid>` / `memblock_<uuid>` from `omega memory list` and `omega memory block list`) to `link create`:'
+  },
+  {
+    slug: 'memory/cli',
+    optional: true,
+    replace: [
+      '$ omega memory put --content "Deploys need the staging smoke test first." \\',
+      '    --importance 0.8 --scope workspace',
+      'Refusing to store a memory record the read path would reject (a workspace-scoped record must carry workspaceId). A record accepted on write and dropped on load is silent data loss. Pass --workspace-id <id> (or omit --scope to default to the current workspace).',
+      '(exit status 1)',
+      '',
+      '$ omega memory put --content "Deploys need the staging smoke test first." \\',
+      '    --importance 0.8 --workspace-id acme',
+      'memory mem_1 stored (workspace) source=user gate=admitted at=<time>'
+    ].join('\n'),
+    with: [
+      '$ omega memory put --content "Deploys need the staging smoke test first." \\',
+      '    --importance 0.8 --workspace-id acme',
+      'memory mem_1 stored (workspace) source=user gate=admitted at=<time>',
+      '```',
+      '',
+      '<Note>',
+      '**Tenant IDs and full block/run IDs (`v1.0.1`):** In `@future-agi/omega` `1.0.1`, omitting `--workspace-id` / `--owner-id` on `omega memory put` still stores the record with exit status `0`, but `omega memory search` cannot reach a workspace-scoped record that lacks a tenant ID—always pass the matching tenant flag (`--workspace-id`, `--owner-id`, `--org-id`, `--agent-id`, or `--session-id`). When passing IDs to follow-up subcommands (such as `omega memory block` or `omega run`), pass the full UUID-prefixed ID (`memblock_<uuid>` or `durable_run_<uuid>`) rather than a truncated 8-character prefix.',
+      '</Note>',
+      '',
+      '```console'
+    ].join('\n')
+  },
+  {
+    slug: 'memory/cli',
+    optional: true,
+    replace: '<Card title={"Team memory"} href={"/docs/omega/memory/team-memory"}>\nshared memory with grants and review queues.\n</Card>\n\n</CardGroup>',
+    with: [
+      '<Card title={"Team memory"} href={"/docs/omega/memory/team-memory"}>',
+      'shared memory with grants and review queues.',
+      '</Card>',
+      '',
+      '</CardGroup>',
+      '',
+      '## Dreaming, multimodal, and living-memory subcommands',
+      '',
+      'In addition to core record, block, link, and maintenance commands, `omega memory` dispatches eight `v1.0.x` subcommands for background consolidation, multimodal ingestion, and living-memory operations:',
+      '',
+      '| Command | Purpose |',
+      '| --- | --- |',
+      '| `omega memory dream [run\\|schedule\\|status\\|history\\|rollback]` | Run or schedule background dreaming consolidation passes, inspect consolidation history, or roll back a pass. |',
+      '| `omega memory multimodal [ingest\\|search\\|list]` | Ingest, list, and search multimodal memory attachments (images, documents, and structured artifacts). |',
+      '| `omega memory ingest <path-or-url>` | Ingest files or URLs directly into a governed memory store (`omega memory multimodal ingest` shorthand). |',
+      '| `omega memory brief` | Generate a structured living-memory brief summarizing active facts, recent changes, and open conflicts. |',
+      '| `omega memory doctor` | Diagnose store health, encryption key status, schema integrity, and quarantined entries. |',
+      '| `omega memory mcp` | Expose the local memory store over Model Context Protocol (MCP) for external coding agents and tools. |',
+      '| `omega memory proxy` | Start a local memory HTTP proxy in front of a `MemoryStore` for cross-language clients. |',
+      '| `omega memory evolve` | Inspect or apply living-memory consolidation and refinement proposals (`--dry-run` / `--apply`). |',
+      '',
+      'See [`omega memory` CLI reference](/docs/omega/reference/cli/memory) and [Multimodal & Living Memory](/docs/omega/memory/foundational-multimodal-and-living-memory) for full workflows.'
+    ].join('\n')
   }
 ];
 

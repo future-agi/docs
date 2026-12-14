@@ -14,6 +14,10 @@ export const redirectMap: Record<string, string> = {
   '/docs/omega/concepts/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
   '/docs/omega/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
   '/docs/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
+  // Hand-typed Omega CTA paths used by the site launch manifest (OME-1759)
+  '/docs/omega/getting-started/quickstart': '/docs/omega/get-started/quickstart',
+  '/docs/omega/getting-started': '/docs/omega/get-started',
+  '/docs/omega/studio': '/docs/omega/components/studio',
   // Legacy .html paths printed by omega CLI diagnostics -> unified /docs/omega/* routes
   '/reference/cli/deploy.html': '/docs/omega/reference/cli/deploy',
   '/help/known-issues.html': '/docs/omega/help/known-issues',

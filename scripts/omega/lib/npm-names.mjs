@@ -166,6 +166,10 @@ export function mapPackageNames(text, options = {}) {
       const packageOffset = offset + determiner.length;
       const tokenEnd = packageOffset + '@omega/'.length + name.length;
       const surround = (value) => determiner + value + noun;
+      const beforePkg = out.slice(Math.max(0, packageOffset - 22), packageOffset);
+      if (beforePkg.endsWith('import.meta.resolve("') || beforePkg.endsWith("import.meta.resolve('")) {
+        return whole;
+      }
       const isNodeModulesPath = out.slice(Math.max(0, packageOffset - 13), packageOffset) === 'node_modules/';
       if (isNodeModulesPath) {
         const lineStart = out.lastIndexOf('\n', packageOffset) + 1;
