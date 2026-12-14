@@ -37,6 +37,9 @@ const HUB_GUIDE = 'how-to/tools/use-the-omega-hub';
 /** The Omega release the site documents, as `omega --version` prints it. */
 export const OMEGA_CURRENT_VERSION = '1.0.1';
 
+const HOSTED_LEAD_OLD = "Run an agent's commands and files on a machine that Daytona or E2B hosts,";
+const HOSTED_LEAD_NEW = "Run an agent's commands and files on a machine that Daytona, E2B, Modal or an Omega sandbox server hosts,";
+
 const NOTES = [
   {
     slug: HUB_GUIDE,
@@ -283,8 +286,74 @@ const NOTES = [
       '</Note>',
       ''
     ].join('\n')
+  },
+  // Managed sandbox providers: the release package also ships Modal and Omega sandbox server
+  // providers (packages/sandbox-hosted-provider/src/index.ts, register-extended.ts at v1.0.1),
+  // while the source pages still name only Daytona and E2B.
+  {
+    slug: 'integrations/tools/sandboxes',
+    optional: true,
+    replace: '- **Run on Daytona or E2B:** [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes). **Wrap another service, such as Modal:** [Bring your own backend](#bring-your-own-backend).',
+    with: '- **Run on Daytona, E2B, Modal or an Omega sandbox server:** [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes). **Wrap any other service:** [Bring your own backend](#bring-your-own-backend).'
+  },
+  {
+    slug: 'integrations/tools/sandboxes',
+    optional: true,
+    replace: '- **Expecting a ready adapter for a managed service besides Daytona and E2B:**',
+    with: '- **Expecting a ready adapter for a managed service besides Daytona, E2B, Modal and an Omega sandbox server:**'
+  },
+  {
+    slug: 'integrations/tools/sandboxes',
+    optional: true,
+    replace: 'an SDK program calls `registerHostedSandboxProviders()`.',
+    with: 'an SDK program calls `registerHostedSandboxProviders()`, or `registerExtendedHostedSandboxProviders()` to add `modal` and `omega`.'
+  },
+  {
+    slug: 'integrations/tools/sandboxes',
+    optional: true,
+    replace: '- Only Daytona and E2B ship as managed providers (',
+    with: '- Four managed providers ship: Daytona, E2B, Modal and an Omega sandbox server ('
+  },
+  {
+    slug: 'integrations/tools/hosted-sandboxes',
+    optional: true,
+    replace: HOSTED_LEAD_OLD,
+    with: HOSTED_LEAD_NEW
+  },
+  {
+    slug: 'integrations/tools/hosted-sandboxes',
+    optional: true,
+    before: '## Check a service with the kit',
+    insert: [
+      '## Modal and Omega sandbox servers',
+      '',
+      'The examples on this page use Daytona and E2B. The same package also ships a Modal provider and a provider for an Omega sandbox server. Both implement the same `SandboxProvider` contract as the Daytona and E2B providers.',
+      '',
+      '| | Modal | Omega sandbox server |',
+      '| --- | --- | --- |',
+      '| Provider | `createModalSandboxProvider(options)` | `createOmegaHostedSandboxProvider(options)` |',
+      '| Agent-tool `Sandbox` | `createModalSandbox(options)` | `createOmegaHostedSandbox(options)` |',
+      '| Key | `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, or the `tokenId` and `tokenSecret` options | `FUTUREAGI_OMEGA_API_KEY` (a self-hosted Omega EE server), or `FI_API_KEY` and `FI_SECRET_KEY`; or the `apiKey`, `fiApiKey` and `fiSecretKey` options |',
+      '| Endpoint | `MODAL_API_URL` or the `apiUrl` option, default `https://api.modal.com` | `OMEGA_SANDBOX_API_URL`, `OMEGA_BASE_URL` or the `apiUrl` option; required, there is no default |',
+      '| Provider name in a spec | `modal` | `omega` |',
+      '',
+      '```ts',
+      'import { createModalSandboxProvider, createOmegaHostedSandboxProvider } from "@future-agi/omega-sandbox-hosted-provider";',
+      '',
+      'const modal = createModalSandboxProvider();      // reads MODAL_TOKEN_ID and MODAL_TOKEN_SECRET',
+      'const omega = createOmegaHostedSandboxProvider(); // reads FUTUREAGI_OMEGA_API_KEY and OMEGA_BASE_URL',
+      '```',
+      '',
+      'To use them from a spec with `mode: "remote"`, call `registerExtendedHostedSandboxProviders()`, which registers `omega`, `modal`, `e2b` and `daytona`, or `registerModalSandboxProvider()` or `registerOmegaHostedSandboxProvider()` for one of them. Hosted [Sandboxes](/docs/product/sandboxes) is coming soon to Future AGI Cloud; until then, point the Omega provider at your own Omega sandbox server.',
+      ''
+    ].join('\n')
   }
 ];
+
+/** Frontmatter descriptions come from the source lead, before the body notes run. */
+const DESCRIPTION_NOTES = {
+  'integrations/tools/hosted-sandboxes': [[HOSTED_LEAD_OLD, HOSTED_LEAD_NEW]]
+};
 
 /** The page text with this site's notes applied; `stats.siteNotes` records what fired. */
 export function applySiteNotes(slug, text, stats, options = {}) {
@@ -379,8 +448,10 @@ function normalizeProseSegment(segment) {
   return s;
 }
 
-export function normalizeFrontmatterProse(text) {
-  return String(text)
+export function normalizeFrontmatterProse(text, slug) {
+  let out = String(text);
+  for (const [from, to] of DESCRIPTION_NOTES[slug] ?? []) out = out.replace(from, to);
+  return out
     .replace(/\s*\(OME-\d+\)/g, '')
     .replace(/\bNot tested\b/g, 'Not verified in CI')
     .replace(/\bnot tested\b/g, 'not verified in CI')
