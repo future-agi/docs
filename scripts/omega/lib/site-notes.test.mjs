@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { applySiteNotes, normalizeFrontmatterProse } from './site-notes.mjs';
 import { sitePolicy } from './site-policy.mjs';
 import { restoreHubCapture } from './hub-site.mjs';
@@ -50,6 +50,80 @@ test('coding-agents keeps its existing note and source-builder distinction', () 
   assert.ok(out.includes('The files below are the ones the Omega site builder writes in your own checkout.'));
   assert.ok(out.endsWith('## What an agent can read\n\nThe source files.'));
   assert.deepEqual(stats.siteNotes, { applied: ['get-started/coding-agents'], missing: [] });
+});
+
+
+test('site notes preserve checkout CLI invocations instead of rewriting them to omega', () => {
+  const stats = newStats();
+  const text = 'In a checkout, `omega` means `node packages/cli/dist/index.js`.\n```bash\nnode packages/cli/dist/index.js --version\n```';
+  const out = applySiteNotes('get-started/quickstart', text, stats);
+  assert.ok(out.includes('In a checkout, `omega` means `node packages/cli/dist/index.js`.'));
+  assert.ok(out.includes('node packages/cli/dist/index.js --version'));
+  assert.ok(!out.includes('`omega` means `omega`'));
+});
+
+test('cookbook recipe command blocks keep the checkout CLI form', () => {
+  const block = '```bash\nnode packages/cli/dist/index.js audit logs list --store path/to/audit-log.json --decision deny --json\n' +
+    'node packages/cli/dist/index.js audit logs list --store path/to/audit-log.json\n```';
+  for (const slug of ['cookbook/10-prompt-versioned-agent', 'cookbook/13-durable-approval-inbox', 'cookbook/19-least-privilege-audit-trail']) {
+    const stats = newStats();
+    const out = applySiteNotes(slug, block, stats);
+    assert.ok(out.includes('node packages/cli/dist/index.js audit logs list --store path/to/audit-log.json --decision deny --json'), slug);
+    assert.ok(out.includes('node packages/cli/dist/index.js audit logs list --store path/to/audit-log.json'), slug);
+    assert.doesNotMatch(out, /^omega /m, slug);
+  }
+});
+
+const omegaPage = (slug) => readFileSync(new URL(`../../../src/pages/docs/omega/${slug}.mdx`, import.meta.url), 'utf8');
+
+test('cookbook pages keep the checkout CLI form where their source uses it', () => {
+  const page04 = omegaPage('cookbook/04-openai-compatible-endpoint');
+  assert.match(page04, /node packages\/cli\/dist\/index\.js eval /);
+  const page19 = omegaPage('cookbook/19-least-privilege-audit-trail');
+  assert.match(page19, /^node packages\/cli\/dist\/index\.js audit logs list --store path\/to\/audit-log\.json --decision deny --json$/m);
+  assert.doesNotMatch(page19, /^omega audit logs list --store /m);
+  const page30 = omegaPage('cookbook/30-gdpr-erasure');
+  assert.match(page30, /^node packages\/cli\/dist\/index\.js memory delete <memoryId> --verify /m);
+  assert.doesNotMatch(page30, /^omega memory delete /m);
+});
+
+test('guide pages keep the checkout CLI form where their source uses it', () => {
+  const cases = [
+    ['orchestration/durable-runs', /^node packages\/cli\/dist\/index\.js runs list --run-store runs\.json$/m],
+    ['orchestration/durable-runs', /^node packages\/cli\/dist\/index\.js worker --run-store runs\.sqlite --max-runs 10$/m],
+    ['production/observability', /^node packages\/cli\/dist\/index\.js run --spec examples\/cookbook\/57-otlp-trace-export\//m],
+    ['integrations/realtime/realtime-rooms', /^node packages\/cli\/dist\/index\.js release promote /m],
+    ['integrations/channels/gateway', /gateway-home node packages\/cli\/dist\/index\.js gateway approve /m],
+    ['integrations/channels/telegram', /> node packages\/cli\/dist\/index\.js gateway --platform telegram /m]
+  ];
+  for (const [slug, line] of cases) assert.match(omegaPage(slug), line, slug);
+  assert.doesNotMatch(omegaPage('orchestration/durable-runs'), /^omega run --spec examples\/docs\/orchestration\/durable-runs\//m);
+});
+
+test('no shell block mixes the checkout CLI form with a bare omega command', () => {
+  const root = new URL('../../../src/pages/docs/omega/', import.meta.url);
+  const fence = /^[ \t]*```(?:bash|sh|shell|console|zsh)\b[^\n]*\n([\s\S]*?)^[ \t]*```/gm;
+  const bareOmega = /^[ \t]*(?:\$[ \t]+)?(?:[A-Z_][A-Z0-9_]*=\S*[ \t]+)*omega(?:[ \t].*)?$/m;
+  const mixed = [];
+  for (const file of readdirSync(root, { recursive: true }).map(String).filter((f) => f.endsWith('.mdx'))) {
+    for (const [, body] of readFileSync(new URL(file, root), 'utf8').matchAll(fence)) {
+      if (!body.includes('node packages/cli/dist/index.js') || /^\s*(?:function\s+)?omega\s*\(\)/m.test(body)) continue;
+      if (bareOmega.test(body)) mixed.push(`${file}: ${body.match(bareOmega)[0].trim()}`);
+    }
+  }
+  assert.deepEqual(mixed, []);
+});
+
+test('no Omega page defines omega as itself', () => {
+  for (const slug of ['how-to/tools/use-the-omega-hub', 'tutorials/share-your-agent']) {
+    const page = omegaPage(slug);
+    assert.match(page, /On this page `omega` is `node packages\/cli\/dist\/index\.js`\./, slug);
+  }
+  const root = new URL('../../../src/pages/docs/omega/', import.meta.url);
+  const selfDefined = readdirSync(root, { recursive: true })
+    .filter((file) => String(file).endsWith('.mdx'))
+    .filter((file) => /`omega` (?:is|means) `omega`|replace `omega` with `omega`/.test(readFileSync(new URL(String(file), root), 'utf8')));
+  assert.deepEqual(selfDefined, []);
 });
 
 test('site notes leave unrelated pages unchanged', () => {
@@ -125,6 +199,19 @@ test('the checked-in Hub guide is the sync output: every note already applied, n
   assert.deepEqual(stats.siteNotes.missing, [SLUG, SLUG, SLUG], 'the old text is gone: the page was already rewritten');
   assert.ok(page.includes('Until the Hub is open to everyone, it answers only the organisations it has admitted, signed in with a Hub token, so [sign in first](#if-something-goes-wrong).'));
   assert.ok(page.includes('| Ask your Future AGI contact to have it admitted |'));
+});
+
+test('applySiteNotes rewrites cookbook relative package dist imports to workspace @omega/* package names', () => {
+  const input = [
+    '```js',
+    'import { createGateway } from "../../../packages/gateway/dist/index.js";',
+    'const CLI = fileURLToPath(new URL("../../../packages/cli/dist/index.js", import.meta.url));',
+    '```'
+  ].join('\n');
+  const out = applySiteNotes('cookbook/62-signed-webhook-agent', input);
+  assert.match(out, /from "@omega\/gateway"/);
+  assert.doesNotMatch(out, /from "\.\.\/\.\.\/\.\.\/packages\/gateway/);
+  assert.match(out, /packages\/cli\/dist\/index\.js/);
 });
 
 test('managed sandbox pages name the Modal and Omega sandbox server providers the release ships', () => {

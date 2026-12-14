@@ -69,6 +69,16 @@ While the lock still names that commit and the patch applies cleanly, the workfl
 
 Strict mode applies no patch and passes no `--allow-lock-drift`. After a lock bump, run `npm run sync:omega -- --omega <checkout>` against the new public source and delete the patch and its manifest.
 
+## Site-owned pages and drift pins
+
+`src/data/omega-site-policy.json` lists the site-owned pages (`siteOwnedPages`), each with its own reason (`siteOwnedReasons`). Sync does not regenerate them. When a site-owned page has an upstream source in the Omega checkout (its frontmatter `sourcePath`, else `docs/public-docs/<slug>.md`), `siteOwnedUpstream` pins the reviewed pair: the source path and the sha256 of that file and of the page. `check:omega` (`lib/site-drift.mjs`) fails when:
+
+- the page or its upstream source changed after the pin;
+- the page has an upstream source but no pin;
+- a reason says the page has no upstream source while the checkout has one.
+
+Carry the change across first: an upstream fix goes into the site page, and a site fix goes into the Omega source, unless the difference is site-only. Then re-pin the page against the checkout `check:omega` uses (the locked commit, with the staging patch applied in staging mode): `node scripts/omega/pin-site-owned.mjs --omega <checkout> <slug>`. A lock bump that changes a pinned upstream file fails the check until that page is reviewed and re-pinned.
+
 ## Build memory
 
 The Omega pages bring the site to about 1,800 pages. With `mdx({ optimize: true })` in `astro.config.mjs`, `astro build` fits Node's default heap: about 1.2 GB of live heap and a 2.5 to 3 GB peak footprint, in about 70 seconds. CI builds with a 4096 MB heap limit (`.github/workflows/unified-checks.yml`), which is also the regression guard. Without `optimize` the same build needed an 8 GB heap, so if a build runs out of heap after a sync, check that setting before raising the limit.

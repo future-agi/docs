@@ -9,7 +9,7 @@ builds that provider:
 
 * the resource carries ``project_name`` (Future AGI files spans by it) and ``project_type``;
 * the OTLP/HTTP exporter carries ``X-Api-Key`` and ``X-Secret-Key``, sends no gzip, and posts
-  to ``<FI_BASE_URL>/tracer/v1/traces`` (traces only, no logs or metrics). Mirascope's own
+  to ``<FI_TRACES_URL or FI_BASE_URL>/tracer/v1/traces`` (traces only, no logs or metrics). Mirascope's own
   ``examples/ops/configure_otlp.py`` uses the gRPC exporter with no headers and no resource,
   which Future AGI cannot accept, so this is not that example with values filled in;
 * by default only metadata leaves the process (see ``METADATA_ATTRIBUTES``). Set

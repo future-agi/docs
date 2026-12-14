@@ -148,6 +148,27 @@ test('lintDocsPolicies catches retired cookbook labels, stale SDK metric counts,
   });
 });
 
+test('lintDocsPolicies blocks retired Settings, Gateway, and Usage & Billing menu paths outside formerly notes and quoted strings', () => {
+  withTempDocs({
+    'src/pages/docs/billing/bad.mdx': [
+      'Open **Settings → Usage & Billing** to view invoices.',
+      'Go to **Settings > AI Providers** to add a key.',
+      'Connect Slack under **Settings > Integrations**.',
+      'Create a key in **Gateway > API Keys** or **Gateway > MCP Tools**.',
+      'Map models under **Agent Command Center > Settings > Model Mapping**.',
+    ].join('\n'),
+    'src/pages/docs/billing/ok.mdx': [
+      'Open **Settings → Billing** (formerly **Settings → Usage & Billing**).',
+      'Quoted backend message: `Connect GitHub in Settings > Integrations`.',
+      'Go to **AI Gateway → Providers (BYOK)** and **AI Gateway → Gateway keys**.',
+    ].join('\n'),
+  }, (dir) => {
+    const violations = lintDocsPolicies(dir);
+    assert.equal(violations.length, 5);
+    assert.ok(violations.every((v) => v.rule === 'retired-ui-menu-path' && v.file === 'src/pages/docs/billing/bad.mdx'));
+  });
+});
+
 test('self-hosting docs describe the current environment terminology and safe prerequisites', () => {
   const page = (relativePath) => fs.readFileSync(relativePath, 'utf8');
   const profiles = page('src/pages/docs/self-hosting/configuration/profiles.mdx');
@@ -184,6 +205,45 @@ test('self-hosting docs describe the current environment terminology and safe pr
   assert.match(system, /--org <ORGANIZATION_ID>/);
   assert.doesNotMatch(system, /--org-id/);
   assert.doesNotMatch(users, /NO_STARTUP_DB_MUTATIONS=false.*manage\.py shell/);
+});
+
+test('rejects Claude Pro/Max OAuth pooling and internal ticket IDs in public docs', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-policy-oauth-'));
+  try {
+    const file = path.join(dir, 'src/pages/docs/command-center/features/connected-accounts.mdx');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const synthId = ['OME', '9999'].join('-');
+    fs.writeFileSync(file, `Use anthropic-oauth for Claude Pro & Max (${synthId}).
+`);
+    const violations = lintDocsPolicies(dir);
+    assert.ok(violations.some((v) => v.rule === 'no-claude-oauth'));
+    assert.ok(violations.some((v) => v.rule === 'no-internal-ids'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('blocks Claude Pro/Max OAuth wording in src/data/reference JSON and internal IDs in docs', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-policy-ref-'));
+  try {
+    const refDir = path.join(tmp, 'src/data/reference/cli');
+    const docsDir = path.join(tmp, 'src/pages/docs/omega/memory');
+    fs.mkdirSync(refDir, { recursive: true });
+    fs.mkdirSync(docsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(refDir, 'omega.json'),
+      JSON.stringify({ symbols: [{ id: 'cli:omega/login', doc: { markdown: 'OAuth sign-in for Anthropic Claude Pro/Max' } }] }, null, 2),
+    );
+    fs.writeFileSync(
+      path.join(docsDir, 'sample.mdx'),
+      'See OME-1234, NEW_WALL, and Meta-W-OPS for details.\n',
+    );
+    const violations = lintDocsPolicies(tmp);
+    assert.ok(violations.some((v) => v.rule === 'no-claude-oauth-reference-data'), 'expected no-claude-oauth-reference-data');
+    assert.ok(violations.some((v) => v.rule === 'no-internal-ids'), 'expected no-internal-ids');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test('lintDocsPolicies fails on bare TrajectDB vs ClickHouse tail-ratio headlines (OME-1675)', () => {

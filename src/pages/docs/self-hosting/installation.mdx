@@ -138,6 +138,39 @@ In Standalone, `docker compose logs -f app` starts with a summary of the configu
 
 The instance is ready when `/health/` returns OK. That's the same check `./bin/install` polls while it waits for the API. [Troubleshooting](/docs/self-hosting/troubleshooting) covers anything that stays red.
 
+## Provision the dedicated Deployments engine (optional)
+
+If your self-hosted install includes embedded Omega EE (with host assertions enabled) and you plan to enable **Agent infrastructure → Deployments**, Omega EE treats itself as a hosted control plane and refuses to schedule project deployments on its own Docker daemon (`503 deployments_unavailable`).
+
+To serve Deployments (`GET /omega/api/workspace/deployments` and `GET /omega/api/workspace/agents`):
+
+1. **Provision an isolated deploy host** (a dedicated Linux VM or host separate from the control-plane host):
+   - Run an isolated Docker-in-Docker daemon exposing TLS-authenticated port `2376` (`DOCKER_TLS_VERIFY=1`) with a generated CA, server certificate, and client certificate bundle mounted at `DOCKER_CERT_PATH` (`ca.pem`, `cert.pem`, `key.pem`).
+   - Place the deploy-host egress firewall container/rules in front of the user-deployment network so deployed agent containers cannot reach control-plane services, link-local metadata endpoints (`169.254.169.254`), or RFC 1918 internal networks.
+   - Reserve a dedicated host port range (for example `20000-29999`) for deployed agent containers and allow traffic from the Omega EE control plane to that engine address and port range.
+2. **Configure the same Omega EE instance that `OMEGA_REMOTE_BASE_URL` targets**:
+   - The deploy engine configuration must be applied to the **exact same Omega EE instance** that Future AGI's `OMEGA_REMOTE_BASE_URL` points to, and that Omega EE instance must trust both the Future AGI JWT issuer (`OMEGA_TRUSTED_ISSUERS` / issuer public key) and the shared host-events signing secret (`OMEGA_HOST_EVENTS_SECRET`).
+   - Set the deploy-engine environment variables on that Omega EE daemon and restart it:
+     - `OMEGA_WORKSPACE_DEPLOY_ENGINE_ADDRESS`: reachable hostname or IP of the dedicated deploy engine.
+     - `OMEGA_WORKSPACE_DEPLOY_PORT_RANGE`: port range reserved on the deploy host (for example `20000-29999`).
+     - `DOCKER_HOST`: `tcp://<deploy-host>:2376`.
+     - `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH`: path inside the Omega EE container holding the mTLS client certificates (`ca.pem`, `cert.pem`, `key.pem`).
+3. **Admit Deployments for your organization** after restarting the control plane:
+   - Set `OMEGA_DEPLOYMENTS_PREVIEW=accept` in `.env` and restart the Future AGI stack.
+   - Admit the target organization with the Django management command (supplying `--org`, `--actor`, and `--reason`):
+     ```bash
+     docker compose exec app python manage.py omega_rollout allow deployments \
+       --org <org-uuid> \
+       --actor <operator-email> \
+       --reason "<operator-reason>"
+     # Distributed: replace `app` with `backend`
+     ```
+4. **Verify**: as an organization owner, confirm `GET /omega/api/workspace/deployments` and `GET /omega/api/workspace/agents` return HTTP `200` (and `/dashboard/deployments` opens without `503`), and confirm `docker ps` on the control-plane host shows no user deployment containers.
+
+<Warning>
+The control-plane host's own Docker engine is **never** used for user deployments by default. For non-production, single-host development evaluation only, you can explicitly opt in to the local engine by setting `OMEGA_WORKSPACE_DEPLOY_ALLOW_LOCAL=1` on the Omega EE daemon. Do not enable `OMEGA_WORKSPACE_DEPLOY_ALLOW_LOCAL=1` on multi-tenant or production hosts: user-deployed containers then share the control-plane host's Docker daemon.
+</Warning>
+
 ## Everyday operations
 
 If you opted in to automatic updates, complete the [safe handoff to manual operations](/docs/self-hosting/automatic-updates#safe-handoff-to-manual-operations) before using manual stop, uninstall or upgrade commands. Removing containers during backup or recovery destroys identities the updater needs, even if volumes are kept. Use the enrolled Docker context for diagnostics and subsequent manual commands. Manual configuration changes and upgrades invalidate the enrolled baseline.

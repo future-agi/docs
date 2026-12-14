@@ -8,7 +8,7 @@ Future AGI library; copy the two `FutureAgi*` files into your project.
 
 | File | Role |
 | --- | --- |
-| `src/main/kotlin/.../FutureAgiTelemetry.kt` | Builds the Kotlin OpenTelemetry SDK for Koog (`setSdk`): OTLP/HTTP exporter to `{FI_BASE_URL}/tracer/v1/traces`, both Future AGI headers, no compression, `project_name` on the resource, and a `shutdown()` that flushes first. |
+| `src/main/kotlin/.../FutureAgiTelemetry.kt` | Builds the Kotlin OpenTelemetry SDK for Koog (`setSdk`): OTLP/HTTP exporter to `{FI_TRACES_URL or FI_BASE_URL}/tracer/v1/traces` (`FI_TRACES_URL` overrides `FI_BASE_URL`), both Future AGI headers, no compression, `project_name` on the resource, and a `shutdown()` that flushes first. |
 | `src/main/kotlin/.../FutureAgiSpanExporter.kt` | Wraps the exporter: content stays out unless `FI_KOOG_CAPTURE_CONTENT=true` (masks Koog's content attributes, blanks raw error text, drops events; stack traces are emptied even with the opt-in), adds `fi.span.kind` where Future AGI would show `unknown`, copies `gen_ai.conversation.id` to `session.id`, and waits for each HTTP export. |
 | `src/main/kotlin/.../WeatherAgent.kt`, `Main.kt` | One agent with one tool. Scenarios `happy`, `tool-error`, `model-error`. |
 | `src/main/kotlin/.../quickstart/Quickstart.kt` | The page's step 4 snippet, compiled and runnable (`gradle quickstart`). |
@@ -21,6 +21,7 @@ Future AGI library; copy the two `FutureAgi*` files into your project.
 
 ```bash
 export FI_BASE_URL=https://api.futureagi.com FI_API_KEY=... FI_SECRET_KEY=... FI_PROJECT_NAME=koog-example
+# Self-hosted Future AGI (overrides FI_BASE_URL): export FI_TRACES_URL=http://localhost:4318
 export OPENAI_API_KEY=... OPENAI_BASE_URL=https://api.openai.com OPENAI_MODEL=gpt-5.6-luna   # base URL without /v1
 ./run_e2e.sh                      # tests + happy + tool-error + model-error + content-on (+ tool-error) + quickstart + replay
 KOOG_VERSION=1.2.0 ./run_e2e.sh   # the older version leg

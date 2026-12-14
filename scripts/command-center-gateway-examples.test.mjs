@@ -67,7 +67,8 @@ test("headers.mdx run-budget curl loop sends valid JSON with every header", () =
     assert.deepEqual(call.headers, [
       "Authorization: Bearer test-key",
       "x-agentcc-run-id: run_01JFQ8Y9W2M3X4N5P6Q7R8S9T0",
-      "x-agentcc-max-run-usd: 0.25",
+      "x-agentcc-budget-scope: run_01JFQ8Y9W2M3X4N5P6Q7R8S9T0",
+      "x-agentcc-budget-usd: 0.25",
       "Content-Type: application/json",
     ]);
   }
