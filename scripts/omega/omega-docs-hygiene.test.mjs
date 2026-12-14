@@ -302,3 +302,28 @@ test('OME-2160: subagent Studio troubleshooting and memory put tenant claim matc
   assert.doesNotMatch(cli, /Refusing to store a memory record the read path would reject/);
   assert.match(cli, /tenant-scoped `put` without its id still stores the record/);
 });
+
+test('models-and-providers, durable-runs, studio, docker, and frameworks match shipped v1.0.1 behavior', () => {
+  for (const rel of ['components/models-and-providers.mdx', 'get-started/first-real-model.mdx']) {
+    const body = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.doesNotMatch(body, /built-in prices only for Vertex AI/i, `${rel}: stale Vertex-only built-in prices comment`);
+    assert.doesNotMatch(body, /Omega ships prices only for Vertex AI/i, `${rel}: stale Vertex-only summary`);
+    assert.doesNotMatch(body, /built-in prices cover only Vertex AI/i, `${rel}: stale Vertex-only claim`);
+    assert.match(body, /openai:gpt-4o-mini/, `${rel}: includes openai:gpt-4o-mini built-in pricing`);
+  }
+
+  const durable = fs.readFileSync(path.join(OMEGA_DIR, 'orchestration/durable-runs.mdx'), 'utf8');
+  assert.match(durable, /Pass the full run ID/);
+  assert.match(durable, /durable_run_<uuid>/);
+
+  const studio = fs.readFileSync(path.join(OMEGA_DIR, 'components/studio.mdx'), 'utf8');
+  assert.match(studio, /npm init -y && npm pkg set type=module && npm install @future-agi\/omega-core/);
+
+  const docker = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/docker.mdx'), 'utf8');
+  assert.match(docker, /--user "\$\(id -u\):\$\(id -g\)" -e HOME=\/tmp -e OMEGA_STORE_KEY/);
+
+  for (const rel of ['guides/deploy-any-agent.mdx', 'deploy/frameworks/index.mdx']) {
+    const fw = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.match(fw, /\| Deployment-verified \(live\) \|/, `${rel}: includes Deployment-verified (live) column`);
+  }
+});

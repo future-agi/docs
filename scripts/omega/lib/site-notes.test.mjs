@@ -253,3 +253,18 @@ test('the published sandbox pages match the managed sandbox notes', () => {
   assert.ok(!hosted.includes('Daytona or E2B hosts'));
   assert.equal(hosted.split('## Modal and Omega sandbox servers').length, 2);
 });
+
+test('built-in price notes update models-and-providers and first-real-model idempotently', () => {
+  const modelsInput = [
+    "// Your vendor's price per million tokens. Omega has built-in prices only for Vertex AI, so a",
+    "// budget on any other vendor needs this entry. A price above the real one makes the cap stricter.",
+    "1. At most 5 US cents for the run, priced from the entry for the provider's id. Without that entry, the budget refuses the first call before it is sent.",
+    "- A budget prices each call by the provider's id, so a paid provider needs a `priceTable` entry. With no `priceTable`, built-in prices cover `vertex:gemini-3.5-flash` (any location) and `vertex-maas:zai-org/glm-5-maas` (global only)."
+  ].join('\n');
+  const stats = newStats();
+  const modelsOut = applySiteNotes('components/models-and-providers', modelsInput, stats);
+  assert.equal(stats.siteNotes.applied.length, 3);
+  assert.doesNotMatch(modelsOut, /built-in prices only for Vertex AI/);
+  assert.match(modelsOut, /openai:gpt-4o-mini/);
+  assert.equal(applySiteNotes('components/models-and-providers', modelsOut, newStats()), modelsOut);
+});

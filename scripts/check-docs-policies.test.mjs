@@ -284,3 +284,10 @@ test('lintDocsPolicies allows labelled TrajectDB benchmark claims (OME-1675)', (
     assert.deepEqual(lintDocsPolicies(dir), []);
   });
 });
+
+test('self-hosting rollout admission passes --cohort staff and avoids nonexistent Settings UUID claim', () => {
+  const system = fs.readFileSync('src/pages/docs/self-hosting/configuration/system.mdx', 'utf8');
+  assert.match(system, /omega_rollout allow console[\s\S]*--cohort staff/);
+  assert.match(system, /studio_tab/);
+  assert.doesNotMatch(system, /Settings → Organization/);
+});
