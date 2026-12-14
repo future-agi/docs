@@ -280,6 +280,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
                   { title: 'Files & vector stores', href: '/docs/command-center/api/files' },
                   { title: 'Async & batch', href: '/docs/command-center/api/async-batch' },
                   { title: 'Request & response headers', href: '/docs/command-center/api/headers' },
+                  { title: 'Tools, Connectors & Virtual MCP API', href: '/docs/command-center/api/tools' },
                 ]
               },
               {
@@ -453,6 +454,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Guides',
             items: [
               { title: 'Running Evaluations', href: '/docs/evaluation/guides/running-evaluations' },
+              { title: 'Leaderboards', href: '/docs/evaluation/guides/leaderboards' },
               {
                 title: 'Explore playground',
                 items: [
@@ -963,6 +965,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Data Retention', href: '/docs/admin-settings/data-retention' },
               { title: 'Delete Data', href: '/docs/admin-settings/delete-data' },
               { title: 'License', href: '/docs/admin-settings/license' },
+              { title: 'Audit Log', href: '/docs/admin-settings/audit-log' },
             ]
           },
           { title: 'Roles & Permissions', href: '/docs/roles-and-permissions' },
@@ -974,6 +977,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Pricing', href: '/docs/billing/reference/pricing' },
               { title: 'Manage your plan', href: '/docs/billing/guides/manage-your-plan' },
               { title: 'Startup Plan', href: '/docs/billing/guides/startup-plan' },
+              { title: 'Security Pack', href: '/docs/billing/guides/security-pack' },
               { title: 'Google Cloud Marketplace', href: '/docs/billing/guides/google-cloud-marketplace' },
               { title: 'Control spend', href: '/docs/billing/guides/control-spend' },
               { title: 'Capabilities & licensing', href: '/docs/billing/reference/capabilities' },
@@ -1409,6 +1413,12 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Instrumentors', href: '/docs/sdk/tracing/instrumentors' },
               { title: 'Environment variables', href: '/docs/sdk/tracing/environment-variables' },
               { title: 'Semantic conventions', href: '/docs/sdk/tracing/semantic-conventions' },
+              { title: 'Tracing Packages Reference', href: '/docs/sdk/tracing/packages-reference' },
+              { title: 'SDK Reference: Contexts', href: '/docs/sdk/reference/contexts' },
+              { title: 'SDK Reference: Gateway Client (fi.gateway)', href: '/docs/sdk/reference/gateway-client' },
+              { title: 'SDK Reference: Skills', href: '/docs/sdk/reference/skills' },
+              { title: 'SDK Reference: SQL', href: '/docs/sdk/reference/sql' },
+              { title: 'SDK Reference: Telemetry', href: '/docs/sdk/reference/telemetry' },
             ]
           },
         ]
@@ -1528,6 +1538,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             items: [
               { title: 'Configuration and output', href: '/docs/cli/configuration-and-output' },
               { title: 'Call any endpoint', href: '/docs/cli/api' },
+              { title: 'CLI API reference', href: '/docs/cli/api-reference' },
             ]
           },
         ]
@@ -1554,6 +1565,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Observability',
             items: [
               { title: 'OTLP Trace Ingestion', href: '/docs/api/observability/otlp-ingestion' },
+              { title: 'Public Observe API (/tracer/public/v1)', href: '/docs/api/observe-public' },
+              { title: 'Webhooks, Connections & Platform Skills API', href: '/docs/api/webhooks' },
               { title: 'List Projects', href: '/docs/api/observability/list-projects' },
               { title: 'List Traces', href: '/docs/api/observability/list-traces' },
               { title: 'List Observation Spans', href: '/docs/api/observability/list-spans' },
@@ -1689,6 +1702,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'List Test Runs', href: '/docs/api/run-tests/listruntests' },
               { title: 'Create Run Test', href: '/docs/api/run-tests/createruntest' },
               { title: 'Get Test Run Details', href: '/docs/api/run-tests/getruntestdetails' },
+              { title: 'Update Run Test', href: '/docs/api/run-tests/updateruntest' },
               { title: 'Update Run Test Components', href: '/docs/api/run-tests/updatetestcomponents' },
               { title: 'Delete Test Run', href: '/docs/api/run-tests/deleteruntest' },
               { title: 'Execute Run Test', href: '/docs/api/run-tests/executeruntest' },
@@ -1700,6 +1714,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Add Eval Configs', href: '/docs/api/run-tests/addevalconfigs' },
               { title: 'Update Eval Config', href: '/docs/api/run-tests/updateevalconfig' },
               { title: 'Delete Eval Config', href: '/docs/api/run-tests/deleteevalconfig' },
+              { title: 'Get Eval Config Structure', href: '/docs/api/run-tests/getevalconfigstructure' },
               { title: 'Run New Evals', href: '/docs/api/run-tests/runnewevalsontestexecution' },
               { title: 'Rerun Test Executions', href: '/docs/api/run-tests/reruntestexecutions' },
               { title: 'Delete Test Executions', href: '/docs/api/run-tests/deletetestexecutions' },
@@ -1713,8 +1728,11 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Get Execution KPIs', href: '/docs/api/test-executions/getkpis' },
               { title: 'Get Performance Summary', href: '/docs/api/test-executions/getperformancesummary' },
               { title: 'Cancel Execution', href: '/docs/api/test-executions/cancelexecution' },
+              { title: 'Delete Test Execution', href: '/docs/api/test-executions/deletetestexecution' },
               { title: 'Rerun Calls', href: '/docs/api/test-executions/reruncalls' },
               { title: 'Get Call Details', href: '/docs/api/test-executions/getcallexecutiondetails' },
+              { title: 'Update Call Execution Status', href: '/docs/api/test-executions/updatecallexecution' },
+              { title: 'Delete Call Execution', href: '/docs/api/test-executions/deletecallexecution' },
             ]
           },
           {
@@ -2198,7 +2216,7 @@ const lifecycleItems: (MenuItem | undefined)[] = [
     // guides), routing and guarding their traffic (Agent Command Center, Protect)
     // and serving versioned prompts. Prompts sits here as LangChain files its
     // Prompt Hub under Deploy: versions and labels decide which prompt is live.
-    description: 'Ship agents, route and guard traffic, and serve versioned prompts',
+    description: 'Ship agents, route and guard traffic, and serve versioned prompts and skills',
     lifecycle: 'deploy',
     tabs: [
       ...omegaTabs('deploy'),
@@ -2207,6 +2225,8 @@ const lifecycleItems: (MenuItem | undefined)[] = [
       makeTab('Agent Command Center', [platformGroup('Docs', 'Agent Command Center')]),
       makeTab('Protect', [platformGroup('Docs', 'Protect')]),
       makeTab('Prompts', [platformGroup('Docs', 'Prompt')]),
+      // Skills are versioned instructions and files agents fetch by label, served like prompts.
+      makeTab('Skills', [platformGroup('Docs', 'Skills')]),
     ],
   }),
   makeItem({
@@ -2298,6 +2318,8 @@ const productItems: (MenuItem | undefined)[] = [
       makeTab('Quickstarts', [platformGroup('Cookbooks', 'Get Started', { as: 'Quickstarts' })]),
       makeTab('Use cases', [platformGroup('Cookbooks', 'Use Cases')]),
       makeTab('Platform', [platformGroup('Cookbooks', 'Platform')]),
+      makeTab('Environments', [platformGroup('Cookbooks', 'Environments')]),
+      makeTab('Case studies', [platformGroup('Cookbooks', 'Case Studies')]),
     ],
   }),
 ];
