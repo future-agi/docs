@@ -42,7 +42,7 @@ def _replay(tmp_path, monkeypatch, *extra_env: str) -> dict:
     tap = ThreadingHTTPServer(("127.0.0.1", 0), wire_tap.make_handler(str(out), None, False))
     threading.Thread(target=tap.serve_forever, daemon=True).start()
     port, name = _free_port(), f"{os.environ.get('COLLECTOR_NAME', 'restate-otelcol-test')}-{uuid.uuid4().hex[:6]}"
-    env = ["-e", f"FI_TRACES_URL=http://host.docker.internal:{tap.server_address[1]}/tracer/v1/traces",
+    env = ["-e", f"FI_COLLECTOR_TRACES_ENDPOINT=http://host.docker.internal:{tap.server_address[1]}/tracer/v1/traces",
            "-e", "FI_PROJECT_NAME=fixture-project"]
     for e in extra_env:
         env += ["-e", e]

@@ -18,6 +18,7 @@ import { LANGS } from '../../../src/lib/reference/load.mjs';
 import { describeNameReport, mapPackageNames, mapPackageNamesDeep, newNameReport, readWorkspaceDirs } from '../../omega/lib/npm-names.mjs';
 import { packageNameContext } from '../../omega/lib/npm-context.mjs';
 import { sha256 } from '../lib/model.mjs';
+import { deniedTextIn } from '../lib/denied-text.mjs';
 import { npmHeadingAliases } from './npm-headings.mjs';
 import { unpublishedImportNotices } from './npm-imports.mjs';
 import { OMEGA_INDEX, OMEGA_REPO, isOmegaShard, readOmegaIndex, readOmegaShards, short } from './drift.mjs';
@@ -225,6 +226,8 @@ export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, check 
     const extracted = collectExtracted(join(tmp, 'out'), LANGS, names, { workspaceDirs: readWorkspaceDirs(omegaDir) });
     for (const [f, { shard }] of extracted.files) {
       if (shard.source.commit !== info.commit) throw new Error(`${f} records commit ${short(shard.source.commit)}, but the checkout is at ${short(info.commit)}`);
+      const denied = deniedTextIn(shard);
+      if (denied.length) throw new Error(`${f} carries text the reference must not publish (scripts/reference/lib/denied-text.mjs): ${denied.join('; ')}`);
     }
     const plan = planOmega({ dataDir, extracted, skipped, info });
     const diff = diffPlan(dataDir, plan);

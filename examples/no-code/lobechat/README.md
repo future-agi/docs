@@ -24,7 +24,7 @@ The docs page is `src/pages/docs/integrations/no-code/lobechat.mdx`.
 python3 -m venv .venv && .venv/bin/pip install -r requirements-test.txt
 .venv/bin/python -m pytest -q tests            # needs Docker for test_collector_live.py
 
-export FI_API_KEY=... FI_SECRET_KEY=... FI_TRACES_URL=http://host.docker.internal:4318/v1/traces
+export FI_API_KEY=... FI_SECRET_KEY=... FI_COLLECTOR_TRACES_ENDPOINT=http://host.docker.internal:4318/v1/traces
 export TEST_LLM_BASE_URL=http://host.docker.internal:<port>/v1 TEST_LLM_API_KEY=... TEST_LLM_MODEL=<model>
 PYTHON=.venv/bin/python ./run_e2e.sh           # LOBEHUB_VERSION=2.2.18 for the older release
 ```

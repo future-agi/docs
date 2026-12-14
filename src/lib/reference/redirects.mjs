@@ -13,6 +13,27 @@ import { getModel, resolveDataDir } from './load.mjs';
 import { routeOf } from './model.mjs';
 import { legacyRoutes } from './routes.mjs';
 
+/**
+ * Symbol pages that were published from a non-public Omega commit for symbols Omega withdrew
+ * (OME-2569). Each id's old route redirects to its package page, so a cached or bookmarked link
+ * lands on the package instead of a 404, and the stub (noindex) leaves the sitemap.
+ */
+export const WITHDRAWN_SYMBOL_IDS = [
+  'typescript:omega-core/index/ANTHROPIC_OAUTH_BETA_HEADER',
+  'typescript:omega-core/index/ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK',
+];
+
+/** { oldRoute: packageRoute } for each withdrawn id whose package is in the model and that the model no longer has. */
+export function withdrawnSymbolRedirects(model) {
+  const map = {};
+  for (const id of WITHDRAWN_SYMBOL_IDS) {
+    if (model.symbols.has(id)) continue;
+    const pkg = [...model.packages.values()].find((e) => id.startsWith(`${e.pkg.id}/`));
+    if (pkg) map[routeOf(id)] = pkg.route;
+  }
+  return map;
+}
+
 /** '/a/{id}/' and '/a/:id' and '/a/<id>' compare equal; trailing slash ignored. */
 export const normPath = (p) => String(p).replace(/\{[^}]*\}|:[A-Za-z_]+|<[^>]*>/g, '{}').replace(/\/+$/, '').toLowerCase();
 
@@ -62,6 +83,7 @@ export function referenceRedirects(opts = {}) {
   for (const e of model.packages.values()) if (e.pkg.language === 'typescript') map[`/reference/javascript/${e.pkg.slug}`] = e.route;
   for (const e of model.packages.values()) for (const f of e.pkg.formerSlugs || []) map[`/reference/${e.pkg.language}/${f}`] = e.route;
   for (const [from, to] of legacyRoutes(model)) map[from] = to;
+  Object.assign(map, withdrawnSymbolRedirects(model));
   Object.assign(map, matchOperations(model, oldApiPages()).map);
   return map;
 }
