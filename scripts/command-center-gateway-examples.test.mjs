@@ -113,11 +113,14 @@ test("command-center Python examples use fi.gateway from futureagi, not the stan
   assert.deepEqual(offenders, [], `pages still teach the standalone agentcc package:\n${offenders.join("\n")}`);
 });
 
-test("connect-your-agent does not promise a working Ruby install command", () => {
+test("connect-your-agent describes the Ruby install from a traceAI checkout", () => {
   const src = readFileSync(
     new URL("../src/pages/docs/environments/guides/connect-your-agent.mdx", import.meta.url),
     "utf8",
   );
-  assert.ok(!/Java, Go, \.NET or Ruby\. Pick your language tab/.test(src));
-  assert.match(src, /Ruby auto-tracing is not yet available/);
+  assert.match(src, /Java, Go, \.NET or Ruby\./);
+  assert.match(src, /gem 'traceai-auto', path: '\/path\/to\/traceAI\/ruby', require: false/);
+  assert.match(src, /isn't on RubyGems yet/);
+  assert.ok(!/does not work yet/.test(src));
+  assert.ok(!/manual OpenTelemetry OTLP\/HTTP export instead/.test(src));
 });
