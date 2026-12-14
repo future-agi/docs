@@ -1585,6 +1585,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
         group: 'API Reference',
         items: [
           { title: 'API Reference', href: '/docs/api' },
+          { title: 'Connector catalog and OAuth clients', href: '/docs/api/connector-catalog' },
           {
             title: 'Health',
             items: [
