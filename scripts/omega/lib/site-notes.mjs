@@ -104,6 +104,69 @@ const NOTES = [
     replace: '| `public-links` | A page links into the repository while it is private |',
     with: '| `public-links` | A page links into an unconfigured or private repository |'
   },
+  // Built-in model list pricing in v1.0.1 covers mainstream Vertex, OpenAI, Anthropic, Gemini, DeepSeek, and OpenRouter models
+  {
+    slug: 'components/models-and-providers',
+    optional: true,
+    replace:
+      "// Your vendor's price per million tokens. Omega has built-in prices only for Vertex AI, so a\n" +
+      "// budget on any other vendor needs this entry. A price above the real one makes the cap stricter.",
+    with:
+      "// Your vendor's price per million tokens. Omega includes built-in prices for mainstream\n" +
+      "// Vertex, OpenAI (including openai:gpt-4o-mini), Anthropic, Gemini, DeepSeek, and OpenRouter\n" +
+      "// models; passing priceTable overrides them, and a higher rate makes the cap stricter."
+  },
+  {
+    slug: 'components/models-and-providers',
+    optional: true,
+    replace:
+      "1. At most 5 US cents for the run, priced from the entry for the provider's id. Without that entry, the budget refuses the first call before it is sent.",
+    with:
+      "1. At most 5 US cents for the run, priced from the `priceTable` entry for the provider's id (when you pass `priceTable`, it overrides built-in list prices and refuses any model missing from your table before dispatch; without `priceTable`, Omega uses built-in prices for covered models such as `openai:gpt-4o-mini` and refuses only unpriced models)."
+  },
+  {
+    slug: 'components/models-and-providers',
+    optional: true,
+    replace:
+      "- A budget prices each call by the provider's id, so a paid provider needs a `priceTable` entry. With no `priceTable`, built-in prices cover `vertex:gemini-3.5-flash` (any location) and `vertex-maas:zai-org/glm-5-maas` (global only).",
+    with:
+      "- A budget prices each call by the provider's id. With no `priceTable`, built-in prices cover `vertex:gemini-3.5-flash`, `vertex:gemini-4`, `vertex-maas:zai-org/glm-5-maas` (global only), and mainstream OpenAI (including `openai:gpt-4o-mini`), Anthropic, Google Gemini API, DeepSeek, and OpenRouter models; any unpriced or custom model needs a `priceTable` entry, and an explicit `priceTable` replaces the built-in table."
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace:
+      "// Your vendor's price per million tokens. Omega has built-in prices only for Vertex AI, so a\n" +
+      "// budget on any other vendor needs this entry. A price above the real one makes the cap stricter.",
+    with:
+      "// Your vendor's price per million tokens. Omega includes built-in prices for mainstream\n" +
+      "// Vertex, OpenAI (including openai:gpt-4o-mini), Anthropic, Gemini, DeepSeek, and OpenRouter\n" +
+      "// models; passing priceTable overrides them, and a higher rate makes the cap stricter."
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace:
+      "Built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service (`packages/core/src/spend-budget.ts:107-108`, `packages/core/src/model-list-prices.ts:119-126`).",
+    with:
+      "Built-in prices cover Vertex AI (`vertex:gemini-3.5-flash`, `vertex:gemini-4`, and global `vertex-maas:zai-org/glm-5-maas`) and mainstream OpenAI (including `openai:gpt-4o-mini`), Anthropic, Google Gemini API, DeepSeek, and OpenRouter models (`packages/core/src/spend-budget.ts:107-127`, `packages/core/src/model-list-prices.ts:81,112-230`)."
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace:
+      "Omega's built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service (`vertex-maas:zai-org/glm-5-maas`), so every other model needs an entry.",
+    with:
+      "Omega's built-in prices cover Vertex AI (`vertex:gemini-3.5-flash`, `vertex:gemini-4`, and global `vertex-maas:zai-org/glm-5-maas`) and mainstream OpenAI (including `openai:gpt-4o-mini`), Anthropic, Google Gemini API, DeepSeek, and OpenRouter models, so only unpriced or custom models need an entry when `priceTable` is omitted."
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace:
+      "- A budget on a vendor model needs a price table, because Omega ships prices only for Vertex AI.",
+    with:
+      "- A budget on an unlisted/custom model (or when using a custom `priceTable`) needs a `priceTable` entry; mainstream Vertex, OpenAI (including `openai:gpt-4o-mini`), Anthropic, Gemini, DeepSeek, and OpenRouter models have built-in list prices."
+  },
   // Avoid unbalanced inner backtick inside double-backtick span in prose parser
   {
     slug: 'help/upgrading',
