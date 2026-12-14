@@ -530,21 +530,21 @@ const NOTES = [
       ''
     ].join('\n')
   },
-  // OME-2531: cookbook/04-openai-compatible-endpoint bare `omega eval` in checkout context
+  // cookbook/04-openai-compatible-endpoint bare `omega eval` in checkout context
   {
     slug: 'cookbook/04-openai-compatible-endpoint',
     optional: true,
     replace: '```bash\nomega eval --spec omega.agent.json --suite omega.eval.json \\\n  --provider chat-completions --base-url http://127.0.0.1:11434/v1 --model qwen2.5:7b-instruct --provider-id local-llm\n```',
     with: 'Here `omega` is `node packages/cli/dist/index.js` from your checkout (or `omega` if installed globally via `npm i -g @future-agi/omega`):\n\n```bash\nnode packages/cli/dist/index.js eval --spec omega.agent.json --suite omega.eval.json \\\n  --provider chat-completions --base-url http://127.0.0.1:11434/v1 --model qwen2.5:7b-instruct --provider-id local-llm\n```'
   },
-  // OME-1730 AC6: Tenancy 5-ID tuple clarification on concepts/tenancy-and-identity
+  // Tenancy 5-ID tuple clarification on concepts/tenancy-and-identity
   {
     slug: 'concepts/tenancy-and-identity',
     optional: true,
     replace: '| `userId` | Recall of `user`-scoped records, which must carry the same owner. It also reaches tools and traces, and is the owner on the automatic conversation writes | No `user` record is recalled |',
     with: '| `userId` | Recall of `user`-scoped records, which must carry the same `ownerId` (`TENANT_SCHEMA` uses the 5-ID tuple `orgId`, `workspaceId`, `agentId`, `ownerId`, `sessionId`, where `ownerId` maps to the run\'s `userId`). It also reaches tools and traces, and is the owner on the automatic conversation writes | No `user` record is recalled |'
   },
-  // OME-1740 Item 1: retry-event-workflow-steps self-contained definition + public run command
+  // retry-event-workflow-steps self-contained definition + public run command
   {
     slug: 'how-to/workflows/retry-event-workflow-steps',
     optional: true,
@@ -557,21 +557,21 @@ const NOTES = [
     replace: 'The example above is a test in the repository. Run it with the rest of the retry tests:\n\n```bash\ncd packages/core && npx vitest run src/event-workflow-retry.test.ts\n```',
     with: 'Save the snippet as `retry-workflow.ts` in a project with `@future-agi/omega-core` installed and run it directly:\n\n```bash\nnode --import tsx retry-workflow.ts\n```\n\nIn a source checkout of `future-agi/omega`, you can also run the package retry suite with `pnpm --filter @future-agi/omega-core test`.'
   },
-  // OME-1740 Item 1: run-an-event-driven-workflow-human-input standalone snippet (do not embed event-workflow.test.ts)
+  // run-an-event-driven-workflow-human-input standalone snippet (do not embed event-workflow.test.ts)
   {
     slug: 'how-to/workflows/run-an-event-driven-workflow-human-input',
     optional: true,
     replace: 'Import the workflow helpers from `@future-agi/omega-core` before running the excerpt:\n\n```ts\nimport {\n  createEventWorkflow,\n  humanResponseEvent,\n  inputRequiredEvent,\n  workflowEvent\n} from "@future-agi/omega-core";\n```\n\n<CodeBlock title={"packages/core/src/event-workflow.test.ts"} language="ts">\n\n```ts title="packages/core/src/event-workflow.test.ts#L730-L751"\n    const startEv = workflowEvent({ name: "start" });\n    const doneEv = workflowEvent<string>({ name: "done" });\n    let report = "";\n\n    const workflow = createEventWorkflow();\n    workflow.handle([startEv], async (ctx) => {\n      const answer = await ctx.waitForEvent(humanResponseEvent, {\n        waiterEvent: inputRequiredEvent.with({ prompt: "Which name should the report use?", waiterId: "q1" }),\n        waiterId: "q1",\n        timeoutMs: 60_000\n      });\n      return doneEv.with(`Report for ${answer.data.response}`);\n    });\n\n    const run = workflow.createRun();\n    run.sendEvent(startEv.with());\n    for await (const event of run.stream.until(doneEv)) {\n      if (inputRequiredEvent.include(event)) {\n        run.sendEvent(humanResponseEvent.with({ response: "Ada", waiterId: event.data.waiterId ?? "q1" }));\n      }\n      if (doneEv.include(event)) report = event.data;\n    }\n```\n\n</CodeBlock>',
     with: '<CodeBlock title={"human-input-workflow.ts"} language="ts">\n\n```ts title="human-input-workflow.ts"\nimport {\n  createEventWorkflow,\n  humanResponseEvent,\n  inputRequiredEvent,\n  workflowEvent,\n} from "@future-agi/omega-core";\n\nconst startEv = workflowEvent({ name: "start" });\nconst doneEv = workflowEvent<string>({ name: "done" });\nlet report = "";\n\nconst workflow = createEventWorkflow();\nworkflow.handle([startEv], async (ctx) => {\n  const answer = await ctx.waitForEvent(humanResponseEvent, {\n    waiterEvent: inputRequiredEvent.with({\n      prompt: "Which name should the report use?",\n      waiterId: "q1",\n    }),\n    waiterId: "q1",\n    timeoutMs: 60_000,\n  });\n  return doneEv.with(`Report for ${answer.data.response}`);\n});\n\nconst run = workflow.createRun();\nrun.sendEvent(startEv.with());\nfor await (const event of run.stream.until(doneEv)) {\n  if (inputRequiredEvent.include(event)) {\n    run.sendEvent(\n      humanResponseEvent.with({ response: "Ada", waiterId: event.data.waiterId ?? "q1" }),\n    );\n  }\n  if (doneEv.include(event)) report = event.data;\n}\nconsole.log(report);\n```\n\n</CodeBlock>\n\nSave the snippet as `human-input-workflow.ts` with `@future-agi/omega-core` installed and run `node --import tsx human-input-workflow.ts`.'
   },
-  // OME-1740 Item 6: trace-your-own-functions link Python in-process tracing page
+  // trace-your-own-functions link Python in-process tracing page
   {
     slug: 'how-to/observability/trace-your-own-functions',
     optional: true,
     replace: "- Python has no in-process tracing: `omega_client` reads a deployed agent's runs and does not run code of its own.",
     with: '- For Python in-process tracing (`set_trace_sink`, `trace_sink`, `FileTraceSink`), see [Trace your own Python functions](/docs/omega/how-to/observability/trace-your-own-python-functions).'
   },
-  // OME-2162 HOW-08: keep-evaluators-in-a-registry & read-a-trace-as-a-tree use pnpm exec omega serve + note
+  // keep-evaluators-in-a-registry & read-a-trace-as-a-tree use pnpm exec omega serve + note
   {
     slug: 'how-to/deploy/keep-evaluators-in-a-registry',
     optional: true,
@@ -590,7 +590,7 @@ const NOTES = [
     ],
     with: 'Use the workspace checkout CLI (`pnpm exec omega`, or `node packages/cli/dist/index.js`); a globally npm-installed `omega` cannot load checkout-relative workspace examples:\n\n```bash\npnpm exec omega serve --project examples/docs/deploy/omega-deploy/support-bot \\\n  --token-file .omega/token --create-token-file --store .omega/runs.sqlite\n```'
   },
-  // OME-2162 HOW-09: Checkout-only notes naming @omega/computer-use-provider and @omega/agent-server
+  // Checkout-only notes naming @omega/computer-use-provider and @omega/agent-server
   ...['how-to/tools/hand-the-desktop-to-a-person', 'how-to/tools/review-a-computer-session', 'how-to/tools/replay-a-computer-session'].map((slug) => ({
     slug,
     optional: true,
@@ -617,14 +617,14 @@ const NOTES = [
       ''
     ].join('\n')
   })),
-  // OME-2162 HOW-10: trace-your-own-python-functions PyPI install
+  // trace-your-own-python-functions PyPI install
   {
     slug: 'how-to/observability/trace-your-own-python-functions',
     optional: true,
     replace: '- Python 3.10 or newer with `omega_client` importable. From a checkout, create a virtual environment (`python3 -m venv .venv`) and run `.venv/bin/python -m pip install ./sdks/python/omega_client` ([Connect from Python](/docs/omega/deploy/connect-from-python)). For an offline install, use the commands below instead.',
     with: '- Python 3.10 or newer with `omega-client` installed from PyPI (`python3 -m venv .venv && .venv/bin/python -m pip install omega-client`; see [Connect from Python](/docs/omega/deploy/connect-from-python)).'
   },
-  // OME-1738: chat/slash-commands restore pickModelOrAskForKey App.tsx:2090-2104 at 8344da3f
+  // chat/slash-commands restore pickModelOrAskForKey App.tsx:2090-2104 at 8344da3f
   {
     slug: 'help/upgrading',
     optional: true,

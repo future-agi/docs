@@ -85,7 +85,7 @@ export const apiNavigation: ApiNavGroup[] = [
       {
         "title": "Edit agent definition",
         "href": "/docs/api/agent-definitions/editagentdefinition",
-        "method": "PATCH"
+        "method": "PUT"
       },
       {
         "title": "Delete agent definition",

@@ -57,8 +57,27 @@ function unlistedRoutes() {
   return out;
 }
 
+/**
+ * A redirect key can share its path with a real page, which then wins the route
+ * (e.g. /docs/sdk/tracing). Such a page stays in the sitemap, unless its file is
+ * an .astro file that only redirects.
+ */
+function isPageFile(route) {
+  const base = `./src/pages${route === '/' ? '' : decodeURIComponent(route)}`;
+  return ['.mdx', '.md', '.astro', '/index.mdx', '/index.md', '/index.astro'].some((ext) => {
+    const file = new URL(`${base}${ext}`, import.meta.url);
+    if (!fs.existsSync(file)) return false;
+    return !ext.endsWith('.astro') || !/\bAstro\.redirect\(/.test(fs.readFileSync(file, 'utf8'));
+  });
+}
+
+const normalizeRoute = (p) => p.replace(/\/+$/, '') || '/';
+
 /** Sitemap URLs that are not pages to index: redirect stubs and unlisted pages. */
-const notInSitemap = new Set([...Object.keys(redirectMap), ...unlistedRoutes()].map((p) => p.replace(/\/+$/, '') || '/'));
+const notInSitemap = new Set([
+  ...Object.keys(redirectMap).map(normalizeRoute).filter((p) => !isPageFile(p)),
+  ...[...unlistedRoutes()].map(normalizeRoute),
+]);
 
 // https://astro.build/config
 export default defineConfig({

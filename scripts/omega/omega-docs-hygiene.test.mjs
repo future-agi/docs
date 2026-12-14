@@ -133,10 +133,11 @@ test('help, contributing, and showcases no longer claim the Omega repository is 
   }
 });
 
-test('checkout-captioned first-agent cookbook fence uses workspace imports and deploy pages keep real checkout specifiers', () => {
+test('first-agent cookbook fence imports the published npm package and deploy pages keep real checkout specifiers', () => {
   const firstAgent = fs.readFileSync(path.join(OMEGA_DIR, 'cookbook/01-first-agent.mdx'), 'utf8');
-  assert.ok(firstAgent.includes('import { runAgent, tool } from "@omega/core";'), '01-first-agent checkout fence imports @omega/core');
-  assert.ok(firstAgent.includes('import { lastToolOutputs, liveOrScripted } from "@omega/core/testing";'), '01-first-agent checkout fence imports @omega/core/testing');
+  assert.ok(firstAgent.includes('import { runAgent, tool } from "@future-agi/omega-core";'), '01-first-agent fence imports @future-agi/omega-core');
+  assert.ok(firstAgent.includes('import { lastToolOutputs, liveOrScripted } from "@future-agi/omega-core/testing";'), '01-first-agent fence imports @future-agi/omega-core/testing');
+  assert.doesNotMatch(firstAgent, /@omega\/core\b/, '01-first-agent must not serve the third-party-held @omega/core name');
   for (const rel of ['deploy/custom-auth.mdx', 'deploy/slack-channel.mdx', 'deploy/frameworks/langgraph.mdx']) {
     const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
     assert.doesNotMatch(text, /\bfrom `packages\/(?:agent-server|studio-adapter-bridge)(?:\/postgres-provision)?`/, `${rel}: must not import from bare repo directory`);
@@ -169,19 +170,23 @@ test('tool pages do not mention undefined managed connectors and production cook
   assert.doesNotMatch(devops, /app\.futureagi\.com\/omega\/api|OMEGA_PLATFORM_FA_URL/, 'autonomous-devops-incident-responder must use OMEGA_CONSOLE_URL');
 });
 
-test('all checkout-captioned examples/cookbook fences use @omega/* workspace imports', () => {
+test('examples/cookbook fences import published Omega packages by their npm names, never @omega/*', () => {
+  // @omega/* is held by a third party on npm (npm-distribution.json thirdPartyHeld): a reader who
+  // copies `from "@omega/core"` and installs it could get someone else's package.
+  const published = new Set([distribution.ship.cli, ...distribution.ship.libraries]);
   const offenders = [];
   for (const file of walkMdx(OMEGA_DIR)) {
     const rel = path.relative(OMEGA_DIR, file);
     const text = fs.readFileSync(file, 'utf8');
     for (const m of text.matchAll(/^```[^\n]*title="examples\/cookbook\/[^"]+"[^\n]*\n([\s\S]*?)\n```$/gm)) {
-      if (/(?:from|import|require)[^\n]*['"]@future-agi\/omega/.test(m[1])) {
-        offenders.push(rel);
+      const hit = [...m[1].matchAll(/(?:from|import|require\()\s*['"](@omega\/[a-z0-9-]+)/g)].find((x) => published.has(x[1]));
+      if (hit) {
+        offenders.push(`${rel} (${hit[1]})`);
         break;
       }
     }
   }
-  assert.deepEqual(offenders, [], `checkout-captioned cookbook fences still use @future-agi/omega*: ${offenders.join(', ')}`);
+  assert.deepEqual(offenders, [], `examples/cookbook fences still import published packages as @omega/*: ${offenders.join(', ')}`);
 });
 
 test('no generated Omega page or navigation links to moving blob/main/', () => {
