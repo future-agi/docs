@@ -31,7 +31,9 @@ export const PUBLISHED_FAGI_SUBCOMMANDS = new Set([
 ]);
 
 export const UPCOMING_FAGI_SUBCOMMANDS = new Set(['settings', 'agents', 'github']);
-const UPCOMING_FAGI_NOTICE_RE = /Upcoming CLI release|not in published|not included in|later CLI release|not shipped in[^\n]*0\.3\.1/i;
+const UPCOMING_FAGI_NOTICE_RE = /Upcoming CLI release|not in published|not included in|later (?:`?@future-agi\/cli`? |CLI )release|not shipped in[^\n]*0\.3\.1/i;
+// A prose line that itself says the command is not available (e.g. "`fagi deploy` is not part of `fagi`").
+const LINE_UNAVAILABLE_FAGI_RE = /\bupcoming\b|not present in|not part of `?fagi`?/i;
 
 export const POLICY_RULES = [
   {
@@ -90,10 +92,14 @@ export function lintDocsPolicies(rootDir = ROOT) {
     const content = fs.readFileSync(file, 'utf8');
     const lines = content.split('\n');
     const hasUpcomingNotice = UPCOMING_FAGI_NOTICE_RE.test(content);
+    // Prose mentions of upcoming commands need the notice on the same line or above it, so a reader
+    // sees it first: a footnote further down the page must not cover earlier mentions.
+    let upcomingNoticeSeen = false;
     let inFence = false;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      if (UPCOMING_FAGI_NOTICE_RE.test(line)) upcomingNoticeSeen = true;
 
       for (const rule of POLICY_RULES) {
         if (rule.pattern.test(line)) {
@@ -150,20 +156,26 @@ export function lintDocsPolicies(rootDir = ROOT) {
         continue;
       }
 
-      if (inFence) {
-        const matches = line.matchAll(/(?:^|[\s|`'"])fagi\s+([a-z][a-z0-9-]*)/g);
-        for (const m of matches) {
-          const subcmd = m[1];
-          if (PUBLISHED_FAGI_SUBCOMMANDS.has(subcmd)) continue;
+      // Code fences: any `fagi <cmd>` token. Prose: inline code spans that start with `fagi <cmd>`.
+      const matches = inFence
+        ? line.matchAll(/(?:^|[\s|`'"])fagi\s+([a-z][a-z0-9-]*)/g)
+        : line.matchAll(/`fagi\s+([a-z][a-z0-9-]*)[^`]*`/g);
+      for (const m of matches) {
+        const subcmd = m[1];
+        if (PUBLISHED_FAGI_SUBCOMMANDS.has(subcmd)) continue;
+        if (inFence) {
           if (UPCOMING_FAGI_SUBCOMMANDS.has(subcmd) && hasUpcomingNotice) continue;
-          violations.push({
-            rule: 'unverified-fagi-cli-command',
-            file: rel,
-            line: i + 1,
-            snippet: line.trim().slice(0, 140),
-            message: `\`fagi ${subcmd}\` is not in published @future-agi/cli 0.3.1 (mark upcoming commands explicitly or use the supported CLI).`,
-          });
+        } else {
+          if (UPCOMING_FAGI_NOTICE_RE.test(line) || LINE_UNAVAILABLE_FAGI_RE.test(line)) continue;
+          if (UPCOMING_FAGI_SUBCOMMANDS.has(subcmd) && upcomingNoticeSeen) continue;
         }
+        violations.push({
+          rule: 'unverified-fagi-cli-command',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: `\`fagi ${subcmd}\` is not in published @future-agi/cli 0.3.1 (mark upcoming commands explicitly or use the supported CLI).`,
+        });
       }
     }
   }
