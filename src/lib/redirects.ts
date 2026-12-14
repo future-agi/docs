@@ -30,6 +30,8 @@ export const redirectMap: Record<string, string> = {
   '/docs/prototype/features/evals': '/docs/evaluation/builtin',
   '/docs/prototype/features/choose-winner': '/docs/evaluation',
   '/docs/cookbook/quickstart/prototype-llm-app': '/docs/cookbook/quickstart/experimentation-compare-prompts',
+  // Falcon AI cookbook slug renamed to match the golden-dataset terminology
+  '/docs/cookbook/falcon-ai/eval-datasets-from-traces': '/docs/cookbook/falcon-ai/golden-datasets-from-traces',
   // Error Feed revamp: Concepts/Features replaced by Concepts/Guides/Reference/Troubleshooting.
   // NOTE /docs/error-feed/features/sampling is linked from inside the product
   // (frontend ConfigureProject.jsx), so that redirect must not be removed.
