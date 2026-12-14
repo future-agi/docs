@@ -662,6 +662,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Guides',
             items: [
               { title: 'Chat with Falcon AI', href: '/docs/falcon-ai/guides/chat-with-falcon-ai' },
+              { title: 'Imagine', href: '/docs/falcon-ai/guides/imagine' },
               { title: 'Manage conversations', href: '/docs/falcon-ai/guides/manage-conversations' },
               { title: 'Create a Falcon AI skill', href: '/docs/falcon-ai/guides/create-skill' },
               { title: 'Connect an MCP server', href: '/docs/falcon-ai/guides/connect-mcp-server' },
