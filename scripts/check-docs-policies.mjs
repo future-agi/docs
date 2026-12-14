@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Docs policy linter for billing accuracy, Falcon AI credit rules, deprecated routes,
+// Docs policy linter for billing accuracy, Falcon AI credit rules, deprecated routes, retired eval packages,
 // API key sharing hygiene, published fagi CLI commands, SDK metric counts, MCP catalog drift,
 // retired cookbook UI labels, and unlabelled TrajectDB-vs-competitor benchmark claims (OME-1675).
 import fs from 'node:fs';
@@ -57,11 +57,31 @@ export const POLICY_RULES = [
     message: 'Do not claim 0% markup on Simulate RL environment model usage.',
   },
   {
+    // OME-2164: billing formulas with a markup variable, e.g. (actual_cost_usd * markup), are internal.
+    id: 'public-markup-formula',
+    pattern: /[\w)]\s+\*\s+markup\b|\bmarkup\s+\*\s+[\w(]|\w\*markup\b/i,
+    message: 'Do not publish a billing formula with a markup variable; say what is billed (Falcon AI: AI credits from the model cost of each turn).',
+  },
+  {
     id: 'unsafe-api-key-sharing',
     pattern: /API keys are visible to the \*?\*?Owner\*?\*? role only|ask an owner(?: or admin)? (?:to (?:generate or )?share|for the pair)/i,
     message: 'API keys are personal under Build -> Keys (/dashboard/keys); never tell users to ask an Owner or Admin to share keys.',
   },
 ];
+
+// OME-2164: ai-evaluation, agent-opt and agent-simulate were retired for Agent Learning Kit. Their
+// install lines and the retired TypeScript package may appear only where a reader is migrating away
+// from them: the deprecations page, migration guides and dated release notes. Generated Omega pages
+// are fixed upstream, so they are not checked here.
+const RETIRED_PACKAGE_RE = /pip install\s+(?:-[-\w]+\s+)*['"]?(?:ai-evaluation|agent-opt|agent-simulate)\b|@future-agi\/ai-evaluation\b/;
+
+export function retiredPackageMentionAllowed(rel) {
+  return rel === 'src/pages/docs/deprecations.mdx'
+    || rel === 'src/pages/docs/release-notes.mdx'
+    || rel.startsWith('src/pages/docs/release-notes/')
+    || rel.startsWith('src/pages/docs/omega/')
+    || /\/migrate(?:-[\w-]+)?\.mdx?$/.test(rel);
+}
 
 const COOKBOOK_RETIRED_RULES = [
   {
@@ -162,6 +182,16 @@ export function lintDocsPolicies(rootDir = ROOT) {
           line: i + 1,
           snippet: line.trim().slice(0, 140),
           message: TRAJECTDB_CLAIM_MESSAGES[ruleId],
+        });
+      }
+
+      if (RETIRED_PACKAGE_RE.test(line) && !retiredPackageMentionAllowed(rel)) {
+        violations.push({
+          rule: 'retired-eval-package',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'ai-evaluation, agent-opt and agent-simulate are retired: install agent-learning-kit (Python) or @future-agi/agent-learning-kit (TypeScript). Only the deprecations page, migration guides and release notes may name the old packages.',
         });
       }
 
