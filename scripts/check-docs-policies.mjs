@@ -33,7 +33,7 @@ export const PUBLISHED_FAGI_SUBCOMMANDS = new Set([
 export const UPCOMING_FAGI_SUBCOMMANDS = new Set(['settings', 'agents', 'github']);
 
 const CLAUDE_OAUTH_FORBIDDEN_RE = /\banthropic-oauth\b|Claude\s*\(\s*Pro\s*\/\s*Max\s*\)|Claude\s+Pro\s*(?:\/|&|and|or)\s*Max|login\s+(?:claude|anthropic)\s+--oauth|Continue to Claude Sign-In|omega\s+login\s+(?:claude|anthropic)\s+--oauth|ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK|ANTHROPIC_OAUTH_BETA_HEADER|Claude Code impersonation|ToS gray area|You are Claude Code, Anthropic's official CLI for Claude/i;
-const INTERNAL_TICKET_ID_RE = /\bOME-\d+\b|\b[A-Z0-9_-]+-EVIDENCE-r\d+\.json\b/;
+const INTERNAL_TICKET_ID_RE = /\bOME-\d+\b|\bNEW_WALL\b|\bMeta-W-OPS\b|\b[A-Z0-9_-]+-EVIDENCE-r\d+\.json\b/;
 const ZERO_MARKUP_RE = /\b(?:0%|zero)\s+markup\b/i;
 
 const UPCOMING_FAGI_NOTICE_RE = /Upcoming CLI release|not in published|not included in|later CLI release|not shipped in[^\n]*0\.3\.1/i;
@@ -241,6 +241,32 @@ export function lintDocsPolicies(rootDir = ROOT) {
       }
     }
   }
+  const refDataDir = path.join(rootDir, 'src/data/reference');
+  const walkJson = (dir, out = []) => {
+    if (!fs.existsSync(dir)) return out;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkJson(full, out);
+      else if (entry.name.endsWith('.json')) out.push(full);
+    }
+    return out;
+  };
+  for (const file of walkJson(refDataDir)) {
+    const rel = path.relative(rootDir, file).split(path.sep).join('/');
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      if (CLAUDE_OAUTH_FORBIDDEN_RE.test(lines[i])) {
+        violations.push({
+          rule: 'no-claude-oauth-reference-data',
+          file: rel,
+          line: i + 1,
+          snippet: lines[i].trim().slice(0, 140),
+          message: 'Reference JSON must not advertise Claude Pro/Max OAuth pooling or legacy Anthropic OAuth impersonation helpers.',
+        });
+      }
+    }
+  }
+
   return violations;
 }
 

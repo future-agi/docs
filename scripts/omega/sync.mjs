@@ -46,6 +46,7 @@ import { pinPublicRepositoryToCommit, publicBlob, publicRepositorySetting, rewri
 import { createProvenance, sourceFences } from './lib/provenance.mjs';
 import { ASSETS_DIR, PAGES_DIR, planRoutes } from './lib/routes.mjs';
 import { retainedSitePages, addRetainedNavigation, siteOwnedSlugs } from './lib/site-policy.mjs';
+import { checkSiteDrift } from './lib/site-drift.mjs';
 import { applySiteNotes, normalizeFrontmatterProse, structureCheck } from './lib/site-notes.mjs';
 import { dropLeadParagraph, redactLocalPaths, twinBody } from './lib/twin.mjs';
 
@@ -419,6 +420,10 @@ async function main() {
     }
     if (staleV1Footers.length > 0) {
       throw new Error(`Omega pages still carry stale "at release v1.0.0" footer: ${staleV1Footers.slice(0, 10).join(', ')}`);
+    }
+    const driftErrors = checkSiteDrift({ omegaDir, stagedOmegaDir, policyJson });
+    if (driftErrors.length > 0) {
+      throw new Error(`Omega site-policy / citation drift check failed (${driftErrors.length}):\n  ${driftErrors.slice(0, 20).join('\n  ')}`);
     }
 
     const diff = await compareOutput(stage, root, OWNED, LOCK_FILE);

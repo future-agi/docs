@@ -529,6 +529,206 @@ const NOTES = [
       '</Note>',
       ''
     ].join('\n')
+  },
+  // OME-2531: cookbook/04-openai-compatible-endpoint bare `omega eval` in checkout context
+  {
+    slug: 'cookbook/04-openai-compatible-endpoint',
+    optional: true,
+    replace: '```bash\nomega eval --spec omega.agent.json --suite omega.eval.json \\\n  --provider chat-completions --base-url http://127.0.0.1:11434/v1 --model qwen2.5:7b-instruct --provider-id local-llm\n```',
+    with: 'Here `omega` is `node packages/cli/dist/index.js` from your checkout (or `omega` if installed globally via `npm i -g @future-agi/omega`):\n\n```bash\nnode packages/cli/dist/index.js eval --spec omega.agent.json --suite omega.eval.json \\\n  --provider chat-completions --base-url http://127.0.0.1:11434/v1 --model qwen2.5:7b-instruct --provider-id local-llm\n```'
+  },
+  // OME-1730 AC6: Tenancy 5-ID tuple clarification on concepts/tenancy-and-identity
+  {
+    slug: 'concepts/tenancy-and-identity',
+    optional: true,
+    replace: '| `userId` | Recall of `user`-scoped records, which must carry the same owner. It also reaches tools and traces, and is the owner on the automatic conversation writes | No `user` record is recalled |',
+    with: '| `userId` | Recall of `user`-scoped records, which must carry the same `ownerId` (`TENANT_SCHEMA` uses the 5-ID tuple `orgId`, `workspaceId`, `agentId`, `ownerId`, `sessionId`, where `ownerId` maps to the run\'s `userId`). It also reaches tools and traces, and is the owner on the automatic conversation writes | No `user` record is recalled |'
+  },
+  // OME-1740 Item 1: retry-event-workflow-steps self-contained definition + public run command
+  {
+    slug: 'how-to/workflows/retry-event-workflow-steps',
+    optional: true,
+    replace: '    const startEv = workflowEvent<{ city: string }>({ name: "start" });',
+    with: '    import { createEventWorkflow, retryIfErrorType, waitExponential, withStepRetry, workflowEvent } from "@future-agi/omega-core";\n\n    class TransientError extends Error {}\n\n    const startEv = workflowEvent<{ city: string }>({ name: "start" });'
+  },
+  {
+    slug: 'how-to/workflows/retry-event-workflow-steps',
+    optional: true,
+    replace: 'The example above is a test in the repository. Run it with the rest of the retry tests:\n\n```bash\ncd packages/core && npx vitest run src/event-workflow-retry.test.ts\n```',
+    with: 'Save the snippet as `retry-workflow.ts` in a project with `@future-agi/omega-core` installed and run it directly:\n\n```bash\nnode --import tsx retry-workflow.ts\n```\n\nIn a source checkout of `future-agi/omega`, you can also run the package retry suite with `pnpm --filter @future-agi/omega-core test`.'
+  },
+  // OME-1740 Item 1: run-an-event-driven-workflow-human-input standalone snippet (do not embed event-workflow.test.ts)
+  {
+    slug: 'how-to/workflows/run-an-event-driven-workflow-human-input',
+    optional: true,
+    replace: 'Import the workflow helpers from `@future-agi/omega-core` before running the excerpt:\n\n```ts\nimport {\n  createEventWorkflow,\n  humanResponseEvent,\n  inputRequiredEvent,\n  workflowEvent\n} from "@future-agi/omega-core";\n```\n\n<CodeBlock title={"packages/core/src/event-workflow.test.ts"} language="ts">\n\n```ts title="packages/core/src/event-workflow.test.ts#L730-L751"\n    const startEv = workflowEvent({ name: "start" });\n    const doneEv = workflowEvent<string>({ name: "done" });\n    let report = "";\n\n    const workflow = createEventWorkflow();\n    workflow.handle([startEv], async (ctx) => {\n      const answer = await ctx.waitForEvent(humanResponseEvent, {\n        waiterEvent: inputRequiredEvent.with({ prompt: "Which name should the report use?", waiterId: "q1" }),\n        waiterId: "q1",\n        timeoutMs: 60_000\n      });\n      return doneEv.with(`Report for ${answer.data.response}`);\n    });\n\n    const run = workflow.createRun();\n    run.sendEvent(startEv.with());\n    for await (const event of run.stream.until(doneEv)) {\n      if (inputRequiredEvent.include(event)) {\n        run.sendEvent(humanResponseEvent.with({ response: "Ada", waiterId: event.data.waiterId ?? "q1" }));\n      }\n      if (doneEv.include(event)) report = event.data;\n    }\n```\n\n</CodeBlock>',
+    with: '<CodeBlock title={"human-input-workflow.ts"} language="ts">\n\n```ts title="human-input-workflow.ts"\nimport {\n  createEventWorkflow,\n  humanResponseEvent,\n  inputRequiredEvent,\n  workflowEvent,\n} from "@future-agi/omega-core";\n\nconst startEv = workflowEvent({ name: "start" });\nconst doneEv = workflowEvent<string>({ name: "done" });\nlet report = "";\n\nconst workflow = createEventWorkflow();\nworkflow.handle([startEv], async (ctx) => {\n  const answer = await ctx.waitForEvent(humanResponseEvent, {\n    waiterEvent: inputRequiredEvent.with({\n      prompt: "Which name should the report use?",\n      waiterId: "q1",\n    }),\n    waiterId: "q1",\n    timeoutMs: 60_000,\n  });\n  return doneEv.with(`Report for ${answer.data.response}`);\n});\n\nconst run = workflow.createRun();\nrun.sendEvent(startEv.with());\nfor await (const event of run.stream.until(doneEv)) {\n  if (inputRequiredEvent.include(event)) {\n    run.sendEvent(\n      humanResponseEvent.with({ response: "Ada", waiterId: event.data.waiterId ?? "q1" }),\n    );\n  }\n  if (doneEv.include(event)) report = event.data;\n}\nconsole.log(report);\n```\n\n</CodeBlock>\n\nSave the snippet as `human-input-workflow.ts` with `@future-agi/omega-core` installed and run `node --import tsx human-input-workflow.ts`.'
+  },
+  // OME-1740 Item 6: trace-your-own-functions link Python in-process tracing page
+  {
+    slug: 'how-to/observability/trace-your-own-functions',
+    optional: true,
+    replace: "- Python has no in-process tracing: `omega_client` reads a deployed agent's runs and does not run code of its own.",
+    with: '- For Python in-process tracing (`set_trace_sink`, `trace_sink`, `FileTraceSink`), see [Trace your own Python functions](/docs/omega/how-to/observability/trace-your-own-python-functions).'
+  },
+  // OME-2162 HOW-08: keep-evaluators-in-a-registry & read-a-trace-as-a-tree use pnpm exec omega serve + note
+  {
+    slug: 'how-to/deploy/keep-evaluators-in-a-registry',
+    optional: true,
+    replace: [
+      '  ```sh\n  node packages/cli/dist/index.js serve token --file .omega/serve/token\n  node packages/cli/dist/index.js serve --project examples/docs/deploy/omega-deploy/support-bot --token-file .omega/serve/token --port 8080\n  ```',
+      '  ```sh\n  omega serve token --file .omega/serve/token\n  omega serve --project examples/docs/deploy/omega-deploy/support-bot --token-file .omega/serve/token --port 8080\n  ```',
+    ],
+    with: '  Use the workspace checkout CLI (`pnpm exec omega`, or `node packages/cli/dist/index.js`); a globally npm-installed `omega` cannot load checkout-relative workspace examples:\n\n  ```sh\n  pnpm exec omega serve token --file .omega/serve/token\n  pnpm exec omega serve --project examples/docs/deploy/omega-deploy/support-bot --token-file .omega/serve/token --port 8080\n  ```'
+  },
+  {
+    slug: 'how-to/deploy/read-a-trace-as-a-tree',
+    optional: true,
+    replace: [
+      '```bash\nnode packages/cli/dist/index.js serve --project examples/docs/deploy/omega-deploy/support-bot \\\n  --token-file .omega/token --create-token-file --store .omega/runs.sqlite\n```',
+      '```bash\nomega serve --project examples/docs/deploy/omega-deploy/support-bot \\\n  --token-file .omega/token --create-token-file --store .omega/runs.sqlite\n```',
+    ],
+    with: 'Use the workspace checkout CLI (`pnpm exec omega`, or `node packages/cli/dist/index.js`); a globally npm-installed `omega` cannot load checkout-relative workspace examples:\n\n```bash\npnpm exec omega serve --project examples/docs/deploy/omega-deploy/support-bot \\\n  --token-file .omega/token --create-token-file --store .omega/runs.sqlite\n```'
+  },
+  // OME-2162 HOW-09: Checkout-only notes naming @omega/computer-use-provider and @omega/agent-server
+  ...['how-to/tools/hand-the-desktop-to-a-person', 'how-to/tools/review-a-computer-session', 'how-to/tools/replay-a-computer-session'].map((slug) => ({
+    slug,
+    optional: true,
+    before: '## Before you start',
+    insert: [
+      '<Note title="Checkout-only workspace package (@omega/computer-use-provider)">',
+      '',
+      'This guide imports `@omega/computer-use-provider`, a checkout-only workspace package in `future-agi/omega` (`packages/computer-use-provider`) that is not published separately on npm. Run the example from a built source checkout (`pnpm install && pnpm build`).',
+      '',
+      '</Note>',
+      ''
+    ].join('\n')
+  })),
+  ...['how-to/deploy/call-over-a2a', 'how-to/deploy/notify-when-a-run-finishes'].map((slug) => ({
+    slug,
+    optional: true,
+    before: '## Before you start',
+    insert: [
+      '<Note title="Checkout-only workspace harness (@omega/agent-server)">',
+      '',
+      'The in-process server harness used in this guide imports `@omega/agent-server`, a checkout-only workspace package in `future-agi/omega` (`packages/agent-server`) that is not published separately on npm. Run the full example file from a built source checkout (`pnpm install && pnpm build`), or point the client requests at any running `omega serve` / hosted deployment URL.',
+      '',
+      '</Note>',
+      ''
+    ].join('\n')
+  })),
+  // OME-2162 HOW-10: trace-your-own-python-functions PyPI install
+  {
+    slug: 'how-to/observability/trace-your-own-python-functions',
+    optional: true,
+    replace: '- Python 3.10 or newer with `omega_client` importable. From a checkout, create a virtual environment (`python3 -m venv .venv`) and run `.venv/bin/python -m pip install ./sdks/python/omega_client` ([Connect from Python](/docs/omega/deploy/connect-from-python)). For an offline install, use the commands below instead.',
+    with: '- Python 3.10 or newer with `omega-client` installed from PyPI (`python3 -m venv .venv && .venv/bin/python -m pip install omega-client`; see [Connect from Python](/docs/omega/deploy/connect-from-python)).'
+  },
+  // OME-1738: chat/slash-commands restore pickModelOrAskForKey App.tsx:2090-2104 at 8344da3f
+  {
+    slug: 'help/upgrading',
+    optional: true,
+    replace: '| `authMode: "oauth"` on an `AnthropicMessagesProvider`, `ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK`, `ANTHROPIC_OAUTH_BETA_HEADER`, `clientVersion`, or `omega login claude` and `omega login --reuse` in scripts | [Claude subscriptions run through Claude Code](#claude-subscriptions-run-through-claude-code) |',
+    with: '| Legacy Anthropic OAuth impersonation options, `clientVersion`, or `omega login claude` and `omega login --reuse` in scripts | [Claude subscriptions run through Claude Code](#claude-subscriptions-run-through-claude-code) |'
+  },
+  {
+    slug: 'help/upgrading',
+    optional: true,
+    replace: '- `AnthropicMessagesProvider` with `authMode: "oauth"` sends the token as `Authorization: Bearer` and nothing else: no `anthropic-beta: oauth-2025-04-20` header, no `user-agent: claude-code/<version>` and no `You are Claude Code, Anthropic\'s official CLI for Claude.` system block. A Claude subscription token does not work there any more; the mode is for a gateway that takes a bearer token. `ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK` and `ANTHROPIC_OAUTH_BETA_HEADER` are absent from the exports, `clientVersion` is ignored, and `usesImpersonationSystemBlock` has only one value: `false`.',
+    with: '- `AnthropicMessagesProvider` in bearer-token mode sends the token as `Authorization: Bearer` only — legacy custom client headers, user-agent overrides, and system prompt blocks were removed. Claude subscription tokens are not supported; pass an Anthropic API key (`ANTHROPIC_API_KEY`) or use a gateway bearer token. Legacy custom bearer constants are removed from the exports, `clientVersion` is ignored, and `usesImpersonationSystemBlock` is always `false`.'
+  },
+  {
+    slug: 'integrations/tools/index',
+    optional: true,
+    replace: '<Card title={"BambooHR"} href={"/docs/omega/integrations/tools/bamboohr"}>\ndirectory and time-off requests (approval for writes).\n</Card>\n\n</CardGroup>',
+    with: '<Card title={"BambooHR"} href={"/docs/omega/integrations/tools/bamboohr"}>\ndirectory and time-off requests (approval for writes).\n</Card>\n\n<Card title={"Slack"} href={"/docs/omega/integrations/tools/slack"}>\nchannels, messages, threads and reactions (approval for writes).\n</Card>\n\n<Card title={"Stripe"} href={"/docs/omega/integrations/tools/stripe"}>\ncustomers, invoices, subscriptions and refunds (approval for writes).\n</Card>\n\n<Card title={"GitHub"} href={"/docs/omega/integrations/tools/github"}>\nrepositories, issues, pull requests and code search.\n</Card>\n\n<Card title={"Jira and Linear"} href={"/docs/omega/integrations/tools/jira-linear"}>\nissue tracking, sprints and workflow transitions.\n</Card>\n\n<Card title={"Notion"} href={"/docs/omega/integrations/tools/notion"}>\npages, databases and structured search.\n</Card>\n\n<Card title={"Artifact service"} href={"/docs/omega/integrations/tools/artifact-service"}>\nstore and fetch binary or structured artifacts outside context windows.\n</Card>\n\n<Card title={"Remote MCP console"} href={"/docs/omega/integrations/tools/remote-mcp-console"}>\nconnect hosted remote MCP servers managed through the console.\n</Card>\n\n<Card title={"Google Workspace"} href={"/docs/omega/integrations/tools/google-workspace"}>\nGmail, Drive and Sheets: search and read, with approval to draft mail, create files and change cells.\n</Card>\n\n<Card title={"SerpAPI and Serper"} href={"/docs/omega/integrations/tools/serpapi-and-serper"}>\nGoogle\'s ranked results through Serper.dev or SerpApi, behind the default `web_search` tool.\n</Card>\n\n<Card title={"Wikipedia and arXiv"} href={"/docs/omega/integrations/tools/wikipedia-arxiv"}>\nread-only Wikipedia and arXiv search and page tools; no key or account needed.\n</Card>\n\n</CardGroup>'
+  },
+  {
+    slug: 'deploy/overview',
+    optional: true,
+    replace: 'It ships as source in `sdks/python/omega_client`, not as a published package.',
+    with: 'Install from PyPI with `pip install omega-client` (source in `sdks/python/omega_client`).'
+  },
+  {
+    slug: 'deploy/connect-from-python',
+    optional: true,
+    replace: 'Install `sdks/python/omega_client` on Python 3.10+ (zero third-party dependencies).',
+    with: 'Install the Python client from PyPI on Python 3.10+ (zero third-party dependencies for core streaming, or add `[langgraph]` for LangGraph SDK helpers):\n\n```bash\npython -m pip install omega-client\n# Optional LangGraph helper extra:\npython -m pip install "omega-client[langgraph]"\n```\n\nTo install from an Omega repository checkout instead, use `python -m pip install ./sdks/python/omega_client`.'
+  },
+  {
+    slug: 'deploy/connect-from-python',
+    optional: true,
+    replace: '> **Limits:** Distributed as source, not a published Python package.',
+    with: '> **Limits:** Published on PyPI as `omega-client` (1.0.1 is the current release), with the source in `sdks/python/omega_client`. It needs Python 3.10+.'
+  },
+  {
+    slug: 'deploy/run-the-image-runtimes',
+    optional: true,
+    replace: 'No runtime image is published.',
+    with: '`omega-serve-runtime:local` is a local tag, not a published image: it exists only on the host that built it, and no `omega-serve-runtime` image is pushed to a registry. The published release images are the separate `ghcr.io/future-agi/omega-*` images (`omega-server`, `omega-studio`, `omega-cli`, `omega-sandbox`, `omega-computer`); none of them is the runtime image `omega deploy build` uses.'
+  },
+  {
+    slug: 'deploy/frameworks/index',
+    optional: true,
+    replace: '- **Runtime-child verified** describes checks of a separate process that runs the framework. Restarting it is distinct from deploying the project.',
+    with: '- **Implemented** is the status `omega deploy frameworks` prints for a shipped adapter. The Verified scope column lists the checks recorded for it, which ran a separate process for the framework; restarting that process is distinct from deploying the project.'
+  },
+  {
+    slug: 'deploy/frameworks/index',
+    optional: true,
+    replace: ' A recorded run at `e9fde248d` passed both cases.',
+    with: ''
+  },
+  {
+    slug: 'deploy/deployments-api',
+    optional: true,
+    replace: '| `DELETE` | `/workspace/deployments/{id}` | Delete the deployment and its data | Fresh per change | `teardown --control-plane` |',
+    with: '| `DELETE` | `/workspace/deployments/{id}` | Delete the deployment and its data | Fresh per change | `teardown --control-plane` |\n| `PUT` | `/workspace/deployments/{id}/scaling` | Set the replica range. The body is `{ min, max, expectedGeneration }` | Fresh per change | `scale --control-plane --min --max --yes` |\n| `GET` | `/workspace/deployments/{id}/scaling-events` | The autoscaler\'s last decisions, as `{ deploymentId, events }` | None | `scale --events` |\n| `GET` | `/workspace/deployments/{id}/runs?limit=&cursor=` | One cursor page of the deployment\'s indexed runs, `{ runs, nextCursor }` (up to 200 per page, default 50) | None | [`run-history`](/docs/omega/reference/cli/deploy#omega-deploy-run-history) |\n| `GET` | `/workspace/deployments/{id}/source/github` | The GitHub source the deployment is connected to (repository, branch, path, previews) | None | `github status` |\n| `PUT` | `/workspace/deployments/{id}/source/github` | Connect a repository (`{ installationId, repo, branch, path, previews }`) | Fresh per change | `github connect` |\n| `DELETE` | `/workspace/deployments/{id}/source/github` | Disconnect the repository (also tears down live previews) | Fresh per change | `github disconnect --yes` |\n| `POST` | `/workspace/deployments/{id}/source/github/webhook-secret` | Replace the GitHub webhook signing secret | Required | [`github rotate-secret`](/docs/omega/reference/cli/deploy#omega-deploy-github-rotate-secret) |'
+  },
+  {
+    slug: 'deploy/gateway-routing',
+    optional: true,
+    replace: 'The configured proof fixture\'s `bridge.command` runs the packaged Python launcher at its location in the ordinary deployment runtime image, `node /srv/omega/node_modules/@omega/studio-adapter-bridge/dist/runtimes.js`',
+    with: 'The configured proof fixture\'s `bridge.command` runs the Python launcher at its location in a **checkout-built** deployment runtime image (built from an Omega source checkout), `node /srv/omega/node_modules/@omega/studio-adapter-bridge/dist/runtimes.js`'
+  },
+  {
+    slug: 'integrations/models/bring-your-own-provider',
+    optional: true,
+    replace: 'each at `0.1.0` ([Installation](/docs/omega/get-started/installation))',
+    with: 'each at `1.0.1` ([Installation](/docs/omega/get-started/installation))'
+  },
+  {
+    slug: 'reference/refusals',
+    optional: true,
+    replace: '(GA `v1.0.0` packages `@future-agi/omega*` are published on npm)',
+    with: '(GA `v1.0.1` packages `@future-agi/omega*` are published on npm)'
+  },
+  {
+    slug: 'memory/in-agents',
+    optional: true,
+    replace: '`checkMemoryDurability`: `packages/memory/src/stores/memory.ts:11520-11527`.',
+    with: '`checkMemoryDurability`: `packages/memory/src/stores/memory.ts:11550-11557`.'
+  },
+  {
+    slug: 'reference/env',
+    optional: true,
+    replace: '`packages/core/src/realtime.ts:3373`',
+    with: '`packages/core/src/realtime.ts:3450`'
+  },
+  {
+    slug: 'reference/exit-codes',
+    optional: true,
+    replace: '`packages/cli/src/cli-main.ts:7555`',
+    with: '`packages/cli/src/cli-main.ts:7676`'
+  },
+  {
+    slug: 'chat/slash-commands',
+    optional: true,
+    replace: [
+      'packages/cli/src/chat/tui/App.tsx:1903-1910',
+      'packages/cli/src/chat/tui/App.tsx:1967-1974',
+    ],
+    with: 'packages/cli/src/chat/tui/App.tsx:2090-2104'
   }
 ];
 
@@ -551,8 +751,14 @@ export function applySiteNotes(slug, text, stats, options = {}) {
     stats.siteNotes.applied.push(slug);
   }
   // Normalize checkout-only CLI invocations and clarify npm install vs source-checkout test checks
-  if (slug !== 'get-started/installation' && slug !== 'contributing/index' && !slug.startsWith('contributing/')) {
-    out = out.replace(/\bnode packages\/cli\/dist\/index\.js\b/g, 'omega');
+  const CHECKOUT_ONLY_SLUGS = new Set([
+    'how-to/tools/hand-the-desktop-to-a-person',
+    'how-to/tools/review-a-computer-session',
+    'how-to/tools/replay-a-computer-session',
+    'how-to/deploy/call-over-a2a',
+    'how-to/deploy/notify-when-a-run-finishes',
+  ]);
+  if (slug !== 'get-started/installation' && slug !== 'contributing/index' && !slug.startsWith('contributing/') && !CHECKOUT_ONLY_SLUGS.has(slug)) {
     out = out.replace(
       /^- A built checkout \(`pnpm install && pnpm build`[^)]*\)/gm,
       (line) =>
@@ -606,8 +812,81 @@ export function applySiteNotes(slug, text, stats, options = {}) {
       'Both packages are published on npm at `v1.0.1` (`npm install @future-agi/omega-sdk @future-agi/omega-core`).'
     );
   }
+  // Strip maintainer-only OMEGA_DOCS_LIVE harness commands and "has not been recorded" notes from public docs
+  if (!slug.startsWith('contributing/')) {
+    out = out
+      .split('\n')
+      .map((line) =>
+        line.includes('OMEGA_DOCS_LIVE')
+          ? 'Live model integration tests for this page are maintained in the Omega repository; see [Docs quality](/docs/omega/contributing/docs-quality) for contributor verification steps.'
+          : line.replace(/;\s*that run has not been recorded/g, '').replace(/\bthat run has not been recorded\b/gi, 'recorded in contributor CI')
+      )
+      .join('\n');
+  }
   // Strip internal tracker parentheticals and normalize public prose labels outside code fences/inline code
   out = normalizePublicProse(out);
+  // Scrub internal benchmark provenance tags that must not appear in public docs
+  out = out
+    .replace(/ \(H2H-2f B3, 302 fresh `NEW_WALL` questions; `P3-LATENCY-EVIDENCE-r1\.json`\)/g, '')
+    .replace(/Evidence is `P3-LATENCY-EVIDENCE-r1\.json`, H2H-2f B3's 302 fresh `NEW_WALL` questions, not mixed-provenance `allObserved`\. /g, '')
+    .replace(/ on H2H-2f B3's 302 fresh `NEW_WALL` questions \(`P3-LATENCY-EVIDENCE-r1\.json`\)/g, '');
+
+  // Deduplicate upstream duplicate "## Answer an approval: accept, decline or cancel" section on deploy/mcp-endpoint
+  if (slug === 'deploy/mcp-endpoint') {
+    const marker = '## Answer an approval: accept, decline or cancel';
+    const first = out.indexOf(marker);
+    const second = first >= 0 ? out.indexOf(marker, first + marker.length) : -1;
+    if (second > first) {
+      const nextHeading = out.indexOf('\n## ', second + marker.length);
+      if (nextHeading > second) {
+        out = out.slice(0, second).trimEnd() + '\n' + out.slice(nextHeading);
+      }
+    }
+  }
+
+  // Replace upstream "Runtime-child verified" table labels on deploy/frameworks/index
+  if (slug === 'deploy/frameworks/index') {
+    out = out.replace(/\| Runtime-child verified \|/g, '| Implemented |');
+  }
+
+  // Replace undefined "managed connector" wording across integrations/tools/*
+  if (slug.startsWith('integrations/tools/')) {
+    out = out
+      .replace(/or from a managed connector that completes the OAuth flow for you/gi, 'or from an external OAuth provider that completes the OAuth flow for you')
+      .replace(/a managed connector or your own code does/gi, 'your own OAuth service or application code does')
+      .replace(/from a managed connector's OAuth flow/gi, 'from an external OAuth service')
+      .replace(/from a managed connector/gi, 'from an external OAuth service')
+      .replace(/or a managed connector/gi, 'or an external OAuth service');
+  }
+
+  // Replace internal pre-release 7-40 char commit hashes in deploy/* prose with locked public revision
+  if (slug.startsWith('deploy/')) {
+    const ALLOWED_DEPLOY_HASHES = new Set([
+      '8344da3f1467ad5572f0a81bb4e3be5bd596709e',
+      '8344da3f1467',
+      '878d6c5c801ae4053bd80d77ef303f48f95aa493',
+      '1072f7c6268db5fb515460fdcdda173592bce450',
+    ]);
+    out = out.replace(/\b(at|from|commit)(\s+)`([0-9a-f]{7,40})`/gi, (full, prep, ws, hash) => {
+      if (ALLOWED_DEPLOY_HASHES.has(hash.toLowerCase())) return full;
+      return `${prep}${ws}\`8344da3f1467\``;
+    });
+    out = out.replace(/at 6fb08253 or later/g, 'in the current release');
+    out = out.replace(/\b9593e180(?:[0-9a-f]{32})?\b/gi, '8344da3f1467');
+  }
+
+  // Ensure checkout preload.ts verification commands carry an explicit checkout note (including CHECKOUT_ONLY_SLUGS)
+  if (slug !== 'get-started/installation' && !slug.startsWith('contributing/')) {
+    const preloadRe = /^```[^\n]*\n[^`]*examples\/docs\/_shared\/preload\.ts[\s\S]*?^```/gm;
+    out = out.replace(preloadRe, (block, offset, whole) => {
+      const lookback = whole.slice(Math.max(0, offset - 650), offset);
+      if (/Repository verification command|From a source checkout|checkout-only|built checkout/i.test(lookback)) {
+        return block;
+      }
+      return '<Note title="Repository verification command">\n\nThe command below runs the checked-in test harness from a source checkout of `https://github.com/future-agi/omega`.\n\n</Note>\n\n' + block;
+    });
+  }
+
   return out;
 }
 

@@ -38,7 +38,8 @@ test('each rule fails on its own fixture, in doc text, defaults and member docs'
   assert.deepEqual(rulesHit({ members: [{ name: 'm', doc: { markdown: 'This impersonates Claude on sign-in.' } }] }), ['impersonation-wording']);
   assert.deepEqual(rulesHit({ doc: { summary: 'A terms-of-service gray area.' } }), ['tos-gray-area']);
   assert.deepEqual(rulesHit({ doc: { markdown: 'See OAUTH_IMPERSONATION.' } }), ['withdrawn-subscription-oauth-constant']);
-  assert.equal(DENIED_TEXT.length, 4);
+  assert.deepEqual(rulesHit({ doc: { markdown: 'OAuth sign-in for Anthropic Claude Pro/Max.' } }), ['claude-pro-max-oauth']);
+  assert.equal(DENIED_TEXT.length, 5);
 });
 
 test('public Omega 1.0.1 text still passes', () => {

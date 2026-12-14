@@ -164,3 +164,26 @@ test('rejects Claude Pro/Max OAuth pooling and internal ticket IDs in public doc
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('blocks Claude Pro/Max OAuth wording in src/data/reference JSON and internal IDs in docs', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-policy-ref-'));
+  try {
+    const refDir = path.join(tmp, 'src/data/reference/cli');
+    const docsDir = path.join(tmp, 'src/pages/docs/omega/memory');
+    fs.mkdirSync(refDir, { recursive: true });
+    fs.mkdirSync(docsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(refDir, 'omega.json'),
+      JSON.stringify({ symbols: [{ id: 'cli:omega/login', doc: { markdown: 'OAuth sign-in for Anthropic Claude Pro/Max' } }] }, null, 2),
+    );
+    fs.writeFileSync(
+      path.join(docsDir, 'sample.mdx'),
+      'See OME-1234, NEW_WALL, and Meta-W-OPS for details.\n',
+    );
+    const violations = lintDocsPolicies(tmp);
+    assert.ok(violations.some((v) => v.rule === 'no-claude-oauth-reference-data'), 'expected no-claude-oauth-reference-data');
+    assert.ok(violations.some((v) => v.rule === 'no-internal-ids'), 'expected no-internal-ids');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

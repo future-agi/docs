@@ -223,7 +223,7 @@ test('deploy docs contain no internal 7-40 char commit hashes in prose', () => {
 
 test('coding-pr-review-agent uploads PR snapshot before git diff and zero pages have stale v1.0.0 release footers', () => {
   const prReview = fs.readFileSync(path.join(OMEGA_DIR, 'cookbook/production/coding-pr-review-agent.mdx'), 'utf8');
-  assert.match(prReview, /sbx\.upload\(/, 'coding-pr-review-agent.mdx must upload the snapshot tarball into the sandbox');
+  assert.match(prReview, /sbx\.files\.upload\(/, 'coding-pr-review-agent.mdx must upload the snapshot tarball into the sandbox via sbx.files.upload');
   const stale = [];
   for (const file of walkMdx(OMEGA_DIR)) {
     const text = fs.readFileSync(file, 'utf8');

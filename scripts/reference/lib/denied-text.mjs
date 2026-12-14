@@ -16,6 +16,7 @@ export const DENIED_TEXT = [
   { id: 'claude-code-system-identity', re: /You are Claude Code\b/i },
   { id: 'impersonation-wording', re: /\bimpersonat(?:e|es|ed|ing|ion)\b[^.]{0,40}\b(?:first-party|Claude|Anthropic)\b|\bimpersonation system (?:block|prompt)\b/i },
   { id: 'tos-gray-area', re: /\bToS gray area\b|\bterms[- ]of[- ]service gray area\b/i },
+  { id: 'claude-pro-max-oauth', re: /\banthropic-oauth\b|Claude\s*\(\s*Pro\s*\/\s*Max\s*\)|Claude\s+Pro\s*(?:\/|&|and|or)\s*Max|Continue to Claude Sign-In/i },
 ];
 
 /**
