@@ -45,6 +45,11 @@ export const POLICY_RULES = [
     message: 'Classic Simulation routes are deprecated; link to Environments (/docs/environments or /dashboard/simulate/environments).',
   },
   {
+    id: 'retired-simulate-sidebar',
+    pattern: /\b(?:open|choose|select|click|go to)\b.{0,20}\b(?:agent definitions?|personas)\b.{0,30}\bunder\s+\**simulate\b|\b(?:under\s+)?simulate\b\**(?:\s*(?:in the sidebar,?|,)\s*(?:open|select|choose|click)\s+|\s*(?:→|›|>)\s*)\**(?:agent definitions?|personas|scenarios|run simulation)\b/i,
+    message: 'Use Connected agents for agent setup and the Personas tab in Environments.',
+  },
+  {
     id: 'simulate-zero-markup-conflict',
     pattern: /rl\s+environment[^\n]{0,80}0%\s*markup|0%\s*markup[^\n]{0,80}rl\s+environment/i,
     message: 'Do not claim 0% markup on Simulate RL environment model usage.',
