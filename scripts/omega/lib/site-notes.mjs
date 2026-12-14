@@ -187,6 +187,15 @@ const NOTES = [
     replace: "In a deployment's Logs section, filter by time range, detected level and literal text, then select **Apply filters**.",
     with: "In **Future AGI app → Deployments** (a deployment's **Live Logs** section), text and level filters apply immediately and you can click **Refresh** to pull the latest log lines."
   },
+  // `omega deploy --platform` in the published 1.0.1 CLI: not configured by default, and the
+  // Future AGI Deployments product is not on Cloud yet (src/pages/docs/product/deployments.mdx).
+  {
+    slug: 'reference/cli/deploy',
+    replace:
+      '`omega deploy --platform` deploys to the Future AGI platform, and `omega deploy list --platform` and `omega deploy status --platform` read from it. Where the platform does not serve Deployments, they exit 1 with one line saying so.',
+    with:
+      'Hosted platform deployments are managed from **Future AGI → Agent infrastructure → Deployments** (in `@future-agi/omega` `1.0.1`, `omega deploy --platform` is not configured by default and exits 1 unless `OMEGA_PLATFORM_FA_URL` is configured). Deployments is coming soon to Future AGI Cloud.'
+  },
   // FileMemoryStore default AES-256-GCM encryption & keyfile backup (optional once upstream handbook includes AES-256-GCM)
   {
     slug: 'reference/memory/00-quickstart',
