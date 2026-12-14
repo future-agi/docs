@@ -167,6 +167,23 @@ test('lintDocsPolicies blocks billing labels and flows the Billing page does not
   });
 });
 
+test('lintDocsPolicies blocks portal billing URLs that have no frontend route', () => {
+  withTempDocs({
+    'src/pages/docs/omega/guides/bad.mdx': [
+      '"topUpUrl": "https://app.futureagi.com/billing/credits"',
+      'Open `https://app.futureagi.com/billing/subscribe` to upgrade.',
+    ].join('\n'),
+    'src/pages/docs/omega/guides/ok.mdx': [
+      '"topUpUrl": "https://app.futureagi.com/dashboard/settings/billing"',
+      'Fund the daemon ledger via `POST /v1/billing/credits/topup`.',
+    ].join('\n'),
+  }, (dir) => {
+    const violations = lintDocsPolicies(dir);
+    assert.equal(violations.length, 2);
+    assert.ok(violations.every((v) => v.rule === 'retired-billing-portal-url' && v.file === 'src/pages/docs/omega/guides/bad.mdx'));
+  });
+});
+
 test('self-hosting docs describe the current environment terminology and safe prerequisites', () => {
   const page = (relativePath) => fs.readFileSync(relativePath, 'utf8');
   const profiles = page('src/pages/docs/self-hosting/configuration/profiles.mdx');

@@ -59,6 +59,11 @@ export const POLICY_RULES = [
     pattern: /API keys are visible to the \*?\*?Owner\*?\*? role only|ask an owner(?: or admin)? (?:to (?:generate or )?share|for the pair)/i,
     message: 'API keys are personal under Build -> Keys (/dashboard/keys); never tell users to ask an Owner or Admin to share keys.',
   },
+  {
+    id: 'retired-billing-portal-url',
+    pattern: /app\.futureagi\.com\/billing\/(?:credits|subscribe)\b/i,
+    message: 'The portal has no /billing/credits or /billing/subscribe route: link /dashboard/settings/billing or /dashboard/settings/pricing.',
+  },
 ];
 
 const COOKBOOK_RETIRED_RULES = [
