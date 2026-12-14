@@ -20,7 +20,7 @@ export function unpublishedImportNotices(shard, options = {}) {
       workspace = `@omega/${path}`;
     }
     // Do not duplicate the distribution allowlist or invent an import coordinate.
-    const policy = { ...options, report: null };
+    const policy = { ...options, report: null, forShard: true };
     const line = mapPackageNames(`import { … } from "${workspace}";`, { ...policy, context: 'prose' });
     if (!line.startsWith('// ')) continue;
     const label = mapPackageNames(workspace, { ...policy, context: 'bare' });

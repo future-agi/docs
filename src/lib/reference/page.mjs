@@ -86,7 +86,7 @@ function languageView(model, language) {
     const ops = single.counts.operation || 0;
     const groups = single.subModules.filter((m) => m.symbols.some((s) => s.kind !== 'schema'));
     facts = language === 'rest'
-      ? [['Base URL', model.config.apiBaseUrl || 'https://api.futureagi.com'], ['Authentication', 'X-Api-Key and X-Secret-Key headers'], ['Endpoints', ops.toLocaleString('en-US')], ['Schemas', (single.counts.schema || 0).toLocaleString('en-US')]]
+      ? [['Cloud Base URL', model.config.apiBaseUrl || 'https://api.futureagi.com'], ['Self-hosted Base URL', model.config.apiBaseUrlSelfHost || 'http://localhost:8000'], ['Authentication', 'X-Api-Key and X-Secret-Key headers'], ['Public Endpoints', ops.toLocaleString('en-US')]]
       : [['Transport', 'Streamable HTTP'], ['Authentication', 'Your Future AGI API key'], ['Tools', n.toLocaleString('en-US')], ['Tool groups', String(groups.length)]];
     // The API's areas (REST tags, MCP tool groups) with their counts: the landing is a map, not one card.
     areas = groups.map((m) => ({ title: tagTitle(m.mod.slug), count: m.symbols.filter((s) => s.kind !== 'schema').length, href: m.route, summary: textOf(moduleSummaryOf(model, m)) }))
@@ -136,6 +136,7 @@ export const OMEGA_INSTALL = isHiddenRoute(installRoute) ? undefined : installRo
 export function installOf(e, model) {
   const { pkg } = e;
   if (['rest', 'mcp'].includes(pkg.language)) return null;
+  if (model?.config?.publish?.deprecatedPackages?.[pkg.id]) return null;
   const latest = isPublished(pkg) ? pkg.registry.latest : null;
   const note = latest && pkg.version && latest !== pkg.version ? `Documents ${pkg.version}; the latest release is ${latest}.` : '';
   // A publication flag cannot make a third-party scope an Omega install command.
@@ -231,7 +232,8 @@ function packageView(model, id) {
       modules: model.routes.has(`${e.route}/-/modules`) ? { href: `${e.route}/-/modules`, count: e.subModules.length } : null,
       readme: readmeRouteOf(model, e),
     },
-    restFacts: pkg.language === 'rest' ? { base: model.config.apiBaseUrl || 'https://api.futureagi.com' } : null,
+    deprecatedPackage: model.config.publish?.deprecatedPackages?.[id] || null,
+    restFacts: pkg.language === 'rest' ? { base: model.config.apiBaseUrl || 'https://api.futureagi.com', selfHost: model.config.apiBaseUrlSelfHost || 'http://localhost:8000' } : null,
     toc, tabs: interfaceTabs(model, { language: pkg.language, product: e.product, pkgId: id }),
     sidebar: { language: pkg.language, pkgId: id }, finder: finder(e), product: e.product,
   };

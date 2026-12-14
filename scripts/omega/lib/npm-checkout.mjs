@@ -31,7 +31,6 @@ export function isVerbatimSourceFence(fenceLine) {
   const match = /^\s*(?:```|~~~)[^\n]*\btitle=(["'])([^"']+)\1/.exec(fenceLine);
   if (!match) return false;
   const title = match[2].replace(/#.*$/, '');
-  if (/^examples\/cookbook\//i.test(title)) return true;
   const base = title.split('/').pop() ?? '';
   return /^(?:Dockerfile(?:\.[^/]+)?|.*\.Dockerfile|(?:docker-)?compose(?:\.[^/]+)?\.ya?ml|\.dockerignore|\.env(?:\.[^/]+)?)$/i.test(base);
 }

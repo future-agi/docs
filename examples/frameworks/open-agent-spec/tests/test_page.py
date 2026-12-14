@@ -29,7 +29,8 @@ def block(title: str) -> str:
 
 def test_self_hosted_origin_is_set_explicitly():
     text = PAGE.read_text(encoding="utf-8")
-    assert '\nexport FI_BASE_URL="http://localhost:4318"' in text
+    assert '\nexport FI_BASE_URL="https://api.futureagi.com"' in text
+    assert '# export FI_TRACES_URL="http://localhost:4318"' in text
     assert '# export FI_BASE_URL=' not in text
 
 
@@ -91,5 +92,10 @@ def test_install_line_matches_requirements():
     text = PAGE.read_text(encoding="utf-8")
     assert f'pip install "pyagentspec[langgraph]=={pin}"' in text
     for package in ("traceai-langchain", "fi-instrumentation-otel"):
-        version = re.search(re.escape(package) + r"==([\d.]+)", requirements).group(1)
-        assert f'"{package}>={version}"' in text
+        pinned = tuple(int(x) for x in re.search(re.escape(package) + r"==([\d.]+)", requirements).group(1).split("."))
+        match = re.search(r'"' + re.escape(package) + r'>=([\d.]+)"', text)
+        assert match, f"missing >= floor for {package} on page"
+        floor = tuple(int(x) for x in match.group(1).split("."))
+        assert pinned >= floor, f"{package} pin {pinned} is older than page floor {floor}"
+        if package == "fi-instrumentation-otel":
+            assert floor >= (1, 5, 0) and pinned >= (1, 5, 0), "FI_TRACES_URL requires fi-instrumentation-otel>=1.5.0"
