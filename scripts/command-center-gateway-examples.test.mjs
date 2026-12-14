@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
 const page = (path) =>
@@ -96,4 +96,28 @@ test("mcp-a2a.mdx tool examples read the session id from initialize", () => {
   for (const code of [python, ts]) {
     assert.doesNotMatch(code, /your-session-id-from-initialize/);
   }
+});
+
+test("command-center Python examples use fi.gateway from futureagi, not the standalone agentcc package", () => {
+  const root = new URL("../src/pages/docs/command-center/", import.meta.url);
+  const files = readdirSync(root, { recursive: true }).filter((f) => String(f).endsWith(".mdx"));
+  const offenders = [];
+  for (const f of files) {
+    const src = readFileSync(new URL(String(f), root), "utf8");
+    src.split("\n").forEach((line, i) => {
+      if (/^\s*(from agentcc(\.\w+)* import|import agentcc\b)/.test(line) || /pip install agentcc\b/.test(line)) {
+        offenders.push(`${f}:${i + 1}: ${line.trim()}`);
+      }
+    });
+  }
+  assert.deepEqual(offenders, [], `pages still teach the standalone agentcc package:\n${offenders.join("\n")}`);
+});
+
+test("connect-your-agent does not promise a working Ruby install command", () => {
+  const src = readFileSync(
+    new URL("../src/pages/docs/environments/guides/connect-your-agent.mdx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(!/Java, Go, \.NET or Ruby\. Pick your language tab/.test(src));
+  assert.match(src, /Ruby auto-tracing is not yet available/);
 });
