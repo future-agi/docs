@@ -160,7 +160,7 @@ const yamlString = (value) => JSON.stringify(String(value));
 function pageFile(page, body, commit, { unlisted, wording, publicRepository }) {
   const source = page.source ?? page.markdown;
   const { description: rawDescription, leadInBody, noLead } = leadOf(page);
-  const description = normalizeFrontmatterProse(rawDescription);
+  const description = normalizeFrontmatterProse(rawDescription, page.slug);
   const short = metaDescription(description);
   const blobUrl = publicRepository ? publicBlob(source, '', publicRepository) : null;
   const footer = blobUrl

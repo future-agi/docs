@@ -245,3 +245,42 @@ test('blocks Claude Pro/Max OAuth wording in src/data/reference JSON and interna
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('lintDocsPolicies fails on bare TrajectDB vs ClickHouse tail-ratio headlines (OME-1675)', () => {
+  withTempDocs({
+    'src/pages/docs/omega/memory/benchmarks.mdx': [
+      '**138.6× faster cold P95 than ClickHouse** (TrajectDB v1.12.0).',
+      'TrajectDB is `207.2×` faster than ClickHouse.',
+      'Cold GCS summary P95 for TrajectDB is 616.0 ms.',
+      'TrajectDB is 4.8× faster than DuckDB.',
+      'TrajectDB is 4.8x faster than DuckDB v2.0.1.',
+      'The 138.6x (needle) tail ratio on TrajectDB v1.12.0.',
+      '| NVMe rings | accelerate cold object-store P95 from `431.3 ms` (`616.0 ms` raw run-level summary P95) |',
+    ].join('\n'),
+  }, (dir) => {
+    const rules = lintDocsPolicies(dir).map((v) => `${v.line}:${v.rule}`);
+    assert.deepEqual(rules, [
+      '1:trajectdb-needle-tail-headline',
+      '2:trajectdb-needle-tail-headline',
+      '2:unlabelled-competitor-multiplier',
+      '3:trajectdb-superseded-cold-gcs-p95',
+      '4:unlabelled-competitor-multiplier',
+      '5:unlabelled-competitor-multiplier',
+      '6:trajectdb-needle-tail-headline',
+      '7:trajectdb-superseded-cold-gcs-p95',
+    ]);
+  });
+});
+
+test('lintDocsPolicies allows labelled TrajectDB benchmark claims (OME-1675)', () => {
+  withTempDocs({
+    'src/pages/docs/omega/guides/trajectdb.mdx': [
+      '| Hot SSD, measured on `v1.4.0` | **`1.94×` median per-query speedup** vs unreleased ClickHouse master `26.12.1.1499` |',
+      'Measured on TrajectDB `v1.4.0`: the aggregate `138.6×` tail ratio is driven solely by needle queries `A5` and `A6`.',
+      '**`1.24×` faster post-ingest first-run P50** vs DuckDB `2.0.1` measured on `v1.12.0`.',
+      'Cold GCS per-query-median P95 is 431.3 ms.',
+    ].join('\n'),
+  }, (dir) => {
+    assert.deepEqual(lintDocsPolicies(dir), []);
+  });
+});

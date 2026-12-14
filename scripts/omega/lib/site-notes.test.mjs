@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readdirSync, readFileSync } from 'node:fs';
-import { applySiteNotes } from './site-notes.mjs';
+import { applySiteNotes, normalizeFrontmatterProse } from './site-notes.mjs';
 import { sitePolicy } from './site-policy.mjs';
 import { restoreHubCapture } from './hub-site.mjs';
 
@@ -212,4 +212,44 @@ test('applySiteNotes rewrites cookbook relative package dist imports to workspac
   assert.match(out, /from "@omega\/gateway"/);
   assert.doesNotMatch(out, /from "\.\.\/\.\.\/\.\.\/packages\/gateway/);
   assert.match(out, /packages\/cli\/dist\/index\.js/);
+});
+
+test('managed sandbox pages name the Modal and Omega sandbox server providers the release ships', () => {
+  const stats = newStats();
+  const source = [
+    '- **Run on Daytona or E2B:** [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes). **Wrap another service, such as Modal:** [Bring your own backend](#bring-your-own-backend).',
+    '- **Expecting a ready adapter for a managed service besides Daytona and E2B:** [Bring your own backend](#bring-your-own-backend).',
+    '- `mode: "remote"` needs `provider` (`e2b` or `daytona`), registered in the process: `omega` registers both, an SDK program calls `registerHostedSandboxProviders()`.',
+    '- Only Daytona and E2B ship as managed providers ([Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes)); write any other.'
+  ].join('\n');
+  const out = applySiteNotes('integrations/tools/sandboxes', source, stats);
+  assert.ok(!/Only Daytona and E2B|besides Daytona and E2B|such as Modal/.test(out));
+  assert.ok(out.includes('Four managed providers ship: Daytona, E2B, Modal and an Omega sandbox server'));
+  assert.ok(out.includes('`registerExtendedHostedSandboxProviders()` to add `modal` and `omega`'));
+  assert.equal(stats.siteNotes.applied.filter((slug) => slug === 'integrations/tools/sandboxes').length, 4);
+
+  const hostedStats = newStats();
+  const hosted = applySiteNotes('integrations/tools/hosted-sandboxes',
+    "Run an agent's commands and files on a machine that Daytona or E2B hosts, through the same contract.\n\n## E2B\n\nText.\n\n## Check a service with the kit\n", hostedStats);
+  assert.ok(hosted.includes('Daytona, E2B, Modal or an Omega sandbox server hosts,'));
+  assert.ok(hosted.includes('## Modal and Omega sandbox servers'));
+  assert.ok(hosted.indexOf('## Modal and Omega sandbox servers') < hosted.indexOf('## Check a service with the kit'));
+  for (const name of ['createModalSandboxProvider', 'createOmegaHostedSandboxProvider', 'MODAL_TOKEN_ID', 'FUTUREAGI_OMEGA_API_KEY', 'registerExtendedHostedSandboxProviders']) {
+    assert.ok(hosted.includes(name), name);
+  }
+  assert.equal(
+    normalizeFrontmatterProse("Run an agent's commands and files on a machine that Daytona or E2B hosts, through it.", 'integrations/tools/hosted-sandboxes'),
+    "Run an agent's commands and files on a machine that Daytona, E2B, Modal or an Omega sandbox server hosts, through it."
+  );
+  assert.equal(normalizeFrontmatterProse('Daytona or E2B hosts,', 'other'), 'Daytona or E2B hosts,');
+});
+
+test('the published sandbox pages match the managed sandbox notes', () => {
+  const read = (rel) => readFileSync(new URL(`../../../src/pages/docs/omega/integrations/tools/${rel}.mdx`, import.meta.url), 'utf8');
+  const sandboxes = read('sandboxes');
+  const hosted = read('hosted-sandboxes');
+  assert.ok(!sandboxes.includes('Only Daytona and E2B ship as managed providers'));
+  assert.ok(sandboxes.includes('Four managed providers ship: Daytona, E2B, Modal and an Omega sandbox server'));
+  assert.ok(!hosted.includes('Daytona or E2B hosts'));
+  assert.equal(hosted.split('## Modal and Omega sandbox servers').length, 2);
 });
