@@ -146,7 +146,7 @@ def build_assistant(tool: FunctionCallTool | None = None) -> WeatherAssistant:
 
 # --- tracing: the part this page is about --------------------------------------------------
 async def main() -> None:
-    provider = create_tracer_provider()  # reads FI_API_KEY, FI_SECRET_KEY, FI_PROJECT_NAME, FI_BASE_URL
+    provider = create_tracer_provider()  # reads FI_API_KEY, FI_SECRET_KEY, FI_PROJECT_NAME, FI_TRACES_URL, FI_BASE_URL
     runtime = GrafiRuntime(ExecutionServices(tracer=provider.get_tracer("grafi")))
     context = InvokeContext(
         conversation_id="graphite-tracing-demo",  # becomes the Future AGI session

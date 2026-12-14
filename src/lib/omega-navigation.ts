@@ -3964,6 +3964,91 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/reference/refusals"
           }
         ]
+      },
+      {
+        "group": "CLI reference",
+        "items": [
+          {
+            "title": "omega agents",
+            "href": "/docs/omega/reference/cli/agents"
+          },
+          {
+            "title": "omega approvals",
+            "href": "/docs/omega/reference/cli/approvals"
+          },
+          {
+            "title": "omega assistants",
+            "href": "/docs/omega/reference/cli/assistants"
+          },
+          {
+            "title": "omega channels",
+            "href": "/docs/omega/reference/cli/channels"
+          },
+          {
+            "title": "omega credits",
+            "href": "/docs/omega/reference/cli/credits"
+          },
+          {
+            "title": "omega crons",
+            "href": "/docs/omega/reference/cli/crons"
+          },
+          {
+            "title": "omega evolve",
+            "href": "/docs/omega/reference/cli/evolve"
+          },
+          {
+            "title": "omega export",
+            "href": "/docs/omega/reference/cli/export"
+          },
+          {
+            "title": "omega fleet",
+            "href": "/docs/omega/reference/cli/fleet"
+          },
+          {
+            "title": "omega hub",
+            "href": "/docs/omega/reference/cli/hub"
+          },
+          {
+            "title": "omega logout",
+            "href": "/docs/omega/reference/cli/logout"
+          },
+          {
+            "title": "omega migrate",
+            "href": "/docs/omega/reference/cli/migrate"
+          },
+          {
+            "title": "omega prices",
+            "href": "/docs/omega/reference/cli/prices"
+          },
+          {
+            "title": "omega profiles",
+            "href": "/docs/omega/reference/cli/profiles"
+          },
+          {
+            "title": "omega sandbox",
+            "href": "/docs/omega/reference/cli/sandbox"
+          },
+          {
+            "title": "omega store",
+            "href": "/docs/omega/reference/cli/store"
+          },
+          {
+            "title": "omega subscribe",
+            "href": "/docs/omega/reference/cli/subscribe"
+          },
+          {
+            "title": "omega theme",
+            "href": "/docs/omega/reference/cli/theme"
+          },
+          {
+            "title": "omega threads",
+            "href": "/docs/omega/reference/cli/threads"
+          },
+          {
+            "title": "omega whoami",
+            "href": "/docs/omega/reference/cli/whoami"
+          }
+        ]
       }
     ]
   },

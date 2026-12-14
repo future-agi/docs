@@ -31,6 +31,11 @@ export const PUBLISHED_FAGI_SUBCOMMANDS = new Set([
 ]);
 
 export const UPCOMING_FAGI_SUBCOMMANDS = new Set(['settings', 'agents', 'github']);
+
+const CLAUDE_OAUTH_FORBIDDEN_RE = /\banthropic-oauth\b|Claude\s*\(\s*Pro\s*\/\s*Max\s*\)|Claude\s+Pro\s*(?:\/|&|and|or)\s*Max|login\s+(?:claude|anthropic)\s+--oauth|Continue to Claude Sign-In|omega\s+login\s+(?:claude|anthropic)\s+--oauth|ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK|ANTHROPIC_OAUTH_BETA_HEADER|Claude Code impersonation|ToS gray area|You are Claude Code, Anthropic's official CLI for Claude/i;
+const INTERNAL_TICKET_ID_RE = /\bOME-\d+\b|\bNEW_WALL\b|\bMeta-W-OPS\b|\b[A-Z0-9_-]+-EVIDENCE-r\d+\.json\b/;
+const ZERO_MARKUP_RE = /\b(?:0%|zero)\s+markup\b/i;
+
 const UPCOMING_FAGI_NOTICE_RE = /Upcoming CLI release|not in published|not included in|later (?:`?@future-agi\/cli`? |CLI )release|not shipped in[^\n]*0\.3\.1/i;
 // A prose line that itself says the command is not available (e.g. "`fagi deploy` is not part of `fagi`").
 const LINE_UNAVAILABLE_FAGI_RE = /\bupcoming\b|not present in|not part of `?fagi`?/i;
@@ -72,6 +77,16 @@ const COOKBOOK_RETIRED_RULES = [
 ];
 
 const LEGACY_REMOVED_MCP_TOOLS_RE = /\b(?:create_agent_version|create_scenario|create_simulation_test|get_scenario|get_simulation_test|get_test_execution|get_test_execution_analytics|list_scenarios|list_simulation_tests|run_simulation|update_scenario)\b/;
+
+const RETIRED_UI_MENU_PATH_RE =
+  /\bSettings\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*(?:AI Providers|Integrations)\b|\bUsage\s*&\s*Billing\b|\bGateway\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*(?:API Keys|MCP Tools)\b|\bSettings\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*Model Mapping\b/;
+
+function stripInlineCodeAndQuotedLiterals(line) {
+  return line
+    .replace(/`[^`]*`/g, "")
+    .replace(/"[^"]*"/g, "")
+    .replace(/\(formerly[^)]*\)/gi, "");
+}
 const UNREGISTERED_LOCAL_GUARDRAILS_RE = /^\|\s*`(?:pii_detection|prompt_injection|secret_detection|sql_injection)`\s*\|/;
 
 // TrajectDB competitive benchmark claims (OME-1675). The 24-query ClickHouse
@@ -155,6 +170,24 @@ export function lintDocsPolicies(rootDir = ROOT) {
         }
       }
 
+      if (
+        !inFence &&
+        rel !== 'src/pages/docs/release-notes.mdx' &&
+        !rel.startsWith('src/pages/docs/omega/')
+      ) {
+        const cleanedMenuLine = stripInlineCodeAndQuotedLiterals(line);
+        if (RETIRED_UI_MENU_PATH_RE.test(cleanedMenuLine)) {
+          violations.push({
+            rule: 'retired-ui-menu-path',
+            file: rel,
+            line: i + 1,
+            snippet: line.trim().slice(0, 140),
+            message:
+              'Retired Settings/Gateway/Billing menu path: use AI Gateway → Providers (BYOK), AI Gateway → Connectors & MCP, AI Gateway → Gateway keys, AI Gateway → Gateway settings → Model map, or Settings → Usage summary / Plans & pricing / Billing.',
+          });
+        }
+      }
+
       for (const ruleId of checkTrajectdbClaimLine(line)) {
         violations.push({
           rule: ruleId,
@@ -189,6 +222,52 @@ export function lintDocsPolicies(rootDir = ROOT) {
             message: 'MCP tools reference must match the current 16-group catalog and Free/Basic/Enterprise rate limits.',
           });
         }
+      }
+
+
+      if (CLAUDE_OAUTH_FORBIDDEN_RE.test(line)) {
+        violations.push({
+          rule: 'no-claude-oauth',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'Docs must not advertise Claude Pro/Max OAuth pooling or legacy Anthropic OAuth impersonation helpers.',
+        });
+      }
+
+      if (INTERNAL_TICKET_ID_RE.test(line)) {
+        violations.push({
+          rule: 'no-internal-ids',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'Public docs must not contain internal issue IDs or evidence filenames.',
+        });
+      }
+
+      if (
+        (rel.startsWith('src/pages/docs/command-center/') ||
+          rel.startsWith('src/pages/docs/product/console/') ||
+          rel.startsWith('src/pages/docs/get-started/migrate/')) &&
+        ZERO_MARKUP_RE.test(line)
+      ) {
+        violations.push({
+          rule: 'no-zero-percent-markup',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'Avoid claiming "0% markup" / "zero markup" for managed gateway credits.',
+        });
+      }
+
+      if (rel.startsWith('src/pages/docs/cookbook/falcon-ai/') && /\*\*Feed\*\*\s+tab/i.test(line)) {
+        violations.push({
+          rule: 'no-retired-feed-tab',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'Use the Error Feed sidebar page instead of the retired "**Feed** tab" label.',
+        });
       }
 
       if (rel === 'src/pages/docs/sdk/evals/metrics/index.mdx') {
@@ -231,6 +310,32 @@ export function lintDocsPolicies(rootDir = ROOT) {
       }
     }
   }
+  const refDataDir = path.join(rootDir, 'src/data/reference');
+  const walkJson = (dir, out = []) => {
+    if (!fs.existsSync(dir)) return out;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkJson(full, out);
+      else if (entry.name.endsWith('.json')) out.push(full);
+    }
+    return out;
+  };
+  for (const file of walkJson(refDataDir)) {
+    const rel = path.relative(rootDir, file).split(path.sep).join('/');
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      if (CLAUDE_OAUTH_FORBIDDEN_RE.test(lines[i])) {
+        violations.push({
+          rule: 'no-claude-oauth-reference-data',
+          file: rel,
+          line: i + 1,
+          snippet: lines[i].trim().slice(0, 140),
+          message: 'Reference JSON must not advertise Claude Pro/Max OAuth pooling or legacy Anthropic OAuth impersonation helpers.',
+        });
+      }
+    }
+  }
+
   return violations;
 }
 

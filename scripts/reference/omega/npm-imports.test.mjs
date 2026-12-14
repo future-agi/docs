@@ -31,7 +31,7 @@ for (const name of unpublished) {
   });
 }
 
-test('all 433 unpublished import-path entries, including cross-package reexports, render as disclosures', (t) => {
+test('all unpublished import-path entries, including cross-package reexports, render as disclosures', (t) => {
   const counts = Object.fromEntries(unpublished.map((name) => [name, 0]));
   let crossPackage = 0;
   let viewed = 0;
@@ -55,7 +55,7 @@ test('all 433 unpublished import-path entries, including cross-package reexports
       if (bareImport.test(importSection)) failures.push(`${sym.id}: Markdown bare import`);
     }
   }
-  assert.deepEqual(counts, { hub: 97, 'agent-server': 152, 'computer-use-provider': 108, studio: 76 });
+  assert.deepEqual(counts, { hub: 97, 'agent-server': 407, 'computer-use-provider': 177, studio: 208 });
   assert.ok(crossPackage > 0, 'cross-package paths must not inherit the owning package policy');
   t.diagnostic(JSON.stringify({ counts, viewed, crossPackage }));
   assert.deepEqual(failures, []);

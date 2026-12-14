@@ -9,7 +9,7 @@
 // Future AGI (author, maintainer, homepage, project URLs) or the shard's source
 // repository. `traceai` on PyPI is someone else's package (version 0.0.0), so
 // "pip install traceai" must never be printed (spec D6).
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT } from './fetch-sources.mjs';
 
@@ -47,9 +47,20 @@ async function main() {
   const lockPath = join(REPO_ROOT, 'reference.lock.json');
   const lock = JSON.parse(readFileSync(lockPath, 'utf8'));
   const index = JSON.parse(readFileSync(join(REPO_ROOT, 'src/data/reference/platform-index.json'), 'utf8'));
+  const omegaIdxPath = join(REPO_ROOT, 'src/data/reference/omega-index.json');
+  const omegaPkgs = [];
+  if (existsSync(omegaIdxPath)) {
+    const oIdx = JSON.parse(readFileSync(omegaIdxPath, 'utf8'));
+    for (const row of oIdx.packages ?? []) {
+      if (row.language !== 'typescript') continue;
+      const sh = JSON.parse(readFileSync(join(REPO_ROOT, 'src/data/reference', row.file), 'utf8'));
+      omegaPkgs.push({ id: sh.package.id, language: 'typescript', name: sh.package.name, version: sh.package.version, source: 'omega' });
+    }
+  }
+  const allPackages = [...index.packages, ...omegaPkgs];
   const out = {};
   const foreign = [];
-  for (const p of index.packages) {
+  for (const p of allPackages) {
     if (p.language !== 'python' && p.language !== 'typescript') continue;
     const url = p.language === 'python' ? `https://pypi.org/pypi/${encodeURIComponent(p.name)}/json` : `https://registry.npmjs.org/${p.name.replace('/', '%2F')}`;
     const res = await fetch(url).catch(() => null);
