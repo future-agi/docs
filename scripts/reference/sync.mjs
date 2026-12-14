@@ -30,6 +30,7 @@ import { SIDECAR, buildSidecar } from './platform/usages-sidecar.mjs';
 import { referenceChecks } from './lib/site-checks.mjs';
 import { finalizeShard, npmSlug, pypiSlug, sha256, shardFile, stableStringify } from './lib/model.mjs';
 import { quickCheck } from './lib/checks.mjs';
+import { deniedTextIn } from './lib/denied-text.mjs';
 import { syncOmegaReference } from './omega/step.mjs';
 
 export const DATA = join(REPO_ROOT, 'src', 'data', 'reference');
@@ -278,6 +279,8 @@ async function main() {
   const dirs = resolveAll(lock, { offline: flag('--offline') });
   const t0 = Date.now();
   const { shards, inputs } = await generate({ lock, dirs, only });
+  const denied = shards.flatMap((sh) => deniedTextIn(sh).map((hit) => `${sh.package.id}: ${hit}`));
+  if (denied.length) { console.error('reference: denied text (scripts/reference/lib/denied-text.mjs):\n  ' + denied.join('\n  ')); process.exit(1); }
   const files = render(shards, { ...lock, inputs });
   if (flag('--check')) {
     const bad = [];

@@ -66,7 +66,7 @@ test('an id or URL segment named like a home directory is not a local path', () 
   assert.equal(localPathIn({ id: 'python:p/home/Page', url: 'https://example.com/home/x', path: 'src/home/x.py' }), null);
   assert.equal(localPathIn({ id: 'python:/home/me/p' }), 'id: python:/home/me/p');
 });
-test('denied text in a shard fails the quick check', () => {
+test('denied text in a shard fails the quick check (OME-2569)', () => {
   const { dir, lock } = setup(shard({ doc: { summary: 's', markdown: 'It impersonates the first-party CLI and is a documented ToS gray area.' }, type: { text: '"You are Claude Code."' } }));
   const out = quickCheck({ lock, dataDir: dir }).join('\n');
   assert.match(out, /python\/p\.json: denied text at python:p\/index\/A: impersonation-wording/);

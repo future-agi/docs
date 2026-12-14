@@ -1,4 +1,4 @@
-// ref-policy: the two withdrawn omega-core symbol pages redirect to the package page.
+// OME-2569: the two withdrawn omega-core symbol pages redirect to the package page.
 //   node --test scripts/reference/withdrawn-redirects.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';

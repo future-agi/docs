@@ -1,4 +1,4 @@
-// Text the published reference must never carry. A shard generated
+// Text the published reference must never carry (OME-2569). A shard generated
 // from a non-public Omega commit once documented a constant that posed as
 // another vendor's first-party CLI on a subscription sign-in path, with the
 // identity string as its value and a doc comment calling it a terms-of-service

@@ -15,7 +15,7 @@ import { legacyRoutes } from './routes.mjs';
 
 /**
  * Symbol pages that were published from a non-public Omega commit for symbols Omega withdrew
- *. Each id's old route redirects to its package page, so a cached or bookmarked link
+ * (OME-2569). Each id's old route redirects to its package page, so a cached or bookmarked link
  * lands on the package instead of a 404, and the stub (noindex) leaves the sitemap.
  */
 export const WITHDRAWN_SYMBOL_IDS = [

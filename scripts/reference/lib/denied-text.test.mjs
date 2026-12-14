@@ -1,4 +1,4 @@
-// ref-policy: the published reference must not document a way to pose as another vendor's CLI.
+// OME-2569: the published reference must not document a way to pose as another vendor's CLI.
 // Needs no dependencies, so PR checks run it before npm ci:
 //   node --test scripts/reference/lib/denied-text.test.mjs
 import test from 'node:test';
