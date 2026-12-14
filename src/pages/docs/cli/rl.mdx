@@ -1,0 +1,211 @@
+---
+title: "RL"
+description: "Check RL access, drive Open Reward Standard episodes by hand, start hosted runs and score a checkpoint blind from the terminal"
+---
+
+`fagi sim rl` is the terminal side of RL training on Future AGI. An **RL environment** is an environment you locked (or a ready one from the catalog) that a trainer can play: the lock freezes a **train split** your trainer may see and a **test split** held back for blind scoring. Each play of one train task is an **episode**, and a passed episode earns a reward of `1.0`, a failed one `0.0`. The page follows the order you'll meet the commands in: check access, play an episode by hand, start a hosted run, then score a checkpoint on the test split. [Understanding RL training](/docs/environments/concepts/understanding-rl-training) explains the model behind it.
+
+<Note>
+**CLI 0.3.1 surface note:** `fagi sim rl` ships in the first CLI release after 0.3.1. The current release, 0.3.1, does not have it. Run `fagi schema --command "sim rl"` to confirm your install has it.
+</Note>
+
+<Prerequisites>
+- Signed in to the CLI (see [Sign in](/docs/cli/install-and-auth#sign-in)), or `FI_API_KEY` and `FI_SECRET_KEY` set to a key pair
+- A locked environment (see [Lock versions](/docs/environments/guides/lock-versions)) or a ready catalog environment such as `retail@retail_base`
+- For everything except `access`: your own API key or an `rl_trainer` key. There is no dashboard control for `rl_trainer` keys yet; [RL API](/docs/environments/reference/rl-api) shows how to create one
+- For `access`: your own API key (an `rl_trainer` key is refused)
+</Prerequisites>
+
+Every ID argument (`ENV_ID`, `RUN_ID`, `EVALUATION_ID`, `SESSION_ID`, `--session-id`) must be a UUID, or the command exits 2 before sending anything. `--workspace` must be a UUID too.
+
+## Check access before you train
+
+Start by confirming what your key can reach. None of these commands opens a sandbox or spends credits.
+
+```bash
+fagi sim rl environments
+fagi sim rl key check --env-name my-returns-env
+fagi sim rl access show ENV_ID
+```
+
+| Command | What it does |
+|---|---|
+| `fagi sim rl environments` | Every environment name the key can train on (alias `envs`): your locked environments by plain name, ready ones as `<environment>@<release>` |
+| `fagi sim rl key check [--env-name NAME]` | Whether the configured key works: `ok`, `bound_environment_id`, and for the named environment its `env_name`, `ready`, `train_tasks`, `lock` and `reward_version` |
+| `fagi sim rl access show ENV_ID` | Your own API key only. Whether your environment is locked, the lock's `label`, `train_tasks`, `test_tasks`, `served_to_trainers`, the `env_name` a trainer uses, the trainer `base_url` and `reward_version`, then a SESSIONS table (`kind`, `session_id`, `run_id`, `episode_id`, `task`, `split`, `status`, `reward`, `opened_at`) |
+| `fagi sim rl access ready SUITE_RELEASE_ID` | The same for a ready catalog environment: `ready`, the release's environment and suite names and digests, `env_name`, `base_url`, `reward_version`, `train_tasks`, `test_tasks` and its sessions |
+
+`ENV_ID` is the `ID` column of `fagi sim env list`. `SUITE_RELEASE_ID` is the UUID of a ready environment's release; no CLI command lists it yet. To train on a ready environment you only need its `@` name from `fagi sim rl environments`.
+
+The `env_name` that `access show` prints is the name every other `fagi sim rl` command takes as `--env-name`. A plain name always means your own locked environment, and a ready one is reached only by its `@` name. An `rl_trainer` key bound to one environment needs no `--env-name` at all.
+
+## Drive an episode by hand
+
+This is the Open Reward Standard path, called Path A: your trainer opens an **RL session** (one connection to an environment that holds a sandbox and plays episodes one after another), starts an episode on a train task, calls the environment's tools, and reads the reward. The CLI drives the same calls from the terminal, which is handy for checking a task before you point a trainer at it.
+
+### Open a session and pick a task
+
+```bash
+fagi sim rl sessions create --env-name my-returns-env
+fagi sim rl splits --env-name my-returns-env
+fagi sim rl tasks --env-name my-returns-env
+```
+
+`sessions create` prints the new `session_id` (and the `env_name` you passed). The command waits up to 10 minutes for the server's answer. A new session holds no sandbox until its first episode starts.
+
+`splits` only ever lists `train`, and `tasks` lists the train task handles (`--split` defaults to `train`; asking for `test` is refused with HTTP 403 `test_split_refused`). Both take `--env-name`, or `--session-id` to use the session's environment.
+
+### Play the episode
+
+```bash
+fagi sim rl episode start --session-id SESSION_ID --task TASK_HANDLE
+fagi sim rl episode prompt --session-id SESSION_ID
+fagi sim rl episode tools --session-id SESSION_ID
+fagi sim rl episode call --session-id SESSION_ID \
+  --input-json '{"name": "say", "input": {"message": "Hi, I can help with your return."}}'
+fagi sim rl episode end --session-id SESSION_ID
+```
+
+| Command | What it does |
+|---|---|
+| `episode start --session-id ID --task HANDLE` | Start an episode on a train task. `--input-json` or `--from-file` sends your own body instead, such as `{"split": "train", "index": 0}`; pass `--task` or a body, not both. The first episode boots the session's sandbox, so the first call usually answers `503 session_starting` (exit 6); the CLI sends it once and doesn't retry. Rerun it after the `Retry-After` seconds until it prints `sid` |
+| `episode prompt --session-id ID` | The current prompt of the active episode |
+| `episode tools --session-id ID` | The environment's tools and its `terminal_tool`. `--task-only` lists the active task's tools instead; `--format` picks `ors` (default), `openai`, `anthropic` or `mcp` |
+| `episode call --session-id ID --input-json JSON` | One tool call, as `{"name": TOOL, "input": {...}}` (or `--from-file`). The answer streams back; the CLI waits for the stream to end and prints one value. An error event in the stream exits 1. Waits up to 10 minutes |
+| `episode end --session-id ID` | Release the current episode and keep the session for the next one. The reply has no reward, so the CLI prints the session's record instead, as `sessions show` does |
+
+The call body may also carry an optional `task_id`. Despite the name it's a retry ID for that one call, not a task: any string you pick. Sending the same `task_id` again reconnects to the call's answer instead of making the call twice, which is what a trainer does after a dropped connection.
+
+`prompt`, `tools` and `call` also take `--env-name`. The tool list includes a speech tool, `say`, whose input is `{"message": "..."}`, and the terminal tool `end_conversation`, which ends the episode, grades it and returns the reward with `finished: true`. A reward is `1.0` (passed), `0.0` (failed) or `null` (not graded); drop a `null` instead of counting it as `0`.
+
+### Keep the session alive, then close it
+
+```bash
+fagi sim rl sessions ping --session-id SESSION_ID
+fagi sim rl sessions list --env-name my-returns-env
+fagi sim rl sessions show SESSION_ID
+fagi sim rl sessions delete --session-id SESSION_ID --yes
+```
+
+| Command | What it does |
+|---|---|
+| `sessions ping --session-id ID` | Keep the session alive. A session closes after 15 idle minutes (any call counts as activity) and lives at most 4 hours |
+| `sessions list [--env-name NAME]` | Your key's sessions, newest first (up to 100): `session_id`, environment, `task`, `split`, `status`, `reward`, `opened_at` |
+| `sessions show SESSION_ID` | One session's record: `task`, `split`, `status`, `scored`, `reward`, `reward_version`, `cancel_reason` and its timestamps; `--json` adds the moves |
+| `sessions delete --session-id ID` | Close the session and its sandbox. It asks for confirmation, so pass `--yes` without a terminal (exit 2 otherwise) |
+
+A session's `status` is `complete`, `step_limit`, `grading_error`, `running`, `not_started` or `cancelled`, and `reward` is set only for `complete` and `step_limit`. Your organization can hold 20 live sandboxes by default; past that a new episode is refused with HTTP 429 `rl_session_limit` (exit 6), so close sessions you're done with.
+
+## Start a hosted run and read its episodes
+
+In Path B, Future AGI runs your environment's own agent on the train split, and every model call that agent makes goes to your **policy endpoint**: the URL where the model you're training answers. Runs work only on an environment you locked, whose agent runs in Future AGI's sandbox from source and is a chat agent.
+
+```bash
+export POLICY_API_KEY=...
+fagi sim rl runs start \
+  --env-name my-returns-env \
+  --policy-url https://policy.example.com/v1 \
+  --policy-key-env POLICY_API_KEY \
+  --trials 2 \
+  --wait
+
+fagi sim rl runs episodes RUN_ID
+```
+
+| `runs start` flag | What it does |
+|---|---|
+| `--env-name NAME` | Your locked environment (optional with a bound `rl_trainer` key) |
+| `--task HANDLE` | A train task to include; repeatable (default: every train task) |
+| `--trials N` | Plays per task (default 1). The CLI checks only that N is at least 1; the server accepts 1 to 20 |
+| `--policy-url URL` | Your model's base URL (required). The server accepts only a public `https://` host with no credentials or query |
+| `--policy-key-stdin`, `--policy-key-env VAR` | Where the CLI reads your policy's API key; pass exactly one (see [Script it](#script-it-exit-codes-and-safe-retries)) |
+| `--idempotency-key KEY` | Key for safe retries |
+| `--dry-run` | Print the request without sending it |
+| `--wait`, `--interval N` | Wait until the run ends, polling every N seconds (default 5) |
+
+`runs start` prints `run_id`, `env_name`, `split`, `state`, `trials`, `episodes` and `policy.base_url`. A run's `state` moves through `received`, `queued`, `admitted`, `provisioning`, `running`, `finalizing` and `cleaning_up` to `completed`, `failed` or `canceled` (`retry_wait` can appear in between).
+
+`runs episodes RUN_ID` prints the run, then an EPISODES table: `episode_id`, `task_spec`, `trial_index`, `finished`, `reward`, `grading.status`, `grading.code` and `policy_calls`. `--wait` and `--interval` work as on `runs start`. A `grading.code` of `policy_not_called` means the episode finished without calling your endpoint, and its reward is `null`.
+
+`runs episodes` reads one page of episodes, the server's default of 100; `--json` shows `total` and `has_more`.
+
+The CLI doesn't list runs, cancel a run, page through episodes or read an attempt's log. For those, use [`alk rl`](/docs/sdk/agent-learning-kit/rl-trainer-sdk) or the [RL API](/docs/environments/reference/rl-api).
+
+## Score a checkpoint blind
+
+A **checkpoint** is one saved version of the model you're training. A **blind test evaluation** scores one checkpoint on the test split your trainer never saw, and reports a pass rate with its Wilson 95% range. It always scores the whole test split; you can't pick tasks. [Blind test evaluations](/docs/environments/guides/blind-test-evaluations) covers the modes, coverage and caps in full.
+
+```bash
+export POLICY_API_KEY=...
+fagi sim rl evaluations start \
+  --env-name retail@retail_base \
+  --checkpoint ckpt-step-400 \
+  --mode policy_only \
+  --policy-url https://policy.example.com/v1 \
+  --policy-key-env POLICY_API_KEY \
+  --policy-model my-policy \
+  --wait
+
+fagi sim rl evaluations show EVALUATION_ID
+```
+
+| `evaluations start` flag | What it does |
+|---|---|
+| `--checkpoint ID` | A name for the checkpoint, 1 to 128 characters (required) |
+| `--mode MODE` | `policy_only` (your model is called directly with the environment's tools) or `hosted_agent` (your environment's own agent runs, with its model calls sent to your endpoint). Required |
+| `--policy-url URL` | Your checkpoint's base URL (required) |
+| `--policy-key-stdin`, `--policy-key-env VAR` | Where the CLI reads your policy's API key; pass exactly one |
+| `--policy-model NAME` | The model name your endpoint serves. Required with `policy_only`; with `hosted_agent` it exits 2 |
+| `--agent-prompt TEXT` | A system prompt override, up to 8,000 characters, for `policy_only` only; with `hosted_agent` it exits 2 |
+| `--env-name NAME` | The environment (optional with a bound `rl_trainer` key) |
+| `--trials N` | Plays per test task, 1 to 3 (default 1) |
+| `--idempotency-key KEY` | Key for safe retries |
+| `--dry-run` | Print the request without sending it |
+| `--wait`, `--interval N` | Wait until the evaluation ends, polling every N seconds (default 5) |
+
+By default `policy_only` works on ready catalog environments, while `policy_only` on your own environments and every `hosted_agent` evaluation are not enabled yet (HTTP 422, exit 2). If the server already has a pending, running or completed evaluation of the same checkpoint and environment, it returns that one instead of starting a new one; when its mode differs from the one you asked for, the CLI prints a warning on stderr. A server without evaluations answers `this server does not support RL evaluations yet` (exit 1).
+
+`evaluations show` prints `evaluation_id`, `env_name`, `checkpoint_id`, `mode`, `split`, `state`, `stop_reason`, `trials_per_task`, `test_tasks`, the counts (`total`, `graded`, `passed`, `failed`, `ungraded`, `running`, `waiting`), `pass_rate`, `pass_rate_wilson_95`, `coverage_too_low`, `limited_validation`, `test_exposures`, `reward_definition`, the environment and suite names, `created_at` and `ended_at`. The CLI shows no per-task counts; read `per_task` from the [RL API](/docs/environments/reference/rl-api).
+
+`pass_rate` is set only once the evaluation completed with at least 90% of its trials graded. `limited_validation: true` warns that the lock holds fewer than 4 test tasks.
+
+With `--wait`, `evaluations start` and `evaluations show` exit 8 when the evaluation ends `failed` or `canceled`, or completes without a score (`pass_rate` is `null` or `coverage_too_low` is `true`). Without `--wait` they exit 0 whatever the state, so gate on `--wait`.
+
+## Script it: exit codes and safe retries
+
+```bash
+printf '%s' "$POLICY_API_KEY" | fagi sim rl evaluations start \
+  --env-name retail@retail_base --checkpoint ckpt-step-400 --mode policy_only \
+  --policy-url https://policy.example.com/v1 --policy-model my-policy \
+  --policy-key-stdin --idempotency-key eval-ckpt-step-400 \
+  --wait --wait-timeout 2h --no-input --json
+```
+
+- **Policy key**: never a flag value, so it stays out of `ps`, shell history and CI logs. Pass `--policy-key-stdin` (typed without echo on a terminal) or `--policy-key-env NAME`, exactly one. Both, neither, or an empty or unset variable exits 2
+- **`--dry-run`**: prints `dry_run`, `method` and `path`, and with `--json` the body with `api_key` redacted. It still needs a policy key, and with `--wait` it exits 2
+- **Idempotency key**: without `--idempotency-key`, `runs start` and `evaluations start` make a key but don't print it, so pass your own (1 to 255 printable ASCII characters) whenever you might retry. Rerunning with the same key returns the first run or evaluation instead of starting another. An evaluation's retry must also send the same flags, or the server refuses it with HTTP 409 `idempotency_key_reused`
+- **`--wait-timeout`**: the longest a `--wait` waits (default `60m`, `0` for no limit)
+
+| Exit | When |
+|---|---|
+| 0 | Done. Without `--wait`, a started run or evaluation exits 0 whatever its state |
+| 2 | A usage error (bad UUID, missing policy key, `--dry-run` with `--wait`, out-of-range flag) or input the server rejected (HTTP 400 or 422) |
+| 3 | The key isn't allowed (HTTP 401, 402 or 403), such as out of credits or a test task asked for |
+| 6 | `--wait-timeout` ran out or you pressed Ctrl-C, or a network or server error (including HTTP 429). The run or evaluation keeps running; reconnect with `runs episodes RUN_ID --wait` or `evaluations show EVALUATION_ID --wait` |
+| 8 | With `--wait` only: the run or evaluation ended `failed` or `canceled`, or the evaluation completed without a score |
+
+Exit 6 means you stopped waiting, never that the work stopped; exit 8 means the work itself ended without a usable result. The other codes follow the [shared exit codes](/docs/cli/configuration-and-output#exit-codes), and `-y`/`--yes` and `--wait-timeout` work as [`fagi sim` flags](/docs/cli/configuration-and-output#fagi-sim-flags) describes.
+
+## Dive deeper
+
+<CardGroup cols={3}>
+  <Card title="Train with RL" icon="play" href="/docs/environments/guides/train-with-rl">
+    The whole training run, from trainer key to compared results
+  </Card>
+  <Card title="RL API" icon="code" href="/docs/environments/reference/rl-api">
+    Every RL endpoint, including runs list, cancel and per-task counts
+  </Card>
+  <Card title="Blind test evaluations" icon="scale-balanced" href="/docs/environments/guides/blind-test-evaluations">
+    Score a checkpoint on the held-back test split
+  </Card>
+</CardGroup>
