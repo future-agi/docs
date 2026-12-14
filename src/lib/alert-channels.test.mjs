@@ -9,13 +9,18 @@ import { readFileSync } from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(`../pages/docs/${rel}`, import.meta.url), 'utf8');
 
-for (const rel of ['observe/guides/setup-alerts.mdx', 'observe/features/alerts.mdx']) {
+for (const rel of [
+  'observe/guides/setup-alerts.mdx',
+  'observe/features/alerts.mdx',
+  'cookbook/quickstart/monitoring-alerts.mdx',
+]) {
   test(`${rel} lists only the three monitor channels`, () => {
     const page = read(rel);
     assert.doesNotMatch(page, /five (supported )?(monitor )?channels/i);
     assert.doesNotMatch(page, /Webhook, PagerDuty, and Dynatrace/i);
     assert.doesNotMatch(page, /directly from Observe monitors/i);
     assert.doesNotMatch(page, /pagerduty_routing_key|dynatrace_(url|token|api)/i);
+    assert.doesNotMatch(page, /also supports \*\*(Dynatrace|PagerDuty)\*\*/i);
     assert.match(page, /\*\*Webhook\*\*/);
   });
 }
@@ -25,6 +30,8 @@ test('pagerduty.mdx does not promise delivery from Observe monitors', () => {
   assert.doesNotMatch(page, /pagerduty_routing_key/);
   assert.doesNotMatch(page, /Future AGI sends an Events API v2 payload/i);
   assert.doesNotMatch(page, /PATCH \/tracer\/alerts\/<alert-id>\//);
+  assert.doesNotMatch(page, /^description: "Route Future AGI Observe alert monitors/m);
+  assert.match(page, /^description: .*AI Gateway > Connectors/m);
 });
 
 test('omega.mdx documents the trace endpoint precedence', () => {
