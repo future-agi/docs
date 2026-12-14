@@ -56,6 +56,39 @@ test('lintDocsPolicies allows Environments routes and zero-token Falcon AI wordi
   });
 });
 
+test('retired sidebar steps fail even when they contain no URL', () => {
+  withTempDocs({
+    'src/pages/docs/cookbook/example.mdx': [
+      'Go to **Agent Definition** under **Simulate** in the sidebar.',
+      'Under **Simulate** in the sidebar, open **Personas**.',
+      'Choose **Simulate** → **Personas**.',
+      'Simulate → Scenarios',
+      'Simulate → Run Simulation',
+      'Under Simulate, choose Personas',
+      'Open **RL Environments** → **Environment** → **Personas**.',
+    ].join('\n'),
+  }, (dir) => {
+    const errors = lintDocsPolicies(dir);
+    assert.deepEqual(errors.map(({ line }) => line), [1, 2, 3, 4, 5, 6]);
+    assert.ok(errors.every(({ rule }) => rule === 'retired-simulate-sidebar'));
+  });
+});
+
+test('start pages lead to Studio and every product is discoverable from Choose your path', () => {
+  const docs = new URL('../src/pages/docs/', import.meta.url);
+  const read = file => fs.readFileSync(new URL(file, docs), 'utf8');
+  const start = 'get-started/choose-your-path.mdx';
+  for (const file of ['index.mdx', start, 'omega/get-started/quickstart.mdx', 'omega/get-started/index.mdx', 'omega/tutorials/index.mdx']) {
+    assert.match(read(file), /(?:href=\{?["']|\]\()\/docs\/omega\/components\/studio["')#]/, file);
+  }
+  const products = fs.readdirSync(new URL('product/', docs)).filter(file => file.endsWith('.mdx') && file !== 'index.mdx');
+  const choices = read(start);
+  for (const file of products) {
+    const route = '/docs/product/' + file.slice(0, -4);
+    assert.ok(choices.includes('href="' + route + '"') || choices.includes('](' + route + ')'), route);
+  }
+});
+
 test('lintDocsPolicies blocks unsafe API key sharing advice', () => {
   withTempDocs({
     'src/pages/docs/evaluation/bad.mdx': 'API keys are visible to the **Owner** role only. Ask an Owner to generate or share keys.\n',
