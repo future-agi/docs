@@ -71,6 +71,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             items: [
               { title: 'Overview', href: '/docs/self-hosting' },
               { title: 'Requirements', href: '/docs/self-hosting/requirements' },
+              { title: 'Colima on macOS', href: '/docs/self-hosting/colima' },
               { title: 'Installation', href: '/docs/self-hosting/installation' },
               { title: 'Automatic updates', href: '/docs/self-hosting/automatic-updates' },
               { title: 'Helm (Kubernetes)', href: '/docs/self-hosting/helm' },
