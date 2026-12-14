@@ -43,9 +43,9 @@ function headingSlugs(page) {
 
 test('fagi sim pages document credentials, review, readiness and workers', () => {
   const env = readPage('environments');
-  assert.match(env, /^### Pass credentials$/m);
-  assert.match(env, /^### Review changes one by one$/m);
-  assert.match(env, /^## Check run readiness$/m);
+  assert.match(env, /^### Pass credentials( \(upcoming — post-0\.3\.1\))?$/m);
+  assert.match(env, /^### Review changes one by one( \(upcoming — post-0\.3\.1\))?$/m);
+  assert.match(env, /^## Check run readiness( \(upcoming — post-0\.3\.1\))?$/m);
   assert.match(env, /`fagi sim env workers ENV_ID`/);
   assert.match(env, /preflight_not_ready/);
   const runs = readPage('runs');

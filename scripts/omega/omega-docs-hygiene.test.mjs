@@ -133,10 +133,11 @@ test('help, contributing, and showcases no longer claim the Omega repository is 
   }
 });
 
-test('checkout-captioned first-agent cookbook fence uses workspace imports and deploy pages keep real checkout specifiers', () => {
+test('first-agent cookbook fence imports the published npm package and deploy pages keep real checkout specifiers', () => {
   const firstAgent = fs.readFileSync(path.join(OMEGA_DIR, 'cookbook/01-first-agent.mdx'), 'utf8');
-  assert.ok(firstAgent.includes('import { runAgent, tool } from "@omega/core";'), '01-first-agent checkout fence imports @omega/core');
-  assert.ok(firstAgent.includes('import { lastToolOutputs, liveOrScripted } from "@omega/core/testing";'), '01-first-agent checkout fence imports @omega/core/testing');
+  assert.ok(firstAgent.includes('import { runAgent, tool } from "@future-agi/omega-core";'), '01-first-agent fence imports @future-agi/omega-core');
+  assert.ok(firstAgent.includes('import { lastToolOutputs, liveOrScripted } from "@future-agi/omega-core/testing";'), '01-first-agent fence imports @future-agi/omega-core/testing');
+  assert.doesNotMatch(firstAgent, /@omega\/core\b/, '01-first-agent must not serve the third-party-held @omega/core name');
   for (const rel of ['deploy/custom-auth.mdx', 'deploy/slack-channel.mdx', 'deploy/frameworks/langgraph.mdx']) {
     const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
     assert.doesNotMatch(text, /\bfrom `packages\/(?:agent-server|studio-adapter-bridge)(?:\/postgres-provision)?`/, `${rel}: must not import from bare repo directory`);
@@ -169,19 +170,23 @@ test('tool pages do not mention undefined managed connectors and production cook
   assert.doesNotMatch(devops, /app\.futureagi\.com\/omega\/api|OMEGA_PLATFORM_FA_URL/, 'autonomous-devops-incident-responder must use OMEGA_CONSOLE_URL');
 });
 
-test('all checkout-captioned examples/cookbook fences use @omega/* workspace imports', () => {
+test('examples/cookbook fences import published Omega packages by their npm names, never @omega/*', () => {
+  // @omega/* is held by a third party on npm (npm-distribution.json thirdPartyHeld): a reader who
+  // copies `from "@omega/core"` and installs it could get someone else's package.
+  const published = new Set([distribution.ship.cli, ...distribution.ship.libraries]);
   const offenders = [];
   for (const file of walkMdx(OMEGA_DIR)) {
     const rel = path.relative(OMEGA_DIR, file);
     const text = fs.readFileSync(file, 'utf8');
     for (const m of text.matchAll(/^```[^\n]*title="examples\/cookbook\/[^"]+"[^\n]*\n([\s\S]*?)\n```$/gm)) {
-      if (/(?:from|import|require)[^\n]*['"]@future-agi\/omega/.test(m[1])) {
-        offenders.push(rel);
+      const hit = [...m[1].matchAll(/(?:from|import|require\()\s*['"](@omega\/[a-z0-9-]+)/g)].find((x) => published.has(x[1]));
+      if (hit) {
+        offenders.push(`${rel} (${hit[1]})`);
         break;
       }
     }
   }
-  assert.deepEqual(offenders, [], `checkout-captioned cookbook fences still use @future-agi/omega*: ${offenders.join(', ')}`);
+  assert.deepEqual(offenders, [], `examples/cookbook fences still import published packages as @omega/*: ${offenders.join(', ')}`);
 });
 
 test('no generated Omega page or navigation links to moving blob/main/', () => {
@@ -219,6 +224,17 @@ test('deploy docs contain no internal 7-40 char commit hashes in prose', () => {
     }
   }
   assert.deepEqual(offenders, [], `unexpected commit hashes in deploy prose: ${offenders.join(', ')}`);
+});
+
+test('coding-pr-review-agent uploads PR snapshot before git diff and zero pages have stale v1.0.0 release footers', () => {
+  const prReview = fs.readFileSync(path.join(OMEGA_DIR, 'cookbook/production/coding-pr-review-agent.mdx'), 'utf8');
+  assert.match(prReview, /sbx\.files\.upload\(/, 'coding-pr-review-agent.mdx must upload the snapshot tarball into the sandbox via sbx.files.upload');
+  const stale = [];
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const text = fs.readFileSync(file, 'utf8');
+    if (text.includes('at release `v1.0.0`')) stale.push(path.relative(OMEGA_DIR, file));
+  }
+  assert.deepEqual(stale, [], `Omega pages still claim at release v1.0.0: ${stale.join(', ')}`);
 });
 
 test('package reference marks every row as on npm or checkout only, states one count and renders one table', () => {
@@ -274,4 +290,40 @@ test('the OAuth keyring guide never offers Anthropic OAuth sign-in and points to
   assert.match(keyring, /Anthropic \(API key only/);
   assert.doesNotMatch(txt, /omega login (?:--provider )?(?:anthropic|claude)(?![^\n]*--api-key)[^\n]*$/m, 'every Anthropic login line uses --api-key');
   assert.doesNotMatch(txt, /(?:anthropic|claude)[^\n]*--(?:oauth|device|pkce)\b/i, 'no Anthropic OAuth flag');
+});
+
+test('OME-2160: subagent Studio troubleshooting and memory put tenant claim match the shipped CLI', () => {
+  const sub = fs.readFileSync(path.join(OMEGA_DIR, 'components/subagent-model.mdx'), 'utf8');
+  assert.doesNotMatch(sub, /require\.resolve\("@future-agi\/omega-core"\)/, 'ESM-only package cannot be require.resolve()d');
+  assert.match(sub, /import\.meta\.resolve\("@omega\/core"\)/);
+  assert.match(sub, /node_modules\/@omega\/core/);
+  const cli = fs.readFileSync(path.join(OMEGA_DIR, 'memory/cli.mdx'), 'utf8');
+  assert.doesNotMatch(cli, /tenant-scoped `put` without its id is refused/, 'CLI 1.0.1 stores such a record and exits 0');
+  assert.doesNotMatch(cli, /Refusing to store a memory record the read path would reject/);
+  assert.match(cli, /tenant-scoped `put` without its id still stores the record/);
+});
+
+test('models-and-providers, durable-runs, studio, docker, and frameworks match shipped v1.0.1 behavior', () => {
+  for (const rel of ['components/models-and-providers.mdx', 'get-started/first-real-model.mdx']) {
+    const body = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.doesNotMatch(body, /built-in prices only for Vertex AI/i, `${rel}: stale Vertex-only built-in prices comment`);
+    assert.doesNotMatch(body, /Omega ships prices only for Vertex AI/i, `${rel}: stale Vertex-only summary`);
+    assert.doesNotMatch(body, /built-in prices cover only Vertex AI/i, `${rel}: stale Vertex-only claim`);
+    assert.match(body, /openai:gpt-4o-mini/, `${rel}: includes openai:gpt-4o-mini built-in pricing`);
+  }
+
+  const durable = fs.readFileSync(path.join(OMEGA_DIR, 'orchestration/durable-runs.mdx'), 'utf8');
+  assert.match(durable, /Pass the full run ID/);
+  assert.match(durable, /durable_run_<uuid>/);
+
+  const studio = fs.readFileSync(path.join(OMEGA_DIR, 'components/studio.mdx'), 'utf8');
+  assert.match(studio, /npm init -y && npm pkg set type=module && npm install @future-agi\/omega-core/);
+
+  const docker = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/docker.mdx'), 'utf8');
+  assert.match(docker, /--user "\$\(id -u\):\$\(id -g\)" -e HOME=\/tmp -e OMEGA_STORE_KEY/);
+
+  for (const rel of ['guides/deploy-any-agent.mdx', 'deploy/frameworks/index.mdx']) {
+    const fw = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.match(fw, /\| Deployment-verified \(live\) \|/, `${rel}: includes Deployment-verified (live) column`);
+  }
 });

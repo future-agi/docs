@@ -21,7 +21,8 @@ Tested: `@apollo/server` 4.13.0, `graphql` 16.14.2, `@opentelemetry/instrumentat
 
 ```bash
 npm ci
-export FI_BASE_URL=https://api.futureagi.com   # or http://localhost:14338 for self-hosted
+export FI_BASE_URL=https://api.futureagi.com
+# export FI_TRACES_URL=http://localhost:4318   # self-hosted Future AGI (overrides FI_BASE_URL)
 export FI_API_KEY=... FI_SECRET_KEY=... FI_PROJECT_NAME=apollo-server-4
 npm start                                       # http://localhost:4000
 curl -s localhost:4000 -H 'content-type: application/json' -d '{"query":"{ hello }"}'
@@ -33,7 +34,7 @@ Ctrl-C (SIGINT or SIGTERM) stops the server and flushes the last batch of spans.
 
 ```bash
 npm test                                         # fixture tests, AC-01 .. AC-13
-VERIFY=/path/to/fi_verify.py ./run_e2e.sh all    # needs FI_API_KEY, FI_SECRET_KEY, FI_BASE_URL of a self-hosted stack
+VERIFY=/path/to/fi_verify.py ./run_e2e.sh all    # needs FI_API_KEY, FI_SECRET_KEY, and FI_TRACES_URL (or FI_BASE_URL) of a self-hosted stack
 ```
 
 ## Not covered

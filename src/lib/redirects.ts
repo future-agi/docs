@@ -5,11 +5,19 @@ import { allMenuPages } from './navigation';
 // Auto-generated redirect map: old Mintlify URLs → new docs URLs
 // 275 redirects from futureagi.mintlify.app
 export const redirectMap: Record<string, string> = {
+  '/docs/omega/releases/0.1.0': '/docs/omega/releases/1.0.0',
   ...omegaRedirects,
+  // Removed legacy Anthropic OAuth reference symbols redirect to omega-core overview
+  '/reference/typescript/omega-core/ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK': '/reference/typescript/omega-core',
+  '/reference/typescript/omega-core/ANTHROPIC_OAUTH_BETA_HEADER': '/reference/typescript/omega-core',
   // Short-path aliases to the Omega Foundational OS guide
   '/docs/omega/concepts/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
   '/docs/omega/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
   '/docs/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
+  // Hand-typed Omega CTA paths used by the site launch manifest (OME-1759)
+  '/docs/omega/getting-started/quickstart': '/docs/omega/get-started/quickstart',
+  '/docs/omega/getting-started': '/docs/omega/get-started',
+  '/docs/omega/studio': '/docs/omega/components/studio',
   // Legacy .html paths printed by omega CLI diagnostics -> unified /docs/omega/* routes
   '/reference/cli/deploy.html': '/docs/omega/reference/cli/deploy',
   '/help/known-issues.html': '/docs/omega/help/known-issues',
@@ -75,9 +83,8 @@ export const redirectMap: Record<string, string> = {
   '/docs/installation': '/docs/sdk',
   // billing-pricing.mdx deleted as legacy
   '/docs/admin-settings/billing-pricing': '/docs/admin-settings',
-  // API pages emptied and dropped from the API sidebar in 061f140b; the empty files built as blank pages, so they were deleted
-  '/docs/api/run-tests/getcallexecutions': '/docs/api/run-tests/gettestexecutions',
-  '/docs/api/run-tests/updatetestcomponents': '/docs/api/run-tests/getruntestdetails',
+  // changelog.mdx retired: the old 2024 changelog was replaced by Release Notes
+  '/changelog': '/docs/release-notes',
   '/docs/observability': '/docs/integrations/traceai',
   '/docs/tracing': '/docs/integrations/traceai',
   // guessable URLs that 404 (register A8, A12, A14)

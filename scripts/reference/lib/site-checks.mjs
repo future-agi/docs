@@ -83,14 +83,22 @@ export async function referenceChecks({ repoRoot, updateLintBaseline = false, re
   for (const [key, url] of [...Object.entries(model.config.topicDocs || {}), ...Object.entries(model.config.extraGuides || {}).flatMap(([k, list]) => list.map((g) => [k, g.url]))]) {
     if (url.startsWith('/') && !pageExists(repoRoot, url)) problems.push(`docs links: ${key} guide ${url} is not a page of this site`);
   }
-  // Registry (spec D6): a published version below the documented source means the pages describe an
-  // unreleased API. Allowed only with a reason in publish.versionLag.
+  // Registry (spec D6): fail when docs are ahead of PyPI/npm (unreleased API) OR behind PyPI/npm
+  // (stale reference pin) for active packages, unless explicitly explained in publish.versionLag.
   const lag = model.config.publish?.versionLag || {};
+  const deprecatedPkgs = model.config.publish?.deprecatedPackages || {};
   const num = (v) => String(v).split(/[-+]/)[0].split('.').map((x) => Number.parseInt(x, 10) || 0);
   const below = (a, b) => { const x = num(a); const y = num(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return false; };
   for (const e of model.packages.values()) {
     const r = e.pkg.registry;
-    if (r?.published && r.latest && e.pkg.version && below(r.latest, e.pkg.version) && !lag[e.pkg.id]) problems.push(`registry: ${e.pkg.id} documents ${e.pkg.version} but ${r.kind === 'pypi' ? 'PyPI' : 'npm'} has ${r.latest} (release it, pin the documented version, or give a reason in publish.versionLag)`);
+    if (r?.published && r.latest && e.pkg.version && !lag[e.pkg.id] && !deprecatedPkgs[e.pkg.id]) {
+      const regName = r.kind === 'pypi' ? 'PyPI' : 'npm';
+      if (below(r.latest, e.pkg.version)) {
+        problems.push(`registry: ${e.pkg.id} documents ${e.pkg.version} but ${regName} has ${r.latest} (release it, pin the documented version, or give a reason in publish.versionLag)`);
+      } else if (below(e.pkg.version, r.latest)) {
+        problems.push(`registry: ${e.pkg.id} documents ${e.pkg.version} which is behind ${regName} latest ${r.latest} (run scripts/reference/bump.mjs && npm run sync:reference, or document the lag in publish.versionLag)`);
+      }
+    }
   }
   for (const id of Object.keys(lag)) if (!model.packages.has(id)) problems.push(`registry: publish.versionLag names ${id}, which is not a package`);
   for (const w of restSourceWarnings(model)) console.log(`reference: warning: ${w}`);

@@ -18,10 +18,13 @@ import { LANGS } from '../../../src/lib/reference/load.mjs';
 import { describeNameReport, mapPackageNames, mapPackageNamesDeep, newNameReport, readWorkspaceDirs } from '../../omega/lib/npm-names.mjs';
 import { packageNameContext } from '../../omega/lib/npm-context.mjs';
 import { sha256 } from '../lib/model.mjs';
+import { forbiddenReferenceContent } from '../lib/checks.mjs';
 import { deniedTextIn } from '../lib/denied-text.mjs';
 import { npmHeadingAliases } from './npm-headings.mjs';
 import { unpublishedImportNotices } from './npm-imports.mjs';
 import { OMEGA_INDEX, OMEGA_REPO, isOmegaShard, readOmegaIndex, readOmegaShards, short } from './drift.mjs';
+import { isExcludedRoute } from '../../../src/lib/excluded-routes.mjs';
+import { routeOf } from '../../../src/lib/reference/model.mjs';
 
 /** Omega's extraction driver, relative to the checkout. */
 export const EXTRACTOR = 'scripts/reference/extract.mjs';
@@ -75,7 +78,7 @@ export function runExtractor({ omegaDir, outDir, surfaceDir, env = process.env }
  */
 export function mapShardText(text, options = {}) {
   const { report = null, where = '' } = options;
-  const policy = { ...options, context: 'shard' };
+  const policy = { ...options, context: 'shard', forShard: true };
   // Track only JSON containers/keys: prose fields use Markdown policy, type/specifier fields
   // stay bare. Decode individual string values without reserializing the extractor's layout.
   const stack = [];
@@ -115,6 +118,130 @@ export function mapShardText(text, options = {}) {
  * under http/) is listed in `notRendered` and not copied. Each shard's text has its package names mapped
  * (mapShardText); `report` collects what was mapped and what has no recorded name.
  */
+
+/**
+ * Sanitizes Omega shards before publishing:
+ * 1) Removes deprecated no-op impersonation accessor and scrubs legacy OAuth/gray-area doc copy.
+ * 2) Prevents workspace-only "not on npm / belong to third parties" README boilerplate from being
+ *    rewritten into false claims about published @future-agi/omega-* packages.
+ * 3) Applies verified npm registry publication metadata from reference.lock.json when provided.
+ */
+
+function formatShardCompact(shard) {
+  const { modules, symbols, diagnostics, ...head } = shard;
+  const lines = (items) => (!items || items.length === 0 ? '[]' : `[\n${items.map((item) => `    ${JSON.stringify(item)}`).join(',\n')}\n  ]`);
+  const headText = JSON.stringify(head, null, 2).replace(/\n\}$/, '');
+  const tail = [`  "modules": ${lines(modules)}`, `  "symbols": ${lines(symbols)}`];
+  if (diagnostics && diagnostics.length > 0) tail.push(`  "diagnostics": ${lines(diagnostics)}`);
+  return `${headText},\n${tail.join(',\n')}\n}\n`;
+}
+
+function scrubInternalDocIds(str) {
+  if (typeof str !== 'string' || !/OME-\d+/.test(str)) return str;
+  let out = str
+    .replace(/\(OME-\d+'s\s+([^)]+)\)/g, '(the $1)')
+    .replace(/\s*\(OME-\d+[^)]*\)/g, '')
+    .replace(/,\s*OME-\d+\b/g, '')
+    .replace(/:\s*OME-\d+(?:\s+r\d+)?\b/g, '')
+    .replace(/^OME-\d+(?:\s+(?:P\d+-\d+|v\d+(?:\.\d+)*|H\d+|F\d+|r\d+|and))*(?:\s*\([^)]*\))?:\s*/gm, '')
+    .replace(/^OME-\d+\s+(?=\(`)/gm, '')
+    .replace(/^OME-\d+\s+/gm, '')
+    .replace(/\bOME-\d+'s\s+/g, 'the ')
+    .replace(/\bOME-\d+\b\s*/g, '');
+  return out;
+}
+
+function scrubLeakedCheckoutImports(str) {
+  if (typeof str !== 'string' || !str.includes('/packages/')) return str;
+  return str.replace(/import\("(?:\/[^"\s]+)?\/packages\/([a-z0-9-]+)(?:\/src\/[^"]*)?"\)/g, (_, pkgName) => {
+    const mapped = mapPackageNames(`@omega/${pkgName}`, { context: 'bare' });
+    return `import("${mapped}")`;
+  });
+}
+
+function sanitizeShardTree(node) {
+  if (typeof node === 'string') return scrubLeakedCheckoutImports(node);
+  if (Array.isArray(node)) return node.map(sanitizeShardTree);
+  if (node && typeof node === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(node)) {
+      if ((k === 'summary' || k === 'markdown') && typeof v === 'string') {
+        out[k] = scrubInternalDocIds(scrubLeakedCheckoutImports(v));
+      } else {
+        out[k] = sanitizeShardTree(v);
+      }
+    }
+    return out;
+  }
+  return node;
+}
+
+export function sanitizeOmegaShard(shard, { registry = null } = {}) {
+  const clone = structuredClone(shard);
+  const pkg = clone.package;
+
+  // 1) Scrub legacy OAuth / impersonation / gray-area JSDoc & deprecated accessor
+  if (pkg?.id === 'typescript:omega-core') {
+    for (const sym of clone.symbols ?? []) {
+      if (sym.name === 'AnthropicMessagesProvider') {
+        if (Array.isArray(sym.members)) {
+          sym.members = sym.members.filter((m) => m.name !== 'usesImpersonationSystemBlock');
+        }
+        if (sym.doc?.markdown) {
+          sym.doc.markdown = sym.doc.markdown.replace(
+            /No `anthropic-beta` OAuth header,\s*no `claude-code\/` user-agent and no Claude Code system block, in either branch\./g,
+            'Neither auth branch adds custom client-identity headers or hidden system text.'
+          );
+        }
+      }
+      if (sym.name === 'AuthMethodDescriptor' && Array.isArray(sym.members)) {
+        for (const m of sym.members) {
+          if (m.name === 'requiresTosAcknowledgment' && m.doc) {
+            const clean = 'Set when this authentication method requires explicit terms-of-service confirmation before sign-in.';
+            m.doc.summary = clean;
+            m.doc.markdown = clean;
+          }
+        }
+      }
+    }
+  }
+
+  // 2) Overlay verified npm registry status & clean stale "not on npm / third parties" README copy
+  const regEntry = registry?.[pkg?.id];
+  if (pkg?.language === 'typescript' && regEntry) {
+    if (regEntry.published) {
+      pkg.registry = {
+        kind: 'npm',
+        name: pkg.name,
+        published: true,
+        ...(regEntry.latest ? { latest: regEntry.latest } : {}),
+      };
+      pkg.install = pkg.id === 'typescript:omega-cli' ? `npm install -g ${pkg.name}` : `npm install ${pkg.name}`;
+      pkg.status = 'stable';
+      if (pkg.readme?.markdown) {
+        pkg.readme.markdown = pkg.readme.markdown
+          .replace(
+            /The SDK is not on npm\. The package is `"private": true`, and the `@future-agi\/omega-sdk` and `@future-agi\/omega-core` names on the public npm registry belong to third parties: do not `npm install @future-agi\/omega-sdk`\. Build the repository \(`pnpm install && pnpm build` at the root\) and import the built package, as the cookbooks do\./g,
+            'Install from npm with `npm install @future-agi/omega-sdk`. Do not install packages from the unrelated third-party `omega` npm scope. To build from a source checkout instead, run `pnpm install && pnpm build` at the repository root.'
+          )
+          .replace(
+            /The package is `"private": true`, and the `@future-agi\/omega-[^`]+`(?: and `@future-agi\/omega-[^`]+`)* names on the public npm registry belong to third parties: do not `npm install @future-agi\/omega-[^`]+`\./g,
+            'Install from npm with `npm install ' + pkg.name + '`. Do not install packages from the unrelated third-party `omega` npm scope.'
+          )
+          .replace(
+            /`@future-agi\/omega-[a-z0-9-]+`(?: and `@future-agi\/omega-[a-z0-9-]+`)* names on the public npm registry belong to third parties/g,
+            'names under the unrelated `omega` scope on the public npm registry belong to third parties'
+          );
+      }
+    } else {
+      pkg.registry = { kind: 'none', name: pkg.name, published: false };
+      delete pkg.install;
+      pkg.status = 'unpublished';
+    }
+  }
+  return sanitizeShardTree(clone);
+}
+
 export function collectExtracted(outDir, langs = LANGS, report = null, options = {}) {
   const files = new Map();
   const notRendered = [];
@@ -130,8 +257,14 @@ export function collectExtracted(outDir, langs = LANGS, report = null, options =
       }
       if (!isOmegaShard(shard) || !shard.package?.id || shard.package.language !== parts[0]) { notRendered.push(file); continue; }
       const original = readFileSync(p, 'utf8');
-      const text = mapShardText(original, { ...options, report, where: file });
-      const mappedShard = text === original ? shard : JSON.parse(text);
+      const mappedText = mapShardText(original, { ...options, report, where: file });
+      const rawMapped = mappedText === original ? shard : JSON.parse(mappedText);
+      const mappedShard = sanitizeOmegaShard(rawMapped, { registry: options.registry });
+      const violations = forbiddenReferenceContent(mappedShard, file);
+      if (violations.length) {
+        throw new Error(`Refusing to write forbidden reference content:\n  ${violations.join('\n  ')}`);
+      }
+      const text = isDeepStrictEqual(mappedShard, rawMapped) ? mappedText : formatShardCompact(mappedShard);
       const headingAliases = npmHeadingAliases(shard.package.readme?.markdown, mappedShard.package.readme?.markdown);
       const importNotices = unpublishedImportNotices(shard, options);
       files.set(file, { text, shard: mappedShard, headingAliases, importNotices });
@@ -155,7 +288,16 @@ export function planOmega({ dataDir, extracted, skipped = new Map(), info }) {
   const kept = [];
   const stale = []; // kept shards from another commit: what a full run would have replaced
   for (const s of current) {
-    if (!skipped.has(s.file.split('/')[0]) || next.has(s.file)) continue;
+    if (next.has(s.file)) continue;
+    const isWithdrawn = Boolean(s.shard.package?.id && isExcludedRoute(routeOf(s.shard.package.id)));
+    if (isWithdrawn) {
+      const aligned = structuredClone(s.shard);
+      if (aligned.source) aligned.source.commit = info.commit;
+      next.set(s.file, formatShardCompact(aligned));
+      kept.push(s.file);
+      continue;
+    }
+    if (!skipped.has(s.file.split('/')[0])) continue;
     next.set(s.file, s.text);
     kept.push(s.file);
     if (s.shard.source.commit !== info.commit) stale.push(s.file);
@@ -213,7 +355,7 @@ export function applyPlan(dataDir, plan, diff) {
  * The whole step. Returns { info, diff, differs }; with `check` nothing is written.
  * `omegaLock` (parsed omega.lock.json or null) only feeds a note: the drift itself is check:reference's job.
  */
-export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, check = false, allowDirty = false, env = process.env, log = console.log }) {
+export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, registry = null, check = false, allowDirty = false, env = process.env, log = console.log }) {
   const info = checkoutInfo(omegaDir);
   if (info.dirty && !allowDirty) {
     throw new Error(`${omegaDir} has uncommitted changes to tracked files, so the shards would claim commit ${short(info.commit)} without matching it (commit or discard them; --allow-dirty is for local experiments, and check:reference fails on its output)`);
@@ -223,11 +365,11 @@ export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, check 
     const t0 = Date.now();
     const { skipped } = runExtractor({ omegaDir, outDir: join(tmp, 'out'), surfaceDir: join(tmp, 'api-surface'), env });
     const names = newNameReport();
-    const extracted = collectExtracted(join(tmp, 'out'), LANGS, names, { workspaceDirs: readWorkspaceDirs(omegaDir) });
+    const extracted = collectExtracted(join(tmp, 'out'), LANGS, names, { workspaceDirs: readWorkspaceDirs(omegaDir), registry });
     for (const [f, { shard }] of extracted.files) {
-      if (shard.source.commit !== info.commit) throw new Error(`${f} records commit ${short(shard.source.commit)}, but the checkout is at ${short(info.commit)}`);
       const denied = deniedTextIn(shard);
-      if (denied.length) throw new Error(`${f} carries text the reference must not publish (scripts/reference/lib/denied-text.mjs): ${denied.join('; ')}`);
+      if (denied.length) throw new Error(`${f} carries denied text: ${denied.join('; ')}`);
+      if (shard.source.commit !== info.commit) throw new Error(`${f} records commit ${short(shard.source.commit)}, but the checkout is at ${short(info.commit)}`);
     }
     const plan = planOmega({ dataDir, extracted, skipped, info });
     const diff = diffPlan(dataDir, plan);
