@@ -10,7 +10,7 @@
 #                                      any OpenAI-compatible endpoint the LobeHub container can reach
 #                                      (for example http://host.docker.internal:<port>/v1)
 # Optional:
-#   FI_TRACES_URL     default http://host.docker.internal:4318/v1/traces (self-hosted collector)
+#   FI_COLLECTOR_TRACES_ENDPOINT     default http://host.docker.internal:4318/v1/traces (self-hosted collector)
 #   FI_PROJECT_NAME   default lobehub-e2e; the content-on leg uses <name>-content
 #   LOBEHUB_VERSION   default 2.2.19 (Docker tag of lobehub/lobehub)
 #   PYTHON            a Python with requirements-test.txt installed (default python3)
@@ -30,7 +30,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 : "${FI_API_KEY:?set FI_API_KEY}" "${FI_SECRET_KEY:?set FI_SECRET_KEY}"
 : "${TEST_LLM_BASE_URL:?set TEST_LLM_BASE_URL}" "${TEST_LLM_API_KEY:?set TEST_LLM_API_KEY}" "${TEST_LLM_MODEL:?set TEST_LLM_MODEL}"
 export FI_API_KEY FI_SECRET_KEY TEST_LLM_BASE_URL TEST_LLM_API_KEY TEST_LLM_MODEL
-export FI_TRACES_URL="${FI_TRACES_URL:-http://host.docker.internal:4318/v1/traces}"
+export FI_COLLECTOR_TRACES_ENDPOINT="${FI_COLLECTOR_TRACES_ENDPOINT:-http://host.docker.internal:4318/v1/traces}"
 PROJECT="${FI_PROJECT_NAME:-lobehub-e2e}"
 PY="${PYTHON:-python3}"
 export RUN_DIR="${RUN_DIR:-$(mktemp -d)}"

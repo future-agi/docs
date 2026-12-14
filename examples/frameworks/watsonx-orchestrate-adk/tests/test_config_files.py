@@ -20,7 +20,7 @@ def test_collector_sends_uncompressed_otlp_http_with_both_keys_and_no_self_metri
     exporter = COL["exporters"]["otlp_http/future_agi"]
     assert exporter["compression"] == "none"
     assert exporter["encoding"] == "proto"
-    assert exporter["traces_endpoint"] == "${env:FI_TRACES_URL}"
+    assert exporter["traces_endpoint"] == "${env:FI_COLLECTOR_TRACES_ENDPOINT}"
     assert exporter["headers"] == {"X-Api-Key": "${env:FI_API_KEY}", "X-Secret-Key": "${env:FI_SECRET_KEY}"}
     assert COL["service"]["telemetry"]["metrics"]["level"] == "none"
 

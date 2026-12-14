@@ -1,10 +1,37 @@
 #!/usr/bin/env node
-// Docs policy linter for billing accuracy, Falcon AI credit rules, and deprecated classic Simulate routes.
+// Docs policy linter for billing accuracy, Falcon AI credit rules, deprecated routes,
+// API key sharing hygiene, published fagi CLI commands, SDK metric counts, MCP catalog drift,
+// and retired cookbook UI labels.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+export const PUBLISHED_FAGI_SUBCOMMANDS = new Set([
+  'api',
+  'auth',
+  'completion',
+  'datasets',
+  'doctor',
+  'epoch',
+  'eval',
+  'gateway',
+  'help',
+  'init',
+  'profiles',
+  'prompts',
+  'run',
+  'schema',
+  'sim',
+  'skills',
+  'trace',
+  'update',
+  'version',
+]);
+
+export const UPCOMING_FAGI_SUBCOMMANDS = new Set(['settings', 'agents', 'github']);
+const UPCOMING_FAGI_NOTICE_RE = /Upcoming CLI release|not in published|not included in|later CLI release|not shipped in[^\n]*0\.3\.1/i;
 
 export const POLICY_RULES = [
   {
@@ -27,7 +54,23 @@ export const POLICY_RULES = [
     pattern: /rl\s+environment[^\n]{0,80}0%\s*markup|0%\s*markup[^\n]{0,80}rl\s+environment/i,
     message: 'Do not claim 0% markup on Simulate RL environment model usage.',
   },
+  {
+    id: 'unsafe-api-key-sharing',
+    pattern: /API keys are visible to the \*?\*?Owner\*?\*? role only|ask an owner(?: or admin)? (?:to (?:generate or )?share|for the pair)/i,
+    message: 'API keys are personal under Build -> Keys (/dashboard/keys); never tell users to ask an Owner or Admin to share keys.',
+  },
 ];
+
+const COOKBOOK_RETIRED_RULES = [
+  {
+    id: 'retired-cookbook-label',
+    pattern: /Prototype\s*→|open the Prototype tab|:50051\b|\bStart creating alerts\b|\bAgent Command Center\b|\banalyze_project_traces\b|\bsubmit_trace_scores\b/,
+    message: 'Cookbook page contains a retired UI label, invalid gRPC port (:50051), or nonexistent external MCP tool name.',
+  },
+];
+
+const LEGACY_REMOVED_MCP_TOOLS_RE = /\b(?:create_agent_version|create_scenario|create_simulation_test|get_scenario|get_simulation_test|get_test_execution|get_test_execution_analytics|list_scenarios|list_simulation_tests|run_simulation|update_scenario)\b/;
+const UNREGISTERED_LOCAL_GUARDRAILS_RE = /^\|\s*`(?:pii_detection|prompt_injection|secret_detection|sql_injection)`\s*\|/;
 
 function walkDocs(dir, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -43,17 +86,82 @@ export function lintDocsPolicies(rootDir = ROOT) {
   const docsDir = path.join(rootDir, 'src/pages/docs');
   const violations = [];
   for (const file of walkDocs(docsDir)) {
-    const rel = path.relative(rootDir, file);
-    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    const rel = path.relative(rootDir, file).split(path.sep).join('/');
+    const content = fs.readFileSync(file, 'utf8');
+    const lines = content.split('\n');
+    const hasUpcomingNotice = UPCOMING_FAGI_NOTICE_RE.test(content);
+    let inFence = false;
+
     for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+
       for (const rule of POLICY_RULES) {
-        if (rule.pattern.test(lines[i])) {
+        if (rule.pattern.test(line)) {
           violations.push({
             rule: rule.id,
             file: rel,
             line: i + 1,
-            snippet: lines[i].trim().slice(0, 140),
+            snippet: line.trim().slice(0, 140),
             message: rule.message,
+          });
+        }
+      }
+
+      if (rel.startsWith('src/pages/docs/cookbook/')) {
+        for (const rule of COOKBOOK_RETIRED_RULES) {
+          if (rule.pattern.test(line)) {
+            violations.push({
+              rule: rule.id,
+              file: rel,
+              line: i + 1,
+              snippet: line.trim().slice(0, 140),
+              message: rule.message,
+            });
+          }
+        }
+      }
+
+      if (rel === 'src/pages/docs/falcon-ai/reference/mcp-tools.mdx') {
+        if (LEGACY_REMOVED_MCP_TOOLS_RE.test(line) || /\b92 tools\b/i.test(line) || /\bPro:\s*100\b/.test(line)) {
+          violations.push({
+            rule: 'mcp-tools-catalog-drift',
+            file: rel,
+            line: i + 1,
+            snippet: line.trim().slice(0, 140),
+            message: 'MCP tools reference must match the current 16-group catalog and Free/Basic/Enterprise rate limits.',
+          });
+        }
+      }
+
+      if (rel === 'src/pages/docs/sdk/evals/metrics/index.mdx') {
+        if (/\b76\+/.test(line) || UNREGISTERED_LOCAL_GUARDRAILS_RE.test(line)) {
+          violations.push({
+            rule: 'sdk-local-metrics-drift',
+            file: rel,
+            line: i + 1,
+            snippet: line.trim().slice(0, 140),
+            message: 'SDK local metrics index must reflect the 72 registered local metrics and omit unregistered local guardrail names.',
+          });
+        }
+      }
+
+      if (/^\s*```/.test(line)) {
+        inFence = !inFence;
+        continue;
+      }
+
+      if (inFence) {
+        const matches = line.matchAll(/(?:^|[\s|`'"])fagi\s+([a-z][a-z0-9-]*)/g);
+        for (const m of matches) {
+          const subcmd = m[1];
+          if (PUBLISHED_FAGI_SUBCOMMANDS.has(subcmd)) continue;
+          if (UPCOMING_FAGI_SUBCOMMANDS.has(subcmd) && hasUpcomingNotice) continue;
+          violations.push({
+            rule: 'unverified-fagi-cli-command',
+            file: rel,
+            line: i + 1,
+            snippet: line.trim().slice(0, 140),
+            message: `\`fagi ${subcmd}\` is not in published @future-agi/cli 0.3.1 (mark upcoming commands explicitly or use the supported CLI).`,
           });
         }
       }

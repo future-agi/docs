@@ -217,7 +217,7 @@ export const redirectMap: Record<string, string> = {
   '/future-agi/get-started/evaluation/builtin-evals/is-informal-tone': '/docs/evaluation/builtin/is-informal-tone',
   '/future-agi/get-started/evaluation/builtin-evals/is-json': '/docs/evaluation/builtin/is-json',
   '/future-agi/get-started/evaluation/builtin-evals/is-polite': '/docs/evaluation/builtin/is-polite',
-  '/future-agi/get-started/evaluation/builtin-evals/lavenshtein-similarity': '/docs/evaluation/builtin/lavenshtein-similarity',
+  '/future-agi/get-started/evaluation/builtin-evals/lavenshtein-similarity': '/docs/evaluation/builtin/levenshtein-similarity',
   '/future-agi/get-started/evaluation/builtin-evals/length-evals': '/docs/evaluation/builtin',
   '/future-agi/get-started/evaluation/builtin-evals/llm-function-calling': '/docs/evaluation/builtin/llm-function-calling',
   '/future-agi/get-started/evaluation/builtin-evals/mrr': '/docs/evaluation/builtin/mrr',

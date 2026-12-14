@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { sha256, validateShard } from './model.mjs';
 import { OMEGA_INDEX, omegaDrift } from '../omega/drift.mjs';
+import { deniedTextIn } from './denied-text.mjs';
 
 /**
  * Data budget (Reference v2 spec, decision D5). Git stores objects
@@ -67,6 +68,7 @@ export function quickCheck({ lock, dataDir, omegaLock = null }) {
     try { sh = JSON.parse(text); } catch (e) { problems.push(`${p}: invalid JSON`); continue; }
     const local = localPathIn(sh);
     if (local) problems.push(`${p.slice(dataDir.length + 1)}: contains a local absolute path (${local.split(':')[0]})`);
+    for (const hit of deniedTextIn(sh)) problems.push(`${p.slice(dataDir.length + 1)}: denied text at ${hit} (scripts/reference/lib/denied-text.mjs)`);
     shards.push({ p, sh, text });
   }
   const indexPath = join(dataDir, 'platform-index.json');

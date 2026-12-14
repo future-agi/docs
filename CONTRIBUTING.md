@@ -21,7 +21,7 @@ This guide explains how to add and edit documentation for the Future AGI docs si
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) version 18 or higher
+- [Node.js](https://nodejs.org/) version 20 or higher (with npm 10+)
 - A code editor (we recommend [VS Code](https://code.visualstudio.com/))
 - Basic familiarity with Markdown
 
