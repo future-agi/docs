@@ -83,19 +83,23 @@ const TRAJECTDB_TAIL_RATIO_RE = /(?:\b13[89]\.\d|\b207\.2|\b442\.8)\s*`?\s*[x×]
 const TRAJECTDB_NEEDLE_DISCLOSURE_RE = /\bA5\b[^\n]*\bA6\b|needle/i;
 const COMPETITOR_MULTIPLIER_RE =
   /\d+(?:\.\d+)?\s*`?\s*[x×][*_`\s]*(?:faster|smaller|quicker|cheaper)\b[^\n|]{0,60}?\b(?:than|vs\.?|versus)\s+(?:\*+|`)?(?:ClickHouse|DuckDB|SQLite|Postgres(?:QL)?|Elasticsearch)\b/i;
-const TRAJECTDB_VERSION_RE = /\bv\d+\.\d+\.\d+\b/;
+// The version label must be attributed to TrajectDB ("TrajectDB v1.4.0" or
+// "measured on v1.4.0"); a competitor's version (e.g. "DuckDB v2.0.1") does not count.
+const TRAJECTDB_VERSION_RE = /\b(?:TrajectDB|measured on)\s+`?v\d+\.\d+\.\d+\b/i;
+// The 138.6x-style tail ratios were measured on TrajectDB v1.4.0 only.
+const TRAJECTDB_TAIL_RATIO_VERSION_RE = /\b(?:TrajectDB|measured on)\s+`?v1\.4\.0\b/i;
 const SUPERSEDED_COLD_GCS_P95_RE = /\b616\.0\s*ms\b/;
 
 export function checkTrajectdbClaimLine(line) {
   const hits = [];
   if (TRAJECTDB_TAIL_RATIO_RE.test(line)
-    && !(TRAJECTDB_NEEDLE_DISCLOSURE_RE.test(line) && TRAJECTDB_VERSION_RE.test(line))) {
+    && !(TRAJECTDB_NEEDLE_DISCLOSURE_RE.test(line) && TRAJECTDB_TAIL_RATIO_VERSION_RE.test(line))) {
     hits.push('trajectdb-needle-tail-headline');
   }
   if (COMPETITOR_MULTIPLIER_RE.test(line) && !TRAJECTDB_VERSION_RE.test(line)) {
     hits.push('unlabelled-competitor-multiplier');
   }
-  if (/trajectdb|cold gcs/i.test(line) && SUPERSEDED_COLD_GCS_P95_RE.test(line)) {
+  if (/trajectdb|cold gcs|object[- ]store|\bp95\b/i.test(line) && SUPERSEDED_COLD_GCS_P95_RE.test(line)) {
     hits.push('trajectdb-superseded-cold-gcs-p95');
   }
   return hits;
@@ -105,7 +109,7 @@ const TRAJECTDB_CLAIM_MESSAGES = {
   'trajectdb-needle-tail-headline':
     'The 138.6x-style TrajectDB vs ClickHouse tail ratio is set by needle queries A5/A6; state that and the measured TrajectDB version (v1.4.0) on the same line, or lead with the 1.94x per-query median.',
   'unlabelled-competitor-multiplier':
-    '"N x faster than <competitor>" claims must name the measured TrajectDB version (vX.Y.Z) and baseline build on the same line.',
+    '"N x faster than <competitor>" claims must name the measured TrajectDB version ("TrajectDB vX.Y.Z" or "measured on vX.Y.Z") and baseline build on the same line.',
   'trajectdb-superseded-cold-gcs-p95':
     'The 616.0 ms Cold GCS summary P95 is superseded; the per-query table gives 431.3 ms.',
 };
