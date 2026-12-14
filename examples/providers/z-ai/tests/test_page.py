@@ -61,7 +61,7 @@ def test_the_page_has_the_required_sections(page):
 def test_the_page_states_version_url_and_provider_label(page):
     assert page.count(f'base_url="{ZAI_URL}"') == 1
     assert f'export ZAI_MODEL="{PAGE_MODEL}"' in page
-    assert "'traceAI-openai==0.1.16' 'fi-instrumentation-otel==1.5.1' 'openai==3.57.0'" in page
+    assert "'traceAI-openai==0.1.16' 'fi-instrumentation-otel==1.5.2' 'openai==3.57.0'" in page
     assert "`gen_ai.provider.name` is `zai`" in page
 
 
