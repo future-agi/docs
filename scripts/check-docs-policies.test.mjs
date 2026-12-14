@@ -220,3 +220,40 @@ test('blocks Claude Pro/Max OAuth wording in src/data/reference JSON and interna
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('lintDocsPolicies fails on wrong Send to QA, Best of N and jury aggregation copy (OME-1740)', () => {
+  withTempDocs({
+    'src/pages/docs/dataset/sample.mdx': [
+      'Open the dataset **Data** tab, check rows, then click **Send to QA**.',
+      'In the row selection toolbar, click **Send to QA**.',
+      'Set `N > 1` candidate generations per row.',
+      'Run `Best of N` generations to rank winners.',
+      'Select **Majority vote**, **Unanimous**, or **Weighted average** aggregation.',
+      'Combine evaluators into a **jury** (multi-judge consensus/majority vote).',
+    ].join('\n'),
+  }, (dir) => {
+    const rules = lintDocsPolicies(dir).map((v) => v.rule);
+    assert.deepEqual(rules, [
+      'send-to-qa-data-tab',
+      'send-to-qa-data-tab',
+      'best-of-n-generates-candidates',
+      'best-of-n-generates-candidates',
+      'jury-aggregation-labels',
+      'jury-aggregation-labels',
+    ]);
+  });
+});
+
+test('lintDocsPolicies allows the shipped Send to QA, Best of N and jury wording', () => {
+  withTempDocs({
+    'src/pages/docs/dataset/ok.mdx': [
+      'In an experiment\'s results, select result rows and click **Send to QA** in the selection bar.',
+      'Send to QA works on experiment result rows, not on the dataset Data tab.',
+      'Best of N shows the best-scoring output per row from stored scores.',
+      'Select **Majority**, **All pass**, or **Weighted Average** aggregation.',
+      'A swarm router can run a majority vote team pattern.',
+    ].join('\n'),
+  }, (dir) => {
+    assert.deepEqual(lintDocsPolicies(dir), []);
+  });
+});
