@@ -157,7 +157,7 @@ export const redirectMap: Record<string, string> = {
   '/cookbook/ai-evaluation/llm-judge': '/docs/cookbook',
   '/cookbook/ai-evaluation/local-metrics': '/docs/cookbook',
   '/cookbook/ai-evaluation/multimodal-judge': '/docs/cookbook',
-  '/cookbook/ai-evaluation/overview': '/docs/optimization',
+  '/cookbook/ai-evaluation/overview': '/docs/agent-learning-kit',
   '/cookbook/ai-evaluation/rag-evaluation': '/docs/cookbook/quickstart/rag-evaluation',
   '/cookbook/ai-evaluation/streaming': '/docs/command-center/features/streaming',
   '/cookbook/cookbook1/AI-Evaluation-for-Meeting-Summarization': '/docs/cookbook/meeting-summarization',
@@ -668,6 +668,11 @@ export const redirectMap: Record<string, string> = {
   '/docs/tracing/concepts/otel': '/docs/observe/reference/otlp-ingestion',
   '/docs/tracing/concepts/spans': '/docs/observe/concepts/spans',
   '/docs/tracing/concepts/traceai': '/docs/observe/concepts/traceai',
+
+  // Dev-only cookbooks retired: the modules they import are not in Agent Learning Kit 0.3.8 (OME-2164)
+  '/docs/cookbook/environments/rl-trainer-ors': '/docs/environments/quickstart',
+  '/docs/cookbook/environments/browser-cua-agent': '/docs/environments/quickstart',
+  '/docs/cookbook/case-studies/kestrel-logistics-rl-policy-training': '/docs/environments/quickstart',
 };
 
 /**

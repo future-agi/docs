@@ -799,7 +799,17 @@ export const tabNavigation: NavTab[] = filterNavigation([
         ]
       },
       {
-        group: 'Optimization',
+        // Epoch is the optimization product (OME-2164); its concept and guides stay under Environments
+        group: 'Epoch',
+        icon: 'gauge',
+        items: [
+          { title: 'Overview', href: '/docs/epoch' },
+          { title: 'Move from Optimization', href: '/docs/epoch/migrate-from-optimization' },
+        ]
+      },
+      {
+        // Dataset prompt optimization; listed under the Datasets tab of the Test menu
+        group: 'Prompt optimization',
         icon: 'gauge',
         items: [
           { title: 'Overview', href: '/docs/optimization' },
@@ -1176,14 +1186,12 @@ export const tabNavigation: NavTab[] = filterNavigation([
             ]
           },
           {
-            title: 'Protocols, Benchmarks, RL & CUA',
+            title: 'Protocols & Benchmarks',
             collapsible: true,
             items: [
               { title: 'Test and fix a custom HTTP chat agent', href: '/docs/cookbook/environments/http-endpoint-chat' },
               { title: 'Drive Environments and fix failures from a coding agent', href: '/docs/cookbook/environments/coding-agent-mcp-cli' },
               { title: 'Import and run a public benchmark', href: '/docs/cookbook/environments/public-benchmark-run' },
-              { title: 'Train agent weights with RL using Environments', href: '/docs/cookbook/environments/rl-trainer-ors' },
-              { title: 'Evaluate and iterate on a browser or computer-use agent', href: '/docs/cookbook/environments/browser-cua-agent' },
             ]
           },
           {
@@ -1213,7 +1221,6 @@ export const tabNavigation: NavTab[] = filterNavigation([
           { title: 'Cedarbrook Clinic: catching after-hours voice dispatch errors before callers do', href: '/docs/cookbook/case-studies/cedarbrook-clinical-voice-dispatch' },
           { title: 'Alder Freight: isolating and fixing a multi-agent CrewAI payout bug with Run Epoch', href: '/docs/cookbook/case-studies/alder-freight-multi-agent-claims' },
           { title: 'How Clearledger Ops verified coding-agent fixes without held-back leakage', href: '/docs/cookbook/case-studies/clearledger-coding-agent-mcp-loop' },
-          { title: 'How Kestrel Logistics trained an 8B tool-calling policy with RL on Environments', href: '/docs/cookbook/case-studies/kestrel-logistics-rl-policy-training' },
         ]
       },
       {
@@ -1370,6 +1377,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
         group: 'Agent Learning Kit',
         icon: 'flask',
         items: [
+          { title: 'Overview', href: '/docs/agent-learning-kit' },
+          { title: 'Migrate to Agent Learning Kit', href: '/docs/agent-learning-kit/migrate' },
           { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
           { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
         ]
@@ -2262,11 +2271,11 @@ const lifecycleItems: (MenuItem | undefined)[] = [
     // review loop, then automatic improvement.
     tabs: [
       makeTab('Evaluation', [platformGroup('Docs', 'Evaluation')]),
-      makeTab('Datasets', [platformGroup('Docs', 'Dataset'), platformGroup('Docs', 'Knowledge Base')]),
+      makeTab('Datasets', [platformGroup('Docs', 'Dataset'), platformGroup('Docs', 'Knowledge Base'), platformGroup('Docs', 'Prompt optimization')]),
       makeTab('Environments', [platformGroup('Docs', 'Environments')]),
       makeTab('Simulation', [platformGroup('Docs', 'Simulation')]),
       makeTab('Annotations', [platformGroup('Docs', 'Annotations')]),
-      makeTab('Optimization', [platformGroup('Docs', 'Optimization')]),
+      makeTab('Epoch', [platformGroup('Docs', 'Epoch')]),
     ],
   }),
   makeItem({
