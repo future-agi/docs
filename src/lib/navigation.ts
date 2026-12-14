@@ -1378,6 +1378,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
         icon: 'eye',
         items: [
           { title: 'Overview', href: '/docs/sdk/tracing' },
+          { title: 'What is traceAI', href: '/docs/traceai' },
+          { title: 'Quickstart', href: '/docs/traceai/quickstart' },
           {
             title: 'How-to guides',
             items: [
