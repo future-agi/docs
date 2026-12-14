@@ -729,10 +729,47 @@ const NOTES = [
       'packages/cli/src/chat/tui/App.tsx:1967-1974',
     ],
     with: 'packages/cli/src/chat/tui/App.tsx:2090-2104'
+  }  ,
+  {
+    slug: 'cookbook/index',
+    optional: true,
+    before: '| If you are building |',
+    insert: [
+      '<Note>',
+      '**Retired recipe numbers:** Recipes `71` (Python-authored agent) and `74` (offline client contract) were retired; their content moved to [the Platform SDK FAQ](/docs/omega/help/faq#how-do-i-use-the-future-agi-platform-sdk) and [Managed offering & Omega Console](/docs/omega/deploy/managed-offering).',
+      '</Note>',
+      ''
+    ].join('\n')
+  },
+  {
+    slug: 'tutorials/share-your-agent',
+    optional: true,
+    replace: "[Show and tell](https://github.com/future-agi/omega/discussions/categories/show-and-tell), a category of the repository's Discussions:",
+    with: '[GitHub Issues](https://github.com/future-agi/omega/issues) on the repository:'
   }
 ];
 
 /** The page text with this site's notes applied; `stats.siteNotes` records what fired. */
+const COOKBOOK_REL_DIST_IMPORTS = [
+  ['../../../packages/model-chat-provider/dist/index.js', '@omega/model-chat-provider'],
+  ['../../../packages/model-provider-adapter/dist/index.js', '@omega/model-provider-adapter'],
+  ['../../../packages/sdk/dist/index.js', '@omega/sdk'],
+  ['../../../packages/gateway/dist/index.js', '@omega/gateway'],
+  ['../../../packages/realtime-room-provider/dist/index.js', '@omega/realtime-room-provider'],
+  ['../../../packages/robotics-ros2-provider/dist/index.js', '@omega/robotics-ros2-provider'],
+  ['../../../packages/code-worker-adapter/dist/index.js', '@omega/code-worker-adapter'],
+  ['../../../packages/agent-harness/dist/index.js', '@omega/agent-harness'],
+];
+
+function rewriteCookbookRelativeImports(slug, text) {
+  if (!slug.startsWith('cookbook/')) return text;
+  let out = text;
+  for (const [rel, pkg] of COOKBOOK_REL_DIST_IMPORTS) {
+    out = out.replaceAll(`from "${rel}"`, `from "${pkg}"`).replaceAll(`from '${rel}'`, `from '${pkg}'`);
+  }
+  return out;
+}
+
 export function applySiteNotes(slug, text, stats, options = {}) {
   let out = slug === 'how-to/tools/use-the-omega-hub' ? normalizeHubText(text, stats, options) : text;
   for (const note of NOTES.filter((candidate) => candidate.slug === slug)) {
@@ -887,6 +924,7 @@ export function applySiteNotes(slug, text, stats, options = {}) {
     });
   }
 
+  out = rewriteCookbookRelativeImports(slug, out);
   return out;
 }
 

@@ -200,3 +200,16 @@ test('the checked-in Hub guide is the sync output: every note already applied, n
   assert.ok(page.includes('Until the Hub is open to everyone, it answers only the organisations it has admitted, signed in with a Hub token, so [sign in first](#if-something-goes-wrong).'));
   assert.ok(page.includes('| Ask your Future AGI contact to have it admitted |'));
 });
+
+test('applySiteNotes rewrites cookbook relative package dist imports to workspace @omega/* package names', () => {
+  const input = [
+    '```js',
+    'import { createGateway } from "../../../packages/gateway/dist/index.js";',
+    'const CLI = fileURLToPath(new URL("../../../packages/cli/dist/index.js", import.meta.url));',
+    '```'
+  ].join('\n');
+  const out = applySiteNotes('cookbook/62-signed-webhook-agent', input);
+  assert.match(out, /from "@omega\/gateway"/);
+  assert.doesNotMatch(out, /from "\.\.\/\.\.\/\.\.\/packages\/gateway/);
+  assert.match(out, /packages\/cli\/dist\/index\.js/);
+});
