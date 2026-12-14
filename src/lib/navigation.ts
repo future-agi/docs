@@ -1508,7 +1508,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Simulate',
             items: [
               { title: 'Simulate quickstart', href: '/docs/cli/simulate-quickstart' },
-              { title: 'Agents', href: '/docs/cli/agents' },
+              { title: 'Agents', href: '/docs/cli/agents', badge: 'Upcoming' },
               { title: 'Environments', href: '/docs/cli/environments' },
               { title: 'Scenarios, suites and personas', href: '/docs/cli/scenarios-suites-and-personas' },
               { title: 'Runs', href: '/docs/cli/runs' },
@@ -1521,7 +1521,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             items: [
               { title: 'Coding agents', href: '/docs/cli/coding-agents' },
               { title: 'Skills', href: '/docs/cli/skills' },
-              { title: 'Settings as code', href: '/docs/cli/settings-as-code' },
+              { title: 'Settings as code', href: '/docs/cli/settings-as-code', badge: 'Upcoming' },
             ]
           },
           {
