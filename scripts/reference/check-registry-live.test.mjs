@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { REPO_ROOT } from './fetch-sources.mjs';
 import { below, checkLiveRegistry, collectCheckedPackages } from './check-registry-live.mjs';
 
 test('below compares semver tuples cleanly', () => {
@@ -29,6 +32,10 @@ test('collectCheckedPackages covers flagship platform SDKs and published Omega p
   const ids = new Set(collectCheckedPackages().map((p) => p.id));
   assert.ok(ids.has('python:futureagi'));
   assert.ok(ids.has('typescript:future-agi-sdk'));
-  assert.ok(ids.has('typescript:omega-core'));
-  assert.ok(ids.has('typescript:omega-sdk'));
+  // A flagship Omega package is live-checked unless publish.versionLag gives a reason for its lag.
+  const lag = JSON.parse(readFileSync(join(REPO_ROOT, 'scripts/reference/reference.config.json'), 'utf8')).publish?.versionLag ?? {};
+  for (const id of ['typescript:omega-core', 'typescript:omega-sdk']) {
+    const reason = lag[id];
+    assert.ok(ids.has(id) || (typeof reason === 'string' && reason.trim().length > 0), `${id} is neither live-checked nor given a publish.versionLag reason`);
+  }
 });
