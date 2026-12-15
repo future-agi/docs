@@ -71,6 +71,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             items: [
               { title: 'Overview', href: '/docs/self-hosting' },
               { title: 'Requirements', href: '/docs/self-hosting/requirements' },
+              { title: 'Colima on macOS', href: '/docs/self-hosting/colima' },
               { title: 'Installation', href: '/docs/self-hosting/installation' },
               { title: 'Automatic updates', href: '/docs/self-hosting/automatic-updates' },
               { title: 'Helm (Kubernetes)', href: '/docs/self-hosting/helm' },
@@ -259,7 +260,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Concepts',
             items: [
               { title: 'How it works', href: '/docs/command-center/concepts/core' },
-              { title: 'Virtual keys & access control', href: '/docs/command-center/concepts/virtual-keys' },
+              { title: 'Gateway keys & access control', href: '/docs/command-center/concepts/virtual-keys' },
               { title: 'Configuration', href: '/docs/command-center/concepts/configuration' },
               { title: 'Platform integration', href: '/docs/command-center/concepts/platform-integration' },
               { title: 'API reference', href: '/docs/command-center/concepts/api-reference' },
@@ -274,6 +275,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
                   { title: 'Supported providers', href: '/docs/command-center/features/providers' },
                   { title: 'Models & Auto routing', href: '/docs/command-center/features/models' },
                   { title: 'Connected accounts', href: '/docs/command-center/features/connected-accounts' },
+                  { title: 'Connectors & MCP Hub', href: '/docs/command-center/features/connectors' },
                   { title: 'Google Vertex AI', href: '/docs/command-center/features/vertex-ai' },
                   { title: 'Decision models', href: '/docs/command-center/features/decision-models' },
                   { title: 'Self-hosted models', href: '/docs/command-center/features/self-hosted-models' },
@@ -474,6 +476,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Guides',
             items: [
               { title: 'Running Evaluations', href: '/docs/evaluation/guides/running-evaluations' },
+              { title: 'Leaderboards', href: '/docs/evaluation/guides/leaderboards' },
               {
                 title: 'Explore playground',
                 items: [
@@ -685,6 +688,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Guides',
             items: [
               { title: 'Chat with Falcon AI', href: '/docs/falcon-ai/guides/chat-with-falcon-ai' },
+              { title: 'Imagine', href: '/docs/falcon-ai/guides/imagine' },
               { title: 'Manage conversations', href: '/docs/falcon-ai/guides/manage-conversations' },
               { title: 'Create a Falcon AI skill', href: '/docs/falcon-ai/guides/create-skill' },
               { title: 'Connect an MCP server', href: '/docs/falcon-ai/guides/connect-mcp-server' },
@@ -795,7 +799,17 @@ export const tabNavigation: NavTab[] = filterNavigation([
         ]
       },
       {
-        group: 'Optimization',
+        // Epoch is the optimization product (OME-2164); its concept and guides stay under Environments
+        group: 'Epoch',
+        icon: 'gauge',
+        items: [
+          { title: 'Overview', href: '/docs/epoch' },
+          { title: 'Move from Optimization', href: '/docs/epoch/migrate-from-optimization' },
+        ]
+      },
+      {
+        // Dataset prompt optimization; listed under the Datasets tab of the Test menu
+        group: 'Prompt optimization',
         icon: 'gauge',
         items: [
           { title: 'Overview', href: '/docs/optimization' },
@@ -977,8 +991,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Single Sign-On', href: '/docs/admin-settings/sso' },
               { title: 'User Management', href: '/docs/admin-settings/user-management' },
               { title: 'Workspace Management', href: '/docs/admin-settings/workspace-management' },
-              { title: 'AI Providers', href: '/docs/admin-settings/ai-providers' },
-              { title: 'Integrations', href: '/docs/admin-settings/integrations' },
+              { title: 'AI Providers (BYOK)', href: '/docs/admin-settings/ai-providers' },
+              { title: 'Connectors & Integrations', href: '/docs/admin-settings/integrations' },
               { title: 'MCP Server', href: '/docs/admin-settings/mcp-server' },
               { title: 'SSO & SAML', href: '/docs/admin-settings/sso-saml' },
               { title: 'Usage Summary', href: '/docs/admin-settings/usage-summary' },
@@ -987,6 +1001,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'License', href: '/docs/admin-settings/license' },
               { title: 'Early Access', href: '/docs/admin-settings/early-access' },
               { title: 'Updates', href: '/docs/admin-settings/updates' },
+              { title: 'Audit Log', href: '/docs/admin-settings/audit-log' },
             ]
           },
           { title: 'Roles & Permissions', href: '/docs/roles-and-permissions' },
@@ -995,10 +1010,13 @@ export const tabNavigation: NavTab[] = filterNavigation([
             items: [
               { title: 'Overview', href: '/docs/billing' },
               { title: 'What you are billed for', href: '/docs/billing/concepts/what-you-are-billed-for' },
+              { title: 'Model credits', href: '/docs/billing/concepts/model-credits' },
               { title: 'Pricing', href: '/docs/billing/reference/pricing' },
               { title: 'Manage your plan', href: '/docs/billing/guides/manage-your-plan' },
               { title: 'Startup Plan', href: '/docs/billing/guides/startup-plan' },
+              { title: 'Security Pack', href: '/docs/billing/guides/security-pack' },
               { title: 'Google Cloud Marketplace', href: '/docs/billing/guides/google-cloud-marketplace' },
+              { title: 'Managed credits', href: '/docs/billing/guides/credits' },
               { title: 'Control spend', href: '/docs/billing/guides/control-spend' },
               { title: 'Capabilities & licensing', href: '/docs/billing/reference/capabilities' },
             ]
@@ -1168,14 +1186,12 @@ export const tabNavigation: NavTab[] = filterNavigation([
             ]
           },
           {
-            title: 'Protocols, Benchmarks, RL & CUA',
+            title: 'Protocols & Benchmarks',
             collapsible: true,
             items: [
               { title: 'Test and fix a custom HTTP chat agent', href: '/docs/cookbook/environments/http-endpoint-chat' },
               { title: 'Drive Environments and fix failures from a coding agent', href: '/docs/cookbook/environments/coding-agent-mcp-cli' },
               { title: 'Import and run a public benchmark', href: '/docs/cookbook/environments/public-benchmark-run' },
-              { title: 'Train agent weights with RL using Environments', href: '/docs/cookbook/environments/rl-trainer-ors' },
-              { title: 'Evaluate and iterate on a browser or computer-use agent', href: '/docs/cookbook/environments/browser-cua-agent' },
             ]
           },
           {
@@ -1205,7 +1221,6 @@ export const tabNavigation: NavTab[] = filterNavigation([
           { title: 'Cedarbrook Clinic: catching after-hours voice dispatch errors before callers do', href: '/docs/cookbook/case-studies/cedarbrook-clinical-voice-dispatch' },
           { title: 'Alder Freight: isolating and fixing a multi-agent CrewAI payout bug with Run Epoch', href: '/docs/cookbook/case-studies/alder-freight-multi-agent-claims' },
           { title: 'How Clearledger Ops verified coding-agent fixes without held-back leakage', href: '/docs/cookbook/case-studies/clearledger-coding-agent-mcp-loop' },
-          { title: 'How Kestrel Logistics trained an 8B tool-calling policy with RL on Environments', href: '/docs/cookbook/case-studies/kestrel-logistics-rl-policy-training' },
         ]
       },
       {
@@ -1310,7 +1325,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Dynamic Dataset Columns', href: '/docs/cookbook/quickstart/dynamic-dataset-columns' },
               { title: 'Hugging Face Dataset Import', href: '/docs/cookbook/quickstart/huggingface-dataset-import' },
               { title: 'Dataset Annotation', href: '/docs/cookbook/quickstart/dataset-annotation' },
-              { title: 'Golden Datasets from Traces', href: '/docs/cookbook/falcon-ai/eval-datasets-from-traces' },
+              { title: 'Golden Datasets from Traces', href: '/docs/cookbook/falcon-ai/golden-datasets-from-traces' },
             ]
           },
           {
@@ -1362,6 +1377,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
         group: 'Agent Learning Kit',
         icon: 'flask',
         items: [
+          { title: 'Overview', href: '/docs/agent-learning-kit' },
+          { title: 'Migrate to Agent Learning Kit', href: '/docs/agent-learning-kit/migrate' },
           { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
           { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
         ]
@@ -1433,6 +1450,12 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Instrumentors', href: '/docs/sdk/tracing/instrumentors' },
               { title: 'Environment variables', href: '/docs/sdk/tracing/environment-variables' },
               { title: 'Semantic conventions', href: '/docs/sdk/tracing/semantic-conventions' },
+              { title: 'Tracing Packages Reference', href: '/docs/sdk/tracing/packages-reference' },
+              { title: 'SDK Reference: Contexts', href: '/docs/sdk/reference/contexts' },
+              { title: 'SDK Reference: Gateway Client (fi.gateway)', href: '/docs/sdk/reference/gateway-client' },
+              { title: 'SDK Reference: Skills', href: '/docs/sdk/reference/skills' },
+              { title: 'SDK Reference: SQL', href: '/docs/sdk/reference/sql' },
+              { title: 'SDK Reference: Telemetry', href: '/docs/sdk/reference/telemetry' },
             ]
           },
         ]
@@ -1567,7 +1590,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             items: [
               { title: 'Configuration and output', href: '/docs/cli/configuration-and-output' },
               { title: 'Call any endpoint', href: '/docs/cli/api' },
-              { title: 'fagi api command reference', href: '/docs/cli/api-reference' },
+              { title: 'CLI API reference', href: '/docs/cli/api-reference' },
             ]
           },
         ]
@@ -1583,6 +1606,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
         group: 'API Reference',
         items: [
           { title: 'API Reference', href: '/docs/api' },
+          { title: 'Connector catalog and OAuth clients', href: '/docs/api/connector-catalog' },
           {
             title: 'Health',
             items: [
@@ -1593,11 +1617,11 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Observability',
             items: [
               { title: 'OTLP Trace Ingestion', href: '/docs/api/observability/otlp-ingestion' },
+              { title: 'Public Observe API (/tracer/public/v1)', href: '/docs/api/observe-public' },
+              { title: 'Webhooks, Connections & Platform Skills API', href: '/docs/api/webhooks' },
               { title: 'List Projects', href: '/docs/api/observability/list-projects' },
               { title: 'List Traces', href: '/docs/api/observability/list-traces' },
               { title: 'List Observation Spans', href: '/docs/api/observability/list-spans' },
-              { title: 'Public Observe Query API', href: '/docs/api/observe-public' },
-              { title: 'Webhooks, Insights & Platform Skills API', href: '/docs/api/webhooks' },
             ]
           },
           {
@@ -1661,6 +1685,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Update Custom Eval Config', href: '/docs/api/custom-eval-configs/update-custom-eval-config' },
               { title: 'Delete Custom Eval Config', href: '/docs/api/custom-eval-configs/delete-custom-eval-config' },
               { title: 'Check Config Exists', href: '/docs/api/custom-eval-configs/check-config-exists' },
+              { title: 'Run Custom Evaluation', href: '/docs/api/custom-eval-configs/run-evaluation' },
+              { title: 'Get Custom Eval Config by Name', href: '/docs/api/custom-eval-configs/get-custom-eval-by-name' },
             ]
           },
           {
@@ -1674,6 +1700,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Start Evals Process', href: '/docs/api/dataset-evals/start-evals-process' },
               { title: 'Delete Dataset Eval', href: '/docs/api/dataset-evals/delete-dataset-eval' },
               { title: 'Edit and Run Eval', href: '/docs/api/dataset-evals/edit-and-run-eval' },
+              { title: 'Stop Dataset Evaluation', href: '/docs/api/dataset-evals/stop-user-eval' },
             ]
           },
           {
@@ -1712,6 +1739,9 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Get Agent Definition', href: '/docs/api/agent-definitions/getagentdefinition' },
               { title: 'Delete Agent Definitions', href: '/docs/api/agent-definitions/deleteagentdefinitions' },
               { title: 'Fetch from Provider', href: '/docs/api/agent-definitions/fetchassistantfromprovider' },
+              { title: 'Edit Agent Definition', href: '/docs/api/agent-definitions/editagentdefinition' },
+              { title: 'Delete Agent Definition', href: '/docs/api/agent-definitions/deleteagentdefinition' },
+              { title: 'List Agent Runs', href: '/docs/api/agent-definitions/listagentruns' },
             ]
           },
           {
@@ -1722,6 +1752,11 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Get Agent Version', href: '/docs/api/agent-versions/getagentversion' },
               { title: 'Get Version Call Executions', href: '/docs/api/agent-versions/getversioncallexecutions' },
               { title: 'Get Version Eval Summary', href: '/docs/api/agent-versions/getversionevalsummary' },
+              { title: 'Activate Agent Version', href: '/docs/api/agent-versions/activateagentversion' },
+              { title: 'Set Production Agent Version', href: '/docs/api/agent-versions/productionagentversion' },
+              { title: 'Restore Agent Version', href: '/docs/api/agent-versions/restoreagentversion' },
+              { title: 'Change Agent Version', href: '/docs/api/agent-versions/changeagentversion' },
+              { title: 'Delete Agent Version (Deprecated)', href: '/docs/api/agent-versions/deleteagentversion' },
             ]
           },
           {
@@ -1730,6 +1765,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'List Test Runs', href: '/docs/api/run-tests/listruntests' },
               { title: 'Create Run Test', href: '/docs/api/run-tests/createruntest' },
               { title: 'Get Test Run Details', href: '/docs/api/run-tests/getruntestdetails' },
+              { title: 'Update Run Test', href: '/docs/api/run-tests/updateruntest' },
               { title: 'Update Run Test Components', href: '/docs/api/run-tests/updatetestcomponents' },
               { title: 'Delete Test Run', href: '/docs/api/run-tests/deleteruntest' },
               { title: 'Execute Run Test', href: '/docs/api/run-tests/executeruntest' },
@@ -1741,6 +1777,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Add Eval Configs', href: '/docs/api/run-tests/addevalconfigs' },
               { title: 'Update Eval Config', href: '/docs/api/run-tests/updateevalconfig' },
               { title: 'Delete Eval Config', href: '/docs/api/run-tests/deleteevalconfig' },
+              { title: 'Get Eval Config Structure', href: '/docs/api/run-tests/getevalconfigstructure' },
               { title: 'Run New Evals', href: '/docs/api/run-tests/runnewevalsontestexecution' },
               { title: 'Rerun Test Executions', href: '/docs/api/run-tests/reruntestexecutions' },
               { title: 'Delete Test Executions', href: '/docs/api/run-tests/deletetestexecutions' },
@@ -1754,13 +1791,17 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Get Execution KPIs', href: '/docs/api/test-executions/getkpis' },
               { title: 'Get Performance Summary', href: '/docs/api/test-executions/getperformancesummary' },
               { title: 'Cancel Execution', href: '/docs/api/test-executions/cancelexecution' },
+              { title: 'Delete Test Execution', href: '/docs/api/test-executions/deletetestexecution' },
               { title: 'Rerun Calls', href: '/docs/api/test-executions/reruncalls' },
               { title: 'Get Call Details', href: '/docs/api/test-executions/getcallexecutiondetails' },
+              { title: 'Update Call Execution Status', href: '/docs/api/test-executions/updatecallexecution' },
+              { title: 'Delete Call Execution', href: '/docs/api/test-executions/deletecallexecution' },
             ]
           },
           {
             title: 'Datasets',
             items: [
+              { title: 'Datasets API Directory', href: '/docs/api/datasets' },
               { title: 'List Datasets', href: '/docs/api/datasets/list-datasets' },
               { title: 'Get Dataset Table', href: '/docs/api/datasets/get-dataset-table' },
               { title: 'Download Dataset', href: '/docs/api/datasets/download-dataset' },
@@ -1783,6 +1824,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Delete Rows', href: '/docs/api/datasets/delete-rows' },
               { title: 'Update Cell Value', href: '/docs/api/datasets/update-cell-value' },
               { title: 'Dataset Splits', href: '/docs/api/datasets/splits' },
+              { title: 'Refresh Dataset Explanation Summary', href: '/docs/api/datasets/refresh-explanation-summary' },
             ]
           },
           {
@@ -1841,6 +1883,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Bulk Create Scores', href: '/docs/api/annotations/scores/bulk-create-scores' },
               { title: 'Get Scores for Source', href: '/docs/api/annotations/scores/get-scores-for-source' },
               { title: 'List Scores', href: '/docs/api/annotations/scores/list-scores' },
+              { title: 'Get Annotation Score', href: '/docs/api/annotations/scores/get-score' },
+              { title: 'Update Annotation Score', href: '/docs/api/annotations/scores/update-score' },
               { title: 'Delete Score', href: '/docs/api/annotations/scores/delete-score' },
             ]
           },
@@ -1863,6 +1907,8 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Get Queue', href: '/docs/api/annotations/queues/get-queue' },
               { title: 'Update Queue', href: '/docs/api/annotations/queues/update-queue' },
               { title: 'Delete Queue', href: '/docs/api/annotations/queues/delete-queue' },
+              { title: 'Hard-Delete Annotation Queue', href: '/docs/api/annotations/queues/hard-delete-queue' },
+              { title: 'Restore Annotation Queue', href: '/docs/api/annotations/queues/restore-queue' },
               { title: 'Update Status', href: '/docs/api/annotations/queues/update-status' },
               { title: 'Get Progress', href: '/docs/api/annotations/queues/get-progress' },
               { title: 'Get Analytics', href: '/docs/api/annotations/queues/get-analytics' },
@@ -1891,6 +1937,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Assign Items', href: '/docs/api/annotations/items/assign-items' },
               { title: 'Release Item', href: '/docs/api/annotations/items/release-item' },
               { title: 'Review Queue Item', href: '/docs/api/annotations/items/review-item' },
+              { title: 'Bulk Review Queue Items', href: '/docs/api/annotations/items/bulk-review' },
             ]
           },
           {
@@ -2224,11 +2271,11 @@ const lifecycleItems: (MenuItem | undefined)[] = [
     // review loop, then automatic improvement.
     tabs: [
       makeTab('Evaluation', [platformGroup('Docs', 'Evaluation')]),
-      makeTab('Datasets', [platformGroup('Docs', 'Dataset'), platformGroup('Docs', 'Knowledge Base')]),
+      makeTab('Datasets', [platformGroup('Docs', 'Dataset'), platformGroup('Docs', 'Knowledge Base'), platformGroup('Docs', 'Prompt optimization')]),
       makeTab('Environments', [platformGroup('Docs', 'Environments')]),
       makeTab('Simulation', [platformGroup('Docs', 'Simulation')]),
       makeTab('Annotations', [platformGroup('Docs', 'Annotations')]),
-      makeTab('Optimization', [platformGroup('Docs', 'Optimization')]),
+      makeTab('Epoch', [platformGroup('Docs', 'Epoch')]),
     ],
   }),
   makeItem({
@@ -2239,7 +2286,7 @@ const lifecycleItems: (MenuItem | undefined)[] = [
     // guides), routing and guarding their traffic (Agent Command Center, Protect)
     // and serving versioned prompts. Prompts sits here as LangChain files its
     // Prompt Hub under Deploy: versions and labels decide which prompt is live.
-    description: 'Ship agents, route and guard traffic, and serve versioned prompts',
+    description: 'Ship agents, route and guard traffic, and serve versioned prompts and skills',
     lifecycle: 'deploy',
     tabs: [
       ...omegaTabs('deploy'),
@@ -2248,6 +2295,8 @@ const lifecycleItems: (MenuItem | undefined)[] = [
       makeTab('AI Gateway', [platformGroup('Docs', 'AI Gateway')]),
       makeTab('Protect', [platformGroup('Docs', 'Protect')]),
       makeTab('Prompts', [platformGroup('Docs', 'Prompt')]),
+      // Skills are versioned instructions and files agents fetch by label, served like prompts.
+      makeTab('Skills', [platformGroup('Docs', 'Skills')]),
     ],
   }),
   makeItem({
@@ -2339,6 +2388,8 @@ const productItems: (MenuItem | undefined)[] = [
       makeTab('Quickstarts', [platformGroup('Cookbooks', 'Get Started', { as: 'Quickstarts' })]),
       makeTab('Use cases', [platformGroup('Cookbooks', 'Use Cases')]),
       makeTab('Platform', [platformGroup('Cookbooks', 'Platform')]),
+      makeTab('Environments', [platformGroup('Cookbooks', 'Environments')]),
+      makeTab('Case studies', [platformGroup('Cookbooks', 'Case Studies')]),
     ],
   }),
 ];

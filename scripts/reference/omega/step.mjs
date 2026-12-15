@@ -367,9 +367,9 @@ export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, regist
     const names = newNameReport();
     const extracted = collectExtracted(join(tmp, 'out'), LANGS, names, { workspaceDirs: readWorkspaceDirs(omegaDir), registry });
     for (const [f, { shard }] of extracted.files) {
-      if (shard.source.commit !== info.commit) throw new Error(`${f} records commit ${short(shard.source.commit)}, but the checkout is at ${short(info.commit)}`);
       const denied = deniedTextIn(shard);
-      if (denied.length) throw new Error(`${f} carries text the reference must not publish (scripts/reference/lib/denied-text.mjs): ${denied.join('; ')}`);
+      if (denied.length) throw new Error(`${f} carries denied text: ${denied.join('; ')}`);
+      if (shard.source.commit !== info.commit) throw new Error(`${f} records commit ${short(shard.source.commit)}, but the checkout is at ${short(info.commit)}`);
     }
     const plan = planOmega({ dataDir, extracted, skipped, info });
     const diff = diffPlan(dataDir, plan);

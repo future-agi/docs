@@ -7,10 +7,17 @@ import { allMenuPages } from './navigation';
 export const redirectMap: Record<string, string> = {
   '/docs/omega/releases/0.1.0': '/docs/omega/releases/1.0.0',
   ...omegaRedirects,
+  // Removed legacy Anthropic OAuth reference symbols redirect to omega-core overview
+  '/reference/typescript/omega-core/ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK': '/reference/typescript/omega-core',
+  '/reference/typescript/omega-core/ANTHROPIC_OAUTH_BETA_HEADER': '/reference/typescript/omega-core',
   // Short-path aliases to the Omega Foundational OS guide
   '/docs/omega/concepts/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
   '/docs/omega/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
   '/docs/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
+  // Hand-typed Omega CTA paths used by the site launch manifest (OME-1759)
+  '/docs/omega/getting-started/quickstart': '/docs/omega/get-started/quickstart',
+  '/docs/omega/getting-started': '/docs/omega/get-started',
+  '/docs/omega/studio': '/docs/omega/components/studio',
   // Legacy .html paths printed by omega CLI diagnostics -> unified /docs/omega/* routes
   '/reference/cli/deploy.html': '/docs/omega/reference/cli/deploy',
   '/help/known-issues.html': '/docs/omega/help/known-issues',
@@ -31,6 +38,8 @@ export const redirectMap: Record<string, string> = {
   '/docs/prototype/features/evals': '/docs/evaluation/builtin',
   '/docs/prototype/features/choose-winner': '/docs/evaluation',
   '/docs/cookbook/quickstart/prototype-llm-app': '/docs/cookbook/quickstart/experimentation-compare-prompts',
+  // Falcon AI cookbook slug renamed to match the golden-dataset terminology
+  '/docs/cookbook/falcon-ai/eval-datasets-from-traces': '/docs/cookbook/falcon-ai/golden-datasets-from-traces',
   // Error Feed revamp: Concepts/Features replaced by Concepts/Guides/Reference/Troubleshooting.
   // NOTE /docs/error-feed/features/sampling is linked from inside the product
   // (frontend ConfigureProject.jsx), so that redirect must not be removed.
@@ -76,9 +85,8 @@ export const redirectMap: Record<string, string> = {
   '/docs/installation': '/docs/sdk',
   // billing-pricing.mdx deleted as legacy
   '/docs/admin-settings/billing-pricing': '/docs/admin-settings',
-  // API pages emptied and dropped from the API sidebar in 061f140b; the empty files built as blank pages, so they were deleted
-  '/docs/api/run-tests/getcallexecutions': '/docs/api/run-tests/gettestexecutions',
-  '/docs/api/run-tests/updatetestcomponents': '/docs/api/run-tests/getruntestdetails',
+  // changelog.mdx retired: the old 2024 changelog was replaced by Release Notes
+  '/changelog': '/docs/release-notes',
   '/docs/observability': '/docs/integrations/traceai',
   '/docs/tracing': '/docs/integrations/traceai',
   // guessable URLs that 404 (register A8, A12, A14)
@@ -151,7 +159,7 @@ export const redirectMap: Record<string, string> = {
   '/cookbook/ai-evaluation/llm-judge': '/docs/cookbook',
   '/cookbook/ai-evaluation/local-metrics': '/docs/cookbook',
   '/cookbook/ai-evaluation/multimodal-judge': '/docs/cookbook',
-  '/cookbook/ai-evaluation/overview': '/docs/optimization',
+  '/cookbook/ai-evaluation/overview': '/docs/agent-learning-kit',
   '/cookbook/ai-evaluation/rag-evaluation': '/docs/cookbook/quickstart/rag-evaluation',
   '/cookbook/ai-evaluation/streaming': '/docs/command-center/features/streaming',
   '/cookbook/cookbook1/AI-Evaluation-for-Meeting-Summarization': '/docs/cookbook/meeting-summarization',
@@ -662,6 +670,11 @@ export const redirectMap: Record<string, string> = {
   '/docs/tracing/concepts/otel': '/docs/observe/reference/otlp-ingestion',
   '/docs/tracing/concepts/spans': '/docs/observe/concepts/spans',
   '/docs/tracing/concepts/traceai': '/docs/observe/concepts/traceai',
+
+  // Dev-only cookbooks retired: the modules they import are not in Agent Learning Kit 0.3.8 (OME-2164)
+  '/docs/cookbook/environments/rl-trainer-ors': '/docs/environments/quickstart',
+  '/docs/cookbook/environments/browser-cua-agent': '/docs/environments/quickstart',
+  '/docs/cookbook/case-studies/kestrel-logistics-rl-policy-training': '/docs/environments/quickstart',
 };
 
 /**

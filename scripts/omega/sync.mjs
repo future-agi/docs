@@ -46,6 +46,7 @@ import { pinPublicRepositoryToCommit, publicBlob, publicRepositorySetting, rewri
 import { createProvenance, sourceFences } from './lib/provenance.mjs';
 import { ASSETS_DIR, PAGES_DIR, planRoutes } from './lib/routes.mjs';
 import { retainedSitePages, addRetainedNavigation, siteOwnedSlugs } from './lib/site-policy.mjs';
+import { checkSiteDrift } from './lib/site-drift.mjs';
 import { applySiteNotes, normalizeFrontmatterProse, structureCheck } from './lib/site-notes.mjs';
 import { dropLeadParagraph, redactLocalPaths, twinBody } from './lib/twin.mjs';
 
@@ -159,7 +160,7 @@ const yamlString = (value) => JSON.stringify(String(value));
 function pageFile(page, body, commit, { unlisted, wording, publicRepository }) {
   const source = page.source ?? page.markdown;
   const { description: rawDescription, leadInBody, noLead } = leadOf(page);
-  const description = normalizeFrontmatterProse(rawDescription);
+  const description = normalizeFrontmatterProse(rawDescription, page.slug);
   const short = metaDescription(description);
   const blobUrl = publicRepository ? publicBlob(source, '', publicRepository) : null;
   const footer = blobUrl
@@ -321,9 +322,6 @@ async function main() {
       const shown = emptySlugs.has(page.slug) ? stubNote(page, (slug) => routes.get(slug)?.href) : body;
       // Descriptions are now plain text: code/link labels that were bare in the twin
       // become first prose mentions here. Reclassify the assembled page as refresh does.
-      if (page.slug === 'integrations/tools/hosted-sandboxes' && typeof page.description === 'string') {
-        page.description = page.description.replace('Daytona or E2B hosts', 'Future AGI (omega), Modal, Daytona, or E2B hosts');
-      }
       if (page.slug === 'deploy/tracing-relay' && typeof page.description === 'string') {
         page.description = page.description.replace('FI_BASE_URL selects the collector base', 'FI_TRACES_URL (or FI_BASE_URL) selects the collector base');
       }
@@ -419,6 +417,10 @@ async function main() {
     }
     if (staleV1Footers.length > 0) {
       throw new Error(`Omega pages still carry stale "at release v1.0.0" footer: ${staleV1Footers.slice(0, 10).join(', ')}`);
+    }
+    const driftErrors = checkSiteDrift({ omegaDir, stagedOmegaDir, policyJson });
+    if (driftErrors.length > 0) {
+      throw new Error(`Omega site-policy / citation drift check failed (${driftErrors.length}):\n  ${driftErrors.slice(0, 20).join('\n  ')}`);
     }
 
     const diff = await compareOutput(stage, root, OWNED, LOCK_FILE);
