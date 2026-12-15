@@ -268,3 +268,36 @@ test('built-in price notes update models-and-providers and first-real-model idem
   assert.match(modelsOut, /openai:gpt-4o-mini/);
   assert.equal(applySiteNotes('components/models-and-providers', modelsOut, newStats()), modelsOut);
 });
+
+test('cookbook 26 and 29 example output matches what the recipes print (OME-2523)', () => {
+  // Source wording at the locked commit, before future-agi/omega 297166e7 fixed it upstream.
+  const stale26 = [
+    "The answer call then gets the kept chunks in its system message, one line each, best first, each with `t=` (the record's own date). The first line reads:",
+    '',
+    'Example output (yours differs: the `mem_…` id, the date and the time are new on every run):',
+    '',
+    '```text',
+    '- [mem:mem_d948f24b-…] [org] t=<date> recorded-at=<time> Expenses up to $500 need no approval.',
+    '```'
+  ].join('\n');
+  const stats26 = newStats();
+  const out26 = applySiteNotes('cookbook/26-document-qa-rag', stale26, stats26);
+  assert.deepEqual(stats26.siteNotes, { applied: ['cookbook/26-document-qa-rag'], missing: [] });
+  assert.doesNotMatch(out26, /t=<date>|`t=`|the date and the time/);
+  assert.match(out26, /each with `recorded-at=` \(when the chunk was written; an ingested chunk carries no date of its own\)\./);
+  assert.match(out26, /the `mem_…` id and the time are new on every run/);
+  assert.match(out26, /^- \[mem:mem_d948f24b-…\] \[org\] recorded-at=<time> Expenses up to \$500 need no approval\.$/m);
+
+  const stale29 = '#1 mem_abd13306 score=15.7 :: The Nightly ETL job failed.\n    keyword: 3 x 2 = 6  (query tokens found in the record text or tags)\n    importance: 0.7 x 1 = 0.7';
+  const stats29 = newStats();
+  const out29 = applySiteNotes('cookbook/29-explainable-recall', stale29, stats29);
+  assert.deepEqual(stats29.siteNotes, { applied: ['cookbook/29-explainable-recall'], missing: [] });
+  assert.match(out29, /^ {4}keyword: 3 x 2 = 6 {2}\(query tokens found in the record text or tags \(stem-only matches count 0\.75\)\)$/m);
+
+  // Once the lock reaches a source that carries the fix, both notes are no-ops.
+  for (const [slug, fixed] of [['cookbook/26-document-qa-rag', out26], ['cookbook/29-explainable-recall', out29]]) {
+    const stats = newStats();
+    assert.equal(applySiteNotes(slug, fixed, stats), fixed);
+    assert.deepEqual(stats.siteNotes, { applied: [], missing: [] });
+  }
+});
