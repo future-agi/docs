@@ -327,3 +327,17 @@ test('models-and-providers, durable-runs, studio, docker, and frameworks match s
     assert.match(fw, /\| Deployment-verified \(live\) \|/, `${rel}: includes Deployment-verified (live) column`);
   }
 });
+
+test('OME-2523: cookbook 26 and 29 pages show the example output the recipes print', () => {
+  const rag = fs.readFileSync(path.join(OMEGA_DIR, 'cookbook/26-document-qa-rag.mdx'), 'utf8');
+  assert.doesNotMatch(rag, /\[org\] t=<date>/, 'cookbook 26: context line shows a t= field the recipe does not print');
+  assert.doesNotMatch(rag, /each with `t=` \(the record's own date\)/, 'cookbook 26: text promises a t= field');
+  assert.match(rag, /^- \[mem:mem_[^\]]*\] \[org\] recorded-at=<time> Expenses up to \$500 need no approval\./m);
+
+  const recall = fs.readFileSync(path.join(OMEGA_DIR, 'cookbook/29-explainable-recall.mdx'), 'utf8');
+  const keywordLines = recall.match(/^ +keyword: .*$/gm) ?? [];
+  assert.ok(keywordLines.length > 0, 'cookbook 29: --full block has no keyword: line');
+  for (const line of keywordLines) {
+    assert.match(line, /\(query tokens found in the record text or tags \(stem-only matches count 0\.75\)\)$/, `cookbook 29: ${line.trim()}`);
+  }
+});

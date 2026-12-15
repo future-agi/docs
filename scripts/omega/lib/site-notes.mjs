@@ -531,6 +531,20 @@ const NOTES = [
     replace: '```bash\nomega eval --spec omega.agent.json --suite omega.eval.json \\\n  --provider chat-completions --base-url http://127.0.0.1:11434/v1 --model qwen2.5:7b-instruct --provider-id local-llm\n```',
     with: 'Here `omega` is `node packages/cli/dist/index.js` from your checkout (or `omega` if installed globally via `npm i -g @future-agi/omega`):\n\n```bash\nnode packages/cli/dist/index.js eval --spec omega.agent.json --suite omega.eval.json \\\n  --provider chat-completions --base-url http://127.0.0.1:11434/v1 --model qwen2.5:7b-instruct --provider-id local-llm\n```'
   },
+  // cookbook/26 and 29 example output: the fix is upstream in future-agi/omega 297166e7 (#55), after
+  // the locked commit. Optional, so both notes stop firing once the lock reaches a fixed source.
+  {
+    slug: 'cookbook/26-document-qa-rag',
+    optional: true,
+    replace: "each with `t=` (the record's own date). The first line reads:\n\nExample output (yours differs: the `mem_…` id, the date and the time are new on every run):\n\n```text\n- [mem:mem_d948f24b-…] [org] t=<date> recorded-at=<time> ",
+    with: 'each with `recorded-at=` (when the chunk was written; an ingested chunk carries no date of its own). The first line reads:\n\nExample output (yours differs: the `mem_…` id and the time are new on every run):\n\n```text\n- [mem:mem_d948f24b-…] [org] recorded-at=<time> '
+  },
+  {
+    slug: 'cookbook/29-explainable-recall',
+    optional: true,
+    replace: '    keyword: 3 x 2 = 6  (query tokens found in the record text or tags)\n',
+    with: '    keyword: 3 x 2 = 6  (query tokens found in the record text or tags (stem-only matches count 0.75))\n'
+  },
   // Tenancy 5-ID tuple clarification on concepts/tenancy-and-identity
   {
     slug: 'concepts/tenancy-and-identity',
