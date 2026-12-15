@@ -94,7 +94,7 @@ def collector(request):
         "-p", "127.0.0.1::4318", "-v", f"{os.path.join(HERE, 'otelcol.yaml')}:/etc/otelcol/config.yaml:ro",
         "-e", "GATEWAY_TOKEN", "-e", "FI_API_KEY=test-key", "-e", "FI_SECRET_KEY=test-secret",
         "-e", "FI_PROJECT_NAME=cf-test", "-e", f"FI_CAPTURE_CONTENT={request.param}",
-        "-e", f"FI_TRACES_URL=http://host.docker.internal:{sink.srv.server_port}/v1/traces",
+        "-e", f"FI_COLLECTOR_TRACES_ENDPOINT=http://host.docker.internal:{sink.srv.server_port}/v1/traces",
         IMAGE, "--config", "/etc/otelcol/config.yaml"], capture_output=True, text=True, env=env)
     assert run.returncode == 0, run.stderr
     try:

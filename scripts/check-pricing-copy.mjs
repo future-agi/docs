@@ -1,68 +1,109 @@
 #!/usr/bin/env node
-// Fail-closed pricing copy guard:
-// - Never disclose an RL/Simulate/Epoch markup multiplier (1.2x, 1.2×, 20% markup).
-// - Never falsely claim "0% markup", "no markup", or "at-cost" on RL environments / Epochs
-//   (0% pass-through markup applies to AI Gateway BYOK / direct model routing only).
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+// Guard against unapproved pricing multiplier or zero-markup claims on
+// Simulate, RL Environments, or Epochs documentation copy.
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const EXT_RE = /\.(?:md|mdx|astro|ts|tsx|json)$/;
-const SKIP_DIRS = new Set(['node_modules', 'dist', '.astro', '__fixtures__', 'reference']);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ALLOWED_EXTS = new Set([".md", ".mdx", ".astro", ".ts", ".tsx", ".json"]);
+const SKIP_DIRS = new Set(["node_modules", ".git", "dist", ".astro"]);
+const MAX_FILE_BYTES = 500_000;
 
-const RL_CONTEXT_RE = /\b(?:rl\s+environments?|rl\s+envs?|simulate|epochs?)\b/i;
-const PRICING_CONTEXT_RE = /\b(?:markup|billing|credits?|price|pricing|provider\s+list|pass[- ]through|rl\s+environments?|rl\s+envs?|simulate|epochs?)\b/i;
-const GATEWAY_SCOPED_RE = /\b(?:ai\s+gateway|gateway|byok|direct\s+(?:ai\s+)?gateway|third[- ]party\s+paid|agent\s+command\s+center)\b/i;
-const MARKUP_DISCLOSURE_RE = /(?:(?<![\d.])1\.2[x×]|20%\s*markup)/i;
-const FALSE_ZERO_MARKUP_RE = /(?:(?<!\d)0%\s*(?:pass[- ]through\s+)?markup|\bno\s+markup\b|\bat[- ]cost\b)/i;
+const SIMULATE_SUBJECT_RE = /\b(?:simulate|rl\s+environments?|rl\s+envs?|epochs?)\b/i;
+const GATEWAY_SCOPED_LINE_RE =
+  /\b(?:ai\s+gateway|third-party\s+paid\s+tools?|3rd-party\s+paid\s+(?:instant\s+)?tools?|byok)\b/i;
+const FORBIDDEN_MARKUP_RE =
+  /(?:1\.20?\s*[x×]|20(?:\.0)?%\s*(?:(?:model|upstream)\s+)?markup|markup\s+of\s+20(?:\.0)?%|[*_`]*0(?:\.0)?%[*_`]*\s*-?\s*(?:(?:model|upstream)\s+)?markup|\bno\s+(?:(?:model|upstream)\s+)?markup\b|\bat[- ]cost\b)/i;
 
-function walkSrc(dir, out = []) {
+// Strip explicitly scoped AI Gateway or third-party paid tool pass-through clauses
+// (for example, frontmatter summaries or table notes listing multiple surfaces).
+const SCOPED_GATEWAY_CLAUSE_RE =
+  /\b(?:ai\s+gateway(?:\s+direct\s+model\s+usage|\s+managed\s+model\s+credits)?|third-party\s+paid\s+tool(?:s)?|3rd-party\s+paid\s+(?:instant\s+)?tool(?:s)?)\s*\([^)]*(?:0(?:\.0)?%|no)[^)]*markup[^)]*\)/gi;
+
+const HEADING_RE = /^(#{1,6})\s+(.*)$/;
+
+function walkFiles(dir, out = []) {
   if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (SKIP_DIRS.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) walkSrc(full, out);
-    else if (EXT_RE.test(entry.name)) out.push(full);
+    if (entry.isDirectory()) {
+      walkFiles(full, out);
+    } else if (ALLOWED_EXTS.has(path.extname(entry.name).toLowerCase())) {
+      const stat = fs.statSync(full);
+      if (stat.size <= MAX_FILE_BYTES) {
+        out.push(full);
+      }
+    }
   }
   return out;
 }
 
+export function checkLineForPricingViolations(line, { inheritedSimulateContext = false } = {}) {
+  const cleaned = line.replace(SCOPED_GATEWAY_CLAUSE_RE, "");
+  const lineHasSimulate = SIMULATE_SUBJECT_RE.test(cleaned);
+  const effectiveSimulate =
+    lineHasSimulate || (inheritedSimulateContext && !GATEWAY_SCOPED_LINE_RE.test(cleaned));
+
+  if (!effectiveSimulate) return [];
+
+  const hit = cleaned.match(FORBIDDEN_MARKUP_RE);
+  return hit ? [hit[0]] : [];
+}
+
 export function lintPricingCopy(rootDir = ROOT) {
-  const srcDir = path.join(rootDir, 'src');
+  const srcDir = path.join(rootDir, "src");
   const violations = [];
-  for (const file of walkSrc(srcDir)) {
+  for (const file of walkFiles(srcDir)) {
     const rel = path.relative(rootDir, file);
-    if (rel.endsWith('.test.mjs') || rel.endsWith('.test.ts')) continue;
-    const lines = fs.readFileSync(file, 'utf8').split('\n');
-    let inRlParagraph = false;
+    const lines = fs.readFileSync(file, "utf8").split("\n");
+    const headingStack = [];
+    let paraHasSimulate = false;
+
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      if (!line.trim()) {
-        inRlParagraph = false;
+      const trimmed = line.trim();
+
+      if (trimmed === "") {
+        paraHasSimulate = false;
         continue;
       }
-      const hasRl = RL_CONTEXT_RE.test(line);
-      if (hasRl) inRlParagraph = true;
-      const hasGateway = GATEWAY_SCOPED_RE.test(line);
 
-      if (MARKUP_DISCLOSURE_RE.test(line) && (hasRl || inRlParagraph || PRICING_CONTEXT_RE.test(line))) {
-        violations.push({
-          rule: 'no-rl-markup-disclosure',
-          file: rel,
-          line: i + 1,
-          snippet: line.trim().slice(0, 140),
-          message: 'Do not disclose RL/platform markup multipliers (1.2x / 1.2× / 20% markup).',
+      const headingMatch = trimmed.match(HEADING_RE);
+      if (headingMatch) {
+        const level = headingMatch[1].length;
+        while (headingStack.length > 0 && headingStack[headingStack.length - 1].level >= level) {
+          headingStack.pop();
+        }
+        headingStack.push({
+          level,
+          hasSimulate: SIMULATE_SUBJECT_RE.test(headingMatch[2]),
         });
+        paraHasSimulate = false;
       }
 
-      if (FALSE_ZERO_MARKUP_RE.test(line) && (hasRl || inRlParagraph) && !hasGateway) {
+      const isTableRow = trimmed.startsWith("|");
+      if (isTableRow) {
+        paraHasSimulate = false;
+      }
+
+      const inheritedSimulateContext =
+        !isTableRow && (paraHasSimulate || headingStack.some((h) => h.hasSimulate));
+      const hits = checkLineForPricingViolations(line, { inheritedSimulateContext });
+
+      if (!isTableRow && !headingMatch && SIMULATE_SUBJECT_RE.test(line)) {
+        paraHasSimulate = true;
+      }
+
+      if (hits.length > 0) {
         violations.push({
-          rule: 'no-false-zero-markup-on-rl',
           file: rel,
           line: i + 1,
-          snippet: line.trim().slice(0, 140),
-          message: 'Do not claim 0% markup / no markup / at-cost for RL environments, Simulate, or Epochs (0% markup is AI Gateway BYOK only).',
+          hits,
+          snippet: trimmed.slice(0, 160),
+          message:
+            "Simulate / RL Environments / Epochs copy must not state unapproved pricing multipliers, zero-markup, or at-cost claims.",
         });
       }
     }
@@ -73,11 +114,13 @@ export function lintPricingCopy(rootDir = ROOT) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const target = process.argv[2] ? path.resolve(process.argv[2]) : ROOT;
   const violations = lintPricingCopy(target);
-  if (violations.length) {
+  if (violations.length > 0) {
     for (const v of violations) {
-      console.error(`[${v.rule}] ${v.file}:${v.line}: ${v.message}\n  ${v.snippet}`);
+      console.error(
+        `[pricing-copy-guard] ${v.file}:${v.line}: ${v.message} (matched: ${v.hits.join(", ")})\n  ${v.snippet}`
+      );
     }
     process.exit(1);
   }
-  console.log('check-pricing-copy: 0 violations');
+  console.log("check-pricing-copy: 0 violations");
 }

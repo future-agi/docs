@@ -32,7 +32,7 @@ def test_every_python_line_on_the_page_is_in_the_example():
 
 def test_switches_and_variables_named_on_the_page_exist():
     config = (EXAMPLE / "otelcol.yaml").read_text()
-    for name in ("KEEP_WXO_CONTENT", "FI_PROJECT_NAME", "FI_TRACES_URL", "FI_API_KEY", "FI_SECRET_KEY"):
+    for name in ("KEEP_WXO_CONTENT", "FI_PROJECT_NAME", "FI_COLLECTOR_TRACES_ENDPOINT", "FI_API_KEY", "FI_SECRET_KEY"):
         assert name in TEXT and name in config, name
     from ibm_watsonx_orchestrate_sdk.observability.attributes import ENV_OTLP_ENDPOINT
 

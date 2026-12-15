@@ -30,6 +30,7 @@ import { SIDECAR, buildSidecar } from './platform/usages-sidecar.mjs';
 import { referenceChecks } from './lib/site-checks.mjs';
 import { finalizeShard, npmSlug, pypiSlug, sha256, shardFile, stableStringify } from './lib/model.mjs';
 import { quickCheck } from './lib/checks.mjs';
+import { deniedTextIn } from './lib/denied-text.mjs';
 import { syncOmegaReference } from './omega/step.mjs';
 
 export const DATA = join(REPO_ROOT, 'src', 'data', 'reference');
@@ -239,7 +240,8 @@ function omegaMain() {
   const dir = argv.find((a) => !a.startsWith('--')) ?? process.env.OMEGA_REPO; // the only value-taking flags are refused above
   if (!dir) throw new Error('--omega needs an Omega checkout: a path after it, or the OMEGA_REPO environment variable');
   const check = flag('--check');
-  const { differs } = syncOmegaReference({ omegaDir: resolve(dir), dataDir: DATA, omegaLock: readOmegaLock(), check, allowDirty: flag('--allow-dirty') });
+  const lock = existsSync(LOCK) ? JSON.parse(read(LOCK)) : null;
+  const { differs } = syncOmegaReference({ omegaDir: resolve(dir), dataDir: DATA, omegaLock: readOmegaLock(), registry: lock?.registry ?? null, check, allowDirty: flag('--allow-dirty') });
   if (check && differs) {
     console.error('omega: the committed Omega shards differ from a fresh extraction of that checkout: run npm run sync:reference -- --omega <checkout>');
     process.exit(1);
@@ -277,6 +279,8 @@ async function main() {
   const dirs = resolveAll(lock, { offline: flag('--offline') });
   const t0 = Date.now();
   const { shards, inputs } = await generate({ lock, dirs, only });
+  const denied = shards.flatMap((sh) => deniedTextIn(sh).map((hit) => `${sh.package.id}: ${hit}`));
+  if (denied.length) { console.error('reference: denied text (scripts/reference/lib/denied-text.mjs):\n  ' + denied.join('\n  ')); process.exit(1); }
   const files = render(shards, { ...lock, inputs });
   if (flag('--check')) {
     const bad = [];

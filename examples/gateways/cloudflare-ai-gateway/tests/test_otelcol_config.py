@@ -125,7 +125,7 @@ def test_cloudflare_names_are_mapped_for_observe_and_the_originals_kept(cfg):
 
 
 def test_env_variables_the_file_reads_are_the_documented_ones(text):
-    assert set(re.findall(r"\$\{env:([A-Z_]+)", text)) == {"GATEWAY_TOKEN", "FI_API_KEY", "FI_SECRET_KEY", "FI_PROJECT_NAME", "FI_TRACES_URL", "FI_CAPTURE_CONTENT"}
+    assert set(re.findall(r"\$\{env:([A-Z_]+)", text)) == {"GATEWAY_TOKEN", "FI_API_KEY", "FI_SECRET_KEY", "FI_PROJECT_NAME", "FI_COLLECTOR_TRACES_ENDPOINT", "FI_CAPTURE_CONTENT"}
 
 
 def test_batches_stay_small(cfg):

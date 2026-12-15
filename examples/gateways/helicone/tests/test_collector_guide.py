@@ -15,7 +15,7 @@ class GuideContract(unittest.TestCase):
         guide = GUIDE.read_text()
         forwarded = re.search(r"port-forward svc/futureagi-fi-collector (\d+):\1", helm)
         self.assertIsNotNone(forwarded, "Helm guide must forward the collector")
-        self.assertIn(f'FI_BASE_URL="http://localhost:{forwarded.group(1)}"', guide)
+        self.assertIn(f'FI_TRACES_URL="http://localhost:{forwarded.group(1)}"', guide)
 
     def test_companion_is_customer_how_to_not_test_handoff(self):
         readme = README.read_text()

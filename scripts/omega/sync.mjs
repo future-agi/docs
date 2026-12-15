@@ -27,7 +27,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import {copyFile, mkdir, mkdtemp, readFile, rm, readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,10 +42,11 @@ import { describeNameReport, mapPackageNames, mapPackageNamesDeep, newNameReport
 import { buildOmegaSite, omegaCommit, readOmegaSite } from './lib/omega-site.mjs';
 import { applyOutput, compareOutput, writeStaged } from './lib/output.mjs';
 import { badgeFields, describe, endsWithColon, firstProse, loadBadgeWording, metaDescription } from './lib/page-meta.mjs';
-import { publicBlob, publicRepositorySetting, rewriteRepositoryLinks } from './lib/public-repository.mjs';
+import { pinPublicRepositoryToCommit, publicBlob, publicRepositorySetting, rewriteRepositoryLinks } from './lib/public-repository.mjs';
 import { createProvenance, sourceFences } from './lib/provenance.mjs';
 import { ASSETS_DIR, PAGES_DIR, planRoutes } from './lib/routes.mjs';
 import { retainedSitePages, addRetainedNavigation, siteOwnedSlugs } from './lib/site-policy.mjs';
+import { checkSiteDrift } from './lib/site-drift.mjs';
 import { applySiteNotes, normalizeFrontmatterProse, structureCheck } from './lib/site-notes.mjs';
 import { dropLeadParagraph, redactLocalPaths, twinBody } from './lib/twin.mjs';
 
@@ -159,11 +160,13 @@ const yamlString = (value) => JSON.stringify(String(value));
 function pageFile(page, body, commit, { unlisted, wording, publicRepository }) {
   const source = page.source ?? page.markdown;
   const { description: rawDescription, leadInBody, noLead } = leadOf(page);
-  const description = normalizeFrontmatterProse(rawDescription);
+  const description = normalizeFrontmatterProse(rawDescription, page.slug);
   const short = metaDescription(description);
   const blobUrl = publicRepository ? publicBlob(source, '', publicRepository) : null;
   const footer = blobUrl
-    ? `*Generated from [\`${source}\`](${blobUrl}) in the Omega repository (${publicRepository.repo}) at release \`${publicRepository.ref}\` (\`${commit.slice(0, 12)}\`).*`
+    ? (publicRepository.allowCommitSha
+        ? `*Generated from [\`${source}\`](${blobUrl}) in the Omega repository (${publicRepository.repo}) at commit \`${commit.slice(0, 12)}\`.*`
+        : `*Generated from [\`${source}\`](${blobUrl}) in the Omega repository (${publicRepository.repo}) at release \`${publicRepository.ref}\` (\`${commit.slice(0, 12)}\`).*`)
     : `*Generated from \`${source}\` in the Omega repository (${REPO}) at commit \`${commit.slice(0, 12)}\`.*`;
   return [
     '---',
@@ -211,8 +214,9 @@ async function main() {
   const root = path.resolve(args.outDir ?? DEFAULT_ROOT);
   if (!existsSync(path.join(root, 'package.json'))) throw new Error(`${root} is not the docs repository (no package.json)`);
 
-  const publicRepository = publicRepositorySetting();
+  const rawPublicRepository = publicRepositorySetting();
   const info = omegaCommit(omegaDir, args.pin);
+  const publicRepository = pinPublicRepositoryToCommit(rawPublicRepository, info.commit);
   if (info.dirty) console.warn(`warning: ${omegaDir} has uncommitted changes; the pages will not match commit ${info.commit}`);
   const temp = await mkdtemp(path.join(os.tmpdir(), 'omega-sync-'));
   try {
@@ -318,6 +322,9 @@ async function main() {
       const shown = emptySlugs.has(page.slug) ? stubNote(page, (slug) => routes.get(slug)?.href) : body;
       // Descriptions are now plain text: code/link labels that were bare in the twin
       // become first prose mentions here. Reclassify the assembled page as refresh does.
+      if (page.slug === 'deploy/tracing-relay' && typeof page.description === 'string') {
+        page.description = page.description.replace('FI_BASE_URL selects the collector base', 'FI_TRACES_URL (or FI_BASE_URL) selects the collector base');
+      }
       const content = mapPackageNames(pageFile(page, shown, info.commit, { unlisted, wording, publicRepository }), { workspaceDirs });
       await writeStaged(stage, `${PAGES_DIR}/${routes.get(page.slug).file}`, rewriteRepositoryLinks(content, publicRepository));
     }
@@ -352,9 +359,69 @@ async function main() {
     await writeStaged(stage, NAV_FILE, navigationModule({ sections, repo: REPO, commit: publicRepository?.ref ?? info.commit }));
 
     const excluded = pages.filter((page) => isExcluded(page.slug)).map((page) => page.slug);
-    const lock = { repo: REPO, commit: info.commit, ...(publicRepository?.ref ? { ref: publicRepository.ref } : {}), tree: info.tree, pages: pages.length - excluded.length + retainedOnly.length, ...(excluded.length ? { excluded } : {}), generatedAt: new Date().toISOString() };
+    const lockRef = rawPublicRepository?.ref;
+    const lock = { repo: REPO, commit: info.commit, ...(lockRef ? { ref: lockRef } : {}), tree: info.tree, pages: pages.length - excluded.length + retainedOnly.length, ...(excluded.length ? { excluded } : {}), generatedAt: new Date().toISOString() };
     if (info.dirty) lock.dirty = true;
     await writeStaged(stage, LOCK_FILE, `${JSON.stringify(lock, null, 2)}\n`);
+
+    // Verify titled Dockerfile / .dockerignore / docker-compose.yml blocks in deploy/docker.mdx match the locked checkout byte for byte.
+    const dockerPagePath = path.join(root, PAGES_DIR, 'deploy', 'docker.mdx');
+    if (existsSync(dockerPagePath)) {
+      const dockerMdx = await readFile(dockerPagePath, 'utf8');
+      for (const relFile of ['.dockerignore', 'Dockerfile', 'docker-compose.yml']) {
+        const upstreamPath = path.join(omegaDir, relFile);
+        if (!existsSync(upstreamPath)) continue;
+        const expectedBlock = (await readFile(upstreamPath, 'utf8')).replace(/\r\n/g, '\n').trimEnd();
+        const escaped = relFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp('^```[^\\n]*title="' + escaped + '"[^\\n]*\\n([\\s\\S]*?)\\n```$', 'm');
+        const m = re.exec(dockerMdx);
+        if (!m) throw new Error(`deploy/docker.mdx is missing titled block for ${relFile}`);
+        const actualBlock = m[1].replace(/\r\n/g, '\n').trimEnd();
+        if (actualBlock !== expectedBlock) {
+          throw new Error(`deploy/docker.mdx titled block "${relFile}" differs from ${relFile} at locked Omega commit ${info.commit.slice(0, 12)}`);
+        }
+      }
+    }
+
+    // Verify site-owned policy hygiene: every siteOwnedPages entry has a recorded reason,
+    // every sourcePath in staged Omega pages exists in omegaDir, and zero pages claim "at release `v1.0.0`".
+    const policyJson = JSON.parse(await readFile(path.join(root, 'src/data/omega-site-policy.json'), 'utf8'));
+    const reasons = policyJson.siteOwnedReasons ?? {};
+    const missingReasons = (policyJson.siteOwnedPages ?? []).filter((slug) => typeof reasons[slug] !== 'string' || !reasons[slug].trim());
+    if (missingReasons.length > 0) {
+      throw new Error(`omega-site-policy.json siteOwnedPages missing siteOwnedReasons: ${missingReasons.slice(0, 10).join(', ')}`);
+    }
+    const stagedOmegaDir = path.join(stage, PAGES_DIR);
+    const badSourcePaths = [];
+    const staleV1Footers = [];
+    const walkStaged = async (dir) => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) { await walkStaged(full); continue; }
+        if (!entry.name.endsWith('.mdx')) continue;
+        const text = await readFile(full, 'utf8');
+        const rel = path.relative(stagedOmegaDir, full);
+        const fm = /^---\n([\s\S]*?)\n---/.exec(text);
+        if (fm) {
+          const sp = /^sourcePath:\s*["']?([^"'\n]+)["']?/m.exec(fm[1]);
+          if (sp && !existsSync(path.join(omegaDir, ...sp[1].split('/')))) {
+            badSourcePaths.push(`${rel} -> ${sp[1]}`);
+          }
+        }
+        if (text.includes('at release `v1.0.0`')) staleV1Footers.push(rel);
+      }
+    };
+    await walkStaged(stagedOmegaDir);
+    if (badSourcePaths.length > 0) {
+      throw new Error(`Omega pages reference missing upstream sourcePath(s): ${badSourcePaths.slice(0, 10).join(', ')}`);
+    }
+    if (staleV1Footers.length > 0) {
+      throw new Error(`Omega pages still carry stale "at release v1.0.0" footer: ${staleV1Footers.slice(0, 10).join(', ')}`);
+    }
+    const driftErrors = checkSiteDrift({ omegaDir, stagedOmegaDir, policyJson });
+    if (driftErrors.length > 0) {
+      throw new Error(`Omega site-policy / citation drift check failed (${driftErrors.length}):\n  ${driftErrors.slice(0, 20).join('\n  ')}`);
+    }
 
     const diff = await compareOutput(stage, root, OWNED, LOCK_FILE);
     if (args.allowLockDrift) {

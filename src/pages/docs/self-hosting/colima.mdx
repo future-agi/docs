@@ -1,0 +1,181 @@
+---
+title: "Colima on macOS"
+description: "Run a self-hosted Future AGI instance on macOS with Colima instead of Docker Desktop: VM sizing, the home-directory mount, development mode and Colima-specific troubleshooting."
+---
+
+[Colima](https://github.com/abiosoft/colima) runs the Docker daemon in a Linux VM on macOS and is a drop-in replacement for Docker Desktop. It is MIT licensed, so it is the usual choice when Docker Desktop's subscription terms do not fit your organization.
+
+## In this page
+
+The stack itself is unchanged: you still run `./bin/install` and the same `docker compose` commands, and every Future AGI image the default install uses runs native on Apple Silicon. Two things differ from a Docker Desktop install, and both stop a first boot:
+
+- Colima's default VM has 2 GiB of memory, below the 3 GB minimum of the Standalone install
+- The repository has to live inside your home directory, or its bind mounts come up empty
+
+<TLDR>
+```bash
+brew install docker docker-compose colima git
+colima start --cpu 4 --memory 8 --disk 64
+git clone https://github.com/future-agi/future-agi.git ~/future-agi
+cd ~/future-agi && ./bin/install
+```
+Clone inside your home directory. Anywhere else, `./bin/install` stops with `Docker cannot see ...`, and a plain `docker compose up` starts containers whose mounted files are missing.
+</TLDR>
+
+## Install Colima
+
+Homebrew gives you the CLI, Compose, and the VM manager. Docker Desktop is not needed and does not have to be uninstalled.
+
+```bash
+brew install docker docker-compose colima git
+```
+
+`brew install docker` installs the Docker CLI only, not a daemon. Colima supplies the daemon and registers itself as the active Docker context on start, so `docker` and `docker compose` work unchanged afterwards.
+
+Check the versions against the [requirements](/docs/self-hosting/requirements#software) before you continue:
+
+```bash
+docker --version           # Engine 24.0+
+docker compose version     # v2.24.2+, not v2.25.0
+colima version
+```
+
+## Size the VM
+
+The stack gets the VM's memory, not the Mac's, and Colima's defaults are smaller than any Future AGI setup needs. Set CPU and memory when you start the VM. The sizes come from [Hardware](/docs/self-hosting/requirements#hardware):
+
+| What you run | CPU | Memory | Flags |
+|---|---|---|---|
+| Colima default | 2 | 2 GiB | none |
+| Standalone (the default install) | 2 | 4 GiB (3 GiB minimum) | `--cpu 2 --memory 4` |
+| Distributed (`./bin/install --distributed`) | 4 | 12 GiB (6 GiB minimum) | `--cpu 4 --memory 12` |
+| `./bin/dev`, or `./bin/install --from-source` | 4 | 8 GiB for the first build | `--cpu 4 --memory 8` |
+
+A VM of 4 CPUs, 8 GiB and a 64 GiB disk covers a Standalone install and a development checkout, so it is a sensible default:
+
+```bash
+colima start --cpu 4 --memory 8 --disk 64
+```
+
+The disk holds every image and volume on the VM, not only this stack's. Colima's default VM type on current macOS is `vz`, which is all the stack needs. Rosetta (`--vz-rosetta`) is not needed: every Future AGI image is published for `linux/arm64` except the `-gpu` model-serving tags and Distributed's voice simulation runner (`workers` profile), which Colima runs under its default emulation. Rosetta only speeds up those and releases from before Standalone became the default, whose backend image was `linux/amd64` only (see [Platform compatibility](/docs/self-hosting/requirements#platform-compatibility)).
+
+<Warning>
+On Colima's 2 GiB default, `./bin/install` stops before it starts anything: `Docker has ... MB of memory. The standalone install needs at least 3 GB (4 GB recommended). Fix: colima stop && colima start --cpu 2 --memory 4`. With `--force`, or with a plain `docker compose up`, the stack starts anyway and the kernel kills a container for lack of memory, which shows up as a container restarting in a loop rather than a clear error.
+</Warning>
+
+Confirm the VM came up with the values you asked for, and that Docker is pointed at it:
+
+```bash
+colima status
+docker context show      # should print "colima"
+docker info | grep -iE "total memory|cpus"
+```
+
+## Clone inside your home directory
+
+Colima shares only your home directory (`/Users/$USER`) with its VM. The stack bind-mounts files out of the repository into its containers, so the repository has to sit somewhere the VM can see.
+
+When it can't, Docker raises no error. Colima's own FAQ describes what happens:
+
+> When using docker to bind mount a volume (e.g. using `-v` or `--mount`) from the host where the volume is not contained within `/Users/$USER`, the container will start without raising any errors but the mapped mountpoint on the container will be empty.
+
+`./bin/install` checks this before it starts anything, by mounting the checkout into a probe container, and stops with `Docker cannot see <path>, so the stack's bind mounts would be empty`. A plain `docker compose up` from a repo in `/opt`, `/srv`, `/Volumes/External` or any other path outside your home directory has no such check: the containers start and the files arrive missing. These are the host paths the Standalone install mounts, all relative to the repository root:
+
+| Host path | Mounted into | Breaks if missing |
+|---|---|---|
+| `./futureagi/.ci/clickhouse-storage-policy.xml` | `clickhouse` | ClickHouse starts, but the app's first-boot bootstrap stops with `native tiered storage policy required` and the app never becomes ready |
+| `./deploy/clickhouse/users.d/zz-default-password.xml` | `clickhouse` | ClickHouse ignores `CH_PASSWORD` |
+| `./deploy/standalone/clickhouse/config.d/zz-small-host.xml`, `./deploy/standalone/clickhouse/users.d/zz-small-host.xml` | `clickhouse` | ClickHouse runs with its large-host memory settings |
+| `./agentcc-gateway/config.example.yaml` (or `AGENTCC_CONFIG_PATH`) | `app` | The LLM gateway exits with `failed to load config` (the path arrives as a directory) and keeps restarting |
+
+Distributed mounts more, among them the property catalog bootstrap files, and `./bin/dev` mounts `./futureagi` and `./frontend` for hot reload.
+
+Keeping the clone in your home directory is the simplest answer:
+
+```bash
+git clone https://github.com/future-agi/future-agi.git ~/future-agi
+```
+
+If the repository has to live elsewhere, mount that path when you start the VM, and list your home directory alongside it:
+
+```bash
+colima stop
+colima start --cpu 4 --memory 8 --disk 64 \
+  --mount "$HOME:w" --mount /opt/future-agi:w
+```
+
+The `:w` suffix makes the mount writable, which the stack needs.
+
+<Warning>
+Passing any `--mount` replaces the default home mount rather than adding to it. Colima mounts `$HOME` only when no mount list is given, so a lone `--mount /opt/future-agi:w` leaves your home directory invisible inside the VM. List `$HOME` explicitly whenever you pass a mount.
+
+The paths also must not overlap. Colima rejects an overlapping list with `overlapping mounts not supported`, so `--mount "$HOME:w" --mount "$HOME/projects:w"` fails: the first already covers the second.
+</Warning>
+
+<Note>
+Published ports behave normally. Colima forwards the ports the stack publishes, on `0.0.0.0` or `127.0.0.1`, to the Mac, so the UI on [http://localhost:3000](http://localhost:3000) and the API on [http://localhost:8000](http://localhost:8000) work with no extra configuration. [Network ports](/docs/self-hosting/requirements#network-ports) lists them.
+</Note>
+
+## Install the stack
+
+From here the flow is identical to any other host, so follow [Installation](/docs/self-hosting/installation):
+
+```bash
+cd ~/future-agi
+./bin/install
+```
+
+Then open [http://localhost:3000](http://localhost:3000).
+
+## Resize the VM later
+
+Changing CPU or memory needs a stop first. The values persist in `~/.colima/default/colima.yaml`, so plain `colima start` afterwards reuses them.
+
+```bash
+colima stop
+colima start --cpu 4 --memory 12
+```
+
+Raising `--disk` expands the disk on the next start. Colima documents increasing a disk but not shrinking one, so plan on `colima delete` and a fresh VM if you ever need it smaller.
+
+The VM does not come back automatically after a reboot. Run `colima start` with no flags and it picks up the saved configuration. Until it is up, every `docker` command fails with `Cannot connect to the Docker daemon`.
+
+## Development mode
+
+[Local development](/docs/self-hosting/development) with `./bin/dev` works on Colima as it is. Give the VM 8 GiB for the first build (the frontend build is memory-hungry), and keep the checkout in your home directory, since `./bin/dev` bind-mounts `./futureagi` and `./frontend`. Colima's file sharing does not deliver file-change events to containers, so the reloaders poll: see [Why the reloaders poll](/docs/self-hosting/development#why-the-reloaders-poll).
+
+`./bin/dev --distributed` also starts a `docker-proxy` container that mounts the Docker socket from `DOCKER_SOCKET` (default `/var/run/docker.sock`). Leave it at the default. The source path of a bind mount is resolved inside the Colima VM, where the daemon's socket is `/var/run/docker.sock`. `~/.colima/default/docker.sock` is the Mac-side socket the Docker CLI talks to, and it is not a path inside the VM.
+
+## Troubleshooting
+
+Colima-specific symptoms. Everything else is in [Troubleshooting & FAQs](/docs/self-hosting/troubleshooting).
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `Cannot connect to the Docker daemon` | The VM is not running, or the Docker context points elsewhere | `colima start`, then `docker context use colima` |
+| `./bin/install` stops with `Docker has ... MB of memory` | The VM is smaller than the setup needs | `colima stop && colima start --cpu 2 --memory 4` (Standalone) or `--cpu 4 --memory 12` (Distributed) |
+| `./bin/install` stops with `Docker cannot see <path>` | The repo is outside `/Users/$USER` | Clone inside your home directory, or restart the VM with `--mount "$HOME:w" --mount <path>:w` |
+| After a plain `docker compose up`, `app` never becomes ready and its logs show `native tiered storage policy required` | Same cause: the storage policy file mounted as an empty directory | As above |
+| A container keeps restarting, and `docker compose logs` shows it was killed | VM memory too low, usually after `--force` | Raise `--memory` as in [Size the VM](#size-the-vm) |
+| `no space left on device` | The VM's disk is full, not the Mac's | `docker system prune -af`, then `colima stop && colima start --disk 128` (any size above the current one; Colima's default is 100 GiB) |
+
+To start over completely, without touching the Mac:
+
+```bash
+colima delete          # destroys the VM and every image and volume in it
+colima start --cpu 4 --memory 8 --disk 64
+```
+
+## Dive deeper
+
+<CardGroup cols={3}>
+  <Card title="Requirements" icon="server" href="/docs/self-hosting/requirements">
+    Host sizing, supported platforms, and the ports the stack needs
+  </Card>
+  <Card title="Installation" icon="play-circle" href="/docs/self-hosting/installation">
+    Bring the stack up with `./bin/install`
+  </Card>
+  <Card title="Troubleshooting" icon="wrench" href="/docs/self-hosting/troubleshooting">
+    Symptoms, causes, and fixes for a self-hosted instance
+  </Card>
+</CardGroup>

@@ -66,7 +66,7 @@ test('VoltAgent uses the released processor and a discoverable Node.js example',
   assert.equal(catalog?.category, 'frameworks');
   assert.equal(catalog?.method, 'traceAI SDK');
   const install = page.match(/```bash\n(npm install[\s\S]*?)\n```/)?.[1];
-  for (const pin of ['@traceai/voltagent@0.1.1', '@traceai/fi-core@1.4.1', '@voltagent/core@2.11.0', 'ai@6.0.309', '@ai-sdk/openai@3.0.130', 'zod@4.6.7']) {
+  for (const pin of ['@traceai/voltagent@0.1.1', '@traceai/fi-core@1.4.2', '@voltagent/core@2.11.0', 'ai@6.0.309', '@ai-sdk/openai@3.0.130', 'zod@4.6.7']) {
     assert.ok(install?.includes(pin), pin);
   }
   assert.match(page, /setGlobalTracerProvider: false/);
@@ -132,7 +132,7 @@ test('AG2 guide uses released native-middleware setup without a public test diar
   assert.equal(entry?.category, 'frameworks');
   assert.equal(entry?.method, 'OTel + traceAI');
   for (const setting of [
-    '"traceAI-ag2==0.1.0"', '"ag2[gemini]==1.3.4"', '"fi-instrumentation-otel==1.5.1"',
+    '"traceAI-ag2==0.1.0"', '"ag2[gemini]==1.3.4"', '"fi-instrumentation-otel==1.5.2"',
     'from traceai_ag2 import setup', 'setup(agent, tracer_provider=trace_provider)',
     'project_type=ProjectType.OBSERVE', 'with using_session("weather-example"):',
     'python ag2_example.py',
@@ -162,8 +162,8 @@ test('LlamaIndex distinguishes deprecated TypeScript from the supported Python g
 
 test('LlamaIndex guide installs the released current-core compatibility fix', () => {
   const page = read('src/pages/docs/integrations/traceai/llamaindex.mdx');
-  assert.match(page, /pip install 'traceAI-llamaindex==0\.1\.11'/);
-  assert.match(page, /https:\/\/pypi\.org\/pypi\/traceAI-llamaindex\/0\.1\.11\/json/);
+  assert.match(page, /pip install 'traceAI-llamaindex==0\.1\.12'/);
+  assert.match(page, /https:\/\/pypi\.org\/project\/traceAI-llamaindex\/0\.1\.12\//);
 });
 
 test('OpenAI C# guide uses native chat tracing with authenticated traces-only export', () => {
@@ -653,7 +653,7 @@ test('Tavily uses the released package and is discoverable through the catalog',
   assert.equal(entry?.href, '/docs/integrations/traceai/tavily');
   assert.equal(entry?.category, 'frameworks');
   assert.equal(entry?.method, 'traceAI SDK');
-  for (const pin of ['traceAI-tavily==0.1.1', 'tavily-python==0.8.5', 'fi-instrumentation-otel==1.5.1']) {
+  for (const pin of ['traceAI-tavily==0.1.1', 'tavily-python==0.8.5', 'fi-instrumentation-otel==1.5.2']) {
     assert.ok(page.includes(pin), pin);
   }
   assert.match(page, /from traceai_tavily import TavilyInstrumentor/);
@@ -968,4 +968,26 @@ test('Microsoft Agent Framework guide uses the released package and global provi
   assert.match(page, /Python 3\.10 to 3\.13 and Agent Framework 1\.0\.0 or later/);
   for (const term of ['set_global_tracer_provider=True', 'enable_instrumentation(enable_sensitive_data=True)', 'enable_fi_attribute_mapping()', 'trace_provider.force_flush()', 'agent_framework.usage.*', 'configure_otel_providers()']) assert.ok(page.includes(term), term);
   assert.doesNotMatch(page, /Tested versions|end to end|unit tests|unique marker|Verified|\b20\d\d-\d\d-\d\d\b/);
+});
+
+test('PagerDuty catalog entry and coding/gateway accuracy notes hold', () => {
+  const pagerdutyCatalog = integrations.find(i => i.id === 'pagerduty');
+  assert.equal(pagerdutyCatalog?.method, 'Connectors');
+  assert.match(pagerdutyCatalog?.summary ?? '', /AI Gateway > Connectors/);
+
+  const gemini = read('src/pages/docs/integrations/coding-agents/gemini-cli.mdx');
+  assert.match(gemini, /unqualified/i);
+
+  const kiroIde = read('src/pages/docs/integrations/coding-agents/kiro-ide.mdx');
+  assert.match(kiroIde, /has not been verified in a signed-in Kiro IDE session/);
+
+  const copilot = read('src/pages/docs/integrations/coding-agents/github-copilot.mdx');
+  assert.match(copilot, /1\.0\.100-1.*1\.0\.106/);
+
+  const kong = read('src/pages/docs/integrations/gateways/kong-ai-gateway.mdx');
+  assert.match(kong, /Future AGI promotes `gen_ai\.input\.messages` and `gen_ai\.output\.messages` into the span's Input and Output fields/);
+  assert.doesNotMatch(kong, /not\*\* copied into the span's Input and Output fields/);
+
+  const cloudStorage = read('src/pages/docs/integrations/export/cloud-storage.mdx');
+  assert.doesNotMatch(cloudStorage, /\/docs\/integrations\/export\/message-queues/);
 });

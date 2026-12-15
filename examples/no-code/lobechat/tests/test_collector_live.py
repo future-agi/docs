@@ -72,7 +72,7 @@ def _run_collector(capture: str):
            "--add-host", "host.docker.internal:host-gateway",
            "-p", f"127.0.0.1:{otlp_port}:4318",
            "-v", f"{CONFIG}:/etc/otelcol/config.yaml:ro",
-           "-e", f"FI_TRACES_URL=http://host.docker.internal:{sink_port}/v1/traces",
+           "-e", f"FI_COLLECTOR_TRACES_ENDPOINT=http://host.docker.internal:{sink_port}/v1/traces",
            "-e", "FI_PROJECT_NAME=lobehub-test",
            "-e", f"FI_CAPTURE_CONTENT={capture}",
            IMAGE, "--config=/etc/otelcol/config.yaml"]

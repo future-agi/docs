@@ -21,7 +21,7 @@ def test_collector_sends_uncompressed_otlp_http_and_no_self_metrics():
     exporter = COL["exporters"]["otlp_http/future_agi"]
     assert exporter["compression"] == "none"
     assert exporter["encoding"] == "proto"
-    assert exporter["traces_endpoint"] == "${env:FI_TRACES_URL}"
+    assert exporter["traces_endpoint"] == "${env:FI_COLLECTOR_TRACES_ENDPOINT}"
     assert COL["service"]["telemetry"]["metrics"]["level"] == "none"
 
 
