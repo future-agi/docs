@@ -35,18 +35,75 @@ export const LOW_PRIORITY_DOCS_PREFIXES = [
   "/docs/integrations/traceai/dotnet",
   "/docs/integrations/traceai/go",
   "/docs/omega/releases/",
+  // API reference pages that render with DocsLayout (section indexes and
+  // endpoint pages without a playground); ApiLayout pages set their own weights.
+  "/docs/api/",
 ];
+
+const cleanRoute = (route) => String(route || "/").replace(/\/+$/, "") || "/";
+
+const matchesRoute = (clean, paths, prefixes) =>
+  paths.has(clean) ||
+  prefixes.some((prefix) =>
+    prefix.endsWith("/") ? clean.startsWith(prefix) : clean === prefix || clean.startsWith(prefix + "/")
+  );
 
 /**
  * Returns true for changelogs, dense reference tables, and language-specific
- * subtrees whose bodies should not crowd out primary guides and tutorials.
+ * subtrees that should rank below primary guides and tutorials. DocsLayout
+ * gives these pages lower title, context and description weights. Their body
+ * stays in the index, so a word that only appears there still finds the page.
  */
 export function isLowPriorityDocsRoute(normalizedPath) {
-  const clean = String(normalizedPath || "/").replace(/\/+$/, "") || "/";
-  if (LOW_PRIORITY_DOCS_PATHS.has(clean)) return true;
-  return LOW_PRIORITY_DOCS_PREFIXES.some((prefix) =>
-    prefix.endsWith("/") ? clean.startsWith(prefix) : clean === prefix || clean.startsWith(prefix + "/")
-  );
+  return matchesRoute(cleanRoute(normalizedPath), LOW_PRIORITY_DOCS_PATHS, LOW_PRIORITY_DOCS_PREFIXES);
+}
+
+/**
+ * Pages that collect changes across every feature: release and upgrade notes,
+ * the Omega changelog, Omega release pages and Omega known issues. They are the
+ * longest pages in the docs (the Omega changelog is about 73,000 words), and
+ * with `termFrequency: 0` Pagefind scores a term by its weighted count on the
+ * page with no page-length normalisation. Even at the lowest non-zero weight
+ * (1/24), their body outranks the guide for whatever feature they mention.
+ */
+export const ZERO_WEIGHT_BODY_PATHS = new Set([
+  "/docs/release-notes",
+  "/docs/upgrade-notes",
+  "/docs/omega/help/changelog",
+  "/docs/omega/help/known-issues",
+]);
+
+export const ZERO_WEIGHT_BODY_PREFIXES = ["/docs/omega/releases/"];
+
+/**
+ * Returns true when a page's body is indexed at weight 0. Pagefind still stores
+ * every word of it, so a word that only appears there returns the page; the
+ * page ranks after the pages that carry that word at a non-zero weight.
+ */
+export function isZeroWeightBodyRoute(normalizedPath) {
+  return matchesRoute(cleanRoute(normalizedPath), ZERO_WEIGHT_BODY_PATHS, ZERO_WEIGHT_BODY_PREFIXES);
+}
+
+/** The Pagefind weight for a docs page's body: 0.05 (the lowest non-zero weight), or 0 for aggregate pages. */
+export function docsBodyWeight(normalizedPath) {
+  return isZeroWeightBodyRoute(normalizedPath) ? "0" : "0.05";
+}
+
+/**
+ * The route a page file under src/pages serves, for build plugins that only
+ * see the file path: ".../src/pages/docs/cli/runs.mdx" -> "/docs/cli/runs",
+ * ".../src/pages/docs/omega/reference/memory/index.mdx" -> "/docs/omega/reference/memory".
+ * Returns null for a file outside src/pages.
+ */
+export function routeFromPagesFile(filePath) {
+  const normalized = String(filePath || "").replace(/\\/g, "/");
+  const at = normalized.lastIndexOf("/src/pages/");
+  if (at === -1) return null;
+  const rel = normalized
+    .slice(at + "/src/pages".length)
+    .replace(/\.(mdx|md|astro)$/, "")
+    .replace(/\/index$/, "");
+  return rel || "/";
 }
 
 /**

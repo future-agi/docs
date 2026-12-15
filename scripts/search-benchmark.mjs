@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 /**
- * 40-query Pagefind index-time search benchmark against a built `dist/` site.
+ * Pagefind search benchmark against a built `dist/` site.
+ *
+ * Two query sets live in the fixture:
+ * - `queries`: 40 title and navigation queries; the expected page must rank in the top `topK`.
+ * - `bodyQueries`: words that appear only in the body of a page that ranks low on purpose
+ *   (API endpoints, CLI and SDK reference, traceAI Java/.NET/Go, release notes). The page
+ *   must still be returned in the top `bodyQueries.topK`, so down-weighting never drops
+ *   a page from the index.
  *
  * Usage:
  *   node scripts/search-benchmark.mjs [dist-dir]
@@ -32,7 +39,39 @@ function normalizeUrl(url) {
   return String(url || '').replace(/\/+$/, '') || '/';
 }
 
-export async function runSearchBenchmark({ distDir = path.join(ROOT, 'dist'), fixturePath = FIXTURE_PATH } = {}) {
+async function scoreQueries(pf, queries, topK) {
+  const rows = [];
+  let pass1 = 0;
+  let passK = 0;
+  for (const item of queries) {
+    const res = await pf.search(item.query);
+    const data = await Promise.all(res.results.slice(0, Math.max(topK, 5)).map((r) => r.data()));
+    const urls = data.map((d) => normalizeUrl(d.url));
+    const expected = item.expected.map(normalizeUrl);
+    const hit1 = expected.includes(urls[0]);
+    const hitK = expected.some((e) => urls.slice(0, topK).includes(e));
+    const at = urls.findIndex((u) => expected.includes(u));
+    if (hit1) pass1++;
+    if (hitK) passK++;
+    rows.push({
+      id: item.id,
+      query: item.query,
+      expected,
+      topUrls: urls.slice(0, topK),
+      rank: at === -1 ? null : at + 1,
+      results: res.results.length,
+      hit1,
+      hitK,
+    });
+  }
+  return { total: queries.length, topK, pass1, passK, rows };
+}
+
+export async function runSearchBenchmark({
+  distDir = path.join(ROOT, 'dist'),
+  fixturePath = FIXTURE_PATH,
+  ranking = PAGEFIND_RANKING,
+} = {}) {
   const absDist = path.resolve(distDir);
   const pfJsPath = path.join(absDist, 'pagefind', 'pagefind.js');
   if (!fs.existsSync(pfJsPath)) {
@@ -72,39 +111,22 @@ export async function runSearchBenchmark({ distDir = path.join(ROOT, 'dist'), fi
     globalThis.location = { href: `${origin}/pagefind/`, origin, pathname: '/pagefind/' };
 
     const pf = await import(pathToFileURL(pfJsPath).href);
-    await pf.options({ basePath: '/pagefind/', ranking: PAGEFIND_RANKING });
+    await pf.options(ranking ? { basePath: '/pagefind/', ranking } : { basePath: '/pagefind/' });
     await pf.init();
 
-    const rows = [];
-    let pass1 = 0;
-    let passK = 0;
-
-    for (const item of fixture.queries) {
-      const res = await pf.search(item.query);
-      const data = await Promise.all(res.results.slice(0, Math.max(topK, 5)).map((r) => r.data()));
-      const urls = data.map((d) => normalizeUrl(d.url));
-      const expected = item.expected.map(normalizeUrl);
-      const hit1 = expected.includes(urls[0]);
-      const hitK = expected.some((e) => urls.slice(0, topK).includes(e));
-      if (hit1) pass1++;
-      if (hitK) passK++;
-      rows.push({
-        id: item.id,
-        query: item.query,
-        expected,
-        topUrls: urls.slice(0, topK),
-        hit1,
-        hitK,
-      });
-    }
+    const titles = await scoreQueries(pf, fixture.queries, topK);
+    const bodyFixture = fixture.bodyQueries || { queries: [] };
+    const body = await scoreQueries(pf, bodyFixture.queries, bodyFixture.topK || 10);
+    body.minScore = bodyFixture.minScore ?? bodyFixture.queries.length;
 
     return {
-      total: fixture.queries.length,
+      total: titles.total,
       topK,
       minScore,
-      pass1,
-      passK,
-      rows,
+      pass1: titles.pass1,
+      passK: titles.passK,
+      rows: titles.rows,
+      body,
     };
   } finally {
     globalThis.fetch = origFetch;
@@ -126,7 +148,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
   }
   console.log(`\nSearch benchmark score (top-${report.topK}): ${report.passK}/${report.total} (top-1: ${report.pass1}/${report.total}, threshold: ${report.minScore}/${report.total})`);
-  if (report.passK < report.minScore) {
+  const { body } = report;
+  if (body.total > 0) {
+    console.log('');
+    for (const row of body.rows) {
+      const tag = row.hitK ? 'PASS' : 'MISS';
+      const where = row.rank ? `#${row.rank} of ${row.results}` : `not in top ${body.topK} (${row.results} results)`;
+      console.log(`[${tag}] ${row.id} (${JSON.stringify(row.query)}) -> ${row.expected[0]} ${where}`);
+    }
+    console.log(`\nBody-only recall (top-${body.topK}): ${body.passK}/${body.total} (top-1: ${body.pass1}/${body.total}, threshold: ${body.minScore}/${body.total})`);
+  }
+  if (report.passK < report.minScore || body.passK < body.minScore) {
     process.exit(1);
   }
 }

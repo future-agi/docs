@@ -12,6 +12,7 @@ import { redirectMap } from './src/lib/redirects.ts';
 import { isHiddenRoute } from './src/lib/hidden-routes.mjs';
 import { rehypeHiddenLinks } from './src/plugins/rehype-hidden-links.mjs';
 import { excludeRoutes } from './src/plugins/exclude-routes.mjs';
+import { isZeroWeightBodyRoute, routeFromPagesFile } from './src/lib/search-config.mjs';
 
 /**
  * GFM table alignment as an inline style, the way MDX's JSX output writes it.
@@ -22,6 +23,9 @@ import { excludeRoutes } from './src/plugins/exclude-routes.mjs';
  * Index-time Pagefind weights for compiled MDX elements: promote section
  * headings (h2/h3) and down-weight large code blocks and lookup tables so
  * canonical guide pages outrank reference dumps on prose queries.
+ * Pages whose body DocsLayout indexes at weight 0 (release notes, changelogs,
+ * known issues) get none: a weighted heading would put that page back in
+ * front of the guides, while unweighted elements inherit the body's 0.
  */
 function rehypePagefindWeights() {
   const weights = { h2: '0.8', h3: '0.4', table: '0.05', pre: '0.04' };
@@ -34,7 +38,11 @@ function rehypePagefindWeights() {
     }
     if (node.children) node.children.forEach(visit);
   };
-  return (tree) => visit(tree);
+  return (tree, file) => {
+    const route = routeFromPagesFile(file?.path || file?.history?.[0]);
+    if (route && isZeroWeightBodyRoute(route)) return;
+    visit(tree);
+  };
 }
 
 function rehypeTableAlignToStyle() {
