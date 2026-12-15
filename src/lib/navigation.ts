@@ -1325,7 +1325,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Dynamic Dataset Columns', href: '/docs/cookbook/quickstart/dynamic-dataset-columns' },
               { title: 'Hugging Face Dataset Import', href: '/docs/cookbook/quickstart/huggingface-dataset-import' },
               { title: 'Dataset Annotation', href: '/docs/cookbook/quickstart/dataset-annotation' },
-              { title: 'Golden Datasets from Traces', href: '/docs/cookbook/falcon-ai/eval-datasets-from-traces' },
+              { title: 'Golden Datasets from Traces', href: '/docs/cookbook/falcon-ai/golden-datasets-from-traces' },
             ]
           },
           {
