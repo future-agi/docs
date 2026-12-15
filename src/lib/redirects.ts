@@ -1,3 +1,4 @@
+import { dotRoute } from './dot-route.mjs';
 import { omegaRedirects } from './omega-redirects.mjs';
 import { referenceRedirects } from './reference/redirects.mjs';
 import { allMenuPages } from './navigation';
@@ -713,5 +714,5 @@ export function omegaFolderRedirects(files: string[], menuHrefs: string[]): Reco
 }
 const omegaFiles = Object.keys(import.meta.glob('../pages/docs/omega/**/*.{md,mdx}'));
 for (const [from, to] of Object.entries(omegaFolderRedirects(omegaFiles, allMenuPages().map((p) => p.href.replace(/\/$/, ''))))) {
-  if (!(from in redirectMap)) redirectMap[from] = to;
+  if (!(from in redirectMap)) redirectMap[from] = dotRoute(to);
 }
