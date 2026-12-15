@@ -1018,7 +1018,6 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Startup Plan', href: '/docs/billing/guides/startup-plan' },
               { title: 'Security Pack', href: '/docs/billing/guides/security-pack' },
               { title: 'Google Cloud Marketplace', href: '/docs/billing/guides/google-cloud-marketplace' },
-              { title: 'Managed credits', href: '/docs/billing/guides/credits' },
               { title: 'Control spend', href: '/docs/billing/guides/control-spend' },
               { title: 'Capabilities & licensing', href: '/docs/billing/reference/capabilities' },
             ]
