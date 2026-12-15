@@ -18,6 +18,25 @@ import { excludeRoutes } from './src/plugins/exclude-routes.mjs';
  * `mdx({ optimize: true })` serialises static HTML directly, which would keep
  * the `align` attribute, and `th { text-align: left }` in global.css overrides it.
  */
+/**
+ * Index-time Pagefind weights for compiled MDX elements: promote section
+ * headings (h2/h3) and down-weight large code blocks and lookup tables so
+ * canonical guide pages outrank reference dumps on prose queries.
+ */
+function rehypePagefindWeights() {
+  const weights = { h2: '0.8', h3: '0.4', table: '0.05', pre: '0.04' };
+  const visit = (node) => {
+    if (node.type === 'element' && weights[node.tagName]) {
+      node.properties = node.properties || {};
+      if (node.properties['data-pagefind-weight'] === undefined) {
+        node.properties['data-pagefind-weight'] = weights[node.tagName];
+      }
+    }
+    if (node.children) node.children.forEach(visit);
+  };
+  return (tree) => visit(tree);
+}
+
 function rehypeTableAlignToStyle() {
   const visit = (node) => {
     if (node.type === 'element' && (node.tagName === 'th' || node.tagName === 'td') && node.properties?.align) {
@@ -100,7 +119,7 @@ export default defineConfig({
     // optimize: static MDX subtrees (code blocks, tables, prose) are compiled to one
     // HTML string instead of one JSX call per element and per Shiki token. This
     // takes the build's live heap from about 8 GB to about 1.2 GB.
-    mdx({ optimize: true, rehypePlugins: [rehypeTableAlignToStyle, rehypeHiddenLinks] }),
+    mdx({ optimize: true, rehypePlugins: [rehypeTableAlignToStyle, rehypeHiddenLinks, rehypePagefindWeights] }),
     sitemap({
       // /reference/-/… are fragments the reference pages load (widgets, nav), not pages.
       // Reference listing pages 2..N (…/-/all/2, …/-/<topic>/2, <module>/-/2) are noindex.
