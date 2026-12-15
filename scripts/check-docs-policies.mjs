@@ -72,6 +72,21 @@ export const POLICY_RULES = [
     pattern: /API keys are visible to the \*?\*?Owner\*?\*? role only|ask an owner(?: or admin)? (?:to (?:generate or )?share|for the pair)/i,
     message: 'API keys are personal under Build -> Keys (/dashboard/keys); never tell users to ask an Owner or Admin to share keys.',
   },
+  {
+    id: 'send-to-qa-data-tab',
+    pattern: /^(?![^\n]*\bnot (?:on|in|from) (?:the )?(?:dataset )?\**data\b)(?:[^\n]*send to qa[^\n]{0,200}(?:\bdata\b\**\s+tab|row (?:selection )?toolbar|dataset table)|[^\n]*(?:\bdata\b\**\s+tab|row (?:selection )?toolbar|dataset table)[^\n]{0,200}send to qa)/i,
+    message: 'Send to QA lives on experiment result rows (selection bar), not on the dataset Data tab or its row toolbar.',
+  },
+  {
+    id: 'best-of-n-generates-candidates',
+    pattern: /N\s*>\s*1`?\s+candidate generations|best[ -]of[ -]n`?\s+generations/i,
+    message: 'Best of N is a comparison view over stored scores; it does not generate N candidates.',
+  },
+  {
+    id: 'jury-aggregation-labels',
+    pattern: /(?:jury|aggregation)[^\n]{0,200}\b(?:majority vote|unanimous)\b|\b(?:majority vote|unanimous)\b[^\n]{0,200}(?:jury|aggregation)/i,
+    message: 'Jury aggregation labels are exactly "Majority", "All pass" and "Weighted Average".',
+  },
 ];
 
 // OME-2164: ai-evaluation, agent-opt and agent-simulate were retired for Agent Learning Kit. Their
