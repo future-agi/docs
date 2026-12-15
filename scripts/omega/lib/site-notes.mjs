@@ -194,7 +194,7 @@ const NOTES = [
     replace:
       '`omega deploy --platform` deploys to the Future AGI platform, and `omega deploy list --platform` and `omega deploy status --platform` read from it. Where the platform does not serve Deployments, they exit 1 with one line saying so.',
     with:
-      '`omega deploy --platform` (as well as `omega deploy list --platform` and `omega deploy status --platform`) targets **Future AGI → Agent infrastructure → Deployments** on a self-hosted Future AGI install with embedded Omega EE (Deployments is coming soon to Future AGI Cloud and is not available in Cloud in this release). In `@future-agi/omega` `1.0.1`, `omega deploy --platform` has no built-in default platform origin and exits 1 unless `OMEGA_PLATFORM_FA_URL` is configured (and exits 1 with one line if that origin does not serve Deployments).'
+      '`omega deploy --platform` (as well as `omega deploy list --platform` and `omega deploy status --platform`) targets **Future AGI → Agent infrastructure → Deployments** on a self-hosted Future AGI install with embedded Omega EE (Deployments is coming soon to Future AGI Cloud and is not available in Cloud in this release). By default, `omega deploy --platform` has no built-in default platform origin and exits 1 unless `OMEGA_PLATFORM_FA_URL` is configured (and exits 1 with one line if that origin does not serve Deployments).'
   },
   {
     slug: 'reference/cli/deploy',
@@ -208,7 +208,7 @@ const NOTES = [
     before: '## Where you meet it',
     insert: '<a id="the-launch-checklist"></a>\n\nFor the `omega first-run status` launch checklist, see [The launch checklist](/docs/omega/get-started/project-structure-reference#the-launch-checklist).\n'
   },
-  // Checkout-CLI & checkout-only import notes (DEP-01 & INT-03)
+  // Checkout-CLI & checkout-only import notes
   {
     slug: 'deploy/a2a-endpoint',
     optional: true,

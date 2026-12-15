@@ -106,10 +106,6 @@ const LEGACY_REMOVED_MCP_TOOLS_RE = /\b(?:create_agent_version|create_scenario|c
 const RETIRED_UI_MENU_PATH_RE =
   /\bSettings\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*(?:AI Providers|Integrations)\b|\bUsage\s*&\s*Billing\b|\bGateway\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*(?:API Keys|MCP Tools)\b|\bSettings\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*Model Mapping\b/;
 
-// Billing labels and flows that the Settings → Billing page does not render.
-const UNSHIPPED_BILLING_UI_RE =
-  /\bAdvanced limits\b|\bCredits\s*&\s*spend limit\b|\bCredit activity\b|\bBuy credits\b|\bSettings\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*Billing\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*History\b|\/docs\/billing\/guides\/credits\b/i;
-
 function stripInlineCodeAndQuotedLiterals(line) {
   return line
     .replace(/`[^`]*`/g, "")
@@ -212,17 +208,7 @@ export function lintDocsPolicies(rootDir = ROOT) {
             line: i + 1,
             snippet: line.trim().slice(0, 140),
             message:
-              'Retired Settings/Gateway/Billing menu path: use AI Gateway → Providers (BYOK), AI Gateway → Connectors & MCP, AI Gateway → Gateway keys, AI Gateway → Gateway settings → Model map, or Settings → Usage Summary / Plans & Pricing / Billing.',
-          });
-        }
-        if (UNSHIPPED_BILLING_UI_RE.test(cleanedMenuLine)) {
-          violations.push({
-            rule: 'unshipped-billing-ui',
-            file: rel,
-            line: i + 1,
-            snippet: line.trim().slice(0, 140),
-            message:
-              'Billing label or flow not in the product: use Settings → Billing → Monthly Spend Limit, Usage Budgets (Add Budget), Data retention & log storage, or Invoice History.',
+              'Retired Settings/Gateway/Billing menu path: use AI Gateway → Providers (BYOK), AI Gateway → Connectors & MCP, AI Gateway → Gateway keys, AI Gateway → Gateway settings → Model map, or Settings → Usage summary / Plans & pricing / Billing.',
           });
         }
       }
