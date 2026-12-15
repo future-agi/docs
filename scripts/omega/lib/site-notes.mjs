@@ -194,7 +194,96 @@ const NOTES = [
     replace:
       '`omega deploy --platform` deploys to the Future AGI platform, and `omega deploy list --platform` and `omega deploy status --platform` read from it. Where the platform does not serve Deployments, they exit 1 with one line saying so.',
     with:
-      'Hosted platform deployments are managed from **Future AGI → Agent infrastructure → Deployments** (in `@future-agi/omega` `1.0.1`, `omega deploy --platform` is not configured by default and exits 1 unless `OMEGA_PLATFORM_FA_URL` is configured). Deployments is coming soon to Future AGI Cloud.'
+      '`omega deploy --platform` (as well as `omega deploy list --platform` and `omega deploy status --platform`) targets **Future AGI → Agent infrastructure → Deployments** on a self-hosted Future AGI install with embedded Omega EE (Deployments is coming soon to Future AGI Cloud and is not available in Cloud in this release). In `@future-agi/omega` `1.0.1`, `omega deploy --platform` has no built-in default platform origin and exits 1 unless `OMEGA_PLATFORM_FA_URL` is configured (and exits 1 with one line if that origin does not serve Deployments).'
+  },
+  {
+    slug: 'reference/cli/deploy',
+    optional: true,
+    before: '### Local Docker',
+    insert: '<a id="local"></a>\n'
+  },
+  {
+    slug: 'get-started/project-structure',
+    optional: true,
+    before: '## Where you meet it',
+    insert: '<a id="the-launch-checklist"></a>\n\nFor the `omega first-run status` launch checklist, see [The launch checklist](/docs/omega/get-started/project-structure-reference#the-launch-checklist).\n'
+  },
+  // Checkout-CLI & checkout-only import notes (DEP-01 & INT-03)
+  {
+    slug: 'deploy/a2a-endpoint',
+    optional: true,
+    replace:
+      '```bash\nomega serve --project examples/docs/deploy/serve-agent --port 8080 \\\n  --token-file run/token --create-token-file',
+    with:
+      '<Note title="From a built checkout">\n\n' +
+      'The checked-in `examples/docs/...` projects import workspace packages from the `future-agi/omega` repository, so a globally npm-installed `omega` (`npm i -g @future-agi/omega`) refuses them outside a checkout. From a built `future-agi/omega` checkout root, run `node packages/cli/dist/index.js serve ...` (or define `omega() { node "$PWD/packages/cli/dist/index.js" "$@"; }`); in your own standalone project, install `@future-agi/omega-core` from npm.\n\n' +
+      '</Note>\n\n' +
+      '```bash\nnode packages/cli/dist/index.js serve --project examples/docs/deploy/serve-agent --port 8080 \\\n  --token-file run/token --create-token-file'
+  },
+  {
+    slug: 'deploy/frameworks/langgraph',
+    optional: true,
+    replace:
+      '   ```bash\n   omega serve --project examples/docs/deploy/omega-deploy/support-bot \\',
+    with:
+      '   > **From a built checkout:** Run `node packages/cli/dist/index.js serve ...` from a built `future-agi/omega` checkout root (or define `omega() { node "$PWD/packages/cli/dist/index.js" "$@"; }`) so workspace imports in `examples/docs/...` resolve; standalone apps should install `@future-agi/omega-core` from npm.\n\n' +
+      '   ```bash\n   node packages/cli/dist/index.js serve --project examples/docs/deploy/omega-deploy/support-bot \\'
+  },
+  {
+    slug: 'deploy/stream-a-run',
+    optional: true,
+    replace:
+      'Serve the example project with `omega serve --project examples/docs/deploy/serve-agent --token-file run/token --create-token-file`',
+    with:
+      '<Note title="From a built checkout">\n\n' +
+      'The checked-in `examples/docs/...` projects import workspace packages from the `future-agi/omega` repository, so a globally npm-installed `omega` (`npm i -g @future-agi/omega`) refuses them outside a checkout. From a built `future-agi/omega` checkout root, run `node packages/cli/dist/index.js serve ...` (or define `omega() { node "$PWD/packages/cli/dist/index.js" "$@"; }`); in your own standalone project, install `@future-agi/omega-core` from npm.\n\n' +
+      '</Note>\n\n' +
+      'Serve the example project from a built checkout root with `node packages/cli/dist/index.js serve --project examples/docs/deploy/serve-agent --token-file run/token --create-token-file`'
+  },
+  {
+    slug: 'deploy/stream-a-run',
+    optional: true,
+    replace:
+      '```bash\nomega serve --project examples/docs/deploy/serve-agent \\\n  --token-file run/token --create-token-file',
+    with:
+      '```bash\nnode packages/cli/dist/index.js serve --project examples/docs/deploy/serve-agent \\\n  --token-file run/token --create-token-file'
+  },
+  {
+    slug: 'deploy/embed-in-a-node-server',
+    optional: true,
+    replace:
+      'Choose `omega serve` for a Studio project, or your own Node routes around core `runAgent`. For',
+    with:
+      'Choose `omega serve` for a Studio project, or your own Node routes around core `runAgent`. Repository examples under `examples/docs/` require a built `future-agi/omega` checkout (`node packages/cli/dist/index.js`); standalone Node apps install `@future-agi/omega-core` from npm. For'
+  },
+  {
+    slug: 'deploy/teams-channel',
+    optional: true,
+    replace:
+      '```bash\nexport TEAMS_APP_PASSWORD=... OMEGA_SERVE_TOKEN=...\nomega serve --project packages/agent-server/fixtures/serve-fixture --channels-config examples/docs/integrations/channels/teams-channels.json',
+    with:
+      '<Note title="From a built checkout">\n\n' +
+      'This command serves the repository fixture from a built `future-agi/omega` checkout (`pnpm install && pnpm build`); a globally npm-installed `omega` cannot load checkout-local `packages/agent-server` fixtures outside a checkout.\n\n' +
+      '</Note>\n\n' +
+      '```bash\nexport TEAMS_APP_PASSWORD=... OMEGA_SERVE_TOKEN=...\nnode packages/cli/dist/index.js serve --project packages/agent-server/fixtures/serve-fixture --channels-config examples/docs/integrations/channels/teams-channels.json'
+  },
+  {
+    slug: 'integrations/channels/gmail',
+    replace: [
+      '- **Import:** `import { startAgentServer } from "@omega/agent-server"` (checkout-only: built from `packages/agent-server`, not published to npm in this release); the channel is the `gmail` option.',
+      '- **Import:** `import { startAgentServer } from "@omega/agent-server"`; the channel is the `gmail` option.'
+    ],
+    with:
+      '- **Import (built checkout):** `import { startAgentServer } from "../../../../packages/agent-server/dist/index.js"` from `examples/docs/integrations/channels/` (checkout-only: built from `packages/agent-server`, not published to npm in this release; or `./packages/agent-server/dist/index.js` from the checkout root); the channel is the `gmail` option.'
+  },
+  {
+    slug: 'integrations/channels/gmail',
+    replace: [
+      'import { mintServeToken, startAgentServer, type AgentServerOptions } from "@omega/agent-server"; // checkout-only: built from packages/agent-server (not published to npm in this release)',
+      'import { mintServeToken, startAgentServer, type AgentServerOptions } from "@omega/agent-server";'
+    ],
+    with:
+      'import { mintServeToken, startAgentServer, type AgentServerOptions } from "../../../../packages/agent-server/dist/index.js"; // checkout-only: built from packages/agent-server (not published to npm in this release)'
   },
   // FileMemoryStore default AES-256-GCM encryption & keyfile backup (optional once upstream handbook includes AES-256-GCM)
   {
@@ -1057,6 +1146,10 @@ export function applySiteNotes(slug, text, stats, options = {}) {
   // Replace internal pre-release 7-40 char commit hashes in deploy/* prose with locked public revision
   if (slug.startsWith('deploy/')) {
     const ALLOWED_DEPLOY_HASHES = new Set([
+      'bc8e9df8d99e2d9f37beb39851883b25632315e6',
+      'bc8e9df8d99e',
+      '81bdc031bd53e27f70089e869b9c85f6f58e61d6',
+      '81bdc031bd53',
       '8344da3f1467ad5572f0a81bb4e3be5bd596709e',
       '8344da3f1467',
       '878d6c5c801ae4053bd80d77ef303f48f95aa493',
@@ -1064,10 +1157,10 @@ export function applySiteNotes(slug, text, stats, options = {}) {
     ]);
     out = out.replace(/\b(at|from|commit)(\s+)`([0-9a-f]{7,40})`/gi, (full, prep, ws, hash) => {
       if (ALLOWED_DEPLOY_HASHES.has(hash.toLowerCase())) return full;
-      return `${prep}${ws}\`8344da3f1467\``;
+      return `${prep}${ws}\`bc8e9df8d99e\``;
     });
     out = out.replace(/at 6fb08253 or later/g, 'in the current release');
-    out = out.replace(/\b9593e180(?:[0-9a-f]{32})?\b/gi, '8344da3f1467');
+    out = out.replace(/\b9593e180(?:[0-9a-f]{32})?\b/gi, 'bc8e9df8d99e');
   }
 
   // Ensure checkout preload.ts verification commands carry an explicit checkout note (including CHECKOUT_ONLY_SLUGS)

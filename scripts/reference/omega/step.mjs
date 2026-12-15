@@ -206,6 +206,36 @@ export function sanitizeOmegaShard(shard, { registry = null } = {}) {
     }
   }
 
+  // 1b) Normalize CLI login OAuth copy cleanly without version-pinned restrictions or denied tier names
+  if (pkg?.id === 'cli:omega') {
+    for (const sym of clone.symbols ?? []) {
+      if (sym.id === 'cli:omega/login/login') {
+        if (sym.doc?.markdown) {
+          sym.doc.markdown = sym.doc.markdown
+            .replace(
+              /Supports API keys across 34 vendors, OAuth \/ subscription sign-in for [^\n]*?Claude Pro\/Max[^\n]*?`--pair`\)?\./g,
+              'Supports API keys across 34 vendors, plus OAuth / subscription sign-in for supported providers (`anthropic`, `openai`, `github-copilot`, `xai`, `google`, and `openrouter`), the local Claude Code binary route (`--reuse`), and headless pairing (`--pair`).'
+            )
+            .replace(
+              /OAuth \/ subscription sign-in for [^\n]*?Claude Pro\/Max[^\n]*?`--pair`\)?\./g,
+              'OAuth / subscription sign-in for supported providers (`anthropic`, `openai`, `github-copilot`, `xai`, `google`, and `openrouter`), plus the local Claude Code binary route (`--reuse`) and headless pairing (`--pair`).'
+            );
+        }
+        for (const flagList of [sym.params, sym.cli?.flags]) {
+          if (!Array.isArray(flagList)) continue;
+          for (const param of flagList) {
+            if (param.name === '--oauth' && param.doc) {
+              const md =
+                'Sign in with OAuth / subscription for supported providers (`anthropic`, `openai`, `github-copilot`, `xai`, `google`, `openrouter`); refuses unsupported vendors with exit code 2.';
+              param.doc.summary = 'Sign in with OAuth / subscription for supported providers (`anthropic`, `openai`, `github-copilot`, `xai`, `google`, `openrouter`).';
+              param.doc.markdown = md;
+            }
+          }
+        }
+      }
+    }
+  }
+
   // 2) Overlay verified npm registry status & clean stale "not on npm / third parties" README copy
   const regEntry = registry?.[pkg?.id];
   if (pkg?.language === 'typescript' && regEntry) {
@@ -219,14 +249,35 @@ export function sanitizeOmegaShard(shard, { registry = null } = {}) {
       pkg.install = pkg.id === 'typescript:omega-cli' ? `npm install -g ${pkg.name}` : `npm install ${pkg.name}`;
       pkg.status = 'stable';
       if (pkg.readme?.markdown) {
+        const installCmd = pkg.install || `npm install ${pkg.name}`;
         pkg.readme.markdown = pkg.readme.markdown
           .replace(
             /The SDK is not on npm\. The package is `"private": true`, and the `@future-agi\/omega-sdk` and `@future-agi\/omega-core` names on the public npm registry belong to third parties: do not `npm install @future-agi\/omega-sdk`\. Build the repository \(`pnpm install && pnpm build` at the root\) and import the built package, as the cookbooks do\./g,
             'Install from npm with `npm install @future-agi/omega-sdk`. Do not install packages from the unrelated third-party `omega` npm scope. To build from a source checkout instead, run `pnpm install && pnpm build` at the repository root.'
           )
           .replace(
+            /`@future-agi\/omega-core` is not on npm: the package is `"private": true`, and the `@future-agi\/omega-core` name on the public npm registry belongs to another project\. Build the repository at its root with `pnpm install && pnpm build`\. Core imports the built `@future-agi\/omega-memory` package, so build the whole workspace rather than core alone\./g,
+            'Install from npm with `npm install @future-agi/omega-core` (names under the unrelated `omega` scope on the public npm registry belong to third parties). To build from a source checkout instead, run `pnpm install && pnpm build` at the repository root.'
+          )
+          .replace(
+            /The package is not published to npm \(`"private": true`\)\. Build the repository at its root with `pnpm install && pnpm build`\. From the repository root it resolves[^.]+\./g,
+            `Install from npm with \`${installCmd}\` (or build from a source checkout with \`pnpm install && pnpm build\` at the repository root).`
+          )
+          .replace(
+            /The package is open source \(Apache-2\.0\) but not published to npm yet\.\s*Build the repository\s*\(`pnpm install && pnpm build`\)\.\s*The examples below call the bin `agent-harness`;\s*until the package\s*is published,\s*run `node dist\/cli\.js` from this package's directory instead\./g,
+            `The package is open source (Apache-2.0); install from npm with \`${installCmd}\` (or build from a source checkout with \`pnpm install && pnpm build\`). The examples below call the bin \`agent-harness\` (from a source checkout, run \`node dist/cli.js\` from this package's directory instead).`
+          )
+          .replace(
+            /It is open source \(Apache-2\.0\), private to this workspace \(`"private": true`\) and not published to npm\. Build the repository \(`pnpm install && pnpm build`\); from the repository root it also resolves[^.]+\./g,
+            `It is open source (Apache-2.0); install from npm with \`${installCmd}\` (or build from a source checkout with \`pnpm install && pnpm build\`).`
+          )
+          .replace(
+            /It is open source \(Apache-2\.0\) but not published to npm yet\. Build the repository \(`pnpm install && pnpm build`\) and import the built package\./g,
+            `It is open source (Apache-2.0); install from npm with \`${installCmd}\` (or build from a source checkout with \`pnpm install && pnpm build\`).`
+          )
+          .replace(
             /The package is `"private": true`, and the `@future-agi\/omega-[^`]+`(?: and `@future-agi\/omega-[^`]+`)* names on the public npm registry belong to third parties: do not `npm install @future-agi\/omega-[^`]+`\./g,
-            'Install from npm with `npm install ' + pkg.name + '`. Do not install packages from the unrelated third-party `omega` npm scope.'
+            `Install from npm with \`${installCmd}\`. Do not install packages from the unrelated third-party \`omega\` npm scope.`
           )
           .replace(
             /`@future-agi\/omega-[a-z0-9-]+`(?: and `@future-agi\/omega-[a-z0-9-]+`)* names on the public npm registry belong to third parties/g,
