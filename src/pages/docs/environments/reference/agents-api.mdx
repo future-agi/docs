@@ -381,7 +381,11 @@ Returns `200` with `agent_id` (UUID or null), `agent_name` (string or null) and 
 
 Accepted fields include agent metadata (`agent_name`, `agent_type`, `description`, `provider`, `api_key`, `assistant_id`, `authentication_method`, `language`, `languages`, `contact_number`, `inbound`, `target_speaks_first`, `knowledge_base`, `model`, `model_details`, `websocket_url`, `websocket_headers`, `livekit_url`, `livekit_api_key`, `livekit_api_secret`, `livekit_agent_name`, `livekit_config_json`, `livekit_max_concurrency`), `source_version_id` (UUID), `observability_enabled` (boolean), tracing-project fields (`production_project_id`, `production_project_name`, `reserve_project`, `confirm_move`), and `epoch_constraints` (object or null).
 
-Returns `200` with `{"message": "Agent definition updated successfully", "agent": {...}}`. Errors: `400` validation error / observability refusal / credentials need re-entry, `404` (`Agent definition not found`), `409 project_already_linked`. The Viewer `{action}` text is `edit an agent`.
+For an agent that isn't on a voice provider after the save, a stored API key is bound to the scheme, host and port of `websocket_url`. A save that alters only the path keeps the key, and a default port (`443` for `https`, `80` for `http`) matches the same URL written without it. While the agent stores a key (its own, on any version, or in a version's values), a save that sets `websocket_url` to another scheme, host or port, sets it where none was saved, or sets a URL with a backslash, user info (`user:pass@`) or no readable host answers `400` with `Enter the API key again to change where the endpoint URL connects.` To go ahead, type the key in `api_key` in the same save, or send `api_key` empty to continue with no key. A masked value or an `enc::` value doesn't count as a typed key. Once the save is accepted, every other key the agent stores is cleared: its own `api_key`, the key on every version's credentials (drafts included), and the `ALK_RUNNER_TARGET_API_KEY`, `API_KEY` and `api_key` entries in the values of each version that reaches a chat endpoint. Other values and files stay. A voice provider's key isn't sent to `websocket_url`, so this rule doesn't apply to a voice agent.
+
+A save that switches `provider`, where either side isn't a voice provider (an agent with no provider counts as not voice), clears every stored key in the same places once it is accepted, except a key typed in that save. A switch between two voice providers keeps each version's own key.
+
+Returns `200` with `{"message": "Agent definition updated successfully", "agent": {...}}`. Errors: `400` validation error / observability refusal / credentials need re-entry, `400 credentials_unreadable` (`This agent's stored credentials can't be read, so its endpoint can't be changed. Support can reset them.`) when a `websocket_url` move or a `provider` switch meets a stored credential set that could be sent to the endpoint and can't be read (nothing is written, and sets of deleted or discarded versions don't block it), `404` (`Agent definition not found`), `409 project_already_linked`. The Viewer `{action}` text is `edit an agent`.
 
 ### Agent runs
 
@@ -555,9 +559,9 @@ Returns `200` with `version` (now `active`, without `participants`) and `moved_e
 
 `POST /simulate/agent-definitions/{agent_id}/versions/{version_id}/restore/` restores an agent from an earlier version's snapshot (rolling back). It takes no request body and rejects a non-empty body with `400` (send no body or `{}`).
 
-For code and upload agents, restoring creates a new numbered version (`origin: "skills"`, commit message `Rolled back to v{N}`, keeping non-archived library skills) and automatically promotes it to production; when a production version is active, the target version must have passed its check. Restoring never copies historical secrets across a changed provider or assistant destination.
+For code and upload agents, restoring creates a new numbered version (`origin: "skills"`, commit message `Rolled back to v{N}`, keeping non-archived library skills) and automatically promotes it to production; when a production version is active, the target version must have passed its check. Restoring never copies historical secrets across a changed provider or assistant destination. When the restored provider differs from the agent's and either side isn't a voice provider, every key the agent stores is cleared once the restore is written, as under [Edit an agent](#edit-an-agent), and the restore keeps none, so enter the key again afterwards.
 
-Returns `200` with `{"message": "Agent definition restored successfully from version", "agent": {...}, "version": {...}}` (`version` omits `participants`). Errors: `400` (missing snapshot or target version not checked while a production version is active), `404` (`Agent definition not found` / `Agent version not found`), `409` / `422` promotion refusals. The Viewer `{action}` text is `restore an agent version`.
+Returns `200` with `{"message": "Agent definition restored successfully from version", "agent": {...}, "version": {...}}` (`version` omits `participants`). Errors: `400` (missing snapshot or target version not checked while a production version is active), `400 credentials_unreadable` (the message under [Edit an agent](#edit-an-agent)) when such a restore meets a stored credential set that could be sent to the endpoint and can't be read, `404` (`Agent definition not found` / `Agent version not found`), `409` / `422` promotion refusals. The Viewer `{action}` text is `restore an agent version`.
 
 ### Activate
 
@@ -756,6 +760,8 @@ For a new adaptation, `POST /simulate/api/harness-adaptations/` returns `404 age
 | 409 | `environment_connect_in_progress` | `another agent is being connected to this environment; finish or cancel it first` |
 | 409 | `agent_type_undecided` | `this environment's agent type is not decided yet, so no agent can be connected` |
 | 409 | `agent_type_mismatch` | `this environment tests {type} agents` |
+
+For an OpenAI-compatible chat endpoint agent (`provider` `others`) with a stored API key, the endpoint URL must use `https`. Otherwise the call returns `409 chat_endpoint_https_required` with `This endpoint must use https to receive a stored key.`, and the key isn't sent. An `http` endpoint with no stored key connects as usual.
 
 ### Follow the connection
 
@@ -1070,6 +1076,8 @@ These errors come from `POST /simulate/api/harness-jobs/` (the environment build
 | 409 | `agent_has_no_version` | `This agent has no version to build from yet` |
 | 422 | `agent_preflight_failed` | The create request tests the agent's stored keys live and refuses before anything is spent. `preflight_report.invalid` lists the rejected names |
 | 422 | `credential_missing` | The `credentials` message under [Build-preflight](#build-preflight), for a version that lists credential names but holds no values of its own, with a top-level `names` array listing the missing credential names |
+
+When a hosted build or run launches for an HTTP chat endpoint agent (`connector` `http` or `chat_endpoint`) and would send a stored `ALK_RUNNER_TARGET_API_KEY`, `API_KEY` or `api_key` to a `config.url` that is not `https`, or that does not match the scheme, host and port of each endpoint the key is bound to (the agent's endpoint URL for an agent not on a voice provider, and the version's own `config.url`), launch stops without starting a sandbox. A version with neither URL is refused, an unpinned job checks its environment's version for values read from it, and a value from the job's own secret reference gets the `https` check only. The job fails terminally (`status.failure.retryable: false`) with `status.failure.code` set to `endpoint_key_refused` and `status.failure.message` set to `The hosted run could not launch: A stored endpoint key is sent only over https to the agent's own endpoint.`.
 
 #### Tracing pull request errors
 
