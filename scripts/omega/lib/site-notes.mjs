@@ -899,11 +899,303 @@ const NOTES = [
       'To use them from a spec with `mode: "remote"`, call `registerExtendedHostedSandboxProviders()`, which registers `omega`, `modal`, `e2b` and `daytona`, or `registerModalSandboxProvider()` or `registerOmegaHostedSandboxProvider()` for one of them. Hosted [Sandboxes](/docs/product/sandboxes) is coming soon to Future AGI Cloud; until then, point the Omega provider at your own Omega sandbox server.',
       ''
     ].join('\n')
+  },
+  {
+    slug: 'reference/cli',
+    optional: true,
+    replace: '**Needs a hosted server** marks a command, subcommand or flag that talks to a hosted Omega server, which this repository does not ship; it is part of the hosted Future AGI product, which is not available in this release.',
+    with: '**Needs a hosted server** marks a command, subcommand or flag that talks to a hosted Omega server, which is part of the hosted Future AGI platform ([Omega Console](/docs/product/console)) and is not included in the open-source packages.'
+  },
+  {
+    slug: 'reference/cli',
+    optional: true,
+    replace: 'Checks and stops a personal Omega process. Starting one needs the hosted Future AGI product, which is not available in this release.',
+    with: 'Checks and stops a personal Omega process. Starting one connects to a hosted Omega server on the Future AGI platform ([Omega Console](/docs/product/console)), which is not included in the open-source packages.'
+  },
+  {
+    slug: 'reference/cli',
+    optional: true,
+    replace: '| [`omega team`](#omega-team) |  | Workflows, subagents and runs | The whole command | No |',
+    with: '| [`omega team`](#omega-team) |  | Workflows, subagents and runs | `omega team stop-reply` | No |'
+  },
+  {
+    slug: 'reference/glossary',
+    optional: true,
+    replace: 'It is part of the hosted Future AGI product, which is built from a separate, private repository and is not available in this release.',
+    with: 'It is part of the hosted Future AGI platform ([Omega Console](/docs/product/console)), built separately and not included in the open-source packages.'
+  },
+  {
+    slug: 'components/approvals-and-hitl',
+    optional: true,
+    replace: '- **Managed approvals.** `omega permissions watch` streams permission prompts from a personal-process server, which needs the managed Future AGI product, not available in this release.',
+    with: '- **Managed approvals.** `omega permissions watch` streams permission prompts from a personal-process server on the hosted Future AGI platform ([Omega Console](/docs/product/console)), which is not included in the open-source packages.'
+  },
+  {
+    slug: 'cookbook/40-background-job-queue',
+    optional: true,
+    replace: 'With `--server <url>` instead of a run store, `omega worker` claims runs from an Omega server, which is part of the hosted Future AGI product, not available in this release.',
+    with: 'With `--server <url>` instead of a run store, `omega worker` claims runs from an Omega server, which is part of the hosted Future AGI platform ([Omega Console](/docs/product/console)) and is not included in the open-source packages.'
+  },
+  {
+    slug: 'deploy/managed-offering',
+    optional: true,
+    replace: 'Managed sandboxes on the Future AGI platform are not available in this release; use omega deploy --platform for managed deployments where the platform serves them.',
+    with: 'Platform-managed sandboxes are operated via [Sandboxes](/docs/product/sandboxes) and [Omega Console](/docs/product/console) (not included in the open-source packages); use `omega deploy --platform` for managed deployments where the platform serves them.'
+  },
+  {
+    slug: 'deploy/self-hosting',
+    optional: true,
+    replace: '| `omega personal start` | Prints `… is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not available in this release.` and exits 1 |',
+    with: '| `omega personal start` | Refuses `omega personal start` and prints a CLI message stating the hosted Omega server (`--server`) is part of the hosted Future AGI platform ([Omega Console](/docs/product/console)) and is not included in the open-source packages (exits 1) |'
+  },
+  {
+    slug: 'get-started/why-omega',
+    optional: true,
+    replace: 'Managed deployments on the Future AGI platform are not available in this release; you can deploy to your own infrastructure today ([Use Omega with the Future AGI platform](/docs/omega/deploy/managed-offering)).',
+    with: 'For managed cloud deployments see [Deployments](/docs/product/deployments) and [Omega Console](/docs/product/console); open-source releases target self-hosting ([Use Omega with the Future AGI platform](/docs/omega/deploy/managed-offering)).'
+  },
+  {
+    slug: 'help/troubleshooting/deploy',
+    optional: true,
+    replace: 'Start an Omega runtime server (the hosted one is part of the hosted Future AGI product, not available in this release; this CLI\'s `omega serve` serves a Studio project, not this API)',
+    with: 'Start an Omega runtime server (the hosted server is part of the hosted Future AGI platform at [Omega Console](/docs/product/console) and is not included in the open-source packages; this CLI\'s `omega serve` serves a Studio project, not this API)'
+  },
+  {
+    slug: 'how-to/agents/run-a-personal-agent',
+    optional: true,
+    replace: '- `omega personal start` prints `omega personal start is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not available in this release.` and exits 1.',
+    with: '- `omega personal start` is not included in the open-source CLI packages and prints a refusal explaining that `--server` requires a hosted Omega server ([Omega Console](/docs/product/console)), exiting 1.'
+  },
+  {
+    slug: 'integrations/realtime/realtime-rooms',
+    optional: true,
+    replace: '`omega realtime` talks to a server that is part of the managed Future AGI product, not available in this release',
+    with: '`omega realtime` talks to a hosted server on the Future AGI platform ([Omega Console](/docs/product/console)), which is not included in the open-source packages'
+  },
+  {
+    slug: 'orchestration/workflows-execution',
+    optional: true,
+    replace: '- `--server` sends the run to an Omega server, which is part of the managed Future AGI product, not available in this release.',
+    with: '- `--server` sends the run to a hosted Omega server ([Omega Console](/docs/product/console)), which is not included in the open-source packages.'
+  },
+  {
+    slug: 'chat/slash-commands',
+    optional: true,
+    replace: 'or that the chat answers as not available in this release, counts as missing.',
+    with: 'or that the chat answers as unavailable in the open-source packages, counts as missing.'
+  },
+  {
+    slug: 'reference/connector-catalog',
+    optional: true,
+    before: 'The catalog is `CONNECTOR_CATALOG`,',
+    insert: [
+      '<Note title="Future AGI Cloud (Managed Gateway → Connectors)">',
+      '',
+      'This page documents local MCP recipes for the open-source `omega` CLI and SDK. On **Future AGI Cloud**, configure hosted OAuth connectors directly under **Gateway → Connectors** — see [Virtual MCP servers and Connectors](/docs/omega/guides/virtual-mcp-and-connectors). A withdrawn local recipe below does not mean the managed Cloud connector is unavailable.',
+      '',
+      '</Note>',
+      ''
+    ].join('\n')
+  },
+  {
+    slug: 'reference/cli/doctor',
+    optional: true,
+    before: '## This host\'s sandbox',
+    insert: [
+      '## Diagnose and repair this machine (`omega doctor`)',
+      '',
+      '```text',
+      'omega doctor [--fix] [--json]',
+      '```',
+      '',
+      '`omega doctor` inspects Node.js, update cache, credentials, chat backend and vendor connectivity, MCP server definitions/placeholders, and local chat/user config. It exits `0` when all checks pass (or warn only), `1` when any check fails, and `2` on invalid CLI arguments.',
+      '',
+      '- **`--fix`**: Repairs an unconfigured `echo` chat backend by updating `chat.config.json` `backend` and `model` to the connected vendor and its default model, backing up an existing `chat.config.json` to `chat.config.json.bak` first and preserving other keys.',
+      '- **`--json`**: Emits a single-line `omega-doctor-report/v1` JSON object (`{ "protocol", "ok", "summary", "checks" }`).',
+      '',
+      'Server environment variables (`OMEGA_RUNS_SERVER`, `OMEGA_RUNS_TOKEN_FILE`) do not affect plain `omega doctor`, `--fix`, or `--json`. See [Troubleshooting diagnostics](/docs/omega/help/troubleshooting/diagnostics) for sample output rows and JSON schemas.',
+      ''
+    ].join('\n')
+  },
+  {
+    slug: 'reference/cli/code-worker',
+    optional: true,
+    replace: 'In the run recorded on 2026-10-13, that test passed on 8 vendors',
+    with: 'In an internal vendor matrix run on 2026-10-13 (non-CI verification run), that test passed on 8 vendors'
+  },
+  {
+    slug: 'reference/cli/code-worker',
+    optional: true,
+    replace: 'The vendor outcomes come from the live run recorded on 2026-10-13, a record kept outside this repository.',
+    with: 'The vendor matrix counts above come from the 2026-10-13 verification run.'
+  },
+  {
+    slug: 'reference/cli/code-worker',
+    optional: true,
+    replace: 'The repository also keeps one Terminal-Bench 2.0 receipt for this command, `experiments/terminal-bench-2/evidence/2026-07-19-private-alpha-stage1.json`. In that stage-1 run, dated 2026-07-19 in its campaign id and recorded at 2026-07-20 07:00 UTC, the official Harbor grader gave the one planned trial of the `headless-terminal` task a reward of 1.0.',
+    with: 'The project also validated `omega code-worker chat` on one early stage-1 Terminal-Bench 2.0 `headless-terminal` Harbor trial (2026-07-20 07:00 UTC, reward 1.0).'
+  },
+  {
+    slug: 'reference/cli/code-worker',
+    optional: true,
+    replace: 'The Terminal-Bench run\'s source commit, patch digest, model route, profile, caps, task, grade and trials come from the stage-1 receipt recorded on 2026-07-20, kept outside this repository.',
+    with: 'The Terminal-Bench run\'s source commit, patch digest, model route, profile, caps, task, grade and trials come from the 2026-07-20 stage-1 verification archive.'
+  },
+  {
+    slug: 'reference/env',
+    optional: true,
+    replace: '## Benchmarks and Terminal-Bench (internal)',
+    with: '## Benchmarks and Terminal-Bench harness settings'
+  },
+  {
+    slug: 'reference/env',
+    optional: true,
+    replace: '## Terminal-UI benchmark isolation (internal)',
+    with: '## Terminal-UI benchmark isolation settings'
+  },
+  {
+    slug: 'reference/env',
+    optional: true,
+    replace: '## Internal names (not settings)',
+    with: '## Runtime-managed variables (not user settings)'
+  },
+  {
+    slug: 'reference/events',
+    optional: true,
+    replace: '**Deployment-specific.** Check your managed Omega server\'s API documentation for supported run-event streams, managed-run and managed-task channels, authentication, and retention. The public package\'s local callbacks and trace sinks do not guarantee those server interfaces.',
+    with: '**Hosted conversation stream:** On hosted workspaces, stream conversation and agent run events from `GET /workspace/conversations/{id}/events` (`omega-workspace/v1` run event union over Server-Sent Events with `id:` set to `seq`), defined in the hosted workspace OpenAPI specification (see also [Deployments API](/docs/omega/deploy/deployments-api) for deployment control-plane operations). The public package\'s local callbacks and trace sinks are separate from these hosted streams.'
+  },
+  {
+    slug: 'components/context-engineering',
+    optional: true,
+    replace: '[`omega context`](/docs/omega/reference/cli/context)',
+    with: '[`omega context`](/docs/omega/reference/cli#omega-context)'
+  },
+  {
+    slug: 'cookbook/19-least-privilege-audit-trail',
+    optional: true,
+    replace: '[`omega audit`](/docs/omega/reference/cli/audit)',
+    with: '[`omega audit`](/docs/omega/reference/cli#omega-audit)'
+  },
+  {
+    slug: 'cookbook/41-nightly-scheduled-agent',
+    optional: true,
+    replace: '[`omega durable-task`](/docs/omega/reference/cli/durable-task)',
+    with: '[`omega durable-task`](/docs/omega/reference/cli#omega-durable-task)'
+  },
+  {
+    slug: 'help/troubleshooting/diagnostics',
+    optional: true,
+    replace: '[omega model](/docs/omega/reference/cli/model)',
+    with: '[omega model](/docs/omega/reference/cli#omega-model)'
+  },
+  {
+    slug: 'help/troubleshooting/diagnostics',
+    optional: true,
+    replace: '[CLI reference](/docs/omega/reference/cli/overview)',
+    with: '[CLI reference](/docs/omega/reference/cli)'
+  },
+  {
+    slug: 'help/troubleshooting/install-and-build',
+    optional: true,
+    replace: '[SDK reference](/docs/omega/reference/sdk)',
+    with: '[SDK reference](/docs/omega/reference/sdk-api)'
+  },
+  {
+    slug: 'help/troubleshooting/sandbox-and-shell',
+    optional: true,
+    replace: '[`SandboxError`](/docs/omega/reference/sdk/SandboxError)',
+    with: '[`SandboxError`](/docs/omega/reference/errors)'
+  },
+  {
+    slug: 'help/troubleshooting/tools-and-mcp',
+    optional: true,
+    replace: '[`HarnessSdkError`](/docs/omega/reference/sdk/HarnessSdkError)',
+    with: '[`HarnessSdkError`](/docs/omega/reference/errors)'
+  },
+  {
+    slug: 'integrations/channels/gateway',
+    optional: true,
+    replace: '[`omega gateway`](/docs/omega/reference/cli/gateway)',
+    with: '[`omega gateway`](/docs/omega/reference/cli#omega-gateway)'
+  },
+  {
+    slug: 'integrations/channels/telegram',
+    optional: true,
+    replace: '[`omega gateway`](/docs/omega/reference/cli/gateway)',
+    with: '[`omega gateway`](/docs/omega/reference/cli#omega-gateway)'
+  },
+  {
+    slug: 'integrations/plugins-and-packs',
+    optional: true,
+    replace: '[`omega plugins`](/docs/omega/reference/cli/plugins) and [`omega capability-packs`](/docs/omega/reference/cli/capability-packs)',
+    with: '[`omega plugins`](/docs/omega/reference/cli#omega-plugins) and [`omega capability-packs`](/docs/omega/reference/cli#omega-capability-packs)'
+  },
+  {
+    slug: 'integrations/protocols/runtime-adapters',
+    optional: true,
+    replace: '[`omega runtime-adapter`](/docs/omega/reference/cli/runtime-adapter)',
+    with: '[`omega runtime-adapter`](/docs/omega/reference/cli#omega-runtime-adapter)'
+  },
+  {
+    slug: 'integrations/protocols/runtime-adapters',
+    optional: true,
+    replace: '[CLI reference](/docs/omega/reference/cli/runtime-adapter)',
+    with: '[CLI reference](/docs/omega/reference/cli#omega-runtime-adapter)'
+  },
+  {
+    slug: 'integrations/realtime/realtime-rooms',
+    optional: true,
+    replace: '[`omega realtime`](/docs/omega/reference/cli/realtime)',
+    with: '[`omega realtime`](/docs/omega/reference/cli#omega-realtime)'
+  },
+  {
+    slug: 'integrations/tools/code-workers',
+    optional: true,
+    replace: '[`omega delegated-work`](/docs/omega/reference/cli/delegated-work)',
+    with: '[`omega delegated-work`](/docs/omega/reference/cli#omega-delegated-work)'
+  },
+  {
+    slug: 'reference/cli/code-worker',
+    optional: true,
+    replace: '[delegated work](/docs/omega/reference/cli/delegated-work)',
+    with: '[`omega delegated-work`](/docs/omega/reference/cli#omega-delegated-work)'
+  },
+  {
+    slug: 'production/evals',
+    optional: true,
+    replace: 'the suite format on [Workflow eval file format](/docs/omega/reference/file-formats/workflow-eval).',
+    with: 'the workflow eval suite schema documented in [Workflow evals and A/B comparison](#workflow-evals-and-ab-comparison).'
+  },
+  {
+    slug: 'production/evals',
+    optional: true,
+    replace: 'The plan format is on [Optimize plan file format](/docs/omega/reference/file-formats/optimize).',
+    with: 'See [Simulation and optimization](#simulation-and-optimization) and the [CLI reference](/docs/omega/reference/cli#omega-optimize) for the optimize plan flags and schema.'
+  },
+  {
+    slug: 'production/testing',
+    optional: true,
+    replace: '([Simulation file format](/docs/omega/reference/file-formats/simulation))',
+    with: '([`omega simulate`](/docs/omega/reference/cli#omega-simulate))'
   }
+
 ];
 
 /** Frontmatter descriptions come from the source lead, before the body notes run. */
 const DESCRIPTION_NOTES = {
+  'deploy/managed-offering': [
+    [
+      "Managed sandboxes on the Future AGI platform are not available in this release; use omega deploy --platform for managed deployments where the platform serves them.",
+      "Managed sandboxes run via [Sandboxes](/docs/product/sandboxes) and [Omega Console](/docs/product/console) (not included in the open-source packages); use omega deploy --platform for managed deployments where the platform serves them."
+    ]
+  ],
+  'reference/configuration': [
+    [
+      "Which setting wins (flags, environment, spec, defaults), the .omega/ layout, and every file the runtime reads or writes.",
+      "Configuration documented here: omega serve thread TTL cleanup (threads.ttlMinutes) and hard-budget output token allowance (spendBudget.reserveOutputTokens)."
+    ]
+  ],
   'integrations/tools/hosted-sandboxes': [[HOSTED_LEAD_OLD, HOSTED_LEAD_NEW]]
 };
 
@@ -1055,7 +1347,7 @@ export function applySiteNotes(slug, text, stats, options = {}) {
   }
 
   // Replace internal pre-release 7-40 char commit hashes in deploy/* prose with locked public revision
-  if (slug.startsWith('deploy/')) {
+  if (slug.startsWith('deploy/') || slug === 'reference/cli/deploy') {
     const ALLOWED_DEPLOY_HASHES = new Set([
       '8344da3f1467ad5572f0a81bb4e3be5bd596709e',
       '8344da3f1467',
