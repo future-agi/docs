@@ -992,13 +992,19 @@ const NOTES = [
   {
     slug: 'reference/cli',
     optional: true,
-    replace: '**Needs a hosted server** marks a command, subcommand or flag that talks to a hosted Omega server, which this repository does not ship; it is part of the hosted Future AGI product, which is not available in this release.',
+    replace: [
+      '**Needs a hosted server** marks a command, subcommand or flag that talks to a hosted Omega server, which this repository does not ship; it is part of the hosted Future AGI product, which is not available in this release.',
+      '**Needs a hosted server** marks a command, subcommand or flag that talks to a hosted Omega server, which this repository does not ship; it is part of the hosted Future AGI product, which the open-source packages do not include.'
+    ],
     with: '**Needs a hosted server** marks a command, subcommand or flag that talks to a hosted Omega server, which is part of the hosted Future AGI platform ([Omega Console](/docs/product/console)) and is not included in the open-source packages.'
   },
   {
     slug: 'reference/cli',
     optional: true,
-    replace: 'Checks and stops a personal Omega process. Starting one needs the hosted Future AGI product, which is not available in this release.',
+    replace: [
+      'Checks and stops a personal Omega process. Starting one needs the hosted Future AGI product, which is not available in this release.',
+      'Checks and stops a personal Omega process. Starting one needs the hosted Future AGI product, which the open-source packages do not include.'
+    ],
     with: 'Checks and stops a personal Omega process. Starting one connects to a hosted Omega server on the Future AGI platform ([Omega Console](/docs/product/console)), which is not included in the open-source packages.'
   },
   {
@@ -1010,19 +1016,28 @@ const NOTES = [
   {
     slug: 'reference/glossary',
     optional: true,
-    replace: 'It is part of the hosted Future AGI product, which is built from a separate, private repository and is not available in this release.',
+    replace: [
+      'It is part of the hosted Future AGI product, which is built from a separate, private repository and is not available in this release.',
+      'It is part of the hosted Future AGI product, which is built from a separate, private repository and is not included in the open-source packages.'
+    ],
     with: 'It is part of the hosted Future AGI platform ([Omega Console](/docs/product/console)), built separately and not included in the open-source packages.'
   },
   {
     slug: 'components/approvals-and-hitl',
     optional: true,
-    replace: '- **Managed approvals.** `omega permissions watch` streams permission prompts from a personal-process server, which needs the managed Future AGI product, not available in this release.',
+    replace: [
+      '- **Managed approvals.** `omega permissions watch` streams permission prompts from a personal-process server, which needs the managed Future AGI product, not available in this release.',
+      '- **Managed approvals.** `omega permissions watch` streams permission prompts from a personal-process server, which needs the managed Future AGI product, not included in the open-source packages.'
+    ],
     with: '- **Managed approvals.** `omega permissions watch` streams permission prompts from a personal-process server on the hosted Future AGI platform ([Omega Console](/docs/product/console)), which is not included in the open-source packages.'
   },
   {
     slug: 'cookbook/40-background-job-queue',
     optional: true,
-    replace: 'With `--server <url>` instead of a run store, `omega worker` claims runs from an Omega server, which is part of the hosted Future AGI product, not available in this release.',
+    replace: [
+      'With `--server <url>` instead of a run store, `omega worker` claims runs from an Omega server, which is part of the hosted Future AGI product, not available in this release.',
+      'With `--server <url>` instead of a run store, `omega worker` claims runs from an Omega server, which is part of the hosted Future AGI product, not included in the open-source packages.'
+    ],
     with: 'With `--server <url>` instead of a run store, `omega worker` claims runs from an Omega server, which is part of the hosted Future AGI platform ([Omega Console](/docs/product/console)) and is not included in the open-source packages.'
   },
   {
@@ -1034,7 +1049,10 @@ const NOTES = [
   {
     slug: 'deploy/self-hosting',
     optional: true,
-    replace: '| `omega personal start` | Prints `… is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not available in this release.` and exits 1 |',
+    replace: [
+      '| `omega personal start` | Prints `… is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not available in this release.` and exits 1 |',
+      '| `omega personal start` | Prints `… is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not included in the open-source packages.` and exits 1 |'
+    ],
     with: '| `omega personal start` | Refuses `omega personal start` and prints a CLI message stating the hosted Omega server (`--server`) is part of the hosted Future AGI platform ([Omega Console](/docs/product/console)) and is not included in the open-source packages (exits 1) |'
   },
   {
@@ -1046,25 +1064,37 @@ const NOTES = [
   {
     slug: 'help/troubleshooting/deploy',
     optional: true,
-    replace: 'Start an Omega runtime server (the hosted one is part of the hosted Future AGI product, not available in this release; this CLI\'s `omega serve` serves a Studio project, not this API)',
+    replace: [
+      'Start an Omega runtime server (the hosted one is part of the hosted Future AGI product, not available in this release; this CLI\'s `omega serve` serves a Studio project, not this API)',
+      'Start an Omega runtime server (the hosted one is part of the hosted Future AGI product, not included in the open-source packages; this CLI\'s `omega serve` serves a Studio project, not this API)'
+    ],
     with: 'Start an Omega runtime server (the hosted server is part of the hosted Future AGI platform at [Omega Console](/docs/product/console) and is not included in the open-source packages; this CLI\'s `omega serve` serves a Studio project, not this API)'
   },
   {
     slug: 'how-to/agents/run-a-personal-agent',
     optional: true,
-    replace: '- `omega personal start` prints `omega personal start is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not available in this release.` and exits 1.',
+    replace: [
+      '- `omega personal start` prints `omega personal start is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not available in this release.` and exits 1.',
+      '- `omega personal start` prints `omega personal start is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not included in the open-source packages.` and exits 1.'
+    ],
     with: '- `omega personal start` is not included in the open-source CLI packages and prints a refusal explaining that `--server` requires a hosted Omega server ([Omega Console](/docs/product/console)), exiting 1.'
   },
   {
     slug: 'integrations/realtime/realtime-rooms',
     optional: true,
-    replace: '`omega realtime` talks to a server that is part of the managed Future AGI product, not available in this release',
+    replace: [
+      '`omega realtime` talks to a server that is part of the managed Future AGI product, not available in this release',
+      '`omega realtime` talks to a server that is part of the managed Future AGI product, not included in the open-source packages'
+    ],
     with: '`omega realtime` talks to a hosted server on the Future AGI platform ([Omega Console](/docs/product/console)), which is not included in the open-source packages'
   },
   {
     slug: 'orchestration/workflows-execution',
     optional: true,
-    replace: '- `--server` sends the run to an Omega server, which is part of the managed Future AGI product, not available in this release.',
+    replace: [
+      '- `--server` sends the run to an Omega server, which is part of the managed Future AGI product, not available in this release.',
+      '- `--server` sends the run to an Omega server, which is part of the managed Future AGI product, not included in the open-source packages.'
+    ],
     with: '- `--server` sends the run to a hosted Omega server ([Omega Console](/docs/product/console)), which is not included in the open-source packages.'
   },
   {
