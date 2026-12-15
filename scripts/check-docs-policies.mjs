@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Docs policy linter for billing accuracy, Falcon AI credit rules, deprecated routes,
 // API key sharing hygiene, published fagi CLI commands, SDK metric counts, MCP catalog drift,
-// and retired cookbook UI labels.
+// retired cookbook UI labels, and unlabelled TrajectDB-vs-competitor benchmark claims (OME-1675).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,14 @@ export const PUBLISHED_FAGI_SUBCOMMANDS = new Set([
 ]);
 
 export const UPCOMING_FAGI_SUBCOMMANDS = new Set(['settings', 'agents', 'github']);
-const UPCOMING_FAGI_NOTICE_RE = /Upcoming CLI release|not in published|not included in|later CLI release|not shipped in[^\n]*0\.3\.1/i;
+
+const CLAUDE_OAUTH_FORBIDDEN_RE = /\banthropic-oauth\b|Claude\s*\(\s*Pro\s*\/\s*Max\s*\)|Claude\s+Pro\s*(?:\/|&|and|or)\s*Max|login\s+(?:claude|anthropic)\s+--oauth|Continue to Claude Sign-In|omega\s+login\s+(?:claude|anthropic)\s+--oauth|ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK|ANTHROPIC_OAUTH_BETA_HEADER|Claude Code impersonation|ToS gray area|You are Claude Code, Anthropic's official CLI for Claude/i;
+const INTERNAL_TICKET_ID_RE = /\bOME-\d+\b|\bNEW_WALL\b|\bMeta-W-OPS\b|\b[A-Z0-9_-]+-EVIDENCE-r\d+\.json\b/;
+const ZERO_MARKUP_RE = /\b(?:0%|zero)\s+markup\b/i;
+
+const UPCOMING_FAGI_NOTICE_RE = /Upcoming CLI release|not in published|not included in|later (?:`?@future-agi\/cli`? |CLI )release|not shipped in[^\n]*0\.3\.1/i;
+// A prose line that itself says the command is not available (e.g. "`fagi deploy` is not part of `fagi`").
+const LINE_UNAVAILABLE_FAGI_RE = /\bupcoming\b|not present in|not part of `?fagi`?/i;
 
 export const POLICY_RULES = [
   {
@@ -70,7 +77,59 @@ const COOKBOOK_RETIRED_RULES = [
 ];
 
 const LEGACY_REMOVED_MCP_TOOLS_RE = /\b(?:create_agent_version|create_scenario|create_simulation_test|get_scenario|get_simulation_test|get_test_execution|get_test_execution_analytics|list_scenarios|list_simulation_tests|run_simulation|update_scenario)\b/;
+
+const RETIRED_UI_MENU_PATH_RE =
+  /\bSettings\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*(?:AI Providers|Integrations)\b|\bUsage\s*&\s*Billing\b|\bGateway\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*(?:API Keys|MCP Tools)\b|\bSettings\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*Model Mapping\b/;
+
+function stripInlineCodeAndQuotedLiterals(line) {
+  return line
+    .replace(/`[^`]*`/g, "")
+    .replace(/"[^"]*"/g, "")
+    .replace(/\(formerly[^)]*\)/gi, "");
+}
 const UNREGISTERED_LOCAL_GUARDRAILS_RE = /^\|\s*`(?:pii_detection|prompt_injection|secret_detection|sql_injection)`\s*\|/;
+
+// TrajectDB competitive benchmark claims (OME-1675). The 24-query ClickHouse
+// cohort's aggregate P95 tail ratio (138.6x / 139.2x) and the related 207.2x /
+// 442.8x figures are set by two full-text needle queries (A5/A6). They may only
+// appear next to that needle disclosure and the measured TrajectDB version.
+// Any other "N x faster than <competitor>" claim must name the measured
+// TrajectDB version (vX.Y.Z) on the same line. The superseded 616.0 ms Cold GCS
+// summary P95 must not be published (the per-query table gives 431.3 ms).
+const TRAJECTDB_TAIL_RATIO_RE = /(?:\b13[89]\.\d|\b207\.2|\b442\.8)\s*`?\s*[x×]/i;
+const TRAJECTDB_NEEDLE_DISCLOSURE_RE = /\bA5\b[^\n]*\bA6\b|needle/i;
+const COMPETITOR_MULTIPLIER_RE =
+  /\d+(?:\.\d+)?\s*`?\s*[x×][*_`\s]*(?:faster|smaller|quicker|cheaper)\b[^\n|]{0,60}?\b(?:than|vs\.?|versus)\s+(?:\*+|`)?(?:ClickHouse|DuckDB|SQLite|Postgres(?:QL)?|Elasticsearch)\b/i;
+// The version label must be attributed to TrajectDB ("TrajectDB v1.4.0" or
+// "measured on v1.4.0"); a competitor's version (e.g. "DuckDB v2.0.1") does not count.
+const TRAJECTDB_VERSION_RE = /\b(?:TrajectDB|measured on)\s+`?v\d+\.\d+\.\d+\b/i;
+// The 138.6x-style tail ratios were measured on TrajectDB v1.4.0 only.
+const TRAJECTDB_TAIL_RATIO_VERSION_RE = /\b(?:TrajectDB|measured on)\s+`?v1\.4\.0\b/i;
+const SUPERSEDED_COLD_GCS_P95_RE = /\b616\.0\s*ms\b/;
+
+export function checkTrajectdbClaimLine(line) {
+  const hits = [];
+  if (TRAJECTDB_TAIL_RATIO_RE.test(line)
+    && !(TRAJECTDB_NEEDLE_DISCLOSURE_RE.test(line) && TRAJECTDB_TAIL_RATIO_VERSION_RE.test(line))) {
+    hits.push('trajectdb-needle-tail-headline');
+  }
+  if (COMPETITOR_MULTIPLIER_RE.test(line) && !TRAJECTDB_VERSION_RE.test(line)) {
+    hits.push('unlabelled-competitor-multiplier');
+  }
+  if (/trajectdb|cold gcs|object[- ]store|\bp95\b/i.test(line) && SUPERSEDED_COLD_GCS_P95_RE.test(line)) {
+    hits.push('trajectdb-superseded-cold-gcs-p95');
+  }
+  return hits;
+}
+
+const TRAJECTDB_CLAIM_MESSAGES = {
+  'trajectdb-needle-tail-headline':
+    'The 138.6x-style TrajectDB vs ClickHouse tail ratio is set by needle queries A5/A6; state that and the measured TrajectDB version (v1.4.0) on the same line, or lead with the 1.94x per-query median.',
+  'unlabelled-competitor-multiplier':
+    '"N x faster than <competitor>" claims must name the measured TrajectDB version ("TrajectDB vX.Y.Z" or "measured on vX.Y.Z") and baseline build on the same line.',
+  'trajectdb-superseded-cold-gcs-p95':
+    'The 616.0 ms Cold GCS summary P95 is superseded; the per-query table gives 431.3 ms.',
+};
 
 function walkDocs(dir, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -90,10 +149,14 @@ export function lintDocsPolicies(rootDir = ROOT) {
     const content = fs.readFileSync(file, 'utf8');
     const lines = content.split('\n');
     const hasUpcomingNotice = UPCOMING_FAGI_NOTICE_RE.test(content);
+    // Prose mentions of upcoming commands need the notice on the same line or above it, so a reader
+    // sees it first: a footnote further down the page must not cover earlier mentions.
+    let upcomingNoticeSeen = false;
     let inFence = false;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      if (UPCOMING_FAGI_NOTICE_RE.test(line)) upcomingNoticeSeen = true;
 
       for (const rule of POLICY_RULES) {
         if (rule.pattern.test(line)) {
@@ -105,6 +168,34 @@ export function lintDocsPolicies(rootDir = ROOT) {
             message: rule.message,
           });
         }
+      }
+
+      if (
+        !inFence &&
+        rel !== 'src/pages/docs/release-notes.mdx' &&
+        !rel.startsWith('src/pages/docs/omega/')
+      ) {
+        const cleanedMenuLine = stripInlineCodeAndQuotedLiterals(line);
+        if (RETIRED_UI_MENU_PATH_RE.test(cleanedMenuLine)) {
+          violations.push({
+            rule: 'retired-ui-menu-path',
+            file: rel,
+            line: i + 1,
+            snippet: line.trim().slice(0, 140),
+            message:
+              'Retired Settings/Gateway/Billing menu path: use AI Gateway → Providers (BYOK), AI Gateway → Connectors & MCP, AI Gateway → Gateway keys, AI Gateway → Gateway settings → Model map, or Settings → Usage summary / Plans & pricing / Billing.',
+          });
+        }
+      }
+
+      for (const ruleId of checkTrajectdbClaimLine(line)) {
+        violations.push({
+          rule: ruleId,
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: TRAJECTDB_CLAIM_MESSAGES[ruleId],
+        });
       }
 
       if (rel.startsWith('src/pages/docs/cookbook/')) {
@@ -133,6 +224,52 @@ export function lintDocsPolicies(rootDir = ROOT) {
         }
       }
 
+
+      if (CLAUDE_OAUTH_FORBIDDEN_RE.test(line)) {
+        violations.push({
+          rule: 'no-claude-oauth',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'Docs must not advertise Claude Pro/Max OAuth pooling or legacy Anthropic OAuth impersonation helpers.',
+        });
+      }
+
+      if (INTERNAL_TICKET_ID_RE.test(line)) {
+        violations.push({
+          rule: 'no-internal-ids',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'Public docs must not contain internal issue IDs or evidence filenames.',
+        });
+      }
+
+      if (
+        (rel.startsWith('src/pages/docs/command-center/') ||
+          rel.startsWith('src/pages/docs/product/console/') ||
+          rel.startsWith('src/pages/docs/get-started/migrate/')) &&
+        ZERO_MARKUP_RE.test(line)
+      ) {
+        violations.push({
+          rule: 'no-zero-percent-markup',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'Avoid claiming "0% markup" / "zero markup" for managed gateway credits.',
+        });
+      }
+
+      if (rel.startsWith('src/pages/docs/cookbook/falcon-ai/') && /\*\*Feed\*\*\s+tab/i.test(line)) {
+        violations.push({
+          rule: 'no-retired-feed-tab',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'Use the Error Feed sidebar page instead of the retired "**Feed** tab" label.',
+        });
+      }
+
       if (rel === 'src/pages/docs/sdk/evals/metrics/index.mdx') {
         if (/\b76\+/.test(line) || UNREGISTERED_LOCAL_GUARDRAILS_RE.test(line)) {
           violations.push({
@@ -150,23 +287,55 @@ export function lintDocsPolicies(rootDir = ROOT) {
         continue;
       }
 
-      if (inFence) {
-        const matches = line.matchAll(/(?:^|[\s|`'"])fagi\s+([a-z][a-z0-9-]*)/g);
-        for (const m of matches) {
-          const subcmd = m[1];
-          if (PUBLISHED_FAGI_SUBCOMMANDS.has(subcmd)) continue;
+      // Code fences: any `fagi <cmd>` token. Prose: inline code spans that start with `fagi <cmd>`.
+      const matches = inFence
+        ? line.matchAll(/(?:^|[\s|`'"])fagi\s+([a-z][a-z0-9-]*)/g)
+        : line.matchAll(/`fagi\s+([a-z][a-z0-9-]*)[^`]*`/g);
+      for (const m of matches) {
+        const subcmd = m[1];
+        if (PUBLISHED_FAGI_SUBCOMMANDS.has(subcmd)) continue;
+        if (inFence) {
           if (UPCOMING_FAGI_SUBCOMMANDS.has(subcmd) && hasUpcomingNotice) continue;
-          violations.push({
-            rule: 'unverified-fagi-cli-command',
-            file: rel,
-            line: i + 1,
-            snippet: line.trim().slice(0, 140),
-            message: `\`fagi ${subcmd}\` is not in published @future-agi/cli 0.3.1 (mark upcoming commands explicitly or use the supported CLI).`,
-          });
+        } else {
+          if (UPCOMING_FAGI_NOTICE_RE.test(line) || LINE_UNAVAILABLE_FAGI_RE.test(line)) continue;
+          if (UPCOMING_FAGI_SUBCOMMANDS.has(subcmd) && upcomingNoticeSeen) continue;
         }
+        violations.push({
+          rule: 'unverified-fagi-cli-command',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: `\`fagi ${subcmd}\` is not in published @future-agi/cli 0.3.1 (mark upcoming commands explicitly or use the supported CLI).`,
+        });
       }
     }
   }
+  const refDataDir = path.join(rootDir, 'src/data/reference');
+  const walkJson = (dir, out = []) => {
+    if (!fs.existsSync(dir)) return out;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkJson(full, out);
+      else if (entry.name.endsWith('.json')) out.push(full);
+    }
+    return out;
+  };
+  for (const file of walkJson(refDataDir)) {
+    const rel = path.relative(rootDir, file).split(path.sep).join('/');
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      if (CLAUDE_OAUTH_FORBIDDEN_RE.test(lines[i])) {
+        violations.push({
+          rule: 'no-claude-oauth-reference-data',
+          file: rel,
+          line: i + 1,
+          snippet: lines[i].trim().slice(0, 140),
+          message: 'Reference JSON must not advertise Claude Pro/Max OAuth pooling or legacy Anthropic OAuth impersonation helpers.',
+        });
+      }
+    }
+  }
+
   return violations;
 }
 
