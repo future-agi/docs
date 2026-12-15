@@ -799,11 +799,13 @@ export const tabNavigation: NavTab[] = filterNavigation([
         ]
       },
       {
-        // Epoch is the optimization product (OME-2164); its concept and guides stay under Environments
+        // Epoch is the agent optimization product; its concept and guides stay under Environments
         group: 'Epoch',
         icon: 'gauge',
         items: [
           { title: 'Overview', href: '/docs/epoch' },
+          { title: 'Quickstart', href: '/docs/epoch/quickstart' },
+          { title: 'API & SDK reference', href: '/docs/epoch/reference/api' },
           { title: 'Move from Optimization', href: '/docs/epoch/migrate-from-optimization' },
         ]
       },
@@ -1034,6 +1036,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Concepts',
             items: [
               { title: 'Understanding Environments', href: '/docs/environments/concepts/understanding-environments' },
+              { title: 'RL Environments', href: '/docs/environments/concepts/rl-environments' },
               { title: 'Ready environments', href: '/docs/environments/concepts/ready-environments' },
               { title: 'Agents & versions', href: '/docs/environments/concepts/agents-and-versions' },
               { title: 'Contracts', href: '/docs/environments/concepts/contracts' },
@@ -1050,6 +1053,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             items: [
               { title: 'Connect your agent', href: '/docs/environments/guides/connect-your-agent' },
               { title: 'Build an environment', href: '/docs/environments/guides/build-an-environment' },
+              { title: 'Create with Agent Learning Kit', href: '/docs/environments/guides/create-with-alk' },
               { title: 'Build Environment from Scratch', href: '/docs/environments/guides/build-environment-from-scratch' },
               { title: 'Review the design', href: '/docs/environments/guides/review-the-design' },
               { title: 'Build a world from a container image', href: '/docs/environments/guides/build-a-world-from-a-container-image' },
@@ -1095,6 +1099,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
               { title: 'Environments API', href: '/docs/environments/reference/environments-api' },
+              { title: 'Environment Runs API', href: '/docs/environments/reference/runs-api' },
               { title: 'Scenarios API', href: '/docs/environments/reference/scenarios-api' },
               { title: 'Evidence imports API', href: '/docs/environments/reference/evidence-imports-api' },
               { title: 'Public benchmarks API', href: '/docs/environments/reference/public-benchmarks-api' },
@@ -1108,6 +1113,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Troubleshooting',
             items: [
               { title: 'Environment FAQ & fixes', href: '/docs/environments/troubleshooting' },
+              { title: 'Migrate from Simulate', href: '/docs/environments/migrate-from-simulate' },
             ]
           },
         ]
@@ -1378,9 +1384,22 @@ export const tabNavigation: NavTab[] = filterNavigation([
         icon: 'flask',
         items: [
           { title: 'Overview', href: '/docs/agent-learning-kit' },
+          { title: 'Quickstart', href: '/docs/agent-learning-kit/quickstart' },
+          { title: 'Concepts', href: '/docs/agent-learning-kit/concepts' },
+          { title: 'Simulate (fi.alk.simulate)', href: '/docs/agent-learning-kit/simulate' },
+          { title: 'Evals (fi.alk.evals)', href: '/docs/agent-learning-kit/evals' },
+          { title: 'Optimize (fi.alk.optimize)', href: '/docs/agent-learning-kit/optimize' },
           { title: 'Migrate to Agent Learning Kit', href: '/docs/agent-learning-kit/migrate' },
           { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
           { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
+          {
+            title: 'Reference',
+            items: [
+              { title: 'Python Reference', href: '/docs/agent-learning-kit/reference/python' },
+              { title: 'CLI Reference (agent-learn)', href: '/docs/agent-learning-kit/reference/cli' },
+              { title: 'TypeScript Reference', href: '/docs/agent-learning-kit/reference/typescript' },
+            ]
+          },
         ]
       },
       {
@@ -1461,9 +1480,10 @@ export const tabNavigation: NavTab[] = filterNavigation([
         ]
       },
       {
-        group: 'Simulation',
+        group: 'RL Environments',
         icon: 'play',
         items: [
+          { title: 'Environments & Epochs SDK', href: '/docs/sdk/reference/environments' },
           { title: 'Change and re-test an environment', href: '/docs/sdk/simulate/change-and-re-test-an-environment' },
         ]
       },
@@ -1476,7 +1496,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
         ]
       },
       {
-        group: 'Prompt Optimization',
+        group: 'ALK Optimization',
         icon: 'gauge',
         items: [
           { title: 'Overview', href: '/docs/sdk/optimization' },
@@ -1557,9 +1577,9 @@ export const tabNavigation: NavTab[] = filterNavigation([
             ]
           },
           {
-            title: 'Simulate',
+            title: 'RL Environments',
             items: [
-              { title: 'Simulate quickstart', href: '/docs/cli/simulate-quickstart' },
+              { title: 'RL Environments quickstart', href: '/docs/cli/simulate-quickstart' },
               { title: 'Agents', href: '/docs/cli/agents', badge: 'Upcoming' },
               { title: 'Environments', href: '/docs/cli/environments' },
               { title: 'Scenarios, suites and personas', href: '/docs/cli/scenarios-suites-and-personas' },
@@ -1719,6 +1739,24 @@ export const tabNavigation: NavTab[] = filterNavigation([
             title: 'Knowledge Base',
             items: [
               { title: 'List & Create Knowledge Bases', href: '/docs/api/knowledge-base/manage-knowledge-bases' },
+            ]
+          },
+          {
+            title: 'RL Environments API',
+            items: [
+              { title: 'RL Environments API Overview', href: '/docs/api/environments' },
+            ]
+          },
+          {
+            title: 'Epoch API',
+            items: [
+              { title: 'Epoch API Overview', href: '/docs/api/epoch' },
+            ]
+          },
+          {
+            title: 'RL Trainer API',
+            items: [
+              { title: 'RL Trainer API (/simulate/api/rl/v1)', href: '/docs/api/rl-trainer' },
             ]
           },
           {
