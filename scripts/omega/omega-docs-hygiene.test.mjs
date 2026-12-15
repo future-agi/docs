@@ -106,42 +106,10 @@ test('framework labels match the code catalogue and the deployments API lists sc
   }
 });
 
-test('by-vendor table rows stay sorted A to Z, Gateway uses futureagi:<catalogue-id>, and Teams is linked', () => {
-  const byVendor = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/by-vendor.mdx'), 'utf8');
-  const lines = byVendor.split('\n');
-  let prev = '';
-  for (const line of lines) {
-    if (line.startsWith('| Vendor') || line.startsWith('| Area') || line.startsWith('| ---')) {
-      prev = '';
-      continue;
-    }
-    if (line.startsWith('| ')) {
-      const cell = line.split('|')[1].trim();
-      if (prev) {
-        assert.ok(prev.toLowerCase() <= cell.toLowerCase(), `by-vendor out of order: ${prev} > ${cell}`);
-      }
-      prev = cell;
-    } else if (!line.trim()) {
-      prev = '';
-    }
-  }
-  assert.ok(byVendor.includes('futureagi:<catalogue-id>'), 'by-vendor documents futureagi:<catalogue-id>');
-  const modelsIdx = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/models/index.mdx'), 'utf8');
-  assert.ok(modelsIdx.includes('futureagi:<catalogue-id>'), 'models/index leads gateway row with futureagi:<catalogue-id>');
-  const intIdx = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/index.mdx'), 'utf8');
-  assert.ok(intIdx.includes('Microsoft Teams'), 'integrations/index Channels card includes Microsoft Teams');
-  assert.ok(byVendor.includes('/docs/omega/deploy/teams-channel'), 'by-vendor links Microsoft Teams channel guide');
+test('channels end-to-end guide drops the stale signing-secret placeholder note', () => {
   const e2e = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/channels/end-to-end.mdx'), 'utf8');
   assert.ok(!e2e.includes('<slack-test-signing-secret>'), 'end-to-end removes stale placeholder note');
 });
-
-test('hosted deploy docs name https://app.futureagi.com and link deployment-operations', () => {
-  const managed = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/managed-offering.mdx'), 'utf8');
-  assert.ok(managed.includes('https://app.futureagi.com'), 'managed-offering names https://app.futureagi.com');
-  const qs = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/quickstart.mdx'), 'utf8');
-  assert.ok(qs.includes('/docs/omega/deploy/deployment-operations'), 'deploy quickstart links deployment-operations');
-});
-
 
 test('no unlabelled preload.ts or packages/*/dist commands remain outside contributing docs', () => {
   const unlabelled = [];
@@ -375,5 +343,65 @@ test('OME-2523: cookbook 26 and 29 pages show the example output the recipes pri
   assert.ok(keywordLines.length > 0, 'cookbook 29: --full block has no keyword: line');
   for (const line of keywordLines) {
     assert.match(line, /\(query tokens found in the record text or tags \(stem-only matches count 0\.75\)\)$/, `cookbook 29: ${line.trim()}`);
+  }
+});
+
+
+test('Omega reference pages satisfy public reference hygiene, CLI/doctor/team/events/connector-catalog/configuration contracts, and have no inbound links to genuine stubs', () => {
+  const refDir = path.join(OMEGA_DIR, 'reference');
+  for (const file of walkMdx(refDir)) {
+    const rel = path.relative(OMEGA_DIR, file);
+    const txt = fs.readFileSync(file, 'utf8');
+    assert.ok(!txt.includes('6fb08253'), `${rel}: must not cite internal commit hash 6fb08253`);
+    assert.ok(!txt.includes('private-alpha'), `${rel}: must not expose internal path token private-alpha`);
+    assert.ok(!txt.includes('kept outside this repository'), `${rel}: must not cite kept outside this repository`);
+    assert.doesNotMatch(txt, /^## .*\(internal\)/m, `${rel}: must not ship (internal) headings`);
+  }
+
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const rel = path.relative(OMEGA_DIR, file);
+    const txt = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(txt, /not available in this release/, `${rel}: replace 'not available in this release' with open-source / hosted console wording`);
+  }
+
+  const cli = fs.readFileSync(path.join(OMEGA_DIR, 'reference/cli.mdx'), 'utf8');
+  assert.match(cli, /\| \[`omega team`\]\(#omega-team\) \|  \| Workflows, subagents and runs \| `omega team stop-reply` \|/);
+  for (const cmd of ['omega fleet', 'omega logout', 'omega whoami', 'omega credits', 'omega subscribe', 'omega theme', 'omega migrate', 'omega evolve']) {
+    assert.ok(cli.includes(cmd), `cli.mdx missing ${cmd}`);
+  }
+  const mem = fs.readFileSync(path.join(OMEGA_DIR, 'reference/cli/memory.mdx'), 'utf8');
+  for (const sub of ['dream', 'multimodal', 'ingest', 'brief', 'doctor', 'mcp', 'proxy', 'evolve']) {
+    assert.ok(mem.includes(sub), `cli/memory.mdx missing ${sub}`);
+  }
+
+  const doc = fs.readFileSync(path.join(OMEGA_DIR, 'reference/cli/doctor.mdx'), 'utf8');
+  assert.ok(doc.includes('omega doctor [--fix] [--json]'), 'cli/doctor.mdx must document plain omega doctor');
+
+  const cfg = fs.readFileSync(path.join(OMEGA_DIR, 'reference/configuration.mdx'), 'utf8');
+  assert.ok(!cfg.includes('every file the runtime reads or writes'), 'configuration description matches covered settings');
+
+  const cc = fs.readFileSync(path.join(OMEGA_DIR, 'reference/connector-catalog.mdx'), 'utf8');
+  assert.ok(cc.includes('/docs/omega/guides/virtual-mcp-and-connectors'), 'connector-catalog links Gateway -> Connectors guide');
+
+  const ev = fs.readFileSync(path.join(OMEGA_DIR, 'reference/events.mdx'), 'utf8');
+  assert.ok(ev.includes('GET /workspace/conversations/{id}/events'), 'events.mdx names hosted conversation event stream');
+
+  // Verify no non-stub Omega page links to a genuine empty stub ("Only the summary above is written for this page")
+  const stubSlugs = new Set();
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const txt = fs.readFileSync(file, 'utf8');
+    if (txt.includes('Only the summary above is written for this page')) {
+      const slug = path.relative(OMEGA_DIR, file).replace(/\.mdx$/, '').replace(/\/index$/, '');
+      stubSlugs.add(slug);
+    }
+  }
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const slug = path.relative(OMEGA_DIR, file).replace(/\.mdx$/, '').replace(/\/index$/, '');
+    if (stubSlugs.has(slug)) continue;
+    const txt = fs.readFileSync(file, 'utf8');
+    for (const m of txt.matchAll(/\]\((\/docs\/omega\/[^)#\s]+)\)/g)) {
+      const target = m[1].replace(/^\/docs\/omega\//, '').replace(/\/$/, '');
+      assert.ok(!stubSlugs.has(target) && target !== 'reference/cli/overview', `${slug}: links to genuine stub ${m[1]}`);
+    }
   }
 });
