@@ -59,7 +59,8 @@ test('lintDocsPolicies allows Environments routes and zero-token Falcon AI wordi
 test('export integration guides do not link unlisted destination cards and alert docs cover the three monitor channels', () => {
   for (const rel of ['src/pages/docs/integrations/export/cloud-storage.mdx', 'src/pages/docs/integrations/export/datadog.mdx']) {
     const txt = fs.readFileSync(rel, 'utf8');
-    assert.doesNotMatch(txt, /href="\/docs\/integrations\/export\/(?:pagerduty|message-queues)"/, `${rel}: unlisted export card`);
+    // PagerDuty is a live export integration (AI Gateway > Connectors); message queues are not enabled yet.
+    assert.doesNotMatch(txt, /href="\/docs\/integrations\/export\/message-queues"/, `${rel}: export card for a destination not enabled in this release`);
   }
   const alerts = fs.readFileSync('src/pages/docs/observe/features/alerts.mdx', 'utf8')
     + '\n' + fs.readFileSync('src/pages/docs/observe/guides/setup-alerts.mdx', 'utf8');
