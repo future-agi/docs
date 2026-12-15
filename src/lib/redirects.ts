@@ -5,7 +5,7 @@ import { allMenuPages } from './navigation';
 // Auto-generated redirect map: old Mintlify URLs → new docs URLs
 // 275 redirects from futureagi.mintlify.app
 export const redirectMap: Record<string, string> = {
-  '/docs/omega/releases/0.1.0': '/docs/omega/releases/1.0.0',
+  '/docs/omega/releases/0.1.0': '/docs/omega/releases/1.0.0/',
   ...omegaRedirects,
   // Removed legacy Anthropic OAuth reference symbols redirect to omega-core overview
   '/reference/typescript/omega-core/ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK': '/reference/typescript/omega-core',
