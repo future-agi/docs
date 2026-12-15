@@ -80,7 +80,7 @@ test('cookbook pages keep the checkout CLI form where their source uses it', () 
   const page04 = omegaPage('cookbook/04-openai-compatible-endpoint');
   assert.match(page04, /node packages\/cli\/dist\/index\.js eval /);
   const page19 = omegaPage('cookbook/19-least-privilege-audit-trail');
-  assert.match(page19, /^node packages\/cli\/dist\/index\.js audit logs list --store path\/to\/audit-log\.json --decision deny --json$/m);
+  assert.match(page19, /^node packages\/cli\/dist\/index\.js audit logs list --store (?:\/tmp|path\/to)\/audit-log\.json --decision deny --json$/m);
   assert.doesNotMatch(page19, /^omega audit logs list --store /m);
   const page30 = omegaPage('cookbook/30-gdpr-erasure');
   assert.match(page30, /^node packages\/cli\/dist\/index\.js memory delete <memoryId> --verify /m);

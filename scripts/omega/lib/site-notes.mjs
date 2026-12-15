@@ -194,7 +194,19 @@ const NOTES = [
     replace:
       '`omega deploy --platform` deploys to the Future AGI platform, and `omega deploy list --platform` and `omega deploy status --platform` read from it. Where the platform does not serve Deployments, they exit 1 with one line saying so.',
     with:
-      'Hosted platform deployments are managed from **Future AGI → Agent infrastructure → Deployments** (in `@future-agi/omega` `1.0.1`, `omega deploy --platform` is not configured by default and exits 1 unless `OMEGA_PLATFORM_FA_URL` is configured). Deployments is coming soon to Future AGI Cloud.'
+      '`omega deploy --platform` (as well as `omega deploy list --platform` and `omega deploy status --platform`) targets **Future AGI → Agent infrastructure → Deployments** on a self-hosted Future AGI install with embedded Omega EE (Deployments is coming soon to Future AGI Cloud and is not available in Cloud in this release). In `@future-agi/omega` `1.0.1`, `omega deploy --platform` has no built-in default platform origin and exits 1 unless `OMEGA_PLATFORM_FA_URL` is configured (and exits 1 with one line if that origin does not serve Deployments).'
+  },
+  {
+    slug: 'reference/cli/deploy',
+    optional: true,
+    before: '### Local Docker',
+    insert: '<a id="local"></a>\n'
+  },
+  {
+    slug: 'get-started/project-structure',
+    optional: true,
+    before: '## Where you meet it',
+    insert: '<a id="the-launch-checklist"></a>\n\nFor the `omega first-run status` launch checklist, see [The launch checklist](/docs/omega/get-started/project-structure-reference#the-launch-checklist).\n'
   },
   // FileMemoryStore default AES-256-GCM encryption & keyfile backup (optional once upstream handbook includes AES-256-GCM)
   {
@@ -1057,6 +1069,8 @@ export function applySiteNotes(slug, text, stats, options = {}) {
   // Replace internal pre-release 7-40 char commit hashes in deploy/* prose with locked public revision
   if (slug.startsWith('deploy/')) {
     const ALLOWED_DEPLOY_HASHES = new Set([
+      '81bdc031bd53e27f70089e869b9c85f6f58e61d6',
+      '81bdc031bd53',
       '8344da3f1467ad5572f0a81bb4e3be5bd596709e',
       '8344da3f1467',
       '878d6c5c801ae4053bd80d77ef303f48f95aa493',
@@ -1064,10 +1078,10 @@ export function applySiteNotes(slug, text, stats, options = {}) {
     ]);
     out = out.replace(/\b(at|from|commit)(\s+)`([0-9a-f]{7,40})`/gi, (full, prep, ws, hash) => {
       if (ALLOWED_DEPLOY_HASHES.has(hash.toLowerCase())) return full;
-      return `${prep}${ws}\`8344da3f1467\``;
+      return `${prep}${ws}\`81bdc031bd53\``;
     });
     out = out.replace(/at 6fb08253 or later/g, 'in the current release');
-    out = out.replace(/\b9593e180(?:[0-9a-f]{32})?\b/gi, '8344da3f1467');
+    out = out.replace(/\b9593e180(?:[0-9a-f]{32})?\b/gi, '81bdc031bd53');
   }
 
   // Ensure checkout preload.ts verification commands carry an explicit checkout note (including CHECKOUT_ONLY_SLUGS)

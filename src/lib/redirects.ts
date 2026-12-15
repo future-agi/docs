@@ -25,6 +25,9 @@ export const redirectMap: Record<string, string> = {
   '/help/troubleshooting/model-provider-errors.html': '/docs/omega/help/troubleshooting/model-provider-errors',
   '/help/troubleshooting/evals-and-releases.html': '/docs/omega/help/troubleshooting/evals-and-releases',
   '/help/troubleshooting/societies-and-subagents.html': '/docs/omega/help/troubleshooting/societies-and-subagents',
+  '/deploy/run-api.html': '/docs/omega/deploy/run-api',
+  '/chat/background-tasks.html': '/docs/omega/chat/background-tasks',
+  '/components/models-and-providers.html': '/docs/omega/components/models-and-providers',
   '/docs/integrations/coding-agents/hook-to-otlp': '/docs/integrations/coding-agents',
   // Scenario rows live in a dataset; this endpoint is documented under Datasets
   '/docs/api/scenarios/addemptyrowstodataset': '/docs/api/datasets/add-empty-rows',
