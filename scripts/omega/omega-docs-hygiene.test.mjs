@@ -437,6 +437,20 @@ test('connector, gateway client, how-to verification, and release wording hygien
   assert.doesNotMatch(virtualMcp, /decision:\s*"(?:approve|deny)"/);
   const promiseAllMatch = virtualMcp.match(/Promise\.all\(\[([\s\S]*?)\]\)/);
   assert.ok(promiseAllMatch && !promiseAllMatch[1].includes('createConnectLink'), 'createConnectLink must not be inside Promise.all');
+  assert.ok(
+    virtualMcp.includes('"github_get_issue"') &&
+      virtualMcp.includes('"github_list_pull_requests"') &&
+      virtualMcp.includes('"github_create_issue"'),
+    'virtual-mcp-and-connectors uses exact createGitHubTools names in allowTools',
+  );
+  assert.ok(
+    virtualMcp.includes('"github_put_file"'),
+    'virtual-mcp-and-connectors uses a real GitHub tool name in denyTools',
+  );
+  assert.doesNotMatch(
+    virtualMcp,
+    /"(?:get_issue|list_pull_requests|create_issue|delete_repository)"/,
+  );
 
   const saasLoaders = fs.readFileSync(path.join(OMEGA_DIR, 'how-to/retrieval/load-documents-from-google-drive-notion-github-and-sharepoint.mdx'), 'utf8');
   assert.ok(saasLoaders.includes('/docs/omega/guides/virtual-mcp-and-connectors'), 'retrieval guide cross-links Virtual MCP & Enterprise Connectors');
