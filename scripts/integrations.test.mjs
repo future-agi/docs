@@ -19,6 +19,7 @@ import './flowise-page.test.mjs';
 import './ollama-java.test.mjs';
 import './azure-openai-java.test.mjs';
 import './langsmith-page.test.mjs';
+import './vapi-page.test.mjs';
 import './exa-page.test.mjs';
 import './langchain-deep-agents-page.test.mjs';
 import './vercel-platform-page.test.mjs';
@@ -425,11 +426,19 @@ test('Envoy guide keeps native tracing and content-safe trace-only defaults', ()
 
 test('Together OpenAI guide requires the released provider mapping without claiming native SDK coverage', () => {
   const page = read('src/pages/docs/integrations/traceai/togetherai.mdx');
-  assert.match(page, /pip install --upgrade "traceAI-openai>=0\.1\.11" "fi-instrumentation-otel>=1\.2\.2"/);
-  assert.match(page, /base_url="https:\/\/api\.together\.ai\/v1"/);
-  assert.match(page, /gen_ai\.provider\.name=together/);
-  assert.match(page, /does not instrument an existing `together\.Together` client/);
+  const [openaiGuide, nativeSection] = page.split('## Trace the native Together client');
+  assert.ok(nativeSection, 'The native Together section is missing');
+  assert.match(openaiGuide, /pip install --upgrade "traceAI-openai>=0\.1\.11" "fi-instrumentation-otel>=1\.2\.2"/);
+  assert.match(openaiGuide, /base_url="https:\/\/api\.together\.ai\/v1"/);
+  assert.match(openaiGuide, /gen_ai\.provider\.name=together/);
+  assert.match(openaiGuide, /does not instrument an existing `together\.Together` client/);
   assert.doesNotMatch(page, /can be labeled \*\*OpenAI\*\*|Do not rely on that field/);
+  const native = nativeSection.split('\n## ')[0];
+  assert.match(native, /pip install "traceAI-together>=0\.1\.3" together/);
+  assert.match(native, /from traceai_together import TogetherInstrumentor/);
+  assert.match(native, /TogetherInstrumentor\(\)\.instrument\(tracer_provider=trace_provider\)/);
+  assert.match(native, /together\.stream\.incomplete/);
+  assert.doesNotMatch(native, /```(?:python|bash)\n/, 'Native blocks need a title so the OpenAI recipe check does not run them');
 });
 
 test('Cloudflare AI Chat distinguishes span identity from trace-level session grouping', () => {
@@ -840,7 +849,8 @@ test('public prose and catalog labels contain no internal QA label or Alpha rele
   for (const file of routeFiles.filter(f=>f.endsWith('.mdx'))) {
     const prose=publicProse(fs.readFileSync(file,'utf8'));
     assert.doesNotMatch(prose,/\bnot\s+tested\b/i,file);
-    assert.doesNotMatch(prose,/\balpha\b/i,file);
+    // "Aleph Alpha" is a provider name, not a release status.
+    assert.doesNotMatch(prose,/(?<!\bAleph )\balpha\b/i,file);
   }
   for (const item of [...integrations,...integrationCategories,...integrationAids]) assert.doesNotMatch(JSON.stringify(item),/\bnot\s+tested\b|\balpha\b/i);
   assert.equal(publicProse('Beta. `pkg==1.0.0-alpha`\n```python\nmodel="alpha"\n```\n'),'Beta. \n\n');
