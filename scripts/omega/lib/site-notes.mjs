@@ -1179,6 +1179,114 @@ const NOTES = [
     with: '## Runtime-managed variables (not user settings)'
   },
   {
+    slug: 'integrations/tools/browser-options',
+    optional: true,
+    replace: '    for (const input of [{ role: "textbox", text: "x" }, { label: "Phone", text: "x" }]) {',
+    with: '    for (const input of Array.of<Parameters<typeof browser.type>[0]>({ role: "textbox", text: "x" }, { label: "Phone", text: "x" })) {'
+  },
+  {
+    slug: 'integrations/tools/remote-mcp-console',
+    optional: true,
+    before: '## Before you start',
+    insert:
+      '<Note title="Future AGI platform vs. operator-managed Omega runtimes">\n\n' +
+      'In Future AGI, configure workspace connectors and custom MCP servers under **AI Gateway → Connectors & MCP** (`/dashboard/gateway/connectors`). The `OMEGA_CONSOLE_CUSTOM_CONNECTORS` switch and `/workspace/integrations/custom-mcp` endpoints documented below apply when operating an Omega runtime Console deployment.\n\n' +
+      '</Note>\n\n'
+  },
+  {
+    slug: 'how-to/production/evaluate-answer-correctness-and-guidelines',
+    optional: true,
+    replace:
+      'Run the tests that cover both examples:\n\n```bash\npnpm --filter ./packages/core exec vitest run src/answer-correctness-evaluators.test.ts\n```',
+    with:
+      'Save the `scriptedJudge` helper and evaluator calls above as `answer-correctness.ts` in a project with `@future-agi/omega-core` installed and run:\n\n' +
+      '```bash\nnode --import tsx answer-correctness.ts\n```\n\n' +
+      'Both `evaluateCorrectness` and `evaluateGuidelines` run offline against `scriptedJudge` without an API key (`correctness.passing === true` with score `4.5`, `guidelines.passing === false` with score `0`, and `scorer(...) === 0.5`). Inside a built `future-agi/omega` source checkout, you can also run `pnpm --filter ./packages/core exec vitest run src/answer-correctness-evaluators.test.ts`.'
+  },
+  {
+    slug: 'how-to/workflows/run-an-event-driven-workflow-human-input',
+    optional: true,
+    replace:
+      '<div class="omega-code-caption text-xs -mt-3 mb-4">\n\nSource: [lines 730–751 on GitHub](https://github.com/future-agi/omega/blob/bc8e9df8d99e2d9f37beb39851883b25632315e6/packages/core/src/event-workflow.test.ts#L730-L751)\n\n</div>',
+    with:
+      '<div class="omega-code-caption text-xs -mt-3 mb-4">\n\nStandalone example (`human-input-workflow.ts`) using `@future-agi/omega-core`\n\n</div>'
+  },
+  {
+    slug: 'how-to/retrieval/load-documents-from-google-drive-notion-github-and-sharepoint',
+    optional: true,
+    before: '## Steps',
+    insert:
+      '<Note title="Direct connector tokens vs. Gateway & scoped MCP bundles">\n\n' +
+      'These retrieval loaders take direct per-service credentials (`token`, `accessToken`, `getAccessToken`). To manage AI Gateway keys, Hosted Connect links, or expose scoped read/write connector sets to an agent over MCP, use `createGatewayClient` and `createConnectorMcpBundle` on [Virtual MCP & Enterprise Connectors](/docs/omega/guides/virtual-mcp-and-connectors).\n\n' +
+      '</Note>\n\n'
+  },
+  {
+    slug: 'integrations/tools/mcp',
+    optional: true,
+    before: '## Related',
+    insert:
+      '### Bundle Omega connectors into a single governed MCP server\n\n' +
+      'To combine multiple built-in or custom connector groups (`slack`, `github`, `jira`, etc.) behind per-connector allow/deny lists, namespacing, `requireApprovalForWrite`, and BM25 `search_tools` discovery, use `createConnectorMcpBundle` alongside `createGatewayClient` in [Virtual MCP & Enterprise Connectors](/docs/omega/guides/virtual-mcp-and-connectors).\n\n'
+  },
+  {
+    slug: 'help/upgrading',
+    optional: true,
+    replace: 'futureagi-omega@1.0.0',
+    with: '@future-agi/omega@1.0.0'
+  },
+  {
+    slug: 'index',
+    optional: true,
+    replace: 'Every TypeScript example here comes from a file CI runs with no API key.',
+    with: 'Synced how-to, deployment, and reference TypeScript examples come from repository files run in CI without API keys (where a snippet requires a built source checkout or scripted stand-in provider, the page notes that explicitly).'
+  },
+  {
+    slug: 'contributing/docs-site',
+    optional: true,
+    before: '`build.mjs` renders the documentation into a static website.',
+    insert:
+      '<Note title="Standalone Omega repository docs builder">\n\n' +
+      'This page documents the standalone static documentation builder (`docs/public-docs/site/build.mjs`) inside the `future-agi/omega` repository rather than the Future AGI documentation site.\n\n' +
+      '</Note>\n\n'
+  },
+  {
+    slug: 'how-to/observability/trace-your-own-functions',
+    optional: true,
+    before: 'Output (checked in CI):',
+    insert:
+      '<Note title="From a source checkout">\n\n' +
+      'From a built `future-agi/omega` source checkout (`pnpm install && pnpm build`), run the checked-in example (`examples/docs/production/observability/traced-in-process.ts`) with:\n\n' +
+      '</Note>\n\n' +
+      '```bash\nnode --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/production/observability/traced-in-process.ts\n```\n\n' +
+      'In your own standalone project with `@future-agi/omega-core` and `@future-agi/omega-sdk` installed from npm, run your script directly with `node --import tsx <your-file>.ts`.\n\n'
+  },
+  {
+    slug: 'how-to/deploy/add-custom-routes',
+    optional: true,
+    before: 'The `/apps/billing/` prefix matches',
+    insert:
+      '```js title="billing.mjs"\n' +
+      'export function fetch(request) {\n' +
+      '  const url = new URL(request.url);\n' +
+      '  return Response.json({ ok: true, path: url.pathname, query: url.search });\n' +
+      '}\n' +
+      '```\n\n' +
+      '```bash\n' +
+      'curl -i -H "Authorization: Bearer $OMEGA_SERVE_TOKEN" \\\n' +
+      '  "http://127.0.0.1:3000/apps/billing/invoices?limit=10"\n' +
+      '```\n\n'
+  },
+  {
+    slug: 'how-to/deploy/notify-when-a-run-finishes',
+    optional: true,
+    before: 'A run that fails reaches your receiver',
+    insert:
+      '<Note title="From a source checkout">\n\n' +
+      'From a built `future-agi/omega` checkout (`pnpm install && pnpm build`, with `openssl` available to generate the local receiver certificate), run the webhook verification suite:\n\n' +
+      '</Note>\n\n' +
+      '```bash\nnode --import tsx --import ./examples/docs/_shared/preload.ts --test examples/docs/how-to/deploy/run-webhooks.test.ts\n```\n\n'
+  },
+  {
     slug: 'reference/events',
     optional: true,
     replace: '**Deployment-specific.** Check your managed Omega server\'s API documentation for supported run-event streams, managed-run and managed-task channels, authentication, and retention. The public package\'s local callbacks and trace sinks do not guarantee those server interfaces.',
@@ -1319,6 +1427,12 @@ const DESCRIPTION_NOTES = {
     [
       "Which setting wins (flags, environment, spec, defaults), the .omega/ layout, and every file the runtime reads or writes.",
       "Configuration documented here: omega serve thread TTL cleanup (threads.ttlMinutes) and hard-budget output token allowance (spendBudget.reserveOutputTokens)."
+    ]
+  ],
+  'integrations/tools/remote-mcp-console': [
+    [
+      "Connect a remote Model Context Protocol (MCP) server to your agents from the Omega Console on a self-hosted deployment.",
+      "Connect a remote Model Context Protocol (MCP) server to your agents under AI Gateway → Connectors & MCP or an operator-managed Omega runtime."
     ]
   ],
   'integrations/tools/hosted-sandboxes': [[HOSTED_LEAD_OLD, HOSTED_LEAD_NEW]]
