@@ -25,46 +25,6 @@ export const apiNavigation: ApiNavGroup[] = [
     ]
   },
   {
-    "title": "Scenarios",
-    "items": [
-      {
-        "title": "List scenarios",
-        "href": "/docs/api/scenarios/listscenarios",
-        "method": "GET"
-      },
-      {
-        "title": "Get scenario details",
-        "href": "/docs/api/scenarios/getscenario",
-        "method": "GET"
-      },
-      {
-        "title": "Generate or create a scenario",
-        "href": "/docs/api/scenarios/createscenario",
-        "method": "POST"
-      },
-      {
-        "title": "Edit a scenario",
-        "href": "/docs/api/scenarios/editscenario",
-        "method": "PUT"
-      },
-      {
-        "title": "Delete a scenario",
-        "href": "/docs/api/scenarios/deletescenario",
-        "method": "DELETE"
-      },
-      {
-        "title": "Add rows to a scenario using AI",
-        "href": "/docs/api/scenarios/addscenariorowswithai",
-        "method": "POST"
-      },
-      {
-        "title": "Add columns to a scenario",
-        "href": "/docs/api/scenarios/addcolumns",
-        "method": "POST"
-      }
-    ]
-  },
-  {
     "title": "Personas",
     "items": [
       {
@@ -220,7 +180,7 @@ export const apiNavigation: ApiNavGroup[] = [
       {
         "title": "Update evaluation configuration",
         "href": "/docs/api/run-tests/updateevalconfig",
-        "method": "PATCH"
+        "method": "POST"
       },
       {
         "title": "Delete evaluation configuration",
@@ -310,29 +270,89 @@ export const apiNavigation: ApiNavGroup[] = [
     ]
   },
   {
-    "title": "Simulation Analytics",
+    "title": "Observability",
     "items": [
-      {
-        "title": "Get Simulation Metrics",
-        "href": "/docs/api/simulation-analytics/metrics",
-        "method": "GET"
-      },
-      {
-        "title": "Get Simulation Runs",
-        "href": "/docs/api/simulation-analytics/runs",
-        "method": "GET"
-      },
-      {
-        "title": "Get Simulation Analytics",
-        "href": "/docs/api/simulation-analytics/analytics",
-        "method": "GET"
-      }
+      { "title": "OTLP Trace Ingestion", "href": "/docs/api/observability/otlp-ingestion", "method": "POST" },
+      { "title": "List Projects", "href": "/docs/api/observability/list-projects", "method": "GET" },
+      { "title": "List Traces", "href": "/docs/api/observability/list-traces", "method": "GET" },
+      { "title": "List Observation Spans", "href": "/docs/api/observability/list-spans", "method": "GET" }
+    ]
+  },
+  {
+    "title": "Error Feed",
+    "items": [
+      { "title": "List Error Feed Issues", "href": "/docs/api/error-feed/list-issues", "method": "GET" },
+      { "title": "Get & Update Error Feed Issue", "href": "/docs/api/error-feed/get-and-update-issue", "method": "PATCH" },
+      { "title": "Error Feed Escalation Settings", "href": "/docs/api/error-feed/escalation-settings", "method": "PATCH" }
+    ]
+  },
+  {
+    "title": "Alerts",
+    "items": [
+      { "title": "List & Create Alert Rules", "href": "/docs/api/alerts/list-and-create-alerts", "method": "POST" },
+      { "title": "Get, Update, Delete & Test Alert Rule", "href": "/docs/api/alerts/manage-alert", "method": "PATCH" }
+    ]
+  },
+  {
+    "title": "Derived Metrics",
+    "items": [
+      { "title": "List & Create Derived Metrics", "href": "/docs/api/derived-metrics/list-and-create-derived-metrics", "method": "POST" },
+      { "title": "Get, Update & Preview Derived Metric", "href": "/docs/api/derived-metrics/get-and-update-derived-metric", "method": "PUT" },
+      { "title": "Start & List Derived Metric Runs", "href": "/docs/api/derived-metrics/run-derived-metric", "method": "POST" }
+    ]
+  },
+  {
+    "title": "SDK Evaluations",
+    "items": [
+      { "title": "Run Standalone Evaluation", "href": "/docs/api/sdk-evaluations/run-eval", "method": "POST" },
+      { "title": "List & Inspect SDK Eval Templates", "href": "/docs/api/sdk-evaluations/list-evals", "method": "GET" },
+      { "title": "Configure External Evaluations", "href": "/docs/api/sdk-evaluations/configure-evaluations", "method": "POST" },
+      { "title": "Evaluate CI/CD Pipeline", "href": "/docs/api/sdk-evaluations/evaluate-pipeline", "method": "POST" }
+    ]
+  },
+  {
+    "title": "Eval Templates",
+    "items": [
+      { "title": "List Eval Templates (v2)", "href": "/docs/api/eval-templates/list-eval-templates", "method": "POST" }
+    ]
+  },
+  {
+    "title": "Dataset Evals",
+    "items": [
+      { "title": "Add Dataset Eval", "href": "/docs/api/dataset-evals/add-dataset-eval", "method": "POST" },
+      { "title": "Create Custom Eval Template", "href": "/docs/api/dataset-evals/create-custom-eval-template", "method": "POST" },
+      { "title": "Delete Dataset Eval", "href": "/docs/api/dataset-evals/delete-dataset-eval", "method": "DELETE" },
+      { "title": "Edit and Run Dataset Eval", "href": "/docs/api/dataset-evals/edit-and-run-eval", "method": "POST" },
+      { "title": "Get Eval Structure", "href": "/docs/api/dataset-evals/get-eval-structure", "method": "GET" },
+      { "title": "Get Eval Template Names", "href": "/docs/api/dataset-evals/get-eval-template-names", "method": "POST" },
+      { "title": "List Dataset Evals", "href": "/docs/api/dataset-evals/list-dataset-evals", "method": "GET" },
+      { "title": "Start Evals Process", "href": "/docs/api/dataset-evals/start-evals-process", "method": "POST" }
+    ]
+  },
+  {
+    "title": "Prompt Hub",
+    "items": [
+      { "title": "List & Retrieve Prompt Templates", "href": "/docs/api/prompts/list-prompt-templates", "method": "GET" }
+    ]
+  },
+  {
+    "title": "Experiments",
+    "items": [
+      { "title": "List Experiments (v2)", "href": "/docs/api/experiments/list-experiments", "method": "GET" }
+    ]
+  },
+  {
+    "title": "Knowledge Base",
+    "items": [
+      { "title": "List & Create Knowledge Bases", "href": "/docs/api/knowledge-base/manage-knowledge-bases", "method": "POST" }
     ]
   },
   {
     "title": "Datasets",
     "items": [
       { "title": "List Datasets", "href": "/docs/api/datasets/list-datasets", "method": "GET" },
+      { "title": "Get Dataset Table", "href": "/docs/api/datasets/get-dataset-table", "method": "GET" },
+      { "title": "Download Dataset", "href": "/docs/api/datasets/download-dataset", "method": "GET" },
       { "title": "Create Dataset", "href": "/docs/api/datasets/create-dataset", "method": "POST" },
       { "title": "Create Empty Dataset", "href": "/docs/api/datasets/create-empty-dataset", "method": "POST" },
       { "title": "Upload Dataset from File", "href": "/docs/api/datasets/upload-dataset", "method": "POST" },
@@ -340,16 +360,52 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Clone Dataset", "href": "/docs/api/datasets/clone-dataset", "method": "POST" },
       { "title": "Duplicate Dataset", "href": "/docs/api/datasets/duplicate-dataset", "method": "POST" },
       { "title": "Add as New Dataset", "href": "/docs/api/datasets/add-as-new", "method": "POST" },
-      { "title": "Update Dataset", "href": "/docs/api/datasets/update-dataset", "method": "POST" },
+      { "title": "Update Dataset", "href": "/docs/api/datasets/update-dataset", "method": "PUT" },
       { "title": "Merge Dataset", "href": "/docs/api/datasets/merge-dataset", "method": "POST" },
       { "title": "Delete Dataset", "href": "/docs/api/datasets/delete-dataset", "method": "DELETE" },
+      { "title": "Add Rows to Dataset", "href": "/docs/api/datasets/add-rows", "method": "POST" },
       { "title": "Add Rows from File", "href": "/docs/api/datasets/add-rows-from-file", "method": "POST" },
       { "title": "Add Empty Rows", "href": "/docs/api/datasets/add-empty-rows", "method": "POST" },
       { "title": "Add Rows from Existing", "href": "/docs/api/datasets/add-rows-from-existing", "method": "POST" },
       { "title": "Add Rows from HuggingFace", "href": "/docs/api/datasets/add-rows-from-huggingface", "method": "POST" },
       { "title": "Duplicate Rows", "href": "/docs/api/datasets/duplicate-rows", "method": "POST" },
       { "title": "Delete Rows", "href": "/docs/api/datasets/delete-rows", "method": "DELETE" },
-      { "title": "Update Cell Value", "href": "/docs/api/datasets/update-cell-value", "method": "PUT" }
+      { "title": "Update Cell Value", "href": "/docs/api/datasets/update-cell-value", "method": "POST" }
+    ]
+  },
+  {
+    "title": "Dataset Columns",
+    "items": [
+      { "title": "Add Columns to Dataset", "href": "/docs/api/datasets/columns/add-columns", "method": "POST" },
+      { "title": "Add Multiple Static Columns", "href": "/docs/api/datasets/columns/add-multiple-static-columns", "method": "POST" },
+      { "title": "Add Static Column to Dataset", "href": "/docs/api/datasets/columns/add-static-column", "method": "POST" },
+      { "title": "Delete Dataset Column", "href": "/docs/api/datasets/columns/delete-column", "method": "DELETE" },
+      { "title": "Get Dataset Column Config", "href": "/docs/api/datasets/columns/get-column-config", "method": "GET" },
+      { "title": "Get Dataset Column Details", "href": "/docs/api/datasets/columns/get-column-details", "method": "GET" },
+      { "title": "Update Dataset Column Name", "href": "/docs/api/datasets/columns/update-column-name", "method": "PUT" },
+      { "title": "Update Dataset Column Type", "href": "/docs/api/datasets/columns/update-column-type", "method": "PUT" }
+    ]
+  },
+  {
+    "title": "Dataset Run Prompt",
+    "items": [
+      { "title": "Add Run Prompt Column", "href": "/docs/api/datasets/run-prompt/add-run-prompt-column", "method": "POST" },
+      { "title": "Edit Run Prompt Column", "href": "/docs/api/datasets/run-prompt/edit-run-prompt-column", "method": "POST" },
+      { "title": "Get Run Prompt Column Values", "href": "/docs/api/datasets/run-prompt/get-column-values", "method": "POST" },
+      { "title": "Get Model Voices", "href": "/docs/api/datasets/run-prompt/get-model-voices", "method": "GET" },
+      { "title": "Get Run Prompt Column Config", "href": "/docs/api/datasets/run-prompt/retrieve-run-prompt-column-config", "method": "GET" },
+      { "title": "Get Run Prompt Options", "href": "/docs/api/datasets/run-prompt/retrieve-run-prompt-options", "method": "GET" },
+      { "title": "List TTS Voices", "href": "/docs/api/datasets/run-prompt/tts-voices", "method": "GET" },
+      { "title": "Create TTS Voice", "href": "/docs/api/datasets/run-prompt/create-tts-voice", "method": "POST" }
+    ]
+  },
+  {
+    "title": "Dataset Analytics",
+    "items": [
+      { "title": "Dataset Annotation Summary", "href": "/docs/api/datasets/analytics/annotation-summary", "method": "GET" },
+      { "title": "Dataset Eval Stats", "href": "/docs/api/datasets/analytics/eval-stats", "method": "GET" },
+      { "title": "Dataset Explanation Summary", "href": "/docs/api/datasets/analytics/explanation-summary", "method": "GET" },
+      { "title": "Run Prompt Stats", "href": "/docs/api/datasets/analytics/run-prompt-stats", "method": "GET" }
     ]
   },
   {
@@ -368,7 +424,7 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Create Label", "href": "/docs/api/annotations/labels/create-label", "method": "POST" },
       { "title": "List Labels", "href": "/docs/api/annotations/labels/list-labels", "method": "GET" },
       { "title": "Get Label", "href": "/docs/api/annotations/labels/get-label", "method": "GET" },
-      { "title": "Update Label", "href": "/docs/api/annotations/labels/update-label", "method": "PUT" },
+      { "title": "Update Label", "href": "/docs/api/annotations/labels/update-label", "method": "PATCH" },
       { "title": "Delete Label", "href": "/docs/api/annotations/labels/delete-label", "method": "DELETE" },
       { "title": "Restore Label", "href": "/docs/api/annotations/labels/restore-label", "method": "POST" }
     ]
@@ -379,7 +435,7 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Create Queue", "href": "/docs/api/annotations/queues/create-queue", "method": "POST" },
       { "title": "List Queues", "href": "/docs/api/annotations/queues/list-queues", "method": "GET" },
       { "title": "Get Queue", "href": "/docs/api/annotations/queues/get-queue", "method": "GET" },
-      { "title": "Update Queue", "href": "/docs/api/annotations/queues/update-queue", "method": "PUT" },
+      { "title": "Update Queue", "href": "/docs/api/annotations/queues/update-queue", "method": "PATCH" },
       { "title": "Delete Queue", "href": "/docs/api/annotations/queues/delete-queue", "method": "DELETE" },
       { "title": "Update Status", "href": "/docs/api/annotations/queues/update-status", "method": "POST" },
       { "title": "Get Progress", "href": "/docs/api/annotations/queues/get-progress", "method": "GET" },
@@ -390,7 +446,8 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Add Label to Queue", "href": "/docs/api/annotations/queues/add-label", "method": "POST" },
       { "title": "Remove Label", "href": "/docs/api/annotations/queues/remove-label", "method": "POST" },
       { "title": "Get or Create Default", "href": "/docs/api/annotations/queues/get-or-create-default", "method": "POST" },
-      { "title": "Find Queues for Source", "href": "/docs/api/annotations/queues/find-queues-for-source", "method": "GET" }
+      { "title": "Find Queues for Source", "href": "/docs/api/annotations/queues/find-queues-for-source", "method": "GET" },
+      { "title": "Annotation Queue Automation Rules", "href": "/docs/api/annotations/queues/automation-rules", "method": "POST" }
     ]
   },
   {
@@ -406,7 +463,8 @@ export const apiNavigation: ApiNavGroup[] = [
       { "title": "Skip Item", "href": "/docs/api/annotations/items/skip-item", "method": "POST" },
       { "title": "Get Item Annotations", "href": "/docs/api/annotations/items/get-item-annotations", "method": "GET" },
       { "title": "Assign Items", "href": "/docs/api/annotations/items/assign-items", "method": "POST" },
-      { "title": "Release Item", "href": "/docs/api/annotations/items/release-item", "method": "POST" }
+      { "title": "Release Item", "href": "/docs/api/annotations/items/release-item", "method": "POST" },
+      { "title": "Review Queue Item", "href": "/docs/api/annotations/items/review-item", "method": "POST" }
     ]
   },
   {

@@ -1,0 +1,708 @@
+---
+title: "RL API"
+description: "Routes, request fields, response shapes and error codes a trainer uses to train and score a model on Future AGI environments"
+---
+
+This page is the REST reference for reinforcement learning (RL) on Future AGI environments: the calls your trainer makes to check its key, play episodes, start runs, and score a checkpoint blind on the test split. For the ideas behind it, see [Understanding RL training](/docs/environments/concepts/understanding-rl-training). From Python, the [RL trainer SDK](/docs/sdk/agent-learning-kit/rl-trainer-sdk) wraps the trainer routes. For the terminal, see [CLI: RL](/docs/cli/rl) (it ships in the first CLI release after 0.3.1).
+
+The words this page uses:
+
+- **Lock**: a frozen environment version whose scenarios are split once into a **train split** (what a trainer may see and learn from) and a **test split** (held out, scored only blind). See [Lock versions](/docs/environments/guides/lock-versions)
+- **Episode**: one attempt at one train task, from the first move to a reward. **Reward** is `1.0` when the attempt passed, `0.0` when it failed, and `null` when it wasn't graded (drop it, never count it as `0`)
+- **RL session**: a connection your trainer opens to one environment. It plays one episode at a time in its own sandbox
+- **Path A**: your trainer drives each episode itself over the **Open Reward Standard (ORS)**, an open protocol for RL environments that a stock `openreward` client speaks
+- **Path B**: Future AGI runs your environment's own agent, and that agent calls your model's endpoint
+- **Checkpoint**: a saved state of the model you train, named by your own label such as `ckpt-step-400`
+
+## Base URL and authentication
+
+Every trainer route lives under `/simulate/api/rl/v1/` on the API host:
+
+```
+https://api.futureagi.com/simulate/api/rl/v1/
+```
+
+A deployment may also serve the same routes at the root of a dedicated RL host, so a stock `openreward` client needs no path prefix there. Other paths on that host answer `404`. Use the API host form above unless you were given a dedicated RL host; with your own API key, the [RL access reads](#training-activity-reads) show the `base_url` in use for an environment. Trainer route paths in the rest of this page are relative to that base URL; the training activity reads give their full path.
+
+### Send your key
+
+Trainer routes accept an `rl_trainer` API key, or a person's own organization API key. Send the key in any of these three forms:
+
+| Form | Headers | Notes |
+|---|---|---|
+| Two headers | `X-Api-Key: <api key>` and `X-Secret-Key: <secret key>` | The pair as two headers |
+| One header | `X-API-Key: <api key>:<secret key>` | What a stock ORS client sends. A key with no secret, neither after the colon nor in `X-Secret-Key`, answers `401 authentication_failed` with `X-API-Key must be <api key>:<secret key>` |
+| Bearer | `Authorization: Bearer <api key>:<secret key>` | Same pair, as a bearer token |
+
+A browser sign-in or an OAuth bearer token is not a trainer key, so the call is treated as having no key. A missing key answers `401 not_authenticated` with `Send your trainer key in the X-Api-Key and X-Secret-Key headers.`
+
+```bash
+curl https://api.futureagi.com/simulate/api/rl/v1/check_key/ \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY"
+```
+
+### Make an `rl_trainer` key
+
+Create the key from the dashboard (**Run simulation → Run from code → Train externally** or the **RL training** setup drawer) or over the API:
+
+```bash
+curl -X POST https://api.futureagi.com/accounts/key/generate_secret_key/ \
+  -H "X-Api-Key: $API_KEY" \
+  -H "X-Secret-Key: $SECRET_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"key_name": "returns-trainer", "type": "rl_trainer", "simulation_environment_id": "<environment id>"}'
+```
+
+`simulation_environment_id` is optional. With it, the key is bound to that one environment: it reaches only that environment's RL routes, and ready catalog environments are not listed for it. An `rl_trainer` key on any non-RL route is refused with `403 rl_trainer_route_refused` and `An RL trainer key cannot make this call`.
+
+### Optional headers
+
+| Header | Value | What it does |
+|---|---|---|
+| `X-Deployment` | Environment name | Names the environment on a bare route (for example `tasks/` instead of `my-returns-env/tasks/`) |
+| `X-Session-ID` | RL session id | Names the RL session on episode routes. With it, the session's environment is used, and naming another environment answers `404` |
+| `X-Lock-Id` | Lock id (UUID) | Pins the call to one lock. A different lock answers `409 lock_mismatch`; a value that isn't a UUID answers `400 invalid_lock_id` |
+| `X-Release-Digest` | `<environment digest>`, `<scenarios digest>` or `<environment digest>:<scenarios digest>` | Pins the call to an exact release. A digest is the fingerprint of a version, as `check_key` returns it under `release`. A mismatch answers `409 lock_mismatch` |
+| `X-FI-Training-Run` | 1 to 128 characters | Labels the RL session's attempts with a training run |
+| `X-FI-Round` | Integer, `0` or more | Labels the RL session's attempts with a round |
+| `X-FI-Checkpoint` | 1 to 128 characters | Labels the RL session's attempts with a checkpoint |
+| `Idempotency-Key` | Your own string | Makes `POST runs/` and `POST evaluations/` safe to retry |
+
+The three label headers are read on `create_session/`; a bad value answers `400 label_invalid`. Path B runs take the same labels as body fields.
+
+### Health check
+
+`GET health/` needs no key and answers `{"status": "ok"}`.
+
+## Job to endpoint
+
+Paths are relative to your base URL. `[{env_name}/]` means the route also works bare, with the environment named in `X-Deployment`.
+
+| Group | Job | Method | Path |
+|---|---|---|---|
+| Access | [Liveness](#health-check) | GET | `health/` |
+| Access | [Check a key](#check-a-key) | GET | `check_key/` |
+| Access | [List environments](#list-environments) | GET | `list_environments/` |
+| Path A | [List splits](#list-train-tasks) | GET | `[{env_name}/]splits/` |
+| Path A | [List train tasks](#list-train-tasks) | POST | `[{env_name}/]tasks/` |
+| Path A | [Count train tasks](#list-train-tasks) | GET, POST | `[{env_name}/]num_tasks/` |
+| Path A | [Read one train task](#list-train-tasks) | POST | `[{env_name}/]task/` |
+| Path A | [Read a range of train tasks](#list-train-tasks) | POST | `[{env_name}/]task_range/` |
+| Path A | [Open an RL session](#open-an-rl-session) | POST | `create_session/` |
+| Path A | [Start an episode](#start-an-episode) | POST | `create/` |
+| Path A | [List tools](#read-the-tools-and-the-prompt) | GET | `[{env_name}/]tools/` |
+| Path A | [List the task's tools](#read-the-tools-and-the-prompt) | GET | `[{env_name}/]task_tools/` |
+| Path A | [Read the prompt](#read-the-tools-and-the-prompt) | GET | `[{env_name}/]prompt/` |
+| Path A | [Make a move](#make-a-move) | POST | `[{env_name}/]call/` |
+| Path A | [Keep the RL session alive](#keep-it-alive-and-end-it) | POST | `ping/` |
+| Path A | [End the episode](#keep-it-alive-and-end-it) | POST | `delete/` |
+| Path A | [Close the RL session](#keep-it-alive-and-end-it) | POST | `delete_session/` |
+| Records | [List RL sessions](#session-records) | GET | `sessions/` |
+| Records | [Read an RL session](#session-records) | GET | `sessions/{session_id}/` |
+| Path B | [Start a run](#start-a-run) | POST | `runs/` |
+| Path B | [List runs](#list-runs) | GET | `runs/` |
+| Path B | [Cancel a run](#cancel-a-run) | POST | `runs/{run_id}/cancel/` |
+| Path B | [Read a run's episodes](#read-a-runs-episodes) | GET | `runs/{run_id}/episodes/` |
+| Training runs | [Finish a training run](#finish-a-training-run) | POST | `training_runs/finish/` |
+| Evaluations | [Start a blind test evaluation](#start-an-evaluation) | POST | `evaluations/` |
+| Evaluations | [Read a blind test evaluation](#the-evaluation-object) | GET | `evaluations/{evaluation_id}/` |
+
+## Check access and name an environment
+
+### Check a key
+
+`GET check_key/?env_name=<name>` says what the key can train on. It opens no RL session, starts no sandbox and spends no credits. `env_name` is optional (or send `X-Deployment`); without it, `environment` is `null`.
+
+```json
+{
+  "ok": true,
+  "bound_environment_id": null,
+  "environments": ["my-returns-env", "retail@retail_base"],
+  "environment": {
+    "env_name": "my-returns-env",
+    "train_tasks": 14,
+    "lock": "2026.12.1",
+    "ready": false,
+    "release": {
+      "environment": { "name": "my-returns-env", "digest": "<environment digest>" },
+      "suite": { "name": "2026.12.1", "digest": "<scenarios digest>" }
+    },
+    "reward_version": "futureagi.reward.v2"
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `ok` | `true` when the key works |
+| `bound_environment_id` | The environment the key is bound to, or `null` |
+| `environments` | Every environment name the key can train on |
+| `environment.env_name` | The name to use in every other call |
+| `environment.train_tasks` | How many train tasks it serves |
+| `environment.lock` | The lock's label |
+| `environment.ready` | `true` for a ready catalog environment, `false` for your own locked one |
+| `environment.release` | Name and digest of the environment version and the scenarios version |
+| `environment.reward_version` | How rewards are defined: `futureagi.reward.v2` |
+
+### List environments
+
+`GET list_environments/` returns a JSON array of names: your organization's own locked environments, plus [ready environments](/docs/environments/concepts/ready-environments) from the catalog named `<environment>@<release>`.
+
+```json
+["my-returns-env", "retail@retail_base"]
+```
+
+### How a name resolves
+
+- A ready environment is reached only by its `@` name, such as `retail@retail_base`
+- A plain name only ever means your own locked environment. It never falls back to a ready one that shares the name
+- Only a locked environment or a ready one is served. If your own environment was unlocked, calls answer `410 environment_unlocked` with `The environment {name} was unlocked; lock it again to train on it`
+- Two of your environments with the same name answer `409 environment_ambiguous`
+- A voice environment answers `422 environment_not_chat`. RL episodes are chat only
+- Trainer routes never list, open or run a test task
+
+## Path A: drive each episode (Open Reward Standard)
+
+On Path A, your trainer plays each episode itself: it opens an RL session, starts an episode on a train task, reads the tools and the prompt, makes moves, and gets the reward back when the episode ends. The order of calls:
+
+1. `POST create_session/` with `X-Deployment`, and keep the RL session id it returns
+2. `POST create/` with `X-Session-ID` and a train task; retry while it answers `503 session_starting`
+3. `GET tools/` and `GET prompt/` to read the episode
+4. `POST call/` for each move, until a call to `end_conversation` returns the reward with `finished: true`
+5. `POST delete/` to release the episode, then go back to step 2 for the next one
+6. `POST delete_session/` when you're done
+
+### List train tasks
+
+| Call | Body | Response |
+|---|---|---|
+| `GET splits/` | None | `[{"name": "train", "type": "train"}]`. The test split is never offered |
+| `POST tasks/` | `{"split": "train"}` | `{"tasks": [...], "env_name": "..."}`, a list of opaque task handles |
+| `GET` or `POST num_tasks/` | `{"split": "train"}` (optional) | `{"num_tasks": 14, "env_name": "..."}` |
+| `POST task/` | `{"split": "train", "index": 0}` | `{"task": "...", "env_name": "..."}`. An index out of range answers `400 invalid_index` |
+| `POST task_range/` | `{"split": "train", "start": 0, "stop": 10}` | `{"tasks": [...], "env_name": "..."}`. A negative or non-integer bound answers `400 invalid_range` |
+
+Asking for the test split answers `403 test_split_refused` with `The test split is held out: a trainer may list and open train tasks only.` Any other split name answers `400 invalid_split`.
+
+### Open an RL session
+
+`POST create_session/` opens an RL session on the environment named in `X-Deployment`. It holds no sandbox until the first episode. The answer is a short `text/event-stream` body carrying the RL session id:
+
+```
+event: task_id
+data: 5b0f3c1e-8a2d-4f7e-9c61-2d4e8a1b7f30
+
+event: end
+data: 
+```
+
+The event is named `task_id` because the ORS protocol names it so, but its data is the RL session id, not a task. Send that id as `X-Session-ID` on every episode call. Add the [label headers](#optional-headers) here to group the session's attempts under a training run, round and checkpoint.
+
+### Start an episode
+
+`POST create/` with `X-Session-ID` starts an episode on one train task. Name the task by handle or by index:
+
+```json
+{ "task_spec": "<task handle>" }
+```
+
+```json
+{ "split": "train", "index": 0 }
+```
+
+`env_name` is optional. Only `env_name`, `task_spec`, `split` and `index` are passed on.
+
+The first `create/` boots the RL session's sandbox. Until it's up, the call answers `503` with `Retry-After: 5` and `X-Backend-State: starting`:
+
+```json
+{ "error": "session_starting", "message": "the session's sandbox is starting", "retryable": true }
+```
+
+Retry after the given seconds until it answers `200`:
+
+```json
+{ "sid": "5b0f3c1e-8a2d-4f7e-9c61-2d4e8a1b7f30" }
+```
+
+An identical `create/` repeated before the episode has taken a move (a client retry or a proxy replay) answers `200` with the same `{"sid"}`. Once the episode has taken a move or finished, or when the repeat names another task, a second `create/` is refused.
+
+| Refusal | When |
+|---|---|
+| `403 test_split_refused` | The handle is a test task |
+| `400 unknown_task` | The handle isn't one of the environment's tasks |
+| `400 environment_mismatch` | `env_name` names another environment than the RL session's |
+| `409 task_unservable` | The sandbox can't serve this task |
+
+### Read the tools and the prompt
+
+| Call | What it returns |
+|---|---|
+| `GET tools/?format=ors` | Every tool the episode can call, plus the terminal tool |
+| `GET task_tools/?format=ors` | The tools of the episode's current task |
+| `GET prompt/` | The episode's opening prompt |
+
+`format` is one of `ors` (the default), `openai`, `anthropic` or `mcp`; anything else answers `400 invalid_tool_format`. The `ors` listing looks like this:
+
+```json
+{
+  "tools": [
+    {
+      "name": "issue_refund",
+      "description": "Refund an order",
+      "input_schema": {
+        "type": "object",
+        "properties": { "order_id": { "type": "string" }, "amount": { "type": "number" } },
+        "required": ["order_id", "amount"]
+      }
+    },
+    {
+      "name": "say",
+      "description": "Say something to the customer you are helping. Their answer comes back as the result.",
+      "input_schema": {
+        "type": "object",
+        "properties": { "message": { "type": "string", "description": "What to say to the customer." } },
+        "required": ["message"]
+      }
+    }
+  ],
+  "terminal_tool": {
+    "name": "end_conversation",
+    "arg": null,
+    "description": "End the episode. Freezes it, grades the trial and returns the reward with finished=true. The message is not used: grading reads what happened in the world."
+  }
+}
+```
+
+Two tools come with every environment:
+
+- **`say`**, the speech tool: it sends `{"message": "..."}` to the customer and returns their answer. It's named `say_` when the environment already has a tool called `say`
+- **`end_conversation`**, the terminal tool: it ends the episode, grades it and returns the reward with `finished=true`
+
+In the `openai`, `anthropic` and `mcp` formats, the answer also carries `"format"`, each tool takes that provider's shape (`parameters` for `openai`, `input_schema` for `anthropic`, `inputSchema` for `mcp`), and the terminal tool is listed among the tools as a call with no arguments. For `openai` and `anthropic`, a tool name the provider can't accept is rewritten to a safe one.
+
+Calling `task_tools/`, `prompt/` or `call/` before `create/` answers `400 episode_missing` with `call /create first`. While the sandbox boots they answer `503 session_starting`. Once it serves, these calls pass the sandbox's own answer through.
+
+### Make a move
+
+`POST call/` sends one tool call, or one `say`, into the episode and returns what happened:
+
+```json
+{
+  "name": "issue_refund",
+  "input": { "order_id": "W1029", "amount": 75.0 }
+}
+```
+
+A tool argument that can't be its declared type is refused before anything in the environment changes. Your policy gets it back as a failed tool result carrying the reason, for example `'issue_refund' argument amount must be a number` (or `an integer`, `a boolean`), and the episode is still graded. Strings that read as the type pass, such as `"75.00"`, `"-5"` or `"true"`; for an integer, `"5.0"` and `"1e3"` are refused.
+
+The response streams as `text/event-stream`; when you call `end_conversation` (or the customer ends the conversation), the final event carries `finished: true` and the episode's reward. You can also include an optional `task_id` string in the body as a retry id so re-sending after a dropped connection reconnects to the same call instead of running it twice.
+
+### Keep it alive and end it
+
+| Call | What it does | Response |
+|---|---|---|
+| `POST ping/` | Keeps the RL session alive | `{"status": "ok"}`, or the sandbox's own answer once it serves |
+| `POST delete/` | Ends the current episode. The sandbox stays for the next one | `{"sid": "..."}`, even when there was nothing to end |
+| `POST delete_session/` | Closes the RL session and its sandbox | `{"sid": "..."}` |
+
+An RL session that has ended answers `410`: `session_expired` (`the session expired; open a new one`), `session_cancelled` (the environment was unlocked or deleted mid-session, and the episode is not scored), `release_removed` (the ready release it opened on is no longer offered), or the code it failed with.
+
+### Limits
+
+| Limit | Default | What you see |
+|---|---|---|
+| Idle time | 15 minutes. Any live call, or a `ping/`, resets it | `410 session_expired` |
+| RL session lifetime | 4 hours, whatever the activity (on self-hosted deployments, clamped to `ALK_E2B_MAX_TTL_SECONDS` when lower) | `410 session_expired` |
+| SSE keepalive | 15 seconds. Slow `POST call/` streams emit `: keepalive` comments at event boundaries so idle proxies don't drop the connection | |
+| Live sandboxes per organization | 20 (a deployment may change it). Blind evaluations use at most 8 of these places | `429 rl_session_limit` with `Retry-After: 30` |
+| New RL sessions paused | | `503 rl_admissions_closed` with `New RL sessions are paused; sessions already running continue` |
+| Credits | Your organization's credit limit | `402 out_of_credits` with `Out of credits: <reason> Raise your credit limit to train again` |
+
+## Session records
+
+An RL session's record stays readable after it ends and its sandbox is gone.
+
+- `GET sessions/{session_id}/` returns one record
+- `GET sessions/?env_name=<name>` returns `{"sessions": [...]}`, newest first, at most 100, with the same fields except `moves`
+
+| Field | Meaning |
+|---|---|
+| `session_id` | The RL session id |
+| `task` | The task handle of its episode |
+| `split` | Always `train` for a trainer's RL session |
+| `release` | The environment and scenarios versions it ran on |
+| `reward_version` | How the reward was defined |
+| `status` | `complete`, `step_limit`, `grading_error`, `running`, `not_started` or `cancelled` |
+| `ended` | How the episode ended, from its grading |
+| `reward` | The reward, only when `status` is `complete` or `step_limit`; otherwise `null` |
+| `scored` | `true` when `status` is `complete` or `step_limit` |
+| `grading` | The grading block the trainer received, or `null` |
+| `cancel_reason` | Why it was cancelled, or `null` |
+| `moves` | The moves the episode made (single record only) |
+| `training_run`, `round`, `checkpoint` | Its labels, or `null` |
+| `opened_at`, `finished_at`, `ended_at` | Timestamps, or `null` |
+
+## Path B: runs that call your model
+
+On Path B, Future AGI runs your environment's own agent on train tasks, and the agent calls your model's endpoint for every model call. You start a run, then read its episodes and rewards.
+
+### Start a run
+
+`POST runs/` starts a run on the train split. `split` is not a field.
+
+```bash
+curl -X POST https://api.futureagi.com/simulate/api/rl/v1/runs/ \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY" \
+  -H "Idempotency-Key: returns-round-3" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "env_name": "my-returns-env",
+    "policy": { "base_url": "https://policy.example.com/v1", "api_key": "<model key>", "model": "my-model" },
+    "trials": 4,
+    "training_run": "returns-grpo",
+    "round": 3,
+    "checkpoint": "ckpt-step-400"
+  }'
+```
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `policy` | object | yes | Your model's endpoint: `base_url`, `api_key`, and optionally `url_mode` and `model`. Any other key is refused with `policy is {base_url, api_key, url_mode, model} and nothing else` |
+| `policy.base_url` | string | yes | A public `https://` URL with no credentials or query string |
+| `policy.api_key` | string | yes | The key your endpoint expects. Never returned |
+| `policy.url_mode` | string | no | `header` (default) or `path` |
+| `policy.model` | string | no | The model name your endpoint serves |
+| `env_name` | string | required unless `X-Deployment` is sent | Your locked environment's name |
+| `task_specs` | string[] | no | Train task handles to run. Omit it or send `null` for the whole train split; an empty list is refused |
+| `trials` | integer | no | Runs of each task, `1` to `20` (default `1`) |
+| `parallelism` | integer | no | Episodes at once, `1` to `8`. Default: as many as there are episodes, capped by the deployment's slots and the organization's limit |
+| `lock_id` | string | no | Pins the run to one lock |
+| `release_digest` | string | no | Pins the run to an exact release |
+| `training_run`, `round`, `checkpoint` | string, integer, string | no | Labels for the run's attempts |
+
+A new run answers `201`. A repeat with the same `Idempotency-Key` answers `200` with the first run, which keeps the first run's endpoint. An unknown field answers `400 unknown_field`, a bad label `400 label_invalid`, and any other field that fails validation `400 <field>_invalid` (for example `trials_invalid`).
+
+### Who can start a run
+
+| Refusal | When |
+|---|---|
+| `400 policy_invalid` | `policy.base_url` isn't `https://`, or carries credentials or a query string |
+| `400 policy_endpoint_private` | `policy.base_url must be a public host: your environment reaches only public HTTPS endpoints, never a private network` |
+| `422 policy_agent_not_source` | The environment's agent isn't run from source (a GitHub repository or an uploaded archive) in Future AGI's sandbox, for example a provider-hosted agent or an HTTP endpoint |
+| `422 policy_agent_not_chat`, `422 policy_agent_modality_unknown` | The agent isn't a chat agent |
+| `422 environment_not_runnable` | The environment is a ready catalog one. Runs need an environment you locked |
+| `403 test_split_refused` | `task_specs` names a test task |
+| `503 scheduler_unavailable` | Runs can't be scheduled right now; try again |
+
+### The run object
+
+Every run route returns this object.
+
+```json
+{
+  "run_id": "9f2a1c4e-6d3b-4c11-9a22-7e1a2b3c4d5e",
+  "env_name": "my-returns-env",
+  "split": "train",
+  "task_specs": ["<task handle>", "<task handle>"],
+  "trials": 4,
+  "parallelism": 8,
+  "episodes": 8,
+  "policy": { "base_url": "https://policy.example.com/v1", "model": "my-model" },
+  "state": "running",
+  "training_run": "returns-grpo",
+  "round": 3,
+  "checkpoint": "ckpt-step-400",
+  "cancel_reason": null,
+  "error": null
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `run_id` | The run id |
+| `env_name` | The environment it runs on |
+| `split` | Always `train` |
+| `task_specs` | The task handles it runs |
+| `trials` | Runs of each task |
+| `parallelism` | Episodes at once |
+| `episodes` | Total episodes, tasks times trials |
+| `policy` | Your endpoint's `base_url` and `model`. The key is never returned |
+| `state` | `received`, `queued`, `waiting_for_capacity`, `admitted`, `provisioning`, `running`, `finalizing`, `cleaning_up`, `retry_wait`, `parked`, `completed`, `failed` or `canceled`. Note the spelling `canceled` |
+| `training_run`, `round`, `checkpoint` | Its labels, or `null` |
+| `cancel_reason` | Why it was cancelled, or `null` |
+| `error` | `{"code", "message"}` when the run failed for a reason you can fix, otherwise `null` |
+
+The `error` codes:
+
+| Code | Message |
+|---|---|
+| `policy_not_routed` | `The agent answered without calling the trainer's policy endpoint (0 policy calls recorded). Ensure your agent reads OPENAI_BASE_URL (and OPENAI_API_KEY) rather than hardcoding a provider URL or client` |
+| `trainer_policy_unreachable` | `The agent routed model calls to the trainer's policy endpoint, but every attempted request failed before returning a response. Check that your trainer policy endpoint is reachable and healthy` |
+
+### List runs
+
+`GET runs/?env_name=<name>` returns `{"runs": [...]}`, run objects newest first, at most 100. `env_name` is optional.
+
+### Cancel a run
+
+`POST runs/{run_id}/cancel/` with an empty body stops a run and returns the run object. It's safe to repeat: a run already stopping or finished is returned as it is. A run you cancel gets `cancel_reason` `trainer_cancelled`. Disabling or deleting the API key that started a run also stops the run.
+
+### Read a run's episodes
+
+`GET runs/{run_id}/episodes/` returns the run object with its `episodes` list and paging fields.
+
+| Query parameter | Default | Meaning |
+|---|---|---|
+| `finished` | All episodes | `true` for finished episodes only, `false` for unfinished ones |
+| `limit` | `100` (`50` when `include_tool_calls` is `true`) | Episodes per page, `1` to `500` (capped at `50` when `include_tool_calls` is `true`) |
+| `offset` | `0` | Where the page starts |
+| `include_tool_calls` | `false` | Include the agent's tool calls in each transcript |
+
+The response adds `total` (episodes matching), `has_more`, and `next_offset` (`null` on the last page). Each episode:
+
+```json
+{
+  "episode_id": "3c7d9e2a-1b4f-4a6c-8d0e-5f2a7b9c1d3e",
+  "task_spec": "<task handle>",
+  "trial_index": 1,
+  "attempt_number": 1,
+  "attempt_id": "<attempt id>",
+  "finished": true,
+  "reward": 1.0,
+  "grading": {
+    "graded": true,
+    "status": "passed",
+    "code": null,
+    "detail": null,
+    "reward_definition": "futureagi.reward.v2",
+    "provenance": {
+      "environment": { "name": "my-returns-env", "digest": "<environment digest>" },
+      "suite": { "name": "2026.12.1", "digest": "<scenarios digest>" },
+      "task": "<task handle>",
+      "split": "train"
+    },
+    "observations": { "sub_goals": { "verified_order": true, "refund_issued": true } }
+  },
+  "transcript": [
+    { "role": "user", "content": "I'd like to return my boots." },
+    { "role": "assistant", "content": "Sure, can you share your order number?" }
+  ],
+  "policy_calls": 3
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `episode_id` | The episode id |
+| `task_spec` | The task handle |
+| `trial_index` | Which trial of the task, starting at `1` |
+| `attempt_number`, `attempt_id` | The attempt behind the episode, or `null` |
+| `finished` | `true` once the episode reached an end |
+| `reward` | `1.0`, `0.0`, or `null` when not graded |
+| `grading` | The grading block, or `null` before grading |
+| `grading.code` | Why it wasn't graded, when it wasn't. `policy_not_called` means the episode finished without calling your endpoint, so it isn't graded and `reward` is `null` |
+| `grading.observations.sub_goals` | Each sub-goal's outcome: `true`, `false`, or `null` when undecided. Shown beside the reward, never part of it |
+| `transcript` | The conversation as `{role, content}` lines, with optional `kind` and `tool_calls`. Capped at 200 turns and 128 KB per episode (clipped transcripts end with `{"role": "system", "content": "[truncated]"}`) |
+| `policy_calls` | How many calls reached your endpoint |
+
+An attempt in which the agent made no tool call is graded when Future AGI watched every tool the task declares: rules that need a call fail, so the reward is `0`. It's left ungraded with `evidence_missing` when a tool wasn't watched, tool capture failed, or the agent never answered.
+
+## Finish a training run
+
+Label RL sessions (with the [label headers](#optional-headers)) or Path B runs (with body fields) to group attempts under one training run. When it's done, `POST training_runs/finish/` marks it `finished`, and can start a blind test evaluation of its final checkpoint in the same call.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `training_run` | string | yes | The training run label, 1 to 128 characters |
+| `env_name` | string | no | The environment |
+| `checkpoint` | string | no | The final checkpoint label, up to 128 characters. With `policy`, it defaults to the last checkpoint the run's attempts were labeled with; with neither, the call answers `400 label_invalid` |
+| `trials` | integer | no | Trials per test task for the evaluation, `1` to `3` (default `1`) |
+| `policy` | object | no | `{base_url, api_key, model}`. With it, a `policy_only` blind evaluation starts |
+
+```json
+{ "training_run": "returns-grpo", "state": "finished", "evaluation_id": null }
+```
+
+With `policy`, `evaluation_id` is the evaluation the call started. Without it, `evaluation_id` is the run's most recent evaluation, or `null` when it has none. An unknown training run answers `404 training_run_not_found`. A training run left idle for 24 hours with no recent session, no live session and no active hosted run closes automatically; labeling a new attempt with a finished or idle-closed run's name reopens it. [Train with RL](/docs/environments/guides/train-with-rl#finish-the-training-run) walks through finishing a run and comparing runs.
+
+## Blind test evaluations
+
+A blind test evaluation scores one checkpoint on the environment's whole test split, which the trainer never sees. This section is the field reference; for the walkthrough, see [Score a checkpoint blind](/docs/environments/guides/train-with-rl#score-a-checkpoint-blind).
+
+### Start an evaluation
+
+`POST evaluations/` starts an evaluation.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `checkpoint_id` | string | yes | Your checkpoint label, 1 to 128 characters |
+| `mode` | string | yes | `policy_only`: Future AGI calls your model directly with the environment's tools. `hosted_agent`: your environment's own agent runs, with its model calls sent to your endpoint |
+| `policy` | object | yes | `{base_url, api_key, model}`. `base_url` up to 2048 characters. `model` is required for `policy_only` and must be left out for `hosted_agent`. Any other key is refused |
+| `env_name` | string | required unless `X-Deployment` is sent | The environment |
+| `trials` | integer | no | Trials per test task, `1` to `3` (default `1`) |
+| `agent_prompt` | string | no | A system prompt for `policy_only` only, up to 8000 characters |
+
+Naming tasks or a split (`task_specs`, `tasks`, `task_ids`, `task`, `split` or `splits`) answers `400 evaluation_tasks_fixed`, for example `An evaluation always scores the whole test split, so 'split' is not a field: remove it.`
+
+A new evaluation answers `202`. These answer `200` with an existing evaluation instead:
+
+- A repeat with the same `Idempotency-Key` and the same body. The same key with a different body answers `409 idempotency_key_reused`
+- An evaluation of the same environment and `checkpoint_id` that is pending, running or completed, in either mode
+
+What's available by default:
+
+| Target | `policy_only` | `hosted_agent` |
+|---|---|---|
+| Ready catalog environment | Yes | No |
+| Your own locked environment | Off: `422 evaluation_mode_unavailable` with `policy_only evaluations of your organization's own environments are not enabled yet; ready environments from the catalogue can be evaluated` | Off: `422 evaluation_mode_unavailable` with `hosted_agent evaluations are not enabled yet; use policy_only` |
+
+`hosted_agent`, where a deployment turns it on, needs your own locked environment with an agent run from source.
+
+### The evaluation object
+
+`GET evaluations/{evaluation_id}/` returns the evaluation, and `POST evaluations/` returns the same shape.
+
+| Field | Meaning |
+|---|---|
+| `evaluation_id` | The evaluation id |
+| `env_name`, `checkpoint_id`, `mode` | What was evaluated, and how |
+| `split` | Always `test` |
+| `state` | `pending`, `running`, `completed`, `failed` or `canceled` |
+| `stop_reason` | Why it stopped, or `null`. A `failed` evaluation names its top code here |
+| `trials_per_task`, `test_tasks`, `total` | Trials per task, test tasks, and total trials |
+| `graded`, `ungraded` | Trials graded and not graded so far |
+| `passed`, `failed` | Graded trials that passed and failed. `null` until the evaluation ends |
+| `running`, `waiting` | Trials in progress and queued, for a running `policy_only` evaluation. Always `0` for `hosted_agent` |
+| `ungraded_by` | Ungraded trials by code, such as `{"checkpoint_timeout": 2}` |
+| `per_task` | One row per test task: `{task_id, trials, passed, failed, ungraded}`. `task_id` is an opaque 24-character id, stable across evaluations of the same lock or ready release, never the task's name. Empty until the evaluation ends |
+| `pass_rate` | Passed over graded. Set only when `state` is `completed`, `graded` is above `0`, and at least 90% of trials were graded |
+| `pass_rate_wilson_95` | The 95% Wilson interval `[low, high]` around `pass_rate`, under the same conditions |
+| `coverage_too_low` | `true` when fewer than 90% of trials were graded |
+| `limited_validation` | `true` when the lock has fewer than 4 test tasks (older locks) |
+| `test_exposures` | How many evaluations have put this test split in front of a checkpoint |
+| `reward_definition` | How the reward is defined |
+| `provenance` | Name and digest of the environment version and scenarios version |
+| `created_at`, `ended_at` | Timestamps |
+
+Ungraded codes that come from your side: `checkpoint_unreachable`, `checkpoint_timeout`, `checkpoint_refused`, `checkpoint_bad_output`, `checkpoint_busy`, `checkpoint_unreadable`, `policy_not_called`, `not_graded` and `out_of_credits`. An evaluation with no graded trial, or whose shortfall comes from the platform's side, ends `failed`. An evaluation gives its place under the caps below back only when it failed with no code from your side before your checkpoint saw a test prompt, was a `policy_only` evaluation that failed before any trial started, stopped on `sandbox_isolation_unavailable` or `release_removed` with no code from your side, or failed on `checkpoint_busy` before any test prompt was sent.
+
+| Refusal | When |
+|---|---|
+| `400 policy_model_required` | `policy_only` without `policy.model` |
+| `400 policy_model_not_used` | `hosted_agent` with `policy.model` |
+| `400 agent_prompt_not_used` | `hosted_agent` with `agent_prompt` |
+| `400 evaluation_too_large` | Test tasks times trials is above the limit (1000 per run on Future AGI cloud; 4000 by default on self-hosted deployments) |
+| `409 evaluation_no_test_tasks` | The lock has no test tasks |
+| `429 evaluation_daily_cap` | Your organization started 10 evaluations in the last 24 hours (default). Carries `Retry-After` |
+| `429 evaluation_target_cap` | This environment's test split has been evaluated 50 times by your organization (default). It never frees, so there's no `Retry-After` |
+
+## Training activity reads
+
+These reads power the **RL training** screens in the dashboard and show training activity on one environment or across a workspace. They take a signed-in person or that person's own API key; an `rl_trainer` key is refused. List routes are paged with `page` and `page_size` (`1` to `200`).
+
+| Method | Path | What it returns |
+|---|---|---|
+| GET | `/simulate/api/rl-access/{environment_id}/` | `environment_id`, `locked`, `surface`, `rl_available` (`false` means trainer sessions can't run, for voice, CUA, unlocked or built-lock bundle refusals; `true` can still be refused at session start; does not gate hosted runs), `reason` (why unavailable, such as `This environment has no active lock; lock it to train on it` when unlocked), `trainer_key` (active masked `rl_trainer` key `{id, name, api_key, scope, created_at, expires_at}` or `null`), `sessions`, and `lock`: `id`, `label`, `locked_at`, `stale`, `changed_at`, `train_tasks`, `test_tasks`, `servable_train_tasks`, `unserved_count`, `served_to_trainers`, `env_name`, `model_env_name`, `base_url`, `reward_version` (or `null` when not locked) |
+| GET | `/simulate/api/rl-access/ready/{suite_release_id}/` | `suite_release_id`, `ready`, `release`, `train_tasks`, `test_tasks`, `env_name`, `base_url`, `reward_version`, `sessions` |
+| GET | `/simulate/api/rl-ui/workspace/runs/` | Runs of every built environment in the workspace, newest first (environments with no run yet appear with `run: null`) |
+| GET | `/simulate/api/rl-ui/{environment_id}/locks/` | Every lock the environment has had, active or earlier, newest first, with `id`, `label`, `locked_at`, `unlocked_at`, `stale` and `changed_at` |
+| GET | `/simulate/api/rl-ui/{environment_id}/attempts/` | Attempts, filtered by `run`, `checkpoint`, `scenario` or `result` |
+| GET | `/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/` | One attempt, with `has_log` |
+| GET | `/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/log/` | The attempt's log |
+| GET | `/simulate/api/rl-ui/{environment_id}/runs/`, `runs/{run_ref}/`, `runs/{run_ref}/logs/` | Runs on the environment (filterable by `lock=<lock_id>`), one run, and its logs |
+| GET, POST | `/simulate/api/rl-ui/{environment_id}/held-out/` | List blind test evaluations, or start one |
+| GET | `/simulate/api/rl-ui/{environment_id}/held-out/{evaluation_id}/` | One blind test evaluation |
+| GET | `/simulate/api/rl-ui/{environment_id}/support/`, `scenarios/`, `pass-rules/`, `compare/` | The rest of the environment's RL view |
+
+Every per-environment `rl-ui` route except `workspace/runs/` and `locks/` is also served for a ready environment under `/simulate/api/rl-ui/ready/{suite_release_id}/`.
+
+An attempt's log reads:
+
+```json
+{
+  "lines": [
+    { "at": "14:02:07.381", "level": "info", "text": "episode started" }
+  ],
+  "truncated": false
+}
+```
+
+A Path B attempt's log comes from its run's own log lines: the attempt shows `has_log: true`, `at` is the time of day as `HH:MM:SS.mmm`, and `truncated` is `true` when the log was cut. Starting a held-out evaluation from a cancelled run answers `409 run_cancelled`.
+
+## Errors
+
+Every refusal on the trainer routes has the same body, with `retryable` saying whether the same call can succeed later:
+
+```json
+{ "error": "test_split_refused", "message": "The test split is held out: a trainer may list and open train tasks only.", "retryable": false }
+```
+
+A few refusals add fields beside these three; an expired key also carries `"code": "api_key_expired"`. Once an RL session's sandbox serves, `ping/`, `task_tools/`, `prompt/` and `call/` pass the sandbox's own answer through. The `{"code", "message"}` shape appears only as a failed run's [`error` field](#the-run-object), not as a response body. The tables quote each message without its final period.
+
+| Status | Code | Area | Meaning |
+|---|---|---|---|
+| `401` | `not_authenticated` | Keys | No key sent. `Send your trainer key in the X-Api-Key and X-Secret-Key headers` |
+| `401` | `authentication_failed` | Keys | The key pair isn't accepted: wrong key or secret, a key or secret missing (`X-API-Key must be <api key>:<secret key>`), a disabled key, or a key type that can't call the API. The message names which |
+| `401` | `api_key_expired` | Keys | The key has expired |
+| `403` | `rl_trainer_route_refused` | Keys | An `rl_trainer` key called a non-RL route. `An RL trainer key cannot make this call` |
+| `400` | `invalid_lock_id` | Environments | `X-Lock-Id` isn't a UUID |
+| `404` | `environment_not_found` | Environments | No environment by that name for this key |
+| `409` | `environment_ambiguous` | Environments | Two of your environments share the name |
+| `409` | `lock_mismatch` | Environments | The environment isn't on the pinned lock or release |
+| `410` | `environment_unlocked` | Environments | `The environment {name} was unlocked; lock it again to train on it` |
+| `422` | `environment_not_chat` | Environments | A voice environment. RL episodes are chat only |
+| `400` | `invalid_split` | Path A | A split other than `train` or `test` |
+| `400` | `invalid_index` | Path A | `index` is out of range |
+| `400` | `invalid_range` | Path A | `start` or `stop` isn't a non-negative integer |
+| `400` | `label_invalid` | Path A, Path B | A training run, round or checkpoint label is invalid |
+| `400` | `unknown_task` | Path A | The task handle isn't the environment's |
+| `400` | `environment_mismatch` | Path A | `env_name` names another environment than the RL session's |
+| `400` | `invalid_tool_format` | Path A | `format` isn't `ors`, `openai`, `anthropic` or `mcp` |
+| `400` | `episode_missing` | Path A | An episode call before `create/`. `call /create first` |
+| `402` | `out_of_credits` | Path A, Path B, Evaluations | `Out of credits: <reason> Raise your credit limit to train again` |
+| `403` | `test_split_refused` | Path A, Path B | A test task or the test split was asked for, including a test task in a run's `task_specs`. `The test split is held out: a trainer may list and open train tasks only` |
+| `409` | `task_unservable` | Path A | The sandbox can't serve the task |
+| `410` | `session_expired` | Path A | The RL session ended. `the session expired; open a new one` |
+| `410` | `session_cancelled` | Path A | The environment was unlocked or deleted mid-session. Not scored |
+| `410` | `release_removed` | Path A | The ready release the RL session opened on was removed. `The environment this session trained on is no longer offered; open a new session` |
+| `429` | `rl_session_limit` | Path A | Your organization's live sandboxes are full. `Retry-After: 30` |
+| `503` | `session_starting` | Path A | The sandbox is booting. `Retry-After: 5`, `X-Backend-State: starting` |
+| `503` | `rl_admissions_closed` | Path A, Evaluations | `New RL sessions are paused; sessions already running continue` |
+| `400` | `unknown_field` | Path B, Evaluations | The body has a field the route doesn't take |
+| `400` | `<field>_invalid` | Path B, Evaluations | A field failed validation, for example `trials_invalid` |
+| `400` | `policy_invalid` | Path B, Evaluations, Training runs | `policy.base_url` isn't `https://`, or carries credentials or a query string |
+| `400` | `policy_endpoint_private` | Path B, Evaluations, Training runs | `policy.base_url must be a public host: your environment reaches only public HTTPS endpoints, never a private network` |
+| `404` | `run_not_found` | Path B | No such run for this key |
+| `422` | `policy_agent_not_source` | Path B | The agent isn't run from source in Future AGI's sandbox |
+| `422` | `policy_agent_not_chat` | Path B | The agent isn't a chat agent |
+| `422` | `policy_agent_modality_unknown` | Path B | The agent's modality isn't known |
+| `422` | `environment_not_runnable` | Path B | A ready catalog environment. Runs need an environment you locked |
+| `503` | `scheduler_unavailable` | Path B | Runs can't be scheduled right now |
+| `404` | `training_run_not_found` | Training runs | No training run by that label |
+| `400` | `evaluation_tasks_fixed` | Evaluations | `An evaluation always scores the whole test split, so 'X' is not a field: remove it` |
+| `400` | `policy_model_required` | Evaluations | `policy.model is required for policy_only: the model name your endpoint serves` |
+| `400` | `policy_model_not_used` | Evaluations | `policy.model is not used for hosted_agent: your agent names its own model` |
+| `400` | `agent_prompt_not_used` | Evaluations | `agent_prompt is for policy_only; a hosted agent uses its own prompt` |
+| `400` | `evaluation_too_large` | Evaluations | Test tasks times trials is above the limit |
+| `409` | `idempotency_key_reused` | Evaluations | `This Idempotency-Key was used for a different request` |
+| `409` | `evaluation_no_test_tasks` | Evaluations | `This environment's lock has no test tasks to evaluate on` |
+| `422` | `evaluation_mode_unavailable` | Evaluations | The mode isn't turned on for this target |
+| `429` | `evaluation_daily_cap` | Evaluations | The daily cap is reached. Carries `Retry-After` |
+| `429` | `evaluation_target_cap` | Evaluations | The per-environment cap is reached. No `Retry-After` |
+| `409` | `run_cancelled` | Training activity reads | A held-out evaluation was asked for a cancelled run |
+
+## Dive deeper
+
+<CardGroup cols={3}>
+  <Card title="Train with RL" icon="play" href="/docs/environments/guides/train-with-rl">
+    A training run from trainer key to blind score and compared results
+  </Card>
+  <Card title="RL trainer SDK" icon="code" href="/docs/sdk/agent-learning-kit/rl-trainer-sdk">
+    Call these routes from Python, with episodes, runs and evaluations built in
+  </Card>
+  <Card title="CLI: RL" icon="play" href="/docs/cli/rl">
+    Check access, run episodes and score checkpoints from the terminal
+  </Card>
+</CardGroup>
