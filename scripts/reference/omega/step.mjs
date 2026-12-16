@@ -206,7 +206,7 @@ export function sanitizeOmegaShard(shard, { registry = null } = {}) {
     }
   }
 
-  // 1b) Normalize CLI login OAuth copy cleanly without version-pinned restrictions or denied tier names
+  // 1b) Normalize CLI login OAuth provider list cleanly without version-pinned restrictions or tier names
   if (pkg?.id === 'cli:omega') {
     for (const sym of clone.symbols ?? []) {
       if (sym.id === 'cli:omega/login/login') {

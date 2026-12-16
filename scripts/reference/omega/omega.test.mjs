@@ -337,7 +337,7 @@ test('sanitizeOmegaShard replaces stale not-on-npm README boilerplate on publish
   assert.match(unpub.package.readme.markdown, /not published to npm yet/);
 });
 
-test('sanitizeOmegaShard scrubs withdrawn Claude Pro/Max OAuth prose in cli:omega/login/login', async () => {
+test('sanitizeOmegaShard normalizes the OAuth provider list in cli:omega/login/login', async () => {
   const { deniedTextIn } = await import('../lib/denied-text.mjs');
   const out = sanitizeOmegaShard({
     package: { id: 'cli:omega', language: 'cli', name: 'omega' },
