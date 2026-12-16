@@ -44,7 +44,7 @@ curl https://api.futureagi.com/simulate/api/rl/v1/check_key/ \
 
 ### Make an `rl_trainer` key
 
-Create the key over the API. No dashboard control makes this key type today.
+Create the key from the dashboard (**Run simulation → Run from code → Train externally** or the **RL training** setup drawer) or over the API:
 
 ```bash
 curl -X POST https://api.futureagi.com/accounts/key/generate_secret_key/ \
@@ -296,6 +296,8 @@ Calling `task_tools/`, `prompt/` or `call/` before `create/` answers `400 episod
 
 A tool argument that can't be its declared type is refused before anything in the environment changes. Your policy gets it back as a failed tool result carrying the reason, for example `'issue_refund' argument amount must be a number` (or `an integer`, `a boolean`), and the episode is still graded. Strings that read as the type pass, such as `"75.00"`, `"-5"` or `"true"`; for an integer, `"5.0"` and `"1e3"` are refused.
 
+The response streams as `text/event-stream`; when you call `end_conversation` (or the customer ends the conversation), the final event carries `finished: true` and the episode's reward. You can also include an optional `task_id` string in the body as a retry id so re-sending after a dropped connection reconnects to the same call instead of running it twice.
+
 ### Keep it alive and end it
 
 | Call | What it does | Response |
@@ -311,7 +313,8 @@ An RL session that has ended answers `410`: `session_expired` (`the session expi
 | Limit | Default | What you see |
 |---|---|---|
 | Idle time | 15 minutes. Any live call, or a `ping/`, resets it | `410 session_expired` |
-| RL session lifetime | 4 hours, whatever the activity | `410 session_expired` |
+| RL session lifetime | 4 hours, clamped to the deployment's `ALK_E2B_MAX_TTL_SECONDS` cap when lower, whatever the activity | `410 session_expired` |
+| SSE keepalive | 15 seconds. Slow `POST call/` streams emit `: keepalive` comments at event boundaries so idle proxies don't drop the connection | |
 | Live sandboxes per organization | 20 (a deployment may change it). Blind evaluations use at most 8 of these places | `429 rl_session_limit` with `Retry-After: 30` |
 | New RL sessions paused | | `503 rl_admissions_closed` with `New RL sessions are paused; sessions already running continue` |
 | Credits | Your organization's credit limit | `402 out_of_credits` with `Out of credits: <reason> Raise your credit limit to train again` |
@@ -453,7 +456,7 @@ The `error` codes:
 | Query parameter | Default | Meaning |
 |---|---|---|
 | `finished` | All episodes | `true` for finished episodes only, `false` for unfinished ones |
-| `limit` | `100` | Episodes per page, `1` to `500` |
+| `limit` | `100` (`50` when `include_tool_calls` is `true`) | Episodes per page, `1` to `500` (capped at `50` when `include_tool_calls` is `true`) |
 | `offset` | `0` | Where the page starts |
 | `include_tool_calls` | `false` | Include the agent's tool calls in each transcript |
 
@@ -501,7 +504,7 @@ The response adds `total` (episodes matching), `has_more`, and `next_offset` (`n
 | `grading` | The grading block, or `null` before grading |
 | `grading.code` | Why it wasn't graded, when it wasn't. `policy_not_called` means the episode finished without calling your endpoint, so it isn't graded and `reward` is `null` |
 | `grading.observations.sub_goals` | Each sub-goal's outcome: `true`, `false`, or `null` when undecided. Shown beside the reward, never part of it |
-| `transcript` | The conversation as `{role, content}` lines, with optional `kind` and `tool_calls` |
+| `transcript` | The conversation as `{role, content}` lines, with optional `kind` and `tool_calls`. Capped at 200 turns and 128 KB per episode (clipped transcripts end with `{"role": "system", "content": "[truncated]"}`) |
 | `policy_calls` | How many calls reached your endpoint |
 
 An attempt in which the agent made no tool call is graded when Future AGI watched every tool the task declares: rules that need a call fail, so the reward is `0`. It's left ungraded with `evidence_missing` when a tool wasn't watched, tool capture failed, or the agent never answered.
@@ -516,17 +519,18 @@ Label RL sessions (with the [label headers](#optional-headers)) or Path B runs (
 | `env_name` | string | no | The environment |
 | `checkpoint` | string | no | The final checkpoint label, up to 128 characters. With `policy`, it defaults to the last checkpoint the run's attempts were labeled with; with neither, the call answers `400 label_invalid` |
 | `trials` | integer | no | Trials per test task for the evaluation, `1` to `3` (default `1`) |
+| `state` | string | no | `finished` (default) or `cancelled` |
 | `policy` | object | no | `{base_url, api_key, model}`. With it, a `policy_only` blind evaluation starts |
 
 ```json
 { "training_run": "returns-grpo", "state": "finished", "evaluation_id": null }
 ```
 
-With `policy`, `evaluation_id` is the evaluation the call started. Without it, `evaluation_id` is the run's most recent evaluation, or `null` when it has none. An unknown training run answers `404 training_run_not_found`. [Train with RL](/docs/environments/guides/train-with-rl#finish-the-training-run) walks through finishing a run and comparing runs.
+With `policy`, `evaluation_id` is the evaluation the call started. Without it, `evaluation_id` is the run's most recent evaluation, or `null` when it has none. An unknown training run answers `404 training_run_not_found`. A training run left idle for 24 hours with no recent session, no live session and no active hosted run closes automatically; labeling a new attempt with its name reopens it. [Train with RL](/docs/environments/guides/train-with-rl#finish-the-training-run) walks through finishing a run and comparing runs.
 
 ## Blind test evaluations
 
-A blind test evaluation scores one checkpoint on the environment's whole test split, which the trainer never sees. This section is the field reference; for the walkthrough, see [Blind test evaluations](/docs/environments/guides/blind-test-evaluations).
+A blind test evaluation scores one checkpoint on the environment's whole test split, which the trainer never sees. This section is the field reference; for the walkthrough, see [Score a checkpoint blind](/docs/environments/guides/train-with-rl#score-a-checkpoint-blind).
 
 ### Start an evaluation
 
@@ -597,16 +601,18 @@ Ungraded codes that come from your side: `checkpoint_unreachable`, `checkpoint_t
 
 ## Training activity reads
 
-These reads show training activity on one environment. They take a signed-in person or that person's own API key; an `rl_trainer` key is refused. They're paged with `page` and `page_size` (`1` to `200`). No dashboard screen shows them yet.
+These reads power the **RL training** screens in the dashboard and show training activity on one environment or across a workspace. They take a signed-in person or that person's own API key; an `rl_trainer` key is refused. List routes are paged with `page` and `page_size` (`1` to `200`).
 
 | Method | Path | What it returns |
 |---|---|---|
-| GET | `/simulate/api/rl-access/{environment_id}/` | `environment_id`, `locked`, `surface`, `sessions`, and `lock`: `label`, `train_tasks`, `test_tasks`, `servable_train_tasks`, `unserved_count`, `served_to_trainers`, `env_name`, `model_env_name`, `base_url`, `reward_version` (or `null` when not locked) |
+| GET | `/simulate/api/rl-access/{environment_id}/` | `environment_id`, `locked`, `surface`, `rl_available`, `reason` (when unavailable, such as a voice environment), `trainer_key` (active masked `rl_trainer` key `{id, name, api_key, scope, created_at, expires_at}` or `null`), `sessions`, and `lock`: `id`, `label`, `locked_at`, `stale`, `changed_at`, `train_tasks`, `test_tasks`, `servable_train_tasks`, `unserved_count`, `served_to_trainers`, `env_name`, `model_env_name`, `base_url`, `reward_version` (or `null` when not locked) |
 | GET | `/simulate/api/rl-access/ready/{suite_release_id}/` | `suite_release_id`, `ready`, `release`, `train_tasks`, `test_tasks`, `env_name`, `base_url`, `reward_version`, `sessions` |
+| GET | `/simulate/api/rl-ui/workspace/runs/` | Runs of every built environment in the workspace, newest first (environments with no run yet appear with `run: null`) |
+| GET | `/simulate/api/rl-ui/{environment_id}/locks/` | Every lock the environment has had, active or earlier, newest first, with `id`, `label`, `locked_at`, `unlocked_at`, `stale` and `changed_at` |
 | GET | `/simulate/api/rl-ui/{environment_id}/attempts/` | Attempts, filtered by `run`, `checkpoint`, `scenario` or `result` |
 | GET | `/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/` | One attempt, with `has_log` |
 | GET | `/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/log/` | The attempt's log |
-| GET | `/simulate/api/rl-ui/{environment_id}/runs/`, `runs/{run_ref}/`, `runs/{run_ref}/logs/` | Runs on the environment, one run, and its logs |
+| GET | `/simulate/api/rl-ui/{environment_id}/runs/`, `runs/{run_ref}/`, `runs/{run_ref}/logs/` | Runs on the environment (filterable by `lock=<lock_id>`), one run, and its logs |
 | GET, POST | `/simulate/api/rl-ui/{environment_id}/held-out/` | List blind test evaluations, or start one |
 | GET | `/simulate/api/rl-ui/{environment_id}/held-out/{evaluation_id}/` | One blind test evaluation |
 | GET | `/simulate/api/rl-ui/{environment_id}/support/`, `scenarios/`, `pass-rules/`, `compare/` | The rest of the environment's RL view |
@@ -692,12 +698,12 @@ A few refusals add fields beside these three; an expired key also carries `"code
 
 <CardGroup cols={3}>
   <Card title="Train with RL" icon="play" href="/docs/environments/guides/train-with-rl">
-    A training run from trainer key to compared results, step by step
-  </Card>
-  <Card title="Blind test evaluations" icon="flask" href="/docs/environments/guides/blind-test-evaluations">
-    Score a checkpoint on the held-out test split, step by step
+    A training run from trainer key to blind score and compared results
   </Card>
   <Card title="RL trainer SDK" icon="code" href="/docs/sdk/agent-learning-kit/rl-trainer-sdk">
     Call these routes from Python, with episodes, runs and evaluations built in
+  </Card>
+  <Card title="CLI: RL" icon="play" href="/docs/cli/rl">
+    Check access, run episodes and score checkpoints from the terminal
   </Card>
 </CardGroup>

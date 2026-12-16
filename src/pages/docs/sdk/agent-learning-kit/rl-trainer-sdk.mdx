@@ -11,7 +11,7 @@ The RL trainer SDK in `agent-learning-kit` connects your reinforcement learning 
 
 <Prerequisites>
 - A **locked environment** of your own (see [Lock versions](/docs/environments/guides/lock-versions)) or a [ready environment](/docs/environments/concepts/ready-environments) from the catalog, named `<environment>@<release>` such as `retail@retail_base`. A lock freezes the environment and splits its tasks into a **train split** you train on and a **test split** that stays hidden for scoring
-- An API key and secret key: either an `rl_trainer` key or your organization's own API key. An `rl_trainer` key is made through the API (see the [RL API](/docs/environments/reference/rl-api)); there is no dashboard control for it yet
+- An API key and secret key: either an `rl_trainer` key (minted from **Run from code → Train externally**, the **RL training** setup drawer, or the [RL API](/docs/environments/reference/rl-api)) or your organization's own API key
 </Prerequisites>
 
 ## Install the SDK and set your keys
@@ -181,9 +181,9 @@ An ungraded episode is dropped from the update, never trained as `0.0`. A `0.0` 
 
 ### Keepalive, time limits and ambiguous actions
 
-- **Keepalive**: if your model thinks for a long time, the SDK pings the RL session after 240 seconds with no call (`keepalive_seconds=240.0`), on a thread of its own. Pass `keepalive_seconds=None` to turn it off; zero or a negative value raises `ValueError`
+- **Keepalive**: if your model thinks for a long time, the SDK pings the RL session after 240 seconds with no call (`keepalive_seconds=240.0`), on a thread of its own. Pass `keepalive_seconds=None` to turn it off; zero or a negative value raises `ValueError`. On slow tool or grading streams, the server also emits `: keepalive` SSE comments every 15 seconds so proxies don't drop the connection
 - **Idle limit**: an RL session with no call and no ping for 15 minutes ends
-- **Hard cap**: an RL session lasts at most 4 hours from creation. Pings don't extend it; past it, a call raises `TrainerError` with the service's code
+- **Hard cap**: an RL session lasts at most 4 hours from creation (clamped to the deployment's `ALK_E2B_MAX_TTL_SECONDS` cap when lower). Pings don't extend it; past it, a call raises `TrainerError` with the service's code
 - **Call timeouts**: 60 seconds per call and 660 seconds to open the episode (`create_timeout=660.0`). While the environment is still starting, or your organization is at its RL session limit, the SDK waits for up to 16 minutes and then raises `TrainerError` (code `rl_session_limit` for the limit)
 
 If the connection drops while a tool that changes the world is running, the SDK re-sends that same action once under its own id, so it runs exactly once. If the outcome still can't be known, it raises `ActionAmbiguous`. Drop that episode: never retry the action on a new id (a refund could happen twice) and never score it `0.0`.
@@ -264,7 +264,7 @@ trainer.train()
 
 TRL opens every rollout of a generation batch before it scores any, so each holds a live RL session at once. Keep the generation batch per process (`per_device_train_batch_size` times `steps_per_generation`) at or below `max_concurrent_sessions` (default 12), and the total across all processes at or below 12. Past the cap, opening an episode raises `TrainerError` with code `max_concurrent_sessions_exceeded` instead of waiting. An ungraded episode returns `None` as its reward, which TRL keeps out of its group's statistics, so don't add a second reward function that returns a number for every row. `Env.trainer_kwargs()` always raises; pass `environment_factory=Env` as shown.
 
-`environment_factory` also takes `max_concurrent_sessions`, `reward_fn` (a function from `EpisodeResult` to a training reward), `tools` and the episode options such as `base_url`.
+`environment_factory` also takes `max_concurrent_sessions`, `reward_fn` (a function from `EpisodeResult` to a training reward), `tools` and the episode options such as `base_url`. Pass `callbacks=[FutureAGILabels("returns-grpo", checkpoint_prefix="returns-grpo")]` to label each step's attempts with `training_run`, `round` and `checkpoint` automatically.
 
 ### veRL
 
@@ -349,7 +349,7 @@ An attempt where the agent made no tool call is graded (reward `0.0`, status `fa
 
 ### Train TRL on Path B rollouts
 
-To train TRL on the exact tokens your model produced during Path B runs, run a `PolicyCaptureProxy` in front of your model server and pass `make_path_b_rollout_func(ENV, proxy=proxy, ...)` to the trainer. Each batch starts a Path B run through the proxy and turns its attempts into training rows; missing, ungraded or uncaptured attempts become one-token pad rows with `reward=None`. The returned function exposes `.run_ids`, `.last_run_id` and `.set_labels()`.
+To train TRL on the exact tokens your model produced during Path B runs, run a `PolicyCaptureProxy` in front of your model server and pass `path_b_rollout_func(ENV, proxy, ...)` from `fi.alk.trainer_adapters.trl` (which wraps `make_path_b_rollout_func`) to the trainer. Each batch starts a Path B run through the proxy and turns its attempts into training rows; missing, ungraded or uncaptured attempts become one-token pad rows with `reward=None`. The returned function exposes `.run_ids`, `.last_run_id` and `.set_labels()`.
 
 Every request to the proxy needs `Authorization: Bearer <inbound_api_key>`; without it the proxy answers 401 `{"error":{"code":"unauthorized","message":"missing or invalid bearer token"}}`. If you don't pass `inbound_api_key`, the proxy makes a random one. The older `auth_token` argument is gone.
 
@@ -365,7 +365,7 @@ from fi.alk import trainer
 trainer.finish_training_run("my-returns-env", "returns-grpo", checkpoint="ckpt-step-400")
 ```
 
-Pass all three of `policy_base_url`, `policy_api_key` and `policy_model` (or none, otherwise `ValueError`) to also start a `policy_only` blind evaluation of that checkpoint. The same availability rule as `start_evaluation` applies: on your own locked environment that evaluation is refused with `evaluation_mode_unavailable` until it is enabled.
+Pass all three of `policy_base_url`, `policy_api_key` and `policy_model` (or none, otherwise `ValueError`) to also start a `policy_only` blind evaluation of that checkpoint. The same availability rule as `start_evaluation` applies: on your own locked environment that evaluation is refused with `evaluation_mode_unavailable` until it is enabled. A training run left idle for 24 hours with no recent session, no live session and no active hosted run closes automatically; labeling a new attempt with its name reopens it.
 
 To score a checkpoint on the hidden test split, start a blind evaluation and wait for it. You get counts and a pass rate back, never a test task:
 
@@ -387,7 +387,7 @@ result = trainer.wait_for_evaluation(ev["evaluation_id"], timeout=7200)
 print(result["pass_rate"], result["pass_rate_wilson_95"], result["graded"], result["total"])
 ```
 
-`policy_only` calls your model directly with the environment's tools and needs `policy_model`; `hosted_agent` runs your environment's own agent against your endpoint. Today `policy_only` works on ready catalog environments; `hosted_agent`, and `policy_only` on your organization's own environments, are not enabled yet. `wait_for_evaluation` raises `RuntimeError` unless the evaluation ends `completed`, and warns when some attempts could not reach your model (`checkpoint_unreachable`), so keep your endpoint up until it completes. `evaluation(evaluation_id)` reads it once without waiting. How to read the result is in [Blind test evaluations](/docs/environments/guides/blind-test-evaluations).
+`policy_only` calls your model directly with the environment's tools and needs `policy_model`; `hosted_agent` runs your environment's own agent against your endpoint. Today `policy_only` works on ready catalog environments; `hosted_agent`, and `policy_only` on your organization's own environments, are not enabled yet. `wait_for_evaluation` raises `RuntimeError` unless the evaluation ends `completed`, and warns when some attempts could not reach your model (`checkpoint_unreachable`), so keep your endpoint up until it completes. `evaluation(evaluation_id)` reads it once without waiting. How to read the result is in [Score a checkpoint blind](/docs/environments/guides/train-with-rl#score-a-checkpoint-blind).
 
 ## Use alk rl from the terminal
 
@@ -445,12 +445,12 @@ Other messages you may see:
 
 <CardGroup cols={3}>
   <Card title="Train with RL" icon="play" href="/docs/environments/guides/train-with-rl">
-    The whole training run, from trainer key to compared results
-  </Card>
-  <Card title="Blind test evaluations" icon="scale-balanced" href="/docs/environments/guides/blind-test-evaluations">
-    Score a checkpoint on the hidden test split and read the pass rate
+    The whole training run, from trainer key to blind score and compared results
   </Card>
   <Card title="RL API" icon="code" href="/docs/environments/reference/rl-api">
     Every RL route, field and error code behind this SDK
+  </Card>
+  <Card title="CLI: RL" icon="play" href="/docs/cli/rl">
+    Check access, run episodes and score checkpoints from the terminal
   </Card>
 </CardGroup>

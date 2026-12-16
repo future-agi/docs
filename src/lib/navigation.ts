@@ -983,7 +983,6 @@ export const tabNavigation: NavTab[] = [
               { title: 'Check run readiness', href: '/docs/environments/guides/check-run-readiness' },
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
               { title: 'Train with RL', href: '/docs/environments/guides/train-with-rl' },
-              { title: 'Blind test evaluations', href: '/docs/environments/guides/blind-test-evaluations' },
               { title: 'Run outbound calls and voicemail cases', href: '/docs/environments/guides/outbound-voice' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
               { title: 'Compare runs', href: '/docs/environments/guides/compare-runs' },
