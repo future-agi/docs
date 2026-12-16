@@ -11,7 +11,9 @@ import { viteDocsTransform } from './src/plugins/vite-docs-transform.mjs';
 import { redirectMap } from './src/lib/redirects.ts';
 import { isHiddenRoute } from './src/lib/hidden-routes.mjs';
 import { rehypeHiddenLinks } from './src/plugins/rehype-hidden-links.mjs';
+import { isExcludedRoute } from './src/lib/excluded-routes.mjs';
 import { excludeRoutes } from './src/plugins/exclude-routes.mjs';
+import { flatHtmlRedirects } from './src/plugins/flat-html-redirects.mjs';
 import { isZeroWeightBodyRoute, routeFromPagesFile } from './src/lib/search-config.mjs';
 
 /**
@@ -128,6 +130,7 @@ export default defineConfig({
     // HTML string instead of one JSX call per element and per Shiki token. This
     // takes the build's live heap from about 8 GB to about 1.2 GB.
     mdx({ optimize: true, rehypePlugins: [rehypeTableAlignToStyle, rehypeHiddenLinks, rehypePagefindWeights] }),
+    flatHtmlRedirects({ redirectMap, site: 'https://docs.futureagi.com', isExcludedRoute }),
     sitemap({
       // /reference/-/… are fragments the reference pages load (widgets, nav), not pages.
       // Reference listing pages 2..N (…/-/all/2, …/-/<topic>/2, <module>/-/2) are noindex.
