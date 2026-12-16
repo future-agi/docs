@@ -1,0 +1,529 @@
+---
+title: "Train with RL"
+description: "Train your own model on a locked environment with reinforcement learning, from a trainer key to a blind score and compared runs"
+---
+
+Once an environment is [locked](/docs/environments/guides/lock-versions), with its train and test splits shown in [Run a split](/docs/environments/guides/run-a-split), you can train your own model on it with reinforcement learning (RL). Locking freezes the environment and splits its servable scenarios (leaving out failed or unservable ones) into a train split and a held-out test split; if you later edit the environment or its scenarios, the active lock is marked stale until you lock again, while earlier locks and their runs stay readable. A ready environment from the catalog comes locked already, so with one you can start here. Future AGI plays each attempt in the environment and grades it; you serve the model and run the training on your own GPU. This guide takes one training run from start to finish. [Understanding RL training](/docs/environments/concepts/understanding-rl-training) explains the ideas behind each step.
+
+- Set up once: [get a trainer key](#get-a-trainer-key), [install the SDK](#install-the-trainer-sdk) and [serve your model](#serve-your-model)
+- Train: [name the training run](#name-the-training-run), train on [Path A](#train-on-path-a) or [Path B](#train-on-path-b), and [read the rewards](#read-the-rewards)
+- Score and compare: [score a checkpoint blind](#score-a-checkpoint-blind), [finish the run](#finish-the-training-run), then [compare runs](#compare-runs-and-read-the-results)
+
+<Note>
+You need:
+
+- **An environment a trainer can reach**: one you locked yourself, such as `my-returns-env`, or a ready environment from the catalog, such as `retail@retail_base`
+- **A machine with a GPU** for training, with Python 3.11 or later
+- **A public `https://` address** where Future AGI can reach your model for the blind test score
+</Note>
+
+Pick a path before you start:
+
+| | Path A: your trainer drives each attempt | Path B: Future AGI runs your agent |
+|---|---|---|
+| You train | A model, called directly with the environment's tools | The model inside an agent you already have |
+| Environments | Ready ones from the catalog, and your own locked ones | Only one you locked yourself, built from your chat agent's source code |
+| Blind test score | On ready environments today | Not available yet |
+
+<Mermaid chart={`flowchart LR
+    accTitle: The steps of one training run
+    accDescr: Get a trainer key and serve your model. Name the training run, train on Path A or Path B, finish the run, score the final checkpoint blind on the test split, then compare runs.
+    K["Get a key<br/>serve your model"] --> S["Name the<br/>training run"]
+    S --> E["Train<br/>Path A or Path B"]
+    E --> F["Finish the run"]
+    F --> B["Score the checkpoint<br/>blind"]
+    B --> C["Compare runs"]
+`} />
+
+## Get a trainer key
+
+A trainer signs in with an `rl_trainer` key, a key that works only on RL routes, or with your own API key. Browser sign-ins aren't accepted.
+
+In the dashboard, open your locked environment and go to **Run simulation → Run from code → Train externally** (or click **Open RL training** to open the **RL training** setup drawer) to view the environment's lock status, train and test counts, Open Reward base URL, deployment name, and mint a scoped `rl_trainer` key in one click.
+
+<img src="/images/docs/environments/guides/train-with-rl/train-externally-drawer.png" alt="The Run from code drawer on the Train externally tab showing the Open Reward base URL, environment deployment name, Mint RL trainer key button, and Python client example" style={{ borderRadius: '5px' }} />
+
+*Mint a scoped `rl_trainer` key from Run simulation → Run from code → Train externally*
+
+To mint a key from the terminal instead, call the key endpoint with your own API key and secret key from **Build → Keys**:
+
+```bash
+curl -sS -X POST "https://api.futureagi.com/accounts/key/generate_secret_key/" \
+  -H "Content-Type: application/json" \
+  -H "X-Api-Key: $YOUR_API_KEY" \
+  -H "X-Secret-Key: $YOUR_SECRET_KEY" \
+  -d '{"key_name": "returns-trainer", "type": "rl_trainer", "simulation_environment_id": "<environment id>"}'
+```
+
+The answer carries the new key's `api_key` and `secret_key`; the next step sets them as `FI_API_KEY` and `FI_SECRET_KEY`. `simulation_environment_id` is optional. With it, the key works on that one environment only, and ready environments from the catalog aren't listed for it. The environment ID is the one in the environment's dashboard URL, `/dashboard/simulate/environments/<environment_id>`.
+
+## Install the trainer SDK
+
+The examples on this page train with **TRL**, Hugging Face's library for training language models with reinforcement learning. On the GPU machine, install the SDK with its TRL extra, plus the libraries the examples use:
+
+```bash
+pip install "agent-learning-kit[trainer-trl]>=0.3.9"
+pip install "trl[vllm,peft]==1.19.0"
+export FI_API_KEY=<api_key from the trainer key>
+export FI_SECRET_KEY=<secret_key from the trainer key>
+```
+
+The `trainer-verl` and `trainer-tinker` extras install the veRL and Tinker adapters instead.
+
+Then check what the key can reach. This opens no sandbox and costs no credits:
+
+```python
+import fi.alk as alk
+
+ENV = "retail@retail_base"
+access = alk.trainer.check_key(ENV)
+print(access["environment"])       # train task count, lock, release and reward version
+print(len(alk.trainer.tasks(ENV)))  # the train tasks you may train on
+```
+
+A plain name such as `my-returns-env` only ever means one of your own locked environments; a ready one is named `<environment>@<release>`. Asking for the test split's tasks is refused with `403 test_split_refused`: a trainer never sees them.
+
+## Serve your model
+
+Future AGI never hosts your model. You run it on your GPU behind an OpenAI-compatible chat completions API with tool calling, as vLLM and SGLang servers provide. A training run uses two servers:
+
+| Server | What it's for | Reached by |
+|---|---|---|
+| **Training server** | Generates every attempt while you train. Your trainer pushes the updated weights into it after each step | Your trainer, on your machine or network |
+| **Scoring server** | Serves a fixed checkpoint for the [blind test score](#score-a-checkpoint-blind) | Future AGI, at a public `https://` address ending in `/v1` |
+
+Keep them separate. The training server's weights change at every step, so a score taken from it wouldn't belong to any one checkpoint.
+
+With TRL, start the training server with TRL's own command:
+
+```bash
+trl vllm-serve --model Qwen/Qwen2.5-3B-Instruct --enable-auto-tool-choice --tool-call-parser hermes
+export VLLM_URL=<the address the server listens on, without /v1>
+```
+
+<Note>
+TRL 1.19 marks `trl vllm-serve` as deprecated, to be removed in TRL 2. When you move to TRL 2, start the training server the way its documentation describes.
+</Note>
+
+[Score a checkpoint blind](#score-a-checkpoint-blind) shows the scoring server. Start it once now, with the untrained model, if you want a baseline score to compare the trained model with.
+
+## Name the training run
+
+A **training run** is a name you give to a series of attempts, such as `returns-grpo-1`, so you can finish them, score them and compare them as one. You don't create it with a separate call: it starts the first time an attempt carries a new name. Two more labels go beside it:
+
+- **`round`**: a whole number of 0 or more, such as the training step the attempt belongs to
+- **`checkpoint`**: the model version that made the attempt, such as `returns-grpo-1-40`
+
+`training_run` and `checkpoint` are 1 to 128 characters; the SDK also holds them to printable ASCII. A label that breaks these rules is refused with `400 label_invalid`, such as `round must be an integer >= 0.`
+
+With TRL, the `FutureAGILabels` callback sets the labels for you: it names the run, sets `round` to the trainer's step at the start of each step, and sets `checkpoint` to `<prefix>-<step>` each time the trainer saves. An attempt therefore carries the newest checkpoint saved before it, and the final checkpoint, saved after the last step, carries no attempts of its own. Give each run a new name and use it as the prefix, so every checkpoint name belongs to one run.
+
+A training run trains either a model (Path A) or an agent (Path B). Reusing a Path A name for Path B, or the other way round, is refused with `409 training_run_kind_mismatch` (`This training run trains a model; use another name.`).
+
+## Train on Path A
+
+On **Path A**, your trainer drives every attempt: your model reads the task, calls the environment's tools and talks to the simulated customer until the attempt ends with its reward. It works on your own locked environments and on ready ones.
+
+This example uses **GRPO**, an RL method that plays several attempts at the same task and moves the model toward the ones that scored better than the rest. It trains a **LoRA adapter**, a small set of extra weights on top of the base model, so the base model's own weights stay as they are. Attempts are generated on the training server. The three lines that connect it to Future AGI are the `fi.alk` import, `environment_factory` and `train_dataset`:
+
+```python
+import os
+import time
+
+from peft import LoraConfig
+from trl import GRPOConfig
+from fi.alk.trainer_adapters import subgoal_mean
+from fi.alk.trainer_adapters.trl import FutureAGILabels, GRPOTrainer, environment_factory, train_dataset
+
+ENV = "retail@retail_base"
+MODEL = "Qwen/Qwen2.5-3B-Instruct"
+RUN = f"returns-grpo-{int(time.time())}"  # a new name for every run
+
+Env = environment_factory(ENV, reward_fn=subgoal_mean)  # the environment, its tools and its reward
+dataset = train_dataset(ENV)                            # one row per train task
+
+args = GRPOConfig(
+    output_dir="out/path-a",
+    max_steps=60,
+    save_steps=20,
+    per_device_train_batch_size=8,  # attempts per step; each holds one live sandbox
+    num_generations=4,              # attempts per task, compared with each other by GRPO
+    max_completion_length=2048,     # the whole conversation, tool results included
+    learning_rate=1e-5,
+    temperature=1.0,
+    logging_steps=1,
+    bf16=True,
+    use_vllm=True,
+    vllm_mode="server",
+    vllm_server_base_url=os.environ["VLLM_URL"],  # the training server, without /v1
+)
+
+trainer = GRPOTrainer(
+    model=MODEL,
+    args=args,
+    train_dataset=dataset,
+    environment_factory=Env,
+    peft_config=LoraConfig(r=16, lora_alpha=32, target_modules="all-linear", task_type="CAUSAL_LM"),
+    callbacks=[FutureAGILabels(RUN, checkpoint_prefix=RUN)],
+)
+trainer.train()
+trainer.save_model("out/path-a/final")
+```
+
+Each step plays a batch of attempts, each in its own sandbox, reads their rewards and updates the adapter. Starting the sandboxes takes time, so read how long the first step took before you choose a long run.
+
+- **Use the `GRPOTrainer` from `fi.alk.trainer_adapters.trl`**, not the stock `trl.GRPOTrainer`. It runs the attempts of a batch at the same time
+- **Keep a batch at 12 attempts or fewer** (`per_device_train_batch_size` times `steps_per_generation`). By default your organization has 20 live sandboxes, and blind test scores use up to 8 of them
+- **`reward_fn=subgoal_mean`** is optional. It rewards the share of the task's checks the attempt met, a denser signal than pass or fail. Use it for training only, and report the environment's own reward
+- **`trainer.last_rollout`** holds the newest batch exactly as TRL trained on it, with each row's task and reward
+- **Session timeouts and keepalive**: each RL session closes after 15 idle minutes and lasts at most 4 hours. During slow tool or grading calls, the server emits `: keepalive` SSE comments every 15 seconds at event boundaries so idle proxies don't drop the stream
+
+Not on TRL? The [RL trainer SDK](/docs/sdk/agent-learning-kit/rl-trainer-sdk#plug-into-trl-verl-or-tinker) connects veRL and Tinker, and its `episode()` call drives one attempt from a loop of your own. Over the API, the same labels go on `POST create_session/` as the `X-FI-Training-Run`, `X-FI-Round` and `X-FI-Checkpoint` headers.
+
+## Train on Path B
+
+On **Path B**, Future AGI runs your environment's own agent on the train tasks, and the agent's model calls go to your model. Your agent's prompts and tool loop stay as they are; you train the model inside it. Path B needs an environment you locked yourself, [built](/docs/environments/guides/build-an-environment) from your chat agent's source code so that Future AGI runs the agent in its sandbox, and an agent that reads its model address from `OPENAI_BASE_URL`.
+
+For training, the SDK puts a small capture proxy in front of your training server. It records the exact tokens your model sampled, so each graded attempt becomes a training row. Point a public `https://` address at the proxy's port before you start, and expose only that port, only for the run:
+
+```bash
+export PROXY_PUBLIC_URL=<public https address that forwards to port 8089 on this machine>
+```
+
+```python
+import os
+import time
+
+from peft import LoraConfig
+from trl import GRPOConfig
+from fi.alk.trainer_adapters import PolicyCaptureProxy
+from fi.alk.trainer_adapters.trl import (
+    FutureAGILabels, GRPOTrainer, path_b_rollout_func, path_b_train_dataset, rollout_reward_func,
+)
+
+ENV_B = "my-returns-env"
+MODEL = "Qwen/Qwen2.5-3B-Instruct"  # the model the training server serves
+RUN_B = f"returns-agent-{int(time.time())}"
+
+proxy = PolicyCaptureProxy(f"{os.environ['VLLM_URL']}/v1", served_model=MODEL, port=8089)
+rollout = path_b_rollout_func(ENV_B, proxy, policy_base_url=os.environ["PROXY_PUBLIC_URL"])
+
+args = GRPOConfig(
+    output_dir="out/path-b", max_steps=60, save_steps=20,
+    per_device_train_batch_size=8, num_generations=4, max_completion_length=2048,
+    learning_rate=1e-5, temperature=1.0, logging_steps=1, bf16=True,
+    use_vllm=True, vllm_mode="server", vllm_server_base_url=os.environ["VLLM_URL"],
+)
+
+trainer_b = GRPOTrainer(
+    model=MODEL,
+    args=args,
+    train_dataset=path_b_train_dataset(ENV_B),
+    rollout_func=rollout,        # each step starts one hosted run of your agent
+    reward_funcs=[rollout_reward_func],
+    peft_config=LoraConfig(r=16, lora_alpha=32, target_modules="all-linear", task_type="CAUSAL_LM"),
+    callbacks=[FutureAGILabels(RUN_B, checkpoint_prefix=RUN_B)],
+)
+trainer_b.train()
+trainer_b.save_model("out/path-b/final")
+proxy.close()
+```
+
+The proxy answers only requests that carry its own random token. Without TRL, `start_run()` starts a hosted run against your endpoint and `wait_for_run()` returns its graded attempts; [Train through Path B](/docs/sdk/agent-learning-kit/rl-trainer-sdk#train-through-path-b) covers both.
+
+## Read the rewards
+
+A passed attempt scores `1.0` and a failed one `0.0`. An attempt that couldn't be graded, for example because its sandbox was lost, has a `null` reward. The TRL adapter keeps those rows out of the update; in your own loop, drop them and never count them as `0`. Each attempt also lists its sub-goals, the checks it was graded on, beside the reward.
+
+To read attempts back from code, `alk.trainer.sessions(ENV)` lists your newest Path A attempts with their labels and rewards, and `alk.trainer.runs(ENV_B)` lists your Path B runs, one per step.
+
+## Score a checkpoint blind
+
+A **blind test evaluation** scores one checkpoint of your model on the environment's **test split** and gives you a pass rate with its 95% confidence interval and per-task counts, never the task prompts or transcripts. You take two: one of the untrained model, ideally before you train, and one of the trained checkpoint, which [finishing the run](#finish-the-training-run) can start for you.
+
+### Check what you can evaluate
+
+An evaluation runs in `policy_only` mode (Future AGI calls your model directly with the environment's tools) or `hosted_agent` mode (Future AGI runs your environment's own agent and sends its model calls to your endpoint). What works by default depends on the target:
+
+| Target | `policy_only` | `hosted_agent` |
+|---|---|---|
+| Ready environment from the catalog, such as `retail@retail_base` | Works | Not supported (needs your own locked environment) |
+| Your own locked environment | Not available yet (`422 evaluation_mode_unavailable`) | Not available yet (`422 evaluation_mode_unavailable`) |
+
+The environment must have test tasks; one with none answers `409 evaluation_no_test_tasks`. An evaluation always scores the whole test split: sending `task_specs`, `tasks`, `task_ids`, `task`, `split` or `splits` answers `400 evaluation_tasks_fixed`.
+
+### Start and follow an evaluation
+
+To score a checkpoint, serve it on the scoring server, put that server behind your public `https://` address, protect it with a token, and send the address, the token as the endpoint's key, and the model name it serves. For the baseline, serve the untrained model, which vLLM serves under its own name:
+
+```bash
+export FI_POLICY_API_KEY=<a token you choose>
+vllm serve Qwen/Qwen2.5-3B-Instruct --enable-auto-tool-choice --tool-call-parser hermes \
+  --api-key "$FI_POLICY_API_KEY"
+```
+
+Score it under a checkpoint name such as `<run>-base`, using the same `RUN` name as the training run:
+
+```python
+import os
+import uuid
+
+import fi.alk as alk
+
+ENV = "retail@retail_base"
+RUN = "returns-grpo-1"  # replace with your real RUN name from the training script
+MODEL = "Qwen/Qwen2.5-3B-Instruct"
+
+before = alk.trainer.start_evaluation(
+    ENV,
+    f"{RUN}-base",
+    mode="policy_only",
+    policy_base_url="https://policy.example.com/v1",
+    policy_api_key=os.environ["FI_POLICY_API_KEY"],
+    policy_model=MODEL,
+    trials=3,
+    idempotency_key=str(uuid.uuid4()),
+)
+result = alk.trainer.wait_for_evaluation(before["evaluation_id"])
+print(result["pass_rate"], result["pass_rate_wilson_95"], result["graded"], result["total"])
+```
+
+After training, restart the scoring server with the trained LoRA adapter next to the base model, under a name you choose, here `path-a`, then [finish the run](#finish-the-training-run) with that name:
+
+```bash
+vllm serve Qwen/Qwen2.5-3B-Instruct --enable-auto-tool-choice --tool-call-parser hermes \
+  --api-key "$FI_POLICY_API_KEY" --enable-lora --lora-modules path-a=out/path-a/final
+```
+
+- **Safe retries and deduplication**: a new evaluation answers `202`. Repeating the same `Idempotency-Key` with the same body returns `200` with the first evaluation (a different body answers `409 idempotency_key_reused`). Starting another evaluation of the same checkpoint name on the same environment returns the earlier one while it's `pending`, `running` or `completed`, so name checkpoints per run
+- **Limits**: by default your organization can start 10 evaluations a day and 50 on each environment (or ready release) in total
+- **Progress while running**: `state` moves from `pending` to `running` to `completed`, `failed` or `canceled`; `running`, `waiting`, `graded` and `ungraded` update as trials finish. `passed`, `failed` and `pass_rate` stay `null` and `per_task` stays empty until the evaluation ends
+
+### Read the result and compare checkpoints task by task
+
+A completed evaluation of `ckpt-step-400` on `retail@retail_base` (10 test tasks, 3 trials each):
+
+```json
+{
+  "evaluation_id": "24ef123a-9875-47e7-81e6-1c3a70216934",
+  "env_name": "retail@retail_base",
+  "checkpoint_id": "ckpt-step-400",
+  "mode": "policy_only",
+  "split": "test",
+  "state": "completed",
+  "stop_reason": null,
+  "trials_per_task": 3,
+  "test_tasks": 10,
+  "total": 30,
+  "graded": 29,
+  "passed": 20,
+  "failed": 9,
+  "ungraded": 1,
+  "running": 0,
+  "waiting": 0,
+  "ungraded_by": { "checkpoint_timeout": 1 },
+  "per_task": [
+    { "task_id": "329b9dcab006c52233f08c7c", "trials": 3, "passed": 3, "failed": 0, "ungraded": 0 },
+    { "task_id": "12d812161548754ff89c2899", "trials": 3, "passed": 0, "failed": 3, "ungraded": 0 }
+  ],
+  "pass_rate": 0.6897,
+  "pass_rate_wilson_95": [0.5077, 0.8272],
+  "coverage_too_low": false,
+  "limited_validation": false,
+  "test_exposures": 1,
+  "reward_definition": "futureagi.reward.v2",
+  "provenance": {
+    "environment": { "name": "retail", "digest": "sha256:..." },
+    "suite": { "name": "retail_base", "digest": "sha256:..." }
+  }
+}
+```
+
+- **`pass_rate` and `pass_rate_wilson_95`**: passed trials out of graded trials and the 95% Wilson confidence interval `[low, high]`. Set only when `state` is `completed`, `graded` is above 0, and at least 90% of `total` was graded. When two checkpoints' intervals overlap widely, train longer or score with more `trials`
+- **`coverage_too_low` and `limited_validation`**: `coverage_too_low` is `true` when fewer than 90% of trials were graded (`pass_rate` is then `null`); `limited_validation` is `true` when the lock has fewer than 4 test tasks
+- **`per_task`**: one row per test task with an opaque 24-character `task_id` that stays stable across evaluations of the same lock or ready release (locking again assigns new ids), so you can see whether a failing task now passes without seeing the task
+- **`test_exposures`, `reward_definition` and `provenance`**: how many evaluations have scored this test split, the reward rules (`futureagi.reward.v2`), and the exact environment and suite digests
+- **`ungraded_by`**: trainer-side codes (`checkpoint_unreachable`, `checkpoint_timeout`, `checkpoint_refused`, `checkpoint_bad_output`, `checkpoint_busy`, `checkpoint_unreadable`, `policy_not_called`, `not_graded`, `out_of_credits`) keep their cap place once a test prompt was sent
+- **Cap refunds**: an evaluation refunds its cap place only when it failed with no trainer-side code before any trial sent a test prompt, was a `policy_only` evaluation that failed before any trial started, stopped on `sandbox_isolation_unavailable` or `release_removed` with no trainer-side code, or failed on `checkpoint_busy` at the start check before any test prompt was sent
+
+## Finish the training run
+
+When training is done, finish the run. This marks it `finished` and, if you send your model's scoring endpoint, starts a blind test evaluation of the final checkpoint in the same call.
+
+<Tabs>
+<Tab title="Python (fi.alk.trainer)">
+
+```python
+import os
+
+import fi.alk as alk
+
+ENV = "retail@retail_base"
+RUN = "returns-grpo-1"        # replace with your real RUN name from the training script
+CHECKPOINT = f"{RUN}-60"      # or f"{RUN}-{trainer.state.global_step}" inside your training script
+
+finished = alk.trainer.finish_training_run(
+    ENV,
+    RUN,
+    checkpoint=CHECKPOINT,
+    policy_base_url="https://policy.example.com/v1",
+    policy_api_key=os.environ["FI_POLICY_API_KEY"],
+    policy_model="path-a",
+)
+print(finished["state"], finished["evaluation_id"])
+```
+
+</Tab>
+<Tab title="cURL">
+
+```bash
+# Replace returns-grpo-1 and returns-grpo-1-60 with your real RUN name and final checkpoint
+curl -sS -X POST "https://api.futureagi.com/simulate/api/rl/v1/training_runs/finish/" \
+  -H "Content-Type: application/json" \
+  -H "X-Api-Key: $FI_API_KEY" \
+  -H "X-Secret-Key: $FI_SECRET_KEY" \
+  -d '{
+    "training_run": "returns-grpo-1",
+    "env_name": "retail@retail_base",
+    "checkpoint": "returns-grpo-1-60",
+    "trials": 3,
+    "policy": {
+      "base_url": "https://policy.example.com/v1",
+      "api_key": "'"$FI_POLICY_API_KEY"'",
+      "model": "path-a"
+    }
+  }'
+```
+
+</Tab>
+<Tab title="alk rl">
+
+```bash
+# Replace returns-grpo-1 and returns-grpo-1-60 with your real RUN name and final checkpoint
+FI_POLICY_API_KEY=... alk rl finish retail@retail_base returns-grpo-1 \
+  --checkpoint returns-grpo-1-60 \
+  --policy-base-url https://policy.example.com/v1 \
+  --policy-model path-a
+```
+
+</Tab>
+</Tabs>
+
+The answer is `{training_run, state, evaluation_id}`:
+
+- **Without the endpoint**, the call only marks the run finished. `evaluation_id` is the run's most recent blind test evaluation, or `null` when it has none
+- **With the endpoint**, it starts a `policy_only` evaluation of `checkpoint`. Leave `checkpoint` out and it scores the last checkpoint your attempts were labeled with, which with `FutureAGILabels` is not the final one, so pass the final checkpoint's name as the example does. With neither, the call is refused with `400 label_invalid`. In Python, pass all three of `policy_base_url`, `policy_api_key` and `policy_model` or none of them
+- **`trials`**, over the API only, sets the evaluation's trials per test task, `1` to `3`. The SDK and `alk rl finish` don't take it
+
+Today a `policy_only` evaluation runs on ready environments from the catalog. On your own locked environment, finishing with the endpoint is refused with `422 evaluation_mode_unavailable`, and the run is not marked finished either, so finish it there without the endpoint. Blind scores of a Path B agent (`hosted_agent`) aren't enabled yet either. An unknown name answers `404 training_run_not_found`. A training run left idle for 24 hours with no recent session, no live session and no active hosted run closes automatically. Labeling a new attempt with a finished or idle-closed run's name reopens the run, so finish it again after the last round.
+
+## Compare runs and read the results
+
+In the dashboard, open **RL training** in the sidebar to see training runs and each run's **Held-out score** (its blind test score) across all built environments in your workspace, or open **Runs → Training runs** on an environment (also linked from **See training runs** in the **RL training** setup drawer) to inspect its runs, open a run's rounds, attempts, scenarios, pass rules and logs, compare two to five runs side by side, inspect single attempts in the attempt drawer, or view earlier locks.
+
+<img src="/images/docs/environments/guides/train-with-rl/rl-training-workspace.png" alt="The workspace RL training view with an expanded environment row showing a completed training run, its lock version, attempts, training score, held-out score, and Done status" style={{ borderRadius: '5px' }} />
+
+*Open RL training in the sidebar to inspect training runs across your workspace environments*
+
+<img src="/images/docs/environments/guides/train-with-rl/rl-training-run-detail.png" alt="The Runs to Training runs detail screen for a finished training run showing the pass rate by round chart and the Scenarios, Pass rules, Attempts, and Logs tabs" style={{ borderRadius: '5px' }} />
+
+*Open any training run under Runs → Training runs to inspect its round chart, scenarios, pass rules, attempts, and logs*
+
+You can read the same views over the API with your own API key or a signed-in session; an `rl_trainer` key is refused. For a ready environment, use `/simulate/api/rl-ui/ready/{suite_release_id}/` in place of `/simulate/api/rl-ui/{environment_id}/`.
+
+- **`environment_id`** is the ID in the environment's dashboard URL, `/dashboard/simulate/environments/<environment_id>`
+- **`suite_release_id`** comes from `GET /simulate/api/harness-releases/`: find the result whose `name` is the environment, such as `retail`, and whose `system` is `true` (a ready environment; your organization's own releases can share the name with `system` `false`), then the entry in its `suites` whose `name` is the release, such as `retail_base`. Its `id` is the `suite_release_id`
+- **`GET /simulate/api/rl-ui/workspace/runs/`** lists runs across every built environment in the workspace, newest first
+- **`GET /simulate/api/rl-ui/{environment_id}/locks/`** lists every lock the environment has had (active and earlier) with `stale` and `changed_at`; pass `?lock=<lock_id>` to `runs/` to filter runs by lock
+
+### List the runs
+
+`GET /simulate/api/rl-ui/{environment_id}/runs/` lists the runs on the environment, newest first, paged with `page` and `page_size` (`1` to `200`). Each row has a `run_ref` to compare it by:
+
+| `run_ref` | What it groups |
+|---|---|
+| `tr_<id>` | A training run: every attempt labeled with its name |
+| `hr_<id>` | A Path B run started without a `training_run` label |
+| `untagged` | Every Path A attempt without a `training_run` label |
+
+A row also carries the run's `name`, `state`, `training_pass_rate` (passed out of scored attempts), `trend` (up to 10 recent pass rates, one per round when your attempts carry a `round`) and `held_out`, a summary of its latest blind test evaluation. `GET .../runs/{run_ref}/` returns one run with a row per round in `by_round` and every blind test evaluation of the run in `held_out`. See [Training activity reads](/docs/environments/reference/rl-api#training-activity-reads) for the full route list.
+
+### Compare two to five runs
+
+`GET .../compare/?runs=<run_ref>,<run_ref>` compares 2 to 5 runs. The first run is the baseline, and the last is checked against it:
+
+```bash
+curl -sS "https://api.futureagi.com/simulate/api/rl-ui/<environment_id>/compare/?runs=<run_ref>,<run_ref>" \
+  -H "X-Api-Key: $YOUR_API_KEY" \
+  -H "X-Secret-Key: $YOUR_SECRET_KEY"
+```
+
+```json
+{
+  "runs": [
+    { "run_ref": "tr_6f0c2a8e-3b1d-4c2e-9a57-1d2b3c4d5e6f", "name": "returns-grpo-1", "held_out": { "checkpoint": "returns-grpo-1-60", "pass_rate": 0.55, "ci95": [0.38, 0.71] }, "training_pass_rate": 0.61 },
+    { "run_ref": "tr_9a1b7c3d-5e2f-4a6b-8c9d-0e1f2a3b4c5d", "name": "returns-grpo-2", "held_out": { "checkpoint": "returns-grpo-2-60", "pass_rate": 0.69, "ci95": [0.52, 0.82] }, "training_pass_rate": 0.70 }
+  ],
+  "headline": {
+    "basis": "held_out",
+    "baseline": "tr_6f0c2a8e-3b1d-4c2e-9a57-1d2b3c4d5e6f",
+    "delta": 0.14,
+    "verdict": "improved",
+    "training": { "delta": 0.09, "verdict": "not enough to tell" }
+  },
+  "counts": { "better": 4, "worse": 1, "same": 9, "too_few": 2 },
+  "scenarios": [
+    {
+      "scenario": "late-refund",
+      "title": "Late refund on a damaged order",
+      "by_run": [
+        { "run_ref": "tr_6f0c2a8e-3b1d-4c2e-9a57-1d2b3c4d5e6f", "pass_rate": 0.25, "scored": 8 },
+        { "run_ref": "tr_9a1b7c3d-5e2f-4a6b-8c9d-0e1f2a3b4c5d", "pass_rate": 0.625, "scored": 8 }
+      ]
+    }
+  ]
+}
+```
+
+- **`headline`** compares blind test scores (`basis` `held_out`) when the baseline and the last run each have a completed blind test evaluation with a pass rate. `delta` is the last run's pass rate minus the baseline's. `verdict` is `improved` or `worse` when the two differ by at least 0.10 and each has at least 3 graded test trials, and `not enough to tell` otherwise
+- **Without those two blind test scores**, the headline falls back to the training pass rates (`basis` `training`) with `verdict` `no_held_out`. A training pass rate comes from tasks the model practiced on, so it can't tell you whether the model got better at new work
+- **`counts`** and **`scenarios`** compare the train scenarios one by one: `better` or `worse` when the last run's pass rate moved by at least 0.10, `same` otherwise, and `too_few` when either run scored fewer than 3 attempts on that scenario
+
+A run's blind test score is the latest completed evaluation started for that run, such as the one finishing the run starts. An evaluation you start on its own with `start_evaluation()` isn't tied to a run, so start it from the finish call when you want the comparison to use it.
+
+### Compare checkpoints within one run
+
+To see how a training run moved from one checkpoint to the next, send `run` and 2 to 5 checkpoint labels: `GET .../compare/?run=<run_ref>&checkpoints=returns-grpo-1-20,returns-grpo-1-40`. Each checkpoint takes the place of a run in the answer, with the attempts labeled with it and its own completed blind test evaluation. The final checkpoint has no attempts of its own, so it compares on its blind test score only. `run` must be a training run (`tr_<id>`).
+
+### Read single attempts
+
+`GET .../attempts/` lists every attempt, filtered by `run`, `checkpoint`, `scenario` or `result`. Each row has its `round`, `checkpoint`, `scenario`, `result`, `reward`, `status` and `not_scored_reason`. `GET .../attempts/{attempt_ref}/log/` returns its log. The RL API reference lists every route of the RL view under Training activity reads.
+
+## When something goes wrong
+
+| Code | When | What to do |
+|---|---|---|
+| `403 test_split_refused` | A trainer asked for a test task | Train on the train split only; score the test split with a blind test evaluation |
+| `429 rl_session_limit` | Your organization already has its live sandboxes in use, 20 by default | Lower the batch size; the SDK waits and retries for up to 16 minutes before it gives up |
+| `409 training_run_kind_mismatch` | A Path A run name was reused on Path B, or the other way round | Use a new name |
+| `422 evaluation_mode_unavailable` | A blind score was asked for on your own environment, or for a Path B agent | Finish the run without the endpoint |
+| `429 evaluation_daily_cap` | 10 evaluations started in the last 24 hours | Wait for the time in `Retry-After` |
+| `400 compare_invalid` | `runs` or `checkpoints` names fewer than 2 or more than 5, or `checkpoints` is sent without a training run | Send 2 to 5 values, with `run` set to a `tr_<id>` run for checkpoints |
+| `400 compare_mixed` | The runs mix Path A and Path B | Compare Path A runs with Path A runs, and Path B with Path B |
+| `404 run_not_found` | A `run_ref` isn't on this environment | Take the `run_ref` from the runs list |
+
+The message says what was wrong, such as `Provide 2 to 5 runs to compare.` or `Cannot compare model runs with agent runs.` Every other code is in the error table of the RL API reference.
+
+## Dive deeper
+
+<CardGroup cols={3}>
+  <Card title="RL trainer SDK" icon="brain" href="/docs/sdk/agent-learning-kit/rl-trainer-sdk">
+    Episodes, Path B runs and trainer adapters from Python
+  </Card>
+  <Card title="RL API" icon="code" href="/docs/environments/reference/rl-api">
+    Every RL route, its fields and its errors
+  </Card>
+  <Card title="CLI: RL" icon="play" href="/docs/cli/rl">
+    Check access, run episodes and score checkpoints from the terminal
+  </Card>
+</CardGroup>
