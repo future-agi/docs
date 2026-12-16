@@ -11,8 +11,8 @@
 #   down    the exporter cannot reach Future AGI: the workflow must still work
 # A local recorder sits in front of Future AGI and forwards every request
 # unchanged, so the script can check the bytes on the wire. Every phase uses a
-# fresh random marker in the prompt. OTEL_BSP_SCHEDULE_DELAY is set so high that
-# only the shutdown flush (not the batch timer) can deliver the spans.
+# fresh random marker in the prompt. The batch timer (5 s, unref'd) does not
+# keep a process alive, so spans arrive through the recipe's flushes.
 #
 # Required: FI_API_KEY, FI_SECRET_KEY, MODEL_BASE_URL, MODEL_API_KEY, MODEL_ID
 # Optional: FI_BASE_URL (default https://api.futureagi.com),
@@ -32,7 +32,6 @@ SERVER_PORT="${SERVER_PORT:-3731}"
 OUT="$(mkdir -p "${OUT:-./evidence}" && cd "${OUT:-./evidence}" && pwd)"
 FLUE=./node_modules/.bin/flue
 [ -x "$FLUE" ] || { echo "run npm install first" >&2; exit 2; }
-export OTEL_BSP_SCHEDULE_DELAY=600000
 
 pids=()
 cleanup() { for p in "${pids[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done; }

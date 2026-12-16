@@ -1,0 +1,287 @@
+---
+title: "Video generation"
+description: "Submit, poll, cancel, and download async video generation jobs through Agent Command Center using BytePlus and OpenRouter adapters"
+---
+
+Agent Command Center exposes an asynchronous Video Generation API under `/v1/videos`. Submit text-to-video or image-to-video jobs in either the gateway's native JSON format or the OpenAI Videos API format (`multipart/form-data` or OpenAI JSON fields), poll job status, cancel queued jobs, and stream or download the generated MP4 artifacts.
+
+Video generation requires an organization virtual API key (`sk-agentcc-...`) and is scoped to that organization. On self-hosted gateways, video generation must be enabled in `config.yaml` (`video.enabled: true` or `AGENTCC_VIDEO_ENABLED=true`) with a configured store (`redis` or non-durable `memory`) and artifact backend (`disk` or `s3`). If unconfigured, endpoints return HTTP `501` (`not_configured`).
+
+---
+
+## Endpoints
+
+### Inference endpoints (virtual key)
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/v1/videos` | Submit a video generation job (returns `202 Accepted`, or `200` on terminal idempotency replay) |
+| GET | `/v1/videos` | List jobs for your organization (supports `limit`, `offset`, `after`, `order`, `status`, `model`) |
+| GET | `/v1/videos/{video_id}` | Retrieve job status, phase, and artifact metadata |
+| POST | `/v1/videos/{video_id}/cancel` | Cancel a job (`200` if cancelled immediately, `202` if cancellation is requested upstream) |
+| GET | `/v1/videos/{video_id}/content` | Download generated MP4 bytes (supports HTTP `Range` requests, `206 Partial Content`, and `artifact_index`) |
+| DELETE | `/v1/videos/{video_id}` | Delete the local job record (`deletion_scope: "local_only"`, `accounting_retained: true`) |
+
+### Admin endpoints (admin token)
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/-/admin/video/capabilities` | List pinned provider capabilities, supported models, durations, resolutions, and tariffs |
+| POST | `/-/admin/video/killswitch` | Toggle the runtime kill switch (`{"enabled": true}` or `{"enabled": false}`) |
+| POST | `/-/admin/video/jobs/{id}/attach` | Re-attach a job with an unknown submission outcome using `{"provider_job_id": "..."}` |
+| GET | `/-/admin/video/unsettled` | List jobs with reserved or unsettled microdollar balances |
+
+---
+
+## Supported providers and models
+
+Model IDs are prefixed with the provider service name (`byteplus/<model>` or `openrouter/<model>`):
+
+### BytePlus (ModelArk Seedance)
+
+Endpoint base URL (must be set explicitly in `config.yaml`): `https://ark.ap-southeast.bytepluses.com/api/v3` (region `ap-southeast-1`).
+
+| Model ID | Duration (s) | Resolutions | Notes |
+|---|---|---|---|
+| `byteplus/dreamina-seedance-2-5-260628` | 4 to 30 | `480p`, `720p`, `1080p` | First/last frame, references, audio |
+| `byteplus/dreamina-seedance-2-0-260128` | 4 to 15 | `480p`, `720p`, `1080p`, `4k` | First/last frame, references, audio |
+| `byteplus/dreamina-seedance-2-0-fast-260128` | 4 to 15 | `480p`, `720p` | First/last frame, references, audio |
+| `byteplus/dreamina-seedance-2-0-mini-260615` | 4 to 15 | `480p`, `720p` | First/last frame, references, audio |
+| `byteplus/seedance-1-5-pro-251215` | 4 to 12 | `480p`, `720p`, `1080p` | First/last frame, audio |
+| `byteplus/seedance-1-0-pro-250528` | 2 to 12 | `480p`, `720p`, `1080p` | First/last frame |
+| `byteplus/seedance-1-0-pro-fast-251015` | 2 to 12 | `480p`, `720p`, `1080p` | First frame |
+
+### OpenRouter (aggregator)
+
+Endpoint base URL (must be set explicitly in `config.yaml`): `https://openrouter.ai/api/v1` (region `global`).
+
+| Model ID | Duration (s) | Resolutions |
+|---|---|---|
+| `openrouter/bytedance/seedance-1-5-pro` | 4 to 12 | `480p`, `720p`, `1080p` |
+| `openrouter/google/veo-3.1-lite` | 4, 6, or 8 | `720p`, `1080p` |
+| `openrouter/kwaivgi/kling-v3.0-std` | 3 to 15 | `720p` |
+| `openrouter/alibaba/wan-3.0` | 2 to 30 | `480p`, `720p`, `1080p` |
+| `openrouter/minimax/hailuo-3-max` | 5 to 15 | `480p`, `768p` |
+| `openrouter/runway/gen-4.5` | 2 to 10 | `720p` |
+| `openrouter/x-ai/grok-imagine-video-1.5-lite` | 1 to 15 | `480p`, `720p`, `1080p` |
+
+---
+
+## Submitting, polling, and downloading a video
+
+### Request formats and response dialects
+
+`POST /v1/videos` accepts two request shapes:
+
+- **Native JSON**: Uses `model`, `prompt`, `duration_seconds`, `resolution`, `aspect_ratio`, `fps`, `audio`, `inputs`, `provider_options`, `metadata`, and `end_user_id`
+- **OpenAI Videos API shape**: Detected automatically for `multipart/form-data` or JSON containing `seconds`, `size`, or `input_reference` (plus optional gateway extensions `audio`, `resolution`, `aspect_ratio`)
+
+Set `X-AgentCC-Video-Dialect: openai` or `X-AgentCC-Video-Dialect: native` to force the response dialect on any request (official OpenAI SDKs sending `X-Stainless-Lang` receive the `openai` dialect automatically). Pass `Idempotency-Key` on `POST /v1/videos` to safely retry submissions without creating duplicate provider tasks.
+
+<CodeGroup titles={["Python", "TypeScript", "cURL"]}>
+
+```python Python
+import time
+import requests
+
+BASE_URL = "https://gateway.futureagi.com"
+HEADERS = {
+    "Authorization": "Bearer sk-agentcc-your-api-key-here",
+    "Content-Type": "application/json",
+}
+
+# 1. Submit the video generation job
+submit = requests.post(
+    f"{BASE_URL}/v1/videos",
+    headers={**HEADERS, "Idempotency-Key": "video-launch-clip-001"},
+    json={
+        "model": "byteplus/seedance-1-5-pro-251215",
+        "prompt": "A slow aerial pan over snow-covered alpine peaks at sunrise",
+        "duration_seconds": 5,
+        "resolution": "720p",
+        "aspect_ratio": "16:9",
+    },
+)
+submit.raise_for_status()
+job = submit.json()
+video_id = job["id"]
+
+# 2. Poll until completed
+while True:
+    poll = requests.get(f"{BASE_URL}/v1/videos/{video_id}", headers=HEADERS)
+    poll.raise_for_status()
+    data = poll.json()
+    if data["status"] == "completed":
+        break
+    if data["status"] in ("failed", "cancelled"):
+        raise RuntimeError(f"Video job ended with status {data['status']}: {data}")
+    time.sleep(5)
+
+# 3. Download the MP4 artifact
+artifact = requests.get(f"{BASE_URL}/v1/videos/{video_id}/content", headers=HEADERS, stream=True)
+artifact.raise_for_status()
+with open(f"{video_id}.mp4", "wb") as f:
+    for chunk in artifact.iter_content(chunk_size=65536):
+        f.write(chunk)
+```
+
+```typescript TypeScript
+const BASE_URL = "https://gateway.futureagi.com";
+const HEADERS = {
+  Authorization: "Bearer sk-agentcc-your-api-key-here",
+  "Content-Type": "application/json",
+};
+
+const submitRes = await fetch(`${BASE_URL}/v1/videos`, {
+  method: "POST",
+  headers: { ...HEADERS, "Idempotency-Key": "video-launch-clip-001" },
+  body: JSON.stringify({
+    model: "byteplus/seedance-1-5-pro-251215",
+    prompt: "A slow aerial pan over snow-covered alpine peaks at sunrise",
+    duration_seconds: 5,
+    resolution: "720p",
+    aspect_ratio: "16:9",
+  }),
+});
+const job = await submitRes.json();
+
+while (true) {
+  const pollRes = await fetch(`${BASE_URL}/v1/videos/${job.id}`, { headers: HEADERS });
+  const status = await pollRes.json();
+  if (status.status === "completed") break;
+  if (status.status === "failed" || status.status === "cancelled") {
+    throw new Error(`Video job ended: ${status.status}`);
+  }
+  await new Promise((r) => setTimeout(r, 5000));
+}
+
+const contentRes = await fetch(`${BASE_URL}/v1/videos/${job.id}/content`, { headers: HEADERS });
+const buffer = Buffer.from(await contentRes.arrayBuffer());
+console.log(`Downloaded ${buffer.length} bytes`);
+```
+
+```bash cURL
+# Submit job
+curl -X POST https://gateway.futureagi.com/v1/videos \
+  -H "Authorization: Bearer sk-agentcc-your-api-key-here" \
+  -H "Idempotency-Key: video-launch-clip-001" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "byteplus/seedance-1-5-pro-251215",
+    "prompt": "A slow aerial pan over snow-covered alpine peaks at sunrise",
+    "duration_seconds": 5,
+    "resolution": "720p",
+    "aspect_ratio": "16:9"
+  }'
+
+# Poll status
+curl https://gateway.futureagi.com/v1/videos/video_123 \
+  -H "Authorization: Bearer sk-agentcc-your-api-key-here"
+
+# Download video artifact
+curl -L https://gateway.futureagi.com/v1/videos/video_123/content \
+  -H "Authorization: Bearer sk-agentcc-your-api-key-here" \
+  --output video_123.mp4
+
+# Cancel a queued job
+curl -X POST https://gateway.futureagi.com/v1/videos/video_123/cancel \
+  -H "Authorization: Bearer sk-agentcc-your-api-key-here"
+```
+
+</CodeGroup>
+
+### Job statuses
+
+| Status | Meaning |
+|---|---|
+| `submitting` | Job accepted by the gateway and being submitted to the provider |
+| `submission_unknown` | Upstream submission timed out or failed ambiguously; being reconciled or awaiting admin `/-/admin/video/jobs/{id}/attach` |
+| `queued` | Accepted by the upstream provider and waiting to run |
+| `running` | Actively generating on the provider |
+| `completed` | Artifact copied and ready at `GET /v1/videos/{video_id}/content` |
+| `failed` | Generation or copy failed |
+| `cancelled` | Job cancelled |
+
+---
+
+## Self-hosted configuration and metrics
+
+Configure video generation in `config.yaml` (or enable via `AGENTCC_VIDEO_ENABLED=true` and pause submissions via `AGENTCC_VIDEO_KILL_SWITCH=true`). Every enabled entry under `video.providers` must explicitly set `base_url`, `region`, `account_ref`, `models`, `limits`, `deadlines`, `poll.base_interval`, `tariff_revision` (or `allow_unpriced_models: true`), and `safety_identifier_mode`; BytePlus additionally requires `execution_expires_after` (in `[3600, 259200]` and at least `deadlines.run`) and `acknowledge_public_output: true`:
+
+```yaml
+redis:
+  enabled: true
+  address: "redis:6379"
+
+video:
+  enabled: true
+  store: redis                       # "redis" (recommended; no memory fallback) or "memory" (requires allow_non_durable_store: true)
+  correlation_secret: "${VIDEO_CORRELATION_SECRET}"  # required when any provider uses safety_identifier_mode: org_key_hmac
+  limits:
+    org_max_active_jobs: 10
+    org_submit_rpm: 60
+  artifacts:
+    backend: s3                      # "disk" (default: /var/lib/agentcc/video) or "s3"
+    ttl: 24h
+    max_bytes: 2147483648            # 2 GB max artifact size
+    s3:
+      bucket: "my-video-artifacts"
+      prefix: "video/"
+      region: "us-east-1"
+      sse: "AES256"
+    presign:
+      enabled: false
+      ttl: 15m
+  providers:
+    byteplus:
+      enabled: true
+      api_key: "${ARK_API_KEY}"
+      base_url: "https://ark.ap-southeast.bytepluses.com/api/v3"
+      region: "ap-southeast-1"
+      account_ref: "byteplus-main"
+      models:
+        - "dreamina-seedance-2-5-260628"
+        - "seedance-1-5-pro-251215"
+      limits: { submit_rpm: 10, poll_qps: 10, max_active_tasks: 5 }
+      deadlines: { connect: 10s, read: 30s, submit: 30s, run: 2h, reconcile: 15m }
+      poll: { base_interval: 5s }
+      tariff_revision: "byteplus-2026-10-02"
+      safety_identifier_mode: "org_key_hmac"
+      execution_expires_after: 7200
+      acknowledge_public_output: true
+    openrouter:
+      enabled: true
+      api_key: "${OPENROUTER_API_KEY}"
+      base_url: "https://openrouter.ai/api/v1"
+      region: "global"
+      account_ref: "openrouter-main"
+      models:
+        - "bytedance/seedance-1-5-pro"
+        - "google/veo-3.1-lite"
+      limits: { submit_rpm: 10, poll_qps: 2, max_active_tasks: 4 }
+      deadlines: { connect: 10s, read: 30s, submit: 60s, run: 30m, reconcile: 5m }
+      poll: { base_interval: 10s }
+      tariff_revision: "openrouter-2026-11-06"
+      safety_identifier_mode: "none"
+```
+
+When Prometheus metrics (`/-/metrics`) are enabled, the gateway exports 10 video metrics: `video_jobs_total`, `video_state_duration_seconds`, `video_poll_requests_total`, `video_submission_unknown_total`, `video_unresolved_total`, `video_result_copy_failures_total`, `video_reserved_micros`, `video_unsettled_micros`, `video_queue_age_seconds`, and `video_lease_takeovers_total`.
+
+---
+
+## Dive deeper
+
+<CardGroup cols={2}>
+  <Card title="Media endpoints" href="/docs/command-center/api/media">
+    Audio speech, transcription, translation, and image generation
+  </Card>
+  <Card title="Endpoints overview" href="/docs/command-center/api/endpoints">
+    Full list of gateway inference and admin endpoints
+  </Card>
+  <Card title="Self-hosted deployment" href="/docs/command-center/deployment/self-hosted">
+    Configure Redis, artifact storage, and environment variables
+  </Card>
+  <Card title="Observability" href="/docs/command-center/features/observability">
+    Prometheus metrics and request logging
+  </Card>
+</CardGroup>

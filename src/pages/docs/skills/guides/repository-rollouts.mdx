@@ -1,0 +1,295 @@
+---
+title: "Repository rollouts (Preview)"
+description: "Roll an agent context release out to many GitHub repositories: plan each repository locally, review every change, then authorize pull requests."
+---
+
+## About
+
+A repository rollout takes one release of an agent context to up to 100 GitHub repositories at once. Each repository is planned on a local machine first. You review the exact file changes for every repository, and a workspace admin, or an organization admin or owner, authorizes them. Then a pull request is opened in each included repository. Authorizing a rollout never merges or deploys anything. Pull requests, merges, installation and delivery to your app are separate steps, and the rollout tracks each of them separately.
+
+<Note>
+Preview: this may not be enabled in your workspace. Repository rollouts are off by default. The deployment setting `SKILLS_CONTEXT_CAMPAIGNS_ENABLED` turns them on. It isn't a workspace toggle, so ask whoever runs your Future AGI deployment. Plans also use preview client profiles, and the app notes that a qualified local executor is required.
+</Note>
+
+## Before you start
+
+- **GitHub only**: every target must be a repository binding of an agent context with a GitHub repository.
+- **One release per target**: each target names the release number it should move to. The release must exist and be available for distribution.
+- **Pinned bindings stay pinned**: if a binding is deliberately pinned to a different version, you must exclude it ("This binding is deliberately pinned. Exclude it.").
+
+Who can do what:
+
+| Action | Who |
+|---|---|
+| View rollouts, targets and delivery reports | Workspace viewer or above |
+| Create a rollout, record a plan, claim a target, record an attempt's outcome, preview an undo | Workspace member or above |
+| Authorize, pause, resume or cancel a rollout | A workspace admin, or an organization admin or owner |
+
+You need to sign in as a real user or use a key bound to a user. System keys are refused.
+
+## How a rollout moves
+
+1. **Create a draft** with a fixed list of 1 to 100 targets.
+2. **Plan each repository locally** and record the plan. Planning writes nothing.
+3. **Review every target** and decide whether to include its exact plan or exclude it with a reason.
+4. **Authorize pull requests**. Only an admin can do this, and only for the plans you reviewed.
+5. **A local executor opens one pull request per included repository**. It stops if the repository has changed since the plan.
+6. **Follow pull requests and delivery reports** for each repository. A merged pull request doesn't mean your app has the change.
+
+## Open Repository rollouts
+
+In the left navigation, click **Skills**, then the **Repository rollouts** tab. It's the last tab, after **Skills** and whichever of **Agent contexts** and **Reviews** you can see (workspace viewers don't see **Reviews**). The page is at `/dashboard/skills/contexts/rollouts`, and each rollout opens at `/dashboard/skills/contexts/rollouts/` followed by its ID.
+
+The tab appears only when rollouts are turned on for your deployment. The direct URL still opens the page when the tab is hidden. If your version of the app doesn't include rollouts yet, the page header reads "Fixed repository plans with separate delivery observations." above the rollouts-off notice.
+
+The list shows "Roll an agent context out to many repositories at once." and one row per rollout:
+
+| Column | Shows |
+|---|---|
+| **Rollout** | The name. A reverse rollout adds "Follows an earlier rollout". **Rollout details** shows the revision number. |
+| **Targets** | How many repositories the rollout covers |
+| **State** | The rollout's state. See [Rollout states](#rollout-states). |
+
+Click a row, or **Open** in its row menu, to review the rollout. The list shows 25 rollouts per page, newest first.
+
+With rollouts on and none created yet, the page reads "No repository rollouts yet". Click **Prepare a repository inventory** to see the command that reads the repositories you want to update. It changes no files. List each repository's `repository_id` and project path in `repositories.json` first.
+
+```bash
+python -m fi.context inventory --repositories repositories.json
+```
+
+If you see **Rollout access** with "You don't have access to repository rollouts. Ask a workspace admin.", you don't have access to rollouts in this workspace. If you see "Couldn't load rollouts.", nothing was changed. Retry.
+
+## When rollouts are off
+
+While the deployment setting is off, the page shows **Repository rollouts are off**: "New repository changes can't be started. Existing rollout records stay readable." Admins are told to ask whoever runs the deployment and get a **Read the rollout setup guide** link. Members are told to ask a workspace admin. The list also offers **Back to agent contexts**.
+
+| Still works | Fails with "Repository campaigns are not enabled." |
+|---|---|
+| Listing and opening rollouts, targets and delivery reports | Creating a rollout |
+| Pausing and cancelling | Recording a plan |
+| Previewing an undo | Authorizing |
+| Recording the outcome of an attempt that already ran | Claiming a target, and resuming |
+
+The blocked actions return HTTP 503 with the code `skills_unavailable`.
+
+## Create a draft rollout
+
+Create a rollout with the management API: `POST /model-hub/skills/contexts/campaigns/`. Send a UUID in the `Idempotency-Key` header; without it the request fails with HTTP 428. If creation isn't confirmed, retry the original request with the same key and the same body. Don't create a new rollout with a fresh key.
+
+This example uses a user API key in `FI_API_KEY` and `FI_SECRET_KEY`, the workspace ID in `FI_WORKSPACE_ID` and your API base URL in `FI_BASE_URL`. See [SDK, MCP and API](/docs/skills/reference/sdk-mcp-and-api) for authentication.
+
+<CodeGroup titles={["cURL"]}>
+
+```bash cURL
+IDEMPOTENCY_KEY=$(uuidgen)
+curl -fsS -X POST -H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY" -H "X-Workspace-Id: $FI_WORKSPACE_ID" -H "Idempotency-Key: $IDEMPOTENCY_KEY" -H "Content-Type: application/json" -d '{"name": "code-review context v4", "targets": [{"binding_id": "3f6c1a52-8e0b-4d7e-9a41-2b7d5c0e9f13", "version": 4}], "parent_campaign_id": null}' "$FI_BASE_URL/model-hub/skills/contexts/campaigns/"
+```
+
+</CodeGroup>
+
+To retry an unconfirmed request, run the same `curl` command again with the same `IDEMPOTENCY_KEY`. Don't run `uuidgen` again.
+
+| Field | Rules |
+|---|---|
+| `name` | 1 to 120 characters |
+| `targets` | 1 to 100 entries. Each binding appears once only ("A binding can appear only once."). `version` is the release number to roll out. |
+| `parent_campaign_id` | `null`, or the rollout this one reverses. A reverse rollout may contain only its parent's targets. |
+
+Send exactly these three fields. The new rollout starts as `draft`, and its targets are fixed from then on.
+
+## Plan each repository
+
+Each repository needs a recorded plan before it can be reviewed. On the review page, open a target without a plan and copy its plan command, or click **Copy plan command** in the target panel. Run it in the repository folder after setting `CONTEXT_NAME` to the context name:
+
+```bash
+python -m fi.context plan --name "$CONTEXT_NAME" --version 4 --client codex --project . --out context-plan.json --allow-preview
+```
+
+The page fills in the release number. On the review page, when targets need different releases, the command uses `"$VERSION"` instead; set `VERSION` to the release that repository needs. The command plans the change on your machine and writes nothing. The app also says to submit the plan with the SDK's `record_plan` call using a read-only context credential. Preview: this may not be enabled in your workspace.
+
+That app text doesn't match the API: a read-only context credential can't record a plan. Recording a plan needs you signed in as a user, or a key bound to a user, with workspace member access or above. In the management API, a plan is recorded with this route:
+
+`PUT /model-hub/skills/contexts/campaigns/{campaign_id}/targets/{binding_id}/plan/`
+
+You can record plans only while the rollout is a draft ("Authorized plans are immutable. Create a new campaign."). The plan must match the target's binding, release and repository, or it's refused with "The plan no longer matches its fixed target." Each recorded plan raises the rollout's revision and changes its inventory fingerprint, so any review in progress becomes stale.
+
+### What a plan may change
+
+A plan can write only agent instruction files:
+
+- `AGENTS.md`, `CLAUDE.md` and `.futureagi-context.lock.json`
+- anything under `.futureagi/context/`, `.agents/skills/` or `.claude/skills/`
+
+Any other destination, or any path with a `.git` part, is refused with "This destination is not an instruction output." Paths with more than 16 parts, a reserved Windows name, a backslash or a colon are refused with "The plan contains an unsafe path." A path can be at most 1,024 characters. Two paths in one plan can't collide.
+
+| Plan limit | Value |
+|---|---|
+| Total plan size | 64 KiB ("The plan exceeds 64 KiB.") |
+| Changes | 500 |
+| Blockers | 50, each up to 200 characters |
+| Diff excerpt per change | 8,192 characters |
+| Repository ID | 100 characters |
+| Base commit | A full 40-character commit SHA |
+
+Each change adds, replaces or removes a file, and is either managed by Future AGI or adopted from existing local instructions. An adopted file can't be removed, and the plan must ask for local review. In the target panel this shows as "Review and preserve existing local instructions. Record that decision below; this is not a semantic merge."
+
+## Review each target
+
+Open a rollout to see its review page. The line under the header says where the rollout stands, for example "Waiting for the complete repository inventory. Nothing can be authorized yet." Below it, a summary reads "N targets · N need review · N blocked · N excluded". **Rollout details** shows the revision and the **Inventory fingerprint**, or "Waiting for local plans".
+
+Use **Search repositories** and **Target status** (**All targets**, **Needs review**, **Blocked**, **Excluded**) to narrow the table. The table has these columns:
+
+| Column | Shows |
+|---|---|
+| **Repository / target** | The binding name, the release, and whether it follows a label or is pinned |
+| **Changes** | "N files changed" or "No plan", plus "Local instructions need review" and any blockers |
+| **Pull request** | The pull request state for this target |
+| **Decision** | **Not decided**, **Included** or **Excluded**, or a blocked label |
+| **Review** | **Open**, which opens the target panel |
+
+A blocked target shows one of: **Blocked: repository missing**, **Blocked: no plan**, **Blocked: local changes**, **Blocked: plan needs attention** or **Blocked: pinned version**.
+
+The target panel always starts with "Pull requests and delivery are separate". It then shows:
+
+- **Target**: the release, whether the binding follows a label or is pinned, and the branch and folder.
+- **Changes**: an excerpt of each change. Files are checked again before anything is written.
+- **Needs attention**: local review and blockers, when there are any.
+- **Target decision**: set **Include this target** to **Not decided**, **Include exact plan** or **Exclude with reason**, and write a **Review or exclusion reason** of up to 500 characters.
+- **Technical details**, **Pull request** and **Delivery reports**.
+
+**Include exact plan** is unavailable when the target has no repository or no plan, has blockers, or is pinned to a different version. Decisions are kept in this draft for your current review session. Click **Next target needing review** to move through the list.
+
+## Authorize pull requests
+
+A workspace admin, or an organization admin or owner, authorizes the rollout. Anyone else sees "A current workspace administrator must authorize these repository writes."
+
+<Steps>
+  <Step title="Decide every target">
+    Include or exclude every target. Every exclusion needs a reason. An included target that needs local review needs a reason too, to record that review. **Authorize pull requests** shows "Reviewed N of M".
+  </Step>
+  <Step title="Tick the acknowledgment">
+    Tick **I reviewed every included patch and authorize only the listed repository writes, not merge or deployment.**
+  </Step>
+  <Step title="Authorize">
+    Click **Authorize pull requests**. The dialog **Authorize exact repository patches?** explains that only included plans in this reviewed manifest may create pull requests, and that this doesn't authorize merges or deployments. Click **Authorize exact plans**.
+  </Step>
+</Steps>
+
+If the button is greyed out, the reason appears next to it:
+
+| Reason shown | What to do |
+|---|---|
+| "Rollouts are off, so pull requests can't be authorized. Existing records stay readable." | Ask whoever runs your deployment to turn rollouts on. |
+| "Review every target to continue." | Decide every target, with reasons where needed. |
+| "Tick the acknowledgment to continue." | Tick the acknowledgment. |
+
+If a plan is recorded while you review, the page shows "This review is stale. No preconditions were refreshed automatically." Click **Review changed state** to clear your decisions and review again. Authorization only succeeds against the current revision and the complete inventory fingerprint. If the outcome isn't confirmed, your review is kept; refresh before retrying.
+
+If you exclude every target, the rollout goes straight to `settled` and no pull requests are created. Authorizing still needs the inventory fingerprint, which appears once at least one plan is recorded, so a rollout with no recorded plans can't be closed this way.
+
+## What happens in each repository
+
+Pull requests are opened by a local executor that runs outside the app. The app calls it "a qualified local executor"; this page doesn't cover how to run one. After authorization, the executor works through each included target. For each repository:
+
+1. It checks that each file at the plan's base commit still matches what the plan expected.
+2. It claims the target.
+3. It checks that the default branch is still at the plan's base commit, and creates one commit for the plan.
+4. It checks the default branch again, then creates the branch `futureagi/context/` followed by the rollout ID and the target ID.
+5. It opens a pull request titled "Apply reviewed agent context". The body reads "Exact reviewed repository plan. Installation and delivery are not implied." plus a marker line.
+
+It never force-updates a branch. If the default branch has moved, it stops and records the attempt as `unknown` with "Base moved; review a new plan before further writes." An `unknown` attempt keeps the rollout from settling.
+
+Claims follow these rules:
+
+- Only included targets of an `authorized` or `running` rollout are written.
+- The person who authorized the rollout must still be a workspace admin, or an organization admin or owner.
+- A claim lasts 300 seconds.
+- After the first attempt, every later claim only reconciles what already exists. It never repeats a Git write.
+- A target can have at most 100 attempts ("The reconciliation limit was reached. Inspect the repository.").
+- A target that already has a merged pull request is refused.
+
+## Follow pull requests and delivery
+
+Pull request status comes from your Git client, and Future AGI records it as reported. Each target has one of these pull request states. The table lists the API values; the app shows them as status badges.
+
+| API value | Meaning |
+|---|---|
+| `not_started` | No attempt yet |
+| `claimed` | A claim was issued |
+| `pr_open` | A pull request is open |
+| `merged` | The pull request was merged |
+| `failed` | The attempt failed |
+| `unknown` | The outcome wasn't confirmed |
+
+The merge status shows as merged, or as "Merge status not reported". When the state is `unknown`, the panel warns: "Reconcile the existing branch and PR marker before retrying. Do not issue another create request."
+
+**Delivery reports** shows whether your apps received the release, in three stages: **Installed**, **Discovered** and **Delivered**. Each reads **Observed exact release**, **Stale observation** or **Not observed**. Only unexpired reports for this exact release count. A report is stale when it's older than the binding's expected report interval. Missing or stale reports aren't proof of recovery.
+
+Preview: this may not be enabled in your workspace. Delivery reports usually come from apps using a read-only context key, and reading with that key is off by default.
+
+## Rollout states
+
+| State | How it gets there | Review page says |
+|---|---|---|
+| `draft` | New rollouts start here | How many repositories need review or are blocked |
+| `authorized` | An admin authorizes, or an admin resumes a paused rollout | "The reviewed plans are authorized. Open each repository to follow pull request progress." |
+| `running` | The first target is claimed | "Repository work is running. Open each repository to check its pull request and delivery reports." |
+| `paused` | An admin pauses an `authorized` or `running` rollout | "New repository work is paused. Review the reason before resuming unchanged plans." |
+| `cancelled` | An admin stops a `draft`, `authorized`, `running` or `paused` rollout | "Unstarted work is cancelled. Existing pull requests and receipts are kept." |
+| `settled` | Every included target's latest attempt is `pr_open`, `merged` or `failed`, or every target was excluded | "Repository work has ended. Check each pull request and app delivery report before calling the rollout complete." |
+
+The **Review page says** column applies while rollouts are on and every target has loaded. While rollouts are off, the review page reads "Repository rollouts are off. Existing records stay readable." in every state.
+
+A target in `unknown` keeps the rollout from settling. `settled` means repository work has ended, not that every pull request merged. Any other change fails with "This campaign cannot make that transition."
+
+## Pause, resume or stop
+
+An admin can change a rollout's state from its review page. Enter a **Reason for rollout change** of up to 500 characters first. Existing pull requests are never changed.
+
+| Button | Available when | Result |
+|---|---|---|
+| **Pause new claims** | `authorized` or `running` | `paused` |
+| **Resume unchanged plans** | `paused`, and rollouts are on | `authorized` |
+| **Stop unstarted work** | Any state except `cancelled` or `settled` | `cancelled` |
+
+Git requests already in flight may still complete. Existing branches, pull requests and receipts are kept.
+
+## Undo a rollout
+
+Click **Preview undo** once the rollout has an inventory fingerprint. **Reverse-plan review** lists the reverse changes for each repository. The preview can't run: "Reinspect each repository, verify the retained previous lock and create a new rollout linked to this one." To undo, create a new rollout with `parent_campaign_id` set to this rollout. It may contain only this rollout's targets.
+
+## API routes
+
+All routes are under `/model-hub/skills/contexts/`.
+
+| Method | Route | Does |
+|---|---|---|
+| GET | `capabilities/` | Returns `campaigns_enabled` |
+| GET | `campaigns/` | Lists rollouts (`page_size` up to 100, `page` up to 10,000) |
+| POST | `campaigns/` | Creates a draft rollout (needs `Idempotency-Key`) |
+| GET | `campaigns/{campaign_id}/` | Reads one rollout |
+| GET | `campaigns/{campaign_id}/targets/` | Lists its targets |
+| PUT | `campaigns/{campaign_id}/targets/{binding_id}/plan/` | Records a target's plan |
+| POST | `campaigns/{campaign_id}/targets/{binding_id}/claim/` | Claims a target for the executor (needs `Idempotency-Key`) |
+| POST | `campaigns/{campaign_id}/targets/{binding_id}/attempts/` | Records an attempt's outcome |
+| GET | `campaigns/{campaign_id}/targets/{binding_id}/observations/` | Reads delivery reports |
+| POST | `campaigns/{campaign_id}/authorize/` | Authorizes the reviewed plans |
+| POST | `campaigns/{campaign_id}/pause/` | Pauses |
+| POST | `campaigns/{campaign_id}/resume/` | Resumes |
+| POST | `campaigns/{campaign_id}/cancel/` | Cancels |
+| POST | `campaigns/{campaign_id}/rollback/preview/` | Previews an undo |
+
+## Next Steps
+
+<CardGroup cols={3}>
+  <Card title="Use a skill in your agent" icon="plug" href="/docs/skills/guides/use-a-skill-in-your-agent">
+    Install a skill in a coding agent or fetch it from your app
+  </Card>
+  <Card title="Versions and labels" icon="book" href="/docs/skills/concepts/versions-and-labels">
+    How following a label differs from pinning a version
+  </Card>
+  <Card title="Troubleshooting" icon="wrench" href="/docs/skills/troubleshooting">
+    Fixes for common publishing and fetching problems
+  </Card>
+</CardGroup>
