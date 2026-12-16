@@ -955,6 +955,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Actors', href: '/docs/environments/concepts/actors' },
               { title: 'Personas', href: '/docs/environments/concepts/personas' },
               { title: 'Epoch', href: '/docs/environments/concepts/epoch' },
+              { title: 'Understanding RL training', href: '/docs/environments/concepts/understanding-rl-training' },
             ]
           },
           {
@@ -981,6 +982,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
               { title: 'Check run readiness', href: '/docs/environments/guides/check-run-readiness' },
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
+              { title: 'Train with RL', href: '/docs/environments/guides/train-with-rl' },
               { title: 'Run outbound calls and voicemail cases', href: '/docs/environments/guides/outbound-voice' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
               { title: 'Compare runs', href: '/docs/environments/guides/compare-runs' },
@@ -1013,6 +1015,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Call receipts and voice metrics', href: '/docs/environments/reference/call-metrics' },
               { title: 'Run call scoring', href: '/docs/environments/reference/run-call-scoring' },
               { title: 'Evaluation API', href: '/docs/environments/reference/evaluation-api' },
+              { title: 'RL API', href: '/docs/environments/reference/rl-api' },
             ]
           },
           {
@@ -1293,6 +1296,7 @@ export const tabNavigation: NavTab[] = [
         items: [
           { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
           { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
+          { title: 'RL trainer SDK', href: '/docs/sdk/agent-learning-kit/rl-trainer-sdk' },
         ]
       },
       {
@@ -1453,6 +1457,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Environments', href: '/docs/cli/environments' },
               { title: 'Scenarios, suites and personas', href: '/docs/cli/scenarios-suites-and-personas' },
               { title: 'Runs', href: '/docs/cli/runs' },
+              { title: 'RL', href: '/docs/cli/rl' },
               { title: 'Epoch', href: '/docs/cli/epoch' },
               { title: 'Actors and evaluations', href: '/docs/cli/actors-and-evaluations' },
             ]
