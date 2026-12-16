@@ -1,0 +1,89 @@
+---
+title: "How Harborline Logistics stopped mid-call ZIP code errors on Vapi"
+description: "How Harborline Logistics caught silent tool-argument bugs across 30 WebRTC voice calls, synced a Vapi prompt fix, and verified version 2 with zero regressions"
+---
+
+<TLDR>
+Harborline Logistics ran 30 simulated WebRTC calls against its Vapi voice assistant (`Harborline Delivery Desk`) and uncovered an 8-call failure cluster where mid-sentence ZIP corrections and damaged-parcel claims passed wrong tool arguments. After tightening the prompt in Vapi and pulling `v2` with **Sync**, **Verify a change** proved `0% -> 100%` recovery on both target and held-back scenarios with zero must-pass regressions before promoting `v2` as default.
+</TLDR>
+
+| Stack | Baseline pass rate | Verified pass rate | Shipped via |
+|---|---|---|---|
+| Vapi voice (WebRTC) + Future AGI Environments | 73% (22 of 30 calls) | 100% on targets and held-back (0 of 11 must-pass broke) | Sync `v2` -> Verify a change -> Make default |
+
+## The challenge
+
+Harborline Logistics operates **Harborline Delivery Desk**, a Vapi voice assistant handling parcel tracking, delivery-window reschedules, and damaged-parcel intake through three tools: `lookup_shipment`, `reschedule_delivery`, and `transfer_to_claims`.
+
+Manual smoke tests sounded clean. An engineer would call the line, read a tracking number, give a five-digit ZIP code, and hear a polite reschedule confirmation.
+
+Live callers did not behave like quiet test scripts. Hurried recipients misspoke a ZIP code, corrected themselves halfway through a sentence, or called about a crushed box while asking whether another drop-off window could be scheduled. When the assistant acted on the first ZIP code it heard, shipments routed to the wrong neighborhood and support leads only learned about it days later from complaint tickets.
+
+Testing every prompt tweak by hand over PSTN was too slow and gave no statistical confidence across accents, background noise, or repeat trials.
+
+## Baseline diagnosis
+
+The team connected `Harborline Delivery Desk` (`asst_harborline_desk_01`) from **Build** > **Agents** > **Hosted platforms** > **Vapi** using **Web** mode (WebRTC, placing no phone calls and incurring zero telephony charges), with **Agent speaks first** and **Enable observability** switched on for the `harborline-delivery-desk` Observe project.
+
+From `v1`, they built `Harborline Delivery Desk environment` with **15 scenarios**, switched on **Enable tool call evaluation**, and ran **Run 1** at **2 trials per scenario** (`30` connected calls, seed `4821`). Running 2 trials caught non-deterministic voice mistakes and cleared the 15-connected-call floor needed for **Debug failures**.
+
+Run 1 finished at **73% pass rate** (`22 passed`, `8 failed` across `4` failing scenarios and `11` passing scenarios):
+
+| Broken goal | Failed calls | Pattern clustered by Debug failures |
+|---|---|---|
+| `verifies_zip_code` | 6 of 12 tested calls | Kept the caller's first ZIP code after a mid-sentence correction and called `reschedule_delivery` without reading back the final five digits |
+| `escalates_damaged_parcel` | 2 of 6 tested calls | Offered to reschedule delivery on a damaged shipment instead of collecting a short summary and calling `transfer_to_claims` |
+
+Opening a failing call (`reschedule-zip-correction`, persona `Priya Nair`) in the voice call drawer exposed why the bug slipped past manual review. Tone scored `92%`, so the conversation sounded calm and polite, while **Policy compliance** dropped to `15%`. At `0:14`, Priya gave ZIP `94107` and immediately corrected herself to `94103` for tracking `HL-88241`. Six seconds later, the inline `Function call · reschedule_delivery` row logged `{"tracking_id":"HL-88241","zip_code":"94107","window":"Friday 14:00-17:00"}`.
+
+<img src="/images/docs/cookbook/environments/vapi-retell-results.png" alt="The voice call drawer for reschedule-zip-correction with Priya Nair showing Type Web, Provider Vapi, the Failed verifies_zip_code banner, audio recording waveform, talk ratio, timestamped transcript correcting ZIP 94107 to 94103, reschedule_delivery called with zip_code 94107, and Policy compliance failing at 15% on the right Evals tab" style={{ borderRadius: '5px' }} />
+*Polite tone (92%) hid a silent tool-argument bug until the transcript and function call arguments sat side by side*
+
+## Architecture and workflow
+
+Because Vapi hosts the assistant's prompt and runtime outside Future AGI, autonomous **Run Epoch** is intentionally unavailable on hosted voice agents. Harborline closed the loop with **Sync** and **Verify a change** instead:
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: Harborline Vapi verification workflow
+  accDescr: Connect Harborline Delivery Desk on Vapi over WebRTC, generate 15 scenarios and run 30 baseline calls, cluster 8 failures in Debug failures, update the prompt in Vapi and Sync version 2, then run Verify a change against Run 1 and promote version 2 as default.
+  A["Connect Vapi assistant over WebRTC"] --> B["Build 15-scenario voice environment"]
+  B --> C["Run 1: 30 calls (22 pass, 8 fail)"]
+  C --> D["Inspect transcript and Debug failures"]
+  D --> E["Fix prompt in Vapi and Sync v2"]
+  E --> F["Verify a change and Make default"]
+`} />
+
+1. **Tightened two rules in Vapi**: updated the assistant's system prompt to discard any earlier ZIP code after a mid-sentence correction, read back the final five-digit ZIP for explicit confirmation before calling `reschedule_delivery`, and route all physical damage reports straight to `transfer_to_claims`
+2. **Pulled an immutable snapshot**: clicked **Sync** on `Harborline Delivery Desk` in Future AGI, which re-read the assistant from Vapi's API, detected the updated prompt digest, and checked `v2` without overwriting `v1` on the environment
+3. **Verified head-to-head against Run 1**: opened **Runs** > **Epochs** > **Verify a change**, selected `v2` against `Run 1 · v1` (`15 scenarios · 1 held back · 11 must-pass`), and waited for all verification checks to settle before changing the environment default
+
+## Verified outcome
+
+`Verify v2 against Run 1` finished **Ready for review** with **Candidate 1** marked **Winner** at **48 credits**, clearing all **7 of 7 checks** with negligible latency and cost movement:
+
+| Metric | Baseline (`Run 1 · v1`) | Verified (`Candidate 1 · v2`) | Delta |
+|---|---|---|---|
+| Target scenarios (`3`) | 0% | 100% | +100 pts |
+| Held-back scenarios (`1`) | 0% | 100% | +100 pts (`Limited validation`) |
+| Must-pass scenarios (`11`) | 11 passed | 11 passed (0 broke) | 0 regressions |
+| Avg reply time | 0.82 s | 0.84 s | +2% |
+| Cost per conversation | $0.0041 | $0.0042 | +2% |
+
+<img src="/images/docs/cookbook/environments/vapi-retell-verify.png" alt="The Verify v2 against Run 1 Epoch page in Ready for review status showing Limited validation, Held-back pass rate 0% to 100%, No must-pass scenario broke, Checks 7 of 7 passed, Candidate 1 marked Winner with 100% Target scenarios and 48 credits spent, and callouts pointing at the 100% result and Ship Candidate 1" style={{ borderRadius: '5px' }} />
+*Verify a change proved v2 fixed every failing target and held-back scenario while keeping all 11 must-pass scenarios intact*
+
+Notice the honest **Limited validation** badge on the verdict header: Future AGI reserves **Verified** for runs holding back 4 or more unseen failing scenarios, signaling clearly when a team should expand its failure suite for stronger generalization proof.
+
+Harborline clicked **Ship Candidate 1** -> **Make default** to pin the environment to `v2`, then clicked **Keep as must-pass** so both mid-sentence ZIP corrections and damaged-parcel claims stay locked as regression guards for future prompt edits.
+
+## Key takeaways
+
+- **Polite audio hides bad tool calls**: high tone scores (`92%`) never catch wrong tool arguments; turning on **Enable tool call evaluation** and checking inline function call JSON alongside audio waveforms exposes silent state errors immediately
+- **Run at least 15 connected calls on your baseline**: setting `15 scenarios × 2 trials = 30 calls` catches voice non-determinism and unlocks **Debug failures** clustering in one pass
+- **Test over WebRTC during iteration**: **Web** mode avoids PSTN call costs while hitting your real Vapi assistant and backend tools
+- **Use Sync plus Verify a change for hosted voice**: hosted prompts run outside Future AGI, so pairing provider-side edits with **Sync** and **Verify a change** gives the same held-back and must-pass discipline without needing source-code access
+
+## Replicate this workflow
+
+Follow the step-by-step guide in [Test and verify a Vapi or Retell AI voice agent](/docs/cookbook/environments/vapi-retell-voice) to connect your own Vapi or Retell AI assistant, run a 30-call baseline, and verify your next prompt update.

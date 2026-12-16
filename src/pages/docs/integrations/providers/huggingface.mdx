@@ -1,0 +1,112 @@
+---
+title: "Hugging Face Inference tracing with Future AGI"
+description: "Trace Hugging Face InferenceClient chat completion, text generation and feature extraction calls in Future AGI with traceAI-huggingface for Python."
+---
+
+Trace calls made with the `huggingface_hub` Python client, `InferenceClient` and `AsyncInferenceClient`, in Future AGI with `traceAI-huggingface`: chat completion, text generation and feature extraction (embeddings). This page covers the Python package.
+
+## 1. Install
+
+Use Python 3.10 to 3.13 and `huggingface_hub` 0.20.0 or later.
+
+```bash
+pip install "traceAI-huggingface>=0.1.2" huggingface_hub
+```
+
+## 2. Set environment variables
+
+Set `HF_TOKEN` to your Hugging Face access token and `HF_MODEL` to a chat model that you can run through Hugging Face inference.
+
+```bash
+export FI_API_KEY="YOUR_FI_API_KEY"
+export FI_SECRET_KEY="YOUR_FI_SECRET_KEY"
+export HF_TOKEN="YOUR_HF_TOKEN"
+export HF_MODEL="YOUR_CHAT_MODEL_ID"
+```
+
+## 3. Initialize tracing
+
+```python
+import os
+
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from huggingface_hub import InferenceClient
+from traceai_huggingface import HuggingFaceInstrumentor
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="huggingface_project",
+)
+HuggingFaceInstrumentor().instrument(tracer_provider=trace_provider)
+```
+
+The methods are patched on the client classes, so a client created before `instrument()` is traced too.
+
+## 4. Make a request
+
+Run this snippet in the same file as the setup above. Shutting down the provider flushes pending spans before the script exits.
+
+```python
+client = InferenceClient(api_key=os.environ["HF_TOKEN"])
+
+try:
+    response = client.chat_completion(
+        model=os.environ["HF_MODEL"],
+        messages=[{"role": "user", "content": "Explain transfer learning in one sentence."}],
+        max_tokens=128,
+    )
+    print(response.choices[0].message.content)
+finally:
+    trace_provider.shutdown()
+```
+
+`client.chat.completions.create(...)` uses the same method and is traced the same way.
+
+## 5. View the trace
+
+In Future AGI, open **Observe**, select `huggingface_project`, and open the trace. The call appears as a `huggingface.chat_completion` span with the provider set to `huggingface`.
+
+## What is traced
+
+These methods are traced on both `InferenceClient` and `AsyncInferenceClient`:
+
+| Method | Span name | Span kind |
+|---|---|---|
+| `chat_completion` | `huggingface.chat_completion` | `LLM` |
+| `text_generation` | `huggingface.text_generation` | `LLM` |
+| `feature_extraction` | `huggingface.feature_extraction` | `EMBEDDING` |
+
+Other `InferenceClient` tasks are not traced.
+
+- The model comes from the `model` argument, or from the client when you create it with a model.
+- Chat completion spans record input, output and total token counts when the response includes usage.
+- `feature_extraction` returns a NumPy array, so its span does not record the vectors, their count or their size. The output value is a short JSON note of the result type.
+- A failed call is recorded as an `ERROR` span.
+
+**Streaming.** With `InferenceClient`, `stream=True` on `chat_completion` or `text_generation` returns an iterator. The span records the streamed text and ends when you read the stream to the end. Streamed chat spans don't include token counts. With `AsyncInferenceClient`, streamed output is not recorded.
+
+## Privacy
+
+By default, prompts and responses are recorded. To hide prompt and response text, set these variables before starting your process:
+
+```bash
+export FI_HIDE_INPUTS=true
+export FI_HIDE_OUTPUTS=true
+```
+
+These settings do not remove tool data from `chat_completion` spans:
+
+- The tool definitions and `tool_choice` you pass stay in `huggingface.tools` and `huggingface.tool_choice`, on both clients and with or without streaming.
+- A non-streamed response keeps the name and arguments of up to five tool calls per choice in `huggingface.choices.N.tool_calls.M.name` and `huggingface.choices.N.tool_calls.M.arguments`.
+- A streamed `InferenceClient` response keeps the streamed tool calls in `huggingface.tool_calls`.
+
+If tool definitions or arguments can carry private data, don't trace those calls with `traceAI-huggingface`.
+
+The model, provider and token counts are still recorded. The inference provider still receives the content you send.
+
+## Troubleshooting
+
+- **No spans:** make sure `instrument()` runs before your calls and that the script shuts down the provider before it exits.
+- **The span has no model:** pass `model=` in the call, or create the client with a model.
+- **A streaming span never finishes:** read the stream to the end.
