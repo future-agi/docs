@@ -1,3 +1,4 @@
+import { dotRoute } from './dot-route.mjs';
 import { omegaRedirects } from './omega-redirects.mjs';
 import { referenceRedirects } from './reference/redirects.mjs';
 import { allMenuPages } from './navigation';
@@ -5,7 +6,7 @@ import { allMenuPages } from './navigation';
 // Auto-generated redirect map: old Mintlify URLs → new docs URLs
 // 275 redirects from futureagi.mintlify.app
 export const redirectMap: Record<string, string> = {
-  '/docs/omega/releases/0.1.0': '/docs/omega/releases/1.0.0',
+  '/docs/omega/releases/0.1.0': '/docs/omega/releases/1.0.0/',
   ...omegaRedirects,
   // Removed legacy Anthropic OAuth reference symbols redirect to omega-core overview
   '/reference/typescript/omega-core/ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK': '/reference/typescript/omega-core',
@@ -726,5 +727,5 @@ export function omegaFolderRedirects(files: string[], menuHrefs: string[]): Reco
 }
 const omegaFiles = Object.keys(import.meta.glob('../pages/docs/omega/**/*.{md,mdx}'));
 for (const [from, to] of Object.entries(omegaFolderRedirects(omegaFiles, allMenuPages().map((p) => p.href.replace(/\/$/, ''))))) {
-  if (!(from in redirectMap)) redirectMap[from] = to;
+  if (!(from in redirectMap)) redirectMap[from] = dotRoute(to);
 }

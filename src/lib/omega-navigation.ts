@@ -4196,7 +4196,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           },
           {
             "title": "Omega 1.0.0 release notes",
-            "href": "/docs/omega/releases/1.0.0"
+            "href": "/docs/omega/releases/1.0.0/"
           },
           {
             "title": "Changelog",

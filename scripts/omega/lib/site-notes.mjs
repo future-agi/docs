@@ -41,6 +41,33 @@ const HOSTED_LEAD_OLD = "Run an agent's commands and files on a machine that Day
 const HOSTED_LEAD_NEW = "Run an agent's commands and files on a machine that Daytona, E2B, Modal or an Omega sandbox server hosts,";
 
 const NOTES = [
+  // Vendor pages that moved or closed. Optional: the note falls away once the Omega source has the new URL.
+  {
+    slug: 'integrations/tools/attio',
+    replace: 'https://developers.attio.com/docs/overview',
+    with: 'https://docs.attio.com/docs/overview',
+    optional: true
+  },
+  {
+    slug: 'integrations/tools/gong',
+    replace: 'https://help.gong.io/docs/gong-integrations',
+    with: 'https://help.gong.io/docs/crm-integrations',
+    optional: true
+  },
+  {
+    slug: 'integrations/models/perplexity',
+    replace: 'https://docs.perplexity.ai/docs/sonar/migrate-from-sonar',
+    with: 'https://docs.perplexity.ai/docs/agent-api/migrate-from-sonar/overview',
+    all: true,
+    optional: true
+  },
+  // This site's benchmarks page is a short version without that section; the reference page has it.
+  {
+    slug: 'help/background/human-memory-model',
+    replace: '/docs/omega/memory/benchmarks#graph-selection',
+    with: '/docs/omega/reference/memory/10-graph-selection',
+    optional: true
+  },
   {
     slug: HUB_GUIDE,
     replace: 'While the Hub is in its staged rollout, [sign in first](#if-something-goes-wrong).',
