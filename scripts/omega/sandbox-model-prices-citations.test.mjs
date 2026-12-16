@@ -41,6 +41,15 @@ test('model-prices page cites real Omega pricing modules', () => {
   assert.ok(content.includes('packages/core/src/model-list-prices.ts'));
   assert.ok(content.includes('packages/core/src/spend-budget.ts'));
   assert.ok(content.includes('packages/studio-protocol/src/prices.ts'));
+  assert.ok(content.includes('packages/core/src/index.ts'));
+  assert.ok(content.includes('OMEGA_KNOWN_MODEL_PRICES'));
+  assert.ok(content.includes('OMEGA_MODEL_LIST_PRICES'));
+  for (const vendor of ['Vertex AI', 'OpenAI', 'Anthropic', 'Google Gemini', 'DeepSeek', 'OpenRouter']) {
+    assert.ok(content.includes(vendor), `model-prices.mdx should list covered vendor ${vendor}`);
+  }
+  for (const absent of ['Groq', 'Mistral', 'xAI', 'Bedrock', 'Azure OpenAI', 're-exported via']) {
+    assert.ok(!content.includes(absent), `model-prices.mdx must not claim unsupported/incorrect ${absent}`);
+  }
 });
 
 test('sandboxes and hosted-sandboxes pages cite verified bc8e9df8 line ranges', () => {
@@ -50,6 +59,8 @@ test('sandboxes and hosted-sandboxes pages cite verified bc8e9df8 line ranges', 
   assert.ok(sandboxes.includes('packages/sandbox-hosted-provider/src/provider.ts#L330-L343'));
   assert.ok(sandboxes.includes('packages/core/src/harness-os/machine/machine-exec-provider.ts:401-445'));
   assert.ok(sandboxes.includes('packages/core/src/harness-os/sandbox/exec.ts:301-322'));
+  assert.ok(sandboxes.includes('packages/sandbox-hosted-provider/src/e2b.ts#L31-L107'));
+  assert.ok(!sandboxes.includes('e2b.ts#L31-L108'));
 
   const hosted = fs.readFileSync(path.join(ROOT, 'src/pages/docs/omega/integrations/tools/hosted-sandboxes.mdx'), 'utf8');
   assert.ok(hosted.includes('packages/sandbox-hosted-provider/src/daytona.ts:141-158'));
