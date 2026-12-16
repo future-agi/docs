@@ -1,0 +1,894 @@
+---
+title: "Vector Database Tracing for Python and TypeScript with traceAI"
+description: "Trace ChromaDB, Pinecone, Qdrant, Weaviate, Milvus, LanceDB, pgvector, MongoDB Atlas Vector Search, Redis, Elasticsearch and Marqo calls from Python and TypeScript in Future AGI."
+---
+
+traceAI has one instrumentation package per vector database and language. Each package wraps the database client in your process and records OpenTelemetry `CLIENT` spans for the operations listed in its section, usually one per call (MongoDB records one per database command): the collection or index, the operation, requested and returned counts, and timing. When you register the instrumentor with the same tracer provider as your application and LLM instrumentors, retrieval spans become children of the span that is active when the call is made, so a RAG request shows its retrieval step between the surrounding application and model spans.
+
+The packages differ in what they record and in which privacy settings they honor. Read the section for your database and the [privacy](#privacy) table before you send production traffic. For Java, see [Java vector databases](/docs/integrations/traceai/java/vector-databases).
+
+## Support matrix
+
+| Database | Python package | Python client | TypeScript package | TypeScript client |
+| --- | --- | --- | --- | --- |
+| [ChromaDB](#chromadb) | `traceAI-chromadb` 0.2.0 | `chromadb>=0.5.1` | `@traceai/chromadb` 0.1.2 | `chromadb` `^1.1.0`, `^2.0.0` or `^3.0.0` |
+| [Pinecone](#pinecone) | `traceAI-pinecone` 0.1.1 | `pinecone>=3.0.0` | `@traceai/pinecone` 0.1.1 | `@pinecone-database/pinecone` `^2.0.0`, `^3.0.0` or `^4.0.0` |
+| [Qdrant](#qdrant) | `traceAI-qdrant` 0.1.1 | `qdrant-client>=1.6.0` | `@traceai/qdrant` 0.1.1 | `@qdrant/js-client-rest` `^1.0.0` |
+| [Weaviate](#weaviate) | `traceAI-weaviate` 0.1.2 | `weaviate-client` v4: 4.4.0 or later for sync collections, 4.7.0 or later for async | `@traceai/weaviate` 0.1.3 | `weaviate-client>=3.0.0` (v3 API) |
+| [Milvus](#milvus) | `traceAI-milvus` 0.1.2 | `pymilvus>=2.3.0` | `@traceai/milvus` 0.1.1 | `@zilliz/milvus2-sdk-node>=2.0.0` |
+| [LanceDB](#lancedb) | `traceAI-lancedb` 0.1.2 | `lancedb>=0.25.0` | `@traceai/lancedb` 0.1.2 | `@lancedb/lancedb` `>=0.4.20 <=0.41.0` |
+| [pgvector](#pgvector) | `traceAI-pgvector` 0.1.1 | `pgvector>=0.2.0` with `psycopg` 3 | `@traceai/pgvector` 0.1.1 | `pg>=8.0.0` |
+| [MongoDB Atlas Vector Search](#mongodb-atlas-vector-search) | `traceAI-mongodb` 0.1.2 | `pymongo>=4.6.0,<5.0` | `@traceai/mongodb` 0.1.2 | `mongodb>=5.0.0 <8` |
+| [Redis](#redis) | `traceAI-redis` 0.1.1 | `redis>=4.5.0`, `redisvl` | `@traceai/redis` 0.1.3 | `redis>=4.0.0` |
+| [Elasticsearch](#elasticsearch) | `traceAI-elasticsearch` 0.1.0 | `elasticsearch>=8,<10` | — | — |
+| [Marqo](#marqo) | `traceAI-marqo` 0.1.0 | `marqo>=3.5.0,<4` | — | — |
+
+The Python packages support Python up to 3.13. `traceAI-chromadb`, `traceAI-lancedb`, `traceAI-elasticsearch` and `traceAI-marqo` require Python 3.10 or later. Each TypeScript package depends on `@traceai/fi-core` 1.1.0 or later.
+
+## Shared setup
+
+Set your Future AGI credentials in the application environment. For a self-hosted deployment, also set `FI_BASE_URL` to your collector origin.
+
+```bash
+export FI_API_KEY="your-futureagi-api-key"
+export FI_SECRET_KEY="your-futureagi-secret-key"
+```
+
+Every section below uses the same pattern. Register one tracer provider per process, then enable the database instrumentor **before** you create clients, collections or tables. If your application already configures OpenTelemetry, pass that provider instead of registering a second one.
+
+<Tabs>
+<Tab title="Python">
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_chromadb import ChromaDBInstrumentor  # use your database's instrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="vector-search")
+ChromaDBInstrumentor().instrument(tracer_provider=trace_provider)
+
+# ... create clients and run queries ...
+
+trace_provider.force_flush()
+```
+
+Register LLM, embedding and framework instrumentors with the same `trace_provider`. Every Python instrumentor has `uninstrument()`; for `traceAI-pgvector` and `traceAI-redis` it does not restore the patched methods.
+
+</Tab>
+<Tab title="TypeScript">
+
+```javascript
+import { register, ProjectType } from "@traceai/fi-core";
+import { ChromaDBInstrumentation } from "@traceai/chromadb"; // use your database's instrumentation
+import * as chromadb from "chromadb";
+
+const provider = register({ projectName: "vector-search", projectType: ProjectType.OBSERVE });
+const instrumentation = new ChromaDBInstrumentation();
+instrumentation.setTracerProvider(provider);
+instrumentation.manuallyInstrument(chromadb);
+
+// ... create clients and run queries ...
+
+await provider.shutdown();
+```
+
+Call `manuallyInstrument` on the same module object your application uses. For native ESM, LanceDB and Weaviate need the module's **default export**, and Redis needs the module that `manuallyInstrument` returns; each section shows the form to use. With CommonJS, you can instead construct the instrumentation before the first `require` of the client.
+
+Retrieval spans join their parent request only when an OpenTelemetry context manager is active. With `@traceai/fi-core` 1.1.1 or later, when `register()` installs its provider as the global tracer provider (the default), it also enables an `AsyncLocalStorageContextManager` if no working context manager is installed. If another tracer provider is already registered globally, `register()` leaves it in place and does not add a context manager; use the context manager from your existing OpenTelemetry setup. Installing one yourself before registering, as the [LanceDB](#lancedb) example does, also works.
+
+`@traceai/pinecone`, `@traceai/qdrant`, `@traceai/milvus` and `@traceai/pgvector` create their tracer when the instrumentation is constructed, so a later `setTracerProvider()` call and the constructor's `traceConfig` may not take effect. Construct these after `register()`, and set privacy options through environment variables.
+
+</Tab>
+</Tabs>
+
+Open **Observe** in Future AGI and select the project to inspect the spans.
+
+### Span kinds
+
+All packages create OpenTelemetry `CLIENT` spans. Some also set a Future AGI span kind, recorded as `gen_ai.span.kind` by Python packages and as `fi.span.kind` by TypeScript packages:
+
+| Package | Span kind |
+| --- | --- |
+| Every `@traceai/*` TypeScript package on this page | `VECTOR_DB` for every operation |
+| `traceAI-weaviate` | `RETRIEVER` for queries, `VECTOR_DB` for data operations |
+| `traceAI-elasticsearch` | `RETRIEVER` for `search` and `knn_search`, `VECTOR_DB` for `index`, `bulk` and `delete` |
+| `traceAI-marqo` | `RETRIEVER` for `search`, `get_documents` and `get_document`, `CHAIN` for `add_documents` |
+| Other Python packages | None; only the OpenTelemetry `CLIENT` kind |
+
+Common attributes include `db.system`, `db.operation.name` and the collection or index name. Attribute names for counts and limits vary by package; each section lists them.
+
+## ChromaDB
+
+<Tabs>
+<Tab title="Python">
+
+```bash
+pip install "traceAI-chromadb>=0.2.0" "chromadb>=0.5.1"
+```
+
+This example uses an in-memory Chroma client and supplies small vectors directly, so no server or embedding model is needed.
+
+```python
+import chromadb
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_chromadb import ChromaDBInstrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="vector-search")
+ChromaDBInstrumentor().instrument(tracer_provider=trace_provider)
+
+client = chromadb.EphemeralClient()
+collection = client.create_collection("sample-documents", embedding_function=None)
+collection.add(
+    ids=["guide", "faq"],
+    embeddings=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+    documents=["Getting started guide", "Frequently asked questions"],
+)
+results = collection.query(query_embeddings=[[1.0, 0.0, 0.0]], n_results=1)
+print(results["ids"])
+trace_provider.force_flush()
+```
+
+The example produces `chroma add` and `chroma query` spans. `add`, `upsert`, `update`, `query`, `search`, `get`, `delete`, `count` and `peek` are traced on `Collection` and, when your Chroma version has it, `AsyncCollection`. Spans set `db.system` to `chroma`.
+
+Recorded: collection name (`db.namespace`, `db.vector.collection.name`), `db.vector.query.top_k` (the `n_results` argument), `where` and `where_document` filters, requested `include` fields, query type (`embedding` or `text`), written item count and supplied embedding dimensions, returned item count, and up to ten result IDs and distances from the first query. Document bodies, query text and embedding vectors are not recorded.
+
+</Tab>
+<Tab title="TypeScript">
+
+```bash
+npm install chromadb @traceai/chromadb @traceai/fi-core @opentelemetry/api @opentelemetry/context-async-hooks
+```
+
+This example uses Chroma 3.x and a Chroma server at `localhost:8000`.
+
+```javascript
+import { register, ProjectType } from "@traceai/fi-core";
+import { ChromaDBInstrumentation } from "@traceai/chromadb";
+import { context } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
+import * as chromadb from "chromadb";
+
+const contextManager = new AsyncLocalStorageContextManager().enable();
+context.setGlobalContextManager(contextManager);
+const provider = register({ projectName: "vector-search", projectType: ProjectType.OBSERVE });
+const instrumentation = new ChromaDBInstrumentation();
+instrumentation.setTracerProvider(provider);
+instrumentation.manuallyInstrument(chromadb);
+
+try {
+  const client = new chromadb.ChromaClient({ host: "localhost", port: 8000 });
+  const collection = await client.getOrCreateCollection({ name: "articles" });
+  await collection.upsert({
+    ids: ["doc1", "doc2"],
+    documents: ["Search with vectors", "Store document metadata"],
+    embeddings: [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]],
+  });
+  const results = await collection.query({ queryEmbeddings: [[0.1, 0.2, 0.3]], nResults: 2 });
+  console.log(results.ids);
+} finally {
+  instrumentation.disable();
+  await provider.shutdown();
+  contextManager.disable();
+}
+```
+
+The example produces `chroma upsert` and `chroma query` spans. `add`, `query`, `search` (when your client has it), `get`, `update`, `upsert`, `delete`, `count` and `peek` are traced, including collections returned by `getCollection`, `createCollection` and `getOrCreateCollection`. Spans set `db.system` to `chromadb`.
+
+Recorded: collection name, query result limit, `where` filter, returned count, and write count and dimensions. A collection handle from `client.collection(id)` does not know its name, so the name is recorded as `unknown`. Document contents and embedding vectors are not recorded; the `captureDocuments`, `captureQueryVectors` and `captureResultVectors` options are accepted but do not enable capture.
+
+</Tab>
+</Tabs>
+
+## Pinecone
+
+<Tabs>
+<Tab title="Python">
+
+```bash
+pip install "traceAI-pinecone>=0.1.1" "pinecone>=3.0.0"
+```
+
+```python
+import os
+
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from pinecone import Pinecone
+from traceai_pinecone import PineconeInstrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="vector-search")
+PineconeInstrumentor().instrument(tracer_provider=trace_provider)
+
+pc = Pinecone(api_key=os.environ["PINECONE_API_KEY"])
+index = pc.Index("my-index")
+results = index.query(vector=[0.1, 0.2, 0.3], top_k=5, include_metadata=True)
+print([match.id for match in results.matches])
+trace_provider.force_flush()
+```
+
+Replace `my-index` and the query vector with an index and embedding of matching dimensions. `query`, `upsert`, `delete`, `fetch`, `update` and `describe_index_stats` on the index produce `pinecone <operation>` spans.
+
+Recorded: index name and host, namespace, `top_k`, metadata filter (JSON), `include_metadata` and `include_values` flags, result count, and up to ten result scores and IDs; upserted vector count and dimensions; delete count and delete-all flag; the vector ID passed to `update` (`db.vector.update.id`). Pass `top_k`, `filter` and `namespace` as keyword arguments; the instrumentor does not read positional values for these attributes. Vector values and metadata are not recorded.
+
+</Tab>
+<Tab title="TypeScript">
+
+```bash
+npm install @traceai/pinecone @traceai/fi-core "@pinecone-database/pinecone@^4.0.0"
+```
+
+```javascript
+import { register, ProjectType } from "@traceai/fi-core";
+import { PineconeInstrumentation } from "@traceai/pinecone";
+import * as pinecone from "@pinecone-database/pinecone";
+
+const provider = register({ projectName: "vector-search", projectType: ProjectType.OBSERVE });
+const instrumentation = new PineconeInstrumentation();
+instrumentation.setTracerProvider(provider);
+instrumentation.manuallyInstrument(pinecone);
+
+const client = new pinecone.Pinecone({ apiKey: process.env.PINECONE_API_KEY });
+const index = client.index("my-index");
+try {
+  const results = await index.query({ vector: [0.1, 0.2, 0.3], topK: 5 });
+  console.log(results.matches.length);
+} finally {
+  await provider.shutdown();
+}
+```
+
+`query`, `upsert`, `fetch`, `update`, `deleteOne`, `deleteMany`, `deleteAll`, `listPaginated` and `describeIndexStats` produce `pinecone query`, `pinecone upsert`, `pinecone fetch`, `pinecone update`, `pinecone delete`, `pinecone delete_many`, `pinecone delete_all`, `pinecone list` and `pinecone describe_stats` spans.
+
+Recorded: index name, namespace, `topK`, metadata filter (JSON), `includeMetadata` and `includeValues` flags, and result count. Scores, IDs and vector values are not recorded; `captureQueryVectors` and `captureResultVectors` are accepted but do not enable capture.
+
+</Tab>
+</Tabs>
+
+## Qdrant
+
+<Tabs>
+<Tab title="Python">
+
+```bash
+pip install "traceAI-qdrant>=0.1.1" "qdrant-client>=1.6.0"
+```
+
+This example uses Qdrant's in-memory local mode, so no server is needed. To use a server, pass its URL to `QdrantClient`.
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from qdrant_client import QdrantClient, models
+from traceai_qdrant import QdrantInstrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="vector-search")
+QdrantInstrumentor().instrument(tracer_provider=trace_provider)
+
+client = QdrantClient(":memory:")
+client.create_collection(
+    collection_name="documents",
+    vectors_config=models.VectorParams(size=3, distance=models.Distance.COSINE),
+)
+client.upsert(
+    collection_name="documents",
+    points=[
+        models.PointStruct(id=1, vector=[1.0, 0.0, 0.0], payload={"text": "Getting started guide"}),
+        models.PointStruct(id=2, vector=[0.0, 1.0, 0.0], payload={"text": "Frequently asked questions"}),
+    ],
+)
+results = client.query_points(collection_name="documents", query=[1.0, 0.0, 0.0], limit=1)
+print([point.id for point in results.points])
+trace_provider.force_flush()
+```
+
+The example produces `qdrant upsert` and `qdrant query` spans. `query_points`, `query` and `search` (whichever your client has) produce `qdrant query` spans; `upsert`, `delete`, `retrieve`, `scroll` and `count` produce `qdrant <method>` spans, such as `qdrant upsert`. Only the synchronous `QdrantClient` is instrumented; `create_collection` and other collection-management calls are not traced.
+
+Recorded: collection name, `limit` as `db.vector.query.top_k`, `with_payload` and `with_vectors` flags, `score_threshold`, `query_filter` (serialized), result count and up to ten result scores; upserted point count. Payloads and vectors are not recorded. Pass arguments other than the collection name as keyword arguments; the instrumentor reads them only from keywords.
+
+</Tab>
+<Tab title="TypeScript">
+
+```bash
+npm install @traceai/qdrant @traceai/fi-core @qdrant/js-client-rest
+```
+
+```javascript
+import { register, ProjectType } from "@traceai/fi-core";
+import { QdrantInstrumentation } from "@traceai/qdrant";
+import * as qdrant from "@qdrant/js-client-rest";
+
+const provider = register({ projectName: "vector-search", projectType: ProjectType.OBSERVE });
+const instrumentation = new QdrantInstrumentation();
+instrumentation.setTracerProvider(provider);
+instrumentation.manuallyInstrument(qdrant);
+
+const client = new qdrant.QdrantClient({ url: "http://localhost:6333" });
+try {
+  const results = await client.query("documents", { query: [0.1, 0.2, 0.3], limit: 5 });
+  console.log(results.points.length);
+} finally {
+  await provider.shutdown();
+}
+```
+
+`search`, `query`, `queryPoints`, `upsert`, `delete`, `retrieve`, `scroll`, `count` and `getCollection` produce `qdrant search`, `qdrant query`, `qdrant query_points`, `qdrant upsert`, `qdrant delete`, `qdrant retrieve`, `qdrant scroll`, `qdrant count` and `qdrant get_collection` spans.
+
+Recorded: collection name, `limit`, filter (JSON), payload and vector flags, `score_threshold`, and result count. Scores, payloads and vectors are not recorded.
+
+</Tab>
+</Tabs>
+
+## Weaviate
+
+<Tabs>
+<Tab title="Python">
+
+```bash
+pip install "traceAI-weaviate>=0.1.2" "weaviate-client>=4.4.0"
+```
+
+This example uses a local Weaviate instance with an existing `Documents` collection that has searchable text properties.
+
+```python
+import weaviate
+from fi_instrumentation import TraceConfig, register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_weaviate import WeaviateInstrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="vector-search")
+WeaviateInstrumentor().instrument(
+    tracer_provider=trace_provider,
+    config=TraceConfig(hide_error_details=True),
+)
+
+with weaviate.connect_to_local() as client:
+    documents = client.collections.get("Documents")
+    results = documents.query.bm25(query="machine learning", limit=5)
+    print(len(results.objects))
+
+trace_provider.force_flush()
+```
+
+Sync and async collection methods `query.near_vector`, `query.near_text`, `query.hybrid`, `query.bm25`, `query.fetch_objects`, `data.insert`, `data.insert_many`, `data.delete_by_id` and `data.delete_many` produce `weaviate <method>` spans, such as `weaviate bm25`.
+
+Recorded: collection name, query type, `limit`, `certainty`, `distance` and hybrid `alpha` when supplied, returned-object count, inserted object count, and a failed-object count for partial batch failures. By default, query text, vectors, filters, inserted properties and returned properties are not recorded. To record `near_text`, `hybrid` and `bm25` query text and the properties of up to 20 returned objects, pass `capture_content=True` to `instrument()`. Vectors, filters, references, inserted properties and batch error bodies are never recorded.
+
+</Tab>
+<Tab title="TypeScript">
+
+```bash
+npm install @traceai/weaviate @traceai/fi-core weaviate-client
+```
+
+Use the `weaviate-client` v3 API with a running Weaviate instance; replace `Articles` with an existing collection.
+
+```javascript
+import { register, ProjectType } from "@traceai/fi-core";
+import { WeaviateInstrumentation } from "@traceai/weaviate";
+import weaviate from "weaviate-client";
+
+const provider = register({ projectName: "vector-search", projectType: ProjectType.OBSERVE });
+const instrumentation = new WeaviateInstrumentation({ traceConfig: { hideErrorDetails: true } });
+instrumentation.setTracerProvider(provider);
+// Instrument the default export before creating a client.
+instrumentation.manuallyInstrument(weaviate);
+
+const client = await weaviate.connectToLocal();
+try {
+  const articles = client.collections.get("Articles");
+  const results = await articles.query.fetchObjects({ limit: 5 });
+  console.log(results.objects.length);
+} finally {
+  await client.close();
+  await provider.shutdown();
+}
+```
+
+Traced: `collection.query` (`nearVector`, `nearText`, `hybrid`, `bm25`, `fetchObjects`, `fetchObjectById`, `nearObject`), `collection.data` (`insert`, `insertMany`, `deleteById`, `deleteMany`, `update`, `replace`) methods, as `weaviate <method>` spans such as `weaviate fetchObjects`, and `collection.aggregate` (`overAll`, `nearVector`, `nearText`, `nearObject`, `hybrid`, also under `groupBy`), as `weaviate aggregate.<method>` and `weaviate aggregate.groupBy.<method>` spans. Clients and collections created before instrumentation are not instrumented. Current `weaviate-client` releases require Node.js 22 or later.
+
+Recorded: collection name, supplied numeric query options, `nearVector` dimensions, write batch size, and returned, inserted and aggregate counts. Query text, properties and vectors are omitted unless you opt in under `instrumentationConfig` with `captureDocuments`, `captureQueryVectors` or `captureResultVectors`; captured content goes to `input.value` and `output.value`.
+
+</Tab>
+</Tabs>
+
+## Milvus
+
+<Tabs>
+<Tab title="Python">
+
+```bash
+pip install "traceAI-milvus>=0.1.2" "pymilvus>=2.3.0"
+```
+
+Set `MILVUS_URI` (and `MILVUS_TOKEN` if your server requires authentication) for a running Milvus server.
+
+```python
+import os
+
+from fi_instrumentation import TraceConfig, register
+from fi_instrumentation.fi_types import ProjectType
+from pymilvus import MilvusClient
+from traceai_milvus import MilvusInstrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="vector-search")
+MilvusInstrumentor().instrument(
+    tracer_provider=trace_provider,
+    config=TraceConfig(hide_inputs=True, hide_error_details=True),
+)
+
+client = MilvusClient(uri=os.environ["MILVUS_URI"], token=os.environ.get("MILVUS_TOKEN", ""))
+client.create_collection(collection_name="tracing_example", dimension=2)
+client.insert(
+    collection_name="tracing_example",
+    data=[{"id": 1, "vector": [0.1, 0.2]}, {"id": 2, "vector": [0.3, 0.4]}],
+)
+results = client.search(collection_name="tracing_example", data=[[0.1, 0.2]], limit=2)
+print(results)
+client.close()
+trace_provider.force_flush()
+```
+
+`search`, `hybrid_search`, `query`, `insert`, `upsert`, `delete`, `get`, `create_collection` and `drop_collection` on `MilvusClient` and `AsyncMilvusClient` produce `milvus <method>` spans. For synchronous `query_iterator()` and `search_iterator()`, creation, each `.next()` and `.close()` produce separate spans. The legacy ORM `Collection` API is not instrumented.
+
+Recorded: collection name, limits, dimensions, counts, and by default filters and requested output-field names. Vector values, inserted documents, raw IDs, hybrid request bodies and result content are never recorded.
+
+</Tab>
+<Tab title="TypeScript">
+
+```bash
+npm install @traceai/milvus @traceai/fi-core @zilliz/milvus2-sdk-node
+```
+
+```javascript
+import { register, ProjectType } from "@traceai/fi-core";
+import { MilvusInstrumentation } from "@traceai/milvus";
+import * as milvus from "@zilliz/milvus2-sdk-node";
+
+const provider = register({ projectName: "vector-search", projectType: ProjectType.OBSERVE });
+const instrumentation = new MilvusInstrumentation();
+instrumentation.setTracerProvider(provider);
+instrumentation.manuallyInstrument(milvus);
+
+const client = new milvus.MilvusClient({ address: "localhost:19530" });
+try {
+  const results = await client.search({ collection_name: "documents", data: [0.1, 0.2], limit: 5 });
+  console.log(results.results.length);
+} finally {
+  await provider.shutdown();
+}
+```
+
+`search`, `query`, `insert`, `upsert`, `delete`, `get`, `createCollection`, `dropCollection`, `hasCollection`, `describeCollection`, `createIndex` and `dropIndex` produce `milvus <method>` spans, such as `milvus search` and `milvus createCollection`.
+
+Recorded: `collection_name` as `db.collection.name`, `limit` or `topk` as `db.vector.query.top_k`, the length of the first entry in `vectors` as query dimensions, insert or upsert batch size, and returned result count. Vectors, filters and result content are not recorded.
+
+</Tab>
+</Tabs>
+
+## LanceDB
+
+<Tabs>
+<Tab title="Python">
+
+```bash
+pip install "traceAI-lancedb>=0.1.2" "lancedb>=0.25.0"
+```
+
+This example writes a local database to `./lancedb-demo`.
+
+```python
+import lancedb
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_lancedb import LanceDBInstrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="vector-search")
+LanceDBInstrumentor().instrument(tracer_provider=trace_provider)
+
+try:
+    db = lancedb.connect("./lancedb-demo")
+    table = db.create_table(
+        "documents",
+        data=[
+            {"id": 1, "vector": [1.0, 0.0], "text": "violet flower"},
+            {"id": 2, "vector": [0.0, 1.0], "text": "blue sea"},
+        ],
+        mode="overwrite",
+    )
+    results = table.search([1.0, 0.0]).limit(2).to_list()
+    print([row["id"] for row in results])
+finally:
+    trace_provider.force_flush()
+```
+
+The example produces `lancedb create_table` and `lancedb search` spans. Query execution (`to_list`, `to_arrow`, `to_batches`, `to_pandas`, `to_df`, `to_pydantic`, `to_polars`) produces one `lancedb search` span for vector, full-text, hybrid and scan queries; building a query does not. `add`, `update`, `delete`, `create_table`, `open_table` and `drop_table` are traced on local, remote and async tables and connections. A `to_batches()` span stays open until you exhaust or close the reader.
+
+Recorded: table name, output format, query limit, added row count and returned row count. Vectors, query text, SQL filters, row contents, connection credentials, and exception messages and stack traces are not recorded.
+
+</Tab>
+<Tab title="TypeScript">
+
+```bash
+npm install @traceai/lancedb @traceai/fi-core @lancedb/lancedb@0.41.0 @opentelemetry/api @opentelemetry/context-async-hooks
+```
+
+`@lancedb/lancedb@0.41.0` requires Node.js 22 or later. Use the **default import** and instrument it before calling `connect`.
+
+```javascript
+import { context } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
+import { register, ProjectType } from "@traceai/fi-core";
+import { LanceDBInstrumentation } from "@traceai/lancedb";
+import lancedb from "@lancedb/lancedb";
+
+// Omit this line if your OpenTelemetry SDK already installs a context manager.
+context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+const provider = register({ projectName: "vector-search", projectType: ProjectType.OBSERVE });
+const instrumentation = new LanceDBInstrumentation({ traceConfig: { hideErrorDetails: true } });
+instrumentation.setTracerProvider(provider);
+instrumentation.manuallyInstrument(lancedb);
+
+const db = await lancedb.connect("./lancedb-example");
+try {
+  const table = await db.createTable("documents", [
+    { id: 1, text: "Search documentation", vector: [1, 0] },
+    { id: 2, text: "Deployment guide", vector: [0, 1] },
+  ], { mode: "overwrite" });
+  const results = await table.search([1, 0]).limit(1).toArray();
+  console.log(results.map(row => row.id));
+} finally {
+  db.close();
+  instrumentation.disable();
+  await provider.shutdown();
+  context.disable();
+}
+```
+
+The example produces `lancedb createTable` and `lancedb search` spans. Connections trace `createTable`, `openTable`, `dropTable` and `tableNames`; tables trace `add`, `update`, `delete` and `countRows`. Executing a `search`, `vectorSearch` or `query` builder with `toArray`, `toArrow`, `execute` or `for await` produces one `lancedb search` span. If you consume an iterator manually, exhaust it or call `return()`; an abandoned iterator leaves its span open.
+
+Recorded: table name as `db.collection.name`, query vector dimensions, explicit query limit, `add` batch size and returned row count. Query vectors, record contents, filter expressions, connection URIs and credentials are not recorded.
+
+</Tab>
+</Tabs>
+
+## pgvector
+
+<Tabs>
+<Tab title="Python">
+
+```bash
+pip install "traceAI-pgvector>=0.1.1" "psycopg[binary]"
+```
+
+```python
+import os
+
+import psycopg
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_pgvector import PgVectorInstrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="vector-search")
+PgVectorInstrumentor().instrument(tracer_provider=trace_provider)
+
+with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+    rows = conn.execute(
+        "SELECT id FROM documents ORDER BY embedding <-> %s::vector LIMIT 5",
+        ("[0.1,0.2,0.3]",),
+    ).fetchall()
+    print(rows)
+
+trace_provider.force_flush()
+```
+
+The instrumentor wraps the synchronous psycopg 3 `Cursor.execute` and `Cursor.executemany` and traces only statements whose SQL text contains a pgvector distance operator (`<->`, `<=>`, `<#>` or `<+>`). Other statements, including an `INSERT` whose vectors are passed only as parameters, produce no span. The span is named `pgvector <operation>`, where the operation is `query`, `insert`, `update` or `delete`; the example produces `pgvector query`.
+
+Recorded: `db.system` `postgresql`, distance type and operator, `similarity_search` for `ORDER BY` with an operator, the `LIMIT` value, the first table name in the SQL, and batch size for `executemany`. SQL text and parameters are not recorded. For psycopg2, the instrumentor tries to replace `connection.cursor`; if the driver rejects that with a `TypeError`, it logs a debug message and psycopg2 statements are not traced.
+
+</Tab>
+<Tab title="TypeScript">
+
+```bash
+npm install @traceai/pgvector @traceai/fi-core pg
+```
+
+```javascript
+import { register, ProjectType } from "@traceai/fi-core";
+import { PgVectorInstrumentation } from "@traceai/pgvector";
+import pg from "pg";
+
+const provider = register({ projectName: "vector-search", projectType: ProjectType.OBSERVE });
+const instrumentation = new PgVectorInstrumentation();
+instrumentation.setTracerProvider(provider);
+instrumentation.manuallyInstrument(pg);
+
+const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+await client.connect();
+try {
+  const { rows } = await client.query(
+    "SELECT id FROM documents ORDER BY embedding <-> $1 LIMIT 5",
+    ["[0.1,0.2,0.3]"],
+  );
+  console.log(rows);
+} finally {
+  await client.end();
+  await provider.shutdown();
+}
+```
+
+`Client.query` and `Pool.query` are wrapped, and **every** query produces a span, not only vector queries. A statement whose SQL text contains `<->`, `<#>`, `<=>`, `vector(` or `::vector` is named `pgvector vectorSearch`; other statements are named `pgvector query`, `pgvector insert`, `pgvector update` or `pgvector delete`. `db.operation.name` is `vectorSearch` for a `SELECT` that contains one of those markers and otherwise the statement type. The wrapped `query` is asynchronous and always returns a promise.
+
+Recorded: `db.system` `postgresql`, the first table name in the SQL as `db.collection.name`, returned and affected row counts, and for vector searches the `LIMIT` value, distance metric and the length of a numeric-array parameter. SQL text is recorded as `db.statement` (first 1,000 characters) only when you pass `instrumentationConfig: { captureQueries: true }`. Parameters and row contents are not recorded.
+
+</Tab>
+</Tabs>
+
+## MongoDB Atlas Vector Search
+
+<Tabs>
+<Tab title="Python">
+
+```bash
+pip install "traceAI-mongodb>=0.1.2" "pymongo>=4.6.0,<5.0"
+```
+
+Instrument **before creating clients**; clients created earlier are not traced. For an Atlas collection with a vector search index named `vector_index` on a three-dimensional `embedding` field:
+
+```python
+import os
+
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from pymongo import MongoClient
+from traceai_mongodb import MongoDBInstrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="vector-search")
+MongoDBInstrumentor().instrument(tracer_provider=trace_provider)
+
+with MongoClient(os.environ["MONGODB_URI"]) as client:
+    collection = client["mydb"]["documents"]
+    results = list(collection.aggregate([
+        {
+            "$vectorSearch": {
+                "index": "vector_index",
+                "path": "embedding",
+                "queryVector": [0.1, 0.2, 0.3],
+                "numCandidates": 100,
+                "limit": 5,
+            }
+        }
+    ]))
+    print(len(results))
+
+trace_provider.force_flush()
+```
+
+The package uses OpenTelemetry's PyMongo command listener, so each executed MongoDB command is one span named `<database>.<command>`, such as `mydb.aggregate`; cursor batches add `getMore` spans. It works with `MongoClient` and `AsyncMongoClient`; Motor is not covered. Do not also enable `PymongoInstrumentor`.
+
+Recorded: database, collection and server address; for `$vectorSearch`, index name, field path, vector dimensions, candidate count and limit; returned batch size; insert, update and delete counts. Filters, document bodies, query vectors and server error messages are not recorded.
+
+</Tab>
+<Tab title="TypeScript">
+
+```bash
+npm install @traceai/mongodb @traceai/fi-core mongodb
+```
+
+```javascript
+import { register, ProjectType } from "@traceai/fi-core";
+import { MongoDBInstrumentation } from "@traceai/mongodb";
+import * as mongodb from "mongodb";
+
+const provider = register({ projectName: "vector-search", projectType: ProjectType.OBSERVE });
+const instrumentation = new MongoDBInstrumentation();
+instrumentation.setTracerProvider(provider);
+instrumentation.manuallyInstrument(mongodb);
+
+const client = new mongodb.MongoClient(process.env.MONGODB_URI, { monitorCommands: true });
+try {
+  await client.connect();
+  const results = await client.db("app").collection("documents").aggregate([
+    {
+      $vectorSearch: {
+        index: "vector_index",
+        path: "embedding",
+        queryVector: [0.1, 0.2, 0.3],
+        numCandidates: 100,
+        limit: 5,
+      },
+    },
+  ]).toArray();
+  console.log(results.length);
+} finally {
+  await client.close();
+  instrumentation.disable();
+  await provider.shutdown();
+}
+```
+
+Each executed `aggregate`, `find`, `getMore`, `killCursors`, `insert`, `update`, `delete`, `bulkWrite`, `findAndModify`, `count`, `distinct`, `createSearchIndexes`, `updateSearchIndex` or `dropSearchIndex` command is a `mongodb <command>` span, such as `mongodb aggregate` and `mongodb getMore`. Other commands, including authentication, handshakes and other administration commands, are not traced. For a client that is already connected, construct it with `monitorCommands: true` and call `instrumentation.instrumentClient(client)`. Do not also enable `@opentelemetry/instrumentation-mongodb`.
+
+Recorded: database and collection names; for `$vectorSearch` and legacy `$search.knnBeta`, index name, vector dimensions, candidate count and limit; returned batch size; insert batch size and write counts. Vector values, query and filter contents and returned documents are not recorded.
+
+</Tab>
+</Tabs>
+
+## Redis
+
+<Tabs>
+<Tab title="Python">
+
+```bash
+pip install "traceAI-redis>=0.1.1" "redis>=4.5.0"
+```
+
+For an existing RediSearch index named `idx:documents` with a three-dimensional FLOAT32 vector field named `embedding`:
+
+```python
+import os
+import struct
+
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from redis import Redis
+from redis.commands.search.query import Query
+from traceai_redis import RedisInstrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="vector-search")
+RedisInstrumentor().instrument(tracer_provider=trace_provider)
+
+client = Redis.from_url(os.environ["REDIS_URL"])
+query = Query("*=>[KNN 5 @embedding $vec AS score]").return_fields("score").dialect(2)
+vector = struct.pack("3f", 0.1, 0.2, 0.3)
+results = client.ft("idx:documents").search(query, query_params={"vec": vector})
+print(results.total)
+trace_provider.force_flush()
+```
+
+Traced: redis-py `Search.search`, `Search.create_index` and `Search.dropindex` (`redis ft_search`, `redis ft_create`, `redis ft_dropindex`), and RedisVL `SearchIndex.search`, `SearchIndex.load` and `SearchIndex.query` (`redis vector_search`, `redis load`, `redis query`). Other Redis commands, including `HSET` and pipelines, are not traced.
+
+Recorded: index name, `knn` as the query type when the text form of the query argument (`str(query)`) contains `KNN`, and the search result total; for RedisVL, `num_results`, vector field name, requested return fields, loaded record count and result count. Query text, vectors and documents are not recorded.
+
+</Tab>
+<Tab title="TypeScript">
+
+```bash
+npm install @traceai/redis @traceai/fi-core redis
+```
+
+```javascript
+import { register, ProjectType } from "@traceai/fi-core";
+import { RedisInstrumentation } from "@traceai/redis";
+import * as redisModule from "redis";
+
+const provider = register({ projectName: "vector-search", projectType: ProjectType.OBSERVE });
+const instrumentation = new RedisInstrumentation({ traceConfig: { hideErrorDetails: true } });
+instrumentation.setTracerProvider(provider);
+// Use the returned module: native ESM namespace bindings are read-only.
+const redis = instrumentation.manuallyInstrument(redisModule);
+
+const client = redis.createClient({ url: process.env.REDIS_URL });
+client.on("error", (error) => console.error(error));
+await client.connect();
+try {
+  const results = await client.ft.search("idx:documents", "*=>[KNN 5 @embedding $vector AS score]", {
+    PARAMS: { vector: Buffer.from(new Float32Array([0.1, 0.2, 0.3]).buffer) },
+    RETURN: ["score"],
+    LIMIT: { from: 0, size: 5 },
+    DIALECT: 2,
+  });
+  console.log(results.total);
+} finally {
+  await client.quit();
+  instrumentation.disable();
+  await provider.shutdown();
+}
+```
+
+Traced direct client methods and their uppercase aliases: `ft.search`, `ft.create`, `ft.dropIndex`, `ft.info`, `ft.aggregate`, `hSet`, `hGet`, `hGetAll`, `del`, `json.set` and `json.get`, as `redis <operation>` spans such as `redis ftSearch`. For a client created before instrumentation, call `instrumentation.instrumentClient(client)`.
+
+Recorded: index name, single key for hash, JSON and delete operations, `vector_search` for a KNN search, `LIMIT.size` as `db.vector.query.top_k`, search total and returned count, and index document count from `ft.info`. Query text, hash values, JSON content, result documents and vectors are not recorded.
+
+</Tab>
+</Tabs>
+
+## Elasticsearch
+
+Python only.
+
+```bash
+pip install "traceAI-elasticsearch>=0.1.0" "elasticsearch>=8,<10"
+```
+
+```python
+from elasticsearch import Elasticsearch
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_elasticsearch import ElasticsearchInstrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="vector-search")
+ElasticsearchInstrumentor().instrument(tracer_provider=trace_provider)
+
+client = Elasticsearch("http://localhost:9200")
+hits = client.search(index="products", query={"match": {"title": "shoes"}}, size=3)["hits"]["hits"]
+print(len(hits))
+trace_provider.force_flush()
+```
+
+`search` and `knn_search` (on client releases that still have it) produce `RETRIEVER` spans named `elasticsearch.search` and `elasticsearch.knn_search`; `index`, `bulk` and `delete` produce `VECTOR_DB` spans. Both `Elasticsearch` and `AsyncElasticsearch` are traced, and only the outermost client call creates a span.
+
+Recorded by default: index name, query and filters, `size` or kNN `k` as top-k, kNN field, `num_candidates`, query-vector dimension count, result count, total hits, and result IDs, scores and document content; for writes, the documents written and write counts, and the document ID of an `index` or `delete` call (`elasticsearch.document_id`). Content is capped. Embedding vectors, raw request and response bodies, and server error messages are never recorded.
+
+The Elasticsearch client also has its own OpenTelemetry integration. Set `OTEL_PYTHON_INSTRUMENTATION_ELASTICSEARCH_ENABLED=false` when you use this package, or each call produces two spans.
+
+## Marqo
+
+Python only.
+
+```bash
+pip install "traceAI-marqo>=0.1.0" "marqo>=3.5.0,<4"
+```
+
+Set `MARQO_API_KEY` for Marqo Cloud.
+
+```python
+import os
+
+import marqo
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_marqo import MarqoInstrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="vector-search")
+MarqoInstrumentor().instrument(tracer_provider=trace_provider)
+
+client = marqo.Client(url="http://localhost:8882", api_key=os.environ.get("MARQO_API_KEY"))
+index = client.index("products")
+index.add_documents([{"_id": "1", "title": "red running shoes"}], tensor_fields=["title"])
+print(index.search("shoes", limit=3)["hits"])
+trace_provider.force_flush()
+```
+
+`Index.search`, `add_documents`, `get_documents` and `get_document` produce `marqo.search`, `marqo.add_documents`, `marqo.get_documents` and `marqo.get_document` spans. Only the outermost SDK call is traced. Do not also instrument `requests` for the same calls, or you get duplicate spans.
+
+Recorded by default: index name, query, `limit` as top-k, search parameters, hit count, result IDs, scores and document content; for `add_documents`, document count, batch and tensor-field parameters, the documents, and whether any item failed. Content is capped. Embedding vectors, `vector` fields, underscore fields such as `_highlights`, mappings and request headers are not recorded.
+
+## Privacy
+
+Privacy behavior differs by package. Set environment variables before calling `register()` and `instrument()`, or pass the equivalent `TraceConfig` (Python, as `config=`) or `traceConfig` (TypeScript, where the section's example shows it). For `@traceai/pinecone`, `@traceai/qdrant`, `@traceai/milvus` and `@traceai/pgvector`, use the environment variables. See [trace privacy settings](/docs/sdk/tracing/trace-config) for the variables.
+
+| Package | Content recorded by default | What the privacy settings do |
+| --- | --- | --- |
+| `traceAI-chromadb`, `@traceai/chromadb` | Collection names, filters; Python also result IDs and distances | `FI_HIDE_INPUTS` removes collection names and filters (and in Python requested `include` fields). `FI_HIDE_OUTPUTS` removes Python result IDs and scores. Error details follow `FI_HIDE_ERROR_DETAILS`. |
+| `traceAI-weaviate`, `@traceai/weaviate` | Metadata only | Opt-in content (`capture_content=True`, or the TypeScript `capture*` options) is removed again by `FI_HIDE_INPUTS` and `FI_HIDE_OUTPUTS`. Python also applies `FI_PII_REDACTION`. |
+| `traceAI-milvus` | Filters and output-field names | `FI_HIDE_INPUTS` removes filters and output-field names. `FI_HIDE_ERROR_DETAILS` removes error messages; it turns on automatically with `FI_HIDE_INPUTS` unless you set it explicitly. |
+| `traceAI-lancedb` | Metadata only; never error messages | `FI_PII_REDACTION` redacts recognized PII patterns in metadata. |
+| `traceAI-elasticsearch` | Query text, filters, documents, `index` and `delete` document IDs, result IDs, scores and content | `FI_HIDE_INPUTS` removes query text, filters and written documents; `FI_HIDE_OUTPUTS` removes result IDs, scores and content. Counts and the `index` and `delete` document ID (`elasticsearch.document_id`) remain. |
+| `traceAI-marqo` | Query text, filters, documents, result IDs, scores and content | `FI_HIDE_INPUTS` removes query text, filters and written documents; `FI_HIDE_OUTPUTS` removes result content only. Result IDs and scores (`db.vector.results.ids`, `db.vector.results.scores`) and counts remain. |
+| `traceAI-mongodb`, `@traceai/mongodb` | Metadata only | Python never records server error messages. TypeScript hides error messages by default; set `hideErrorDetails: false` to export them. |
+| `@traceai/lancedb`, `@traceai/redis`, `@traceai/pinecone`, `@traceai/qdrant`, `@traceai/milvus`, `@traceai/pgvector` | Metadata; Pinecone and Qdrant also filters (JSON); Redis also keys | `FI_HIDE_ERROR_DETAILS` (or any content-hiding setting) removes error messages and stack traces. Hide settings do **not** remove filters, keys, index names or other `db.*` attributes. |
+| `traceAI-pinecone`, `traceAI-qdrant`, `traceAI-pgvector`, `traceAI-redis` | Pinecone and Qdrant: filters, result IDs (Pinecone) and scores; Pinecone also the `update` vector ID | These use a plain OpenTelemetry tracer. `FI_HIDE_*` and `TraceConfig` do not apply, and exception messages are recorded in the span status and exception event. |
+
+<Warning>
+Collection, index, table and key names are exported as metadata by every package except where noted above. Keep personal data out of these names. For the packages in the last two rows, keep sensitive values out of filters and IDs, or remove the attributes in an OpenTelemetry Collector before export. The hide settings also leave Elasticsearch `index` and `delete` document IDs and Marqo result IDs and scores in place: keep personal data out of document IDs, or remove `elasticsearch.document_id`, `db.vector.results.ids` and `db.vector.results.scores` in a Collector.
+</Warning>
+
+## What is not traced
+
+- Embedding model calls. Instrument your embedding provider or framework separately with the same tracer provider.
+- Collection, index and schema management, except where a section lists it (for example Milvus `create_collection`, LanceDB `create_table`, Redis `ft_create`).
+- Python Qdrant's `AsyncQdrantClient` and the Qdrant `recommend` API.
+- Python pgvector statements without a distance operator in the SQL text, psycopg 3 async cursors, and psycopg2 cursors the driver does not let the instrumentor patch.
+- Python Redis commands other than the search methods listed, such as `HSET` and pipelines; TypeScript Redis `multi()` transactions, `sendCommand()` and pool `execute()` callbacks.
+- MongoDB failures that happen before a command is sent, such as server selection failures.
+- Python Weaviate administration, aggregation, generation, updates, references and background batch context managers; TypeScript Weaviate connection setup, schema management, generative queries, streaming ingestion and reference management.
+- LanceDB index creation and maintenance; Python LanceDB SQL execution; TypeScript LanceDB merge-insert builders and branch operations.
+- Elasticsearch and Marqo calls other than those listed. TypeScript packages for Elasticsearch and Marqo are not available.
+
+## Troubleshooting
+
+- **No database spans.** Enable the instrumentor before creating clients, collections or tables. In TypeScript, call `manuallyInstrument` on the module object your application uses, in the form shown in its section.
+- **Retrieval spans are separate traces.** Use the same tracer provider for all instrumentors, make the database call inside the parent span, and in Node.js enable an OpenTelemetry context manager.
+- **Duplicate spans.** Run only one instrumentor for the same client: disable `PymongoInstrumentor` or `@opentelemetry/instrumentation-mongodb` with the MongoDB packages, the client's own OpenTelemetry integration with `traceAI-elasticsearch`, and `requests` instrumentation with `traceAI-marqo`.
+- **Spans are missing when a script exits.** Call `trace_provider.force_flush()` in Python or `await provider.shutdown()` in TypeScript before the process ends.

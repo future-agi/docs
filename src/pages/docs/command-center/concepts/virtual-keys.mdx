@@ -1,6 +1,6 @@
 ---
 title: "Virtual Keys & Access Control"
-description: "Manage sk-agentcc-* virtual keys in Agent Command Center — restrict models, providers, and IPs with RBAC roles and enforce per-key rate limits and budgets."
+description: "Manage sk-agentcc-* virtual keys in Agent Command Center: restrict models, providers, and IPs with RBAC roles and enforce per-key rate limits and budgets"
 ---
 
 ## About
@@ -21,7 +21,7 @@ Each virtual key can have the following restrictions:
 |---|---|---|
 | `name` | string | Display name for the key |
 | `owner` | string | User ID or email of the key owner |
-| `key_type` | string | `byok` (default) or `managed` (credit-based billing) |
+| `key_type` | string | `byok` (default), `managed` (credit-based billing), or `internal` (operator-provisioned global providers) |
 | `models` | string[] | Models this key can call. Empty = all models. |
 | `providers` | string[] | Providers this key can use. Empty = all providers. |
 | `allowed_ips` | string[] | IPs or CIDRs allowed to use this key. Empty = no restriction. |
@@ -30,7 +30,8 @@ Each virtual key can have the following restrictions:
 | `rate_limit_rpm` | int | Requests per minute limit for this key. 0 = no limit. |
 | `rate_limit_tpm` | int | Tokens per minute limit for this key. 0 = no limit. |
 | `expires_at` | datetime | When the key expires. Null = no expiry. |
-| `metadata` | object | Arbitrary key-value pairs for tracking (team, env, feature, etc.) |
+| `metadata` | object | Key-value pairs for tracking (for example `env`, `feature`). On control-plane keys (**Gateway > API Keys**, `/agentcc/api-keys/`), names the platform reserves are refused with HTTP `400` on create and on update. These include `org_id`, `user_id`, `workspace_id`, `type`, `access_groups`, `team`, `role`, `allow_policy_override`, `billing`, `scopes`, `budget_limit_usd`, `budget_period`, `end_users`, `id`, `name`, `owner`, `mcp_personal`, and any name starting with `auth_` or `key_`. The error message lists the full set. |
+| `metadata_enforcement` | string | Per-key custom property schema enforcement mode: `off` (default, no schema check), `log_only` (allows the request and emits schema warnings in `x-agentcc-metadata-error`), or `reject` (returns HTTP `400` `metadata_required` when required properties are missing or invalid) |
 | `credit_balance` | float | USD balance for managed keys. Auto-deducted per request. |
 | `guardrails` | object | Per-key guardrail overrides (disable, change action or threshold). |
 
@@ -38,7 +39,9 @@ Each virtual key can have the following restrictions:
 
 **BYOK (Bring Your Own Key)** - the default. The virtual key controls access and policies. Provider billing flows through the org's own provider account. The provider API key is stored in the org config, not on the virtual key.
 
-**Managed** - same access control as BYOK, plus a USD credit balance. Each request deducts the actual cost from the balance. When credits run out, requests are blocked. Use this for reseller scenarios or per-team budget enforcement.
+**Managed**: Same access control as BYOK, plus a USD credit balance. Each request deducts the actual cost from the balance. When credits run out, requests return HTTP `402` (`insufficient_credits`). Use this for reseller scenarios or per-team budget enforcement.
+
+**Internal**: Used by self-hosted gateways and internal platform calls (including keys seeded via `AGENTCC_INTERNAL_API_KEY`). Grants access to the global providers defined in `config.yaml` and enables traffic mirroring (`routing.mirror`). By contrast, `byok` keys are barred from global operator-credentialed providers.
 
 ---
 
@@ -48,7 +51,7 @@ Each virtual key can have the following restrictions:
 
 <Tab title="Dashboard">
 
-Go to **Settings > API Keys** in the Future AGI dashboard to create, view, and revoke keys.
+Go to **Gateway > API Keys** in the Future AGI dashboard to create, view, and revoke keys.
 
 </Tab>
 
@@ -57,6 +60,8 @@ Go to **Settings > API Keys** in the Future AGI dashboard to create, view, and r
 All key operations require the admin token in the `Authorization` header.
 
 **Create a key:**
+
+`POST /-/keys` accepts `name` (required), `owner`, `models`, `providers`, and `metadata` (unknown fields are rejected with HTTP `400` `invalid_json`; set `rate_limit_rpm`, `rate_limit_tpm`, `allowed_ips`, and `expires_at` via **Gateway > API Keys**, `/agentcc/api-keys/`, or static `config.yaml`):
 
 ```bash
 curl -X POST https://gateway.futureagi.com/-/keys \
@@ -67,11 +72,7 @@ curl -X POST https://gateway.futureagi.com/-/keys \
     "owner": "alice@example.com",
     "models": ["gpt-4o", "claude-sonnet-4-6"],
     "providers": ["openai", "anthropic"],
-    "rate_limit_rpm": 100,
-    "rate_limit_tpm": 50000,
-    "allowed_ips": ["10.0.0.0/8"],
-    "metadata": {"team": "ml", "env": "production"},
-    "expires_at": "2026-12-31T23:59:59Z"
+    "metadata": {"feature": "search", "env": "production"}
   }'
 ```
 
@@ -91,7 +92,7 @@ curl -X DELETE "https://gateway.futureagi.com/-/keys/key_123" \
   -H "Authorization: Bearer your-admin-token"
 ```
 
-Revocations are broadcast to all gateway replicas via Redis pub/sub immediately.
+Revocations are broadcast to all gateway replicas via Redis pub/sub immediately. With Redis revocation enabled, if the replica that receives `DELETE` does not hold the key, it writes the key ID to the shared Redis revocation set and answers `503` with type `server_error` and code `key_not_held_tombstoned` (`"key not held here; revocation recorded for every replica"`). The key is revoked, and every replica refuses it at its next credential check. This applies only to key IDs minted by the admin API (`key_` followed by 24 lowercase hex characters). A `503` with code `revocation_not_broadcast` means the revocation could not be recorded for every replica; retry the `DELETE`.
 
 **Add credits (managed keys):**
 
@@ -110,7 +111,9 @@ curl -X POST "https://gateway.futureagi.com/-/keys/key_123/credits" \
 
 ## Per-key guardrail overrides
 
-Each key can override the org's guardrail settings. Useful when certain keys need different safety policies - for example, an internal testing key that logs PII detections instead of blocking them.
+In the Future AGI dashboard, attach per-key guardrail policies under **Gateway > Guardrails > Policies** (with `Monitor` or `Enforce` mode and PII remediation). See [Key guardrail policies](/docs/command-center/features/guardrail-policies).
+
+In a self-hosted `config.yaml`, each static key can also declare per-key guardrail overrides:
 
 ```yaml
 # In config.yaml
@@ -183,14 +186,17 @@ When determining a user's role, Agent Command Center checks in this order (first
 3. **Team-level** - the team's default role
 4. **Global default** - `default_role` in RBAC config
 
-The team is determined from `team` in the key's metadata. Set it when creating the key:
+The team is determined from `team` in the key's metadata. Set `team` and `role` on a static key in `config.yaml`; **Gateway > API Keys** refuses both names:
 
-```json
-{
-  "name": "alice-key",
-  "owner": "alice@example.com",
-  "metadata": {"team": "ml-team", "role": "admin"}
-}
+```yaml
+auth:
+  keys:
+    - name: alice-key
+      key: sk-alice-example
+      owner: alice@example.com
+      metadata:
+        team: ml-team
+        role: admin
 ```
 
 If no team is set in metadata, only the global default role applies.
@@ -208,6 +214,7 @@ Runs before authentication. Blocks IPs at the network level.
 ```yaml
 ip_acl:
   enabled: true
+  trusted_proxies: 1   # number of trusted reverse-proxy hops for X-Forwarded-For
   allow:
     - "10.0.0.0/8"
     - "192.168.1.100"
