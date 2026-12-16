@@ -18,8 +18,18 @@ test('patchPagefindJs injects stem hint preloading before search and is idempote
   await api.search('memory');
   await api.search('memories');
   await api.search('connectors');
+  await api.search('packages');
+  await api.search('activity');
+  await api.search('running evaluations');
+  await api.search('retrieval');
+
   assert.equal(preloaded[0], 'memory memori');
   assert.equal(preloaded[1], 'memories memori memorie');
   assert.equal(preloaded[2], 'connectors connector');
-  assert.deepEqual(searched, ['memory', 'memories', 'connectors']);
+  assert.ok(preloaded[3].split(' ').includes('packag'));
+  assert.ok(preloaded[4].split(' ').includes('activ'));
+  assert.ok(preloaded[5].split(' ').includes('run'));
+  assert.ok(preloaded[5].split(' ').includes('evalu'));
+  assert.ok(preloaded[6].split(' ').includes('retriev'));
+  assert.deepEqual(searched, ['memory', 'memories', 'connectors', 'packages', 'activity', 'running evaluations', 'retrieval']);
 });
