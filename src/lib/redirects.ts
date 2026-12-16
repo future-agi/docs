@@ -675,6 +675,19 @@ export const redirectMap: Record<string, string> = {
   '/docs/cookbook/environments/rl-trainer-ors': '/docs/environments/quickstart',
   '/docs/cookbook/environments/browser-cua-agent': '/docs/environments/quickstart',
   '/docs/cookbook/case-studies/kestrel-logistics-rl-policy-training': '/docs/environments/quickstart',
+
+  // Top-level product short paths referenced from Future AGI Get Started cards and Studio CTA
+  '/docs/gateway': '/docs/command-center',
+  '/docs/console': '/docs/product/console',
+  '/docs/sandboxes': '/docs/product/sandboxes',
+  '/docs/deployments': '/docs/product/deployments',
+  '/studio': '/docs/product/studio',
+
+  // Client library deprecation and migration links referenced from Developer settings
+  '/docs/sdk/migrate/python': '/docs/sdk',
+  '/docs/sdk/migrate/python-modules': '/docs/sdk/reference',
+  '/docs/sdk/migrate/typescript-modules': '/docs/sdk',
+  '/docs/sdk/migrate/gateway': '/docs/sdk/reference/gateway-client',
 };
 
 /**
