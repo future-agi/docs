@@ -4,6 +4,7 @@ import path from 'path';
 import { tabNavigation } from '../lib/navigation';
 import type { NavItem } from '../lib/navigation';
 import { integrationDirectoryMarkdown } from '../lib/integrations.mjs';
+import { simulateDeprecationMarkdown } from '../lib/simulate-deprecation.mjs';
 
 const SITE = 'https://docs.futureagi.com';
 const DOCS_DIR = path.join(process.cwd(), 'src/pages/docs');
@@ -168,6 +169,14 @@ function stripFrontmatterAndImports(content: string): string {
   // The overview is rendered from shared data rather than MDX prose. Preserve
   // that same catalog before the generic JSX stripping would erase the page.
   result = result.replace(/<IntegrationDirectory\s*\/>/g, () => integrationDirectoryMarkdown());
+
+  // Keep the Simulate deprecation notice: the component's text is not in the MDX, so the generic strip
+  // below would drop it. The paired form keeps its extra sentence after the shared text.
+  result = result.replace(/<SimulateDeprecation\s*\/>/g, () => simulateDeprecationMarkdown(SITE));
+  result = result.replace(
+    /<SimulateDeprecation\s*>([\s\S]*?)<\/SimulateDeprecation>/g,
+    (_m, extra: string) => `${simulateDeprecationMarkdown(SITE)}> ${extra.trim()}\n`,
+  );
 
   // Keep the method and path before ApiPlayground is stripped as self-closing
   result = result.replace(/<ApiPlayground\b([^>]*?)\/>/g, (_m, attrs: string) => {

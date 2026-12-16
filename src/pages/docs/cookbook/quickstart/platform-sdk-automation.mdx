@@ -1,0 +1,585 @@
+---
+title: "Automate the Platform with the SDK Client"
+slug: "platform-sdk-automation"
+description: "Seed a dataset, run evals, start an eval task, read Error Feed clusters, build a dashboard, and check alerts and usage from one Python or TypeScript client."
+date: "2026-12-02"
+author: "futureagi-engineering"
+products:
+  - "Datasets"
+  - "Evaluations"
+  - "Observe"
+difficulty: "intermediate"
+time-to-complete: "20 minutes"
+tags:
+  - "sdk"
+  - "automation"
+  - "dataset"
+  - "evaluation"
+  - "dashboard"
+canonical: "https://docs.futureagi.com/docs/cookbook/quickstart/platform-sdk-automation"
+page-type: "cookbook"
+---
+
+<TLDR>
+One client object reaches the whole platform: `fi.Client` in Python and `Client` in TypeScript. This cookbook uses it to seed a dataset, attach and run an eval, start an eval task on a tracing project, read Error Feed clusters, build a dashboard, list alert rules, and read the usage overview. At the end it deletes the dataset and dashboard it created.
+</TLDR>
+
+| Time | Difficulty | Package |
+|------|-----------|---------|
+| 20 min | Intermediate | `futureagi` 0.8.1+ (Python) or `@future-agi/sdk` 0.3.1+ (TypeScript) |
+
+<Prerequisites>
+- Future AGI account → [app.futureagi.com](https://app.futureagi.com)
+- API keys: `FI_API_KEY` and `FI_SECRET_KEY` (see [Get your API keys](/docs/admin-settings))
+- A tracing project that already has traces, for the eval task and Error Feed steps
+- Python, or Node.js 18+ for TypeScript
+</Prerequisites>
+
+## Install
+
+<Tabs>
+  <Tab title="Python">
+
+```bash
+pip install "futureagi>=0.8.1"
+```
+
+  </Tab>
+  <Tab title="TypeScript">
+
+```bash
+npm install @future-agi/sdk@^0.3.1
+npm install --save-dev tsx
+```
+
+  </Tab>
+</Tabs>
+
+```bash
+export FI_API_KEY="your-api-key"
+export FI_SECRET_KEY="your-secret-key"
+```
+
+The client reads both keys from the environment, so they never appear in your code. `FI_BASE_URL` defaults to `https://api.futureagi.com`; set it to point at a self-hosted install. The client also reads `FI_WORKSPACE_ID`, when set, as its workspace ID. If `FI_BASE_URL` is a plain `http://` address that is not `localhost` or another loopback address, the client refuses to send your keys and fails with the error code `insecure_http_origin` before it connects, unless you opt in with `FI_ALLOW_INSECURE_HTTP=1`.
+
+## Tutorial
+
+The snippets build on each other. Paste them in order into one file: `automate.py` for Python, or `automate.mts` for TypeScript (run it with `npx tsx automate.mts`).
+
+<Steps>
+<Step title="Create the client and look up inputs">
+
+<Tabs>
+  <Tab title="Python">
+
+```python
+import time
+import uuid
+import warnings
+
+from fi import Client
+from fi.platform import BadRequestError, BetaWarning, NotFoundError, PaymentRequiredError
+
+warnings.simplefilter("ignore", BetaWarning)  # datasets.rows.add is beta
+
+PROJECT_NAME = "your-project-name"  # an existing tracing project with traces
+suffix = uuid.uuid4().hex[:6]
+
+client = Client()  # reads FI_API_KEY and FI_SECRET_KEY
+
+# Look up what the later steps need before creating anything.
+projects = [p for p in client.projects.list(name=PROJECT_NAME)["projects"] if p["name"] == PROJECT_NAME]
+if not projects:
+    raise SystemExit(f"no tracing project named {PROJECT_NAME!r}")
+project_id = projects[0]["id"]
+
+templates = client.evals.templates.list(search="one_line", owner_filter="system", page_size=10)
+template = next((t for t in templates.items or [] if t.name == "one_line"), None)
+if template is None:
+    raise SystemExit("system eval template 'one_line' not found")
+
+catalog = client.dashboards.metrics.list(workflow="observability")
+metric = next((m for m in catalog.metrics or [] if m.role == "metric" and m.source == "traces"), None)
+if metric is None:
+    raise SystemExit("no trace metrics in the dashboard metrics catalog")
+```
+
+  </Tab>
+  <Tab title="TypeScript">
+
+```typescript
+import { randomUUID } from "node:crypto";
+import { BadRequestError, Client, NotFoundError, PaymentRequiredError, models } from "@future-agi/sdk/platform";
+
+const PROJECT_NAME = "your-project-name"; // an existing tracing project with traces
+const suffix = randomUUID().slice(0, 6);
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const client = new Client(); // reads FI_API_KEY and FI_SECRET_KEY
+
+// Look up what the later steps need before creating anything.
+const projectList = (await client.projects.list({ name: PROJECT_NAME })) as { projects: Array<{ id: string; name: string }> };
+const project = projectList.projects.find((p) => p.name === PROJECT_NAME);
+if (!project) throw new Error(`no tracing project named ${PROJECT_NAME}`);
+const projectId = project.id;
+
+const templates = await client.evals.templates.list({ search: "one_line", owner_filter: "system", page_size: 10 });
+const template = templates.items?.find((t) => t?.name === "one_line");
+if (!template) throw new Error("system eval template 'one_line' not found");
+
+const catalog = await client.dashboards.metrics.list({ workflow: "observability" });
+const metric = catalog.metrics?.find((m) => m?.role === "metric" && m?.source === "traces");
+if (!metric) throw new Error("no trace metrics in the dashboard metrics catalog");
+```
+
+  </Tab>
+</Tabs>
+
+Without both keys, the constructor fails straight away and names the two variables it looked for. The lookups come first so that the script stops before it creates anything when the project, the eval template or a dashboard metric is missing:
+
+- `PROJECT_NAME` must be a tracing project that already has traces. The eval task and Error Feed steps run against it.
+- `one_line` is a system eval template that checks whether a text is a single line. It runs as code on the platform, with no model call.
+- The metric is the first numeric metric in the dashboard metrics catalog whose `source` is `traces`. The catalog also lists dataset and simulation metrics, so the script filters on `source`.
+
+</Step>
+<Step title="Seed a dataset">
+
+Create an empty dataset, add two text columns, then add three rows. The third answer spans three lines, so the eval in the next step fails on it.
+
+<Tabs>
+  <Tab title="Python">
+
+```python
+ds = client.datasets.create(new_dataset_name=f"sdk-cookbook-{suffix}")
+columns = client.datasets.columns.add(
+    ds.dataset_id,
+    new_columns_data=[{"name": "question", "data_type": "text"}, {"name": "answer", "data_type": "text"}],
+).data
+answer_col = next(c for c in columns if c.name == "answer")
+
+client.datasets.rows.add(
+    ds.dataset_id,
+    rows=[
+        {"cells": [{"column_name": "question", "value": "What is 2+2?"}, {"column_name": "answer", "value": "4"}]},
+        {"cells": [{"column_name": "question", "value": "Capital of France?"}, {"column_name": "answer", "value": "Paris"}]},
+        {"cells": [{"column_name": "question", "value": "Name three colors."}, {"column_name": "answer", "value": "Red\nGreen\nBlue"}]},
+    ],
+)
+print(f"created dataset {ds.dataset_name} ({ds.dataset_id})")
+```
+
+  </Tab>
+  <Tab title="TypeScript">
+
+```typescript
+const ds = await client.datasets.create({ new_dataset_name: `sdk-cookbook-${suffix}` });
+const datasetId = ds.dataset_id!;
+const columns = await client.datasets.columns.add(datasetId, {
+  new_columns_data: [
+    { name: "question", data_type: "text" },
+    { name: "answer", data_type: "text" },
+  ],
+});
+const answerCol = columns.data!.find((c) => c?.name === "answer")!;
+
+await client.datasets.rows.add(datasetId, {
+  rows: [
+    { cells: [{ column_name: "question", value: "What is 2+2?" }, { column_name: "answer", value: "4" }] },
+    { cells: [{ column_name: "question", value: "Capital of France?" }, { column_name: "answer", value: "Paris" }] },
+    { cells: [{ column_name: "question", value: "Name three colors." }, { column_name: "answer", value: "Red\nGreen\nBlue" }] },
+  ],
+});
+console.log(`created dataset ${ds.dataset_name} (${datasetId})`);
+```
+
+  </Tab>
+</Tabs>
+
+`datasets.rows.add` is a beta method and may change without notice. The first call in a process warns about it: Python emits a `BetaWarning` through the `warnings` module (the `simplefilter` line above hides it), and TypeScript logs a `[futureagi] ... is in beta` line with `console.warn`. Each cell's `column_name` must match a column that already exists.
+
+</Step>
+<Step title="Attach and run an eval on the dataset">
+
+The `one_line` template has one required key, `text`. Map it to the `answer` column by the column's ID.
+
+<Tabs>
+  <Tab title="Python">
+
+```python
+client.datasets.evals.add(
+    ds.dataset_id,
+    name="answer-one-line",
+    template_id=template.id,
+    config={"mapping": {"text": answer_col.id}},
+    run=False,
+)
+attached = client.datasets.evals.list(ds.dataset_id, eval_type="user").evals
+user_eval = next(e for e in attached if e["name"] == "answer-one-line")
+client.datasets.evals.run(ds.dataset_id, user_eval_ids=[user_eval["id"]])
+
+# Evals run in the background: poll the stats for up to a minute,
+# until all three rows have a result.
+for _ in range(20):
+    stats = client.datasets.evals.stats(ds.dataset_id)
+    scored = sum(r.total_cells or 0 for s in stats for r in s.result or [] if r)
+    if scored >= 3:
+        break
+    time.sleep(3)
+for s in stats:
+    print(f"{s.name}: pass rate {s.total_pass_rate}")
+```
+
+  </Tab>
+  <Tab title="TypeScript">
+
+```typescript
+await client.datasets.evals.add(datasetId, {
+  name: "answer-one-line",
+  template_id: template.id!,
+  config: { mapping: { text: answerCol.id } },
+  run: false,
+});
+const listed = await client.datasets.evals.list(datasetId, { eval_type: "user" });
+const attached = listed.evals as Array<{ id: string; name: string }>;
+const userEval = attached.find((e) => e.name === "answer-one-line")!;
+await client.datasets.evals.run(datasetId, { user_eval_ids: [userEval.id] });
+
+// Evals run in the background: poll the stats for up to a minute,
+// until all three rows have a result.
+const scored = (items: models.DatasetEvalStatsItem[]) =>
+  items.reduce((sum, s) => sum + (s.result ?? []).reduce((n, r) => n + (r?.total_cells ?? 0), 0), 0);
+let stats = await client.datasets.evals.stats(datasetId);
+for (let i = 0; i < 20 && scored(stats) < 3; i++) {
+  await sleep(3000);
+  stats = await client.datasets.evals.stats(datasetId);
+}
+for (const s of stats) console.log(`${s.name}: pass rate ${s.total_pass_rate}`);
+```
+
+  </Tab>
+</Tabs>
+
+- The eval name must be lowercase letters, digits, hyphens or underscores, with no spaces, at most 50 characters, and it cannot start or end with a hyphen or underscore.
+- The stats count only rows the eval has finished, which is why the loop waits until all three rows are scored.
+- `run=False` only attaches the eval. `datasets.evals.run` starts it and takes the IDs from `datasets.evals.list(..., eval_type="user")`, not template IDs.
+- To attach and start in one call, pass `run=True` to `datasets.evals.add` instead.
+
+</Step>
+<Step title="Start an eval task on a tracing project">
+
+An eval task runs evals over a project's spans. It takes eval configs, not templates, so first create a config from the same template. For spans, the mapping value is a span attribute path; `output.value` is the span's output.
+
+<Tabs>
+  <Tab title="Python">
+
+```python
+config = client.evals.configs.create(
+    eval_template=template.id,
+    project=project_id,
+    name=f"sdk-cookbook-one-line-{suffix}",
+    mapping={"text": "output.value"},
+)
+task = client.evals.tasks.create(
+    project=project_id,
+    name=f"sdk-cookbook-task-{suffix}",
+    sampling_rate=100,  # percent of spans, 1 to 100
+    run_type="historical",
+    evals=[config.id],
+    spans_limit=10,
+)
+for row in client.evals.tasks.list(project_id=project_id, page_size=5).table or []:
+    print(f"task {row.name}: {row.status}")
+
+# A new task starts as 'pending'; only a running task can be paused.
+status = client.evals.tasks.get(task.id).status
+for _ in range(10):
+    if status != "pending":
+        break
+    time.sleep(2)
+    status = client.evals.tasks.get(task.id).status
+print(f"task status: {status}")
+
+if status == "running":
+    try:
+        print(client.evals.tasks.pause(eval_task_id=task.id).message)
+        print(client.evals.tasks.resume(eval_task_id=task.id).message)
+    except BadRequestError as exc:
+        print(f"the task changed state first: {exc}")
+```
+
+  </Tab>
+  <Tab title="TypeScript">
+
+```typescript
+const config = await client.evals.configs.create({
+  eval_template: template.id!,
+  project: projectId,
+  name: `sdk-cookbook-one-line-${suffix}`,
+  mapping: { text: "output.value" },
+});
+const task = await client.evals.tasks.create({
+  project: projectId,
+  name: `sdk-cookbook-task-${suffix}`,
+  sampling_rate: 100, // percent of spans, 1 to 100
+  run_type: "historical",
+  evals: [config.id!],
+  spans_limit: 10,
+});
+const tasks = await client.evals.tasks.list({ project_id: projectId, page_size: 5 });
+for (const row of tasks.table ?? []) console.log(`task ${row?.name}: ${row?.status}`);
+
+// A new task starts as 'pending'; only a running task can be paused.
+let status = (await client.evals.tasks.get(task.id!)).status;
+for (let i = 0; i < 10 && status === "pending"; i++) {
+  await sleep(2000);
+  status = (await client.evals.tasks.get(task.id!)).status;
+}
+console.log(`task status: ${status}`);
+
+if (status === "running") {
+  try {
+    console.log((await client.evals.tasks.pause({ eval_task_id: task.id! })).message);
+    console.log((await client.evals.tasks.resume({ eval_task_id: task.id! })).message);
+  } catch (err) {
+    if (!(err instanceof BadRequestError)) throw err;
+    console.log(`the task changed state first: ${err.message}`);
+  }
+}
+```
+
+  </Tab>
+</Tabs>
+
+- Spans that a paused task had already started may still finish. Resuming schedules the remaining evals, and those runs may count toward usage.
+- A short historical task can finish before you pause it, which is why the snippet checks `status` and catches `BadRequestError`.
+
+</Step>
+<Step title="Read Error Feed clusters">
+
+Error Feed groups failing traces into clusters. List the clusters for the project, then open the first one: its detail, its pattern overview, and the traces in it.
+
+<Tabs>
+  <Tab title="Python">
+
+```python
+clusters = None
+try:
+    clusters = client.error_clusters.list(project_id=project_id, limit=5)
+except PaymentRequiredError as exc:
+    print(f"Error Feed is not on this plan: {exc}")
+
+if clusters and clusters.data:
+    for row in clusters.data:
+        name = row.error.name if row.error else "unnamed"
+        print(f"{row.severity} {name}: {row.occurrences} occurrences in {row.trace_count} traces")
+
+    cluster_id = clusters.data[0].cluster_id
+    detail = client.error_clusters.get(cluster_id, project_id=project_id)
+    print(detail.description)
+
+    overview = client.error_clusters.overview(cluster_id, rep_limit=1)
+    insights = overview.pattern_summary.insights if overview.pattern_summary else None
+    for insight in insights or []:
+        print(f"{insight.title}: {insight.value} ({insight.caption})")
+
+    traces = client.error_clusters.list_traces(cluster_id, limit=5)
+    if traces.aggregates:
+        print(f"{traces.aggregates.failing_traces} of {traces.aggregates.total_traces} traces failing")
+    for t in traces.traces or []:
+        print(f"trace {t.id}: score {t.score}, {t.latency_ms} ms")
+elif clusters:
+    print("no error clusters in this project yet")
+```
+
+  </Tab>
+  <Tab title="TypeScript">
+
+```typescript
+let clusters: models.FeedListResponse | undefined;
+try {
+  clusters = await client.errorClusters.list({ project_id: projectId, limit: 5 });
+} catch (err) {
+  if (!(err instanceof PaymentRequiredError)) throw err;
+  console.log(`Error Feed is not on this plan: ${err.message}`);
+}
+
+const firstCluster = clusters?.data?.[0];
+if (firstCluster?.cluster_id) {
+  for (const row of clusters!.data ?? []) {
+    console.log(`${row?.severity} ${row?.error?.name ?? "unnamed"}: ${row?.occurrences} occurrences in ${row?.trace_count} traces`);
+  }
+
+  const clusterId = firstCluster.cluster_id;
+  const detail = await client.errorClusters.get(clusterId, { project_id: projectId });
+  console.log(detail.description);
+
+  const overview = await client.errorClusters.overview(clusterId, { rep_limit: 1 });
+  for (const insight of overview.pattern_summary?.insights ?? []) {
+    console.log(`${insight?.title}: ${insight?.value} (${insight?.caption})`);
+  }
+
+  const traces = await client.errorClusters.listTraces(clusterId, { limit: 5 });
+  console.log(`${traces.aggregates?.failing_traces} of ${traces.aggregates?.total_traces} traces failing`);
+  for (const t of traces.traces ?? []) console.log(`trace ${t?.id}: score ${t?.score}, ${t?.latency_ms} ms`);
+} else if (clusters) {
+  console.log("no error clusters in this project yet");
+}
+```
+
+  </Tab>
+</Tabs>
+
+- Error Feed depends on the plan. When the organization's plan does not include it, the call fails with `PaymentRequiredError` (HTTP 402).
+- The overview's representative traces carry inputs, outputs and conversation turns, so keep `rep_limit` small.
+
+</Step>
+<Step title="Query metrics and build a dashboard">
+
+Run the metric from step 1 as a one-off query for the project, then save the same query as a widget on a new dashboard.
+
+<Tabs>
+  <Tab title="Python">
+
+```python
+query = {
+    "time_range": {"preset": "7D"},
+    "metrics": [{"name": metric.name, "type": metric.category, "source": metric.source, "aggregation": "avg"}],
+    "project_ids": [project_id],
+}
+adhoc = client.dashboards.query(**query)
+for m in adhoc.metrics or []:
+    for s in m.series or []:
+        print(f"{m.name} / {s.name}: {len(s.data or [])} points")
+
+dashboard = client.dashboards.create(name=f"sdk-cookbook-{suffix}", description="Created from the platform SDK")
+print(f"created dashboard {dashboard.name} ({dashboard.id})")
+widget = client.dashboards.widgets.create(dashboard.id, name=metric.display_name or metric.name, query_config=query)
+saved = client.dashboards.widgets.query(dashboard.id, widget.id)
+print(f"widget {widget.name} returned {len(saved.metrics or [])} metric(s)")
+```
+
+  </Tab>
+  <Tab title="TypeScript">
+
+```typescript
+const query = {
+  time_range: { preset: "7D" },
+  metrics: [{ name: metric.name, type: metric.category, source: metric.source, aggregation: "avg" }],
+  project_ids: [projectId],
+};
+const adhoc = await client.dashboards.query(query);
+for (const m of adhoc.metrics ?? []) {
+  for (const s of m?.series ?? []) console.log(`${m?.name} / ${s?.name}: ${s?.data?.length ?? 0} points`);
+}
+
+const dashboard = await client.dashboards.create({ name: `sdk-cookbook-${suffix}`, description: "Created from the platform SDK" });
+console.log(`created dashboard ${dashboard.name} (${dashboard.id})`);
+const widget = await client.dashboards.widgets.create(dashboard.id!, {
+  name: metric.display_name ?? metric.name,
+  query_config: query,
+});
+const saved = await client.dashboards.widgets.query(dashboard.id!, widget.id!);
+console.log(`widget ${widget.name} returned ${saved.metrics?.length ?? 0} metric(s)`);
+```
+
+  </Tab>
+</Tabs>
+
+`dashboards.query` runs a query without saving anything. A widget's `query_config` takes the same shape: `time_range` and `metrics`, plus optional fields such as `project_ids`. Without `project_ids`, a query covers every project in the workspace.
+
+</Step>
+<Step title="List alert rules and read the usage overview">
+
+<Tabs>
+  <Tab title="Python">
+
+```python
+monitors = client.alerts.rules.list(page_size=10)
+if monitors.metadata:
+    print(f"{monitors.metadata.total_rows} alert rules")
+for m in monitors.table or []:
+    print(f"{m.name}: {m.metric_type}, {m.status}, alerts: {m.no_of_alerts}")
+
+try:
+    usage = client.usage.overview()
+    print(f"plan {usage.plan_display_name}, period {usage.period}, estimated cost {usage.total_estimated_cost}")
+    for d in usage.dimensions or []:
+        print(f"{d.display_name}: {d.current_usage} {d.display_unit}")
+except NotFoundError:
+    print("this install does not serve the usage overview")
+```
+
+  </Tab>
+  <Tab title="TypeScript">
+
+```typescript
+const monitors = await client.alerts.rules.list({ page_size: 10 });
+console.log(`${monitors.metadata?.total_rows} alert rules`);
+for (const m of monitors.table ?? []) console.log(`${m?.name}: ${m?.metric_type}, ${m?.status}, alerts: ${m?.no_of_alerts}`);
+
+try {
+  const usage = await client.usage.overview();
+  console.log(`plan ${usage.plan_display_name}, period ${usage.period}, estimated cost ${usage.total_estimated_cost}`);
+  for (const d of usage.dimensions ?? []) console.log(`${d?.display_name}: ${d?.current_usage} ${d?.display_unit}`);
+} catch (err) {
+  if (!(err instanceof NotFoundError)) throw err;
+  console.log("this install does not serve the usage overview");
+}
+```
+
+  </Tab>
+</Tabs>
+
+An alert rule's `status` is `triggered` or `healthy`. The usage overview covers the current organization. A self-hosted install without the usage module does not serve it, and the call fails with `NotFoundError`.
+
+</Step>
+<Step title="Clean up">
+
+Delete the dashboard and the dataset. Deleting the dataset also removes its rows, columns and attached evals.
+
+<Tabs>
+  <Tab title="Python">
+
+```python
+client.dashboards.delete(dashboard.id)
+client.datasets.delete(dataset_ids=[ds.dataset_id])
+client.close()
+print("deleted the dashboard and the dataset")
+```
+
+  </Tab>
+  <Tab title="TypeScript">
+
+```typescript
+await client.dashboards.delete(dashboard.id!);
+await client.datasets.delete({ dataset_ids: [datasetId] });
+console.log("deleted the dashboard and the dataset");
+```
+
+  </Tab>
+</Tabs>
+
+At these SDK versions, the client has no delete method for eval configs or eval tasks, so the config and task from step 4 stay in the project. To remove a task that is not running, use the [Bulk Delete Eval Tasks](/docs/api/eval-tasks/bulk-delete-eval-tasks) API.
+
+<Note>
+If the script stops part-way, delete what it already created with the IDs it printed: `client.datasets.delete(dataset_ids=[...])` and `client.dashboards.delete(...)` (in TypeScript, `client.datasets.delete({ dataset_ids: [...] })` and `client.dashboards.delete(...)`). In a long-lived script, put the cleanup in a `finally` block.
+</Note>
+
+</Step>
+</Steps>
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| The client constructor fails and names `FI_API_KEY` and `FI_SECRET_KEY` | One or both keys are not set in the environment | Export both keys in the shell that runs the script, or pass them to the constructor |
+| `Missing required mapping keys: text` from `datasets.evals.add` | The `config.mapping` doesn't map every required key of the template | Map each required key of the template to a column ID |
+| `BadRequestError` from `evals.tasks.pause` | The task is not running: it is still pending, or it has already finished | Check `evals.tasks.get(task_id).status` first, and pause only when it is `running` |
+| `PaymentRequiredError` from `error_clusters.list` | Error Feed is not on the organization's plan | Skip that step, or enable Error Feed on the plan |
+| `NotFoundError` from `usage.overview` | The install does not serve the usage overview | Skip that step on that install |
+| `no tracing project named ...` | `PROJECT_NAME` does not exactly match a project name in the workspace | Set `PROJECT_NAME` to a tracing project that already has traces |
+
+## Next
+
+- Every method, parameter and response model used here is listed in the [SDK reference](/docs/sdk/reference).
+- For the dataset half of this flow with the `Dataset` class instead, see [Dataset SDK Batch Eval](/docs/cookbook/quickstart/batch-eval).
