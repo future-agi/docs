@@ -1185,12 +1185,24 @@ const NOTES = [
     with: '    for (const input of Array.of<Parameters<typeof browser.type>[0]>({ role: "textbox", text: "x" }, { label: "Phone", text: "x" })) {'
   },
   {
+    slug: 'integrations/tools/browser-options',
+    optional: true,
+    replace: '```ts title="examples/docs/options-rem/ot1/browser/type-text.ts#L3-L27"',
+    with: '```ts title="type-text.ts"'
+  },
+  {
+    slug: 'integrations/tools/browser-options',
+    optional: true,
+    replace: 'Source: [lines 3–27 on GitHub](https://github.com/future-agi/omega/blob/bc8e9df8d99e2d9f37beb39851883b25632315e6/examples/docs/options-rem/ot1/browser/type-text.ts#L3-L27)',
+    with: 'Adapted from [`examples/docs/options-rem/ot1/browser/type-text.ts`](https://github.com/future-agi/omega/blob/bc8e9df8d99e2d9f37beb39851883b25632315e6/examples/docs/options-rem/ot1/browser/type-text.ts) (using `Array.of<Parameters<typeof browser.type>[0]>(...)` for strict overload checking)'
+  },
+  {
     slug: 'integrations/tools/remote-mcp-console',
     optional: true,
     before: '## Before you start',
     insert:
       '<Note title="Future AGI platform vs. operator-managed Omega runtimes">\n\n' +
-      'In Future AGI, configure workspace connectors and custom MCP servers under **AI Gateway → Connectors & MCP** (`/dashboard/gateway/connectors`). The `OMEGA_CONSOLE_CUSTOM_CONNECTORS` switch and `/workspace/integrations/custom-mcp` endpoints documented below apply when operating an Omega runtime Console deployment.\n\n' +
+      'Hosted connectors and MCP servers are not yet available on Future AGI Cloud: the hosted gateway keeps MCP servers, connectors, managed tools, and connector triggers turned off until a release passes a security qualification, and none has passed yet. On current Future AGI deployments, configure external MCP servers for Chat under **Settings → Connectors** (`/dashboard/settings/connectors`), and configure gateway MCP tools under **AI Gateway → MCP Tools** (`/dashboard/gateway/mcp`) on self-hosted or enabled gateway deployments. The `OMEGA_CONSOLE_CUSTOM_CONNECTORS` switch and `/workspace/integrations/custom-mcp` endpoints documented below apply when operating an Omega runtime Console deployment.\n\n' +
       '</Note>\n\n'
   },
   {
@@ -1199,7 +1211,7 @@ const NOTES = [
     replace:
       'Run the tests that cover both examples:\n\n```bash\npnpm --filter ./packages/core exec vitest run src/answer-correctness-evaluators.test.ts\n```',
     with:
-      'Save the `scriptedJudge` helper and evaluator calls above as `answer-correctness.ts` in a project with `@future-agi/omega-core` installed and run:\n\n' +
+      'Save the `scriptedJudge` helper and evaluator calls above—plus `console.log({ correctness, guidelines, normalized });` at the end—as `answer-correctness.ts` in an ESM project (`"type": "module"` in `package.json`, or use `.mts` for top-level `await`) with `@future-agi/omega-core` installed, then run:\n\n' +
       '```bash\nnode --import tsx answer-correctness.ts\n```\n\n' +
       'Both `evaluateCorrectness` and `evaluateGuidelines` run offline against `scriptedJudge` without an API key (`correctness.passing === true` with score `4.5`, `guidelines.passing === false` with score `0`, and `scorer(...) === 0.5`). Inside a built `future-agi/omega` source checkout, you can also run `pnpm --filter ./packages/core exec vitest run src/answer-correctness-evaluators.test.ts`.'
   },
@@ -1217,7 +1229,7 @@ const NOTES = [
     before: '## Steps',
     insert:
       '<Note title="Direct connector tokens vs. Gateway & scoped MCP bundles">\n\n' +
-      'These retrieval loaders take direct per-service credentials (`token`, `accessToken`, `getAccessToken`). To manage AI Gateway keys, Hosted Connect links, or expose scoped read/write connector sets to an agent over MCP, use `createGatewayClient` and `createConnectorMcpBundle` on [Virtual MCP & Enterprise Connectors](/docs/omega/guides/virtual-mcp-and-connectors).\n\n' +
+      'These retrieval loaders take direct per-service credentials (`token`, `accessToken`, `getAccessToken`). To inspect AI Gateway key quotas, models, and `/v1/batches` with `createGatewayClient` (or mint Hosted Connect links on deployments that serve `POST /agentcc/connect-links/`), or to expose scoped read/write connector sets to an agent over MCP with `createConnectorMcpBundle`, see [Virtual MCP & Enterprise Connectors](/docs/omega/guides/virtual-mcp-and-connectors).\n\n' +
       '</Note>\n\n'
   },
   {
@@ -1271,9 +1283,10 @@ const NOTES = [
       '  return Response.json({ ok: true, path: url.pathname, query: url.search });\n' +
       '}\n' +
       '```\n\n' +
+      'By default, `omega serve` listens on port `8080`. Send the serve bearer token itself (for example `$(cat .omega/serve/token)`), not the `sha256:` digest stored in `OMEGA_SERVE_TOKEN`:\n\n' +
       '```bash\n' +
-      'curl -i -H "Authorization: Bearer $OMEGA_SERVE_TOKEN" \\\n' +
-      '  "http://127.0.0.1:3000/apps/billing/invoices?limit=10"\n' +
+      'curl -i -H "Authorization: Bearer $(cat .omega/serve/token)" \\\n' +
+      '  "http://127.0.0.1:8080/apps/billing/invoices?limit=10"\n' +
       '```\n\n'
   },
   {
@@ -1432,7 +1445,7 @@ const DESCRIPTION_NOTES = {
   'integrations/tools/remote-mcp-console': [
     [
       "Connect a remote Model Context Protocol (MCP) server to your agents from the Omega Console on a self-hosted deployment.",
-      "Connect a remote Model Context Protocol (MCP) server to your agents under AI Gateway → Connectors & MCP or an operator-managed Omega runtime."
+      "Connect a remote Model Context Protocol (MCP) server under Settings → Connectors, AI Gateway → MCP Tools (on supported gateway deployments), or an operator-managed Omega runtime."
     ]
   ],
   'integrations/tools/hosted-sandboxes': [[HOSTED_LEAD_OLD, HOSTED_LEAD_NEW]]
