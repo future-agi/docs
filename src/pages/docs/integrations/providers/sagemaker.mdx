@@ -1,0 +1,88 @@
+---
+title: "Trace Amazon SageMaker endpoint calls"
+description: "Trace SageMaker real-time endpoint calls made with the boto3 sagemaker-runtime client in Future AGI using traceAI-sagemaker: setup, captured attributes, streaming and privacy."
+---
+
+`traceAI-sagemaker` traces calls to Amazon SageMaker real-time endpoints made with the boto3 `sagemaker-runtime` client. Each `invoke_endpoint`, `invoke_endpoint_async` and `invoke_endpoint_with_response_stream` call becomes one LLM span, with the endpoint name as the model.
+
+For models you call through Amazon Bedrock, use the [AWS Bedrock guide](/docs/integrations/traceai/bedrock). The two packages hook boto3 client creation separately and each wraps only its own services, so you can install and instrument both.
+
+## Install
+
+Use Python 3.10–3.13 and `boto3` 1.34.0 or later.
+
+```bash
+pip install traceAI-sagemaker==0.1.0 "boto3>=1.34.0"
+```
+
+## Set environment variables
+
+```bash
+export FI_API_KEY="your-futureagi-api-key"
+export FI_SECRET_KEY="your-futureagi-secret-key"
+```
+
+boto3 finds your AWS credentials through its usual chain (environment variables, shared files, SSO or an instance role). For a self-hosted Future AGI installation, also set `FI_BASE_URL` to your collector origin.
+
+## Trace an endpoint call
+
+Instrument before you create the client: only `sagemaker-runtime` clients created after `instrument()` are traced. Replace `my-llm-endpoint` with your endpoint name; the request body below is in the Hugging Face text-generation (TGI) format.
+
+```python
+import boto3
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_sagemaker import SageMakerInstrumentor
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="sagemaker-app")
+SageMakerInstrumentor().instrument(tracer_provider=trace_provider)
+
+# Create the client after instrumenting.
+runtime = boto3.client("sagemaker-runtime", region_name="us-east-1")
+response = runtime.invoke_endpoint(
+    EndpointName="my-llm-endpoint",
+    ContentType="application/json",
+    Body='{"inputs": "What is the capital of France?", "parameters": {"max_new_tokens": 32}}',
+)
+print(response["Body"].read().decode())
+trace_provider.force_flush()
+```
+
+The response body is still readable after tracing: the instrumentor reads it once and hands you an equivalent body.
+
+## View the trace
+
+In Future AGI, open **Observe**, select `sagemaker-app`, and open the latest trace. The `sagemaker.invoke_endpoint` span shows the endpoint, the request body, the generated text and the token counts found in the response.
+
+## What is captured
+
+| Call | Span | Notes |
+| --- | --- | --- |
+| `invoke_endpoint` | `sagemaker.invoke_endpoint` | Request and response bodies, token usage |
+| `invoke_endpoint_async` | `sagemaker.invoke_endpoint_async` | Request metadata and the returned inference id only: the payload is in Amazon S3 and there is no output |
+| `invoke_endpoint_with_response_stream` | `sagemaker.invoke_endpoint_with_response_stream` | Ends when the stream is exhausted, fails or is closed |
+
+Each span has kind `LLM`, `gen_ai.provider.name` = `aws.sagemaker`, and `gen_ai.request.model` and `aws.sagemaker.endpoint_name` set to the endpoint name. `aws.sagemaker.inference_component`, `aws.sagemaker.target_variant` and `aws.sagemaker.inference_id` are set when you pass them, and the response's production variant and request id are recorded as `aws.sagemaker.invoked_variant` and `aws.request_id`.
+
+- **Bodies.** A body is captured only when its `ContentType` is a JSON type (such as `application/json`, `application/jsonlines` or `*+json`) or a text type (such as `text/*`, XML or YAML). Any other type, or a missing `ContentType`, is recorded as `[binary content: <type>, <n> bytes]` and the bytes are never recorded. Captured text is limited to 32,768 characters.
+- **Parameters.** For a JSON request, the `parameters` object (TGI style) or common top-level sampling fields such as `max_tokens`, `temperature` and `top_p` are recorded as `gen_ai.request.parameters`.
+- **Output and tokens.** Generated text and token counts are read from common response shapes: Hugging Face TGI (`generated_text`, `details.generated_tokens`, `details.prefill`), OpenAI-compatible (`choices`, `usage`), Anthropic-style (`content`, `usage`) and Bedrock-style (`generation`, `prompt_token_count`, `generation_token_count`). For another shape, the decoded body is recorded as the output with no token counts; the call never fails because of it.
+- **Streams.** Responses are reassembled from `PayloadPart` chunks, including JSON lines split across chunks and `data:` server-sent events.
+- **Errors.** A `ClientError` or any other exception is re-raised unchanged. The span is `ERROR` with `error.type` set to the exception class; the exception message is never exported.
+
+## Privacy
+
+Content capture follows the standard traceAI `TraceConfig`. Set `FI_HIDE_INPUTS=true` and `FI_HIDE_OUTPUTS=true` before `instrument()`, or pass `config=TraceConfig(hide_inputs=True, hide_outputs=True)` to `instrument()`, to stop recording request and response bodies. The text, message and image variants of the input settings also stop request-body capture, and the text and message variants of the output settings stop response capture. Endpoint, variant, request id and token counts are still recorded.
+
+In `traceAI-sagemaker` 0.1.0, `gen_ai.request.parameters` is read from the request body whatever the input settings, and only the standard `TraceConfig` masking applies to it. If your request parameters carry sensitive values, also set `FI_HIDE_LLM_INVOCATION_PARAMETERS=true`.
+
+## TypeScript
+
+For Node.js, `@traceai/sagemaker` 0.1.0 traces `@aws-sdk/client-sagemaker-runtime` (3.693.0 up to, not including, 4.0.0) with the same span names and provider. This guide covers Python only; see the [package README](https://github.com/future-agi/traceAI/tree/npm-traceai-sagemaker-v0.1.0/typescript/packages/traceai_sagemaker) for setup.
+
+## Troubleshooting
+
+- **No span.** Create the `sagemaker-runtime` client after `SageMakerInstrumentor().instrument(...)`. Clients created earlier are not traced.
+- **Output shows `[binary content: ...]`.** The response `ContentType` is not JSON or text. Return `application/json` from your container to capture the text.
+- **No token counts.** The response shape is not one of those listed above; the body is still recorded as the output.
+- **No traces in Future AGI.** Check both Future AGI keys and call `trace_provider.force_flush()` before a short script exits. See [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).
