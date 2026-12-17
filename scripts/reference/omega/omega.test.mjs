@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { sha256 } from '../lib/model.mjs';
 import { OMEGA_INDEX, omegaDrift } from './drift.mjs';
 import { newNameReport } from '../../omega/lib/npm-names.mjs';
-import { collectExtracted, mapShardText, planOmega, sanitizeOmegaShard, skippedLanguages, syncOmegaReference } from './step.mjs';
+import { collectExtracted, mapShardText, planOmega, releaseVersionFromRef, sanitizeOmegaShard, skippedLanguages, syncOmegaReference } from './step.mjs';
+import { versionOf } from '../../../src/lib/reference/page-symbol.mjs';
 
 const quiet = () => {};
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
@@ -368,7 +369,8 @@ test('sanitizeOmegaShard normalizes the OAuth provider list in cli:omega/login/l
   assert.doesNotMatch(md, /com and Enterprise\)/);
   assert.match(md, /Credentials are stored mode `0600`/);
   assert.doesNotMatch(md, /1\.0\.1/);
-  for (const p of ['anthropic', 'openai', 'github-copilot', 'xai', 'google', 'openrouter']) {
+  assert.doesNotMatch(md, /`anthropic`/);
+  for (const p of ['openai', 'github-copilot', 'xai', 'opencode', 'huggingface', 'moonshot', 'openrouter', 'google']) {
     assert.match(md, new RegExp('`' + p + '`'));
     assert.match(out.symbols[0].params[0].doc.markdown, new RegExp('`' + p + '`'));
     assert.match(out.symbols[0].cli.flags[0].doc.summary, new RegExp('`' + p + '`'));
@@ -377,4 +379,76 @@ test('sanitizeOmegaShard normalizes the OAuth provider list in cli:omega/login/l
   assert.doesNotMatch(out.symbols[0].params[0].doc.markdown, /1\.0\.1/);
   assert.doesNotMatch(out.symbols[0].cli.flags[0].doc.summary, /1\.0\.1/);
   assert.doesNotMatch(out.symbols[0].cli.flags[0].doc.markdown, /1\.0\.1/);
+});
+
+test('releaseVersionFromRef extracts bare semver from release tags and ignores branches or SHAs', () => {
+  assert.equal(releaseVersionFromRef('v1.5.0'), '1.5.0');
+  assert.equal(releaseVersionFromRef('v1.4.2-rc.1'), '1.4.2-rc.1');
+  assert.equal(releaseVersionFromRef('main'), null);
+  assert.equal(releaseVersionFromRef('9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d'), null);
+  assert.equal(releaseVersionFromRef(null), null);
+});
+
+test('sanitizeOmegaShard stamps published release version from lock/tag metadata and never labels unpublished releases', () => {
+  const baseShard = (id, name) => ({
+    schemaVersion: 1,
+    source: { id: 'omega', repo: 'future-agi/omega', commit: 'a'.repeat(40), publicSourceLinks: false, generator: { name: 'g', version: '1' } },
+    package: { id, language: 'typescript', name, slug: name.replace(/^@future-agi\//, ''), project: 'typescript', group: 'Agent framework', version: '1.0.1', registry: { kind: 'npm', name, published: false }, status: 'unpublished' },
+    modules: [],
+    symbols: [],
+  });
+  const registry = {
+    'typescript:omega-core': { published: true, latest: '1.5.0', versionPublished: true },
+    'typescript:omega-agent-server': { published: false, versionPublished: false },
+  };
+
+  // Published package with matching release tag -> version 1.5.0 and versionOf() returns 1.5.0
+  const published = sanitizeOmegaShard(baseShard('typescript:omega-core', '@future-agi/omega-core'), { registry, releaseVersion: '1.5.0' });
+  assert.equal(published.package.version, '1.5.0');
+  assert.deepEqual(published.package.registry, { kind: 'npm', name: '@future-agi/omega-core', published: true, latest: '1.5.0' });
+  assert.equal(versionOf(published.package), '1.5.0');
+
+  // Fallback to lock registry latest when releaseVersion is omitted
+  const fallback = sanitizeOmegaShard(baseShard('typescript:omega-core', '@future-agi/omega-core'), { registry });
+  assert.equal(fallback.package.version, '1.5.0');
+  assert.equal(versionOf(fallback.package), '1.5.0');
+
+  // Unreleased tag ahead of npm latest -> versionOf() refuses to stamp unpublished release label
+  const ahead = sanitizeOmegaShard(baseShard('typescript:omega-core', '@future-agi/omega-core'), { registry, releaseVersion: '1.6.0' });
+  assert.equal(ahead.package.version, '1.6.0');
+  assert.equal(ahead.package.registry.latest, '1.5.0');
+  assert.equal(versionOf(ahead.package), '');
+
+  // Unpublished package stays unpublished with no install command or version label
+  const unpub = sanitizeOmegaShard(baseShard('typescript:omega-agent-server', 'agent-server'), { registry, releaseVersion: '1.5.0' });
+  assert.equal(unpub.package.registry.published, false);
+  assert.equal(unpub.package.status, 'unpublished');
+  assert.equal(unpub.package.install, undefined);
+  assert.equal(versionOf(unpub.package), '');
+});
+
+test('sanitizeOmegaShard scrubs disallowed Claude OAuth CLI wording and stamps CLI release version', () => {
+  const cliShard = {
+    schemaVersion: 1,
+    source: { id: 'omega', repo: 'future-agi/omega', commit: 'a'.repeat(40), publicSourceLinks: false, generator: { name: 'g', version: '1' } },
+    package: { id: 'cli:omega', language: 'cli', name: 'omega', slug: 'omega', project: 'cli', group: 'Agent framework', version: '1.0.1', registry: { kind: 'npm', name: '@future-agi/omega' } },
+    modules: [],
+    symbols: [
+      {
+        id: 'cli:omega/login/login',
+        doc: { markdown: 'Supports API keys across 33 cloud vendors (plus local `ollama` and `lmstudio`), Claude Pro/Max through your unmodified local Claude Code CLI (`--reuse` / `claude --oauth` -> `omega chat --backend claude-code`), direct OAuth / subscription sign-in for OpenAI, plus headless pairing (`--pair`).' },
+        cli: { usage: ['omega login claude --oauth | omega login --reuse'], helpText: 'omega login claude --oauth | omega login --reuse' },
+      },
+      {
+        id: 'cli:omega/setup/setup',
+        doc: { markdown: '`omega login --reuse` or `omega login claude --oauth` connects your local Claude Code CLI.' },
+      },
+    ],
+  };
+  const out = sanitizeOmegaShard(cliShard, { releaseVersion: '1.5.0' });
+  assert.equal(out.package.version, '1.5.0');
+  const serialized = JSON.stringify(out);
+  assert.doesNotMatch(serialized, /Claude Pro\/Max/i);
+  assert.doesNotMatch(serialized, /omega login claude --oauth/i);
+  assert.match(serialized, /omega login --reuse/);
 });

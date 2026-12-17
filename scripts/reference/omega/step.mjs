@@ -176,7 +176,13 @@ function sanitizeShardTree(node) {
   return node;
 }
 
-export function sanitizeOmegaShard(shard, { registry = null } = {}) {
+/** Extract a bare semver version ("1.5.0") from a release tag ref ("v1.5.0"), or null. */
+export function releaseVersionFromRef(ref) {
+  const m = /^v(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)$/.exec(String(ref ?? "").trim());
+  return m ? m[1] : null;
+}
+
+export function sanitizeOmegaShard(shard, { registry = null, releaseVersion = null } = {}) {
   const clone = structuredClone(shard);
   const pkg = clone.package;
 
@@ -213,12 +219,12 @@ export function sanitizeOmegaShard(shard, { registry = null } = {}) {
         if (sym.doc?.markdown) {
           sym.doc.markdown = sym.doc.markdown
             .replace(
-              /Supports API keys across 34 vendors, OAuth \/ subscription sign-in for [^\n]*?Claude Pro\/Max[^\n]*?`--pair`\)?\./g,
-              'Supports API keys across 34 vendors, plus OAuth / subscription sign-in for supported providers (`anthropic`, `openai`, `github-copilot`, `xai`, `google`, and `openrouter`), the local Claude Code binary route (`--reuse`), and headless pairing (`--pair`).'
+              /Supports API keys across 3[34] (?:cloud )?vendors[^\n]*?Claude Pro\/Max[^\n]*?`--pair`\)?\./g,
+              'Supports API keys across 33 cloud vendors (plus local `ollama` and `lmstudio`), the local Claude Code CLI (`--reuse` -> `omega chat --backend claude-code`), direct OAuth / subscription sign-in for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, and `google`), and headless pairing (`--pair`).'
             )
             .replace(
               /OAuth \/ subscription sign-in for [^\n]*?Claude Pro\/Max[^\n]*?`--pair`\)?\./g,
-              'OAuth / subscription sign-in for supported providers (`anthropic`, `openai`, `github-copilot`, `xai`, `google`, and `openrouter`), plus the local Claude Code binary route (`--reuse`) and headless pairing (`--pair`).'
+              'OAuth / subscription sign-in for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, and `google`), plus the local Claude Code CLI (`--reuse`) and headless pairing (`--pair`).'
             );
         }
         for (const flagList of [sym.params, sym.cli?.flags]) {
@@ -226,20 +232,39 @@ export function sanitizeOmegaShard(shard, { registry = null } = {}) {
           for (const param of flagList) {
             if (param.name === '--oauth' && param.doc) {
               const md =
-                'Sign in with OAuth / subscription for supported providers (`anthropic`, `openai`, `github-copilot`, `xai`, `google`, `openrouter`); refuses unsupported vendors with exit code 2.';
-              param.doc.summary = 'Sign in with OAuth / subscription for supported providers (`anthropic`, `openai`, `github-copilot`, `xai`, `google`, `openrouter`).';
+                'Sign in with OAuth / subscription for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, `google`); refuses unsupported vendors with exit code 2.';
+              param.doc.summary = 'Sign in with OAuth / subscription for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, `google`).';
               param.doc.markdown = md;
             }
           }
         }
       }
+      if (sym.id === 'cli:omega/login/login' || sym.id === 'cli:omega/setup/setup') {
+        const scrubClaudeOAuth = (node) => {
+          if (typeof node === 'string') {
+            return node
+              .replace(/`omega login --reuse`\s+or\s+`omega login claude --oauth`/g, '`omega login --reuse`')
+              .replace(/omega login claude --oauth\s*\|\s*omega login --reuse/g, 'omega login --reuse')
+              .replace(/;\s*`claude --oauth` delegates to your local Claude Code CLI/g, '')
+              .replace(/\bomega login claude --oauth\b/g, 'omega login --reuse');
+          }
+          if (Array.isArray(node)) return node.map(scrubClaudeOAuth);
+          if (node && typeof node === 'object') {
+            for (const [k, v] of Object.entries(node)) node[k] = scrubClaudeOAuth(v);
+          }
+          return node;
+        };
+        scrubClaudeOAuth(sym);
+      }
     }
   }
 
-  // 2) Overlay verified npm registry status & clean stale "not on npm / third parties" README copy
+  // 2) Overlay verified npm registry status, published release version, & clean stale README copy
   const regEntry = registry?.[pkg?.id];
   if (pkg?.language === 'typescript' && regEntry) {
     if (regEntry.published) {
+      const resolvedVersion = releaseVersion ?? regEntry.latest ?? null;
+      if (resolvedVersion) pkg.version = resolvedVersion;
       pkg.registry = {
         kind: 'npm',
         name: pkg.name,
@@ -290,6 +315,9 @@ export function sanitizeOmegaShard(shard, { registry = null } = {}) {
       pkg.status = 'unpublished';
     }
   }
+  if (pkg?.language === 'cli' && releaseVersion && pkg.registry?.kind === 'npm') {
+    pkg.version = releaseVersion;
+  }
   return sanitizeShardTree(clone);
 }
 
@@ -310,7 +338,7 @@ export function collectExtracted(outDir, langs = LANGS, report = null, options =
       const original = readFileSync(p, 'utf8');
       const mappedText = mapShardText(original, { ...options, report, where: file });
       const rawMapped = mappedText === original ? shard : JSON.parse(mappedText);
-      const mappedShard = sanitizeOmegaShard(rawMapped, { registry: options.registry });
+      const mappedShard = sanitizeOmegaShard(rawMapped, { registry: options.registry, releaseVersion: options.releaseVersion });
       const violations = forbiddenReferenceContent(mappedShard, file);
       if (violations.length) {
         throw new Error(`Refusing to write forbidden reference content:\n  ${violations.join('\n  ')}`);
@@ -406,7 +434,7 @@ export function applyPlan(dataDir, plan, diff) {
  * The whole step. Returns { info, diff, differs }; with `check` nothing is written.
  * `omegaLock` (parsed omega.lock.json or null) only feeds a note: the drift itself is check:reference's job.
  */
-export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, registry = null, check = false, allowDirty = false, env = process.env, log = console.log }) {
+export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, registry = null, releaseVersion = null, check = false, allowDirty = false, env = process.env, log = console.log }) {
   const info = checkoutInfo(omegaDir);
   if (info.dirty && !allowDirty) {
     throw new Error(`${omegaDir} has uncommitted changes to tracked files, so the shards would claim commit ${short(info.commit)} without matching it (commit or discard them; --allow-dirty is for local experiments, and check:reference fails on its output)`);
@@ -416,7 +444,8 @@ export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, regist
     const t0 = Date.now();
     const { skipped } = runExtractor({ omegaDir, outDir: join(tmp, 'out'), surfaceDir: join(tmp, 'api-surface'), env });
     const names = newNameReport();
-    const extracted = collectExtracted(join(tmp, 'out'), LANGS, names, { workspaceDirs: readWorkspaceDirs(omegaDir), registry });
+    const resolvedReleaseVersion = releaseVersion ?? releaseVersionFromRef(omegaLock?.ref);
+    const extracted = collectExtracted(join(tmp, 'out'), LANGS, names, { workspaceDirs: readWorkspaceDirs(omegaDir), registry, releaseVersion: resolvedReleaseVersion });
     for (const [f, { shard }] of extracted.files) {
       const denied = deniedTextIn(shard);
       if (denied.length) throw new Error(`${f} carries denied text: ${denied.join('; ')}`);

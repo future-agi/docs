@@ -50,13 +50,18 @@ test('deny-list rejects ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK, BETA_HEADER,
   }
 });
 
-test('all committed reference shards pass the forbidden-content deny-list and Omega v1.0.1 export/version contract', () => {
+test('all committed reference shards pass the forbidden-content deny-list and pinned Omega release export/version contract', () => {
   const omegaIdx = JSON.parse(fs.readFileSync(path.join(DATA, 'omega-index.json'), 'utf8'));
   const omegaLock = JSON.parse(fs.readFileSync(path.join(ROOT, 'omega.lock.json'), 'utf8'));
+  const refLock = JSON.parse(fs.readFileSync(path.join(ROOT, 'reference.lock.json'), 'utf8'));
+  const expectedVersion = String(refLock.sources?.omega?.ref ?? '').replace(/^v/, '');
+  assert.match(expectedVersion, /^\d+\.\d+\.\d+/, 'reference.lock.json sources.omega.ref must be a semver release tag');
   assert.equal(omegaIdx.commit, omegaLock.commit, 'omega-index.json must match omega.lock.json commit');
+  assert.equal(refLock.sources.omega.commit, omegaLock.commit, 'reference.lock.json sources.omega.commit must match omega.lock.json commit');
 
   const sdk = JSON.parse(fs.readFileSync(path.join(DATA, 'typescript/omega-sdk.json'), 'utf8'));
-  assert.equal(sdk.package.version, '1.0.1');
+  assert.equal(sdk.package.version, expectedVersion);
+  assert.equal(sdk.package.registry.latest, expectedVersion);
   assert.equal(sdk.package.registry.published, true);
   assert.equal(sdk.package.install, 'npm install @future-agi/omega-sdk');
   const sdkImports = new Set(sdk.modules.map((m) => m.importPath));
@@ -68,7 +73,8 @@ test('all committed reference shards pass the forbidden-content deny-list and Om
   assert.doesNotMatch(sdk.package.readme?.markdown ?? '', /@future-agi\/omega-sdk[^\n]*belong to third parties/i);
 
   const core = JSON.parse(fs.readFileSync(path.join(DATA, 'typescript/omega-core.json'), 'utf8'));
-  assert.equal(core.package.version, '1.0.1');
+  assert.equal(core.package.version, expectedVersion);
+  assert.equal(core.package.registry.latest, expectedVersion);
   assert.equal(core.package.registry.published, true);
   assert.equal(core.package.install, 'npm install @future-agi/omega-core');
   assert.equal(forbiddenReferenceContent(core, 'omega-core.json').length, 0);
