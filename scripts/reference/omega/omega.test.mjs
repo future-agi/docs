@@ -428,4 +428,3 @@ test('sanitizeOmegaShard stamps published release version from lock/tag metadata
   assert.equal(unpub.package.install, undefined);
   assert.equal(versionOf(unpub.package), '');
 });
-
