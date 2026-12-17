@@ -83,7 +83,22 @@ export function mapPackageNames(text, options = {}) {
       stashed.push(value);
       return `\u0000OMEGA_CHECKOUT_IMPORT_${idx}\u0000`;
     };
-    if (context === 'prose') {
+    if (context === 'prose' && options.forShard) {
+      const shardComment = (name) => `// the ${name.replace(/-provider$/, ' provider')} package is not published to npm in this release and is built from the omega repo`;
+      out = out.replace(/^[ \t]*(?:import|export)\s+(?:(?:type\s+)?(?:\{[^}]*\}|\*[^;\n]*?|[A-Za-z_$][\w$]*(?:\s*,\s*\{[^}]*\})?)\s+from\s+)?(["'])([^"'\n]+)\1[ \t]*;?(?:[ \t]*\/\/[^\n]*)?[ \t]*(?=\n|$)/gm,
+        (whole, quote, specifier) => {
+          const match = /^@omega\/([a-z0-9-]+)(?:\/|$)/.exec(specifier);
+          if (!match || names.has(`@omega/${match[1]}`)) return whole;
+          recordUnpublished(match[1]);
+          return stash(shardComment(match[1]));
+        });
+      out = out.replace(/^.*(?:require|import)\(['"`]@omega\/([a-z0-9-]+)(?:\/[^'"`\n]*)?['"`]\).*$/gm,
+        (whole, name) => {
+          if (names.has(`@omega/${name}`) || /^\s*(?:export\s+)?(?:type|interface)\b/.test(whole)) return whole;
+          recordUnpublished(name);
+          return stash(shardComment(name));
+        });
+    } else if (context === 'prose') {
       // Inline import instructions keep a resolving checkout import plus an explicit checkout-only note.
       out = out.replace(/`([^`\n]+)`([ \t]*\(checkout-only:[^)\n]+\))?/g, (whole, code, existingNote) => {
         const m = /^(?:import|export)\b.*['"]@omega\/([a-z0-9-]+)(?:\/[^'"]*)?['"];?$/.exec(code);
@@ -111,6 +126,21 @@ export function mapPackageNames(text, options = {}) {
           return stash(`${whole.trimEnd()} ${comment(name, options.workspaceDirs)}`);
         });
     }
+    // Preserve real workspace import specifiers in prose (`from `@omega/<unpublished>`` or subpath)
+    // and mark them checkout-only instead of turning them into non-importable `packages/...` paths.
+    if (context === 'prose' && !options.forShard) {
+      out = out.replace(
+        new RegExp(`(\\bfrom\\s+\`)(@omega/(${NAME})(?:/[A-Za-z0-9._/-]+)?)(\`)`, 'g'),
+        (whole, prefix, spec, name, closeTick, offset) => {
+          if (names.has(`@omega/${name}`)) return whole;
+          recordUnpublished(name);
+          const dir = checkoutDir(name, options.workspaceDirs);
+          const after = out.slice(offset + whole.length);
+          if (/^(?:\)|,)?\s*\(?checkout-only\b/i.test(after)) return stash(whole);
+          return stash(`${prefix}${spec}${closeTick} (checkout-only workspace package in \`${dir}\`)`);
+        }
+      );
+    }
     // Preserve the real parent directory; do not manufacture a node_modules path or install command.
     out = out.replace(/node_modules\/@omega\/(?=[`"'\s]|$)/g, 'node_modules/');
     out = out.replace(/(?:npm (?:install|i)|pnpm add|yarn add|bun add) @omega\/(?:\.\.\.|\*)/g, 'install from the Omega workspace scope');
@@ -119,7 +149,7 @@ export function mapPackageNames(text, options = {}) {
     // "unrelated `@omega/*` registry packages", "the `@omega/*` packages") intact so readers
     // do not lose the warning against the third-party @omega npm scope.
     out = out.replace(new RegExp(`${BEFORE}@omega/(?:\\*|\\.{3}|\\$\\{[^}]+\\}|(?=[\\s\x60"'.,;)\\]]|$))`, 'g'), (token, offset) => {
-      if ((token === '@omega/' || token === '@omega/*') && out[offset - 1] === '`') {
+      if (!options.forShard && (token === '@omega/' || token === '@omega/*') && out[offset - 1] === '`') {
         const after = out.slice(offset + token.length);
         const before = out.slice(Math.max(0, offset - 20), offset);
         if (/^`\s+(?:names|registry|scope|packages)\b/i.test(after) || /(?:and|unrelated|the|those)\s+`$/i.test(before)) {
@@ -136,6 +166,10 @@ export function mapPackageNames(text, options = {}) {
       const packageOffset = offset + determiner.length;
       const tokenEnd = packageOffset + '@omega/'.length + name.length;
       const surround = (value) => determiner + value + noun;
+      const beforePkg = out.slice(Math.max(0, packageOffset - 22), packageOffset);
+      if (beforePkg.endsWith('import.meta.resolve("') || beforePkg.endsWith("import.meta.resolve('")) {
+        return whole;
+      }
       const isNodeModulesPath = out.slice(Math.max(0, packageOffset - 13), packageOffset) === 'node_modules/';
       if (isNodeModulesPath) {
         const lineStart = out.lastIndexOf('\n', packageOffset) + 1;
@@ -155,8 +189,16 @@ export function mapPackageNames(text, options = {}) {
       recordUnpublished(name);
       const workspaceDir = options.workspaceDirs?.get(`@omega/${name}`);
       if (workspaceDir) {
-        const before = out.slice(Math.max(0, packageOffset - 24), packageOffset);
-        if (/^[/#]/.test(out.slice(tokenEnd)) || /\bfrom\s+`?$/.test(before)) {
+        const after = out.slice(tokenEnd);
+        if (/^\/[A-Za-z0-9._/-]+/.test(after)) {
+          // Keep workspace subpath specifier intact when preceded by subpath/import wording
+          const before = out.slice(Math.max(0, packageOffset - 40), packageOffset);
+          if (!options.forShard && /\b(?:subpath|import|from)\b/i.test(before)) {
+            return whole;
+          }
+          return surround(workspaceDir);
+        }
+        if (/^#/.test(after)) {
           return surround(workspaceDir);
         }
       }

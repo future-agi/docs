@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Record what the collector exports to Future AGI, then forward it unchanged.
 
-Point the collector's FI_TRACES_URL at this tap to see exactly what leaves your network, before Future
+Point the collector's FI_COLLECTOR_TRACES_ENDPOINT at this tap to see exactly what leaves your network, before Future
 AGI stores anything. Request bodies are decoded (protobuf or JSON) and appended, one JSON object per
 request, to the output file. Credential header values are replaced with <redacted>.
 

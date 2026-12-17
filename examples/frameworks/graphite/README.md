@@ -35,7 +35,7 @@ python -m pytest
 End to end against a Future AGI collector (self-hosted shown) and a model:
 
 ```bash
-FI_API_KEY=... FI_SECRET_KEY=... FI_BASE_URL=http://localhost:4318 \
+FI_API_KEY=... FI_SECRET_KEY=... FI_TRACES_URL=http://localhost:4318 \
 OPENAI_API_KEY=... OPENAI_BASE_URL=... OPENAI_MODEL=... ./run_e2e.sh
 ```
 
@@ -49,7 +49,8 @@ Another grafi version: `VENV_DIR=/path/to/venv ./run_e2e.sh` with a venv that ha
 | --- | --- | --- |
 | `FI_API_KEY`, `FI_SECRET_KEY` | Yes | Future AGI key pair. Sent as `X-Api-Key` and `X-Secret-Key` to the collector only. |
 | `FI_PROJECT_NAME` | No | Observe project. Default `graphite-app`. |
-| `FI_BASE_URL` | No | Collector origin. Traces go to `$FI_BASE_URL/tracer/v1/traces`. Default `https://api.futureagi.com`. |
+| `FI_TRACES_URL` | No | Self-hosted collector origin (overrides `FI_BASE_URL`). Traces go to `$FI_TRACES_URL/tracer/v1/traces`. |
+| `FI_BASE_URL` | No | Fallback collector origin when `FI_TRACES_URL` is unset. Traces go to `$FI_BASE_URL/tracer/v1/traces`. Default `https://api.futureagi.com`. |
 | `FI_CAPTURE_CONTENT` | No | `1` exports prompts, answers, tool arguments and results, and error text. Default off. |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL` | For the model | Any OpenAI-compatible endpoint, used by `app.py` and `quickstart.py`. |
 | `GRAFI_SPAN_DISABLE_PAYLOADS`, `GRAFI_SPAN_MAX_PAYLOAD_CHARS` | No | Graphite's own switches for span payloads. They apply before the recipe sees the span. |

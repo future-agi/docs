@@ -80,7 +80,7 @@ def _start_collector(sink_port, capture):
     cmd = ["docker", "run", "-d", "--rm", "--name", name, "--memory", "128m",
            "--add-host", "host.docker.internal:host-gateway",
            "-p", f"127.0.0.1:{lf}:4319", "-p", f"127.0.0.1:{be}:4318",
-           "-e", f"FI_TRACES_URL=http://host.docker.internal:{sink_port}/v1/traces",
+           "-e", f"FI_COLLECTOR_TRACES_ENDPOINT=http://host.docker.internal:{sink_port}/v1/traces",
            "-e", "FI_PROJECT_NAME=contract-project", "-e", f"FI_CAPTURE_CONTENT={'true' if capture else 'false'}",
            "-v", f"{HERE / 'otelcol' / 'otelcol.yaml'}:/etc/otelcol/config.yaml:ro",
            IMAGE, "--config=/etc/otelcol/config.yaml"]

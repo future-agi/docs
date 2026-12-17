@@ -13,7 +13,7 @@ Connecting production agents to dozens of SaaS apps (GitHub, Slack, Linear, Jira
 
 Future AGI addresses all three across the Go AI Gateway, TypeScript (`@future-agi/omega-core/connector-catalog`), and Python (`omega_client.connectors`): a catalog of enterprise connectors and MCP servers (plus any custom MCP server you register), paired with BM25-IDF dynamic tool routing, per-tenant encrypted credentials, and schema pinning.
 
-On Future AGI Cloud, connect apps in **Gateway → Connectors** (choosing **personal** or **workspace** scope, depending on what auth modes are enabled for your deployment), configure BYOK model keys in **Gateway → Providers**, and manage OAuth subscription accounts in [Connected Accounts](/docs/command-center/features/providers). For self-hosted or SDK-only workflows, use `TenantAuthVault` and `DynamicToolRouter` below (`getEnterpriseConnectorCatalog()` bundles the OSS connector catalog in Omega Core; the hosted Go AI Gateway serves the broader workspace connector catalog and your custom MCP servers).
+Hosted connectors and MCP servers are not yet available on Future AGI Cloud: the hosted gateway keeps MCP servers, connectors, managed tools and connector triggers turned off until a release passes a security qualification, and none has passed yet. On a self-hosted gateway, connect apps in **Gateway → Connectors** (choosing **personal** or **workspace** scope, depending on what auth modes are enabled for your deployment). Configure BYOK model keys in **Gateway → Providers**, and manage OAuth subscription accounts in [Connected Accounts](/docs/command-center/features/connected-accounts). For SDK-only workflows, use `TenantAuthVault` and `DynamicToolRouter` below (`getEnterpriseConnectorCatalog()` bundles the OSS connector catalog in Omega Core; a self-hosted Go AI Gateway serves the broader workspace connector catalog and your custom MCP servers).
 
 ## Architecture
 
@@ -122,6 +122,94 @@ Expose a scoped subset of connectors to any MCP-compatible client (Omega, deskto
 - **SHA-256 definition pinning:** Computes and pins the digest of every exposed tool schema at session start; unexpected schema or prompt-injection mutations in downstream definitions are quarantined and refused before execution.
 - **SSRF outbound guard (`assertSafeOutboundUrl`):** Refuses loopback (`127.0.0.1`, `::1`), RFC-1918 private IPs, AWS/GCP link-local metadata endpoints (`169.254.169.254`, `metadata.google.internal`), and `.internal` / `.local` hosts.
 - **Default-ask safety posture:** Read-only tools can run `auto`; mutating and destructive tools default to `ask`, routing through `approveTool` or Omega Console Inbox.
+
+## 4. Direct Gateway client (`createGatewayClient` & `GatewayClient`)
+
+When your application talks directly to the AI Gateway control or inference REST APIs outside the full agent loop (for example inspecting key quotas/budgets via `/v1/key`, listing workspace models, or managing `/v1/batches`), create a `GatewayClient` with `createGatewayClient` from `@future-agi/omega-core`:
+
+```ts
+import { createGatewayClient, GatewayClientError } from "@future-agi/omega-core";
+
+const gateway = createGatewayClient({
+  apiKey: process.env.AGENTCC_API_KEY, // sk-agentcc-...
+  baseUrl: "https://gateway.futureagi.com/v1",
+});
+
+try {
+  const [keyInfo, models, batch] = await Promise.all([
+    gateway.getKeyInfo(),
+    gateway.listModels(),
+    gateway.batches.list({ status: "completed", limit: 10 }),
+  ]);
+
+  console.log({
+    keyStatus: keyInfo.status,
+    budgetRemaining: keyInfo.budget.remaining,
+    modelCount: models.data.length,
+    recentBatches: batch.data.length,
+  });
+} catch (error) {
+  if (error instanceof GatewayClientError) {
+    // Typed code ("unauthorized" | "rate_limited" | "invalid_url" | ...) with credentials masked
+    console.error(error.code, error.status, error.message);
+  }
+  throw error;
+}
+```
+
+Use `createGatewayClient` whenever a service holds a gateway virtual key (`AGENTCC_API_KEY`); pass per-service connector OAuth or API tokens directly instead when calling standalone retrieval loaders (such as `loadGitHubFiles`).
+
+### Hosted Connect links (`createConnectLink` — Hosted Connect-enabled deployments only)
+
+On deployments that serve `POST /agentcc/connect-links/` (not enabled on Future AGI Cloud or current OSS/dev gateways where hosted connectors are turned off), call `createConnectLink` separately to mint single-use OAuth URLs for end users:
+
+```ts
+const link = await gateway.createConnectLink({
+  externalUserId: "user_42",
+  serverId: "github-enterprise",
+  returnUrl: "https://app.example.com/settings/integrations",
+});
+
+console.log({ connectUrl: link.url });
+```
+
+## 5. Multi-connector governed MCP bundles (`createConnectorMcpBundle`)
+
+Compose multiple connector tool groups (`slack`, `github`, `jira`, custom tools) into a single namespaced MCP server with `createConnectorMcpBundle` from `@future-agi/omega-core`:
+
+```ts
+import { createConnectorMcpBundle } from "@future-agi/omega-core";
+
+// Build ToolDefinition arrays for each connector (e.g. via createGitHubTools(...) and createSlackTools(...))
+const bundle = createConnectorMcpBundle({
+  mode: "search", // "search" exposes search_tools / describe_tool / call_tool; "direct" lists every admitted tool
+  namespace: true, // prefixes tool names with "<connectorId>__" to avoid collisions
+  requireApprovalForWrite: true,
+  approveTool: async ({ toolName, risk }) =>
+    risk === "low"
+      ? { approved: true }
+      : { approved: false, reason: `Operator approval required for ${toolName}` },
+  connectors: [
+    {
+      id: "github",
+      tools: githubTools,
+      // Tool names must match the connector's actual tool names (e.g. from createGitHubTools).
+      allowTools: ["github_get_issue", "github_list_pull_requests", "github_create_issue"],
+      denyTools: ["github_put_file"],
+    },
+    {
+      id: "slack",
+      tools: slackTools,
+      requireApprovalForWrite: true,
+    },
+  ],
+});
+
+// Inspect admitted tools and scoping stats, or mount `bundle.server` on stdio/HTTP
+console.log(bundle.stats);
+```
+
+Denied tools (`denyTools`, which always takes precedence over `allowTools`) are stripped from `bundle.tools`, `tools/list`, `bundle.searchTools(...)` / `search_tools`, `describe_tool`, and refused fail-closed on `call_tool`.
 
 ## Next steps
 

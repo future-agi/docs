@@ -70,7 +70,8 @@ function symbolMd(model, v, out) {
     out.push('## Example', '', '```' + ex.lang, ex.code, '```', '');
   }
   if (s.schema) out.push(s.kind === 'tool' ? '## Input' : '## Fields', '', '```json', JSON.stringify(s.schema, null, 2), '```', '');
-  if (s.tool?.operation) out.push(`Backed by: [${restTitle(model.symbols.get(s.tool.operation) || s, model)}](${mdUrl(hrefOf(model, s.tool.operation) || '')})`, '');
+  const op = model.symbols.get(s.tool?.operation);
+  if (op) out.push(`Backed by: [${restTitle(op, model)}](${mdUrl(hrefOf(model, op.id) || '')})`, '');
   if (!['operation', 'tool'].includes(s.kind)) {
     const decl = [s.extends?.length && `extends ${s.extends.map((x) => x.text).join(', ')}`, s.implements?.length && `implements ${s.implements.map((x) => x.text).join(', ')}`].filter(Boolean).join(' ');
     if (decl) out.push(`Declaration: \`${s.name}${s.typeParameters?.length ? `<${s.typeParameters.map((t) => t.name).join(', ')}>` : ''} ${decl}\``, '');

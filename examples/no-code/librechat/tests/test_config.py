@@ -16,7 +16,7 @@ def test_collector_has_no_self_metrics_and_no_compression():
     assert OTELCOL["service"]["telemetry"]["metrics"]["level"] == "none"
     for name, exporter in OTELCOL["exporters"].items():
         assert exporter["compression"] == "none", name
-        assert exporter["traces_endpoint"] == "${env:FI_TRACES_URL}"
+        assert exporter["traces_endpoint"] == "${env:FI_COLLECTOR_TRACES_ENDPOINT}"
 
 
 def test_collector_stores_no_credentials():
@@ -86,7 +86,7 @@ def test_compose_override_matches_collector():
     assert "ports" not in svc  # never published
     env = dict(e.split("=", 1) for e in svc["environment"])
     assert env["FI_CAPTURE_CONTENT"] == "false"
-    assert env["FI_TRACES_URL"] == "https://api.futureagi.com/tracer/v1/traces"
+    assert env["FI_COLLECTOR_TRACES_ENDPOINT"] == "https://api.futureagi.com/tracer/v1/traces"
     assert svc["image"].endswith(":0.162.0")
     assert "futureagi-otelcol" in override["services"]["api"]["depends_on"]
 

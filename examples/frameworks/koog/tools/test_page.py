@@ -69,7 +69,7 @@ class PageMatchesExample(unittest.TestCase):
         self.assertIn('"io.opentelemetry:opentelemetry-bom:%s"' % props["otelVersion"], deps)
 
     def test_env_names_match(self):
-        for name in ["FI_BASE_URL", "FI_API_KEY", "FI_SECRET_KEY", "FI_PROJECT_NAME", "OTEL_SERVICE_NAME",
+        for name in ["FI_TRACES_URL", "FI_BASE_URL", "FI_API_KEY", "FI_SECRET_KEY", "FI_PROJECT_NAME", "OTEL_SERVICE_NAME",
                      "FI_KOOG_CAPTURE_CONTENT"]:
             self.assertIn(name, self.page, name)
             self.assertIn('"%s"' % name, self.telemetry, name)

@@ -15,8 +15,11 @@ function hrefForSlug(slug) {
 }
 
 /**
- * Site-owned pages live in the docs repository and are preserved verbatim across syncs,
- * whether or not upstream emits a page with the same slug.
+ * Site-owned pages live in the docs repository: sync does not regenerate them, whether or not
+ * upstream emits a page with the same slug. They are not exempt from drift checks. Each needs a
+ * reason in siteOwnedReasons, and one whose upstream source exists in the Omega checkout also needs
+ * a siteOwnedUpstream pin. check:omega (lib/site-drift.mjs) fails when the page or its upstream
+ * source changes after the pin, so a fix on one side is carried to the other before re-pinning.
  */
 export async function retainedSitePages(root, generatedSlugs = new Set()) {
   const pages = [];

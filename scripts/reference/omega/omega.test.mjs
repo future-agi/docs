@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { sha256 } from '../lib/model.mjs';
 import { OMEGA_INDEX, omegaDrift } from './drift.mjs';
 import { newNameReport } from '../../omega/lib/npm-names.mjs';
-import { collectExtracted, mapShardText, planOmega, skippedLanguages, syncOmegaReference } from './step.mjs';
+import { collectExtracted, mapShardText, planOmega, releaseVersionFromRef, sanitizeOmegaShard, skippedLanguages, syncOmegaReference } from './step.mjs';
+import { versionOf } from '../../../src/lib/reference/page-symbol.mjs';
 
 const quiet = () => {};
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
@@ -285,4 +286,145 @@ test('shard policy follows the distribution when a formerly private package ship
   const { distribution } = await import('../../omega/lib/npm-names.mjs');
   const next = { ...distribution, ship: { ...distribution.ship, libraries: [...distribution.ship.libraries, '@omega/hub'] } };
   assert.equal(mapShardText('{"name":"@omega/hub"}\n', { distribution: next }), '{"name":"@future-agi/omega-hub"}\n');
+});
+
+test('sanitizeOmegaShard replaces stale not-on-npm README boilerplate on published TS packages and keeps unpublished intact', () => {
+  const registry = {
+    'typescript:omega-core': { published: true, latest: '1.0.1' },
+    'typescript:omega-memory': { published: true, latest: '1.0.1' },
+    'typescript:omega-agent-harness': { published: true, latest: '1.0.1' },
+    'typescript:omega-workflow-local-provider': { published: true, latest: '1.0.1' },
+    'typescript:omega-gateway': { published: true, latest: '1.0.1' },
+    'typescript:omega-agent-server': { published: false },
+  };
+  const cases = [
+    [
+      'typescript:omega-core',
+      '@future-agi/omega-core',
+      '`@future-agi/omega-core` is not on npm: the package is `"private": true`, and the `@future-agi/omega-core` name on the public npm registry belongs to another project. Build the repository at its root with `pnpm install && pnpm build`. Core imports the built `@future-agi/omega-memory` package, so build the whole workspace rather than core alone.',
+    ],
+    [
+      'typescript:omega-memory',
+      '@future-agi/omega-memory',
+      'The package is not published to npm (`"private": true`). Build the repository at its root with `pnpm install && pnpm build`. From the repository root it resolves under their workspace names as `packages/memory`.',
+    ],
+    [
+      'typescript:omega-agent-harness',
+      '@future-agi/omega-agent-harness',
+      "The package is open source (Apache-2.0) but not published to npm yet. Build the repository\n(`pnpm install && pnpm build`). The examples below call the bin `agent-harness`; until the package\nis published, run `node dist/cli.js` from this package's directory instead.",
+    ],
+    [
+      'typescript:omega-workflow-local-provider',
+      '@future-agi/omega-workflow-local-provider',
+      'It is open source (Apache-2.0), private to this workspace (`"private": true`) and not published to npm. Build the repository (`pnpm install && pnpm build`); from the repository root it also resolves under their workspace names as `packages/workflow-local-provider`.',
+    ],
+    [
+      'typescript:omega-gateway',
+      '@future-agi/omega-gateway',
+      'It is open source (Apache-2.0) but not published to npm yet. Build the repository (`pnpm install && pnpm build`) and import the built package.',
+    ],
+  ];
+  for (const [id, name, markdown] of cases) {
+    const out = sanitizeOmegaShard({ package: { id, language: 'typescript', name, readme: { markdown } } }, { registry });
+    assert.equal(out.package.install, `npm install ${name}`);
+    assert.match(out.package.readme.markdown, new RegExp(`npm install ${name.replace('/', '\\/')}`));
+    assert.doesNotMatch(out.package.readme.markdown, /is not on npm|not published to npm/i);
+  }
+  const unpub = sanitizeOmegaShard(
+    { package: { id: 'typescript:omega-agent-server', language: 'typescript', name: 'agent-server', readme: { markdown: 'It is open source (Apache-2.0) but not published to npm yet.' } } },
+    { registry }
+  );
+  assert.equal(unpub.package.registry.published, false);
+  assert.match(unpub.package.readme.markdown, /not published to npm yet/);
+});
+
+test('sanitizeOmegaShard normalizes the OAuth provider list in cli:omega/login/login', async () => {
+  const { deniedTextIn } = await import('../lib/denied-text.mjs');
+  const out = sanitizeOmegaShard({
+    package: { id: 'cli:omega', language: 'cli', name: 'omega' },
+    symbols: [{
+      id: 'cli:omega/login/login',
+      doc: {
+        summary: 'Store a model API key.',
+        markdown: '`omega login` connects a model vendor. Supports API keys across 34 vendors, OAuth / subscription sign-in for OpenAI ChatGPT, Anthropic Claude Pro/Max, GitHub Copilot (GitHub.com and Enterprise), xAI SuperGrok/X Premium, Google Gemini AI Ultra (pilot), and OpenRouter PKCE, plus the local Claude Code binary route (`--reuse`) and headless pairing (`--pair`). Credentials are stored mode `0600` in `~/.omega/connect.json` and never printed.',
+      },
+      params: [{
+        name: '--oauth',
+        doc: { summary: 'old', markdown: 'Sign in with OAuth for (`openai`, `anthropic`).' },
+      }],
+      cli: {
+        flags: [{
+          name: '--oauth',
+          doc: {
+            summary: 'Sign in with OAuth / subscription for supported providers (`openai`, `anthropic`, `github-copilot`, `xai`, `google`, `openrouter`).',
+            markdown: 'Sign in with OAuth / subscription for supported providers (`openai`, `anthropic`, `github-copilot`, `xai`, `google`, `openrouter`). Refuses unsupported vendors with exit code 2.',
+          },
+        }],
+      },
+    }],
+  });
+  assert.deepEqual(deniedTextIn(out), []);
+  const md = out.symbols[0].doc.markdown;
+  assert.doesNotMatch(md, /Claude Pro\/Max|SuperGrok|AI Ultra/i);
+  assert.doesNotMatch(md, /com and Enterprise\)/);
+  assert.match(md, /Credentials are stored mode `0600`/);
+  assert.doesNotMatch(md, /1\.0\.1/);
+  assert.doesNotMatch(md, /`anthropic`/);
+  for (const p of ['openai', 'github-copilot', 'xai', 'opencode', 'huggingface', 'moonshot', 'openrouter', 'google']) {
+    assert.match(md, new RegExp('`' + p + '`'));
+    assert.match(out.symbols[0].params[0].doc.markdown, new RegExp('`' + p + '`'));
+    assert.match(out.symbols[0].cli.flags[0].doc.summary, new RegExp('`' + p + '`'));
+    assert.match(out.symbols[0].cli.flags[0].doc.markdown, new RegExp('`' + p + '`'));
+  }
+  assert.doesNotMatch(out.symbols[0].params[0].doc.markdown, /1\.0\.1/);
+  assert.doesNotMatch(out.symbols[0].cli.flags[0].doc.summary, /1\.0\.1/);
+  assert.doesNotMatch(out.symbols[0].cli.flags[0].doc.markdown, /1\.0\.1/);
+  assert.match(out.symbols[0].cli.flags[0].doc.summary, /`claude --oauth` delegates to your local Claude Code CLI/);
+  assert.match(out.symbols[0].cli.flags[0].doc.markdown, /`claude --oauth` delegates to your local Claude Code CLI/);
+});
+
+test('releaseVersionFromRef extracts bare semver from release tags and ignores branches or SHAs', () => {
+  assert.equal(releaseVersionFromRef('v1.5.0'), '1.5.0');
+  assert.equal(releaseVersionFromRef('v1.4.2-rc.1'), '1.4.2-rc.1');
+  assert.equal(releaseVersionFromRef('main'), null);
+  assert.equal(releaseVersionFromRef('9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d'), null);
+  assert.equal(releaseVersionFromRef(null), null);
+});
+
+test('sanitizeOmegaShard stamps published release version from lock/tag metadata and never labels unpublished releases', () => {
+  const baseShard = (id, name) => ({
+    schemaVersion: 1,
+    source: { id: 'omega', repo: 'future-agi/omega', commit: 'a'.repeat(40), publicSourceLinks: false, generator: { name: 'g', version: '1' } },
+    package: { id, language: 'typescript', name, slug: name.replace(/^@future-agi\//, ''), project: 'typescript', group: 'Agent framework', version: '1.0.1', registry: { kind: 'npm', name, published: false }, status: 'unpublished' },
+    modules: [],
+    symbols: [],
+  });
+  const registry = {
+    'typescript:omega-core': { published: true, latest: '1.5.0', versionPublished: true },
+    'typescript:omega-agent-server': { published: false, versionPublished: false },
+  };
+
+  // Published package with matching release tag -> version 1.5.0 and versionOf() returns 1.5.0
+  const published = sanitizeOmegaShard(baseShard('typescript:omega-core', '@future-agi/omega-core'), { registry, releaseVersion: '1.5.0' });
+  assert.equal(published.package.version, '1.5.0');
+  assert.deepEqual(published.package.registry, { kind: 'npm', name: '@future-agi/omega-core', published: true, latest: '1.5.0' });
+  assert.equal(versionOf(published.package), '1.5.0');
+
+  // Fallback to lock registry latest when releaseVersion is omitted
+  const fallback = sanitizeOmegaShard(baseShard('typescript:omega-core', '@future-agi/omega-core'), { registry });
+  assert.equal(fallback.package.version, '1.5.0');
+  assert.equal(versionOf(fallback.package), '1.5.0');
+
+  // Unreleased tag ahead of npm latest -> versionOf() refuses to stamp unpublished release label
+  const ahead = sanitizeOmegaShard(baseShard('typescript:omega-core', '@future-agi/omega-core'), { registry, releaseVersion: '1.6.0' });
+  assert.equal(ahead.package.version, '1.6.0');
+  assert.equal(ahead.package.registry.latest, '1.5.0');
+  assert.equal(versionOf(ahead.package), '');
+
+  // Unpublished package stays unpublished with no install command or version label
+  const unpub = sanitizeOmegaShard(baseShard('typescript:omega-agent-server', 'agent-server'), { registry, releaseVersion: '1.5.0' });
+  assert.equal(unpub.package.registry.published, false);
+  assert.equal(unpub.package.status, 'unpublished');
+  assert.equal(unpub.package.install, undefined);
+  assert.equal(versionOf(unpub.package), '');
 });

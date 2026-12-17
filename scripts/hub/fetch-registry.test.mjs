@@ -55,7 +55,7 @@ async function registryServer(snapshot = fixture(), { avatar = PNG, avatarUrl = 
     if (!detail) return send(404, { error: { code: 'OMEGA_HUB_NOT_FOUND' } });
     if (!match[3]) return send(200, detail.versions);
     if (match[4] === '/cast') return detail.cast ? send(200, detail.cast, 'text/plain') : send(404, {});
-    if (match[5]) { const text = detail.files[decodeURIComponent(match[5])]; return text === undefined ? send(404, {}) : send(200, text, 'text/plain'); }
+    if (match[5]) { const text = detail.files[decodeURIComponent(match[5])]; if (text === undefined) return send(404, {}); if (text === null) { res.writeHead(204); return res.end(); } return send(200, text, 'text/plain'); }
     return send(200, detail.version);
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

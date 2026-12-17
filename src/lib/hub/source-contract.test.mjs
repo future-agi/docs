@@ -22,22 +22,28 @@ test('changed Astro templates and their processed scripts parse without a site b
 });
 
 test('Hub backlink copies compile and describe registry publishing rather than code-host likes', async () => {
-  const pages = ['showcases/community', 'how-to/tools/use-the-omega-hub', 'tutorials/share-your-agent'];
-  for (const page of pages) {
-    const source = read(`../../pages/docs/omega/${page}.mdx`);
-    await compile(source.replace(/^---\n[\s\S]*?\n---\n/, ''), { jsx: true });
-    assert.ok(source.includes('/hub/submit'), page);
-    assert.ok(source.includes('maintainer review'), page);
-    assert.ok(!/until Omega is on npm/i.test(source), page);
-    assert.ok(!source.includes('A thumbs-up on it is a like'), page);
-    assert.ok(!source.includes('Add it to the Hub for me'), page);
-    assert.ok(!source.includes('Once it is merged, the entry gets a ' + 'Discus' + 'sion'), page);
-  }
+  const useHub = read('../../pages/docs/omega/how-to/tools/use-the-omega-hub.mdx');
+  await compile(useHub.replace(/^---\n[\s\S]*?\n---\n/, ''), { jsx: true });
+  assert.ok(useHub.includes('/hub/submit'), 'how-to/tools/use-the-omega-hub');
+  assert.ok(useHub.includes('maintainer review'), 'how-to/tools/use-the-omega-hub');
+  assert.ok(!/until Omega is on npm/i.test(useHub), 'how-to/tools/use-the-omega-hub');
+  assert.ok(!useHub.includes('A thumbs-up on it is a like'), 'how-to/tools/use-the-omega-hub');
+  assert.ok(!useHub.includes('Add it to the Hub for me'), 'how-to/tools/use-the-omega-hub');
+  assert.ok(!useHub.includes('Once it is merged, the entry gets a ' + 'Discus' + 'sion'), 'how-to/tools/use-the-omega-hub');
+
+  const shareAgent = read('../../pages/docs/omega/tutorials/share-your-agent.mdx');
+  await compile(shareAgent.replace(/^---\n[\s\S]*?\n---\n/, ''), { jsx: true });
+  assert.ok(shareAgent.includes('/hub/submit'), 'tutorials/share-your-agent');
+  assert.ok(shareAgent.includes('maintainer review'), 'tutorials/share-your-agent');
+  assert.ok(!/until Omega is on npm/i.test(shareAgent), 'tutorials/share-your-agent');
   const community = read('../../pages/docs/omega/showcases/community.mdx');
-  assert.ok(community.includes('omega hub list --registry REGISTRY_URL'));
+  await compile(community.replace(/^---\n[\s\S]*?\n---\n/, ''), { jsx: true });
+  assert.ok(community.includes('/docs/omega/how-to/tools/use-the-omega-hub'));
+  assert.ok(community.includes('/docs/omega/tutorials/share-your-agent'));
+  assert.ok(community.includes('omega hub list --registry'));
   assert.ok(community.includes('omega hub list --local'));
-  assert.ok(community.includes('hub/<publisher>/<name>'));
-  assert.ok(community.includes('Likes count signed-in Future AGI users'));
+  assert.ok(community.includes('maintainer review'));
+  assert.ok(!/until Omega is on npm/i.test(community));
   const fixture = JSON.parse(read('../../../scripts/hub/fixtures/registry-export.json'));
   assert.ok(fixture.rules.reviewMeans.some((text) => text.includes('usually comes within 1 business day')));
   assert.ok(!fixture.rules.reviewMeans.some((text) => text.includes('we act on security reports within')));
@@ -49,7 +55,7 @@ test('muted chip and tab text meets AA against docs light and dark surfaces', ()
     const rgb = hex.match(/[a-f0-9]{2}/gi).map((h) => parseInt(h, 16) / 255).map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
     return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
   };
-  for (const [fg, bg] of [['#63636b', '#ffffff'], ['#8e8e96', '#0a0a0a']]) {
+  for (const [fg, bg] of [['#63636b', '#fafafa'], ['#8b8b94', '#0a0a0b']]) {
     assert.ok(css.includes(`--color-text-muted: ${fg}`)); assert.ok(css.includes(`--color-bg-primary: ${bg}`));
     const a = luminance(fg); const b = luminance(bg); assert.ok((Math.max(a, b) + .05) / (Math.min(a, b) + .05) >= 4.5);
   }

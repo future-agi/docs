@@ -13,6 +13,7 @@ import { BASE, ROOT_SLUG, routeOf } from './routes.mjs';
 import { globRe, referenceConfig, topicsFor } from './topics.mjs';
 import { isHiddenRoute } from '../hidden-routes.mjs';
 import { isExcludedRoute } from '../excluded-routes.mjs';
+import { OBSERVE_PUBLIC_MODULE, OBSERVE_PUBLIC_OPERATIONS } from './observe-public-ops.mjs';
 
 export { BASE, routeOf };
 export const PAGE_SIZE = 500; // rows on one listing page
@@ -119,10 +120,19 @@ export function groupOf(e, cfg = referenceConfig()) {
  */
 export function excludedBy(cfg) {
   const ex = cfg?.publish?.exclude || {};
+  const al = cfg?.publish?.allow || {};
   const files = (ex.sources || []).map((g) => globRe(g));
-  const paths = (ex.restPaths || []).map((r) => new RegExp(r));
-  if (!files.length && !paths.length) return () => false;
-  return (s) => (s.source?.path && files.some((re) => re.test(s.source.path))) || (s.kind === 'operation' && !!s.rest && paths.some((re) => re.test(s.rest.path)));
+  const denyPaths = (ex.restPaths || []).map((r) => new RegExp(r));
+  const allowPaths = (al.restPaths || []).map((r) => new RegExp(r));
+  if (!files.length && !denyPaths.length && !allowPaths.length) return () => false;
+  return (s) => {
+    if (s.source?.path && files.some((re) => re.test(s.source.path))) return true;
+    if (s.kind === 'operation' && s.rest) {
+      if (denyPaths.some((re) => re.test(s.rest.path))) return true;
+      if (allowPaths.length && !allowPaths.some((re) => re.test(s.rest.path))) return true;
+    }
+    return false;
+  };
 }
 
 /**
@@ -177,6 +187,7 @@ function unquotePyTypes(o, depth = 0) {
 export function buildModel(shards, opts = {}) {
   const cfg = opts.config || referenceConfig();
   const excluded = excludedBy(cfg);
+  const deprecatedRest = (cfg.publish?.deprecatedRestPaths || []).map((r) => ({ re: new RegExp(r.pattern), message: r.message }));
   const excludedIds = new Set(); // excluded packages/symbols: links to these print as plain text
   const packages = new Map(); // id -> entry
   const modules = new Map(); // id -> { mod, pkgId, symbols: [], route, root }
@@ -205,15 +216,29 @@ export function buildModel(shards, opts = {}) {
     if (packages.has(pkg.id)) { problems.push(`duplicate package ${pkg.id}`); continue; }
     const entry = { pkg, source: shard.source, modules: [], symbolIds: [], route: routeOf(pkg.id), counts: {}, topics: [] };
     packages.set(pkg.id, entry);
-    for (const mod of shard.modules) {
+    const shardModules = pkg.id === 'rest:futureagi' && !shard.modules.some((m) => m.id === OBSERVE_PUBLIC_MODULE.id)
+      ? [...shard.modules, OBSERVE_PUBLIC_MODULE]
+      : shard.modules;
+    const shardSymbols = pkg.id === 'rest:futureagi' && !shard.symbols.some((s) => s.module === OBSERVE_PUBLIC_MODULE.id)
+      ? [...shard.symbols, ...OBSERVE_PUBLIC_OPERATIONS]
+      : shard.symbols;
+    for (const mod of shardModules) {
       const m = { mod, pkgId: pkg.id, symbols: [], route: routeOf(mod.id), root: mod.slug === ROOT_SLUG };
       modules.set(mod.id, m);
       entry.modules.push(m);
     }
-    for (const s of shard.symbols) {
+    for (const s of shardSymbols) {
       if (excluded(s)) { excludedIds.add(s.id); const m = modules.get(s.module); if (m) m.excluded = (m.excluded || 0) + 1; continue; }
       if (symbols.has(s.id)) { problems.push(`duplicate symbol ${s.id}`); continue; }
       if (pkg.language === 'python') { unquotePyTypes(s.signatures); unquotePyTypes(s.members); unquotePyTypes(s.extends); if (s.type && !['attribute', 'variable'].includes(s.kind)) s.type = unquoteForwardRefs(s.type); }
+      if (s.kind === 'operation' && s.rest?.path && !s.deprecated) {
+        const hit = deprecatedRest.find((d) => d.re.test(s.rest.path));
+        if (hit) {
+          s.deprecated = { message: hit.message };
+          if (!Array.isArray(s.rest.badges)) s.rest.badges = [];
+          if (!s.rest.badges.includes('deprecated')) s.rest.badges.push('deprecated');
+        }
+      }
       symbols.set(s.id, s);
       symModule.set(s.id, s.module);
       entry.symbolIds.push(s.id);
