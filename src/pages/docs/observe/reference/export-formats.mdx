@@ -36,19 +36,51 @@ Exact CSV export from the [trace explorer](/docs/observe/guides/explore-dashboar
 
 You cannot download the current view from this control. Changing filters or the time range does not enable it.
 
+## Export through the API
+
+The API offers bulk exports, scheduled exports and outbound OTLP forwarding. These are separate from the download control above.
+
+### Bulk export
+
+To export a project's rows as a background job, `POST /tracer/bulk-exports/` with `project_id` and `row_type` (`traces`, `spans` or `sessions`). Optional fields are `filters`, `fields` (up to 1,000 field names of up to 512 characters each), `format` (`csv` by default, or `parquet`) and `compression` (`none` by default, or `gzip`). The request returns `202` with the job. Poll `GET /tracer/bulk-exports/{job_id}/` and read `status` (`queued`, `running`, `completed` or `failed`), `row_count`, `error` and `download_url`, which can be `null`. `GET /tracer/bulk-exports/` with `project_id` and `row_type` returns the export fields available for that project and row type, as `fields`; it does not list jobs.
+
+### Scheduled exports
+
+A scheduled export sends a project's rows to a destination you configure, on a fixed interval. It is separate from the gateway's JSONL log archives in [Cloud storage](/docs/integrations/export/cloud-storage).
+
+| Method | Path | What it does |
+|---|---|---|
+| GET, POST | `/tracer/export-schedules/` | List a project's schedules (`project_id` required), or create one (`201`) |
+| GET, PATCH, DELETE | `/tracer/export-schedules/{schedule_id}/` | Read, update or delete a schedule |
+| POST | `/tracer/export-schedules/test-connection/` | Check a destination and its credentials before you save |
+
+Creating a schedule requires `project_id`, `row_type`, `destination`, `credentials` and `interval` (`hourly` or `daily`). The destination `type` is `s3`, `bigquery` or `snowflake`. A schedule is enabled by default. An S3 schedule writes uncompressed CSV unless you set `format` to `parquet` or `compression` to `gzip`. A BigQuery or Snowflake schedule must set `format` to `parquet` and keep `compression` at `none`; any other combination is rejected with `400`. `filters` and up to 1,000 `fields` are optional. The connection test takes `project_id`, `destination` and `credentials`, and returns `ok` and `error`.
+
+### Forward traces over OTLP
+
+Outbound OTLP forwarding sends a project's traces to another OTLP endpoint. It is configured per project and is separate from the [ingestion endpoints](#ingestion-endpoints) below.
+
+| Method | Path | What it does |
+|---|---|---|
+| GET, PUT, DELETE | `/tracer/project/{project_id}/otlp-forwarding/` | Read, set or remove the project's forwarding |
+| POST | `/tracer/project/{project_id}/otlp-forwarding/test/` | Test the configured forwarding endpoint |
+
+`PUT` requires `endpoint_url` (1 to 2,048 characters), `enabled` and `sampling_ratio` (0 to 1). `headers`, a map of header names to string values, is optional. Reads return `has_headers` instead of the header values. The test returns `ok`, with `status_code` or `error` when available. Each of these calls can answer `429`.
+
 ## Ingestion endpoints
 
 traceAI exports spans over OTLP to FutureAGI. The transport and target are environment-driven:
 
 | Variable | Transport | Default |
 |---|---|---|
-| `FI_BASE_URL` | HTTP collector | FutureAGI cloud collector |
-| `FI_GRPC_URL` | gRPC collector | FutureAGI cloud collector |
+| `FI_BASE_URL` | Platform API base URL; also HTTP collector unless `FI_TRACES_URL` is set | Future AGI cloud (`https://api.futureagi.com`) |
+| `FI_TRACES_URL` | HTTP trace collector base URL when it differs from `FI_BASE_URL` (for example `http://localhost:4318` on self-hosted Docker Compose; Python `fi-instrumentation-otel >= 1.5.0` and TypeScript `@traceai/fi-core >= 1.4.0`) | Falls back to `FI_BASE_URL` |
+| `FI_GRPC_URL` | gRPC collector endpoint | Future AGI cloud collector |
 
-When unset, both variables default to the FutureAGI cloud collector, so a cloud project needs no endpoint configuration — only `FI_API_KEY` and `FI_SECRET_KEY`.
+When unset, these variables default to Future AGI cloud, so a cloud project needs no endpoint configuration: only `FI_API_KEY` and `FI_SECRET_KEY`.
 
 - **Cloud:** leave the defaults; set `FI_API_KEY` and `FI_SECRET_KEY`.
-- **Self-hosted:** point `FI_BASE_URL` / `FI_GRPC_URL` at your own collector host so spans stay in your network.
+- **Self-hosted:** point `FI_BASE_URL`, `FI_TRACES_URL`, or `FI_GRPC_URL` at your own API and collector hosts so spans stay in your network
 
 Choose the transport with `transport=Transport.HTTP` (default) or `Transport.GRPC` in `register()`. See [Set up tracing](/docs/sdk/tracing/set-up-tracing).
 
@@ -58,11 +90,11 @@ The ingestion endpoint is an **OTLP/traces** receiver — you don't call it dire
 
 | Aspect | Detail |
 |---|---|
-| Protocol | OTLP over HTTP (protobuf or JSON) or gRPC: the [OpenTelemetry](https://opentelemetry.io/docs/) standard, not a proprietary API. Over HTTP, the traceAI SDK sends protobuf and [OpenRouter Broadcast](/docs/integrations/gateways/openrouter-broadcast) sends JSON to the same `/tracer/v1/traces` endpoint. |
+| Protocol | OTLP/traces only (no OTLP metrics or logs receiver), over HTTP (`POST /v1/traces` and `POST /tracer/v1/traces` accepting `application/x-protobuf` or `application/json`) or gRPC (`opentelemetry.proto.collector.trace.v1.TraceService/Export`): the [OpenTelemetry](https://opentelemetry.io/docs/) standard, not a proprietary API. Over HTTP, the traceAI SDK sends protobuf and [OpenRouter Broadcast](/docs/integrations/gateways/openrouter-broadcast) sends JSON to the same `/tracer/v1/traces` endpoint. |
 | Compression | gzip or none over OTLP/HTTP; none over gRPC. See [Compression](#compression). |
-| Project | The `project_name` resource attribute, or the `X-Project-Name` header when the exporter cannot set resource attributes. See [Naming the project](#naming-the-project). |
+| Project | The `project_name` resource attribute, or the `X-Project-Name` / `FI-Project-Name` header when the exporter cannot set resource attributes. At most 16 new project names are resolved per request (retryable if exceeded). See [Naming the project](#naming-the-project) |
 | Operation | Export spans (write-only). There is no read/query endpoint; reading happens in the trace explorer. |
-| Auth | `FI_API_KEY` + `FI_SECRET_KEY` from the [keys page](https://app.futureagi.com/dashboard/keys), sent by the SDK on every export. Keys are workspace-scoped. |
+| Auth | `FI_API_KEY` + `FI_SECRET_KEY` from the [keys page](https://app.futureagi.com/dashboard/keys), sent as `X-Api-Key` + `X-Secret-Key` headers (or `Authorization: Basic base64(api_key:secret_key)` on HTTP only for Langfuse SDK compatibility; gRPC metadata accepts `x-api-key` and `x-secret-key` only). Keys are workspace-scoped. |
 | Success | HTTP `200` / gRPC `OK` returns an OTLP Export response. It can include `partial_success` with `rejected_spans` and an `error_message`; success does not mean every submitted span was accepted. See [project failures and partial success](#project-failures-and-partial-success). |
 | Errors | A `401` means the keys are wrong for this workspace. A `429` (gRPC `RESOURCE_EXHAUSTED`), sent without `Retry-After`, means the usage quota for your key is exceeded. Other `4xx` codes mean a malformed or oversized batch: `400` also covers a missing project name and a corrupt gzip body, `413` an [oversized request](#ingestion-request-limits), and `415` an unsupported content type or encoding. Transient `5xx` and network errors are retried by the batch exporter. They include a `503` with `Retry-After: 1` (gRPC `UNAVAILABLE`) when the collector is busy with other requests, whether they are compressed or not. |
 | Limits | Spans are sent by the **batch** span processor on an interval, so a short-lived process must call `trace_provider.force_flush()` before exit or the last batch is lost. Very large payloads (huge prompts/outputs) can be dropped: [cap attribute size](/docs/sdk/tracing/trace-config#cap-attribute-size) or [mask](/docs/sdk/tracing/mask-span-attributes) them at the SDK. The collector's default request limit is 16 MiB over HTTP or gRPC, and a smaller request can still be rejected as too large. See [Ingestion request limits](#ingestion-request-limits). |
@@ -131,7 +163,7 @@ Resource names are checked before lookup or creation: invalid UTF-8, more than 2
 
 #### Project failures and partial success
 
-Temporary project-database or context failures return `503` with `Retry-After: 1` / `UNAVAILABLE`, with no negative cache entry, spans enqueued or usage emitted for that request. The same retryable response applies when the authenticated cache entry expires, is evicted or is replaced before or during project lookup/create, even if its replacement has the same workspace. A stale lookup cannot add mappings to or overwrite the replacement. A retry goes through authentication again using the current key result; a revoked key stays rejected. Project creation may already have succeeded before the interruption, so the retry can resolve that persisted project.
+Temporary project-database or context failures return `503` with `Retry-After: 1` / `UNAVAILABLE`, with no negative cache entry, spans enqueued or usage emitted for that request. When the authenticated cache entry expires, is evicted or is replaced before or during project lookup/create, even if its replacement has the same workspace, the collector discards that attempt, authenticates once more internally and restarts preparation on the same request. That request then succeeds if the key is still valid, returns `401` / `UNAUTHENTICATED` if the key is revoked or no longer valid, or returns `429` / `RESOURCE_EXHAUSTED` if usage is over quota. It returns `503` with `Retry-After: 1` / `UNAVAILABLE` if the cache entry changes again during the restart or reauthentication fails temporarily; other temporary failures on the restarted attempt, such as an unavailable quota check, also return a retryable `503`. A retry goes through authentication again using the current key result; a revoked key stays rejected. A stale lookup cannot add mappings to or overwrite the replacement. Project creation may already have succeeded before the interruption, so the retry can resolve that persisted project.
 
 Deterministic project value/check failures may exclude resources; the OTLP response reports their rejected span count as partial success. Those names are retried after a minute; a fully dropped batch emits no ingestion usage.
 
@@ -152,7 +184,7 @@ The collector limits the size of each OTLP request. The default limit is 16 MiB 
 | OTLP/HTTP | 16 MiB | `413 Request Entity Too Large` |
 | OTLP/gRPC | 16 MiB | `INVALID_ARGUMENT` |
 
-A request under the limit is not always accepted. It is also rejected as too large, with the same errors, when processing it needs more memory than the collector can give one request, or when the span data it would store, before compression, is more than eight times the OTLP/HTTP request limit. A request is also rejected as too large when it holds more than 65,536 spans, more than 10,000 `ResourceSpans` or more than 1,048,576 attributes, or when one resource's attributes take more than 64 KiB.
+A request under the limit is not always accepted. It is also rejected as too large, with the same errors, when processing it needs more memory than the collector can give one request, or when the span data it would store, before compression, is more than eight times the OTLP/HTTP request limit. A request is also rejected as too large when it holds more than 65,536 spans, more than 10,000 `ResourceSpans`, or more than 1,048,576 attributes, or when one resource's attributes take more than 64 KiB. Headers and gRPC metadata are capped at 16 KiB, each request body or gRPC message has a 30-second read timeout, and one request can introduce at most 16 new project names (requests naming more return a retryable error after resolving the first 16).
 
 An oversized request is rejected as a whole and its spans are not stored, and exporters do not retry it. A request is also rejected, with `400` over OTLP/HTTP and `INVALID_ARGUMENT` over OTLP/gRPC, when an attribute value nests arrays or key-value lists more than 64 levels deep (protobuf or JSON), or when an OTLP/JSON body is nested more than 512 levels deep anywhere. If you see `413` in your exporter logs, or `INVALID_ARGUMENT` (`RESOURCE_EXHAUSTED` from earlier collector versions) with a message that the request is too large, reduce the number of spans sent in each batch. When the message names the resource attributes, make those attributes smaller instead: every batch repeats them, so a smaller batch does not help. OpenTelemetry's default maximum export batch size is 512 spans. Start with:
 
@@ -221,9 +253,18 @@ OTLP/gRPC calls are authenticated before the collector reads their message; a ca
   Span input and output can carry customer data before they leave your process. Redact at the SDK with `TraceConfig` or the `FI_HIDE_*` variables — see [Mask span attributes](/docs/sdk/tracing/mask-span-attributes).
 </Warning>
 
+## Project PII redaction on ingestion
+
+<Note>
+  When PII redaction is on for a project, Future AGI redacts personal information it detects in supported fields before writing span records received on both the OTLP collector and backend ingestion paths (single span creation, bulk span creation, the backend OTLP batch route, and the Langfuse API and Langfuse sync). On the OTLP collector, redaction also applies to `user.id` and end-user metadata before span and end-user identity rows are written, preserving clean scalar IDs and linking spans to the resulting end-user record. The setting covers a project name within a workspace: if any active project with that name in the same workspace has redaction on, spans ingested for that project name are redacted regardless of project type. Redaction applies to spans received after it is turned on; previously stored spans are not rewritten.
+</Note>
+
 ## Related
 
-<CardGroup cols={2}>
+<CardGroup cols={3}>
+  <Card title="OTLP ingestion contract" icon="plug" href="/docs/observe/reference/otlp-ingestion">
+    Full attribute aliases, auto-pricing, sampling layers, PII redaction, and retention
+  </Card>
   <Card title="Trace explorer" icon="magnifying-glass" href="/docs/observe/guides/explore-dashboard">
     Explore traces in the dashboard.
   </Card>
