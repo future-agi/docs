@@ -147,7 +147,7 @@ If you don't set a trace ID, AI Gateway generates one automatically. Use it for 
 
 ### OpenTelemetry export
 
-Self-hosted gateways can also emit one OpenTelemetry [span](/docs/observe/concepts/spans) per sampled request to any OTLP-compatible backend. Spans come from the same request pipeline as the request log, so the calls that skip the pipeline (see [Which requests are logged](#which-requests-are-logged)) get no span either. Span attributes follow the `gen_ai.*` semantic conventions, and each span carries the gateway's trace ID as `agentcc.trace_id`, so you can match it to its row in the request log above. The `otel` block in the gateway's `config.yaml` turns export on; it's off by default. Export never waits on the collector, so a slow or unreachable one doesn't slow requests down.
+Self-hosted gateways can also emit OpenTelemetry [spans](/docs/observe/concepts/spans) for each sampled request to any OTLP-compatible backend: a server span for the request and a client span for each call to a provider (see [What the spans contain](#what-the-spans-contain)). Spans come from the same request pipeline as the request log, so the calls that skip the pipeline (see [Which requests are logged](#which-requests-are-logged)) get no span either. Requests the gateway refuses before the pipeline (an unknown key, an IP allow list, an `X-Org-Id` that doesn't match the key) still get a server span with their status code. Span attributes follow the `gen_ai.*` semantic conventions, and each span carries the gateway's trace ID as `agentcc.trace_id`, so you can match it to its row in the request log above. The `otel` block in the gateway's `config.yaml` turns export on; it's off by default. Export never waits on the collector, so a slow or unreachable one doesn't slow requests down.
 
 Sending to your own Future AGI install? Go to [Send gateway spans to self-hosted Observe](#send-gateway-spans-to-self-hosted-observe).
 
@@ -189,6 +189,27 @@ All `otel` keys:
 | `metadata_attributes` | `true` | Also emit each caller metadata key as `agentcc.metadata.<key>`, next to the `metadata` JSON object |
 | `body_attributes` | `true` | Emit unknown scalar request-body fields as `agentcc.body.<key>` attributes |
 | `capture_headers` | none | Allowlist of request headers to copy onto the span. Well-known credential headers (`Authorization`, `Cookie`, `x-api-key` and similar) are never copied |
+
+#### What the spans contain
+
+Each sampled request exports one **server** span (`SPAN_KIND_SERVER`) for the gateway's own handling, and one **client** span (`SPAN_KIND_CLIENT`) under it for each call the gateway sent to a provider. A retry, a failover, a model fallback or a hedge is its own client span. A cache hit makes no provider call, so it has no client span.
+
+Spans are named `{gen_ai.operation.name} {gen_ai.request.model}`, as the OpenTelemetry GenAI conventions name them, so you can tell call types apart: `chat gpt-4o`, `embeddings text-embedding-3-small`, `rerank rerank-v3.5`. The name is the operation alone when the model is unknown. A request refused before routing is named by its HTTP method, for example `POST`.
+
+| Attribute | On | Value |
+|---|---|---|
+| `http.request.method`, `http.route` | Server span | The request's method and the route it matched, for example `POST` and `/v1/chat/completions`. A request refused before routing has `url.path` instead of `http.route` |
+| `http.response.status_code` | Both | On the server span, the status the gateway answered with. On a client span, the status recorded for that provider call |
+| `error.type` | Both | On the server span, the status code of a failed request. On a client span, the failure's class, such as `rate_limited` |
+| `agentcc.cache_hit` | Server span | `true` when the gateway's cache served the request, otherwise `false` |
+| `agentcc.cache_type` | Server span | The cache that served a hit: `exact`, `semantic` or `conditional` |
+| `agentcc.cache_similarity` | Server span | A semantic hit's similarity score |
+| `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model` | Both | The provider and model. On a client span, the ones that call used |
+| `agentcc.attempt.kind`, `agentcc.attempt.index`, `agentcc.attempt.outcome` | Client span | Why the call was made (`primary`, `retry`, `failover`, `model_fallback` and so on), its position, and how it ended |
+
+A failed request's server span has status `ERROR`, whatever its status code, so a refusal such as a `403` shows as a failure in your APM. A client span has status `ERROR` when its call failed or timed out. Token counts and cost are on the server span only, so a backend that adds them up doesn't count a request twice.
+
+A request refused before tracing starts (by the key check, an IP allow list or the key's model and provider limits) has no caller attributes: no `user.id`, `session.id`, metadata, captured headers or bodies, only the method, route, model and status.
 
 ### Send gateway spans to self-hosted Observe
 
