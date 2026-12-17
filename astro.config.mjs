@@ -118,6 +118,9 @@ export default defineConfig({
   // Optimize build output
   compressHTML: true,
   vite: {
+    build: {
+      sourcemap: true
+    },
     // No vite-plugin-compression: it gzipped every SSR chunk at level 9 (about
     // 13 s per build), shipped the .mjs.gz server modules in dist, and never
     // compressed the HTML. CloudFront compresses on the fly.
