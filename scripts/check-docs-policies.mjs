@@ -166,15 +166,19 @@ export function selfHostingCodeExecutorScope(rel) {
     || rel.startsWith('src/pages/docs/evaluation/');
 }
 
-// TrajectDB competitive benchmark claims (OME-1675). The 24-query ClickHouse
-// cohort's aggregate P95 tail ratio (138.6x / 139.2x) and the related 207.2x /
+// TrajectDB competitive benchmark claims. The 24-query ClickHouse cohort's
+// aggregate P95 tail ratio (138.6x / 138.7x / 139.2x) and the related 207.2x /
 // 442.8x figures are set by two full-text needle queries (A5/A6). They may only
 // appear next to that needle disclosure and the measured TrajectDB version.
+// Blanket "10x faster than ClickHouse" headlines are unsupported by the cohort
+// (2.01x 24-query median; 1.94x 22-query median and 1.84x P95 ex-A5/A6).
 // Any other "N x faster than <competitor>" claim must name the measured
-// TrajectDB version (vX.Y.Z) on the same line. The superseded 616.0 ms Cold GCS
-// summary P95 must not be published (the per-query table gives 431.3 ms).
+// TrajectDB version (vX.Y.Z) on the same line. Cold GCS stateless P95 in the
+// published TrajectDB README is 616.0 ms (not the superseded 431.3 ms figure).
 const TRAJECTDB_TAIL_RATIO_RE = /(?:\b13[89]\.\d|\b207\.2|\b442\.8)\s*`?\s*[x×]/i;
 const TRAJECTDB_NEEDLE_DISCLOSURE_RE = /\bA5\b[^\n]*\bA6\b|needle/i;
+const TRAJECTDB_UNSUPPORTED_10X_RE =
+  /\b10(?:\.0)?\s*`?\s*[x×][*_`\s]*(?:faster|quicker)\b[^\n|]{0,60}?\b(?:than|vs\.?|versus)\s+(?:\*+|`)?ClickHouse\b/i;
 const COMPETITOR_MULTIPLIER_RE =
   /\d+(?:\.\d+)?\s*`?\s*[x×][*_`\s]*(?:faster|smaller|quicker|cheaper)\b[^\n|]{0,60}?\b(?:than|vs\.?|versus)\s+(?:\*+|`)?(?:ClickHouse|DuckDB|SQLite|Postgres(?:QL)?|Elasticsearch)\b/i;
 // The version label must be attributed to TrajectDB ("TrajectDB v1.4.0" or
@@ -182,13 +186,16 @@ const COMPETITOR_MULTIPLIER_RE =
 const TRAJECTDB_VERSION_RE = /\b(?:TrajectDB|measured on)\s+`?v\d+\.\d+\.\d+\b/i;
 // The 138.6x-style tail ratios were measured on TrajectDB v1.4.0 only.
 const TRAJECTDB_TAIL_RATIO_VERSION_RE = /\b(?:TrajectDB|measured on)\s+`?v1\.4\.0\b/i;
-const SUPERSEDED_COLD_GCS_P95_RE = /\b616\.0\s*ms\b/;
+const SUPERSEDED_COLD_GCS_P95_RE = /\b431\.3\s*ms\b/;
 
 export function checkTrajectdbClaimLine(line) {
   const hits = [];
   if (TRAJECTDB_TAIL_RATIO_RE.test(line)
     && !(TRAJECTDB_NEEDLE_DISCLOSURE_RE.test(line) && TRAJECTDB_TAIL_RATIO_VERSION_RE.test(line))) {
     hits.push('trajectdb-needle-tail-headline');
+  }
+  if (TRAJECTDB_UNSUPPORTED_10X_RE.test(line)) {
+    hits.push('trajectdb-unsupported-10x-clickhouse');
   }
   if (COMPETITOR_MULTIPLIER_RE.test(line) && !TRAJECTDB_VERSION_RE.test(line)) {
     hits.push('unlabelled-competitor-multiplier');
@@ -201,11 +208,13 @@ export function checkTrajectdbClaimLine(line) {
 
 const TRAJECTDB_CLAIM_MESSAGES = {
   'trajectdb-needle-tail-headline':
-    'The 138.6x-style TrajectDB vs ClickHouse tail ratio is set by needle queries A5/A6; state that and the measured TrajectDB version (v1.4.0) on the same line, or lead with the 1.94x per-query median.',
+    'The 138.6x/138.7x-style TrajectDB vs ClickHouse tail ratio is set by needle queries A5/A6; state that and the measured TrajectDB version (v1.4.0) on the same line, or lead with the 2.01x 24-query median (1.94x 22-query median ex-A5/A6).',
+  'trajectdb-unsupported-10x-clickhouse':
+    'Do not claim "10x faster than ClickHouse"; the v1.4.0 Hot SSD cohort is 2.01x 24-query median (1.94x 22-query median and 1.84x P95 excluding A5/A6).',
   'unlabelled-competitor-multiplier':
     '"N x faster than <competitor>" claims must name the measured TrajectDB version ("TrajectDB vX.Y.Z" or "measured on vX.Y.Z") and baseline build on the same line.',
   'trajectdb-superseded-cold-gcs-p95':
-    'The 616.0 ms Cold GCS summary P95 is superseded; the per-query table gives 431.3 ms.',
+    'Use the published 616.0 ms Cold GCS stateless P95 from the TrajectDB v1.4.0 benchmark report instead of 431.3 ms.',
 };
 
 function walkDocs(dir, out = []) {
