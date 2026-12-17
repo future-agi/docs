@@ -1,0 +1,131 @@
+---
+title: "OTLP Trace Ingestion"
+description: "Export OpenTelemetry spans over OTLP/HTTP or OTLP/gRPC to the Future AGI trace collector (fi-collector), including auth, compression, resource attributes, and Langfuse compatibility"
+---
+
+<ApiPlayground
+  method="POST"
+  endpoint="/v1/traces"
+  baseUrl="https://api.futureagi.com"
+  requestBody={{
+    resourceSpans: [
+      {
+        resource: {
+          attributes: [
+            { key: "project_name", value: { stringValue: "support-bot" } },
+            { key: "project_type", value: { stringValue: "observe" } },
+            { key: "project_version_name", value: { stringValue: "v1" } }
+          ]
+        },
+        scopeSpans: [
+          {
+            scope: { name: "my-app", version: "1.0.0" },
+            spans: [
+              {
+                traceId: "5b8aa5a2d2c872e8321cf37308d69df2",
+                spanId: "051581bf3cb55c13",
+                name: "chat.completion",
+                kind: 1,
+                startTimeUnixNano: "1736937000000000000",
+                endTimeUnixNano: "1736937001250000000",
+                attributes: [
+                  { key: "fi.span.kind", value: { stringValue: "LLM" } }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }}
+  responseExample={{
+    partialSuccess: {}
+  }}
+  responseStatus={200}
+  responseStatusText="OK"
+/>
+
+## Ingestion Endpoints & Transports
+
+Trace ingestion is handled by the dedicated `fi-collector` service (writing directly to ClickHouse).
+
+| Transport | Path / Port | Notes |
+|---|---|---|
+| OTLP/HTTP (canonical) | `POST /v1/traces` | Default collector HTTP port `4318` (or `FI_COLLECTOR_PUBLIC_URL` behind ingress) |
+| OTLP/HTTP (tracer prefix) | `POST /tracer/v1/traces` | Equivalent HTTP path routed to `fi-collector` |
+| OTLP/gRPC | Port `4317` | Standard `opentelemetry.proto.collector.trace.v1.TraceService/Export` RPC |
+
+<Note>
+  For Langfuse SDK v3+ clients, configure `LANGFUSE_OTEL_TRACES_EXPORT_PATH=/v1/traces` with HTTP Basic auth (`Authorization: Basic <base64(api_key:secret_key)>`). The legacy `/api/public/otel/v1/traces` route is not served.
+</Note>
+
+## Supported Encodings & Limits
+
+- **Content types**: Required `Content-Type` header set to `application/x-protobuf` (binary OTLP `ExportTraceServiceRequest`) or `application/json` (OTLP HTTP JSON mapping). Omitting `Content-Type` or sending any other value returns `415 Unsupported Media Type`
+- **Compression**: Optional `Content-Encoding: gzip` (or `identity`) for HTTP payloads. Unsupported encodings return `415 Unsupported Media Type`
+- **Response format**: Standard OTLP `ExportTraceServiceResponse` in the same encoding as the request `Content-Type` (the `Accept` header is ignored), with `partialSuccess` (`rejectedSpans`, `errorMessage`) populated when spans are partially or fully rejected
+- **Body size limit**: Enforced by `FI_OTLP_MAX_BODY_MIB` (default `16` MiB) on both raw and post-gzip HTTP payloads (`413 Payload Too Large` when exceeded) and by `FI_GRPC_MAX_RECV_MIB` (defaults to `FI_OTLP_MAX_BODY_MIB`) over gRPC (`INVALID_ARGUMENT` when exceeded)
+
+<ApiSection title="Authentication & Headers">
+  OTLP/HTTP accepts either native API key headers or HTTP Basic authentication (Langfuse-compatible). OTLP/gRPC accepts `x-api-key` and `x-secret-key` call metadata only.
+
+  <ParamField name="X-Api-Key" type="API Key" optional>
+    Your Future AGI API key (paired with `X-Secret-Key`, or `x-api-key` metadata on gRPC). Write-only `ingest` keys are also accepted for trace export.
+  </ParamField>
+  <ParamField name="X-Secret-Key" type="Secret Key" optional>
+    Your Future AGI secret key paired with `X-Api-Key` (or `x-secret-key` metadata on gRPC).
+  </ParamField>
+  <ParamField name="Authorization" type="string" optional>
+    OTLP/HTTP only: HTTP Basic credentials `Basic <base64(api_key:secret_key)>` (Langfuse-compatible). Bearer JWTs are not accepted on OTLP endpoints and return `401 Unauthorized`.
+  </ParamField>
+  <ParamField name="X-Project-Name" type="string" optional>
+    Optional project name header (alias `FI-Project-Name`; gRPC metadata `x-project-name` / `fi-project-name`) applied to any `ResourceSpans` that does not set a `project_name` resource attribute. A non-empty `project_name` resource attribute always takes precedence.
+  </ParamField>
+</ApiSection>
+
+<ApiSection title="Resource attributes">
+  Attach these OpenTelemetry resource attributes to route incoming spans to the right project and version:
+
+  <ParamField body="project_name" type="string" optional>
+    Target project name within your organization and workspace (maximum 255 characters). Required on each `ResourceSpans` unless provided via the `X-Project-Name` (or `FI-Project-Name`) header. Created automatically if it does not yet exist.
+  </ParamField>
+  <ParamField body="project_type" type="string" optional>
+    Project type hint (`"observe"` or `"experiment"`). Defaults to `"observe"` when omitted or auto-creating a project.
+  </ParamField>
+  <ParamField body="project_version_name" type="string" optional>
+    Project version label for non-Observe projects (for example, `v1` or `prod-2026-10`). Ignored for Observe projects.
+  </ParamField>
+  <ParamField body="project_version_id" type="UUID" optional>
+    Explicit project version UUID for non-Observe projects, if targeting an existing version by ID. Ignored for Observe projects.
+  </ParamField>
+</ApiSection>
+
+<ApiSection title="Span attributes">
+  Attach these attributes on individual spans (not on `resource.attributes`):
+
+  <ParamField body="session.id" type="string" optional>
+    Session identifier used to group multi-turn spans and traces into a session.
+  </ParamField>
+  <ParamField body="metadata" type="string (JSON)" optional>
+    Optional JSON-encoded object attached to a span (up to 64 KiB). Top-level finite numbers and booleans (up to 32 keys) are automatically derived into typed `metadata.<key>` attributes for filtering.
+  </ParamField>
+</ApiSection>
+
+<ApiSection title="Response" status={200} statusText="OK">
+  Returns an OTLP `ExportTraceServiceResponse`. When all spans are accepted, `partialSuccess` is omitted or empty.
+  <ResponseField name="partialSuccess" type="object">Present when any spans were rejected during admission or validation.</ResponseField>
+    <ApiCollapsible title="Show 2 properties">
+      <ResponseField name="rejectedSpans" type="integer">Count of spans rejected from the batch.</ResponseField>
+      <ResponseField name="errorMessage" type="string">Reason spans were rejected.</ResponseField>
+    </ApiCollapsible>
+</ApiSection>
+
+<ApiSection title="Errors">
+  <ParamField name="400" type="Bad Request">Malformed protobuf/JSON payload, invalid gzip body, invalid `X-Project-Name` header, or payload exceeding span/attribute depth limits (gRPC `INVALID_ARGUMENT`).</ParamField>
+  <ParamField name="401" type="Unauthorized">Missing, invalid, or expired API credentials (gRPC `UNAUTHENTICATED`).</ParamField>
+  <ParamField name="405" type="Method Not Allowed">HTTP method other than `POST`.</ParamField>
+  <ParamField name="413" type="Payload Too Large">Raw or decompressed HTTP OTLP payload exceeds `FI_OTLP_MAX_BODY_MIB` or batch size/count caps (gRPC `INVALID_ARGUMENT`).</ParamField>
+  <ParamField name="415" type="Unsupported Media Type">Missing or unsupported `Content-Type` (must be `application/x-protobuf` or `application/json`) or unsupported `Content-Encoding` (must be `gzip` or `identity`).</ParamField>
+  <ParamField name="429" type="Too Many Requests">Organization usage quota exceeded or budget paused (gRPC `RESOURCE_EXHAUSTED`). Does not include a `Retry-After` header.</ParamField>
+  <ParamField name="503" type="Service Unavailable">Collector backpressure, read timeout, shutdown, or temporary auth/project lookup failure (gRPC `UNAVAILABLE` or `DEADLINE_EXCEEDED`). Backpressure and timeout responses include a `Retry-After` header.</ParamField>
+</ApiSection>
