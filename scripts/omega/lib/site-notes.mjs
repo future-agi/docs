@@ -1272,7 +1272,7 @@ const NOTES = [
     before: '## Before you start',
     insert:
       '<Note title="Future AGI platform vs. operator-managed Omega runtimes">\n\n' +
-      'Hosted connectors and MCP servers are not yet available on Future AGI Cloud: the hosted gateway keeps MCP servers, connectors, managed tools, and connector triggers turned off until a release passes a security qualification, and none has passed yet. On current Future AGI deployments, configure external MCP servers for Chat under **Settings → Connectors** (`/dashboard/settings/connectors`), and configure gateway MCP tools under **AI Gateway → MCP Tools** (`/dashboard/gateway/mcp`) on self-hosted or enabled gateway deployments. The `OMEGA_CONSOLE_CUSTOM_CONNECTORS` switch and `/workspace/integrations/custom-mcp` endpoints documented below apply when operating an Omega runtime Console deployment.\n\n' +
+      'Hosted connectors and MCP servers are not yet available on Future AGI Cloud: the hosted gateway keeps MCP servers, connectors, managed tools, and connector triggers turned off until a release passes a security qualification, and none has passed yet. On current Future AGI deployments, configure external MCP servers for Chat under **Gateway → Connectors** (`/dashboard/gateway/connectors`), and configure gateway MCP tools under **AI Gateway → MCP Tools** (`/dashboard/gateway/mcp`) on self-hosted or enabled gateway deployments. The `OMEGA_CONSOLE_CUSTOM_CONNECTORS` switch and `/workspace/integrations/custom-mcp` endpoints documented below apply when operating an Omega runtime Console deployment.\n\n' +
       '</Note>\n\n'
   },
   {
@@ -1515,7 +1515,7 @@ const DESCRIPTION_NOTES = {
   'integrations/tools/remote-mcp-console': [
     [
       "Connect a remote Model Context Protocol (MCP) server to your agents from the Omega Console on a self-hosted deployment.",
-      "Connect a remote Model Context Protocol (MCP) server under Settings → Connectors, AI Gateway → MCP Tools (on supported gateway deployments), or an operator-managed Omega runtime."
+      "Connect a remote Model Context Protocol (MCP) server under Gateway → Connectors, AI Gateway → MCP Tools (on supported gateway deployments), or an operator-managed Omega runtime."
     ]
   ],
   'integrations/tools/hosted-sandboxes': [[HOSTED_LEAD_OLD, HOSTED_LEAD_NEW]]
