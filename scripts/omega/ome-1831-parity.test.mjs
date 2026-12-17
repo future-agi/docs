@@ -7,11 +7,12 @@ import test from "node:test";
 
 const readOmega = (rel) => readFileSync(new URL(`../../src/pages/docs/omega/${rel}`, import.meta.url), "utf8");
 
-test("C0078: typescript-agent.mdx points to Future AGI app -> Deployments Live Logs without Apply filters", () => {
+test("C0078: typescript-agent.mdx points to Future AGI -> Agent infrastructure -> Deployments Live Logs without Apply filters", () => {
   const ts = readOmega("deploy/typescript-agent.mdx");
   assert.doesNotMatch(ts, /\bIn the Console,\b/);
   assert.doesNotMatch(ts, /Console logs filter time/);
-  assert.match(ts, /Future AGI app → Deployments/);
+  assert.doesNotMatch(ts, /from the Console is|step-by-step Console walkthrough/);
+  assert.match(ts, /Future AGI → Agent infrastructure → Deployments/);
   assert.match(ts, /\*\*Live Logs\*\*/);
 });
 
