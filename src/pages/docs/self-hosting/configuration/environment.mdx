@@ -57,7 +57,7 @@ On a fresh install (no volumes of this Compose project yet), `./bin/install` fil
 | `PG_PASSWORD` | Fresh install | Postgres | Written into the Postgres volume on the first start. A later change gives `password authentication failed` until you restore the old value or wipe the volume. |
 | `MINIO_ROOT_PASSWORD` | Fresh install | Object storage: datasets, exports, media. Compose derives `S3_SECRET_KEY` from it. | Takes effect on the next `docker compose up -d` |
 | `AGENTCC_INTERNAL_API_KEY` | Fresh install | Calls from the app to the LLM gateway, and through it your provider keys | Takes effect on the next `docker compose up -d` |
-| `AGENTCC_ADMIN_TOKEN` | Fresh install | The gateway's admin API. The gateway also sends it when it loads keys from the app. | Takes effect on the next `docker compose up -d` |
+| `AGENTCC_ADMIN_TOKEN` | Fresh install | The gateway's admin API. The gateway also sends it when it loads keys from the app. | Takes effect on the next `docker compose up -d`. For the rollout steps and which callers can use either token, see [Rotate the gateway admin token](/docs/self-hosting/production/security-tls#rotate-the-gateway-admin-token). |
 | `CH_PASSWORD` | Fresh install | ClickHouse's `default` user. Empty means no password, and code evals can then read and change every trace. No `<`, `>` or `&`. | See the warning below |
 | `INTEGRATION_ENCRYPTION_KEY` | Any install, when unset | Stored integration credentials (a Fernet key) | Credentials saved with the old key cannot be decrypted, and those integrations must be connected again |
 | `AGENTCC_WEBHOOK_SECRET` | Any install, when unset | The request logs the gateway sends to the app. Left empty on Distributed, the app refuses them and the gateway's logs and analytics stay empty. | Takes effect on the next `docker compose up -d` |
@@ -81,6 +81,26 @@ To set the secrets yourself, for example before a first `docker compose up` with
 ```bash
 python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
 ```
+
+To move stored integration credentials to a replacement key, set `INTEGRATION_ENCRYPTION_KEYS` in `.env` to both keys, comma-separated with the replacement key first, and run `docker compose up -d`. The first key in the list encrypts and every key in it decrypts. Then re-encrypt the stored credentials with `integrations_reencrypt`, which writes to the database and so runs as a one-off operator process. On Distributed, write `backend` instead of `app`:
+
+1. Count the credentials left on an older key:
+
+   ```bash
+   docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false app python manage.py integrations_reencrypt --dry-run
+   ```
+
+   The dry run prints the count and exits with an error while any credential is still on an older key. That is expected at this step.
+
+2. Give the replacement key to every reader of these credentials outside the app, for example a span collector deployment that reads the OTLP forwarding headers. A rewritten value opens only with that key.
+
+3. Rewrite the credentials:
+
+   ```bash
+   docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false app python manage.py integrations_reencrypt --external-readers-updated
+   ```
+
+   Without `--external-readers-updated`, the command stops before it reads or writes any credential. Keep the older key in the list until the command reports `remaining 0; undecryptable 0`.
 
 ## Choices the installer records
 
@@ -160,10 +180,11 @@ Once the API sits behind a reverse proxy or load balancer, or the install shares
 |---|---|---|
 | `AUTH_TRUSTED_PROXY_CIDRS` | Empty | Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy on the way that appends to `X-Forwarded-For`. See below. |
 | `API_SCHEMA_PUBLIC` | `true` | Serves the API schema (`/swagger.json`, `/swagger.yaml`) and its browser view (`/docs/`) without signing in. `false` limits them to signed-in users and valid API keys. |
-| `FALCON_MCP_ALLOW_PRIVATE_URLS` | `false` | Standalone and Distributed, with an Enterprise Edition license (`EE_LICENSE_KEY`): Falcon AI is not installed without one. `true` lets Falcon AI MCP connectors, and the OAuth endpoints their servers advertise, use private network addresses: RFC 1918 addresses, Docker service names, single-label and `.internal` host names. Use it when the MCP servers run beside the install. Loopback and link-local addresses stay refused. |
+| `FALCON_MCP_ALLOW_PRIVATE_URLS` | `false` | Falcon AI MCP connectors and the OAuth endpoints their servers advertise must use public addresses unless this is `true`. Falcon AI needs an Enterprise Edition license (`EE_LICENSE_KEY`) on Standalone and Distributed: it is not installed without one. `true` lets connectors use private network addresses, such as a LAN IP or a resolvable dotted host name like `reports.internal`, so MCP servers can run beside the install. Cloud metadata addresses stay refused, and so do link-local addresses unless they are listed in `CUSTOM_MODEL_ALLOWED_LINK_LOCAL_CIDRS`. Future AGI Cloud requires public HTTPS endpoints whatever this is set to. The app checks the server address and the credential header name when you add a connector or change those values, and returns HTTP 400 for an address or header name it does not allow. |
+| `CUSTOM_MODEL_DENY_PRIVATE_ENDPOINTS` | `false` | `true` requires public addresses for Falcon AI MCP connectors and the OAuth endpoints their servers advertise, even when `FALCON_MCP_ALLOW_PRIVATE_URLS=true`. |
 
 <Warning>
-With `FALCON_MCP_ALLOW_PRIVATE_URLS=true`, anyone who can add an MCP connector can reach every service on those networks. Turn it on only where everyone who can add a connector is trusted.
+With `FALCON_MCP_ALLOW_PRIVATE_URLS=true`, and `CUSTOM_MODEL_DENY_PRIVATE_ENDPOINTS` not `true`, anyone who can add an MCP connector can direct the app's HTTP(S) requests to the private and loopback addresses it can reach that are not refused, such as `127.0.0.1`. Turn it on only where everyone who can add a connector is trusted.
 </Warning>
 
 ### Client addresses behind a proxy
@@ -236,7 +257,7 @@ Deployment telemetry is off by default: it stays off while `FUTURE_AGI_ANALYTICS
 | `FRONTEND_VERSION`, `AGENTCC_GATEWAY_VERSION` | `latest` | Distributed: the UI and the LLM gateway |
 | `FI_COLLECTOR_VERSION` | `local`: built from `./fi-collector` | Distributed: the trace collector |
 | `SERVING_VERSION` | `latest` | The embedding model server (Standalone's `ml` profile, and Distributed). The image runs PyTorch on the CPU. On a host with an NVIDIA GPU, `vX.Y.Z-gpu` (or `latest-gpu`) selects the CUDA build, `linux/amd64` only, and the container also needs the GPU: see [ml: model serving](/docs/self-hosting/configuration/profiles#ml-model-serving). On Distributed, list that override in `COMPOSE_FILE`. |
-| `CODE_EXECUTOR_VERSION` | `latest` | The code executor (Standalone's `sandbox` profile, and Distributed) |
+| `CODE_EXECUTOR_VERSION` | `latest` | The code executor (runs by default on both Standalone and Distributed) |
 | `SIMULATION_RUNNER_VERSION` | `latest` | Distributed: the simulation runner |
 
 Pin a release on any install others rely on, never `latest` or `local`. To upgrade or roll back, change the tag, then run `docker compose pull` and `docker compose up -d`. See [Upgrades & rollback](/docs/self-hosting/production/upgrades-rollback). On an install made before Standalone became the default, run `./bin/install` after `git pull` instead, or first make sure `.env` holds `COMPOSE_FILE=docker-compose.distributed.yml`: see [Upgrading older installs](/docs/self-hosting/production/upgrades-rollback#upgrading-older-installs).
