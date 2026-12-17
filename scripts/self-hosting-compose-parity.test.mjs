@@ -10,13 +10,13 @@ const readDoc = (rel) => readFileSync(new URL(`../src/pages/docs/${rel}`, import
 const compose = JSON.parse(readFileSync(new URL("./fixtures/fa-compose-parity.json", import.meta.url), "utf8"));
 
 test("Standalone & Distributed counts and profiles match future-agi docker-compose files", () => {
-  assert.equal(compose.standalone.default_services.length, 3);
+  assert.equal(compose.standalone.default_services.length, 4);
   assert.equal(compose.distributed.default_services.length, 33);
   assert.equal(compose.distributed.long_running_default.length, 23);
   assert.equal(compose.distributed.oneshot_default.length, 10);
 
   const overview = readDoc("self-hosting.mdx");
-  assert.match(overview, /3 containers: `app`, `postgres`, `clickhouse`/);
+  assert.match(overview, /4 containers: `app`, `code-executor`, `postgres`, `clickhouse`/);
   assert.match(overview, /33, made of 23 services and 10 one-shot setup jobs/);
   assert.match(overview, /#omega-rollout-admission/);
 
@@ -30,8 +30,8 @@ test("Standalone & Distributed counts and profiles match future-agi docker-compo
   assert.doesNotMatch(profiles, /COMPOSE_PROFILES=connectors/);
 
   const quickstart = readDoc("cookbook/self-hosting/docker-compose-quickstart.mdx");
-  assert.match(quickstart, /three default Standalone services: `app`, `postgres`, and `clickhouse`/);
-  assert.doesNotMatch(quickstart, /four Standalone services/i);
+  assert.match(quickstart, /four default Standalone services: `app`, `code-executor`, `postgres`, and `clickhouse`/);
+  assert.doesNotMatch(quickstart, /COMPOSE_PROFILES=sandbox/);
   assert.doesNotMatch(quickstart, /\bRabbitMQ\b/);
 });
 
