@@ -207,12 +207,66 @@ const NOTES = [
     replace: 'with a built checkout ([Installation](/docs/omega/get-started/installation)). Here, `omega` means `node packages/cli/dist/index.js`.',
     with: 'with the Omega CLI (`omega` 1.0.1+) installed on `PATH` ([Installation](/docs/omega/get-started/installation) — via `npm i -g @future-agi/omega`, Homebrew, or the standalone installer), or from a built source checkout.'
   },
-  // Live Logs UI wording alignment (Future AGI app -> Deployments)
+  // Live Logs UI wording alignment (Future AGI -> Agent infrastructure -> Deployments)
   {
     slug: 'deploy/deployment-operations',
     optional: true,
     replace: "In a deployment's Logs section, filter by time range, detected level and literal text, then select **Apply filters**.",
-    with: "In **Future AGI app → Deployments** (a deployment's **Live Logs** section), text and level filters apply immediately and you can click **Refresh** to pull the latest log lines."
+    with: "In **Future AGI → Agent infrastructure → Deployments** (a deployment's **Live Logs** section), text and level filters apply immediately and you can click **Refresh** to pull the latest log lines."
+  },
+  // The Deployments UI lives in Future AGI (Agent infrastructure -> Deployments), not in the Console.
+  ...[
+    ["### Watch a deployment in the Console\n\nOn a deployment's page in the Console, **Show monitoring** opens the Monitoring section.",
+      '### Watch a deployment in Future AGI\n\nIn **Future AGI → Agent infrastructure → Deployments**, open a deployment and select **Show monitoring** to open the Monitoring section.'],
+    ["### Change a deployment's size in the Console\n\nWhen the operator has configured sizes, a deployment's page in the Console offers",
+      "### Change a deployment's size in Future AGI\n\nWhen the operator has configured sizes, a deployment's page in **Future AGI → Agent infrastructure → Deployments** offers"],
+    ['### Compare revisions in the Console', '### Compare revisions in Future AGI'],
+    ['### Who can change a deployment in the Console', '### Who can change a deployment in Future AGI'],
+    ['### Deploy a project bundle from the Console', '### Deploy a project bundle from Future AGI'],
+    ["Then, in the Console's Deployments area, choose", 'Then, in **Future AGI → Agent infrastructure → Deployments**, choose']
+  ].map(([replace, text]) => ({ slug: 'deploy/deployment-operations', optional: true, replace, with: text })),
+  // Blocks the pinned source does not run as written; the Omega source fixed them after the pin,
+  // so each note falls away once the lock moves past that fix.
+  {
+    slug: 'deploy/deployment-operations',
+    optional: true,
+    replace: 'omega deploy stop --local-docker --name <name> --emergency --reason "incident" --yes\nomega deploy start --local-docker --name <name>\n```',
+    with: 'omega deploy stop --local-docker --name <name> --emergency --reason "incident" --yes\nomega deploy start --local-docker --name <name> --yes\n```'
+  },
+  {
+    slug: 'deploy/answer-an-approval',
+    optional: true,
+    replace: 'From the CLI, pass `--edit` or `--edits-file <path>` to [`omega interrupts resolve`](/docs/omega/reference/cli/interrupts):\n\n```sh\n',
+    with: [
+      'From the CLI, approve the interrupt with [`omega interrupts resolve`](/docs/omega/reference/cli/interrupts) instead of the `curl` request above:',
+      '',
+      '```sh',
+      'omega interrupts resolve "$INTERRUPT_ID" --approve --server "$URL" --token-file serve-token',
+      '```',
+      '',
+      "The `omega init greeter` approval has no `inputSchema`, so its arguments cannot be edited: `--edit` on it is refused, with `exposes no argument schema`, before the decision is sent. For an interrupt whose tool declares an `inputSchema`, pass `--edit <field>=<json>` (repeatable) or `--edits-file <path>` with that schema's field names; for a tool whose schema has an `amount` field:",
+      '',
+      '```sh',
+      ''
+    ].join('\n')
+  },
+  {
+    slug: 'deploy/run-the-image',
+    optional: true,
+    replace: 'Wait for health HTTP **200**.',
+    with: 'The server takes a few seconds to start, so poll health until it answers HTTP **200**.'
+  },
+  {
+    slug: 'deploy/run-the-image',
+    optional: true,
+    replace: '```bash\ncurl --fail http://127.0.0.1:8080/health\n',
+    with: '```bash\nuntil curl -fsS http://127.0.0.1:8080/health; do sleep 1; done\n'
+  },
+  {
+    slug: 'deploy/python-agent',
+    optional: true,
+    replace: '- A step-by-step Console deployment walkthrough is **In progress**.',
+    with: '- A step-by-step walkthrough of **Future AGI → Agent infrastructure → Deployments** is **In progress**.'
   },
   // `omega deploy --platform` in the published 1.0.1 CLI: not configured by default, and the
   // Future AGI Deployments product is not on Cloud yet (src/pages/docs/product/deployments.mdx).
