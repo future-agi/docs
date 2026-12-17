@@ -49,6 +49,17 @@ def test_guide(mode):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_page_points_traces_url_at_collector():
+    # FI_BASE_URL is the Future AGI API; the exporter's collector is FI_TRACES_URL.
+    text = PAGE.read_text()
+    exports = re.findall(r"```bash\n(.*?)```", text, re.S)
+    assert any('export FI_TRACES_URL="http://127.0.0.1:4318"' in block for block in exports)
+    assert not re.search(r"FI_BASE_URL=\S*:4318", text)
+    for line in text.splitlines():
+        if "FI_BASE_URL" in line:
+            assert "collector" not in line or "FI_TRACES_URL" in line, line
+
+
 def probe(mode: str) -> dict:
     # Block non-loopback sockets as a second guard, even without OS sandboxing.
     connect = socket.socket.connect
@@ -112,7 +123,7 @@ def probe(mode: str) -> dict:
     with socket.socket() as port_socket:
         port_socket.bind(("127.0.0.1", 0))
         collector_port = port_socket.getsockname()[1]
-    os.environ["FI_BASE_URL"] = f"http://127.0.0.1:{collector_port}"
+    os.environ["FI_TRACES_URL"] = f"http://127.0.0.1:{collector_port}"
     configs = re.findall(r"```yaml\n(.*?)```", PAGE.read_text(), re.S)
     assert len(configs) == 1
     config_file = tempfile.NamedTemporaryFile(mode="w", suffix=".yaml")
