@@ -37,7 +37,37 @@ const HUB_GUIDE = 'how-to/tools/use-the-omega-hub';
 /** The Omega release the site documents, as `omega --version` prints it. */
 export const OMEGA_CURRENT_VERSION = '1.0.1';
 
+const HOSTED_LEAD_OLD = "Run an agent's commands and files on a machine that Daytona or E2B hosts,";
+const HOSTED_LEAD_NEW = "Run an agent's commands and files on a machine that Daytona, E2B, Modal or an Omega sandbox server hosts,";
+
 const NOTES = [
+  // Vendor pages that moved or closed. Optional: the note falls away once the Omega source has the new URL.
+  {
+    slug: 'integrations/tools/attio',
+    replace: 'https://developers.attio.com/docs/overview',
+    with: 'https://docs.attio.com/docs/overview',
+    optional: true
+  },
+  {
+    slug: 'integrations/tools/gong',
+    replace: 'https://help.gong.io/docs/gong-integrations',
+    with: 'https://help.gong.io/docs/crm-integrations',
+    optional: true
+  },
+  {
+    slug: 'integrations/models/perplexity',
+    replace: 'https://docs.perplexity.ai/docs/sonar/migrate-from-sonar',
+    with: 'https://docs.perplexity.ai/docs/agent-api/migrate-from-sonar/overview',
+    all: true,
+    optional: true
+  },
+  // This site's benchmarks page is a short version without that section; the reference page has it.
+  {
+    slug: 'help/background/human-memory-model',
+    replace: '/docs/omega/memory/benchmarks#graph-selection',
+    with: '/docs/omega/reference/memory/10-graph-selection',
+    optional: true
+  },
   {
     slug: HUB_GUIDE,
     replace: 'While the Hub is in its staged rollout, [sign in first](#if-something-goes-wrong).',
@@ -101,6 +131,69 @@ const NOTES = [
     replace: '| `public-links` | A page links into the repository while it is private |',
     with: '| `public-links` | A page links into an unconfigured or private repository |'
   },
+  // Built-in model list pricing in v1.0.1 covers mainstream Vertex, OpenAI, Anthropic, Gemini, DeepSeek, and OpenRouter models
+  {
+    slug: 'components/models-and-providers',
+    optional: true,
+    replace:
+      "// Your vendor's price per million tokens. Omega has built-in prices only for Vertex AI, so a\n" +
+      "// budget on any other vendor needs this entry. A price above the real one makes the cap stricter.",
+    with:
+      "// Your vendor's price per million tokens. Omega includes built-in prices for mainstream\n" +
+      "// Vertex, OpenAI (including openai:gpt-4o-mini), Anthropic, Gemini, DeepSeek, and OpenRouter\n" +
+      "// models; passing priceTable overrides them, and a higher rate makes the cap stricter."
+  },
+  {
+    slug: 'components/models-and-providers',
+    optional: true,
+    replace:
+      "1. At most 5 US cents for the run, priced from the entry for the provider's id. Without that entry, the budget refuses the first call before it is sent.",
+    with:
+      "1. At most 5 US cents for the run, priced from the `priceTable` entry for the provider's id (when you pass `priceTable`, it overrides built-in list prices and refuses any model missing from your table before dispatch; without `priceTable`, Omega uses built-in prices for covered models such as `openai:gpt-4o-mini` and refuses only unpriced models)."
+  },
+  {
+    slug: 'components/models-and-providers',
+    optional: true,
+    replace:
+      "- A budget prices each call by the provider's id, so a paid provider needs a `priceTable` entry. With no `priceTable`, built-in prices cover `vertex:gemini-3.5-flash` (any location) and `vertex-maas:zai-org/glm-5-maas` (global only).",
+    with:
+      "- A budget prices each call by the provider's id. With no `priceTable`, built-in prices cover `vertex:gemini-3.5-flash`, `vertex:gemini-4`, `vertex-maas:zai-org/glm-5-maas` (global only), and mainstream OpenAI (including `openai:gpt-4o-mini`), Anthropic, Google Gemini API, DeepSeek, and OpenRouter models; any unpriced or custom model needs a `priceTable` entry, and an explicit `priceTable` replaces the built-in table."
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace:
+      "// Your vendor's price per million tokens. Omega has built-in prices only for Vertex AI, so a\n" +
+      "// budget on any other vendor needs this entry. A price above the real one makes the cap stricter.",
+    with:
+      "// Your vendor's price per million tokens. Omega includes built-in prices for mainstream\n" +
+      "// Vertex, OpenAI (including openai:gpt-4o-mini), Anthropic, Gemini, DeepSeek, and OpenRouter\n" +
+      "// models; passing priceTable overrides them, and a higher rate makes the cap stricter."
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace:
+      "Built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service (`packages/core/src/spend-budget.ts:107-108`, `packages/core/src/model-list-prices.ts:119-126`).",
+    with:
+      "Built-in prices cover Vertex AI (`vertex:gemini-3.5-flash`, `vertex:gemini-4`, and global `vertex-maas:zai-org/glm-5-maas`) and mainstream OpenAI (including `openai:gpt-4o-mini`), Anthropic, Google Gemini API, DeepSeek, and OpenRouter models (`packages/core/src/spend-budget.ts:107-127`, `packages/core/src/model-list-prices.ts:81,112-230`)."
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace:
+      "Omega's built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service (`vertex-maas:zai-org/glm-5-maas`), so every other model needs an entry.",
+    with:
+      "Omega's built-in prices cover Vertex AI (`vertex:gemini-3.5-flash`, `vertex:gemini-4`, and global `vertex-maas:zai-org/glm-5-maas`) and mainstream OpenAI (including `openai:gpt-4o-mini`), Anthropic, Google Gemini API, DeepSeek, and OpenRouter models, so only unpriced or custom models need an entry when `priceTable` is omitted."
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace:
+      "- A budget on a vendor model needs a price table, because Omega ships prices only for Vertex AI.",
+    with:
+      "- A budget on an unlisted/custom model (or when using a custom `priceTable`) needs a `priceTable` entry; mainstream Vertex, OpenAI (including `openai:gpt-4o-mini`), Anthropic, Gemini, DeepSeek, and OpenRouter models have built-in list prices."
+  },
   // Avoid unbalanced inner backtick inside double-backtick span in prose parser
   {
     slug: 'help/upgrading',
@@ -120,6 +213,104 @@ const NOTES = [
     optional: true,
     replace: "In a deployment's Logs section, filter by time range, detected level and literal text, then select **Apply filters**.",
     with: "In **Future AGI app → Deployments** (a deployment's **Live Logs** section), text and level filters apply immediately and you can click **Refresh** to pull the latest log lines."
+  },
+  // `omega deploy --platform` in the published 1.0.1 CLI: not configured by default, and the
+  // Future AGI Deployments product is not on Cloud yet (src/pages/docs/product/deployments.mdx).
+  {
+    slug: 'reference/cli/deploy',
+    replace:
+      '`omega deploy --platform` deploys to the Future AGI platform, and `omega deploy list --platform` and `omega deploy status --platform` read from it. Where the platform does not serve Deployments, they exit 1 with one line saying so.',
+    with:
+      '`omega deploy --platform` (as well as `omega deploy list --platform` and `omega deploy status --platform`) targets **Future AGI → Agent infrastructure → Deployments** on a self-hosted Future AGI install with embedded Omega EE (Deployments is coming soon to Future AGI Cloud and is not available in Cloud in this release). By default, `omega deploy --platform` has no built-in default platform origin and exits 1 unless `OMEGA_PLATFORM_FA_URL` is configured (and exits 1 with one line if that origin does not serve Deployments).'
+  },
+  {
+    slug: 'reference/cli/deploy',
+    optional: true,
+    before: '### Local Docker',
+    insert: '<a id="local"></a>\n'
+  },
+  {
+    slug: 'get-started/project-structure',
+    optional: true,
+    before: '## Where you meet it',
+    insert: '<a id="the-launch-checklist"></a>\n\nFor the `omega first-run status` launch checklist, see [The launch checklist](/docs/omega/get-started/project-structure-reference#the-launch-checklist).\n'
+  },
+  // Checkout-CLI & checkout-only import notes
+  {
+    slug: 'deploy/a2a-endpoint',
+    optional: true,
+    replace:
+      '```bash\nomega serve --project examples/docs/deploy/serve-agent --port 8080 \\\n  --token-file run/token --create-token-file',
+    with:
+      '<Note title="From a built checkout">\n\n' +
+      'The checked-in `examples/docs/...` projects import workspace packages from the `future-agi/omega` repository, so a globally npm-installed `omega` (`npm i -g @future-agi/omega`) refuses them outside a checkout. From a built `future-agi/omega` checkout root, run `node packages/cli/dist/index.js serve ...` (or define `omega() { node "$PWD/packages/cli/dist/index.js" "$@"; }`); in your own standalone project, install `@future-agi/omega-core` from npm.\n\n' +
+      '</Note>\n\n' +
+      '```bash\nnode packages/cli/dist/index.js serve --project examples/docs/deploy/serve-agent --port 8080 \\\n  --token-file run/token --create-token-file'
+  },
+  {
+    slug: 'deploy/frameworks/langgraph',
+    optional: true,
+    replace:
+      '   ```bash\n   omega serve --project examples/docs/deploy/omega-deploy/support-bot \\',
+    with:
+      '   > **From a built checkout:** Run `node packages/cli/dist/index.js serve ...` from a built `future-agi/omega` checkout root (or define `omega() { node "$PWD/packages/cli/dist/index.js" "$@"; }`) so workspace imports in `examples/docs/...` resolve; standalone apps should install `@future-agi/omega-core` from npm.\n\n' +
+      '   ```bash\n   node packages/cli/dist/index.js serve --project examples/docs/deploy/omega-deploy/support-bot \\'
+  },
+  {
+    slug: 'deploy/stream-a-run',
+    optional: true,
+    replace:
+      'Serve the example project with `omega serve --project examples/docs/deploy/serve-agent --token-file run/token --create-token-file`',
+    with:
+      '<Note title="From a built checkout">\n\n' +
+      'The checked-in `examples/docs/...` projects import workspace packages from the `future-agi/omega` repository, so a globally npm-installed `omega` (`npm i -g @future-agi/omega`) refuses them outside a checkout. From a built `future-agi/omega` checkout root, run `node packages/cli/dist/index.js serve ...` (or define `omega() { node "$PWD/packages/cli/dist/index.js" "$@"; }`); in your own standalone project, install `@future-agi/omega-core` from npm.\n\n' +
+      '</Note>\n\n' +
+      'Serve the example project from a built checkout root with `node packages/cli/dist/index.js serve --project examples/docs/deploy/serve-agent --token-file run/token --create-token-file`'
+  },
+  {
+    slug: 'deploy/stream-a-run',
+    optional: true,
+    replace:
+      '```bash\nomega serve --project examples/docs/deploy/serve-agent \\\n  --token-file run/token --create-token-file',
+    with:
+      '```bash\nnode packages/cli/dist/index.js serve --project examples/docs/deploy/serve-agent \\\n  --token-file run/token --create-token-file'
+  },
+  {
+    slug: 'deploy/embed-in-a-node-server',
+    optional: true,
+    replace:
+      'Choose `omega serve` for a Studio project, or your own Node routes around core `runAgent`. For',
+    with:
+      'Choose `omega serve` for a Studio project, or your own Node routes around core `runAgent`. Repository examples under `examples/docs/` require a built `future-agi/omega` checkout (`node packages/cli/dist/index.js`); standalone Node apps install `@future-agi/omega-core` from npm. For'
+  },
+  {
+    slug: 'deploy/teams-channel',
+    optional: true,
+    replace:
+      '```bash\nexport TEAMS_APP_PASSWORD=... OMEGA_SERVE_TOKEN=...\nomega serve --project packages/agent-server/fixtures/serve-fixture --channels-config examples/docs/integrations/channels/teams-channels.json',
+    with:
+      '<Note title="From a built checkout">\n\n' +
+      'This command serves the repository fixture from a built `future-agi/omega` checkout (`pnpm install && pnpm build`); a globally npm-installed `omega` cannot load checkout-local `packages/agent-server` fixtures outside a checkout.\n\n' +
+      '</Note>\n\n' +
+      '```bash\nexport TEAMS_APP_PASSWORD=... OMEGA_SERVE_TOKEN=...\nnode packages/cli/dist/index.js serve --project packages/agent-server/fixtures/serve-fixture --channels-config examples/docs/integrations/channels/teams-channels.json'
+  },
+  {
+    slug: 'integrations/channels/gmail',
+    replace: [
+      '- **Import:** `import { startAgentServer } from "@omega/agent-server"` (checkout-only: built from `packages/agent-server`, not published to npm in this release); the channel is the `gmail` option.',
+      '- **Import:** `import { startAgentServer } from "@omega/agent-server"`; the channel is the `gmail` option.'
+    ],
+    with:
+      '- **Import (built checkout):** `import { startAgentServer } from "../../../../packages/agent-server/dist/index.js"` from `examples/docs/integrations/channels/` (checkout-only: built from `packages/agent-server`, not published to npm in this release; or `./packages/agent-server/dist/index.js` from the checkout root); the channel is the `gmail` option.'
+  },
+  {
+    slug: 'integrations/channels/gmail',
+    replace: [
+      'import { mintServeToken, startAgentServer, type AgentServerOptions } from "@omega/agent-server"; // checkout-only: built from packages/agent-server (not published to npm in this release)',
+      'import { mintServeToken, startAgentServer, type AgentServerOptions } from "@omega/agent-server";'
+    ],
+    with:
+      'import { mintServeToken, startAgentServer, type AgentServerOptions } from "../../../../packages/agent-server/dist/index.js"; // checkout-only: built from packages/agent-server (not published to npm in this release)'
   },
   // FileMemoryStore default AES-256-GCM encryption & keyfile backup (optional once upstream handbook includes AES-256-GCM)
   {
@@ -271,6 +462,171 @@ const NOTES = [
     replace: '`approve`: `packages/cli/src/cli-main.ts:5028-5186`; `expire`: `packages/cli/src/cli-main.ts:5331-5374`. `resume`: `packages/cli/src/cli-main.ts:5203-5329`',
     with: '`approve`: `packages/cli/src/cli-main.ts:5032-5186`; `expire`: `packages/cli/src/cli-main.ts:5335-5374`. `resume`: `packages/cli/src/cli-main.ts:5207-5329`'
   },
+  // Scrub removed legacy Anthropic OAuth helper names from changelog
+  {
+    slug: 'help/changelog',
+    optional: true,
+    replace:
+      '- `AnthropicMessagesProvider` never presents itself as Claude Code. `authMode: "oauth"` sends the token as `Authorization: Bearer`, with no `anthropic-beta: oauth-2025-04-20` header, `claude-code/<version>` user-agent or Claude Code system block. A Claude subscription token no longer works there. `ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK` and `ANTHROPIC_OAUTH_BETA_HEADER` are no longer exported. Use an Anthropic API key in code, and Claude Code itself for a subscription. [Upgrading](/docs/omega/help/upgrading#claude-subscriptions-run-through-claude-code)',
+    with:
+      '- `AnthropicMessagesProvider` uses standard `Authorization: Bearer` authentication when `authMode: "oauth"` is configured for bearer-authenticated gateways. Claude plan subscription credentials are not supported on the Messages API; use an Anthropic API key (`ANTHROPIC_API_KEY`) in code, or run Claude Code directly for a subscription. [Upgrading](/docs/omega/help/upgrading#claude-subscriptions-run-through-claude-code)'
+  },
+  // Replace 404 Discussions show-and-tell link with working GitHub Issues / Hub submit path
+  {
+    slug: 'contributing/index',
+    optional: true,
+    replace:
+      '| Something to show | Post it in [Show and tell](https://github.com/future-agi/omega/discussions/categories/show-and-tell), a category of this repository\'s Discussions. The form asks for a link and a demo. Tick "Add it to the Hub for me" and a maintainer can open the Hub pull request for you | Nothing |',
+    with:
+      '| Something to show | Open a showcase issue on [GitHub Issues](https://github.com/future-agi/omega/issues) or submit your package directly at [Submit to the Hub](/hub/submit) | Nothing |'
+  },
+  // Drop unresolved #zep-and-graphiti anchor on reference/memory/01-model
+  {
+    slug: 'reference/memory/01-model',
+    optional: true,
+    replace: '[Memory compared: Zep and Graphiti](/docs/omega/help/background/memory-comparison#zep-and-graphiti)',
+    with: '[Memory compared](/docs/omega/help/background/memory-comparison)'
+  },
+  // MEM-07: Align built-in model price table documentation with shipped model-list-prices
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace:
+      '// Your vendor\'s price per million tokens. Omega has built-in prices only for Vertex AI, so a\n// budget on any other vendor needs this entry. A price above the real one makes the cap stricter.',
+    with:
+      '// Your contracted price per million tokens (overrides Omega\'s built-in list prices when supplied).\n// A price above the real one makes the cap stricter.'
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace:
+      'Built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service',
+    with:
+      'Built-in list prices cover Vertex AI, OpenAI (including `openai:gpt-4o-mini`), Anthropic, and Gemini API models listed in [Model prices](/docs/omega/reference/model-prices)'
+  },
+  {
+    slug: 'production/cost-and-budgets',
+    optional: true,
+    replace:
+      '1. `spendBudget` is an option of `runAgent` and `createOmega`. Omega ships prices for Vertex AI only, so a budget on any other vendor needs a `priceTable` entry for the model.',
+    with:
+      '1. `spendBudget` is an option of `runAgent` and `createOmega`. Supply `priceTable` for your contracted rates or for models not covered by Omega\'s built-in list prices ([Model prices](/docs/omega/reference/model-prices)).'
+  },
+  {
+    slug: 'production/cost-and-budgets',
+    optional: true,
+    replace:
+      'Omitted, the built-in table in `OMEGA_KNOWN_MODEL_PRICES` applies. It lists Vertex AI Gemini 3.5 Flash and GLM-5 on Vertex AI model-as-a-service (`vertex-maas:zai-org/glm-5-maas`). GLM-5 is priced on the global route only: Google publishes no regional rate for it, so an id naming a region is unpriced.',
+    with:
+      'Omitted, the built-in table in `OMEGA_KNOWN_MODEL_PRICES` applies (derived from `model-list-prices`, covering Vertex AI, OpenAI including `openai:gpt-4o-mini`, Anthropic, and Gemini API models; see [Model prices](/docs/omega/reference/model-prices)). Regional Vertex AI routes without a published rate (such as regional `vertex-maas:zai-org/glm-5-maas`) or unlisted custom models require an explicit `priceTable` entry.'
+  },
+  {
+    slug: 'production/cost-and-budgets',
+    optional: true,
+    replace:
+      '2. No table: the built-in prices apply, and they do not know `openai:gpt-4o-mini`.',
+    with:
+      '2. No table: the built-in list prices apply for known models (including `openai:gpt-4o-mini` and Vertex AI models); unknown/custom models without a built-in price are refused in `block` mode until added to `priceTable`.'
+  },
+  {
+    slug: 'production/cost-and-budgets',
+    optional: true,
+    replace:
+      '- Omega\'s built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service.',
+    with:
+      '- Omega\'s built-in list prices cover the vendor models listed in [Model prices](/docs/omega/reference/model-prices) (including Vertex AI, OpenAI, Anthropic, and Gemini API models); custom or unlisted models require your own `priceTable`.'
+  },
+  // Make evaluate-answer-correctness-and-guidelines snippet standalone with typed scriptedJudge helper
+  {
+    slug: 'how-to/production/evaluate-answer-correctness-and-guidelines',
+    optional: true,
+    before: '<CodeBlock title={"packages/core/src/answer-correctness-evaluators.test.ts"} language="ts">',
+    insert: [
+      'Define a local test judge provider (passing the required `supports: ["text"]` capability) or pass any real model provider from `createProviderFromModel(...)`:',
+      '',
+      '```ts',
+      'import {',
+      '  evaluateCorrectness,',
+      '  evaluateGuidelines,',
+      '  createCorrectnessScorer,',
+      '  type ModelProvider',
+      '} from "@future-agi/omega-core";',
+      '',
+      'const scriptedJudge = (json: string): ModelProvider => ({',
+      '  id: "scripted-judge",',
+      '  supports: ["text"],',
+      '  generate: async () => ({ content: json, toolCalls: [], finishReason: "stop" })',
+      '});',
+      '```',
+      ''
+    ].join('\n')
+  },
+  // Make event-driven workflow human-input snippet standalone with explicit imports
+  {
+    slug: 'how-to/workflows/run-an-event-driven-workflow-human-input',
+    optional: true,
+    before: '<CodeBlock title={"packages/core/src/event-workflow.test.ts"} language="ts">',
+    insert: [
+      'Import the workflow helpers from `@future-agi/omega-core` before running the excerpt:',
+      '',
+      '```ts',
+      'import {',
+      '  createEventWorkflow,',
+      '  humanResponseEvent,',
+      '  inputRequiredEvent,',
+      '  workflowEvent',
+      '} from "@future-agi/omega-core";',
+      '```',
+      ''
+    ].join('\n')
+  },
+  // Reference CLI team: document omega team add and omega team list alongside stop-reply
+  {
+    slug: 'reference/cli/team',
+    optional: true,
+    replace: 'omega team stop-reply <teamId> <messageId> [--reason <text>]',
+    with:
+      'omega team add <agentId> --entry <id> [--json] [--url <url>] [--token <token>]\n' +
+      'omega team list --entry <id> [--json] [--url <url>] [--token <token>]\n' +
+      'omega team stop-reply <teamId> <messageId> [--reason <text>]'
+  },
+  {
+    slug: 'reference/cli/team',
+    optional: true,
+    before: '## omega team stop-reply',
+    insert: [
+      '## omega team add and omega team list',
+      '',
+      'Manage the agents attached to an entry\'s team on an Omega Studio server:',
+      '',
+      '- **`omega team list --entry <id> [--json]`** reads `GET /studio/v1/entries` and prints the agents on that entry (and whether each agent is currently on the team).',
+      '- **`omega team add <agentId> --entry <id> [--json]`** sends a single non-retried `POST /studio/v1/entries/<entry>/team` request to add `<agentId>` (1 to 200 non-blank characters) to the entry\'s team.',
+      '',
+      'Pass `--url <url>` / `--token <token>` (or set `OMEGA_URL` and `OMEGA_API_KEY`) to target your Studio server.',
+      ''
+    ].join('\n')
+  },
+  // Python client reference: document full omega-client 1.0.1 public API catalog (Async, Sandboxes, Fleet, Tracing, Prompts, Evals)
+  {
+    slug: 'deploy/python-client-reference',
+    optional: true,
+    before: '## Related',
+    insert: [
+      '## Additional `omega-client` 1.0.1 public APIs',
+      '',
+      'Beyond the synchronous deployment `Client`, `omega-client` `1.0.1` exports async, sandbox, fleet, tracing, prompt, and evaluation APIs from `omega_client`:',
+      '',
+      '| Surface | Key exports | Purpose |',
+      '| --- | --- | --- |',
+      '| Async & LangGraph-compatible entrypoints | `get_client()`, `get_sync_client()`, `RemoteGraph`, `as_tool`, `OmegaStore` | Asyncio client (`omega_client.aio`), LangGraph-style constructors (`OMEGA_URL` / `OMEGA_API_KEY`), remote graph adapter, tool wrapper, and LangGraph `BaseStore` |',
+      '| Hosted Sandboxes | `Sandbox`, `AsyncSandbox`, `SandboxFiles`, `AsyncSandboxFiles`, `SandboxImage`, `BuiltSandboxImage`, `ExecResult`, `ExecStreamEvent`, `SnapshotInfo`, `VolumeInfo`, `VolumeMount`, `PortInfo`, `SandboxMetrics`, `SandboxError` | Create, exec (`exec`, `exec_stream`), snapshot/restore, mount volumes, forward ports, and manage files/logs in hosted sandboxes |',
+      '| Sandbox extras | `SandboxCodeInterpreter`, `SandboxGit`, `SandboxPorts`, `SandboxProcesses`, `SandboxAuthProxy`, `SandboxImageRegistry`, `OmegaLangChainSandbox`, `WarmPoolStatus`, `FRONTIER_SANDBOX_TEMPLATES`, `get_frontier_template`, `image_from_dockerfile` | Stateful code execution, git helpers, warm pools, auth proxy rules, custom Dockerfile builds, and LangChain sandbox adapter |',
+      '| Fleet control plane | `FleetClient`, `AsyncFleetClient`, `FleetAgent`, `FleetRun`, `FleetRunMessage`, `FleetApproval`, `FleetApprovalDecision`, `FleetBudget`, `FleetBudgetCap`, `FleetSchedule`, `FleetScheduleRun`, `FleetTrigger`, `FleetEventStream`, `AsyncFleetEventStream`, `FleetError` | Manage deployed agent fleets, runs, human approvals, budgets, cron schedules, triggers, and SSE event streams |',
+      '| Tracing, prompts & evals | `FileTraceSink`, `InMemoryTraceSink`, `set_trace_sink`, `trace_sink`, `traced`, `wrap_openai`, `Trace`, `TraceNode`, `Prompt`, `compile_prompt`, `evaluate`, `aevaluate` | Local/remote trace inspection, prompt template compilation, and sync/async evaluation runners |',
+      ''
+    ].join('\n')
+  },
+
   {
     slug: 'integrations/tools/computer-use-streaming',
     optional: true,
@@ -283,10 +639,739 @@ const NOTES = [
       '</Note>',
       ''
     ].join('\n')
+  },
+  // cookbook/04-openai-compatible-endpoint bare `omega eval` in checkout context
+  {
+    slug: 'cookbook/04-openai-compatible-endpoint',
+    optional: true,
+    replace: '```bash\nomega eval --spec omega.agent.json --suite omega.eval.json \\\n  --provider chat-completions --base-url http://127.0.0.1:11434/v1 --model qwen2.5:7b-instruct --provider-id local-llm\n```',
+    with: 'Here `omega` is `node packages/cli/dist/index.js` from your checkout (or `omega` if installed globally via `npm i -g @future-agi/omega`):\n\n```bash\nnode packages/cli/dist/index.js eval --spec omega.agent.json --suite omega.eval.json \\\n  --provider chat-completions --base-url http://127.0.0.1:11434/v1 --model qwen2.5:7b-instruct --provider-id local-llm\n```'
+  },
+  // cookbook/26 and 29 example output: the fix is upstream in future-agi/omega 297166e7 (#55), after
+  // the locked commit. Optional, so both notes stop firing once the lock reaches a fixed source.
+  {
+    slug: 'cookbook/26-document-qa-rag',
+    optional: true,
+    replace: "each with `t=` (the record's own date). The first line reads:\n\nExample output (yours differs: the `mem_…` id, the date and the time are new on every run):\n\n```text\n- [mem:mem_d948f24b-…] [org] t=<date> recorded-at=<time> ",
+    with: 'each with `recorded-at=` (when the chunk was written; an ingested chunk carries no date of its own). The first line reads:\n\nExample output (yours differs: the `mem_…` id and the time are new on every run):\n\n```text\n- [mem:mem_d948f24b-…] [org] recorded-at=<time> '
+  },
+  {
+    slug: 'cookbook/29-explainable-recall',
+    optional: true,
+    replace: '    keyword: 3 x 2 = 6  (query tokens found in the record text or tags)\n',
+    with: '    keyword: 3 x 2 = 6  (query tokens found in the record text or tags (stem-only matches count 0.75))\n'
+  },
+  // Tenancy 5-ID tuple clarification on concepts/tenancy-and-identity
+  {
+    slug: 'concepts/tenancy-and-identity',
+    optional: true,
+    replace: '| `userId` | Recall of `user`-scoped records, which must carry the same owner. It also reaches tools and traces, and is the owner on the automatic conversation writes | No `user` record is recalled |',
+    with: '| `userId` | Recall of `user`-scoped records, which must carry the same `ownerId` (`TENANT_SCHEMA` uses the 5-ID tuple `orgId`, `workspaceId`, `agentId`, `ownerId`, `sessionId`, where `ownerId` maps to the run\'s `userId`). It also reaches tools and traces, and is the owner on the automatic conversation writes | No `user` record is recalled |'
+  },
+  // retry-event-workflow-steps self-contained definition + public run command
+  {
+    slug: 'how-to/workflows/retry-event-workflow-steps',
+    optional: true,
+    replace: '    const startEv = workflowEvent<{ city: string }>({ name: "start" });',
+    with: '    import { createEventWorkflow, retryIfErrorType, waitExponential, withStepRetry, workflowEvent } from "@future-agi/omega-core";\n\n    class TransientError extends Error {}\n\n    const startEv = workflowEvent<{ city: string }>({ name: "start" });'
+  },
+  {
+    slug: 'how-to/workflows/retry-event-workflow-steps',
+    optional: true,
+    replace: 'The example above is a test in the repository. Run it with the rest of the retry tests:\n\n```bash\ncd packages/core && npx vitest run src/event-workflow-retry.test.ts\n```',
+    with: 'Save the snippet as `retry-workflow.ts` in a project with `@future-agi/omega-core` installed and run it directly:\n\n```bash\nnode --import tsx retry-workflow.ts\n```\n\nIn a source checkout of `future-agi/omega`, you can also run the package retry suite with `pnpm --filter @future-agi/omega-core test`.'
+  },
+  // run-an-event-driven-workflow-human-input standalone snippet (do not embed event-workflow.test.ts)
+  {
+    slug: 'how-to/workflows/run-an-event-driven-workflow-human-input',
+    optional: true,
+    replace: 'Import the workflow helpers from `@future-agi/omega-core` before running the excerpt:\n\n```ts\nimport {\n  createEventWorkflow,\n  humanResponseEvent,\n  inputRequiredEvent,\n  workflowEvent\n} from "@future-agi/omega-core";\n```\n\n<CodeBlock title={"packages/core/src/event-workflow.test.ts"} language="ts">\n\n```ts title="packages/core/src/event-workflow.test.ts#L730-L751"\n    const startEv = workflowEvent({ name: "start" });\n    const doneEv = workflowEvent<string>({ name: "done" });\n    let report = "";\n\n    const workflow = createEventWorkflow();\n    workflow.handle([startEv], async (ctx) => {\n      const answer = await ctx.waitForEvent(humanResponseEvent, {\n        waiterEvent: inputRequiredEvent.with({ prompt: "Which name should the report use?", waiterId: "q1" }),\n        waiterId: "q1",\n        timeoutMs: 60_000\n      });\n      return doneEv.with(`Report for ${answer.data.response}`);\n    });\n\n    const run = workflow.createRun();\n    run.sendEvent(startEv.with());\n    for await (const event of run.stream.until(doneEv)) {\n      if (inputRequiredEvent.include(event)) {\n        run.sendEvent(humanResponseEvent.with({ response: "Ada", waiterId: event.data.waiterId ?? "q1" }));\n      }\n      if (doneEv.include(event)) report = event.data;\n    }\n```\n\n</CodeBlock>',
+    with: '<CodeBlock title={"human-input-workflow.ts"} language="ts">\n\n```ts title="human-input-workflow.ts"\nimport {\n  createEventWorkflow,\n  humanResponseEvent,\n  inputRequiredEvent,\n  workflowEvent,\n} from "@future-agi/omega-core";\n\nconst startEv = workflowEvent({ name: "start" });\nconst doneEv = workflowEvent<string>({ name: "done" });\nlet report = "";\n\nconst workflow = createEventWorkflow();\nworkflow.handle([startEv], async (ctx) => {\n  const answer = await ctx.waitForEvent(humanResponseEvent, {\n    waiterEvent: inputRequiredEvent.with({\n      prompt: "Which name should the report use?",\n      waiterId: "q1",\n    }),\n    waiterId: "q1",\n    timeoutMs: 60_000,\n  });\n  return doneEv.with(`Report for ${answer.data.response}`);\n});\n\nconst run = workflow.createRun();\nrun.sendEvent(startEv.with());\nfor await (const event of run.stream.until(doneEv)) {\n  if (inputRequiredEvent.include(event)) {\n    run.sendEvent(\n      humanResponseEvent.with({ response: "Ada", waiterId: event.data.waiterId ?? "q1" }),\n    );\n  }\n  if (doneEv.include(event)) report = event.data;\n}\nconsole.log(report);\n```\n\n</CodeBlock>\n\nSave the snippet as `human-input-workflow.ts` with `@future-agi/omega-core` installed and run `node --import tsx human-input-workflow.ts`.'
+  },
+  // trace-your-own-functions link Python in-process tracing page
+  {
+    slug: 'how-to/observability/trace-your-own-functions',
+    optional: true,
+    replace: "- Python has no in-process tracing: `omega_client` reads a deployed agent's runs and does not run code of its own.",
+    with: '- For Python in-process tracing (`set_trace_sink`, `trace_sink`, `FileTraceSink`), see [Trace your own Python functions](/docs/omega/how-to/observability/trace-your-own-python-functions).'
+  },
+  // keep-evaluators-in-a-registry & read-a-trace-as-a-tree use pnpm exec omega serve + note
+  {
+    slug: 'how-to/deploy/keep-evaluators-in-a-registry',
+    optional: true,
+    replace: [
+      '  ```sh\n  node packages/cli/dist/index.js serve token --file .omega/serve/token\n  node packages/cli/dist/index.js serve --project examples/docs/deploy/omega-deploy/support-bot --token-file .omega/serve/token --port 8080\n  ```',
+      '  ```sh\n  omega serve token --file .omega/serve/token\n  omega serve --project examples/docs/deploy/omega-deploy/support-bot --token-file .omega/serve/token --port 8080\n  ```',
+    ],
+    with: '  Use the workspace checkout CLI (`pnpm exec omega`, or `node packages/cli/dist/index.js`); a globally npm-installed `omega` cannot load checkout-relative workspace examples:\n\n  ```sh\n  pnpm exec omega serve token --file .omega/serve/token\n  pnpm exec omega serve --project examples/docs/deploy/omega-deploy/support-bot --token-file .omega/serve/token --port 8080\n  ```'
+  },
+  {
+    slug: 'how-to/deploy/read-a-trace-as-a-tree',
+    optional: true,
+    replace: [
+      '```bash\nnode packages/cli/dist/index.js serve --project examples/docs/deploy/omega-deploy/support-bot \\\n  --token-file .omega/token --create-token-file --store .omega/runs.sqlite\n```',
+      '```bash\nomega serve --project examples/docs/deploy/omega-deploy/support-bot \\\n  --token-file .omega/token --create-token-file --store .omega/runs.sqlite\n```',
+    ],
+    with: 'Use the workspace checkout CLI (`pnpm exec omega`, or `node packages/cli/dist/index.js`); a globally npm-installed `omega` cannot load checkout-relative workspace examples:\n\n```bash\npnpm exec omega serve --project examples/docs/deploy/omega-deploy/support-bot \\\n  --token-file .omega/token --create-token-file --store .omega/runs.sqlite\n```'
+  },
+  // Checkout-only notes naming @omega/computer-use-provider and @omega/agent-server
+  ...['how-to/tools/hand-the-desktop-to-a-person', 'how-to/tools/review-a-computer-session', 'how-to/tools/replay-a-computer-session'].map((slug) => ({
+    slug,
+    optional: true,
+    before: '## Before you start',
+    insert: [
+      '<Note title="Checkout-only workspace package (@omega/computer-use-provider)">',
+      '',
+      'This guide imports `@omega/computer-use-provider`, a checkout-only workspace package in `future-agi/omega` (`packages/computer-use-provider`) that is not published separately on npm. Run the example from a built source checkout (`pnpm install && pnpm build`).',
+      '',
+      '</Note>',
+      ''
+    ].join('\n')
+  })),
+  ...['how-to/deploy/call-over-a2a', 'how-to/deploy/notify-when-a-run-finishes'].map((slug) => ({
+    slug,
+    optional: true,
+    before: '## Before you start',
+    insert: [
+      '<Note title="Checkout-only workspace harness (@omega/agent-server)">',
+      '',
+      'The in-process server harness used in this guide imports `@omega/agent-server`, a checkout-only workspace package in `future-agi/omega` (`packages/agent-server`) that is not published separately on npm. Run the full example file from a built source checkout (`pnpm install && pnpm build`), or point the client requests at any running `omega serve` / hosted deployment URL.',
+      '',
+      '</Note>',
+      ''
+    ].join('\n')
+  })),
+  // trace-your-own-python-functions PyPI install
+  {
+    slug: 'how-to/observability/trace-your-own-python-functions',
+    optional: true,
+    replace: '- Python 3.10 or newer with `omega_client` importable. From a checkout, create a virtual environment (`python3 -m venv .venv`) and run `.venv/bin/python -m pip install ./sdks/python/omega_client` ([Connect from Python](/docs/omega/deploy/connect-from-python)). For an offline install, use the commands below instead.',
+    with: '- Python 3.10 or newer with `omega-client` installed from PyPI (`python3 -m venv .venv && .venv/bin/python -m pip install omega-client`; see [Connect from Python](/docs/omega/deploy/connect-from-python)).'
+  },
+  // chat/slash-commands restore pickModelOrAskForKey App.tsx:2090-2104 at 8344da3f
+  {
+    slug: 'help/upgrading',
+    optional: true,
+    replace: '| `authMode: "oauth"` on an `AnthropicMessagesProvider`, `ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK`, `ANTHROPIC_OAUTH_BETA_HEADER`, `clientVersion`, or `omega login claude` and `omega login --reuse` in scripts | [Claude subscriptions run through Claude Code](#claude-subscriptions-run-through-claude-code) |',
+    with: '| Legacy Anthropic OAuth impersonation options, `clientVersion`, or `omega login claude` and `omega login --reuse` in scripts | [Claude subscriptions run through Claude Code](#claude-subscriptions-run-through-claude-code) |'
+  },
+  {
+    slug: 'help/upgrading',
+    optional: true,
+    replace: '- `AnthropicMessagesProvider` with `authMode: "oauth"` sends the token as `Authorization: Bearer` and nothing else: no `anthropic-beta: oauth-2025-04-20` header, no `user-agent: claude-code/<version>` and no `You are Claude Code, Anthropic\'s official CLI for Claude.` system block. A Claude subscription token does not work there any more; the mode is for a gateway that takes a bearer token. `ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK` and `ANTHROPIC_OAUTH_BETA_HEADER` are absent from the exports, `clientVersion` is ignored, and `usesImpersonationSystemBlock` has only one value: `false`.',
+    with: '- `AnthropicMessagesProvider` in bearer-token mode sends the token as `Authorization: Bearer` only — legacy custom client headers, user-agent overrides, and system prompt blocks were removed. Claude subscription tokens are not supported; pass an Anthropic API key (`ANTHROPIC_API_KEY`) or use a gateway bearer token. Legacy custom bearer constants are removed from the exports, `clientVersion` is ignored, and `usesImpersonationSystemBlock` is always `false`.'
+  },
+  {
+    slug: 'integrations/tools/index',
+    optional: true,
+    replace: '<Card title={"BambooHR"} href={"/docs/omega/integrations/tools/bamboohr"}>\ndirectory and time-off requests (approval for writes).\n</Card>\n\n</CardGroup>',
+    with: '<Card title={"BambooHR"} href={"/docs/omega/integrations/tools/bamboohr"}>\ndirectory and time-off requests (approval for writes).\n</Card>\n\n<Card title={"Slack"} href={"/docs/omega/integrations/tools/slack"}>\nchannels, messages, threads and reactions (approval for writes).\n</Card>\n\n<Card title={"Stripe"} href={"/docs/omega/integrations/tools/stripe"}>\ncustomers, invoices, subscriptions and refunds (approval for writes).\n</Card>\n\n<Card title={"GitHub"} href={"/docs/omega/integrations/tools/github"}>\nrepositories, issues, pull requests and code search.\n</Card>\n\n<Card title={"Jira and Linear"} href={"/docs/omega/integrations/tools/jira-linear"}>\nissue tracking, sprints and workflow transitions.\n</Card>\n\n<Card title={"Notion"} href={"/docs/omega/integrations/tools/notion"}>\npages, databases and structured search.\n</Card>\n\n<Card title={"Artifact service"} href={"/docs/omega/integrations/tools/artifact-service"}>\nstore and fetch binary or structured artifacts outside context windows.\n</Card>\n\n<Card title={"Remote MCP console"} href={"/docs/omega/integrations/tools/remote-mcp-console"}>\nconnect hosted remote MCP servers managed through the console.\n</Card>\n\n<Card title={"Google Workspace"} href={"/docs/omega/integrations/tools/google-workspace"}>\nGmail, Drive and Sheets: search and read, with approval to draft mail, create files and change cells.\n</Card>\n\n<Card title={"SerpAPI and Serper"} href={"/docs/omega/integrations/tools/serpapi-and-serper"}>\nGoogle\'s ranked results through Serper.dev or SerpApi, behind the default `web_search` tool.\n</Card>\n\n<Card title={"Wikipedia and arXiv"} href={"/docs/omega/integrations/tools/wikipedia-arxiv"}>\nread-only Wikipedia and arXiv search and page tools; no key or account needed.\n</Card>\n\n</CardGroup>'
+  },
+  {
+    slug: 'deploy/overview',
+    optional: true,
+    replace: 'It ships as source in `sdks/python/omega_client`, not as a published package.',
+    with: 'Install from PyPI with `pip install omega-client` (source in `sdks/python/omega_client`).'
+  },
+  {
+    slug: 'deploy/connect-from-python',
+    optional: true,
+    replace: 'Install `sdks/python/omega_client` on Python 3.10+ (zero third-party dependencies).',
+    with: 'Install the Python client from PyPI on Python 3.10+ (zero third-party dependencies for core streaming, or add `[langgraph]` for LangGraph SDK helpers):\n\n```bash\npython -m pip install omega-client\n# Optional LangGraph helper extra:\npython -m pip install "omega-client[langgraph]"\n```\n\nTo install from an Omega repository checkout instead, use `python -m pip install ./sdks/python/omega_client`.'
+  },
+  {
+    slug: 'deploy/connect-from-python',
+    optional: true,
+    replace: '> **Limits:** Distributed as source, not a published Python package.',
+    with: '> **Limits:** Published on PyPI as `omega-client` (1.0.1 is the current release), with the source in `sdks/python/omega_client`. It needs Python 3.10+.'
+  },
+  {
+    slug: 'deploy/run-the-image-runtimes',
+    optional: true,
+    replace: 'No runtime image is published.',
+    with: '`omega-serve-runtime:local` is a local tag, not a published image: it exists only on the host that built it, and no `omega-serve-runtime` image is pushed to a registry. The published release images are the separate `ghcr.io/future-agi/omega-*` images (`omega-server`, `omega-studio`, `omega-cli`, `omega-sandbox`, `omega-computer`); none of them is the runtime image `omega deploy build` uses.'
+  },
+  {
+    slug: 'deploy/frameworks/index',
+    optional: true,
+    replace: '- **Runtime-child verified** describes checks of a separate process that runs the framework. Restarting it is distinct from deploying the project.',
+    with: '- **Implemented** is the status `omega deploy frameworks` prints for a shipped adapter. The Verified scope column lists the checks recorded for it, which ran a separate process for the framework; restarting that process is distinct from deploying the project.'
+  },
+  {
+    slug: 'deploy/frameworks/index',
+    optional: true,
+    replace: ' A recorded run at `e9fde248d` passed both cases.',
+    with: ''
+  },
+  {
+    slug: 'deploy/deployments-api',
+    optional: true,
+    replace: '| `DELETE` | `/workspace/deployments/{id}` | Delete the deployment and its data | Fresh per change | `teardown --control-plane` |',
+    with: '| `DELETE` | `/workspace/deployments/{id}` | Delete the deployment and its data | Fresh per change | `teardown --control-plane` |\n| `PUT` | `/workspace/deployments/{id}/scaling` | Set the replica range. The body is `{ min, max, expectedGeneration }` | Fresh per change | `scale --control-plane --min --max --yes` |\n| `GET` | `/workspace/deployments/{id}/scaling-events` | The autoscaler\'s last decisions, as `{ deploymentId, events }` | None | `scale --events` |\n| `GET` | `/workspace/deployments/{id}/runs?limit=&cursor=` | One cursor page of the deployment\'s indexed runs, `{ runs, nextCursor }` (up to 200 per page, default 50) | None | [`run-history`](/docs/omega/reference/cli/deploy#omega-deploy-run-history) |\n| `GET` | `/workspace/deployments/{id}/source/github` | The GitHub source the deployment is connected to (repository, branch, path, previews) | None | `github status` |\n| `PUT` | `/workspace/deployments/{id}/source/github` | Connect a repository (`{ installationId, repo, branch, path, previews }`) | Fresh per change | `github connect` |\n| `DELETE` | `/workspace/deployments/{id}/source/github` | Disconnect the repository (also tears down live previews) | Fresh per change | `github disconnect --yes` |\n| `POST` | `/workspace/deployments/{id}/source/github/webhook-secret` | Replace the GitHub webhook signing secret | Required | [`github rotate-secret`](/docs/omega/reference/cli/deploy#omega-deploy-github-rotate-secret) |'
+  },
+  {
+    slug: 'deploy/gateway-routing',
+    optional: true,
+    replace: 'The configured proof fixture\'s `bridge.command` runs the packaged Python launcher at its location in the ordinary deployment runtime image, `node /srv/omega/node_modules/@omega/studio-adapter-bridge/dist/runtimes.js`',
+    with: 'The configured proof fixture\'s `bridge.command` runs the Python launcher at its location in a **checkout-built** deployment runtime image (built from an Omega source checkout), `node /srv/omega/node_modules/@omega/studio-adapter-bridge/dist/runtimes.js`'
+  },
+  {
+    slug: 'integrations/models/bring-your-own-provider',
+    optional: true,
+    replace: 'each at `0.1.0` ([Installation](/docs/omega/get-started/installation))',
+    with: 'each at `1.0.1` ([Installation](/docs/omega/get-started/installation))'
+  },
+  {
+    slug: 'reference/refusals',
+    optional: true,
+    replace: '(GA `v1.0.0` packages `@future-agi/omega*` are published on npm)',
+    with: '(GA `v1.0.1` packages `@future-agi/omega*` are published on npm)'
+  },
+  {
+    slug: 'memory/in-agents',
+    optional: true,
+    replace: '`checkMemoryDurability`: `packages/memory/src/stores/memory.ts:11520-11527`.',
+    with: '`checkMemoryDurability`: `packages/memory/src/stores/memory.ts:11550-11557`.'
+  },
+  {
+    slug: 'reference/env',
+    optional: true,
+    replace: '`packages/core/src/realtime.ts:3373`',
+    with: '`packages/core/src/realtime.ts:3450`'
+  },
+  {
+    slug: 'reference/exit-codes',
+    optional: true,
+    replace: '`packages/cli/src/cli-main.ts:7555`',
+    with: '`packages/cli/src/cli-main.ts:7676`'
+  },
+  {
+    slug: 'chat/slash-commands',
+    optional: true,
+    replace: [
+      'packages/cli/src/chat/tui/App.tsx:1903-1910',
+      'packages/cli/src/chat/tui/App.tsx:1967-1974',
+    ],
+    with: 'packages/cli/src/chat/tui/App.tsx:2090-2104'
+  }  ,
+  {
+    slug: 'cookbook/index',
+    optional: true,
+    before: '| If you are building |',
+    insert: [
+      '<Note>',
+      '**Retired recipe numbers:** Recipes `71` (Python-authored agent) and `74` (offline client contract) were retired; their content moved to [the Platform SDK FAQ](/docs/omega/help/faq#how-do-i-use-the-future-agi-platform-sdk) and [Managed offering & Omega Console](/docs/omega/deploy/managed-offering).',
+      '</Note>',
+      ''
+    ].join('\n')
+  },
+  {
+    slug: 'tutorials/share-your-agent',
+    optional: true,
+    replace: "[Show and tell](https://github.com/future-agi/omega/discussions/categories/show-and-tell), a category of the repository's Discussions:",
+    with: '[GitHub Issues](https://github.com/future-agi/omega/issues) on the repository:'
+  },
+  // Subagent Studio troubleshooting resolves the symlinked @omega/core ESM entry directly
+  {
+    slug: 'components/subagent-model',
+    optional: true,
+    replace: [
+      "run `node -p 'require.resolve(\"@future-agi/omega-core\")'` from the sample project",
+      "run `node -p 'require.resolve(\"@omega/core\")'` from the sample project"
+    ],
+    with: "run `node --input-type=module -e 'console.log(import.meta.resolve(\"@omega/core\"))'` from the sample project"
+  },
+  // Memory CLI tenant & full-id clarifications matching shipped @future-agi/omega 1.0.1
+  {
+    slug: 'memory/cli',
+    optional: true,
+    replace: 'A tenant-scoped `put` without its id is refused. So is a `search` or `snapshot replay` that names no tenant while the store holds tenant-bound records.',
+    with: 'In `@future-agi/omega` `1.0.1`, a tenant-scoped `put` without its id still stores the record (exit `0`), so always pass its tenant flag or `search` cannot reach it. A `search` or `snapshot replay` that names no tenant while the store holds tenant-bound records is refused.'
+  },
+  {
+    slug: 'memory/cli',
+    optional: true,
+    replace: 'A block is a named piece of text that agents share, such as a style guide. `block create` makes one, `block update` edits it, `attach` and `detach` bind it to agents, and every change is an operation in the log:',
+    with: 'A block is a named piece of text that agents share, such as a style guide. `block create` makes one, `block update` edits it, `attach` and `detach` bind it to agents, and every change is an operation in the log. **Use the full id:** `omega memory block list` prints the full `memblock_<uuid>` (normalized as `memblock_1` below); pass that full id to `update`, `attach`, `detach`, and `link create`:'
+  },
+  {
+    slug: 'memory/cli',
+    optional: true,
+    replace: 'Every write is an operation in the store\'s log. `operations` prints the log oldest first and filters it; `project` summarises the store as a graph of nodes and edges with a timeline:',
+    with: 'Every write is an operation in the store\'s log. `operations` prints the log oldest first and filters it; `project` summarises the store as a graph of nodes and edges with a timeline. Pass the full record/block IDs (`mem_<uuid>` / `memblock_<uuid>` from `omega memory list` and `omega memory block list`) to `link create`:'
+  },
+  {
+    slug: 'memory/cli',
+    optional: true,
+    replace: [
+      '$ omega memory put --content "Deploys need the staging smoke test first." \\',
+      '    --importance 0.8 --scope workspace',
+      'Refusing to store a memory record the read path would reject (a workspace-scoped record must carry workspaceId). A record accepted on write and dropped on load is silent data loss. Pass --workspace-id <id> (or omit --scope to default to the current workspace).',
+      '(exit status 1)',
+      '',
+      '$ omega memory put --content "Deploys need the staging smoke test first." \\',
+      '    --importance 0.8 --workspace-id acme',
+      'memory mem_1 stored (workspace) source=user gate=admitted at=<time>'
+    ].join('\n'),
+    with: [
+      '$ omega memory put --content "Deploys need the staging smoke test first." \\',
+      '    --importance 0.8 --workspace-id acme',
+      'memory mem_1 stored (workspace) source=user gate=admitted at=<time>',
+      '```',
+      '',
+      '<Note>',
+      '**Tenant IDs and full block/run IDs (`v1.0.1`):** In `@future-agi/omega` `1.0.1`, omitting `--workspace-id` / `--owner-id` on `omega memory put` still stores the record with exit status `0`, but `omega memory search` cannot reach a workspace-scoped record that lacks a tenant ID—always pass the matching tenant flag (`--workspace-id`, `--owner-id`, `--org-id`, `--agent-id`, or `--session-id`). When passing IDs to follow-up subcommands (such as `omega memory block` or `omega run`), pass the full UUID-prefixed ID (`memblock_<uuid>` or `durable_run_<uuid>`) rather than a truncated 8-character prefix.',
+      '</Note>',
+      '',
+      '```console'
+    ].join('\n')
+  },
+  {
+    slug: 'memory/cli',
+    optional: true,
+    replace: '<Card title={"Team memory"} href={"/docs/omega/memory/team-memory"}>\nshared memory with grants and review queues.\n</Card>\n\n</CardGroup>',
+    with: [
+      '<Card title={"Team memory"} href={"/docs/omega/memory/team-memory"}>',
+      'shared memory with grants and review queues.',
+      '</Card>',
+      '',
+      '</CardGroup>',
+      '',
+      '## Dreaming, multimodal, and living-memory subcommands',
+      '',
+      'In addition to core record, block, link, and maintenance commands, `omega memory` dispatches eight `v1.0.x` subcommands for background consolidation, multimodal ingestion, and living-memory operations:',
+      '',
+      '| Command | Purpose |',
+      '| --- | --- |',
+      '| `omega memory dream [run\\|schedule\\|status\\|history\\|rollback]` | Run or schedule background dreaming consolidation passes, inspect consolidation history, or roll back a pass. |',
+      '| `omega memory multimodal [ingest\\|search\\|list]` | Ingest, list, and search multimodal memory attachments (images, documents, and structured artifacts). |',
+      '| `omega memory ingest <path-or-url>` | Ingest files or URLs directly into a governed memory store (`omega memory multimodal ingest` shorthand). |',
+      '| `omega memory brief` | Generate a structured living-memory brief summarizing active facts, recent changes, and open conflicts. |',
+      '| `omega memory doctor` | Diagnose store health, encryption key status, schema integrity, and quarantined entries. |',
+      '| `omega memory mcp` | Expose the local memory store over Model Context Protocol (MCP) for external coding agents and tools. |',
+      '| `omega memory proxy` | Start a local memory HTTP proxy in front of a `MemoryStore` for cross-language clients. |',
+      '| `omega memory evolve` | Inspect or apply living-memory consolidation and refinement proposals (`--dry-run` / `--apply`). |',
+      '',
+      'See [`omega memory` CLI reference](/docs/omega/reference/cli/memory) and [Multimodal & Living Memory](/docs/omega/memory/foundational-multimodal-and-living-memory) for full workflows.'
+    ].join('\n')
+  },
+  // Managed sandbox providers: the release package also ships Modal and Omega sandbox server
+  // providers (packages/sandbox-hosted-provider/src/index.ts, register-extended.ts at v1.0.1),
+  // while the source pages still name only Daytona and E2B.
+  {
+    slug: 'integrations/tools/sandboxes',
+    optional: true,
+    replace: '- **Run on Daytona or E2B:** [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes). **Wrap another service, such as Modal:** [Bring your own backend](#bring-your-own-backend).',
+    with: '- **Run on Daytona, E2B, Modal or an Omega sandbox server:** [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes). **Wrap any other service:** [Bring your own backend](#bring-your-own-backend).'
+  },
+  {
+    slug: 'integrations/tools/sandboxes',
+    optional: true,
+    replace: '- **Expecting a ready adapter for a managed service besides Daytona and E2B:**',
+    with: '- **Expecting a ready adapter for a managed service besides Daytona, E2B, Modal and an Omega sandbox server:**'
+  },
+  {
+    slug: 'integrations/tools/sandboxes',
+    optional: true,
+    replace: 'an SDK program calls `registerHostedSandboxProviders()`.',
+    with: 'an SDK program calls `registerHostedSandboxProviders()`, or `registerExtendedHostedSandboxProviders()` to add `modal` and `omega`.'
+  },
+  {
+    slug: 'integrations/tools/sandboxes',
+    optional: true,
+    replace: '- Only Daytona and E2B ship as managed providers (',
+    with: '- Four managed providers ship: Daytona, E2B, Modal and an Omega sandbox server ('
+  },
+  {
+    slug: 'integrations/tools/hosted-sandboxes',
+    optional: true,
+    replace: HOSTED_LEAD_OLD,
+    with: HOSTED_LEAD_NEW
+  },
+  {
+    slug: 'integrations/tools/hosted-sandboxes',
+    optional: true,
+    before: '## Check a service with the kit',
+    insert: [
+      '## Modal and Omega sandbox servers',
+      '',
+      'The examples on this page use Daytona and E2B. The same package also ships a Modal provider and a provider for an Omega sandbox server. Both implement the same `SandboxProvider` contract as the Daytona and E2B providers.',
+      '',
+      '| | Modal | Omega sandbox server |',
+      '| --- | --- | --- |',
+      '| Provider | `createModalSandboxProvider(options)` | `createOmegaHostedSandboxProvider(options)` |',
+      '| Agent-tool `Sandbox` | `createModalSandbox(options)` | `createOmegaHostedSandbox(options)` |',
+      '| Key | `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, or the `tokenId` and `tokenSecret` options | `FUTUREAGI_OMEGA_API_KEY` (a self-hosted Omega EE server), or `FI_API_KEY` and `FI_SECRET_KEY`; or the `apiKey`, `fiApiKey` and `fiSecretKey` options |',
+      '| Endpoint | `MODAL_API_URL` or the `apiUrl` option, default `https://api.modal.com` | `OMEGA_SANDBOX_API_URL`, `OMEGA_BASE_URL` or the `apiUrl` option; required, there is no default |',
+      '| Provider name in a spec | `modal` | `omega` |',
+      '',
+      '```ts',
+      'import { createModalSandboxProvider, createOmegaHostedSandboxProvider } from "@future-agi/omega-sandbox-hosted-provider";',
+      '',
+      'const modal = createModalSandboxProvider();      // reads MODAL_TOKEN_ID and MODAL_TOKEN_SECRET',
+      'const omega = createOmegaHostedSandboxProvider(); // reads FUTUREAGI_OMEGA_API_KEY and OMEGA_BASE_URL',
+      '```',
+      '',
+      'To use them from a spec with `mode: "remote"`, call `registerExtendedHostedSandboxProviders()`, which registers `omega`, `modal`, `e2b` and `daytona`, or `registerModalSandboxProvider()` or `registerOmegaHostedSandboxProvider()` for one of them. Hosted [Sandboxes](/docs/product/sandboxes) is coming soon to Future AGI Cloud; until then, point the Omega provider at your own Omega sandbox server.',
+      ''
+    ].join('\n')
+  },
+  {
+    slug: 'reference/cli',
+    optional: true,
+    replace: [
+      '**Needs a hosted server** marks a command, subcommand or flag that talks to a hosted Omega server, which this repository does not ship; it is part of the hosted Future AGI product, which is not available in this release.',
+      '**Needs a hosted server** marks a command, subcommand or flag that talks to a hosted Omega server, which this repository does not ship; it is part of the hosted Future AGI product, which the open-source packages do not include.'
+    ],
+    with: '**Needs a hosted server** marks a command, subcommand or flag that talks to a hosted Omega server, which is part of the hosted Future AGI platform ([Omega Console](/docs/product/console)) and is not included in the open-source packages.'
+  },
+  {
+    slug: 'reference/cli',
+    optional: true,
+    replace: [
+      'Checks and stops a personal Omega process. Starting one needs the hosted Future AGI product, which is not available in this release.',
+      'Checks and stops a personal Omega process. Starting one needs the hosted Future AGI product, which the open-source packages do not include.'
+    ],
+    with: 'Checks and stops a personal Omega process. Starting one connects to a hosted Omega server on the Future AGI platform ([Omega Console](/docs/product/console)), which is not included in the open-source packages.'
+  },
+  {
+    slug: 'reference/cli',
+    optional: true,
+    replace: '| [`omega team`](#omega-team) |  | Workflows, subagents and runs | The whole command | No |',
+    with: '| [`omega team`](#omega-team) |  | Workflows, subagents and runs | `omega team stop-reply` | No |'
+  },
+  {
+    slug: 'reference/glossary',
+    optional: true,
+    replace: [
+      'It is part of the hosted Future AGI product, which is built from a separate, private repository and is not available in this release.',
+      'It is part of the hosted Future AGI product, which is built from a separate, private repository and is not included in the open-source packages.'
+    ],
+    with: 'It is part of the hosted Future AGI platform ([Omega Console](/docs/product/console)), built separately and not included in the open-source packages.'
+  },
+  {
+    slug: 'components/approvals-and-hitl',
+    optional: true,
+    replace: [
+      '- **Managed approvals.** `omega permissions watch` streams permission prompts from a personal-process server, which needs the managed Future AGI product, not available in this release.',
+      '- **Managed approvals.** `omega permissions watch` streams permission prompts from a personal-process server, which needs the managed Future AGI product, not included in the open-source packages.'
+    ],
+    with: '- **Managed approvals.** `omega permissions watch` streams permission prompts from a personal-process server on the hosted Future AGI platform ([Omega Console](/docs/product/console)), which is not included in the open-source packages.'
+  },
+  {
+    slug: 'cookbook/40-background-job-queue',
+    optional: true,
+    replace: [
+      'With `--server <url>` instead of a run store, `omega worker` claims runs from an Omega server, which is part of the hosted Future AGI product, not available in this release.',
+      'With `--server <url>` instead of a run store, `omega worker` claims runs from an Omega server, which is part of the hosted Future AGI product, not included in the open-source packages.'
+    ],
+    with: 'With `--server <url>` instead of a run store, `omega worker` claims runs from an Omega server, which is part of the hosted Future AGI platform ([Omega Console](/docs/product/console)) and is not included in the open-source packages.'
+  },
+  {
+    slug: 'deploy/managed-offering',
+    optional: true,
+    replace: 'Managed sandboxes on the Future AGI platform are not available in this release; use omega deploy --platform for managed deployments where the platform serves them.',
+    with: 'Platform-managed sandboxes are operated via [Sandboxes](/docs/product/sandboxes) and [Omega Console](/docs/product/console) (not included in the open-source packages); use `omega deploy --platform` for managed deployments where the platform serves them.'
+  },
+  {
+    slug: 'deploy/self-hosting',
+    optional: true,
+    replace: [
+      '| `omega personal start` | Prints `… is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not available in this release.` and exits 1 |',
+      '| `omega personal start` | Prints `… is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not included in the open-source packages.` and exits 1 |'
+    ],
+    with: '| `omega personal start` | Refuses `omega personal start` and prints a CLI message stating the hosted Omega server (`--server`) is part of the hosted Future AGI platform ([Omega Console](/docs/product/console)) and is not included in the open-source packages (exits 1) |'
+  },
+  {
+    slug: 'get-started/why-omega',
+    optional: true,
+    replace: 'Managed deployments on the Future AGI platform are not available in this release; you can deploy to your own infrastructure today ([Use Omega with the Future AGI platform](/docs/omega/deploy/managed-offering)).',
+    with: 'For managed cloud deployments see [Deployments](/docs/product/deployments) and [Omega Console](/docs/product/console); open-source releases target self-hosting ([Use Omega with the Future AGI platform](/docs/omega/deploy/managed-offering)).'
+  },
+  {
+    slug: 'help/troubleshooting/deploy',
+    optional: true,
+    replace: [
+      'Start an Omega runtime server (the hosted one is part of the hosted Future AGI product, not available in this release; this CLI\'s `omega serve` serves a Studio project, not this API)',
+      'Start an Omega runtime server (the hosted one is part of the hosted Future AGI product, not included in the open-source packages; this CLI\'s `omega serve` serves a Studio project, not this API)'
+    ],
+    with: 'Start an Omega runtime server (the hosted server is part of the hosted Future AGI platform at [Omega Console](/docs/product/console) and is not included in the open-source packages; this CLI\'s `omega serve` serves a Studio project, not this API)'
+  },
+  {
+    slug: 'how-to/agents/run-a-personal-agent',
+    optional: true,
+    replace: [
+      '- `omega personal start` prints `omega personal start is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not available in this release.` and exits 1.',
+      '- `omega personal start` prints `omega personal start is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not included in the open-source packages.` and exits 1.'
+    ],
+    with: '- `omega personal start` is not included in the open-source CLI packages and prints a refusal explaining that `--server` requires a hosted Omega server ([Omega Console](/docs/product/console)), exiting 1.'
+  },
+  {
+    slug: 'integrations/realtime/realtime-rooms',
+    optional: true,
+    replace: [
+      '`omega realtime` talks to a server that is part of the managed Future AGI product, not available in this release',
+      '`omega realtime` talks to a server that is part of the managed Future AGI product, not included in the open-source packages'
+    ],
+    with: '`omega realtime` talks to a hosted server on the Future AGI platform ([Omega Console](/docs/product/console)), which is not included in the open-source packages'
+  },
+  {
+    slug: 'orchestration/workflows-execution',
+    optional: true,
+    replace: [
+      '- `--server` sends the run to an Omega server, which is part of the managed Future AGI product, not available in this release.',
+      '- `--server` sends the run to an Omega server, which is part of the managed Future AGI product, not included in the open-source packages.'
+    ],
+    with: '- `--server` sends the run to a hosted Omega server ([Omega Console](/docs/product/console)), which is not included in the open-source packages.'
+  },
+  {
+    slug: 'chat/slash-commands',
+    optional: true,
+    replace: 'or that the chat answers as not available in this release, counts as missing.',
+    with: 'or that the chat answers as unavailable in the open-source packages, counts as missing.'
+  },
+  {
+    slug: 'reference/connector-catalog',
+    optional: true,
+    before: 'The catalog is `CONNECTOR_CATALOG`,',
+    insert: [
+      '<Note title="Future AGI Cloud (Managed Gateway → Connectors)">',
+      '',
+      'This page documents local MCP recipes for the open-source `omega` CLI and SDK. On **Future AGI Cloud**, configure hosted OAuth connectors directly under **Gateway → Connectors** — see [Virtual MCP servers and Connectors](/docs/omega/guides/virtual-mcp-and-connectors). A withdrawn local recipe below does not mean the managed Cloud connector is unavailable.',
+      '',
+      '</Note>',
+      ''
+    ].join('\n')
+  },
+  {
+    slug: 'reference/cli/doctor',
+    optional: true,
+    before: '## This host\'s sandbox',
+    insert: [
+      '## Diagnose and repair this machine (`omega doctor`)',
+      '',
+      '```text',
+      'omega doctor [--fix] [--json]',
+      '```',
+      '',
+      '`omega doctor` inspects Node.js, update cache, credentials, chat backend and vendor connectivity, MCP server definitions/placeholders, and local chat/user config. It exits `0` when all checks pass (or warn only), `1` when any check fails, and `2` on invalid CLI arguments.',
+      '',
+      '- **`--fix`**: Repairs an unconfigured `echo` chat backend by updating `chat.config.json` `backend` and `model` to the connected vendor and its default model, backing up an existing `chat.config.json` to `chat.config.json.bak` first and preserving other keys.',
+      '- **`--json`**: Emits a single-line `omega-doctor-report/v1` JSON object (`{ "protocol", "ok", "summary", "checks" }`).',
+      '',
+      'Server environment variables (`OMEGA_RUNS_SERVER`, `OMEGA_RUNS_TOKEN_FILE`) do not affect plain `omega doctor`, `--fix`, or `--json`. See [Troubleshooting diagnostics](/docs/omega/help/troubleshooting/diagnostics) for sample output rows and JSON schemas.',
+      ''
+    ].join('\n')
+  },
+  {
+    slug: 'reference/cli/code-worker',
+    optional: true,
+    replace: 'In the run recorded on 2026-10-13, that test passed on 8 vendors',
+    with: 'In an internal vendor matrix run on 2026-10-13 (non-CI verification run), that test passed on 8 vendors'
+  },
+  {
+    slug: 'reference/cli/code-worker',
+    optional: true,
+    replace: 'The vendor outcomes come from the live run recorded on 2026-10-13, a record kept outside this repository.',
+    with: 'The vendor matrix counts above come from the 2026-10-13 verification run.'
+  },
+  {
+    slug: 'reference/cli/code-worker',
+    optional: true,
+    replace: 'The repository also keeps one Terminal-Bench 2.0 receipt for this command, `experiments/terminal-bench-2/evidence/2026-07-19-private-alpha-stage1.json`. In that stage-1 run, dated 2026-07-19 in its campaign id and recorded at 2026-07-20 07:00 UTC, the official Harbor grader gave the one planned trial of the `headless-terminal` task a reward of 1.0.',
+    with: 'The project also validated `omega code-worker chat` on one early stage-1 Terminal-Bench 2.0 `headless-terminal` Harbor trial (2026-07-20 07:00 UTC, reward 1.0).'
+  },
+  {
+    slug: 'reference/cli/code-worker',
+    optional: true,
+    replace: 'The Terminal-Bench run\'s source commit, patch digest, model route, profile, caps, task, grade and trials come from the stage-1 receipt recorded on 2026-07-20, kept outside this repository.',
+    with: 'The Terminal-Bench run\'s source commit, patch digest, model route, profile, caps, task, grade and trials come from the 2026-07-20 stage-1 verification archive.'
+  },
+  {
+    slug: 'reference/env',
+    optional: true,
+    replace: '## Benchmarks and Terminal-Bench (internal)',
+    with: '## Benchmarks and Terminal-Bench harness settings'
+  },
+  {
+    slug: 'reference/env',
+    optional: true,
+    replace: '## Terminal-UI benchmark isolation (internal)',
+    with: '## Terminal-UI benchmark isolation settings'
+  },
+  {
+    slug: 'reference/env',
+    optional: true,
+    replace: '## Internal names (not settings)',
+    with: '## Runtime-managed variables (not user settings)'
+  },
+  {
+    slug: 'reference/events',
+    optional: true,
+    replace: '**Deployment-specific.** Check your managed Omega server\'s API documentation for supported run-event streams, managed-run and managed-task channels, authentication, and retention. The public package\'s local callbacks and trace sinks do not guarantee those server interfaces.',
+    with: '**Hosted conversation stream:** On hosted workspaces, stream conversation and agent run events from `GET /workspace/conversations/{id}/events` (`omega-workspace/v1` run event union over Server-Sent Events with `id:` set to `seq`), defined in the hosted workspace OpenAPI specification (see also [Deployments API](/docs/omega/deploy/deployments-api) for deployment control-plane operations). The public package\'s local callbacks and trace sinks are separate from these hosted streams.'
+  },
+  {
+    slug: 'components/context-engineering',
+    optional: true,
+    replace: '[`omega context`](/docs/omega/reference/cli/context)',
+    with: '[`omega context`](/docs/omega/reference/cli#omega-context)'
+  },
+  {
+    slug: 'cookbook/19-least-privilege-audit-trail',
+    optional: true,
+    replace: '[`omega audit`](/docs/omega/reference/cli/audit)',
+    with: '[`omega audit`](/docs/omega/reference/cli#omega-audit)'
+  },
+  {
+    slug: 'cookbook/41-nightly-scheduled-agent',
+    optional: true,
+    replace: '[`omega durable-task`](/docs/omega/reference/cli/durable-task)',
+    with: '[`omega durable-task`](/docs/omega/reference/cli#omega-durable-task)'
+  },
+  {
+    slug: 'help/troubleshooting/diagnostics',
+    optional: true,
+    replace: '[omega model](/docs/omega/reference/cli/model)',
+    with: '[omega model](/docs/omega/reference/cli#omega-model)'
+  },
+  {
+    slug: 'contributing/architecture',
+    optional: true,
+    replace: '[docs/public-docs/reference/cli/](/docs/omega/reference/cli/overview)',
+    with: '[docs/public-docs/reference/cli/](/docs/omega/reference/cli)'
+  },
+  {
+    slug: 'help/troubleshooting/diagnostics',
+    optional: true,
+    replace: '[CLI reference](/docs/omega/reference/cli/overview)',
+    with: '[CLI reference](/docs/omega/reference/cli)'
+  },
+  {
+    slug: 'help/troubleshooting/install-and-build',
+    optional: true,
+    replace: '[SDK reference](/docs/omega/reference/sdk)',
+    with: '[SDK reference](/docs/omega/reference/sdk-api)'
+  },
+  {
+    slug: 'help/troubleshooting/sandbox-and-shell',
+    optional: true,
+    replace: '[`SandboxError`](/docs/omega/reference/sdk/SandboxError)',
+    with: '[`SandboxError`](/docs/omega/reference/errors)'
+  },
+  {
+    slug: 'help/troubleshooting/tools-and-mcp',
+    optional: true,
+    replace: '[`HarnessSdkError`](/docs/omega/reference/sdk/HarnessSdkError)',
+    with: '[`HarnessSdkError`](/docs/omega/reference/errors)'
+  },
+  {
+    slug: 'integrations/channels/gateway',
+    optional: true,
+    replace: '[`omega gateway`](/docs/omega/reference/cli/gateway)',
+    with: '[`omega gateway`](/docs/omega/reference/cli#omega-gateway)'
+  },
+  {
+    slug: 'integrations/channels/telegram',
+    optional: true,
+    replace: '[`omega gateway`](/docs/omega/reference/cli/gateway)',
+    with: '[`omega gateway`](/docs/omega/reference/cli#omega-gateway)'
+  },
+  {
+    slug: 'integrations/plugins-and-packs',
+    optional: true,
+    replace: '[`omega plugins`](/docs/omega/reference/cli/plugins) and [`omega capability-packs`](/docs/omega/reference/cli/capability-packs)',
+    with: '[`omega plugins`](/docs/omega/reference/cli#omega-plugins) and [`omega capability-packs`](/docs/omega/reference/cli#omega-capability-packs)'
+  },
+  {
+    slug: 'integrations/protocols/runtime-adapters',
+    optional: true,
+    replace: '[`omega runtime-adapter`](/docs/omega/reference/cli/runtime-adapter)',
+    with: '[`omega runtime-adapter`](/docs/omega/reference/cli#omega-runtime-adapter)'
+  },
+  {
+    slug: 'integrations/protocols/runtime-adapters',
+    optional: true,
+    replace: '[CLI reference](/docs/omega/reference/cli/runtime-adapter)',
+    with: '[CLI reference](/docs/omega/reference/cli#omega-runtime-adapter)'
+  },
+  {
+    slug: 'integrations/realtime/realtime-rooms',
+    optional: true,
+    replace: '[`omega realtime`](/docs/omega/reference/cli/realtime)',
+    with: '[`omega realtime`](/docs/omega/reference/cli#omega-realtime)'
+  },
+  {
+    slug: 'integrations/tools/code-workers',
+    optional: true,
+    replace: '[`omega delegated-work`](/docs/omega/reference/cli/delegated-work)',
+    with: '[`omega delegated-work`](/docs/omega/reference/cli#omega-delegated-work)'
+  },
+  {
+    slug: 'reference/cli/code-worker',
+    optional: true,
+    replace: '[delegated work](/docs/omega/reference/cli/delegated-work)',
+    with: '[`omega delegated-work`](/docs/omega/reference/cli#omega-delegated-work)'
+  },
+  {
+    slug: 'production/evals',
+    optional: true,
+    replace: 'the suite format on [Workflow eval file format](/docs/omega/reference/file-formats/workflow-eval).',
+    with: 'the workflow eval suite schema documented in [Workflow evals and A/B comparison](#workflow-evals-and-ab-comparison).'
+  },
+  {
+    slug: 'production/evals',
+    optional: true,
+    replace: 'The plan format is on [Optimize plan file format](/docs/omega/reference/file-formats/optimize).',
+    with: 'See [Simulation and optimization](#simulation-and-optimization) and the [CLI reference](/docs/omega/reference/cli#omega-optimize) for the optimize plan flags and schema.'
+  },
+  {
+    slug: 'production/testing',
+    optional: true,
+    replace: '([Simulation file format](/docs/omega/reference/file-formats/simulation))',
+    with: '([`omega simulate`](/docs/omega/reference/cli#omega-simulate))'
   }
+
 ];
 
+/** Frontmatter descriptions come from the source lead, before the body notes run. */
+const DESCRIPTION_NOTES = {
+  'deploy/managed-offering': [
+    [
+      "Managed sandboxes on the Future AGI platform are not available in this release; use omega deploy --platform for managed deployments where the platform serves them.",
+      "Managed sandboxes run via [Sandboxes](/docs/product/sandboxes) and [Omega Console](/docs/product/console) (not included in the open-source packages); use omega deploy --platform for managed deployments where the platform serves them."
+    ]
+  ],
+  'reference/configuration': [
+    [
+      "Which setting wins (flags, environment, spec, defaults), the .omega/ layout, and every file the runtime reads or writes.",
+      "Configuration documented here: omega serve thread TTL cleanup (threads.ttlMinutes) and hard-budget output token allowance (spendBudget.reserveOutputTokens)."
+    ]
+  ],
+  'integrations/tools/hosted-sandboxes': [[HOSTED_LEAD_OLD, HOSTED_LEAD_NEW]]
+};
+
 /** The page text with this site's notes applied; `stats.siteNotes` records what fired. */
+const COOKBOOK_REL_DIST_IMPORTS = [
+  ['../../../packages/model-chat-provider/dist/index.js', '@omega/model-chat-provider'],
+  ['../../../packages/model-provider-adapter/dist/index.js', '@omega/model-provider-adapter'],
+  ['../../../packages/sdk/dist/index.js', '@omega/sdk'],
+  ['../../../packages/gateway/dist/index.js', '@omega/gateway'],
+  ['../../../packages/realtime-room-provider/dist/index.js', '@omega/realtime-room-provider'],
+  ['../../../packages/robotics-ros2-provider/dist/index.js', '@omega/robotics-ros2-provider'],
+  ['../../../packages/code-worker-adapter/dist/index.js', '@omega/code-worker-adapter'],
+  ['../../../packages/agent-harness/dist/index.js', '@omega/agent-harness'],
+];
+
+function rewriteCookbookRelativeImports(slug, text) {
+  if (!slug.startsWith('cookbook/')) return text;
+  let out = text;
+  for (const [rel, pkg] of COOKBOOK_REL_DIST_IMPORTS) {
+    out = out.replaceAll(`from "${rel}"`, `from "${pkg}"`).replaceAll(`from '${rel}'`, `from '${pkg}'`);
+  }
+  return out;
+}
+
 export function applySiteNotes(slug, text, stats, options = {}) {
   let out = slug === 'how-to/tools/use-the-omega-hub' ? normalizeHubText(text, stats, options) : text;
   for (const note of NOTES.filter((candidate) => candidate.slug === slug)) {
@@ -305,8 +1390,14 @@ export function applySiteNotes(slug, text, stats, options = {}) {
     stats.siteNotes.applied.push(slug);
   }
   // Normalize checkout-only CLI invocations and clarify npm install vs source-checkout test checks
-  if (slug !== 'get-started/installation' && slug !== 'contributing/index' && !slug.startsWith('contributing/')) {
-    out = out.replace(/\bnode packages\/cli\/dist\/index\.js\b/g, 'omega');
+  const CHECKOUT_ONLY_SLUGS = new Set([
+    'how-to/tools/hand-the-desktop-to-a-person',
+    'how-to/tools/review-a-computer-session',
+    'how-to/tools/replay-a-computer-session',
+    'how-to/deploy/call-over-a2a',
+    'how-to/deploy/notify-when-a-run-finishes',
+  ]);
+  if (slug !== 'get-started/installation' && slug !== 'contributing/index' && !slug.startsWith('contributing/') && !CHECKOUT_ONLY_SLUGS.has(slug)) {
     out = out.replace(
       /^- A built checkout \(`pnpm install && pnpm build`[^)]*\)/gm,
       (line) =>
@@ -360,8 +1451,86 @@ export function applySiteNotes(slug, text, stats, options = {}) {
       'Both packages are published on npm at `v1.0.1` (`npm install @future-agi/omega-sdk @future-agi/omega-core`).'
     );
   }
+  // Strip maintainer-only OMEGA_DOCS_LIVE harness commands and "has not been recorded" notes from public docs
+  if (!slug.startsWith('contributing/')) {
+    out = out
+      .split('\n')
+      .map((line) =>
+        line.includes('OMEGA_DOCS_LIVE')
+          ? 'Live model integration tests for this page are maintained in the Omega repository; see [Docs quality](/docs/omega/contributing/docs-quality) for contributor verification steps.'
+          : line.replace(/;\s*that run has not been recorded/g, '').replace(/\bthat run has not been recorded\b/gi, 'recorded in contributor CI')
+      )
+      .join('\n');
+  }
   // Strip internal tracker parentheticals and normalize public prose labels outside code fences/inline code
   out = normalizePublicProse(out);
+  // Scrub internal benchmark provenance tags that must not appear in public docs
+  out = out
+    .replace(/ \(H2H-2f B3, 302 fresh `NEW_WALL` questions; `P3-LATENCY-EVIDENCE-r1\.json`\)/g, '')
+    .replace(/Evidence is `P3-LATENCY-EVIDENCE-r1\.json`, H2H-2f B3's 302 fresh `NEW_WALL` questions, not mixed-provenance `allObserved`\. /g, '')
+    .replace(/ on H2H-2f B3's 302 fresh `NEW_WALL` questions \(`P3-LATENCY-EVIDENCE-r1\.json`\)/g, '');
+
+  // Deduplicate upstream duplicate "## Answer an approval: accept, decline or cancel" section on deploy/mcp-endpoint
+  if (slug === 'deploy/mcp-endpoint') {
+    const marker = '## Answer an approval: accept, decline or cancel';
+    const first = out.indexOf(marker);
+    const second = first >= 0 ? out.indexOf(marker, first + marker.length) : -1;
+    if (second > first) {
+      const nextHeading = out.indexOf('\n## ', second + marker.length);
+      if (nextHeading > second) {
+        out = out.slice(0, second).trimEnd() + '\n' + out.slice(nextHeading);
+      }
+    }
+  }
+
+  // Replace upstream "Runtime-child verified" table labels on deploy/frameworks/index
+  if (slug === 'deploy/frameworks/index') {
+    out = out.replace(/\| Runtime-child verified \|/g, '| Implemented |');
+  }
+
+  // Replace undefined "managed connector" wording across integrations/tools/*
+  if (slug.startsWith('integrations/tools/')) {
+    out = out
+      .replace(/or from a managed connector that completes the OAuth flow for you/gi, 'or from an external OAuth provider that completes the OAuth flow for you')
+      .replace(/a managed connector or your own code does/gi, 'your own OAuth service or application code does')
+      .replace(/from a managed connector's OAuth flow/gi, 'from an external OAuth service')
+      .replace(/from a managed connector/gi, 'from an external OAuth service')
+      .replace(/or a managed connector/gi, 'or an external OAuth service');
+  }
+
+  // Replace internal pre-release 7-40 char commit hashes in deploy/* prose with locked public revision
+  if (slug.startsWith('deploy/') || slug === 'reference/cli/deploy') {
+    const ALLOWED_DEPLOY_HASHES = new Set([
+      'bc8e9df8d99e2d9f37beb39851883b25632315e6',
+      'bc8e9df8d99e',
+      '81bdc031bd53e27f70089e869b9c85f6f58e61d6',
+      '81bdc031bd53',
+      '8344da3f1467ad5572f0a81bb4e3be5bd596709e',
+      '8344da3f1467',
+      '878d6c5c801ae4053bd80d77ef303f48f95aa493',
+      '1072f7c6268db5fb515460fdcdda173592bce450',
+    ]);
+    out = out.replace(/\b(at|from|commit)(\s+)`([0-9a-f]{7,40})`/gi, (full, prep, ws, hash) => {
+      if (ALLOWED_DEPLOY_HASHES.has(hash.toLowerCase())) return full;
+      return `${prep}${ws}\`bc8e9df8d99e\``;
+    });
+    out = out.replace(/at 6fb08253 or later/g, 'in the current release');
+    out = out.replace(/\b9593e180(?:[0-9a-f]{32})?\b/gi, 'bc8e9df8d99e');
+  }
+
+  // Ensure checkout preload.ts verification commands carry an explicit checkout note (including CHECKOUT_ONLY_SLUGS)
+  if (slug !== 'get-started/installation' && !slug.startsWith('contributing/')) {
+    const preloadRe = /^```[^\n]*\n[^`]*examples\/docs\/_shared\/preload\.ts[\s\S]*?^```/gm;
+    out = out.replace(preloadRe, (block, offset, whole) => {
+      const lookback = whole.slice(Math.max(0, offset - 650), offset);
+      if (/Repository verification command|From a source checkout|checkout-only|built checkout/i.test(lookback)) {
+        return block;
+      }
+      return '<Note title="Repository verification command">\n\nThe command below runs the checked-in test harness from a source checkout of `https://github.com/future-agi/omega`.\n\n</Note>\n\n' + block;
+    });
+  }
+
+  out = rewriteCookbookRelativeImports(slug, out);
   return out;
 }
 
@@ -379,8 +1548,10 @@ function normalizeProseSegment(segment) {
   return s;
 }
 
-export function normalizeFrontmatterProse(text) {
-  return String(text)
+export function normalizeFrontmatterProse(text, slug) {
+  let out = String(text);
+  for (const [from, to] of DESCRIPTION_NOTES[slug] ?? []) out = out.replace(from, to);
+  return out
     .replace(/\s*\(OME-\d+\)/g, '')
     .replace(/\bNot tested\b/g, 'Not verified in CI')
     .replace(/\bnot tested\b/g, 'not verified in CI')

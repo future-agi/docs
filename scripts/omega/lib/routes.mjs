@@ -9,6 +9,8 @@
  * case (macOS file systems cannot hold both files).
  */
 
+import { dotRoute } from '../../../src/lib/dot-route.mjs';
+
 export const ROUTE_BASE = '/docs/omega';
 export const PAGES_DIR = 'src/pages/docs/omega';
 export const ASSETS_DIR = 'public/omega';
@@ -44,7 +46,7 @@ export function planRoutes(pages) {
     if (!/^[A-Za-z0-9][\w./-]*$/.test(file) || /(^|\/)[_.]/.test(file) || /[[\]]/.test(file)) {
       throw new Error(`page ${page.slug} maps to ${file}, which Astro would not serve as a page`);
     }
-    plan.set(page.slug, { route, href: route ? `${ROUTE_BASE}/${route}` : ROUTE_BASE, file });
+    plan.set(page.slug, { route, href: route ? dotRoute(`${ROUTE_BASE}/${route}`) : ROUTE_BASE, file });
   }
   const seen = new Map();
   for (const [slug, { href }] of plan) {

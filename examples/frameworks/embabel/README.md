@@ -31,7 +31,7 @@ python3 -m pytest tools/tests                    # needs pytest
 ```bash
 export FI_API_KEY=... FI_SECRET_KEY=...
 export FI_PROJECT_NAME=embabel-e2e               # the opt-in run uses embabel-e2e-optin
-# export FI_BASE_URL=http://localhost:4318       # self-hosted; default https://api.futureagi.com
+# export FI_TRACES_URL=http://localhost:4318     # self-hosted (overrides FI_BASE_URL); default https://api.futureagi.com
 export OPENAI_CUSTOM_BASE_URL=https://api.openai.com/v1   # any OpenAI-compatible endpoint, ending in /v1
 export OPENAI_CUSTOM_API_KEY=...
 export OPENAI_CUSTOM_MODELS=gpt-4.1-mini         # the first entry is the model the agent uses

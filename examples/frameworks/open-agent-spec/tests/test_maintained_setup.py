@@ -13,7 +13,7 @@ PAGE = EXAMPLE.parents[2] / "src/pages/docs/integrations/frameworks/open-agent-s
 def test_page_uses_released_privacy_api_without_copied_exporter():
     text = PAGE.read_text(encoding="utf-8")
     assert "TraceConfig(hide_error_details=True)" in text
-    assert '"fi-instrumentation-otel>=1.2.2"' in text
+    assert '"fi-instrumentation-otel>=1.5.0"' in text
     assert '"traceai-langchain>=0.2.1"' in text
     assert "ErrorDetailFilter" not in text
     assert "futureagi_tracing" not in text

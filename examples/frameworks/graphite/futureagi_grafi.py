@@ -7,7 +7,7 @@ tracer provider itself. ``create_tracer_provider`` does that:
 
 * the resource carries ``project_name`` (Future AGI files spans by it) and ``project_type``;
 * the OTLP/HTTP exporter carries ``X-Api-Key`` and ``X-Secret-Key``, sends no gzip, and
-  posts to ``<FI_BASE_URL>/tracer/v1/traces`` (traces only, no logs or metrics route);
+  posts to ``<FI_TRACES_URL or FI_BASE_URL>/tracer/v1/traces`` (traces only, no logs or metrics route);
 * ``GrafiExporter`` maps Graphite's own attribute names to the ones Future AGI reads
   (``oi_span_type`` -> ``fi.span.kind``, ``input`` -> ``input.value``, ``output`` ->
   ``output.value``, ``conversation_id`` -> ``session.id``, ``user_id`` -> ``user.id``),

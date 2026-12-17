@@ -10,6 +10,7 @@
 // Each entry: { url, title, type: guide|cookbook|tutorial|how-to, how, evidence }.
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { dotRoute } from '../../../src/lib/dot-route.mjs';
 
 export const SIDECAR = 'usages.json';
 const CAP = 50;
@@ -36,7 +37,7 @@ export function scanPages(repoRoot) {
     const fm = front(text);
     if (/^unlisted:\s*true\s*$/m.test(fm)) continue;
     let url = '/docs/' + relative(pagesDir, f).split('\\').join('/').replace(/\.mdx?$/, '').replace(/(^|\/)index$/, '');
-    url = url.replace(/\/$/, '');
+    url = dotRoute(url.replace(/\/$/, ''));
     const imports = new Set();
     const words = new Set();
     const commands = new Set();

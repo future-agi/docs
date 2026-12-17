@@ -1,4 +1,4 @@
-// Text the published reference must never carry (OME-2569). A shard generated
+// Text the published reference must never carry. A shard generated
 // from a non-public Omega commit once documented a constant that posed as
 // another vendor's first-party CLI on a subscription sign-in path, with the
 // identity string as its value and a doc comment calling it a terms-of-service
@@ -16,6 +16,7 @@ export const DENIED_TEXT = [
   { id: 'claude-code-system-identity', re: /You are Claude Code\b/i },
   { id: 'impersonation-wording', re: /\bimpersonat(?:e|es|ed|ing|ion)\b[^.]{0,40}\b(?:first-party|Claude|Anthropic)\b|\bimpersonation system (?:block|prompt)\b/i },
   { id: 'tos-gray-area', re: /\bToS gray area\b|\bterms[- ]of[- ]service gray area\b/i },
+  { id: 'claude-pro-max-oauth', re: /\banthropic-oauth\b|Claude\s*\(\s*Pro\s*\/\s*Max\s*\)|Claude\s+Pro\s*(?:\/|&|and|or)\s*Max|Continue to Claude Sign-In/i },
 ];
 
 /**

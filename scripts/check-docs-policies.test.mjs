@@ -110,6 +110,31 @@ test('lintDocsPolicies validates fagi CLI code fences against published 0.3.1 co
   });
 });
 
+test('lintDocsPolicies checks fagi commands in prose inline code, not only code fences', () => {
+  withTempDocs({
+    // Phantom and upcoming commands presented as available in prose.
+    'src/pages/docs/product/bad.mdx': 'Deploy any agent with `fagi deploy detect .`.\nRotate keys with `fagi agents secrets set`.\n',
+    // A notice further down the page does not cover an earlier mention.
+    'src/pages/docs/cli/late-notice.mdx': 'Plan with `fagi settings plan`.\n\nUpcoming CLI release (not in published 0.3.1): settings.\n',
+    // Allowed: published commands, a notice above the mention, or a same-line upcoming / not-part-of note.
+    'src/pages/docs/cli/ok.mdx': [
+      'Run `fagi sim run` and `fagi eval suite`.',
+      'Upcoming CLI release (not in published `@future-agi/cli` 0.3.1): settings as code.',
+      'Then run `fagi settings plan --exit-code`.',
+    ].join('\n'),
+    'src/pages/docs/cli/same-line.mdx': 'Use `fagi agents push` (upcoming CLI release). `fagi deploy` is not part of `fagi`.\nPlain prose fagi deploy is not code.\n',
+  }, (dir) => {
+    const violations = lintDocsPolicies(dir);
+    const got = violations.map((v) => `${v.file}:${v.line}:${v.message.split('`')[1]}`).sort();
+    assert.deepEqual(got, [
+      'src/pages/docs/cli/late-notice.mdx:1:fagi settings',
+      'src/pages/docs/product/bad.mdx:1:fagi deploy',
+      'src/pages/docs/product/bad.mdx:2:fagi agents',
+    ]);
+    assert.ok(violations.every((v) => v.rule === 'unverified-fagi-cli-command'));
+  });
+});
+
 test('lintDocsPolicies catches retired cookbook labels, stale SDK metric counts, and removed MCP tools', () => {
   withTempDocs({
     'src/pages/docs/cookbook/sample.mdx': 'Endpoint: https://app.futureagi.com:50051\nOpen Prototype → Experiment_RAG.\n',
@@ -220,4 +245,160 @@ test('self-hosting docs describe the current environment terminology and safe pr
   assert.match(system, /--org <ORGANIZATION_ID>/);
   assert.doesNotMatch(system, /--org-id/);
   assert.doesNotMatch(users, /NO_STARTUP_DB_MUTATIONS=false.*manage\.py shell/);
+});
+
+test('rejects Claude Pro/Max OAuth pooling and internal ticket IDs in public docs', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-policy-oauth-'));
+  try {
+    const file = path.join(dir, 'src/pages/docs/command-center/features/connected-accounts.mdx');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const synthId = ['OME', '9999'].join('-');
+    fs.writeFileSync(file, `Use anthropic-oauth for Claude Pro & Max (${synthId}).
+`);
+    const violations = lintDocsPolicies(dir);
+    assert.ok(violations.some((v) => v.rule === 'no-claude-oauth'));
+    assert.ok(violations.some((v) => v.rule === 'no-internal-ids'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('blocks Claude Pro/Max OAuth wording in src/data/reference JSON and internal IDs in docs', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-policy-ref-'));
+  try {
+    const refDir = path.join(tmp, 'src/data/reference/cli');
+    const docsDir = path.join(tmp, 'src/pages/docs/omega/memory');
+    fs.mkdirSync(refDir, { recursive: true });
+    fs.mkdirSync(docsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(refDir, 'omega.json'),
+      JSON.stringify({ symbols: [{ id: 'cli:omega/login', doc: { markdown: 'OAuth sign-in for Anthropic Claude Pro/Max' } }] }, null, 2),
+    );
+    fs.writeFileSync(
+      path.join(docsDir, 'sample.mdx'),
+      'See OME-1234, NEW_WALL, and Meta-W-OPS for details.\n',
+    );
+    const violations = lintDocsPolicies(tmp);
+    assert.ok(violations.some((v) => v.rule === 'no-claude-oauth-reference-data'), 'expected no-claude-oauth-reference-data');
+    assert.ok(violations.some((v) => v.rule === 'no-internal-ids'), 'expected no-internal-ids');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('lintDocsPolicies fails on bare TrajectDB vs ClickHouse tail-ratio headlines (OME-1675)', () => {
+  withTempDocs({
+    'src/pages/docs/omega/memory/benchmarks.mdx': [
+      '**138.6× faster cold P95 than ClickHouse** (TrajectDB v1.12.0).',
+      'TrajectDB is `207.2×` faster than ClickHouse.',
+      'Cold GCS summary P95 for TrajectDB is 616.0 ms.',
+      'TrajectDB is 4.8× faster than DuckDB.',
+      'TrajectDB is 4.8x faster than DuckDB v2.0.1.',
+      'The 138.6x (needle) tail ratio on TrajectDB v1.12.0.',
+      '| NVMe rings | accelerate cold object-store P95 from `431.3 ms` (`616.0 ms` raw run-level summary P95) |',
+    ].join('\n'),
+  }, (dir) => {
+    const rules = lintDocsPolicies(dir).map((v) => `${v.line}:${v.rule}`);
+    assert.deepEqual(rules, [
+      '1:trajectdb-needle-tail-headline',
+      '2:trajectdb-needle-tail-headline',
+      '2:unlabelled-competitor-multiplier',
+      '3:trajectdb-superseded-cold-gcs-p95',
+      '4:unlabelled-competitor-multiplier',
+      '5:unlabelled-competitor-multiplier',
+      '6:trajectdb-needle-tail-headline',
+      '7:trajectdb-superseded-cold-gcs-p95',
+    ]);
+  });
+});
+
+test('lintDocsPolicies allows labelled TrajectDB benchmark claims (OME-1675)', () => {
+  withTempDocs({
+    'src/pages/docs/omega/guides/trajectdb.mdx': [
+      '| Hot SSD, measured on `v1.4.0` | **`1.94×` median per-query speedup** vs unreleased ClickHouse master `26.12.1.1499` |',
+      'Measured on TrajectDB `v1.4.0`: the aggregate `138.6×` tail ratio is driven solely by needle queries `A5` and `A6`.',
+      '**`1.24×` faster post-ingest first-run P50** vs DuckDB `2.0.1` measured on `v1.12.0`.',
+      'Cold GCS per-query-median P95 is 431.3 ms.',
+    ].join('\n'),
+  }, (dir) => {
+    assert.deepEqual(lintDocsPolicies(dir), []);
+  });
+});
+
+test('self-hosting rollout admission passes --cohort staff and avoids nonexistent Settings UUID claim', () => {
+  const system = fs.readFileSync('src/pages/docs/self-hosting/configuration/system.mdx', 'utf8');
+  assert.match(system, /omega_rollout allow console[\s\S]*--cohort staff/);
+  assert.match(system, /studio_tab/);
+  assert.doesNotMatch(system, /Settings → Organization/);
+});
+
+test('retired eval package installs fail outside the deprecations page, migration guides and release notes (OME-2164)', () => {
+  withTempDocs({
+    'src/pages/docs/evaluation/builtin/sample.mdx': [
+      'pip install ai-evaluation',
+      "python -m pip install -U 'agent-opt'",
+      'pip install agent-simulate==0.1.3',
+      'import { evaluate } from "@future-agi/ai-evaluation";',
+      'python -m pip uninstall -y ai-evaluation',
+      'python -m pip install agent-learning-kit==0.3.8',
+      'import { evaluate } from "@future-agi/agent-learning-kit";',
+    ].join('\n'),
+    'src/pages/docs/deprecations.mdx': 'Migrate from `pip install agent-opt` to Agent Learning Kit.\n',
+    'src/pages/docs/agent-learning-kit/migrate.mdx': 'npm uninstall @future-agi/ai-evaluation\n',
+    'src/pages/docs/epoch/migrate-from-optimization.mdx': 'Code that ran pip install agent-opt keeps working.\n',
+    'src/pages/docs/release-notes.mdx': 'pip install ai-evaluation shipped 1.1.0.\n',
+  }, (dir) => {
+    const violations = lintDocsPolicies(dir);
+    assert.deepEqual(
+      violations.map((v) => `${v.file}:${v.line}:${v.rule}`),
+      [1, 2, 3, 4].map((n) => `src/pages/docs/evaluation/builtin/sample.mdx:${n}:retired-eval-package`),
+    );
+  });
+});
+
+test('billing formulas with a markup variable fail; gateway 0% markup copy passes (OME-2164)', () => {
+  withTempDocs({
+    'src/pages/docs/falcon-ai/sample.mdx': [
+      'Billed as (`(actual_cost_usd * markup) / $0.01`).',
+      'credits = markup * cost',
+      'cost = actual_cost_usd*markup',
+      'AI Gateway: **`0%` markup** (BYOK & Managed).',
+      'Falcon AI is billed in AI credits from the model cost of each turn.',
+      'Set the *markup* value only on the gateway.',
+      'Gateway model credits: *0% markup* (BYOK).',
+      'No **markup** on BYOK.',
+    ].join('\n'),
+  }, (dir) => {
+    const violations = lintDocsPolicies(dir);
+    assert.deepEqual(violations.map((v) => `${v.line}:${v.rule}`), ['1:public-markup-formula', '2:public-markup-formula', '3:public-markup-formula']);
+  });
+});
+
+test('the legacy Simulate notice says Simulate was removed and points to RL environments and Epoch (OME-2164)', async () => {
+  const notice = await import('../src/lib/simulate-deprecation.mjs');
+  assert.equal(notice.SIMULATE_DEPRECATION_TITLE, 'Legacy: Simulate was removed');
+  for (const text of [notice.simulateDeprecationHtml(), notice.simulateDeprecationMarkdown()]) {
+    assert.doesNotMatch(text, /no earlier than|will be removed|are deprecated/i);
+    assert.match(text, /\/docs\/environments\b/);
+    assert.match(text, /\/docs\/epoch\b/);
+  }
+});
+
+test('retired OME-2164 URLs redirect in one hop to a page that exists', () => {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const raw = fs.readFileSync(path.join(root, 'src/lib/redirects.ts'), 'utf8');
+  const redirects = new Map([...raw.matchAll(/["']([^"']+)["']:\s*["']([^"']+)["']/g)].map(([, from, to]) => [from, to]));
+  const expected = {
+    '/docs/cookbook/environments/rl-trainer-ors': '/docs/environments/quickstart',
+    '/docs/cookbook/environments/browser-cua-agent': '/docs/environments/quickstart',
+    '/docs/cookbook/case-studies/kestrel-logistics-rl-policy-training': '/docs/environments/quickstart',
+    '/cookbook/ai-evaluation/overview': '/docs/agent-learning-kit',
+  };
+  const pageExists = (route) => ['.mdx', '/index.mdx'].some((suffix) => fs.existsSync(path.join(root, `src/pages${route}${suffix}`)));
+  for (const [from, to] of Object.entries(expected)) {
+    assert.equal(redirects.get(from), to, from);
+    assert.equal(redirects.has(to), false, `${to} must not redirect again`);
+    assert.ok(pageExists(to), `${to} must be a page`);
+    if (from.startsWith('/docs/')) assert.equal(pageExists(from), false, `${from} must be retired`);
+  }
 });

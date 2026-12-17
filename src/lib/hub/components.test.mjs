@@ -178,20 +178,20 @@ test('with no public repository /hub lists all 27 entries with their manifest wo
   assert.deepEqual(catalogueCards(html), catalogue.entries.map((e) => e.id));
   for (const entry of catalogue.entries) {
     const card = html.slice(html.indexOf(`id="${entry.id}" data-catalogue`), html.indexOf('</li>', html.indexOf(`id="${entry.id}" data-catalogue`)));
-    assert.match(card, /<span>Source: Coming soon<\/span>/, `${entry.id}: source placeholder`);
+    assert.match(card, /<span>source link not available<\/span>/, `${entry.id}: source placeholder`);
     assert.doesNotMatch(card, /<a\b|href=|target=|rel=|opens in a new tab/, `${entry.id}: no source link`);
     assert.ok(card.includes('<div class="hub-card-link">'), `${entry.id}: non-interactive card`);
     assert.ok(card.includes(escapeHtml(entry.title)), `${entry.id}: title`);
     assert.ok(card.includes(escapeHtml(entry.tagline)), `${entry.id}: tagline`);
-    assert.match(card, /Open in Future AGI<span class="sr-only">:<\/span><\/span> <span class="hub-pill is-warn">Coming soon<\/span>/, `${entry.id}: Coming soon`);
+    assert.match(card, /Open in Future AGI<span class="sr-only">:<\/span><\/span> <span class="hub-pill is-warn">Not available in this deployment<\/span>/, `${entry.id}: Coming soon`);
     assert.doesNotMatch(card, /class="hub-num"|hub-tier|installs in the last|> likes</, `${entry.id}: no registry facts`);
   }
   assert.ok(html.includes('In the omega repository'));
-  assert.ok(html.includes('<code>hub/</code> folder of the omega repository (<span>Source: Coming soon</span>)'));
-  assert.equal(html.split('Source: Coming soon').length - 1, catalogue.entries.length + 1);
+  assert.ok(html.includes('<code>hub/</code> folder of the omega repository (<span>source link not available</span>)'));
+  assert.equal(html.split('source link not available').length - 1, catalogue.entries.length + 1);
   assert.doesNotMatch(html, /github\.com\/future-agi\/omega|\/tree\/|and links to its source/);
   assert.ok(!html.includes(catalogue.commit.slice(0, 8)));
-  assert.ok(html.includes('The Omega Hub registry is Coming soon.'));
+  assert.ok(html.includes('Publishing to the Omega Hub registry is not available in this deployment.'));
   // The review sentence describes registry listings, so a page with none does not say it.
   assert.ok(!html.includes('approved by a Future AGI maintainer before it is listed'));
   for (const hiding of [/not connected/i, /sample data/i, /staged rollout/i, /early access/i]) assert.doesNotMatch(html, hiding);
@@ -214,7 +214,7 @@ test('a configured public repository links every catalogue card and the hub fold
       assert.ok(section.includes(escapeHtml(entry.tagline)));
     }
     assert.match(section, /View source<span class="sr-only"> \(opens in a new tab\)<\/span>/);
-    assert.doesNotMatch(section, /Source: Coming soon|github\.com\/future-agi\/omega|\/tree\/[a-f0-9]{7,40}\//);
+    assert.doesNotMatch(section, /source link not available|github\.com\/future-agi\/omega|\/tree\/[a-f0-9]{7,40}\//);
     assert.ok(!section.includes(catalogue.commit.slice(0, 8)));
   }
 });
@@ -223,7 +223,7 @@ test('an unset repository also keeps source links out of a connected catalogue',
   setPublicRepoUrl(t, undefined);
   const html = await renderHub('../../pages/hub/index.astro', {}, data());
   const section = html.match(/<section class="hub-catalogue"[\s\S]*?<\/section>/)[0];
-  assert.equal(section.split('Source: Coming soon').length - 1, catalogueCards(section).length + 1);
+  assert.equal(section.split('source link not available').length - 1, catalogueCards(section).length + 1);
   assert.doesNotMatch(section, /<a\b|href=|opens in a new tab/);
 });
 
@@ -237,7 +237,7 @@ test('with registry data /hub keeps the registry listing and adds only the repos
   assert.ok(expected.length < catalogue.entries.length && !expected.includes('first-agent'));
   assert.deepEqual(catalogueCards(html), expected);
   assert.ok(html.includes('More in the omega repository')); assert.ok(html.includes('with no listing in this registry'));
-  assert.ok(!html.includes('The Omega Hub registry is Coming soon.'));
+  assert.ok(!html.includes('Publishing to the Omega Hub registry is not available in this deployment.'));
   const all = { ...snapshot, entries: [], tombstones: [], redirects: catalogue.entries.map((e) => ({ from: `future-agi/${e.id}`, to: 'future-agi/first-agent' })) };
   const none = await renderHub('../../pages/hub/index.astro', {}, data(all));
   assert.deepEqual(catalogueCards(none), []); assert.ok(!none.includes('More in the omega repository'));
@@ -246,20 +246,20 @@ test('with registry data /hub keeps the registry listing and adds only the repos
 test('registry-only pages say the registry is Coming soon and point to /hub when the build has no registry data', async () => {
   for (const page of ['../../pages/hub/submit.astro', '../../pages/hub/publishers/index.astro']) {
     const html = await renderHub(page, {}, absentData);
-    assert.match(html, /The Omega Hub registry <span class="hub-pill is-warn">Coming soon<\/span>/, page);
+    assert.match(html, /The Omega Hub registry is not available in this deployment/, page);
     assert.ok(html.includes('href="/hub"'), page);
     assert.doesNotMatch(html, /not connected|OMEGA_HUB_REGISTRY|fetch-registry/i, page);
   }
 });
 
-const SOON = /<span class="hub-pill is-warn">Coming soon<\/span>/g;
+const SOON = /<span class="hub-pill is-warn">Not available in this deployment<\/span>/g;
 const soonCount = (html) => (html.match(SOON) ?? []).length;
 
 test('Hub hero publishing and publisher actions are Coming soon without a registry, and links with one', async () => {
   const hero = (html) => html.match(/<section class="hub-hero">([\s\S]*?)<\/section>/)[1];
   const absent = hero(await renderHub('../../pages/hub/index.astro', {}, absentData));
   for (const label of ['Publish yours', 'Publishers']) {
-    assert.ok(absent.includes(`<span class="hub-soon">${label} <span class="hub-pill is-warn">Coming soon</span></span>`), label);
+    assert.ok(absent.includes(`<span class="hub-soon">${label} <span class="hub-pill is-warn">Not available in this deployment</span></span>`), label);
   }
   assert.equal(soonCount(absent), 2);
   assert.doesNotMatch(absent, /href="\/hub\/(?:submit|publishers)"/);
@@ -275,28 +275,28 @@ test('Hub hero publishing and publisher actions are Coming soon without a regist
 
 test('publishers lead describes approved listings only with a connected registry', async () => {
   const absent = await renderHub('../../pages/hub/publishers/index.astro', {}, absentData);
-  assert.ok(absent.includes('<p class="hub-lead">Publisher profiles need the Omega Hub registry, which is Coming soon.</p>'));
+  assert.ok(absent.includes('<p class="hub-lead">Publisher profiles need the Omega Hub registry, which is not available in this deployment.</p>'));
   assert.doesNotMatch(absent, /Everyone with an entry on the Hub|Every version they list was approved/);
   const connected = await renderHub('../../pages/hub/publishers/index.astro', {}, data());
   assert.ok(connected.includes('<p class="hub-lead">Everyone with an entry on the Hub, most installed first. Every version they list was approved by a Future AGI maintainer.</p>'));
-  assert.doesNotMatch(connected, /Coming soon/);
+  assert.doesNotMatch(connected, /not available in this deployment/i);
 });
 
-test('submit description and lead say publishing is Coming soon until rules are available', async () => {
+test('submit description and lead say publishing is not available in this deployment until rules are available', async () => {
   const description = (html) => html.match(/data-description="([^"]*)"/)[1];
   const lead = (html) => html.match(/<p class="hub-lead">([\s\S]*?)<\/p>/)[1];
   for (const d of [absentData, { ...data(), rules: null }]) {
     const html = await renderHub('../../pages/hub/submit.astro', {}, d);
     for (const text of [description(html), lead(html)]) {
-      assert.match(text, /^Publishing to the Omega Hub is Coming soon\. When it opens, every upload goes through automated checks and a Future AGI maintainer/);
+      assert.equal(text, 'Publishing to the Omega Hub is not available in this deployment.');
     }
     assert.doesNotMatch(html, /How publishing to the Omega Hub works|Nothing is listed until a person approves it|class="hub-pipeline"/);
   }
   const connected = await renderHub('../../pages/hub/submit.astro', {}, data());
   assert.match(description(connected), /^How publishing to the Omega Hub works: automated checks, then a Future AGI maintainer/);
   assert.match(lead(connected), /^Nothing is listed until a person approves it\. Every upload, and every new version, goes through automated checks and then a Future AGI maintainer/);
-  assert.doesNotMatch(description(connected), /Coming soon/);
-  assert.doesNotMatch(lead(connected), /Coming soon/);
+  assert.doesNotMatch(description(connected), /not available in this deployment/i);
+  assert.doesNotMatch(lead(connected), /not available in this deployment/i);
 });
 
 test('app actions link when the registry names its Future AGI app, and say Coming soon when it does not', async () => {
@@ -306,20 +306,20 @@ test('app actions link when the registry names its Future AGI app, and say Comin
   assert.equal(soonCount(withApp), 0, 'a registry that names its app shows no Coming soon');
   const registry = { ...snapshot }; delete registry.app;
   const html = await component('EntryView', { entry: entry(), detail: null, registry, rules: rulesView(snapshot.rules), discord: 'https://discord.example' });
-  assert.match(html, /Like on Future AGI <span class="hub-pill is-warn">Coming soon<\/span>/);
-  assert.match(html, /Open in Future AGI <span class="hub-pill is-warn">Coming soon<\/span>/);
-  assert.match(html, /Report in Future AGI <span class="hub-pill is-warn">Coming soon<\/span>/);
+  assert.match(html, /Like on Future AGI <span class="hub-pill is-warn">Not available in this deployment<\/span>/);
+  assert.match(html, /Open in Future AGI <span class="hub-pill is-warn">Not available in this deployment<\/span>/);
+  assert.match(html, /Report in Future AGI <span class="hub-pill is-warn">Not available in this deployment<\/span>/);
   assert.doesNotMatch(html, /app\.example\.com/, 'no link into an app the registry does not name');
   assert.equal(soonCount(html), 3);
   const e = entry(); e.latest.capabilities.cli = false;
   const noCli = await component('UseThis', { entry: e, manifest: {}, appUrl: null, registryUrl: snapshot.registry });
-  assert.match(noCli, /Opening it in Future AGI: <span class="hub-pill is-warn">Coming soon<\/span>/);
+  assert.match(noCli, /Opening it in Future AGI: <span class="hub-pill is-warn">Not available in this deployment<\/span>/);
   const submitWith = await renderHub('../../pages/hub/submit.astro', {}, data());
   assert.match(submitWith, /href="https:\/\/app\.example\.com\/dashboard\/hub\/settings"/); assert.match(submitWith, /href="https:\/\/app\.example\.com\/dashboard\/hub\/publish"/);
   assert.equal(soonCount(submitWith), 0);
   const submit = await renderHub('../../pages/hub/submit.astro', {}, data(registry));
   assert.doesNotMatch(submit, /app\.example\.com/);
-  for (const part of ['Upload in Future AGI: ', 'Hub settings of Future AGI ', 'Publish page in Future AGI ', 'you sign in first) ']) assert.ok(submit.includes(`${part}<span class="hub-pill is-warn">Coming soon</span>`), part);
+  for (const part of ['Upload in Future AGI: ', 'Hub settings of Future AGI ', 'Publish page in Future AGI ', 'you sign in first) ']) assert.ok(submit.includes(`${part}<span class="hub-pill is-warn">Not available in this deployment</span>`), part);
   assert.equal(soonCount(submit), 4);
 });
 
