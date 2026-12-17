@@ -1,0 +1,81 @@
+---
+title: "Trace local Hugging Face Transformers pipelines"
+description: "Trace local Hugging Face Transformers pipeline inference in Future AGI using traceAI-transformers: setup, supported pipelines, content capture and privacy."
+---
+
+`traceAI-transformers` traces Hugging Face Transformers pipelines that run in your own process: text generation, feature extraction and, on Transformers 4.x, text-to-text, summarization, translation and extractive question answering. Each pipeline call becomes one span.
+
+The package is for local inference. Calls to a remote model through the Hugging Face `InferenceClient` are traced by a separate package, `traceAI-huggingface`; the two can run together.
+
+## Install
+
+Use Python 3.10–3.13 and Transformers 4.42 up to, but not including, 6. Transformers 5 needs Python 3.11 or later. Pipelines must use PyTorch; install the PyTorch build that matches your CPU or GPU.
+
+```bash
+pip install traceAI-transformers==0.1.0 torch
+```
+
+## Set environment variables
+
+```bash
+export FI_API_KEY="your-futureagi-api-key"
+export FI_SECRET_KEY="your-futureagi-secret-key"
+```
+
+For a self-hosted Future AGI installation, also set `FI_BASE_URL` to your collector origin.
+
+## Trace a text-generation pipeline
+
+Instrument before you call the pipeline. The first run downloads the model from the Hugging Face Hub.
+
+```python
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_transformers import TransformersInstrumentor
+from transformers import pipeline
+
+trace_provider = register(project_type=ProjectType.OBSERVE, project_name="local-transformers")
+TransformersInstrumentor().instrument(tracer_provider=trace_provider)
+
+generate = pipeline("text-generation", model="HuggingFaceTB/SmolLM2-135M-Instruct", device=-1)
+result = generate(
+    [{"role": "user", "content": "Explain what a tokenizer does in one sentence."}],
+    max_new_tokens=32,
+    do_sample=False,
+)
+print(result[0]["generated_text"][-1]["content"])
+trace_provider.force_flush()
+```
+
+## View the trace
+
+In Future AGI, open **Observe**, select `local-transformers`, and open the latest trace. The `transformers.text-generation` span shows the task, the model architecture (for this model, `llama`), timing and status.
+
+## What is captured
+
+| Pipeline | Span | Kind | Transformers |
+| --- | --- | --- | --- |
+| Text generation, including chat, batches and streamers | `transformers.text-generation` | `LLM` | 4.42–5.x |
+| Feature extraction, including tensor results | `transformers.feature-extraction` | `EMBEDDING` | 4.42–5.x |
+| Text-to-text generation, summarization and translation | `transformers.text2text-generation`, `transformers.summarization`, `transformers.translation` | `LLM` | 4.x only |
+| Extractive question answering | `transformers.question-answering` | `CHAIN` | 4.x only |
+
+Each span records `gen_ai.provider.name` = `huggingface`, `transformers.task`, the operation, and the model architecture (the model config's `model_type`) as `gen_ai.request.model`. Model paths, generation parameters, embedding vectors and token-usage estimates are not collected. Errors set the span status to `ERROR`.
+
+Transformers 5 removed the text-to-text, summarization, translation and extractive question-answering pipelines; use a text-generation chat model on 5.x. Direct `model.generate()` calls, other tasks, TensorFlow pipelines and model loading are not traced.
+
+- **Generators and datasets.** Calls over a generator or dataset stay lazy. Each traversal gets one span that starts when the first result is requested and ends when the results run out, on an error, or on an explicit `close()` of the iterator. Close partially consumed iterators so their spans end promptly.
+- **Streamers.** A streamer's span ends when pipeline inference returns, whenever you consume the queued tokens.
+- **Worker processes.** `DataLoader` worker processes do not inherit the tracer provider; inference inside a worker is not traced by the parent's instrumentor.
+
+## Content and privacy
+
+By default, only the task, model architecture, timing, status and error information are recorded: no prompts and no outputs. To add input and output previews, limited to 4,096 characters each, pass `capture_content=True` to `instrument()`. Choose this on the first `instrument()` call, or call `uninstrument()` before changing it.
+
+The standard traceAI `TraceConfig` settings override content capture. `FI_HIDE_INPUTS=true` also removes output previews, because a pipeline's output can contain the original prompt or conversation. Error details can contain inputs even when content capture is off; set `FI_HIDE_ERROR_DETAILS=true` to leave out exception messages, stack traces and error descriptions.
+
+## Troubleshooting
+
+- **No span.** Only the pipelines in the table are traced. Call `TransformersInstrumentor().instrument(...)` before calling the pipeline.
+- **No prompt or output on the span.** Content capture is off by default; pass `capture_content=True`.
+- **No traces in Future AGI.** Check both Future AGI keys and call `trace_provider.force_flush()` before a short script exits. See [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing).

@@ -1,0 +1,187 @@
+---
+title: "Realtime & streaming speech"
+description: "Connect server-side WebSocket speech clients through Agent Command Center using Deepgram and Cartesia streaming speech relays"
+---
+
+Agent Command Center relays Deepgram and Cartesia's native streaming WebSocket speech protocols under `/deepgram/*` and `/cartesia/*`. Server-side vendor SDKs point their base URL at your gateway and authenticate with a gateway key, while the gateway dials upstream using the gateway's operator credentials configured in `config.yaml`, relays frames unchanged, runs supported realtime guardrails, and meters usage when the session closes.
+
+The generic `GET /v1/realtime` route is also registered on the router, but currently returns HTTP `501` (`realtime_not_supported`) without upgrading to a WebSocket. Use a vendor speech route below for live streaming audio.
+
+---
+
+## Endpoints
+
+| Method | Path | Vendor / Protocol | Kind |
+|---|---|---|---|
+| GET | `/deepgram/v1/listen` | Deepgram WebSocket API | Streaming speech-to-text (STT) |
+| GET | `/deepgram/v1/speak` | Deepgram WebSocket API | Streaming text-to-speech (TTS) |
+| GET | `/cartesia/tts/websocket` | Cartesia WebSocket API | Streaming text-to-speech (TTS) |
+| GET | `/cartesia/stt/websocket` | Cartesia WebSocket API | Streaming speech-to-text (STT) |
+| GET | `/cartesia/stt/turns/websocket` | Cartesia WebSocket API | Turn-based streaming STT |
+| GET | `/v1/realtime` | Generic realtime route | Returns HTTP `501` (`realtime_not_supported`) |
+
+---
+
+## Streaming speech relays (Deepgram & Cartesia)
+
+### Access requirements and authentication
+
+Streaming speech relays always connect upstream using gateway-level operator credentials (`providers.deepgram` or `providers.cartesia` in `config.yaml`), not per-organization BYOK provider credentials.
+
+<Warning>
+On multi-tenant gateways with key authentication enabled, standard customer virtual keys (`byok` and `managed`) cannot open streaming speech relays and are rejected with HTTP `403` (`"<vendor> is relayed with the platform's credentials, which this API key cannot use"`). Speech relays are callable on self-hosted gateways (using `internal` keys, license-authorized deployments, or auth disabled) or with platform-provisioned speech keys carrying the platform-reserved `auth_platform_speech` marker.
+</Warning>
+
+Where permitted, speech relays accept your gateway key in the same place the vendor SDK normally sends its API key:
+
+- `Authorization: Bearer sk-agentcc-...`
+- `Authorization: Token sk-agentcc-...` (Deepgram style)
+- `X-API-Key: sk-agentcc-...` (Cartesia style)
+- `api_key` query parameter (stripped before forwarding upstream)
+
+For Cartesia, the gateway forwards the `Cartesia-Version` protocol header upstream unchanged.
+
+<Warning>
+Speech relays (`/deepgram/*` and `/cartesia/*`) are for **server-side clients only**. Any WebSocket upgrade carrying a browser `Origin` header is rejected with HTTP `403` (`speech relay is for server-side clients; browser origins are refused`) to prevent gateway keys from being embedded in browser code. Non-WebSocket HTTP requests return HTTP `400` (`websocket_required`).
+</Warning>
+
+### Required transcription query parameters
+
+Transcription relays (`/deepgram/v1/listen`, `/cartesia/stt/websocket`, and `/cartesia/stt/turns/websocket`) meter usage from raw audio bytes and require query parameters declaring the audio format:
+
+| Query parameter | Requirement | Accepted values |
+|---|---|---|
+| `encoding` | Required | `linear16`, `pcm_s16le`, `linear32`, `pcm_s32le`, `pcm_f32le`, `mulaw`, `alaw`, `pcm_mulaw`, `pcm_alaw` |
+| `sample_rate` | Required | Positive integer sample rate in Hz (for example, `16000`) |
+| `channels` | Optional | Positive integer channel count (defaults to `1`) |
+
+Requests missing a supported `encoding` or valid `sample_rate` (or passing `channels <= 0`) fail before dialing upstream with HTTP `400` (`code: "unmeterable_audio"`).
+
+### Session limits and metering
+
+| Setting | Value |
+|---|---|
+| Upstream dial timeout | `10s` |
+| Idle timeout | `10m` (accommodates pooled synthesis connections) |
+| Maximum session duration | `2h` |
+| Ping interval / Pong timeout | `30s` / `10s` |
+| Maximum WebSocket message size | `16 MB` |
+
+Usage is recorded when the WebSocket session closes, measured in audio seconds (`audio_seconds`) for transcription and text characters (`input_characters`) for synthesis.
+
+### Guardrails on streaming speech
+
+Per-key guardrail policies (see [Key guardrail policies](/docs/command-center/features/guardrail-policies)) and organization guardrails bind to streaming speech sessions where text is readable:
+
+- **Synthesis routes** (`/deepgram/v1/speak`, `/cartesia/tts/websocket`): Pre-stage checks inspect outgoing client text before it is sent to the vendor
+- **Transcription routes** (`/deepgram/v1/listen`, `/cartesia/stt/websocket`): Post-stage checks inspect returned transcripts before forwarding them to the client
+- **Turn-based transcription** (`/cartesia/stt/turns/websocket`): No transcript parser is enabled yet, so neither direction inspects text
+
+If blocking guardrails are configured on an unsupported direction (pre-stage on transcription, post-stage on synthesis, or post-stage on `/cartesia/stt/turns/websocket`), the handshake is rejected with HTTP `403` (`type: "guardrail_error"`, `code: "realtime_guardrail_unsupported"`).
+
+If a connection attempt arrives while organization guardrails are reloading, the gateway returns HTTP `503` (`type: "guardrail_error"`, `code: "guardrail_config_updating"`, `Retry-After: 1`). If an active guardrail update changes the bound rules for an already-open speech session, the gateway closes the WebSocket on the next message with close code `1008` and reason `guardrail_unavailable` so the client can reconnect under the new policy.
+
+### Connecting a speech client
+
+The examples below assume a self-hosted gateway configured with `providers.deepgram` or `providers.cartesia` and an `internal` gateway key (or auth disabled):
+
+<CodeGroup titles={["Python", "TypeScript", "cURL"]}>
+
+```python Python
+import asyncio
+import websockets
+
+async def connect_deepgram_listen():
+    uri = "wss://your-gateway.example.com/deepgram/v1/listen?model=nova-3&encoding=linear16&sample_rate=16000"
+    headers = {"Authorization": "Token sk-agentcc-your-internal-key"}
+    async with websockets.connect(uri, additional_headers=headers) as ws:
+        # Send raw linear16 PCM audio frames with await ws.send(pcm_bytes)
+        msg = await ws.recv()
+        print(msg)
+
+asyncio.run(connect_deepgram_listen())
+```
+
+```typescript TypeScript
+import WebSocket from "ws";
+
+const ws = new WebSocket(
+  "wss://your-gateway.example.com/cartesia/tts/websocket",
+  {
+    headers: {
+      "X-API-Key": "sk-agentcc-your-internal-key",
+      "Cartesia-Version": "2025-04-16",
+    },
+  },
+);
+
+ws.on("open", () => {
+  console.log("Connected to Cartesia TTS relay");
+});
+```
+
+```bash cURL
+# Verify endpoint responds with 400 websocket_required over plain HTTP
+curl -i "https://your-gateway.example.com/deepgram/v1/listen?model=nova-3&encoding=linear16&sample_rate=16000" \
+  -H "Authorization: Token sk-agentcc-your-internal-key"
+```
+
+</CodeGroup>
+
+### Self-hosted provider configuration
+
+Register `deepgram` (`api_format: "deepgram"`) or `cartesia` (`api_format: "cartesia"`) in `config.yaml`:
+
+```yaml
+providers:
+  deepgram:
+    base_url: "https://api.deepgram.com"
+    api_format: "deepgram"
+    api_key: "${DEEPGRAM_API_KEY}"
+    auto_discover: false
+  cartesia:
+    base_url: "https://api.cartesia.ai"
+    api_format: "cartesia"
+    api_key: "${CARTESIA_API_KEY}"
+    auto_discover: false
+```
+
+For Deepgram REST transcription (`/v1/audio/transcriptions`) and Aura TTS (`/v1/audio/speech`), see [Deepgram](/docs/command-center/features/deepgram).
+
+---
+
+## Generic realtime route (`/v1/realtime`)
+
+`GET /v1/realtime` is registered on the router, but no shipped provider implements a generic realtime protocol. After validating the `model` query parameter, API key (when auth is enabled), and provider lookup, the handler returns HTTP `501 Not Implemented` without upgrading to a WebSocket:
+
+```json
+{
+  "error": {
+    "message": "generic realtime is not supported; use a documented vendor speech route",
+    "type": "server_error",
+    "param": null,
+    "code": "realtime_not_supported"
+  }
+}
+```
+
+Use the vendor speech relay routes (`/deepgram/*` and `/cartesia/*`) above for streaming WebSocket voice traffic.
+
+---
+
+## Dive deeper
+
+<CardGroup cols={2}>
+  <Card title="Deepgram provider guide" href="/docs/command-center/features/deepgram">
+    REST transcription, Aura TTS limits, and dashboard setup
+  </Card>
+  <Card title="Media endpoints" href="/docs/command-center/api/media">
+    REST text-to-speech, speech-to-text, and image generation
+  </Card>
+  <Card title="Key guardrail policies" href="/docs/command-center/features/guardrail-policies">
+    Configure per-key guardrail policies and speech-stream rules
+  </Card>
+  <Card title="Supported providers" href="/docs/command-center/features/providers">
+    Configure Deepgram, Cartesia, and OpenAI providers
+  </Card>
+</CardGroup>
