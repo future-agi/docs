@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readdirSync, readFileSync } from 'node:fs';
-import { applySiteNotes } from './site-notes.mjs';
+import { applySiteNotes, normalizeFrontmatterProse } from './site-notes.mjs';
 import { sitePolicy } from './site-policy.mjs';
 import { restoreHubCapture } from './hub-site.mjs';
 
@@ -80,7 +80,7 @@ test('cookbook pages keep the checkout CLI form where their source uses it', () 
   const page04 = omegaPage('cookbook/04-openai-compatible-endpoint');
   assert.match(page04, /node packages\/cli\/dist\/index\.js eval /);
   const page19 = omegaPage('cookbook/19-least-privilege-audit-trail');
-  assert.match(page19, /^node packages\/cli\/dist\/index\.js audit logs list --store path\/to\/audit-log\.json --decision deny --json$/m);
+  assert.match(page19, /^node packages\/cli\/dist\/index\.js audit logs list --store (?:path\/to|\/tmp)\/audit-log\.json --decision deny --json$/m);
   assert.doesNotMatch(page19, /^omega audit logs list --store /m);
   const page30 = omegaPage('cookbook/30-gdpr-erasure');
   assert.match(page30, /^node packages\/cli\/dist\/index\.js memory delete <memoryId> --verify /m);
@@ -212,4 +212,115 @@ test('applySiteNotes rewrites cookbook relative package dist imports to workspac
   assert.match(out, /from "@omega\/gateway"/);
   assert.doesNotMatch(out, /from "\.\.\/\.\.\/\.\.\/packages\/gateway/);
   assert.match(out, /packages\/cli\/dist\/index\.js/);
+});
+
+test('managed sandbox pages name the Modal and Omega sandbox server providers the release ships', () => {
+  const stats = newStats();
+  const source = [
+    '- **Run on Daytona or E2B:** [Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes). **Wrap another service, such as Modal:** [Bring your own backend](#bring-your-own-backend).',
+    '- **Expecting a ready adapter for a managed service besides Daytona and E2B:** [Bring your own backend](#bring-your-own-backend).',
+    '- `mode: "remote"` needs `provider` (`e2b` or `daytona`), registered in the process: `omega` registers both, an SDK program calls `registerHostedSandboxProviders()`.',
+    '- Only Daytona and E2B ship as managed providers ([Managed sandboxes](/docs/omega/integrations/tools/hosted-sandboxes)); write any other.'
+  ].join('\n');
+  const out = applySiteNotes('integrations/tools/sandboxes', source, stats);
+  assert.ok(!/Only Daytona and E2B|besides Daytona and E2B|such as Modal/.test(out));
+  assert.ok(out.includes('Four managed providers ship: Daytona, E2B, Modal and an Omega sandbox server'));
+  assert.ok(out.includes('`registerExtendedHostedSandboxProviders()` to add `modal` and `omega`'));
+  assert.equal(stats.siteNotes.applied.filter((slug) => slug === 'integrations/tools/sandboxes').length, 4);
+
+  const hostedStats = newStats();
+  const hosted = applySiteNotes('integrations/tools/hosted-sandboxes',
+    "Run an agent's commands and files on a machine that Daytona or E2B hosts, through the same contract.\n\n## E2B\n\nText.\n\n## Check a service with the kit\n", hostedStats);
+  assert.ok(hosted.includes('Daytona, E2B, Modal or an Omega sandbox server hosts,'));
+  assert.ok(hosted.includes('## Modal and Omega sandbox servers'));
+  assert.ok(hosted.indexOf('## Modal and Omega sandbox servers') < hosted.indexOf('## Check a service with the kit'));
+  for (const name of ['createModalSandboxProvider', 'createOmegaHostedSandboxProvider', 'MODAL_TOKEN_ID', 'FUTUREAGI_OMEGA_API_KEY', 'registerExtendedHostedSandboxProviders']) {
+    assert.ok(hosted.includes(name), name);
+  }
+  assert.equal(
+    normalizeFrontmatterProse("Run an agent's commands and files on a machine that Daytona or E2B hosts, through it.", 'integrations/tools/hosted-sandboxes'),
+    "Run an agent's commands and files on a machine that Daytona, E2B, Modal or an Omega sandbox server hosts, through it."
+  );
+  assert.equal(normalizeFrontmatterProse('Daytona or E2B hosts,', 'other'), 'Daytona or E2B hosts,');
+});
+
+test('the published sandbox pages match the managed sandbox notes', () => {
+  const read = (rel) => readFileSync(new URL(`../../../src/pages/docs/omega/integrations/tools/${rel}.mdx`, import.meta.url), 'utf8');
+  const sandboxes = read('sandboxes');
+  const hosted = read('hosted-sandboxes');
+  assert.ok(!sandboxes.includes('Only Daytona and E2B ship as managed providers'));
+  assert.ok(sandboxes.includes('Four managed providers ship: Daytona, E2B, Modal and an Omega sandbox server'));
+  assert.ok(!hosted.includes('Daytona or E2B hosts'));
+  assert.equal(hosted.split('## Modal and Omega sandbox servers').length, 2);
+});
+
+test('built-in price notes update models-and-providers and first-real-model idempotently', () => {
+  const modelsInput = [
+    "// Your vendor's price per million tokens. Omega has built-in prices only for Vertex AI, so a",
+    "// budget on any other vendor needs this entry. A price above the real one makes the cap stricter.",
+    "1. At most 5 US cents for the run, priced from the entry for the provider's id. Without that entry, the budget refuses the first call before it is sent.",
+    "- A budget prices each call by the provider's id, so a paid provider needs a `priceTable` entry. With no `priceTable`, built-in prices cover `vertex:gemini-3.5-flash` (any location) and `vertex-maas:zai-org/glm-5-maas` (global only)."
+  ].join('\n');
+  const stats = newStats();
+  const modelsOut = applySiteNotes('components/models-and-providers', modelsInput, stats);
+  assert.equal(stats.siteNotes.applied.length, 3);
+  assert.doesNotMatch(modelsOut, /built-in prices only for Vertex AI/);
+  assert.match(modelsOut, /openai:gpt-4o-mini/);
+  assert.equal(applySiteNotes('components/models-and-providers', modelsOut, newStats()), modelsOut);
+});
+
+test('cookbook 26 and 29 example output matches what the recipes print (OME-2523)', () => {
+  // Source wording at the locked commit, before future-agi/omega 297166e7 fixed it upstream.
+  const stale26 = [
+    "The answer call then gets the kept chunks in its system message, one line each, best first, each with `t=` (the record's own date). The first line reads:",
+    '',
+    'Example output (yours differs: the `mem_…` id, the date and the time are new on every run):',
+    '',
+    '```text',
+    '- [mem:mem_d948f24b-…] [org] t=<date> recorded-at=<time> Expenses up to $500 need no approval.',
+    '```'
+  ].join('\n');
+  const stats26 = newStats();
+  const out26 = applySiteNotes('cookbook/26-document-qa-rag', stale26, stats26);
+  assert.deepEqual(stats26.siteNotes, { applied: ['cookbook/26-document-qa-rag'], missing: [] });
+  assert.doesNotMatch(out26, /t=<date>|`t=`|the date and the time/);
+  assert.match(out26, /each with `recorded-at=` \(when the chunk was written; an ingested chunk carries no date of its own\)\./);
+  assert.match(out26, /the `mem_…` id and the time are new on every run/);
+  assert.match(out26, /^- \[mem:mem_d948f24b-…\] \[org\] recorded-at=<time> Expenses up to \$500 need no approval\.$/m);
+
+  const stale29 = '#1 mem_abd13306 score=15.7 :: The Nightly ETL job failed.\n    keyword: 3 x 2 = 6  (query tokens found in the record text or tags)\n    importance: 0.7 x 1 = 0.7';
+  const stats29 = newStats();
+  const out29 = applySiteNotes('cookbook/29-explainable-recall', stale29, stats29);
+  assert.deepEqual(stats29.siteNotes, { applied: ['cookbook/29-explainable-recall'], missing: [] });
+  assert.match(out29, /^ {4}keyword: 3 x 2 = 6 {2}\(query tokens found in the record text or tags \(stem-only matches count 0\.75\)\)$/m);
+
+  // Once the lock reaches a source that carries the fix, both notes are no-ops.
+  for (const [slug, fixed] of [['cookbook/26-document-qa-rag', out26], ['cookbook/29-explainable-recall', out29]]) {
+    const stats = newStats();
+    assert.equal(applySiteNotes(slug, fixed, stats), fixed);
+    assert.deepEqual(stats.siteNotes, { applied: [], missing: [] });
+  }
+});
+
+test('site notes rewrite bare @omega/agent-server imports on integrations/channels/gmail to built checkout paths', () => {
+  const stats = newStats();
+  const text = [
+    '- **Import:** `import { startAgentServer } from "@omega/agent-server"`; the channel is the `gmail` option.',
+    '```ts',
+    'import { mintServeToken, startAgentServer, type AgentServerOptions } from "@omega/agent-server";',
+    '```',
+  ].join('\n');
+  const out = applySiteNotes('integrations/channels/gmail', text, stats);
+  assert.match(out, /\*\*Import \(built checkout\):\*\* `import \{ startAgentServer \} from "\.\.\/\.\.\/\.\.\/\.\.\/packages\/agent-server\/dist\/index\.js"`/);
+  assert.match(out, /from "\.\.\/\.\.\/\.\.\/\.\.\/packages\/agent-server\/dist\/index\.js"; \/\/ checkout-only: built from packages\/agent-server/);
+  assert.doesNotMatch(out, /from "@omega\/agent-server"/);
+});
+
+test('site notes add ungarbled checkout CLI instructions without @omega/* artifacts', () => {
+  const stats = newStats();
+  const text = '```bash\nomega serve --project examples/docs/deploy/serve-agent --port 8080 \\\n  --token-file run/token --create-token-file\n```';
+  const out = applySiteNotes('deploy/a2a-endpoint', text, stats);
+  assert.match(out, /<Note title="From a built checkout">/);
+  assert.match(out, /node packages\/cli\/dist\/index\.js serve --project examples\/docs\/deploy\/serve-agent/);
+  assert.doesNotMatch(out, /Omega workspace packages workspace packages/);
 });

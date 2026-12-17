@@ -969,3 +969,25 @@ test('Microsoft Agent Framework guide uses the released package and global provi
   for (const term of ['set_global_tracer_provider=True', 'enable_instrumentation(enable_sensitive_data=True)', 'enable_fi_attribute_mapping()', 'trace_provider.force_flush()', 'agent_framework.usage.*', 'configure_otel_providers()']) assert.ok(page.includes(term), term);
   assert.doesNotMatch(page, /Tested versions|end to end|unit tests|unique marker|Verified|\b20\d\d-\d\d-\d\d\b/);
 });
+
+test('PagerDuty catalog entry and coding/gateway accuracy notes hold', () => {
+  const pagerdutyCatalog = integrations.find(i => i.id === 'pagerduty');
+  assert.equal(pagerdutyCatalog?.method, 'Connectors');
+  assert.match(pagerdutyCatalog?.summary ?? '', /AI Gateway > Connectors/);
+
+  const gemini = read('src/pages/docs/integrations/coding-agents/gemini-cli.mdx');
+  assert.match(gemini, /unqualified/i);
+
+  const kiroIde = read('src/pages/docs/integrations/coding-agents/kiro-ide.mdx');
+  assert.match(kiroIde, /has not been verified in a signed-in Kiro IDE session/);
+
+  const copilot = read('src/pages/docs/integrations/coding-agents/github-copilot.mdx');
+  assert.match(copilot, /1\.0\.100-1.*1\.0\.106/);
+
+  const kong = read('src/pages/docs/integrations/gateways/kong-ai-gateway.mdx');
+  assert.match(kong, /Future AGI promotes `gen_ai\.input\.messages` and `gen_ai\.output\.messages` into the span's Input and Output fields/);
+  assert.doesNotMatch(kong, /not\*\* copied into the span's Input and Output fields/);
+
+  const cloudStorage = read('src/pages/docs/integrations/export/cloud-storage.mdx');
+  assert.doesNotMatch(cloudStorage, /\/docs\/integrations\/export\/message-queues/);
+});

@@ -50,7 +50,6 @@ landing-page/
 ├── src/
 │   ├── pages/              # All documentation pages go here
 │   │   ├── index.astro     # Homepage (/)
-│   │   ├── changelog.astro # Changelog page
 │   │   └── docs/           # Documentation pages
 │   │       ├── quickstart.mdx
 │   │       ├── installation.mdx
@@ -198,7 +197,7 @@ export const topNav = [
   { title: 'Cookbook', href: '/docs/cookbooks' },
   { title: 'Libraries', href: '/docs/integrations' },
   { title: 'Data API', href: '/docs/api' },
-  { title: 'Changelog', href: '/changelog' },
+  { title: 'Release notes', href: '/docs/release-notes' },
   // Add new top-level sections here
 ];
 ```
@@ -491,9 +490,9 @@ npm run preview
    touch src/pages/docs/new-section/first-topic.mdx
    ```
 
-### Task: Update the Changelog
+### Task: Update the Release Notes
 
-Edit `src/pages/changelog.astro` or create entries following the existing pattern.
+Edit `src/pages/docs/release-notes.mdx` following the existing pattern. `/changelog` redirects there.
 
 ### Task: Add a Badge to a Nav Item
 

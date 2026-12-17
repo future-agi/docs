@@ -111,7 +111,7 @@ test('a build with no registry data succeeds, lists the omega hub/ entries on /h
     assert.equal((browse.match(/data-catalogue="/g) ?? []).length, 27);
     assert.ok(browse.includes('id="first-agent" data-catalogue'));
     assert.doesNotMatch(browse, /not connected/i);
-    assert.ok(page(dist, 'hub/submit').includes('Coming soon'));
+    assert.ok(page(dist, 'hub/submit').includes('Publishing to the Omega Hub is not available in this deployment.'));
     assert.doesNotMatch(page(dist, 'hub/submit'), /not connected/i);
     assert.equal(refreshTo(page(dist, 'hub/first-agent')), '/hub#first-agent');
     assert.ok(!existsSync(path.join(dist, 'hub', 'future-agi')));
@@ -181,8 +181,8 @@ test('a production build with no registry configured and no data succeeds: the o
   try {
     const browse = page(dist, 'hub');
     assert.equal((browse.match(/data-catalogue="/g) ?? []).length, 27);
-    assert.ok(browse.includes('The Omega Hub registry is Coming soon.'));
-    assert.ok(page(dist, 'hub/submit').includes('Coming soon'));
+    assert.ok(browse.includes('Publishing to the Omega Hub registry is not available in this deployment.'));
+    assert.ok(page(dist, 'hub/submit').includes('Publishing to the Omega Hub is not available in this deployment.'));
     assert.ok(!browse.includes('data-hub-sample'));
   } finally { await done(); }
 });
