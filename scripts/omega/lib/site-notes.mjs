@@ -214,17 +214,6 @@ const NOTES = [
     replace: "In a deployment's Logs section, filter by time range, detected level and literal text, then select **Apply filters**.",
     with: "In **Future AGI → Agent infrastructure → Deployments** (a deployment's **Live Logs** section), text and level filters apply immediately and you can click **Refresh** to pull the latest log lines."
   },
-  // The Deployments UI lives in Future AGI (Agent infrastructure -> Deployments), not in the Console.
-  ...[
-    ["### Watch a deployment in the Console\n\nOn a deployment's page in the Console, **Show monitoring** opens the Monitoring section.",
-      '### Watch a deployment in Future AGI\n\nIn **Future AGI → Agent infrastructure → Deployments**, open a deployment and select **Show monitoring** to open the Monitoring section.'],
-    ["### Change a deployment's size in the Console\n\nWhen the operator has configured sizes, a deployment's page in the Console offers",
-      "### Change a deployment's size in Future AGI\n\nWhen the operator has configured sizes, a deployment's page in **Future AGI → Agent infrastructure → Deployments** offers"],
-    ['### Compare revisions in the Console', '### Compare revisions in Future AGI'],
-    ['### Who can change a deployment in the Console', '### Who can change a deployment in Future AGI'],
-    ['### Deploy a project bundle from the Console', '### Deploy a project bundle from Future AGI'],
-    ["Then, in the Console's Deployments area, choose", 'Then, in **Future AGI → Agent infrastructure → Deployments**, choose']
-  ].map(([replace, text]) => ({ slug: 'deploy/deployment-operations', optional: true, replace, with: text })),
   // Blocks the pinned source does not run as written; the Omega source fixed them after the pin,
   // so each note falls away once the lock moves past that fix.
   {
