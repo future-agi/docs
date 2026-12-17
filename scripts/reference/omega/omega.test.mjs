@@ -379,6 +379,8 @@ test('sanitizeOmegaShard normalizes the OAuth provider list in cli:omega/login/l
   assert.doesNotMatch(out.symbols[0].params[0].doc.markdown, /1\.0\.1/);
   assert.doesNotMatch(out.symbols[0].cli.flags[0].doc.summary, /1\.0\.1/);
   assert.doesNotMatch(out.symbols[0].cli.flags[0].doc.markdown, /1\.0\.1/);
+  assert.match(out.symbols[0].cli.flags[0].doc.summary, /`claude --oauth` delegates to your local Claude Code CLI/);
+  assert.match(out.symbols[0].cli.flags[0].doc.markdown, /`claude --oauth` delegates to your local Claude Code CLI/);
 });
 
 test('releaseVersionFromRef extracts bare semver from release tags and ignores branches or SHAs', () => {
@@ -427,28 +429,3 @@ test('sanitizeOmegaShard stamps published release version from lock/tag metadata
   assert.equal(versionOf(unpub.package), '');
 });
 
-test('sanitizeOmegaShard scrubs disallowed Claude OAuth CLI wording and stamps CLI release version', () => {
-  const cliShard = {
-    schemaVersion: 1,
-    source: { id: 'omega', repo: 'future-agi/omega', commit: 'a'.repeat(40), publicSourceLinks: false, generator: { name: 'g', version: '1' } },
-    package: { id: 'cli:omega', language: 'cli', name: 'omega', slug: 'omega', project: 'cli', group: 'Agent framework', version: '1.0.1', registry: { kind: 'npm', name: '@future-agi/omega' } },
-    modules: [],
-    symbols: [
-      {
-        id: 'cli:omega/login/login',
-        doc: { markdown: 'Supports API keys across 33 cloud vendors (plus local `ollama` and `lmstudio`), Claude Pro/Max through your unmodified local Claude Code CLI (`--reuse` / `claude --oauth` -> `omega chat --backend claude-code`), direct OAuth / subscription sign-in for OpenAI, plus headless pairing (`--pair`).' },
-        cli: { usage: ['omega login claude --oauth | omega login --reuse'], helpText: 'omega login claude --oauth | omega login --reuse' },
-      },
-      {
-        id: 'cli:omega/setup/setup',
-        doc: { markdown: '`omega login --reuse` or `omega login claude --oauth` connects your local Claude Code CLI.' },
-      },
-    ],
-  };
-  const out = sanitizeOmegaShard(cliShard, { releaseVersion: '1.5.0' });
-  assert.equal(out.package.version, '1.5.0');
-  const serialized = JSON.stringify(out);
-  assert.doesNotMatch(serialized, /Claude Pro\/Max/i);
-  assert.doesNotMatch(serialized, /omega login claude --oauth/i);
-  assert.match(serialized, /omega login --reuse/);
-});

@@ -220,11 +220,11 @@ export function sanitizeOmegaShard(shard, { registry = null, releaseVersion = nu
           sym.doc.markdown = sym.doc.markdown
             .replace(
               /Supports API keys across 3[34] (?:cloud )?vendors[^\n]*?Claude Pro\/Max[^\n]*?`--pair`\)?\./g,
-              'Supports API keys across 33 cloud vendors (plus local `ollama` and `lmstudio`), the local Claude Code CLI (`--reuse` -> `omega chat --backend claude-code`), direct OAuth / subscription sign-in for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, and `google`), and headless pairing (`--pair`).'
+              'Supports API keys across 33 cloud vendors (plus local `ollama` and `lmstudio`), Claude subscriptions through your unmodified local Claude Code CLI (`--reuse` / `claude --oauth` -> `omega chat --backend claude-code`), direct OAuth / subscription sign-in for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, and `google`), and headless pairing (`--pair`).'
             )
             .replace(
               /OAuth \/ subscription sign-in for [^\n]*?Claude Pro\/Max[^\n]*?`--pair`\)?\./g,
-              'OAuth / subscription sign-in for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, and `google`), plus the local Claude Code CLI (`--reuse`) and headless pairing (`--pair`).'
+              'OAuth / subscription sign-in for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, and `google`), plus Claude subscriptions through your local Claude Code CLI (`--reuse` / `claude --oauth`) and headless pairing (`--pair`).'
             );
         }
         for (const flagList of [sym.params, sym.cli?.flags]) {
@@ -232,29 +232,13 @@ export function sanitizeOmegaShard(shard, { registry = null, releaseVersion = nu
           for (const param of flagList) {
             if (param.name === '--oauth' && param.doc) {
               const md =
-                'Sign in with OAuth / subscription for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, `google`); refuses unsupported vendors with exit code 2.';
-              param.doc.summary = 'Sign in with OAuth / subscription for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, `google`).';
+                'Sign in with OAuth / subscription for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, `google`; `claude --oauth` delegates to your local Claude Code CLI). Refuses unsupported vendors with exit code 2.';
+              param.doc.summary =
+                'Sign in with OAuth / subscription for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, `google`; `claude --oauth` delegates to your local Claude Code CLI).';
               param.doc.markdown = md;
             }
           }
         }
-      }
-      if (sym.id === 'cli:omega/login/login' || sym.id === 'cli:omega/setup/setup') {
-        const scrubClaudeOAuth = (node) => {
-          if (typeof node === 'string') {
-            return node
-              .replace(/`omega login --reuse`\s+or\s+`omega login claude --oauth`/g, '`omega login --reuse`')
-              .replace(/omega login claude --oauth\s*\|\s*omega login --reuse/g, 'omega login --reuse')
-              .replace(/;\s*`claude --oauth` delegates to your local Claude Code CLI/g, '')
-              .replace(/\bomega login claude --oauth\b/g, 'omega login --reuse');
-          }
-          if (Array.isArray(node)) return node.map(scrubClaudeOAuth);
-          if (node && typeof node === 'object') {
-            for (const [k, v] of Object.entries(node)) node[k] = scrubClaudeOAuth(v);
-          }
-          return node;
-        };
-        scrubClaudeOAuth(sym);
       }
     }
   }
