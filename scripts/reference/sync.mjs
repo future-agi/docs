@@ -31,7 +31,7 @@ import { referenceChecks } from './lib/site-checks.mjs';
 import { finalizeShard, npmSlug, pypiSlug, sha256, shardFile, stableStringify } from './lib/model.mjs';
 import { quickCheck } from './lib/checks.mjs';
 import { deniedTextIn } from './lib/denied-text.mjs';
-import { syncOmegaReference } from './omega/step.mjs';
+import { releaseVersionFromRef, syncOmegaReference } from './omega/step.mjs';
 
 export const DATA = join(REPO_ROOT, 'src', 'data', 'reference');
 const INDEX = join(DATA, 'platform-index.json');
@@ -241,7 +241,9 @@ function omegaMain() {
   if (!dir) throw new Error('--omega needs an Omega checkout: a path after it, or the OMEGA_REPO environment variable');
   const check = flag('--check');
   const lock = existsSync(LOCK) ? JSON.parse(read(LOCK)) : null;
-  const { differs } = syncOmegaReference({ omegaDir: resolve(dir), dataDir: DATA, omegaLock: readOmegaLock(), registry: lock?.registry ?? null, check, allowDirty: flag('--allow-dirty') });
+  const omegaLock = readOmegaLock();
+  const releaseVersion = releaseVersionFromRef(lock?.sources?.omega?.ref ?? omegaLock?.ref);
+  const { differs } = syncOmegaReference({ omegaDir: resolve(dir), dataDir: DATA, omegaLock, registry: lock?.registry ?? null, releaseVersion, check, allowDirty: flag('--allow-dirty') });
   if (check && differs) {
     console.error('omega: the committed Omega shards differ from a fresh extraction of that checkout: run npm run sync:reference -- --omega <checkout>');
     process.exit(1);

@@ -1263,8 +1263,8 @@ const NOTES = [
   {
     slug: 'integrations/tools/browser-options',
     optional: true,
-    replace: 'Source: [lines 3–27 on GitHub](https://github.com/future-agi/omega/blob/bc8e9df8d99e2d9f37beb39851883b25632315e6/examples/docs/options-rem/ot1/browser/type-text.ts#L3-L27)',
-    with: 'Adapted from [`examples/docs/options-rem/ot1/browser/type-text.ts`](https://github.com/future-agi/omega/blob/bc8e9df8d99e2d9f37beb39851883b25632315e6/examples/docs/options-rem/ot1/browser/type-text.ts) (using `Array.of<Parameters<typeof browser.type>[0]>(...)` for strict overload checking)'
+    replace: 'Source: [lines 3–27 on GitHub](https://github.com/future-agi/omega/blob/9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d/examples/docs/options-rem/ot1/browser/type-text.ts#L3-L27)',
+    with: 'Adapted from [`examples/docs/options-rem/ot1/browser/type-text.ts`](https://github.com/future-agi/omega/blob/9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d/examples/docs/options-rem/ot1/browser/type-text.ts) (using `Array.of<Parameters<typeof browser.type>[0]>(...)` for strict overload checking)'
   },
   {
     slug: 'integrations/tools/remote-mcp-console',
@@ -1289,7 +1289,7 @@ const NOTES = [
     slug: 'how-to/workflows/run-an-event-driven-workflow-human-input',
     optional: true,
     replace:
-      '<div class="omega-code-caption text-xs -mt-3 mb-4">\n\nSource: [lines 730–751 on GitHub](https://github.com/future-agi/omega/blob/bc8e9df8d99e2d9f37beb39851883b25632315e6/packages/core/src/event-workflow.test.ts#L730-L751)\n\n</div>',
+      '<div class="omega-code-caption text-xs -mt-3 mb-4">\n\nSource: [lines 730–751 on GitHub](https://github.com/future-agi/omega/blob/9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d/packages/core/src/event-workflow.test.ts#L730-L751)\n\n</div>',
     with:
       '<div class="omega-code-caption text-xs -mt-3 mb-4">\n\nStandalone example (`human-input-workflow.ts`) using `@future-agi/omega-core`\n\n</div>'
   },
@@ -1671,6 +1671,8 @@ export function applySiteNotes(slug, text, stats, options = {}) {
   // Replace internal pre-release 7-40 char commit hashes in deploy/* prose with locked public revision
   if (slug.startsWith('deploy/') || slug === 'reference/cli/deploy') {
     const ALLOWED_DEPLOY_HASHES = new Set([
+      '9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d',
+      '9526fd88f8b9',
       'bc8e9df8d99e2d9f37beb39851883b25632315e6',
       'bc8e9df8d99e',
       '81bdc031bd53e27f70089e869b9c85f6f58e61d6',
@@ -1685,7 +1687,7 @@ export function applySiteNotes(slug, text, stats, options = {}) {
       return `${prep}${ws}\`bc8e9df8d99e\``;
     });
     out = out.replace(/at 6fb08253 or later/g, 'in the current release');
-    out = out.replace(/\b9593e180(?:[0-9a-f]{32})?\b/gi, 'bc8e9df8d99e');
+    out = out.replace(/\b9593e180(?:[0-9a-f]{32})?\b/gi, '9526fd88f8b9');
   }
 
   // Ensure checkout preload.ts verification commands carry an explicit checkout note (including CHECKOUT_ONLY_SLUGS)

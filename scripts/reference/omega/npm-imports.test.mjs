@@ -55,7 +55,7 @@ test('all unpublished import-path entries, including cross-package reexports, re
       if (bareImport.test(importSection)) failures.push(`${sym.id}: Markdown bare import`);
     }
   }
-  assert.deepEqual(counts, { hub: 97, 'agent-server': 407, 'computer-use-provider': 177, studio: 208 });
+  assert.deepEqual(counts, { hub: 97, 'agent-server': 407, 'computer-use-provider': 177, studio: 209 });
   assert.ok(crossPackage > 0, 'cross-package paths must not inherit the owning package policy');
   t.diagnostic(JSON.stringify({ counts, viewed, crossPackage }));
   assert.deepEqual(failures, []);

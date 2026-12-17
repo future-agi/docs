@@ -206,6 +206,8 @@ test('no generated Omega page or navigation links to moving blob/main/', () => {
 test('deploy docs contain no internal 7-40 char commit hashes in prose', () => {
   const ALLOWLIST = new Set([
     // Locked public OSS commit & example UUIDs / third-party upstream pins
+    '9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d',
+    '9526fd88f8b9',
     'bc8e9df8d99e2d9f37beb39851883b25632315e6',
     'bc8e9df8d99e',
     '81bdc031bd53e27f70089e869b9c85f6f58e61d6',
