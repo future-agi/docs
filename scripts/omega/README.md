@@ -57,7 +57,7 @@ A page with nothing under its title but its lead (131 of the 133 stubs at the pi
 
 ## Staging patch and lock drift
 
-The Omega Docs Sync workflow checks the generated pages against the public source named by `omega.lock.json`. That source does not yet carry the v1.0.1 documentation fixes the pages were generated from, so they travel in `scripts/omega/fixtures/omega-v1.0.1-staging-docs.patch`, written against the commit in `scripts/omega/fixtures/omega-v1.0.1-staging-docs.json` (`baseCommit`).
+The Omega Docs Sync workflow checks the generated pages against the public source named by `omega.lock.json`. When that source does not yet carry an Omega documentation fix the pages were generated from, the fix travels in `scripts/omega/fixtures/omega-v1.0.1-staging-docs.patch` (the file keeps its first name), written against the commit in `scripts/omega/fixtures/omega-v1.0.1-staging-docs.json` (`baseCommit`). Today it carries the `docs/public-docs` change that points `FI_TRACES_URL`, not `FI_BASE_URL`, at the trace collector, which is open upstream and not yet in the locked commit.
 
 While the lock still names that commit and the patch applies cleanly, the workflow applies the patch to its checkout and runs `check:omega -- --allow-lock-drift`. A patched checkout is dirty, so `--allow-lock-drift` forgives only `omega.lock.json` (its tree and timestamp); every generated page is still compared byte for byte.
 
