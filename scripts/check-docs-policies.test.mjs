@@ -464,3 +464,29 @@ test('self-hosting pages give one code-executor model: no sandbox profile, built
     ]);
   });
 });
+
+test('lintDocsPolicies fails on unshipped Leaderboards navigation and tab claims', () => {
+  withTempDocs({
+    'src/pages/docs/evaluation/sample.mdx': [
+      '1. Open **Evaluate → Leaderboards** and select **Create leaderboard**.',
+      '4. Open any experiment\'s **Leaderboard** tab to see how its runs rank.',
+    ].join('\n'),
+  }, (dir) => {
+    const rules = lintDocsPolicies(dir).map((v) => v.rule);
+    assert.deepEqual(rules, [
+      'unshipped-leaderboards-ui',
+      'unshipped-leaderboards-ui',
+    ]);
+  });
+});
+
+test('lintDocsPolicies allows unavailability notes for cross-dataset Leaderboards', () => {
+  withTempDocs({
+    'src/pages/docs/evaluation/ok.mdx': [
+      'Cross-dataset **Leaderboards** are not yet available in the current Future AGI app UI.',
+      'Use **Choose winner** on the experiment **Summary** tab.',
+    ].join('\n'),
+  }, (dir) => {
+    assert.deepEqual(lintDocsPolicies(dir), []);
+  });
+});

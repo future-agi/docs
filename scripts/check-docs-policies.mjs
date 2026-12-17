@@ -92,6 +92,11 @@ export const POLICY_RULES = [
     pattern: /(?:jury|aggregation)[^\n]{0,200}\b(?:majority vote|unanimous)\b|\b(?:majority vote|unanimous)\b[^\n]{0,200}(?:jury|aggregation)/i,
     message: 'Use the server-accepted aggregation_function values: Weighted Average (`weighted_avg`), Average (`avg`), Minimum (`min`), Maximum (`max`), or Pass Rate (`pass_rate`).',
   },
+  {
+    id: 'unshipped-leaderboards-ui',
+    pattern: /Evaluate\s*\*{0,2}\s*(?:→|>)\s*\*{0,2}\s*Leaderboards\b|experiment(?:'s|’s)\s+\*{0,2}Leaderboard\*{0,2}\s+tab\b/i,
+    message: 'Cross-dataset Leaderboards and an experiment Leaderboard tab are not yet available in the app UI; do not document Evaluate -> Leaderboards or an experiment Leaderboard tab as live.',
+  },
 ];
 
 // OME-2164: ai-evaluation, agent-opt and agent-simulate were retired for Agent Learning Kit. Their
