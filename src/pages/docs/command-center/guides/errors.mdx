@@ -5,13 +5,13 @@ description: "Reference for Agent Command Center error JSON format, 4xx and 5xx 
 
 ## About
 
-This page covers error formats, HTTP status codes, and when to retry.
+Agent Command Center returns structured JSON errors with machine-readable codes. This page covers the error structure, HTTP status codes, and retry strategies.
 
 ---
 
 ## Error format
 
-OpenAI-compatible routes use the following JSON structure for errors:
+OpenAI-compatible endpoints return the standard gateway JSON structure:
 
 ```json
 {
@@ -25,6 +25,8 @@ OpenAI-compatible routes use the following JSON structure for errors:
 ```
 
 The `type` field groups errors into categories. The `code` field identifies the specific error. Use `code` for programmatic error handling.
+
+Native provider-protocol routes use their native error envelopes instead. Gemini routes (`/v1beta/models/...`) return Google's error format with a numeric `error.code`, `error.status`, and (for attributed provider errors) an `ErrorInfo` entry in `error.details` carrying the gateway's reason, while refusals of the gateway key itself still use the standard structure above. Anthropic Messages routes (`/v1/messages`) return Anthropic's `{ "type": "error", "error": { ... } }` envelope for both gateway key refusals and handler errors, including `error.code` and `error.metadata` for attributed provider errors.
 
 <Note>
 On native Google GenAI routes, a refusal from the gateway's own API key check uses the OpenAI-compatible format above. For example, when key authentication is on, a missing gateway key returns HTTP 401 `invalid_api_key`. For native Anthropic and Google GenAI requests, the gateway returns provider HTTP errors in that API's JSON format. The error can include the provider's message with recognized credentials redacted. A provider 401 or credential-related 403 normally returns HTTP 502 `provider_auth_failed` without the provider's message. Other 4xx responses generally keep their status. A provider 5xx generally keeps its status for non-streaming requests and becomes HTTP 502 before a stream starts. The gateway can follow permitted redirects and removes sensitive authentication headers when the origin changes.
@@ -42,6 +44,7 @@ On native Google GenAI routes, a refusal from the gateway's own API key check us
 | 400 | `invalid_request_error` | `missing_model` | `model` field is missing from the request |
 | 400 | `invalid_request_error` | `missing_messages` | `messages` field is missing or empty |
 | 400 | `invalid_request_error` | `invalid_policy` | Invalid `X-Guardrail-Policy` header value |
+| 400 | `invalid_request_error` | `metadata_required` | Virtual key has `metadata_enforcement` set to `reject` and required caller metadata (`x-agentcc-metadata` header or JSON body `metadata`) is missing or fails the organization's custom property schema |
 | 401 | `authentication_error` | `invalid_api_key` | API key is missing, invalid, expired, or revoked |
 | 402 | `insufficient_credits` | `payment_required` | Managed virtual key credit balance is depleted; top up credits to continue |
 | 403 | `permission_error` | `permission_denied` | Key is blocked by IP ACL, RBAC, model/provider restriction, or policy-override permission |
@@ -51,7 +54,7 @@ On native Google GenAI routes, a refusal from the gateway's own API key check us
 | 408 | `timeout_error` | `request_timeout` | Client or request timeout elapsed before completion |
 | 413 | `invalid_request_error` | `input_too_large` / `file_too_large` / `request_too_large` / `media_too_large` | Input tokens exceed 1.5x model context limit, uploaded file exceeds 512 MB, or request/media payload exceeds gateway size limit |
 | 429 | `rate_limit_error` | `rate_limit_exceeded` | Per-key or per-org RPM/TPM rate limit exceeded |
-| 429 | `rate_limit_error` | `budget_exceeded` / `org_budget_exceeded` | Global or organization spend budget limit reached |
+| 429 | `insufficient_quota` | `budget_exceeded` / `org_budget_exceeded` | A global or organization budget is exhausted or cannot cover the request's estimated cost |
 | 429 | `rate_limit_error` | `quota_exceeded` / `usage_paused` | Monthly free-tier gateway request quota reached or organization gateway traffic paused |
 
 ### Server errors (5xx)
@@ -60,19 +63,21 @@ On native Google GenAI routes, a refusal from the gateway's own API key check us
 |---|---|---|---|
 | 500 | `server_error` | `internal_error` | Unexpected gateway error |
 | 501 | `server_error` | `not_supported` / `not_configured` | Provider doesn't support this endpoint, or feature storage (e.g., `/v1/files`, `/v1/videos`) is not configured |
-| 502 | `upstream_error` | `provider_<status>` (e.g., `provider_404`, `provider_503`) | Upstream provider returned an error status; check `x-agentcc-upstream-status` |
+| 502 | `upstream_error` | `provider_<status>` (e.g., `provider_404`, `provider_503`) | Upstream provider returned a 5xx status or an error body the gateway did not recognize, could not be reached (`provider_0`), or sent a response the gateway could not use. A positive `error.metadata.provider_status` is the provider's HTTP error status. See [Provider error (502)](#provider-error-502) |
 | 503 | `server_error` | `all_providers_unavailable` | All configured providers/targets failed or were exhausted |
 | 503 | `server_error` | `circuit_open` | Provider circuit breaker is open or at its half-open probe limit |
 | 503 | `guardrail` | `guardrail_unavailable` | A blocking guardrail check failed to run (for example, it timed out or its provider failed) and `fail_open` is off, so the request was refused. The response carries `x-should-retry: false` |
 | 503 | `guardrail` | `guardrail_misconfigured` | A blocking Future AGI Evaluation check has no Protect Template, so it cannot run, and `fail_open` is off, so the request was refused. Fix the check's configuration before retrying. The response carries `x-should-retry: false` |
 | 503 | `guardrail_error` | `guardrail_config_updating` | Speech WebSocket handshake attempted while org guardrails are rebuilding; returns `Retry-After: 1` |
+| 503 | `server_error` | `key_not_held_tombstoned` | Returned by `DELETE /-/keys/{key_id}` when the receiving replica does not hold the key and has recorded its revocation in Redis for every replica (applies to admin-minted `key_` + 24 lowercase hex IDs). The key is revoked |
+| 503 | `server_error` | `revocation_not_broadcast` | Returned by `DELETE /-/keys/{key_id}` when the gateway could not record or broadcast the revocation to every replica; retry the `DELETE` |
 | 504 | `gateway_timeout` | `gateway_timeout` | Request timed out waiting for provider response |
 
 ### Error response headers
 
 | Header | When sent | Description |
 |---|---|---|
-| `x-agentcc-upstream-status` | Upstream provider returned a non-2xx HTTP status | The HTTP status code received from the upstream provider, helping distinguish provider errors from gateway refusals |
+| `x-agentcc-upstream-status` | Some provider rejections | The HTTP status code received from the upstream provider, helping distinguish provider errors from gateway refusals. It is not sent on every provider error. For an attributed chat provider error, a positive `error.metadata.provider_status` in the body is the provider's HTTP error status, and `0` means no upstream HTTP error status was recorded |
 | `x-should-retry` | `503` `guardrail_unavailable` or `guardrail_misconfigured` | Set to `false` so clients do not automatically replay a call refused fail-closed |
 | `Retry-After` | Rate limit (`429`), upstream rate limit, or `503` `guardrail_config_updating` | Delay (seconds or HTTP-date) to wait before retrying |
 
@@ -119,20 +124,19 @@ Check the `x-ratelimit-remaining-requests` and `x-ratelimit-reset-requests` resp
 
 ### Budget exceeded (429)
 
-Global budget limits return `"code": "budget_exceeded"` and per-organization budget limits return `"code": "org_budget_exceeded"`. Both use `"type": "rate_limit_error"`:
+A global budget block returns `error.code` `budget_exceeded`; a per-organization budget block returns `org_budget_exceeded`. Both use `error.type` `insufficient_quota`. For an organization budget, the Chat Completions response includes these fields:
 
 ```json
 {
   "error": {
-    "message": "Organization monthly budget of $500.00 exceeded",
-    "type": "rate_limit_error",
-    "param": null,
-    "code": "org_budget_exceeded"
+    "type": "insufficient_quota",
+    "code": "org_budget_exceeded",
+    "refusal": { "code": "GATEWAY_BUDGET_EXHAUSTED" }
   }
 }
 ```
 
-Budget resets at the start of the next period (daily/weekly/monthly). Increase the budget in [Rate limiting & budgets](/docs/command-center/features/rate-limiting) or wait for the reset.
+Increase the limit in [Rate limiting & budgets](/docs/command-center/features/rate-limiting). For a daily, weekly, or monthly budget, you can also wait for the next period, unless the request's estimated cost is larger than the whole limit. A `total` budget never resets.
 
 ### Insufficient credits (402)
 
@@ -171,12 +175,12 @@ For example, if an OpenAI-compatible provider returns HTTP 500 without an error 
 ```json
 {
   "error": {
-    "message": "Provider \"my-openai\" returned HTTP 500: upstream down",
+    "message": "Provider \"openai\" returned HTTP 500: upstream down",
     "type": "upstream_error",
     "param": null,
     "code": "provider_500",
     "metadata": {
-      "provider": "my-openai",
+      "provider": "openai",
       "provider_message": "upstream down",
       "provider_status": 500,
       "provider_type": "server_error"
@@ -185,10 +189,12 @@ For example, if an OpenAI-compatible provider returns HTTP 500 without an error 
 }
 ```
 
-The gateway reached the provider but got an error back. Common causes:
+A 502 can mean the provider answered with an HTTP error, could not be reached, or sent a response the gateway could not use. For an attributed chat provider error, a positive `error.metadata.provider_status` is the provider's HTTP error status; `0` means no upstream HTTP error status was recorded, as when the provider could not be reached or a stream ended without output. Some rejections report the upstream status in `x-agentcc-upstream-status` instead, so do not infer the upstream status from the gateway's status code alone. When an OpenAI-compatible provider answers with a JSON error that has a nonempty `error.message`, `error.metadata.provider_type` and `provider_code` carry the provider's own `type` and `code`, and each is left out when the provider sends none. Such an error can keep the provider's 4xx status. For example, a 429 with only a message returns HTTP 429 with type `upstream_error` and code `provider_429`. If the gateway does not recognize the error body, an upstream 400, 422 or 429 returns HTTP 502 with code `provider_<status>`. In the standard OpenAI-compatible chat mapping, an upstream 401, or a 403 that rejects the provider's credential, returns HTTP 502 with code `provider_auth_failed`, and a 403 that refuses the model under the provider's policy can return HTTP 403 with code `provider_model_not_permitted`. For a managed model served through Vercel AI Gateway, an upstream 401, 402 or 403 instead returns HTTP 503 with code `managed_billing_unavailable` and a `Retry-After` header. A recognized provider error can keep its own code even when the gateway returns 502.
+
+Common causes:
 - Provider API key is invalid or expired
 - Project-scoped key doesn't have model access enabled
-- Provider is experiencing an outage
+- Provider is experiencing an outage or cannot be reached
 
 Configure [failover](/docs/command-center/features/routing#failover) to automatically route to backup providers when this happens. Failover skips any backup provider that the virtual key's provider restrictions or its RBAC role do not allow.
 
@@ -198,27 +204,57 @@ Configure [failover](/docs/command-center/features/routing#failover) to automati
 
 ### Exponential backoff
 
-The standard pattern for handling transient errors (429, 5xx):
+The standard pattern for handling transient errors (rate-limit 429s and retryable 5xx) is exponential backoff. A 429 with `budget_exceeded`, `org_budget_exceeded`, `quota_exceeded`, or `usage_paused` is not transient, so raise it instead of retrying:
 
 <Tabs items={["OpenAI SDK", "Python (manual)"]}>
 
 <Tab title="Python (OpenAI SDK)">
 
-The OpenAI SDK has built-in retry logic with exponential backoff (and honors `Retry-After` and `x-should-retry: false` headers):
+To prevent the SDK from retrying budget 429s, set `max_retries=0` and retry in your application instead. Retry connection errors, timeouts, retryable 5xx responses, and 429s other than `budget_exceeded`, `org_budget_exceeded`, `quota_exceeded`, or `usage_paused`, honoring `Retry-After`:
 
 ```python
-from openai import OpenAI
+import time
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 
 client = OpenAI(
     base_url="https://gateway.futureagi.com/v1",
     api_key="sk-agentcc-your-key",
-    max_retries=3,  # built-in retry with backoff
+    max_retries=0,  # disable built-in retries so budget 429s are not retried
 )
 
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "What is the capital of France?"}],
-)
+# A retry backoff does not clear these 429s
+NON_RETRYABLE_429_CODES = {"budget_exceeded", "org_budget_exceeded", "quota_exceeded", "usage_paused"}
+
+def call_with_retry(max_attempts=4):
+    for attempt in range(max_attempts):
+        try:
+            return client.chat.completions.create(
+                model="gpt-4o",
+                messages=[{"role": "user", "content": "What is the capital of France?"}],
+            )
+        except (APIConnectionError, APITimeoutError):
+            # max_retries=0 also turns off the SDK's retries for network errors and timeouts
+            if attempt == max_attempts - 1:
+                raise
+            time.sleep(min(2 ** attempt, 30))
+            continue
+        except APIStatusError as exc:
+            headers = exc.response.headers
+            if headers.get("x-should-retry") == "false":
+                raise
+            if exc.status_code == 429:
+                if exc.code in NON_RETRYABLE_429_CODES:
+                    raise
+            elif exc.status_code not in (500, 502, 503, 504):
+                raise
+
+            if attempt == max_attempts - 1:
+                raise
+            retry_after = headers.get("Retry-After")
+            wait = int(retry_after) if retry_after and retry_after.isdigit() else min(2 ** attempt, 30)
+            time.sleep(wait)
+
+response = call_with_retry()
 ```
 
 </Tab>
@@ -248,6 +284,12 @@ def call_with_retry(max_attempts=4):
 
         if response.headers.get("x-should-retry") == "false":
             response.raise_for_status()
+
+        if response.status_code == 429:
+            code = (response.json().get("error") or {}).get("code")
+            if code in ("budget_exceeded", "org_budget_exceeded", "quota_exceeded", "usage_paused"):
+                # A retry backoff does not clear these: raise the limit, resume traffic, or wait for the budget period to reset
+                response.raise_for_status()
 
         if response.status_code in (429, 500, 502, 503, 504):
             if attempt < max_attempts - 1:
@@ -281,7 +323,7 @@ def call_with_retry(max_attempts=4):
 | 429 | Conditional | Retry `rate_limit_exceeded` using `Retry-After` / `x-ratelimit-reset-requests`; do not blindly retry `budget_exceeded`, `org_budget_exceeded`, `quota_exceeded`, or `usage_paused` |
 | 500 | Yes | Internal error, may be transient |
 | 502 | Sometimes | Retry temporary provider failures. For a redirect the gateway refuses, check the provider endpoint. For `provider_auth_failed`, follow the error message. If you manage the provider connection, check its credentials and permissions. For Future AGI managed credentials, retry later and contact support if the error persists. For an operator-managed connection, contact the gateway operator. |
-| 503 | Conditional | Retry `all_providers_unavailable`, `circuit_open`, or `guardrail_config_updating` (after `Retry-After`). Do **not** retry when `x-should-retry: false` (`guardrail_unavailable` / `guardrail_misconfigured`) |
+| 503 | Conditional | Retry `all_providers_unavailable`, `circuit_open`, `guardrail_config_updating` (after `Retry-After`), or `revocation_not_broadcast`. Do **not** retry when `x-should-retry: false` (`guardrail_unavailable` / `guardrail_misconfigured`), or on `key_not_held_tombstoned` (the key is revoked) |
 | 504 | Yes | Gateway timeout, may succeed on retry |
 
 ### Using failover instead of retry
@@ -308,7 +350,8 @@ try:
         messages=[{"role": "user", "content": "Hello"}],
     )
 except RateLimitError:
-    print("Rate limited, back off and retry")
+    # Back off and retry only a rate limit; a budget or quota 429 needs a higher limit or the next budget period
+    print("Got a 429, check error.code before retrying")
 except AuthenticationError:
     print("Bad API key")
 except APIStatusError as e:
