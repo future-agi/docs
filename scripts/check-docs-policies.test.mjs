@@ -432,7 +432,7 @@ test('lintDocsPolicies allows the shipped Send to QA, Best of N and jury wording
       'In an experiment\'s results, select result rows and click **Send to QA** in the selection bar.',
       'Send to QA works on experiment result rows, not on the dataset Data tab.',
       'Best of N shows the best-scoring output per row from stored scores.',
-      'Select **Majority**, **All pass**, or **Weighted Average** aggregation.',
+      'Select **Weighted Average** (`weighted_avg`), **Average** (`avg`), **Minimum** (`min`), **Maximum** (`max`), or **Pass Rate** (`pass_rate`) aggregation.',
       'A swarm router can run a majority vote team pattern.',
     ].join('\n'),
   }, (dir) => {

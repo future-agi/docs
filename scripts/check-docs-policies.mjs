@@ -90,7 +90,7 @@ export const POLICY_RULES = [
   {
     id: 'jury-aggregation-labels',
     pattern: /(?:jury|aggregation)[^\n]{0,200}\b(?:majority vote|unanimous)\b|\b(?:majority vote|unanimous)\b[^\n]{0,200}(?:jury|aggregation)/i,
-    message: 'Jury aggregation labels are exactly "Majority", "All pass" and "Weighted Average".',
+    message: 'Use the server-accepted aggregation_function values: Weighted Average (`weighted_avg`), Average (`avg`), Minimum (`min`), Maximum (`max`), or Pass Rate (`pass_rate`).',
   },
 ];
 
