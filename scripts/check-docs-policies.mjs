@@ -133,6 +133,39 @@ function stripInlineCodeAndQuotedLiterals(line) {
 }
 const UNREGISTERED_LOCAL_GUARDRAILS_RE = /^\|\s*`(?:pii_detection|prompt_injection|secret_detection|sql_injection)`\s*\|/;
 
+// Self-hosted code evals run only in the dedicated, unprivileged code-executor container, which
+// starts with the stack in Standalone and Distributed (no `sandbox` profile) and has no worker fallback.
+const SELF_HOSTING_CODE_EXECUTOR_RULES = [
+  {
+    id: 'selfhost-sandbox-profile',
+    pattern: /COMPOSE_PROFILES=[\w,]*\bsandbox\b|optional\s+`sandbox`|"sandbox profile"|`sandbox`\s+\(`code-executor`\)|`code-executor`\s+\(`sandbox`\)/,
+    message: 'code-executor starts by default in Standalone and Distributed: do not tell readers to enable a `sandbox` profile for it.',
+  },
+  {
+    id: 'selfhost-built-in-sandbox',
+    pattern: /built-in sandbox|\bLandlock\b/i,
+    message: 'There is no built-in sandbox in the app container and no Landlock fallback: code evals run only in code-executor.',
+  },
+  {
+    id: 'selfhost-local-fallback',
+    pattern: /(?:LOCAL_FALLBACK|localFallback)=true/,
+    allow: /no effect/i,
+    message: 'CODE_EXECUTOR_LOCAL_FALLBACK and codeExecutor.localFallback have no effect: never offer them as a working option.',
+  },
+  {
+    id: 'selfhost-privileged-code-executor',
+    pattern: /code-?executor[^\n]{0,120}privileged:\s*true|privileged:\s*true[^\n]{0,120}code-?executor/i,
+    allow: /(?:without|not|no)\s+`?privileged:\s*true/i,
+    message: 'code-executor runs with privileged: false in every setup.',
+  },
+];
+
+export function selfHostingCodeExecutorScope(rel) {
+  return rel.startsWith('src/pages/docs/self-hosting')
+    || rel.startsWith('src/pages/docs/cookbook/self-hosting/')
+    || rel.startsWith('src/pages/docs/evaluation/');
+}
+
 // TrajectDB competitive benchmark claims (OME-1675). The 24-query ClickHouse
 // cohort's aggregate P95 tail ratio (138.6x / 139.2x) and the related 207.2x /
 // 442.8x figures are set by two full-text needle queries (A5/A6). They may only
@@ -265,6 +298,20 @@ export function lintDocsPolicies(rootDir = ROOT) {
       if (rel.startsWith('src/pages/docs/cookbook/')) {
         for (const rule of COOKBOOK_RETIRED_RULES) {
           if (rule.pattern.test(line)) {
+            violations.push({
+              rule: rule.id,
+              file: rel,
+              line: i + 1,
+              snippet: line.trim().slice(0, 140),
+              message: rule.message,
+            });
+          }
+        }
+      }
+
+      if (selfHostingCodeExecutorScope(rel)) {
+        for (const rule of SELF_HOSTING_CODE_EXECUTOR_RULES) {
+          if (rule.pattern.test(line) && !(rule.allow && rule.allow.test(line))) {
             violations.push({
               rule: rule.id,
               file: rel,
