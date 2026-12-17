@@ -405,3 +405,75 @@ test('Omega reference pages satisfy public reference hygiene, CLI/doctor/team/ev
     }
   }
 });
+
+test('connector, gateway client, how-to verification, and release wording hygiene rules hold', () => {
+  const browserOpts = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/tools/browser-options.mdx'), 'utf8');
+  assert.ok(browserOpts.includes('Array.of<Parameters<typeof browser.type>[0]>('), 'browser-options uses explicit overload helper type');
+  assert.doesNotMatch(browserOpts, /for \(const input of \[\{ role: "textbox", text: "x" \}, \{ label: "Phone", text: "x" \}\]\)/);
+
+  const remoteMcp = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/tools/remote-mcp-console.mdx'), 'utf8');
+  assert.ok(remoteMcp.includes('Settings → Connectors'), 'remote-mcp-console points to Settings -> Connectors');
+  assert.ok(remoteMcp.includes('/dashboard/settings/connectors'), 'remote-mcp-console cites /dashboard/settings/connectors');
+  assert.ok(remoteMcp.includes('AI Gateway → MCP Tools'), 'remote-mcp-console cites AI Gateway -> MCP Tools');
+  assert.ok(remoteMcp.includes('/dashboard/gateway/mcp'), 'remote-mcp-console cites /dashboard/gateway/mcp');
+  assert.ok(remoteMcp.includes('not yet available on Future AGI Cloud'), 'remote-mcp-console preserves Cloud caveat');
+  assert.doesNotMatch(remoteMcp, /\/dashboard\/gateway\/connectors/);
+  assert.doesNotMatch(remoteMcp, /AI Gateway → Connectors & MCP/);
+  assert.doesNotMatch(remoteMcp, /from the Omega Console on a self-hosted deployment/);
+
+  const evalGuide = fs.readFileSync(path.join(OMEGA_DIR, 'how-to/production/evaluate-answer-correctness-and-guidelines.mdx'), 'utf8');
+  assert.ok(evalGuide.includes('node --import tsx answer-correctness.ts'), 'evaluate-answer-correctness includes standalone runnable verification');
+
+  const humanInput = fs.readFileSync(path.join(OMEGA_DIR, 'how-to/workflows/run-an-event-driven-workflow-human-input.mdx'), 'utf8');
+  assert.doesNotMatch(humanInput, /packages\/core\/src\/event-workflow\.test\.ts#L730-L751/);
+
+  const virtualMcp = fs.readFileSync(path.join(OMEGA_DIR, 'guides/virtual-mcp-and-connectors.mdx'), 'utf8');
+  assert.ok(virtualMcp.includes('createGatewayClient'), 'virtual-mcp-and-connectors documents createGatewayClient');
+  assert.ok(virtualMcp.includes('GatewayClient'), 'virtual-mcp-and-connectors documents GatewayClient');
+  assert.ok(virtualMcp.includes('createConnectorMcpBundle'), 'virtual-mcp-and-connectors documents createConnectorMcpBundle');
+  assert.ok(virtualMcp.includes('approveTool: async ({ toolName, risk })'), 'approveTool uses request.risk');
+  assert.ok(virtualMcp.includes('{ approved: true }') && virtualMcp.includes('{ approved: false, reason:'), 'approveTool returns ToolApprovalDecision');
+  assert.doesNotMatch(virtualMcp, /riskLevel/);
+  assert.doesNotMatch(virtualMcp, /decision:\s*"(?:approve|deny)"/);
+  const promiseAllMatch = virtualMcp.match(/Promise\.all\(\[([\s\S]*?)\]\)/);
+  assert.ok(promiseAllMatch && !promiseAllMatch[1].includes('createConnectLink'), 'createConnectLink must not be inside Promise.all');
+  assert.ok(
+    virtualMcp.includes('"github_get_issue"') &&
+      virtualMcp.includes('"github_list_pull_requests"') &&
+      virtualMcp.includes('"github_create_issue"'),
+    'virtual-mcp-and-connectors uses exact createGitHubTools names in allowTools',
+  );
+  assert.ok(
+    virtualMcp.includes('"github_put_file"'),
+    'virtual-mcp-and-connectors uses a real GitHub tool name in denyTools',
+  );
+  assert.doesNotMatch(
+    virtualMcp,
+    /"(?:get_issue|list_pull_requests|create_issue|delete_repository)"/,
+  );
+
+  const saasLoaders = fs.readFileSync(path.join(OMEGA_DIR, 'how-to/retrieval/load-documents-from-google-drive-notion-github-and-sharepoint.mdx'), 'utf8');
+  assert.ok(saasLoaders.includes('/docs/omega/guides/virtual-mcp-and-connectors'), 'retrieval guide cross-links Virtual MCP & Enterprise Connectors');
+
+  const mcpGuide = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/tools/mcp.mdx'), 'utf8');
+  assert.ok(mcpGuide.includes('createConnectorMcpBundle'), 'mcp guide cross-links createConnectorMcpBundle');
+
+  const upgrading = fs.readFileSync(path.join(OMEGA_DIR, 'help/upgrading.mdx'), 'utf8');
+  assert.ok(upgrading.includes('@future-agi/omega@1.0.0'), 'upgrading uses scoped @future-agi/omega@1.0.0 package name');
+  assert.doesNotMatch(upgrading, /\bfutureagi-omega@1\.0\.0\b/);
+
+  const docsSite = fs.readFileSync(path.join(OMEGA_DIR, 'contributing/docs-site.mdx'), 'utf8');
+  assert.ok(docsSite.includes('docs/public-docs/site/build.mjs'), 'contributing/docs-site clarifies it documents the upstream site builder');
+
+  const traceFn = fs.readFileSync(path.join(OMEGA_DIR, 'how-to/observability/trace-your-own-functions.mdx'), 'utf8');
+  assert.ok(traceFn.includes('traced-in-process.ts'), 'trace-your-own-functions includes runnable invocation command');
+
+  const customRoutes = fs.readFileSync(path.join(OMEGA_DIR, 'how-to/deploy/add-custom-routes.mdx'), 'utf8');
+  assert.ok(customRoutes.includes(':8080/apps/billing/invoices'), 'add-custom-routes uses default omega serve port 8080');
+  assert.ok(customRoutes.includes('$(cat .omega/serve/token)'), 'add-custom-routes sends raw serve token rather than digest');
+  assert.doesNotMatch(customRoutes, /:3000\/apps\/billing/);
+  assert.doesNotMatch(customRoutes, /Bearer \$OMEGA_SERVE_TOKEN/);
+
+  const webhooks = fs.readFileSync(path.join(OMEGA_DIR, 'how-to/deploy/notify-when-a-run-finishes.mdx'), 'utf8');
+  assert.ok(webhooks.includes('examples/docs/how-to/deploy/run-webhooks.test.ts'), 'notify-when-a-run-finishes includes verification suite command');
+});

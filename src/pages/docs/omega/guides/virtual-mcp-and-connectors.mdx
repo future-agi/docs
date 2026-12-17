@@ -123,6 +123,94 @@ Expose a scoped subset of connectors to any MCP-compatible client (Omega, deskto
 - **SSRF outbound guard (`assertSafeOutboundUrl`):** Refuses loopback (`127.0.0.1`, `::1`), RFC-1918 private IPs, AWS/GCP link-local metadata endpoints (`169.254.169.254`, `metadata.google.internal`), and `.internal` / `.local` hosts.
 - **Default-ask safety posture:** Read-only tools can run `auto`; mutating and destructive tools default to `ask`, routing through `approveTool` or Omega Console Inbox.
 
+## 4. Direct Gateway client (`createGatewayClient` & `GatewayClient`)
+
+When your application talks directly to the AI Gateway control or inference REST APIs outside the full agent loop (for example inspecting key quotas/budgets via `/v1/key`, listing workspace models, or managing `/v1/batches`), create a `GatewayClient` with `createGatewayClient` from `@future-agi/omega-core`:
+
+```ts
+import { createGatewayClient, GatewayClientError } from "@future-agi/omega-core";
+
+const gateway = createGatewayClient({
+  apiKey: process.env.AGENTCC_API_KEY, // sk-agentcc-...
+  baseUrl: "https://gateway.futureagi.com/v1",
+});
+
+try {
+  const [keyInfo, models, batch] = await Promise.all([
+    gateway.getKeyInfo(),
+    gateway.listModels(),
+    gateway.batches.list({ status: "completed", limit: 10 }),
+  ]);
+
+  console.log({
+    keyStatus: keyInfo.status,
+    budgetRemaining: keyInfo.budget.remaining,
+    modelCount: models.data.length,
+    recentBatches: batch.data.length,
+  });
+} catch (error) {
+  if (error instanceof GatewayClientError) {
+    // Typed code ("unauthorized" | "rate_limited" | "invalid_url" | ...) with credentials masked
+    console.error(error.code, error.status, error.message);
+  }
+  throw error;
+}
+```
+
+Use `createGatewayClient` whenever a service holds a gateway virtual key (`AGENTCC_API_KEY`); pass per-service connector OAuth or API tokens directly instead when calling standalone retrieval loaders (such as `loadGitHubFiles`).
+
+### Hosted Connect links (`createConnectLink` — Hosted Connect-enabled deployments only)
+
+On deployments that serve `POST /agentcc/connect-links/` (not enabled on Future AGI Cloud or current OSS/dev gateways where hosted connectors are turned off), call `createConnectLink` separately to mint single-use OAuth URLs for end users:
+
+```ts
+const link = await gateway.createConnectLink({
+  externalUserId: "user_42",
+  serverId: "github-enterprise",
+  returnUrl: "https://app.example.com/settings/integrations",
+});
+
+console.log({ connectUrl: link.url });
+```
+
+## 5. Multi-connector governed MCP bundles (`createConnectorMcpBundle`)
+
+Compose multiple connector tool groups (`slack`, `github`, `jira`, custom tools) into a single namespaced MCP server with `createConnectorMcpBundle` from `@future-agi/omega-core`:
+
+```ts
+import { createConnectorMcpBundle } from "@future-agi/omega-core";
+
+// Build ToolDefinition arrays for each connector (e.g. via createGitHubTools(...) and createSlackTools(...))
+const bundle = createConnectorMcpBundle({
+  mode: "search", // "search" exposes search_tools / describe_tool / call_tool; "direct" lists every admitted tool
+  namespace: true, // prefixes tool names with "<connectorId>__" to avoid collisions
+  requireApprovalForWrite: true,
+  approveTool: async ({ toolName, risk }) =>
+    risk === "low"
+      ? { approved: true }
+      : { approved: false, reason: `Operator approval required for ${toolName}` },
+  connectors: [
+    {
+      id: "github",
+      tools: githubTools,
+      // Tool names must match the connector's actual tool names (e.g. from createGitHubTools).
+      allowTools: ["github_get_issue", "github_list_pull_requests", "github_create_issue"],
+      denyTools: ["github_put_file"],
+    },
+    {
+      id: "slack",
+      tools: slackTools,
+      requireApprovalForWrite: true,
+    },
+  ],
+});
+
+// Inspect admitted tools and scoping stats, or mount `bundle.server` on stdio/HTTP
+console.log(bundle.stats);
+```
+
+Denied tools (`denyTools`, which always takes precedence over `allowTools`) are stripped from `bundle.tools`, `tools/list`, `bundle.searchTools(...)` / `search_tools`, `describe_tool`, and refused fail-closed on `call_tool`.
+
 ## Next steps
 
 <CardGroup cols={3}>
