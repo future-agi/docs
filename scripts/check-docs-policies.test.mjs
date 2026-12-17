@@ -402,3 +402,28 @@ test('retired OME-2164 URLs redirect in one hop to a page that exists', () => {
     if (from.startsWith('/docs/')) assert.equal(pageExists(from), false, `${from} must be retired`);
   }
 });
+
+test('self-hosting pages give one code-executor model: no sandbox profile, built-in sandbox, working fallback or privileged executor', () => {
+  withTempDocs({
+    'src/pages/docs/self-hosting/sample.mdx': [
+      'Set `COMPOSE_PROFILES=sandbox` to start code-executor.',
+      'Standalone runs Python evals in its built-in sandbox.',
+      'Set `CODE_EXECUTOR_LOCAL_FALLBACK=true` to run evals in the worker.',
+      'In Distributed, `code-executor` runs with `privileged: true`.',
+      'Setting `CODE_EXECUTOR_LOCAL_FALLBACK=true` has no effect.',
+      '`code-executor` runs without `privileged: true`.',
+      'Earlier releases started it with a `sandbox` profile; it is no longer needed.',
+    ].join('\n'),
+    'src/pages/docs/evaluation/sample.mdx': 'Egress is limited by Landlock in fallback mode.\n',
+    'src/pages/docs/omega/sample.mdx': 'Run with COMPOSE_PROFILES=sandbox in this Omega example.\n',
+  }, (dir) => {
+    const found = lintDocsPolicies(dir).map((v) => `${v.file.split('/').at(-2)}:${v.rule}:${v.line}`).sort();
+    assert.deepEqual(found, [
+      'evaluation:selfhost-built-in-sandbox:1',
+      'self-hosting:selfhost-built-in-sandbox:2',
+      'self-hosting:selfhost-local-fallback:3',
+      'self-hosting:selfhost-privileged-code-executor:4',
+      'self-hosting:selfhost-sandbox-profile:1',
+    ]);
+  });
+});
