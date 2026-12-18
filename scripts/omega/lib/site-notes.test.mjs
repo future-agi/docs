@@ -324,3 +324,14 @@ test('site notes add ungarbled checkout CLI instructions without @omega/* artifa
   assert.match(out, /node packages\/cli\/dist\/index\.js serve --project examples\/docs\/deploy\/serve-agent/);
   assert.doesNotMatch(out, /Omega workspace packages workspace packages/);
 });
+
+test('site notes replace stale pre-publish caveat on deploy/connect-to-a-deployment', () => {
+  for (const pkg of ['@future-agi/omega-sdk', '@omega/sdk']) {
+    const stats = newStats();
+    const input = `- \`connect\` and \`asTool\` are new in \`${pkg}\`: their names and options may still change before the package is published.`;
+    const out = applySiteNotes('deploy/connect-to-a-deployment', input, stats);
+    assert.doesNotMatch(out, /before the package is published/i);
+    assert.match(out, /@future-agi\/omega-sdk/);
+    assert.match(out, /\/docs\/omega\/reference\/sdk-api/);
+  }
+});
