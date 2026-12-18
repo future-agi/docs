@@ -1,0 +1,457 @@
+---
+title: "RL trainer SDK"
+description: "Train a model on Future AGI environments from Python or the alk rl CLI, from first episode to a blind-scored checkpoint"
+---
+
+The RL trainer SDK in `agent-learning-kit` connects your reinforcement learning (RL) trainer to a Future AGI **RL environment**: a simulated business world with tools, a simulated customer, and rules that grade what your model did. You open **episodes** (one model attempt at one task, graded at the end with a **reward** of `1.0` for passed or `0.0` for failed), feed the rewards to TRL, veRL or Tinker, and then score a saved **checkpoint** (a snapshot of your model's weights) on tasks it never saw. This page walks that path from install to a scored checkpoint, in Python and with `alk rl` in the terminal. For the ideas behind it, read [Understanding RL training](/docs/environments/concepts/understanding-rl-training).
+
+<Note>
+The package runs on Python 3.10, and the three trainer extras (`trainer-trl`, `trainer-verl`, `trainer-tinker`) need Python 3.11 or later.
+</Note>
+
+<Prerequisites>
+- A **locked environment** of your own (see [Lock versions](/docs/environments/guides/lock-versions)) or a [ready environment](/docs/environments/concepts/ready-environments) from the catalog, named `<environment>@<release>` such as `retail@retail_base`. A lock freezes the environment and splits its tasks into a **train split** you train on and a **test split** that stays hidden for scoring
+- An API key and secret key: either an `rl_trainer` key (minted from **Run from code → Train externally**, the **RL training** setup drawer, or the [RL API](/docs/environments/reference/rl-api)) or your organization's own API key
+</Prerequisites>
+
+## Install the SDK and set your keys
+
+Install `agent-learning-kit` 0.3.9 or later from PyPI, with the extra for your trainer if you use one:
+
+```bash
+pip install "agent-learning-kit>=0.3.9"
+
+# With the TRL adapter (swap in trainer-verl or trainer-tinker)
+pip install "agent-learning-kit[trainer-trl]>=0.3.9"
+```
+
+| Extra | Installs | Needs |
+|---|---|---|
+| `trainer-trl` | `trl==1.19.0`, `datasets>=3` | Python 3.11+ |
+| `trainer-verl` | `verl==0.9.0` | Python 3.11+ |
+| `trainer-tinker` | `tinker-cookbook==0.8.0` | Python 3.11+ |
+
+Importing `fi.alk.trainer_adapters.verl` or `fi.alk.trainer_adapters.tinker` without its extra raises an `ImportError` that names the extra to install.
+
+Set your keys in the shell before you start Python:
+
+```bash
+export FI_API_KEY="your-api-key"
+export FI_SECRET_KEY="your-secret-key"
+```
+
+| Variable | What it does |
+|---|---|
+| `FI_API_KEY` | Your API key. `FUTURE_AGI_API_KEY` and `AGENT_LEARNING_API_KEY` also work |
+| `FI_SECRET_KEY` | Your secret key. Required, and it must differ from the API key. `FUTURE_AGI_SECRET_KEY` and `AGENT_LEARNING_SECRET_KEY` also work |
+| `FI_BASE_URL` | The Future AGI API address. Defaults to `https://api.futureagi.com`, so leave it unset unless you were given another address |
+
+The SDK reads `FI_BASE_URL` once, when `fi.alk` is first imported. To change it later in the same process, call `alk.configure(api_url=...)`:
+
+```python
+import fi.alk as alk
+
+alk.configure(api_url="https://api.futureagi.com")
+```
+
+Every SDK call adds the RL path to that address for you. Every call also takes a `base_url=` argument, and that one is used exactly as given, so it must be the full RL root (`https://api.futureagi.com/simulate/api/rl/v1`, or the root of a dedicated RL address if Future AGI gave you one). Most trainers never pass it.
+
+## Check what your key can train on
+
+Before you open anything, confirm the key works and see which environments it reaches. These calls open no episode and spend no credits.
+
+```python
+from fi.alk import trainer
+
+ENV = "retail@retail_base"
+
+print(trainer.environments())          # every environment name this key may train on
+info = trainer.check_key(ENV)
+print(info["ok"], info["environment"]["train_tasks"], info["environment"]["reward_version"])
+
+handles = trainer.tasks(ENV)           # opaque train task handles
+print(len(handles), handles[:3])
+```
+
+`check_key` returns `ok`, the `environments` list, and, when you name one, an `environment` object with its `train_tasks` count, its `lock`, its `release` and its `reward_version` (`futureagi.reward.v2`). A key that cannot train raises `TrainerError`. `tasks` only ever lists the train split: asking for `split="test"` raises `TrainerError` with code `test_split_refused`.
+
+A plain name such as `my-returns-env` always means your own locked environment; a ready environment is reached only by its `@` name.
+
+## Run one episode from your trainer (Path A)
+
+In **Path A**, your trainer drives each episode itself: it reads the task, calls the environment's tools, talks to the simulated customer, and ends the episode to get its reward. Under the hood this speaks the Open Reward Standard, an open protocol for RL environments, so you never write the HTTP yourself.
+
+```python
+from fi.alk import trainer
+
+ENV = "retail@retail_base"
+
+with trainer.episode(ENV, index=0, training_run="returns-grpo", round=0) as ep:
+    print("session:", ep.session_id)
+    task_prompt = ep.prompt()                 # the task and anything the customer has said
+    tool_specs = ep.tools(format="openai")    # pass straight to an OpenAI-style model
+    speech = ep.speech_tool                   # reading it lets say() use the right tool name
+
+    # Your model decides each step. Here one scripted reply stands in for it.
+    reply = ep.say("Hi, I can help with your order. Could you share the order number?")
+    print(reply.ok, reply.output, reply.finished)
+
+    result = ep.finish()                      # ends the episode and grades it
+
+print(result.usable, result.reward, result.status, result.ended, result.sub_goals)
+```
+
+In training, your model picks each move. The `openai` tool list already includes the speech tool and the tool that ends the episode, so a loop with any OpenAI-compatible client looks like this:
+
+```python
+import json
+from openai import OpenAI
+from fi.alk import trainer
+
+client = OpenAI(base_url="http://localhost:8000/v1", api_key="local")  # your policy server
+
+with trainer.episode("retail@retail_base", index=0) as ep:
+    messages = [{"role": "user", "content": ep.prompt()}]
+    tools = ep.tools(format="openai")
+    for _ in range(30):
+        msg = client.chat.completions.create(model="my-policy", messages=messages, tools=tools).choices[0].message
+        messages.append(msg.model_dump(exclude_none=True))
+        if not msg.tool_calls:
+            break
+        for call in msg.tool_calls:
+            res = ep.call(call.function.name, **json.loads(call.function.arguments or "{}"))
+            messages.append({"role": "tool", "tool_call_id": call.id, "content": str(res.output)})
+        if res.finished:
+            break
+    result = ep.finish()
+```
+
+Give exactly one of `index=` (a position in the train split) or `task=` (a handle from `tasks()`), otherwise `episode()` raises `TrainerError("give exactly one of index= or task=")`. Each episode runs in its own **RL session**: an isolated copy of the environment that Future AGI opens for you and closes when the `with` block ends, however it ends. Leaving the block without calling `finish()` closes the RL session without grading it.
+
+What an `Episode` gives you:
+
+- **`prompt()`**: the task, plus anything the simulated customer has said so far
+- **`tools(format=None)`**: the tools this task permits with their argument schemas. `format` can be `"openai"`, `"anthropic"` or `"mcp"`; the default is the Open Reward Standard shape
+- **`call(tool, /, **arguments)`**: runs one tool and returns a `ToolResult`. A refusal comes back as a result, not an exception, so your model can see it and react
+- **`say(message, *, tool=None)`**: speaks to the simulated customer through the speech tool
+- **`terminal_tool`** and **`speech_tool`**: the names of the tool that ends the episode and the tool that speaks, as the environment advertises them
+- **`finish()`**: ends the episode, grades it, and returns an `EpisodeResult`. Call it once
+
+### What a tool call returns
+
+| `ToolResult` field | Meaning |
+|---|---|
+| `tool` | The tool you called |
+| `ok` | `True` when the tool ran |
+| `output` | What the tool returned, decoded from JSON when it is JSON |
+| `error` | Why it was refused, when `ok` is `False` |
+| `reason` | `"input_validation"` (fix the call), `"not_found"` (no such tool), `"episode_finished"`, or `None` for a refusal by the world's own rules |
+| `finished` | `True` when this action ended the episode, for example the customer left. Call `finish()` to collect the reward |
+
+An argument that cannot be its declared type is refused before the world is touched, and the episode carries on and is still graded:
+
+```python
+from fi.alk import trainer
+
+with trainer.episode("retail@retail_base", index=0) as ep:
+    # issue_refund stands in for one of your environment's tools with a number argument
+    result = ep.call("issue_refund", amount="a lot")
+    print(result.ok, result.reason, result.error)
+    # False input_validation 'issue_refund' argument amount must be a number
+    print(ep.finish().graded)
+```
+
+The message says `a number`, `an integer` or `a boolean` to match the declared type. Strings that read as the type pass: `"75.00"`, `"1e3"` and `"-5"` count as numbers, and `"true"` or `"no"` count as booleans. For integers, `"5.0"` and `"1e3"` are refused.
+
+### What the episode earned
+
+| `EpisodeResult` field | Meaning |
+|---|---|
+| `reward` | `1.0` passed, `0.0` failed, `None` when the episode was not graded |
+| `graded` | Whether the rules judged the episode at all |
+| `status` | `"passed"`, `"failed"` or `"errored"` (`"unknown"` if the service sends none) |
+| `grading_code`, `grading_detail` | Why it was graded the way it was, or why it was not |
+| `reward_definition` | The rules that scored it: `"futureagi.reward.v2"`. Compare rewards only when this matches |
+| `provenance` | Which environment, release and task were scored |
+| `sub_goals` | Each sub-goal's outcome (`True`, `False`, or `None` when undecided). Beside the reward, never part of it |
+| `ended` | How the episode stopped, apart from its verdict: `completed`, `step_limit`, `customer_done` and similar |
+| `usable` | `graded and reward is not None`. Train only on results where this is `True` |
+
+An ungraded episode is dropped from the update, never trained as `0.0`. A `0.0` tells your model "this behavior was wrong"; an ungraded episode tells it nothing, because the platform could not judge it. Scoring those as failures would push your model away from behavior that may have been right. Every adapter on this page drops them for you. If the terminal tool itself is refused, `finish()` raises `TrainerError` with code `terminal_refused`.
+
+### Keepalive, time limits and ambiguous actions
+
+- **Keepalive**: if your model thinks for a long time, the SDK pings the RL session after 240 seconds with no call (`keepalive_seconds=240.0`), on a thread of its own. Pass `keepalive_seconds=None` to turn it off; zero or a negative value raises `ValueError`. On slow tool or grading streams, the server also emits `: keepalive` SSE comments every 15 seconds so proxies don't drop the connection
+- **Idle limit**: an RL session with no call and no ping for 15 minutes ends
+- **Hard cap**: an RL session lasts at most 4 hours from creation. Pings don't extend it; past it, a call raises `TrainerError` with the service's code
+- **Call timeouts**: 60 seconds per call and 660 seconds to open the episode (`create_timeout=660.0`). While the environment is still starting, or your organization is at its RL session limit, the SDK waits for up to 16 minutes and then raises `TrainerError` (code `rl_session_limit` for the limit)
+
+If the connection drops mid-call on a tool that changes the world, the SDK classifies the call straight away as `ActionAmbiguous` with no automatic re-send (an automatic same-id re-send happens only when the server sends an SSE `error` event). After a dropped connection, either drop the episode (never retry the action on a new id, since a refund could happen twice, and never score it `0.0`) or call `ep.reconnect()` yourself to reconnect under the same id.
+
+## Run many episodes at once
+
+`fi.alk.trainer_async` is the same API on an event loop: `async_tasks` and `async_episode` take the same arguments as `tasks` and `episode`, and every `AsyncEpisode` method is awaited. On an `AsyncEpisode`, `terminal_tool()` and `speech_tool()` are awaited methods, not properties.
+
+Your organization can hold 20 live RL sessions at once, across all its processes. Blind test evaluations use up to 8 of those by default, so plan training for the other 12. `SessionGate` caps how many RL sessions one process holds (12 by default); `slot()` waits for a free place.
+
+```python
+import asyncio
+
+from fi.alk.trainer_adapters import Dropped, SessionGate, classify
+from fi.alk.trainer_async import async_episode, async_tasks
+
+ENV = "retail@retail_base"
+gate = SessionGate.for_process(12)   # with N training processes, use 12 // N
+
+
+async def run_one(task: str):
+    async with gate.slot():
+        try:
+            async with async_episode(ENV, task=task, training_run="returns-grpo", round=0) as ep:
+                await ep.speech_tool()
+                task_prompt = await ep.prompt()
+                # Your model decides each step. Here one scripted reply stands in for it.
+                await ep.say("Hi, I can help with your order. Could you share the order number?")
+                result = await ep.finish()
+        except Exception as err:
+            return classify(err, gate=gate)   # Dropped(reason), or re-raises a fatal error
+    if result.usable:
+        gate.record_success()
+    return result
+
+
+async def main() -> None:
+    handles = await async_tasks(ENV)
+    results = await asyncio.gather(*(run_one(h) for h in handles[:12]))
+    rewards = [r.reward for r in results if not isinstance(r, Dropped) and r.usable]
+    print(f"{len(rewards)} graded of {len(results)}, mean reward {sum(rewards) / max(len(rewards), 1):.2f}")
+
+
+asyncio.run(main())
+```
+
+`classify(err, gate=gate)` turns an error that lost only this episode into `Dropped(reason)` and re-raises anything that must stop the run (see [When it goes wrong](#when-it-goes-wrong)). An `async_episode` closes its RL session even when the task running it is cancelled.
+
+## Plug into TRL, veRL or Tinker
+
+The adapters in `fi.alk.trainer_adapters` wrap the async API for each trainer. All three drop ungraded and lost episodes from the update, stop the run on a fatal error, and cap RL sessions with `SessionGate`.
+
+### TRL
+
+Use the adapter's own `fi.alk.trainer_adapters.trl.GRPOTrainer`, not stock `trl.GRPOTrainer`. The stock trainer opens the batch's episodes and runs their tool loops one at a time; the adapter's version runs all three phases (opening, tool calls and grading) concurrently across the batch.
+
+```python
+from trl import GRPOConfig
+
+from fi.alk.trainer_adapters.trl import GRPOTrainer, environment_factory, train_dataset
+
+ENV = "retail@retail_base"
+
+Env = environment_factory(ENV, split="train")
+trainer = GRPOTrainer(
+    model="path/to/your-base-model",
+    args=GRPOConfig(
+        output_dir="grpo-retail",
+        per_device_train_batch_size=4,
+        steps_per_generation=3,     # generation batch 4 x 3 = 12, the default cap
+        num_generations=4,
+    ),
+    train_dataset=train_dataset(ENV, split="train"),
+    environment_factory=Env,
+)
+trainer.train()
+```
+
+TRL opens every rollout of a generation batch before it scores any, so each holds a live RL session at once. Keep the generation batch per process (`per_device_train_batch_size` times `steps_per_generation`) at or below `max_concurrent_sessions` (default 12), and the total across all processes at or below 12. Past the cap, opening an episode raises `TrainerError` with code `max_concurrent_sessions_exceeded` instead of waiting. An ungraded episode returns `None` as its reward, which TRL keeps out of its group's statistics, so don't add a second reward function that returns a number for every row. `Env.trainer_kwargs()` always raises; pass `environment_factory=Env` as shown.
+
+`environment_factory` also takes `max_concurrent_sessions`, `reward_fn` (a function from `EpisodeResult` to a training reward), `tools` and the episode options such as `base_url`. Pass `callbacks=[FutureAGILabels("returns-grpo", checkpoint_prefix="returns-grpo")]` to label each step's attempts with `training_run`, `round` and `checkpoint` automatically.
+
+### veRL
+
+The veRL adapter registers an agent loop named `futureagi` and an advantage estimator named `fi_grpo`, which leaves ungraded samples out of their group's mean and spread. Add these overrides to your veRL 0.9.0 launch:
+
+```text
++ray_kwargs.ray_init.runtime_env.worker_process_setup_hook=fi.alk.trainer_adapters.verl.register_verl
+actor_rollout_ref.rollout.agent.agent_loop_config_path=<value of AGENT_LOOP_CONFIG_PATH>
+default_agent_loop=futureagi
+algorithm.adv_estimator=fi_grpo
+```
+
+Get the config path with `python -c "from fi.alk.trainer_adapters.verl import AGENT_LOOP_CONFIG_PATH; print(AGENT_LOOP_CONFIG_PATH)"`, and give each dataset row `extra_info: {"fi_environment": ..., "fi_task": ...}`. `FutureAgiAgentLoop` raises `ValueError` unless `algorithm.adv_estimator=fi_grpo`, because stock GRPO would train ungraded episodes as `0.0`. The 12 RL sessions are split across veRL's agent-loop workers, at least 1 each.
+
+### Tinker
+
+For the Tinker cookbook, `await group_builders(ENV, renderer, split="train", group_size=8)` from `fi.alk.trainer_adapters.tinker` (an async function) returns one group builder per task, where `renderer` is your cookbook renderer. An ungraded episode's tokens are masked and its total is set to the group's graded mean, so it moves no other advantage.
+
+### Shape rewards and find useful tasks
+
+`subgoal_mean` turns sub-goals into a denser training signal, and `difficulty_report` shows which tasks your policy can learn from right now. Use shaped rewards for training only; report `result.reward` when you evaluate.
+
+```python
+from fi.alk.trainer import EpisodeResult
+from fi.alk.trainer_adapters import difficulty_report, subgoal_mean
+
+passed = EpisodeResult(
+    reward=1.0, graded=True, status="passed", ended="completed",
+    sub_goals={"verify_order": True, "confirm_refund": False},
+)
+failed = EpisodeResult(reward=0.0, graded=True, status="failed", ended="completed")
+ungraded = EpisodeResult(reward=None, graded=False, status="errored")
+
+print(subgoal_mean(passed))     # 0.5
+print(subgoal_mean(ungraded))   # None: dropped, never 0.0
+
+for row in difficulty_report([("task-a", failed), ("task-a", ungraded)]):
+    print(row.task, row.attempts, row.graded, row.passed, row.pass_rate, row.flag)
+```
+
+```text
+task-a 2 1 0 0.0 too_hard
+```
+
+`difficulty_report` sorts tasks hardest first. A task's pass rate counts only graded attempts; ungraded ones count in `attempts` but never as fails. It flags `too_hard` (below 3%), `too_easy` (above 70%) or `no_graded_attempts`. A GRPO group whose attempts all pass or all fail has no spread and gives no gradient, so a task outside that band mostly wastes rollouts at the policy's current skill.
+
+## Train through Path B
+
+In **Path B**, Future AGI runs your environment's own agent on train tasks, and that agent's model calls go to your OpenAI-compatible endpoint. You start a run, wait, and read one reward per **attempt** (one run of the agent on one task). Path B needs your own locked environment: a ready `@` environment is refused with `environment_not_runnable`. Its agent must be a chat agent that Future AGI runs from source (otherwise `policy_agent_not_source` or `policy_agent_not_chat`), and your endpoint must be a public `https://` address.
+
+```python
+import os
+
+from fi.alk import trainer
+
+run = trainer.start_run(
+    "my-returns-env",
+    policy_base_url="https://policy.example.com/v1",
+    policy_api_key=os.environ["FI_POLICY_API_KEY"],
+    policy_model="my-model",
+    trials=4,
+    training_run="returns-grpo",
+    round=0,
+    checkpoint="ckpt-step-400",
+    idempotency_key="returns-grpo-round-0",
+)
+print(run["run_id"], run["state"], run["episodes"])
+
+done = trainer.wait_for_run(run["run_id"], timeout=3600)
+print(done["state"], done.get("cancel_reason"), done.get("error"))
+for ep in done["episodes"]:
+    print(ep["task_spec"], ep["trial_index"], ep["reward"], (ep.get("grading") or {}).get("status"))
+```
+
+- **`start_run`**: `tasks=` limits the run to some train handles (all of them by default), `trials` runs each task that many times, `parallelism` (1 to 8) is how many run at once, `release_digest` pins the environment version, and `idempotency_key` makes a retry safe. The model key is sent once and never returned
+- **`wait_for_run`**: polls until the run is `completed`, `failed` or `canceled`, then returns it with every episode. A failed or canceled run is returned, not raised, because its finished episodes still carry rewards. Past `timeout` it raises `TimeoutError` and the run keeps going
+- **`run_episodes(run_id, finished=None, include_tool_calls=False)`**: reads a run and its episodes so far, without waiting
+- **`runs(environment=None)`**: lists the runs you started, newest first
+- **`cancel_run(run_id)`**: stops a run. Safe to repeat
+
+An attempt where the agent made no tool call is graded (reward `0.0`, status `failed` when the rules need a call) as long as every tool the task declares was watched. It is still left ungraded with `evidence_missing` when a tool was unwatched, capture failed, or the agent never answered.
+
+### Train TRL on Path B rollouts
+
+To train TRL on the exact tokens your model produced during Path B runs, run a `PolicyCaptureProxy` in front of your model server and pass `path_b_rollout_func(ENV, proxy, ...)` from `fi.alk.trainer_adapters.trl` (which wraps `make_path_b_rollout_func`) to the trainer. Each batch starts a Path B run through the proxy and turns its attempts into training rows; missing, ungraded or uncaptured attempts become one-token pad rows with `reward=None`. The returned function exposes `.run_ids`, `.last_run_id` and `.set_labels()`.
+
+Every request to the proxy needs `Authorization: Bearer <inbound_api_key>`; without it the proxy answers 401 `{"error":{"code":"unauthorized","message":"missing or invalid bearer token"}}`. If you don't pass `inbound_api_key`, the proxy makes a random one. The older `auth_token` argument is gone.
+
+## Finish a training run and score a checkpoint
+
+Labels group attempts so you can find them later: pass `training_run`, `round` and `checkpoint` to `episode()`, `async_episode()` or `start_run()`. `training_run` and `checkpoint` are 1 to 128 printable ASCII characters; `round` is an integer of 0 or more.
+
+When training is done, mark the run finished:
+
+```python
+from fi.alk import trainer
+
+trainer.finish_training_run("my-returns-env", "returns-grpo", checkpoint="ckpt-step-400")
+```
+
+Pass all three of `policy_base_url`, `policy_api_key` and `policy_model` (or none, otherwise `ValueError`) to also start a `policy_only` blind evaluation of that checkpoint. The same availability rule as `start_evaluation` applies: on your own locked environment that evaluation is refused with `evaluation_mode_unavailable` until it is enabled. A training run left idle for 24 hours with no recent session, no live session and no active hosted run closes automatically; labeling a new attempt with its name reopens it.
+
+To score a checkpoint on the hidden test split, start a blind evaluation and wait for it. You get counts and a pass rate back, never a test task:
+
+```python
+import os
+
+from fi.alk import trainer
+
+ev = trainer.start_evaluation(
+    "retail@retail_base",
+    "ckpt-step-400",
+    mode="policy_only",
+    policy_base_url="https://policy.example.com/v1",
+    policy_api_key=os.environ["FI_POLICY_API_KEY"],
+    policy_model="my-model",
+    idempotency_key="eval-ckpt-step-400",
+)
+result = trainer.wait_for_evaluation(ev["evaluation_id"], timeout=7200)
+print(result["pass_rate"], result["pass_rate_wilson_95"], result["graded"], result["total"])
+```
+
+`policy_only` calls your model directly with the environment's tools and needs `policy_model`; `hosted_agent` runs your environment's own agent against your endpoint. Today `policy_only` works on ready catalog environments; `hosted_agent`, and `policy_only` on your organization's own environments, are not enabled yet. `wait_for_evaluation` raises `RuntimeError` unless the evaluation ends `completed`, and warns when some attempts could not reach your model (`checkpoint_unreachable`), so keep your endpoint up until it completes. `evaluation(evaluation_id)` reads it once without waiting. How to read the result is in [Score a checkpoint blind](/docs/environments/guides/train-with-rl#score-a-checkpoint-blind).
+
+## Use alk rl from the terminal
+
+`alk rl` runs the same calls from a shell, with the same keys and address. It prints the answer as JSON on stdout (indented, keys sorted) and exits `0`. An error prints `alk rl: <message>` on stderr and exits `1`; bad arguments exit `2`. It is separate from `fagi sim rl`, which is documented under [CLI: RL](/docs/cli/rl).
+
+| Command | What it does |
+|---|---|
+| `alk rl check-key [env]` | What this key can train on; spends nothing |
+| `alk rl environments` | The environments this key may train on |
+| `alk rl tasks <env>` | The train task handles of an environment |
+| `alk rl sessions [--env ENV]` | Your latest episodes, newest first |
+| `alk rl session <id>` | One episode's record, with its moves |
+| `alk rl runs [--env ENV]` | The Path B runs you started |
+| `alk rl run <id> [--finished] [--tool-calls] [--wait] [--timeout S]` | One run with its episodes and rewards; `--wait` polls until it ends |
+| `alk rl start-run <env> --policy-base-url URL [--policy-url-mode header\|path] [--task H]... [--trials 1] [--parallelism N] [--training-run] [--round] [--checkpoint] [--release-digest] [--idempotency-key]` | Start a Path B run; repeat `--task` for several handles |
+| `alk rl cancel <id>` | Stop a Path B run |
+| `alk rl eval-start <env> <checkpoint_id> --mode policy_only\|hosted_agent [--trials 1] [--idempotency-key]` | Start a blind evaluation; `policy_only` needs `--policy-model` |
+| `alk rl eval <id> [--wait] [--timeout S]` | One evaluation's counts and pass rate |
+| `alk rl finish <env> <training_run> [--checkpoint] [model flags]` | Mark a training run finished; with model flags, also score its checkpoint |
+
+Every command takes `--base-url` (the full RL root, as in Python). The commands that call your model take `--policy-base-url`, `--policy-model` and `--policy-api-key-env`. The model key is never a command-line argument: it is read from the variable `--policy-api-key-env` names, `FI_POLICY_API_KEY` by default. `--timeout` without `--wait` is an error.
+
+```bash
+export FI_POLICY_API_KEY=...
+alk rl check-key retail@retail_base
+
+alk rl start-run my-returns-env --policy-base-url https://policy.example.com/v1 --trials 4
+alk rl run <run_id> --wait --timeout 3600
+
+alk rl eval-start retail@retail_base ckpt-step-400 --mode policy_only --policy-base-url https://policy.example.com/v1 --policy-model my-model
+alk rl eval <evaluation_id> --wait
+```
+
+## When it goes wrong
+
+Errors come back as `TrainerError` with a `code`, an HTTP `status` and a `retryable` flag. Some lose only one episode, so you drop it and carry on; others mean the run cannot go on. `classify()` and the adapters sort them for you, and `drop_reason(err)` in `fi.alk.trainer` returns the drop reason, or `None` when the error is fatal.
+
+| Kind | Codes | What to do |
+|---|---|---|
+| Dropped | `session_expired`, `sandbox_lost`, `rl_session_limit` (after the 16-minute wait), `terminal_refused`, `result_unreadable`, transient 5xx errors, `ActionAmbiguous` | Drop the episode and keep training. Never score it `0.0` |
+| Fatal | `session_cancelled` (the environment was unlocked or deleted mid-run), `test_split_refused`, `rl_admissions_closed`, `sandbox_isolation_unavailable`, and any HTTP 400, 401, 403 or 404 | Stop and fix the cause. `classify()` raises `RunStopped` for `session_cancelled` |
+
+Two codes come from the SDK itself, with no HTTP status:
+
+- **`max_concurrent_sessions_exceeded`**: `SessionGate.claim()` found the process already at its cap. It never waits, so lower the batch size or raise `max_concurrent_sessions`, keeping your organization's total at or below 12
+- **`consecutive_drops_exceeded`**: consecutive dropped episodes reached the breaker's threshold, `max(3 x limit, 30)` (36 at the default 12), so the run stops instead of spinning on dead samples. A graded episode resets the count; an ungraded result neither counts toward it nor resets it. Look at the drop reasons in the log before restarting
+
+Other messages you may see:
+
+- `Missing Future AGI API key. Set one of: ...` (`RuntimeError`): set `FI_API_KEY`
+- `the RL front door needs your secret key as well as your API key: set FI_SECRET_KEY or pass secret_key=`: set `FI_SECRET_KEY` to your secret key, not a copy of the API key
+- `environment_not_runnable` on `start_run`: Path B needs your own locked environment, not a ready `@` one
+- `policy_base_url must be a public https:// URL ...` from `make_path_b_rollout_func`: expose your model server on a public HTTPS address
+
+## Dive deeper
+
+<CardGroup cols={3}>
+  <Card title="Train with RL" icon="play" href="/docs/environments/guides/train-with-rl">
+    The whole training run, from trainer key to blind score and compared results
+  </Card>
+  <Card title="RL API" icon="code" href="/docs/environments/reference/rl-api">
+    Every RL route, field and error code behind this SDK
+  </Card>
+  <Card title="CLI: RL" icon="play" href="/docs/cli/rl">
+    Check access, run episodes and score checkpoints from the terminal
+  </Card>
+</CardGroup>
