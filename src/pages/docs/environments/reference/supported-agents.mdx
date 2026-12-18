@@ -30,6 +30,8 @@ The builder makes an environment by reading your agent, so the first choice is h
 
 For a private GitHub repository, install the Future AGI GitHub App and pick the repository and branch; for a public repository, paste its URL (`https://github.com/owner/repo`) with an optional branch or tag. Both GitHub and folder uploads scan the source and list the agents found so you can pick one (or name a folder / connect the folder directly).
 
+Through the API and the MCP server, the `agent.connector` value of a harness job, preflight or adaptation request accepts `http` and `chat_endpoint` alongside values such as `vapi`, `retell`, `retell_chat`, `phone` and `auto`. These are request values, not tab names in the UI, standalone provider names or CLI `--connector` choices.
+
 ## Hosted platforms
 
 **Vapi** and **Retell AI** sit under **Hosted platforms**; **LiveKit project** and **Phone number** sit under **Other ways**. **Web** and **Phone** in the last column are how the builder reaches a voice agent. A **Web** call places no phone call; a **Phone** call dials the agent's number from Future AGI's telephony. Outbound phone calls aren't supported on any platform.
@@ -57,7 +59,7 @@ The builder runs your agent as you ship it and never writes code your agent is m
 | A Docker Compose file or a Dockerfile that starts the agent | Voice and chat |
 | A noninteractive way to accept a conversation: an HTTP endpoint (in the agent's own format or the OpenAI-compatible one), a callable (`agent_callback` or `langgraph.json`), or a noninteractive CLI command (stdin, prompt argument, or input file path). Interactive console REPLs are not supported; JSON WebSocket endpoints apply only to direct SDK targets | Chat |
 | Values the agent reads at startup, entered as environment values when you connect or build (up to 100 entries, 1 MiB total, 65,536 characters per value) | Voice and chat, when the agent reads any |
-| Up to 20 public hostnames not already allowed, entered under **Additional egress domains** when you build. Other outbound traffic is blocked by default. On Daytona, the 20-domain total also includes automatically allowed domains | Voice and chat, when the agent needs to reach any such host |
+| Public hostnames the agent calls beyond auto-allowed providers and `*_BASE_URL` endpoints, entered under **Additional egress domains** when you build (up to 20 bare public hostnames; other outbound traffic is blocked by default, and on Daytona the 20-domain total also includes automatically allowed domains; see [Sandbox network access](/docs/environments/reference/sandbox-network-access)) | Voice and chat, when the agent calls any |
 
 Environment variable names starting with `SIMULATOR_` and runner-reserved names (`DOCKER_HOST`, `FI_API_KEY`, `FI_BASE_URL`, `FI_SECRET_KEY`, `HARNESS_PLATFORM_API_KEY`, `HARNESS_PLATFORM_SECRET_KEY`, `HARNESS_PLATFORM_URL`, `HOME`, `PATH`, `PYTHONPATH`) can't be set as environment values.
 
@@ -84,9 +86,10 @@ Every hosted run has one ceiling on its size: the number of selected scenarios t
 
 ## Details of the reading
 
-When you [connect an agent](/docs/environments/guides/connect-your-agent) from GitHub or a folder upload on the **Agents** page, Future AGI reads its code to describe the agent: its framework, entry, prompt, tools, model and the credentials it needs. The reading happens before any environment is built. This part has five subsections:
+When you [connect an agent](/docs/environments/guides/connect-your-agent) from GitHub or a folder upload on the **Agents** page, Future AGI reads its code to describe the agent: its framework, entry, prompt, tools, model and the credentials it needs. The reading happens before any environment is built. This part has six subsections:
 
 - [Recognized frameworks](#recognized-frameworks)
+- [Tool shapes the world can bind](#tool-shapes)
 - [How a repository or upload is read](#how-a-repository-or-upload-is-read)
 - [Agents that are refused](#agents-that-are-refused)
 - [Secrets in your code](#secrets-in-your-code)
@@ -109,6 +112,63 @@ The level describes how well the reading is proven for that framework. It doesn'
 
 Named in your code but with no level yet: LlamaIndex, AutoGen, Semantic Kernel, Haystack, Agno, BeeAI, DSPy, smolagents and Strands.
 
+<span id="tool-shapes"></span>
+### Tool shapes the world can bind
+
+During a reading, Future AGI checks each declared tool statically to see whether the test world can bind to it. Tools that can't be bound are flagged on the agent's **Definition** tab before you build, and if every tool call fails to reach the world during **Validating environment**, the build stops and names each tool with its reason.
+
+| Runtime | Shapes the world can bind | Shapes the world can't bind |
+|---|---|---|
+| Python | Module-level `def` or `async def`; `Class.method`; a method on an object built once per episode (`construct` with a `factory`); LangChain `@tool` (the wrapped function); OpenAI Agents `@function_tool` and Google ADK `FunctionTool` (watched in-process); tools served over HTTP | Functions created as closures inside another function per conversation; an agent started as a standalone script (`python path/to/app.py`) rather than an importable module (`python -m ...`) |
+| Node / TypeScript (including Omega) | Module-level exported tools (`export const verifyRequester = defineTool({...})` or `export function verify_requester(...)`); tools served over HTTP | Tools created inside a factory function called per conversation (for example, `createTools(backend, state)`) |
+
+#### Binding verdicts
+
+Every tool gets one verdict from this closed set:
+
+| Code | What it means | How to fix it |
+|---|---|---|
+| `bound` | The test world can bind or observe this tool | No change needed |
+| `factory_created` | The tool is built inside a function called per conversation (such as `createTools(backend, state)`), not declared at module level | Export the tool at module level or serve it over HTTP |
+| `not_module_level` | The named callable isn't declared at module level in the named module | Export the callable at module level in that file, or point the tool at its real module-level function |
+| `no_entrypoint` | The reading found no runnable implementation for the tool | Add a runnable module-level or HTTP implementation, or remove the tool if the model doesn't call it |
+| `started_as_script` | A Python agent was started as a script, so the test world's door can't stand in front of its tools | Start the agent as an importable module (`python -m package.module`) instead of a script path |
+| `import_failed` | The tool's module failed to import inside the test world | Fix the import error or missing dependency in the agent's container and build again |
+| `call_failed` | The tool has a bindable shape, but every call failed during validation | Inspect the call's error in the stop banner and fix the runtime failure |
+
+#### Example: moving a Node / TypeScript factory tool to module level
+
+In this illustrative example, tools built inside a per-conversation factory close over conversation-local state that the test world can't seed or bind:
+
+```ts
+// Before: flagged as factory_created
+import { defineTool } from "@futureagi/omega";
+
+export function createTools(backend: HrBackend, state: SessionState) {
+  return [
+    defineTool({
+      name: "verify_requester",
+      description: "Verify the employee making the request",
+      handler: async ({ employeeId }) => backend.lookupEmployee(employeeId, state),
+    }),
+  ];
+}
+```
+
+Export each tool at module level instead, or serve its backing operations over an HTTP endpoint the test world can reach:
+
+```ts
+// After: module-level export (bound)
+import { defineTool } from "@futureagi/omega";
+import { hrClient } from "./hr-client";
+
+export const verifyRequester = defineTool({
+  name: "verify_requester",
+  description: "Verify the employee making the request",
+  handler: async ({ employeeId }) => hrClient.lookupEmployee(employeeId),
+});
+```
+
 ### How a repository or upload is read
 
 [Repository and upload requirements](#repository-and-upload-requirements) above covers what a build needs to run your agent. This covers how the code is read when you connect it.
@@ -120,7 +180,7 @@ Named in your code but with no level yet: LlamaIndex, AutoGen, Semantic Kernel, 
 | Folders above the named one | The agent's code is the named folder plus the folders above it |
 | Folder, upload | Always read from the top of its folder |
 | Entry file | Tells the agents apart when one folder holds several |
-| Multiple agents | Each is listed when you connect, and the one you pick is read. At most 50 are listed, with "Only the first 50 are listed."; name the folder of one that's missing |
+| Multiple agents | Each is listed when you connect, and the one you pick is read. At most 50 are listed, with "Only the first 50 are listed." On GitHub, name the folder of one that's missing; on an upload, upload that agent's folder instead |
 | Test and example folders | Read last, so they never crowd out your agent's own code |
 | Symlinks | Not followed |
 | Unparseable Python files | Skipped, and named in the agent's description. A file that needs a newer Python than 3.12 is named with the version it needs |
@@ -165,7 +225,7 @@ Preflight looks through the source for the API keys and credentials the agent re
 | Size of an upload | 200 MiB unpacked |
 | Compressed GitHub repository archive | 256 MiB |
 | GitHub repository reads per workspace | 200 per hour (HTTP 429 when exceeded) |
-| Reading time limit | By default, the reader gets 1,980 seconds (33 minutes) within a 2,400-second (40-minute) sandbox command timeout. When the reader reports `agent_reading_timed_out`, the version fails with "Reading the agent took too long and was stopped". It isn't retried automatically: click **Retry read** to read it again, and [Agent versions & limits](/docs/environments/reference/agent-versions-and-limits#why-a-check-fails) says what to do |
+| Reading time limit | By default, the reader gets 1,980 seconds (33 minutes) within a 2,400-second (40-minute) sandbox command timeout. When the reader reports `agent_reading_timed_out`, the version fails with "Reading the agent took too long and was stopped" or "Reading the agent timed out. Try again." The failure's `retryable` field says whether you can try again; click **Retry read** to read it again, and for one you can't, [Agent versions & limits](/docs/environments/reference/agent-versions-and-limits#why-a-check-fails) says what to do |
 | Reading model-call budget | 60 model calls. Past that, stopped and marked failed with `agent_reading_call_limit`. **Versions** shows "Reading this agent took too many steps and was stopped before anything was saved." When both counts are available, it adds the calls used and the limit, such as `(61/60 model calls)`. It isn't retried automatically: click **Retry read** to read the same version again |
 | The search for agents in a repository, past its time limit | Marked failed with `scan_timed_out`: "We couldn't read this source. Try again." |
 
