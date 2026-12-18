@@ -176,7 +176,13 @@ function sanitizeShardTree(node) {
   return node;
 }
 
-export function sanitizeOmegaShard(shard, { registry = null } = {}) {
+/** Extract a bare semver version ("1.5.0") from a release tag ref ("v1.5.0"), or null. */
+export function releaseVersionFromRef(ref) {
+  const m = /^v(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)$/.exec(String(ref ?? "").trim());
+  return m ? m[1] : null;
+}
+
+export function sanitizeOmegaShard(shard, { registry = null, releaseVersion = null } = {}) {
   const clone = structuredClone(shard);
   const pkg = clone.package;
 
@@ -206,10 +212,43 @@ export function sanitizeOmegaShard(shard, { registry = null } = {}) {
     }
   }
 
-  // 2) Overlay verified npm registry status & clean stale "not on npm / third parties" README copy
+  // 1b) Normalize CLI login OAuth provider list cleanly without version-pinned restrictions or tier names
+  if (pkg?.id === 'cli:omega') {
+    for (const sym of clone.symbols ?? []) {
+      if (sym.id === 'cli:omega/login/login') {
+        if (sym.doc?.markdown) {
+          sym.doc.markdown = sym.doc.markdown
+            .replace(
+              /Supports API keys across 3[34] (?:cloud )?vendors[^\n]*?Claude Pro\/Max[^\n]*?`--pair`\)?\./g,
+              'Supports API keys across 33 cloud vendors (plus local `ollama` and `lmstudio`), Claude subscriptions through your unmodified local Claude Code CLI (`--reuse` / `claude --oauth` -> `omega chat --backend claude-code`), direct OAuth / subscription sign-in for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, and `google`), and headless pairing (`--pair`).'
+            )
+            .replace(
+              /OAuth \/ subscription sign-in for [^\n]*?Claude Pro\/Max[^\n]*?`--pair`\)?\./g,
+              'OAuth / subscription sign-in for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, and `google`), plus Claude subscriptions through your local Claude Code CLI (`--reuse` / `claude --oauth`) and headless pairing (`--pair`).'
+            );
+        }
+        for (const flagList of [sym.params, sym.cli?.flags]) {
+          if (!Array.isArray(flagList)) continue;
+          for (const param of flagList) {
+            if (param.name === '--oauth' && param.doc) {
+              const md =
+                'Sign in with OAuth / subscription for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, `google`; `claude --oauth` delegates to your local Claude Code CLI). Refuses unsupported vendors with exit code 2.';
+              param.doc.summary =
+                'Sign in with OAuth / subscription for supported providers (`openai`, `github-copilot`, `xai`, `opencode`, `huggingface`, `moonshot`, `openrouter`, `google`; `claude --oauth` delegates to your local Claude Code CLI).';
+              param.doc.markdown = md;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 2) Overlay verified npm registry status, published release version, & clean stale README copy
   const regEntry = registry?.[pkg?.id];
   if (pkg?.language === 'typescript' && regEntry) {
     if (regEntry.published) {
+      const resolvedVersion = releaseVersion ?? regEntry.latest ?? null;
+      if (resolvedVersion) pkg.version = resolvedVersion;
       pkg.registry = {
         kind: 'npm',
         name: pkg.name,
@@ -219,14 +258,35 @@ export function sanitizeOmegaShard(shard, { registry = null } = {}) {
       pkg.install = pkg.id === 'typescript:omega-cli' ? `npm install -g ${pkg.name}` : `npm install ${pkg.name}`;
       pkg.status = 'stable';
       if (pkg.readme?.markdown) {
+        const installCmd = pkg.install || `npm install ${pkg.name}`;
         pkg.readme.markdown = pkg.readme.markdown
           .replace(
             /The SDK is not on npm\. The package is `"private": true`, and the `@future-agi\/omega-sdk` and `@future-agi\/omega-core` names on the public npm registry belong to third parties: do not `npm install @future-agi\/omega-sdk`\. Build the repository \(`pnpm install && pnpm build` at the root\) and import the built package, as the cookbooks do\./g,
             'Install from npm with `npm install @future-agi/omega-sdk`. Do not install packages from the unrelated third-party `omega` npm scope. To build from a source checkout instead, run `pnpm install && pnpm build` at the repository root.'
           )
           .replace(
+            /`@future-agi\/omega-core` is not on npm: the package is `"private": true`, and the `@future-agi\/omega-core` name on the public npm registry belongs to another project\. Build the repository at its root with `pnpm install && pnpm build`\. Core imports the built `@future-agi\/omega-memory` package, so build the whole workspace rather than core alone\./g,
+            'Install from npm with `npm install @future-agi/omega-core` (names under the unrelated `omega` scope on the public npm registry belong to third parties). To build from a source checkout instead, run `pnpm install && pnpm build` at the repository root.'
+          )
+          .replace(
+            /The package is not published to npm \(`"private": true`\)\. Build the repository at its root with `pnpm install && pnpm build`\. From the repository root it resolves[^.]+\./g,
+            `Install from npm with \`${installCmd}\` (or build from a source checkout with \`pnpm install && pnpm build\` at the repository root).`
+          )
+          .replace(
+            /The package is open source \(Apache-2\.0\) but not published to npm yet\.\s*Build the repository\s*\(`pnpm install && pnpm build`\)\.\s*The examples below call the bin `agent-harness`;\s*until the package\s*is published,\s*run `node dist\/cli\.js` from this package's directory instead\./g,
+            `The package is open source (Apache-2.0); install from npm with \`${installCmd}\` (or build from a source checkout with \`pnpm install && pnpm build\`). The examples below call the bin \`agent-harness\` (from a source checkout, run \`node dist/cli.js\` from this package's directory instead).`
+          )
+          .replace(
+            /It is open source \(Apache-2\.0\), private to this workspace \(`"private": true`\) and not published to npm\. Build the repository \(`pnpm install && pnpm build`\); from the repository root it also resolves[^.]+\./g,
+            `It is open source (Apache-2.0); install from npm with \`${installCmd}\` (or build from a source checkout with \`pnpm install && pnpm build\`).`
+          )
+          .replace(
+            /It is open source \(Apache-2\.0\) but not published to npm yet\. Build the repository \(`pnpm install && pnpm build`\) and import the built package\./g,
+            `It is open source (Apache-2.0); install from npm with \`${installCmd}\` (or build from a source checkout with \`pnpm install && pnpm build\`).`
+          )
+          .replace(
             /The package is `"private": true`, and the `@future-agi\/omega-[^`]+`(?: and `@future-agi\/omega-[^`]+`)* names on the public npm registry belong to third parties: do not `npm install @future-agi\/omega-[^`]+`\./g,
-            'Install from npm with `npm install ' + pkg.name + '`. Do not install packages from the unrelated third-party `omega` npm scope.'
+            `Install from npm with \`${installCmd}\`. Do not install packages from the unrelated third-party \`omega\` npm scope.`
           )
           .replace(
             /`@future-agi\/omega-[a-z0-9-]+`(?: and `@future-agi\/omega-[a-z0-9-]+`)* names on the public npm registry belong to third parties/g,
@@ -238,6 +298,9 @@ export function sanitizeOmegaShard(shard, { registry = null } = {}) {
       delete pkg.install;
       pkg.status = 'unpublished';
     }
+  }
+  if (pkg?.language === 'cli' && releaseVersion && pkg.registry?.kind === 'npm') {
+    pkg.version = releaseVersion;
   }
   return sanitizeShardTree(clone);
 }
@@ -259,7 +322,7 @@ export function collectExtracted(outDir, langs = LANGS, report = null, options =
       const original = readFileSync(p, 'utf8');
       const mappedText = mapShardText(original, { ...options, report, where: file });
       const rawMapped = mappedText === original ? shard : JSON.parse(mappedText);
-      const mappedShard = sanitizeOmegaShard(rawMapped, { registry: options.registry });
+      const mappedShard = sanitizeOmegaShard(rawMapped, { registry: options.registry, releaseVersion: options.releaseVersion });
       const violations = forbiddenReferenceContent(mappedShard, file);
       if (violations.length) {
         throw new Error(`Refusing to write forbidden reference content:\n  ${violations.join('\n  ')}`);
@@ -355,7 +418,7 @@ export function applyPlan(dataDir, plan, diff) {
  * The whole step. Returns { info, diff, differs }; with `check` nothing is written.
  * `omegaLock` (parsed omega.lock.json or null) only feeds a note: the drift itself is check:reference's job.
  */
-export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, registry = null, check = false, allowDirty = false, env = process.env, log = console.log }) {
+export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, registry = null, releaseVersion = null, check = false, allowDirty = false, env = process.env, log = console.log }) {
   const info = checkoutInfo(omegaDir);
   if (info.dirty && !allowDirty) {
     throw new Error(`${omegaDir} has uncommitted changes to tracked files, so the shards would claim commit ${short(info.commit)} without matching it (commit or discard them; --allow-dirty is for local experiments, and check:reference fails on its output)`);
@@ -365,7 +428,8 @@ export function syncOmegaReference({ omegaDir, dataDir, omegaLock = null, regist
     const t0 = Date.now();
     const { skipped } = runExtractor({ omegaDir, outDir: join(tmp, 'out'), surfaceDir: join(tmp, 'api-surface'), env });
     const names = newNameReport();
-    const extracted = collectExtracted(join(tmp, 'out'), LANGS, names, { workspaceDirs: readWorkspaceDirs(omegaDir), registry });
+    const resolvedReleaseVersion = releaseVersion ?? releaseVersionFromRef(omegaLock?.ref);
+    const extracted = collectExtracted(join(tmp, 'out'), LANGS, names, { workspaceDirs: readWorkspaceDirs(omegaDir), registry, releaseVersion: resolvedReleaseVersion });
     for (const [f, { shard }] of extracted.files) {
       const denied = deniedTextIn(shard);
       if (denied.length) throw new Error(`${f} carries denied text: ${denied.join('; ')}`);

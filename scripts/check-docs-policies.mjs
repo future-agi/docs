@@ -32,7 +32,7 @@ export const PUBLISHED_FAGI_SUBCOMMANDS = new Set([
 
 export const UPCOMING_FAGI_SUBCOMMANDS = new Set(['settings', 'agents', 'github']);
 
-const CLAUDE_OAUTH_FORBIDDEN_RE = /\banthropic-oauth\b|Claude\s*\(\s*Pro\s*\/\s*Max\s*\)|Claude\s+Pro\s*(?:\/|&|and|or)\s*Max|login\s+(?:claude|anthropic)\s+--oauth|Continue to Claude Sign-In|omega\s+login\s+(?:claude|anthropic)\s+--oauth|ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK|ANTHROPIC_OAUTH_BETA_HEADER|Claude Code impersonation|ToS gray area|You are Claude Code, Anthropic's official CLI for Claude/i;
+const CLAUDE_OAUTH_FORBIDDEN_RE = /\banthropic-oauth\b|Claude\s*\(\s*Pro\s*\/\s*Max\s*\)|Claude\s+Pro\s*(?:\/|&|and|or)\s*Max|(?:omega\s+)?login\s+(?:claude|anthropic)\s+--oauth[^\n]*(?:Claude\.ai|Anthropic\s+OAuth|stores?\s+(?:a\s+)?(?:Claude|Anthropic)\s+(?:OAuth\s+)?token|direct\s+OAuth)|Continue to Claude Sign-In|ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK|ANTHROPIC_OAUTH_BETA_HEADER|Claude Code impersonation|ToS gray area|You are Claude Code, Anthropic's official CLI for Claude/i;
 const INTERNAL_TICKET_ID_RE = /\bOME-\d+\b|\bNEW_WALL\b|\bMeta-W-OPS\b|\b[A-Z0-9_-]+-EVIDENCE-r\d+\.json\b/;
 const ZERO_MARKUP_RE = /\b(?:0%|zero)\s+markup\b/i;
 
@@ -72,6 +72,31 @@ export const POLICY_RULES = [
     pattern: /API keys are visible to the \*?\*?Owner\*?\*? role only|ask an owner(?: or admin)? (?:to (?:generate or )?share|for the pair)/i,
     message: 'API keys are personal under Build -> Keys (/dashboard/keys); never tell users to ask an Owner or Admin to share keys.',
   },
+  {
+    id: 'retired-billing-portal-url',
+    pattern: /app\.futureagi\.com\/billing\/(?:credits|subscribe)\b/i,
+    message: 'The portal has no /billing/credits or /billing/subscribe route: link /dashboard/settings/billing or /dashboard/settings/pricing.',
+  },
+  {
+    id: 'send-to-qa-data-tab',
+    pattern: /^(?![^\n]*\bnot (?:on|in|from) (?:the )?(?:dataset )?\**data\b)(?:[^\n]*send to qa[^\n]{0,200}(?:\bdata\b\**\s+tab|row (?:selection )?toolbar|dataset table)|[^\n]*(?:\bdata\b\**\s+tab|row (?:selection )?toolbar|dataset table)[^\n]{0,200}send to qa)/i,
+    message: 'Send to QA lives on experiment result rows (selection bar), not on the dataset Data tab or its row toolbar.',
+  },
+  {
+    id: 'best-of-n-generates-candidates',
+    pattern: /N\s*>\s*1`?\s+candidate generations|best[ -]of[ -]n`?\s+generations/i,
+    message: 'Best of N is a comparison view over stored scores; it does not generate N candidates.',
+  },
+  {
+    id: 'jury-aggregation-labels',
+    pattern: /(?:jury|aggregation)[^\n]{0,200}\b(?:majority vote|unanimous)\b|\b(?:majority vote|unanimous)\b[^\n]{0,200}(?:jury|aggregation)/i,
+    message: 'Use the server-accepted aggregation_function values: Weighted Average (`weighted_avg`), Average (`avg`), Minimum (`min`), Maximum (`max`), or Pass Rate (`pass_rate`).',
+  },
+  {
+    id: 'unshipped-leaderboards-ui',
+    pattern: /Evaluate\s*\*{0,2}\s*(?:→|>)\s*\*{0,2}\s*Leaderboards\b|experiment(?:'s|’s)\s+\*{0,2}Leaderboard\*{0,2}\s+tab\b/i,
+    message: 'Cross-dataset Leaderboards and an experiment Leaderboard tab are not yet available in the app UI; do not document Evaluate -> Leaderboards or an experiment Leaderboard tab as live.',
+  },
 ];
 
 // OME-2164: ai-evaluation, agent-opt and agent-simulate were retired for Agent Learning Kit. Their
@@ -101,6 +126,10 @@ const LEGACY_REMOVED_MCP_TOOLS_RE = /\b(?:create_agent_version|create_scenario|c
 const RETIRED_UI_MENU_PATH_RE =
   /\bSettings\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*(?:AI Providers|Integrations)\b|\bUsage\s*&\s*Billing\b|\bGateway\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*(?:API Keys|MCP Tools)\b|\bSettings\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*Model Mapping\b/;
 
+// Billing labels and flows that the Settings → Billing page does not render.
+const UNSHIPPED_BILLING_UI_RE =
+  /\bAdvanced limits\b|\bCredits\s*&\s*spend limit\b|\bCredit activity\b|\bBuy credits\b|\bSettings\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*Billing\s*\*{0,2}\s*(?:>|→)\s*\*{0,2}\s*History\b|\/docs\/billing\/guides\/credits\b/i;
+
 function stripInlineCodeAndQuotedLiterals(line) {
   return line
     .replace(/`[^`]*`/g, "")
@@ -109,15 +138,63 @@ function stripInlineCodeAndQuotedLiterals(line) {
 }
 const UNREGISTERED_LOCAL_GUARDRAILS_RE = /^\|\s*`(?:pii_detection|prompt_injection|secret_detection|sql_injection)`\s*\|/;
 
-// TrajectDB competitive benchmark claims (OME-1675). The 24-query ClickHouse
-// cohort's aggregate P95 tail ratio (138.6x / 139.2x) and the related 207.2x /
+// Self-hosted code evals run only in the dedicated, unprivileged code-executor container, which
+// starts with the stack in Standalone and Distributed (no `sandbox` profile) and has no worker fallback.
+const SELF_HOSTING_CODE_EXECUTOR_RULES = [
+  {
+    id: 'selfhost-sandbox-profile',
+    pattern: /COMPOSE_PROFILES=[\w,]*\bsandbox\b|optional\s+`sandbox`|"sandbox profile"|`sandbox`\s+\(`code-executor`\)|`code-executor`\s+\(`sandbox`\)/,
+    message: 'code-executor starts by default in Standalone and Distributed: do not tell readers to enable a `sandbox` profile for it.',
+  },
+  {
+    id: 'selfhost-built-in-sandbox',
+    pattern: /built-in sandbox|\bLandlock\b/i,
+    message: 'There is no built-in sandbox in the app container and no Landlock fallback: code evals run only in code-executor.',
+  },
+  {
+    id: 'selfhost-local-fallback',
+    pattern: /(?:LOCAL_FALLBACK|localFallback)=true/,
+    allow: /no effect/i,
+    message: 'CODE_EXECUTOR_LOCAL_FALLBACK and codeExecutor.localFallback have no effect: never offer them as a working option.',
+  },
+  {
+    id: 'selfhost-privileged-code-executor',
+    pattern: /code-?executor[^\n]{0,120}privileged:\s*true|privileged:\s*true[^\n]{0,120}code-?executor/i,
+    allow: /(?:without|not|no)\s+`?privileged:\s*true/i,
+    message: 'code-executor runs with privileged: false in every setup.',
+  },
+];
+
+// FI_BASE_URL is the platform API (:8000 on a Compose host); FI_TRACES_URL is the trace collector (:4318).
+// Flags prose that sends readers to set FI_BASE_URL to the collector, and an uncommented export of FI_BASE_URL
+// to a local :4318, unless the line names the exception (an SDK older than FI_TRACES_URL, or Node's @traceai/auto).
+// Pages under src/pages/docs/omega/ are generated from the Omega repository, whose docs check guards the same rule.
+export const FI_BASE_URL_COLLECTOR_RULE = {
+  id: 'fi-base-url-collector',
+  pattern: /\bset\s+`?FI_BASE_URL`?\s+to\s+(?:your\s+own\s+|the\s+|a\s+)?(?:trace\s+)?collector\b|^\s*(?:export\s+)?FI_BASE_URL=["']?https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):4318\b/i,
+  allow: /@traceai\/auto|\bolder\b|below\s+1\.5/i,
+  message: 'FI_BASE_URL is the platform API; point FI_TRACES_URL at the trace collector. Only an SDK older than FI_TRACES_URL or Node\'s @traceai/auto needs FI_BASE_URL set to the collector: say so on the same line.',
+};
+
+export function selfHostingCodeExecutorScope(rel) {
+  return rel.startsWith('src/pages/docs/self-hosting')
+    || rel.startsWith('src/pages/docs/cookbook/self-hosting/')
+    || rel.startsWith('src/pages/docs/evaluation/');
+}
+
+// TrajectDB competitive benchmark claims. The 24-query ClickHouse cohort's
+// aggregate P95 tail ratio (138.6x / 138.7x / 139.2x) and the related 207.2x /
 // 442.8x figures are set by two full-text needle queries (A5/A6). They may only
 // appear next to that needle disclosure and the measured TrajectDB version.
+// Blanket "10x faster than ClickHouse" headlines are unsupported by the cohort
+// (2.01x 24-query median; 1.94x 22-query median and 1.84x P95 ex-A5/A6).
 // Any other "N x faster than <competitor>" claim must name the measured
-// TrajectDB version (vX.Y.Z) on the same line. The superseded 616.0 ms Cold GCS
-// summary P95 must not be published (the per-query table gives 431.3 ms).
+// TrajectDB version (vX.Y.Z) on the same line. Cold GCS stateless P95 in the
+// published TrajectDB README is 616.0 ms (not the superseded 431.3 ms figure).
 const TRAJECTDB_TAIL_RATIO_RE = /(?:\b13[89]\.\d|\b207\.2|\b442\.8)\s*`?\s*[x×]/i;
 const TRAJECTDB_NEEDLE_DISCLOSURE_RE = /\bA5\b[^\n]*\bA6\b|needle/i;
+const TRAJECTDB_UNSUPPORTED_10X_RE =
+  /\b10(?:\.0)?\s*`?\s*[x×][*_`\s]*(?:faster|quicker)\b[^\n|]{0,60}?\b(?:than|vs\.?|versus)\s+(?:\*+|`)?ClickHouse\b/i;
 const COMPETITOR_MULTIPLIER_RE =
   /\d+(?:\.\d+)?\s*`?\s*[x×][*_`\s]*(?:faster|smaller|quicker|cheaper)\b[^\n|]{0,60}?\b(?:than|vs\.?|versus)\s+(?:\*+|`)?(?:ClickHouse|DuckDB|SQLite|Postgres(?:QL)?|Elasticsearch)\b/i;
 // The version label must be attributed to TrajectDB ("TrajectDB v1.4.0" or
@@ -125,13 +202,16 @@ const COMPETITOR_MULTIPLIER_RE =
 const TRAJECTDB_VERSION_RE = /\b(?:TrajectDB|measured on)\s+`?v\d+\.\d+\.\d+\b/i;
 // The 138.6x-style tail ratios were measured on TrajectDB v1.4.0 only.
 const TRAJECTDB_TAIL_RATIO_VERSION_RE = /\b(?:TrajectDB|measured on)\s+`?v1\.4\.0\b/i;
-const SUPERSEDED_COLD_GCS_P95_RE = /\b616\.0\s*ms\b/;
+const SUPERSEDED_COLD_GCS_P95_RE = /\b431\.3\s*ms\b/;
 
 export function checkTrajectdbClaimLine(line) {
   const hits = [];
   if (TRAJECTDB_TAIL_RATIO_RE.test(line)
     && !(TRAJECTDB_NEEDLE_DISCLOSURE_RE.test(line) && TRAJECTDB_TAIL_RATIO_VERSION_RE.test(line))) {
     hits.push('trajectdb-needle-tail-headline');
+  }
+  if (TRAJECTDB_UNSUPPORTED_10X_RE.test(line)) {
+    hits.push('trajectdb-unsupported-10x-clickhouse');
   }
   if (COMPETITOR_MULTIPLIER_RE.test(line) && !TRAJECTDB_VERSION_RE.test(line)) {
     hits.push('unlabelled-competitor-multiplier');
@@ -144,11 +224,13 @@ export function checkTrajectdbClaimLine(line) {
 
 const TRAJECTDB_CLAIM_MESSAGES = {
   'trajectdb-needle-tail-headline':
-    'The 138.6x-style TrajectDB vs ClickHouse tail ratio is set by needle queries A5/A6; state that and the measured TrajectDB version (v1.4.0) on the same line, or lead with the 1.94x per-query median.',
+    'The 138.6x/138.7x-style TrajectDB vs ClickHouse tail ratio is set by needle queries A5/A6; state that and the measured TrajectDB version (v1.4.0) on the same line, or lead with the 2.01x 24-query median (1.94x 22-query median ex-A5/A6).',
+  'trajectdb-unsupported-10x-clickhouse':
+    'Do not claim "10x faster than ClickHouse"; the v1.4.0 Hot SSD cohort is 2.01x 24-query median (1.94x 22-query median and 1.84x P95 excluding A5/A6).',
   'unlabelled-competitor-multiplier':
     '"N x faster than <competitor>" claims must name the measured TrajectDB version ("TrajectDB vX.Y.Z" or "measured on vX.Y.Z") and baseline build on the same line.',
   'trajectdb-superseded-cold-gcs-p95':
-    'The 616.0 ms Cold GCS summary P95 is superseded; the per-query table gives 431.3 ms.',
+    'Use the published 616.0 ms Cold GCS stateless P95 from the TrajectDB v1.4.0 benchmark report instead of 431.3 ms.',
 };
 
 function walkDocs(dir, out = []) {
@@ -203,7 +285,17 @@ export function lintDocsPolicies(rootDir = ROOT) {
             line: i + 1,
             snippet: line.trim().slice(0, 140),
             message:
-              'Retired Settings/Gateway/Billing menu path: use AI Gateway → Providers (BYOK), AI Gateway → Connectors & MCP, AI Gateway → Gateway keys, AI Gateway → Gateway settings → Model map, or Settings → Usage summary / Plans & pricing / Billing.',
+              'Retired Settings/Gateway/Billing menu path: use AI Gateway → Providers (BYOK), AI Gateway → Connectors & MCP, AI Gateway → Gateway keys, AI Gateway → Gateway settings → Model map, or Settings → Usage Summary / Plans & Pricing / Billing.',
+          });
+        }
+        if (UNSHIPPED_BILLING_UI_RE.test(cleanedMenuLine)) {
+          violations.push({
+            rule: 'unshipped-billing-ui',
+            file: rel,
+            line: i + 1,
+            snippet: line.trim().slice(0, 140),
+            message:
+              'Billing label or flow not in the product: use Settings → Billing → Monthly Spend Limit, Usage Budgets (Add Budget), Data retention & log storage, or Invoice History.',
           });
         }
       }
@@ -215,6 +307,20 @@ export function lintDocsPolicies(rootDir = ROOT) {
           line: i + 1,
           snippet: line.trim().slice(0, 140),
           message: TRAJECTDB_CLAIM_MESSAGES[ruleId],
+        });
+      }
+
+      if (
+        !rel.startsWith('src/pages/docs/omega/') &&
+        FI_BASE_URL_COLLECTOR_RULE.pattern.test(line) &&
+        !FI_BASE_URL_COLLECTOR_RULE.allow.test(line)
+      ) {
+        violations.push({
+          rule: FI_BASE_URL_COLLECTOR_RULE.id,
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: FI_BASE_URL_COLLECTOR_RULE.message,
         });
       }
 
@@ -231,6 +337,20 @@ export function lintDocsPolicies(rootDir = ROOT) {
       if (rel.startsWith('src/pages/docs/cookbook/')) {
         for (const rule of COOKBOOK_RETIRED_RULES) {
           if (rule.pattern.test(line)) {
+            violations.push({
+              rule: rule.id,
+              file: rel,
+              line: i + 1,
+              snippet: line.trim().slice(0, 140),
+              message: rule.message,
+            });
+          }
+        }
+      }
+
+      if (selfHostingCodeExecutorScope(rel)) {
+        for (const rule of SELF_HOSTING_CODE_EXECUTOR_RULES) {
+          if (rule.pattern.test(line) && !(rule.allow && rule.allow.test(line))) {
             violations.push({
               rule: rule.id,
               file: rel,

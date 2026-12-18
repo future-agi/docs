@@ -991,3 +991,36 @@ test('PagerDuty catalog entry and coding/gateway accuracy notes hold', () => {
   const cloudStorage = read('src/pages/docs/integrations/export/cloud-storage.mdx');
   assert.doesNotMatch(cloudStorage, /\/docs\/integrations\/export\/message-queues/);
 });
+
+test('unlisted connector destinations stay in integrationAids and catalog uses current AI Gateway wording', () => {
+  const cardIds = new Set(integrations.map(i => i.id));
+  assert.ok(!cardIds.has('langfuse-import'), 'langfuse-import must not appear as an enabled directory card');
+  assert.ok(!cardIds.has('message-queues'), 'message-queues must not appear as an enabled directory card');
+
+  const aidHrefs = new Set(integrationAids.map(a => a.href));
+  assert.ok(aidHrefs.has('/docs/integrations/import/langfuse'));
+  assert.ok(aidHrefs.has('/docs/integrations/export/message-queues'));
+
+  for (const cat of integrationCategories) {
+    assert.ok(
+      integrations.some(i => i.category === cat.id),
+      `Integration category ${cat.id} must have at least one enabled card`,
+    );
+  }
+
+  const catalogSource = read('src/lib/integrations.mjs');
+  assert.doesNotMatch(catalogSource, /Agent Command Center/);
+
+  const langfuseImport = read('src/pages/docs/integrations/import/langfuse.mdx');
+  assert.match(langfuseImport, /Not enabled in the UI in this release/);
+  assert.match(langfuseImport, /\/docs\/sdk\/tracing\/langfuse-integration/);
+
+  for (const exportPage of [
+    'src/pages/docs/integrations/export/posthog.mdx',
+    'src/pages/docs/integrations/export/mixpanel.mdx',
+  ]) {
+    const content = read(exportPage);
+    assert.doesNotMatch(content, /\/docs\/integrations\/import\/langfuse/);
+    assert.match(content, /\/docs\/sdk\/tracing\/langfuse-integration/);
+  }
+});

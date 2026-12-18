@@ -6,6 +6,7 @@
  * Tab-based navigation: Each tab has its own sidebar groups
  */
 
+import { dotRoute } from './dot-route.mjs';
 import { filterNavigation, isHiddenRoute } from './hidden-routes.mjs';
 import { integrationNavigation } from './integrations.mjs';
 import { sdkReferenceNavigation } from './sdk-reference.mjs';
@@ -1018,7 +1019,6 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Startup Plan', href: '/docs/billing/guides/startup-plan' },
               { title: 'Security Pack', href: '/docs/billing/guides/security-pack' },
               { title: 'Google Cloud Marketplace', href: '/docs/billing/guides/google-cloud-marketplace' },
-              { title: 'Managed credits', href: '/docs/billing/guides/credits' },
               { title: 'Control spend', href: '/docs/billing/guides/control-spend' },
               { title: 'Capabilities & licensing', href: '/docs/billing/reference/capabilities' },
             ]
@@ -2185,7 +2185,7 @@ function omegaGroups(section: OmegaSection): NavGroup[] {
   // A nested group renders as a collapsible folder (its label is not a link), so
   // a group page that is not also one of its children is kept as "Overview".
   const convert = (item: { title: string; href: string; items?: { title: string; href: string }[] }): NavItem => {
-    if (!item.items?.length) return { title: item.title, href: normalizeHref(item.href) };
+    if (!item.items?.length) return { title: item.title, href: dotRoute(normalizeHref(item.href)) };
     const children = item.items.map(convert);
     const own = item.href ? normalizeHref(item.href) : undefined;
     if (own && !item.items.some((c) => normalizeHref(c.href) === own)) children.unshift({ title: 'Overview', href: own });
@@ -2532,11 +2532,11 @@ export function pageTrail(currentPath: string, title: string, active: ActiveNav 
     if (section && !same(section, tab.tab) && !same(section, item.item)) eyebrow.push({ name: section });
   }
 
-  const page = normalizeHref(currentPath);
+  const page = dotRoute(normalizeHref(currentPath));
   const trail: Required<Crumb>[] = [];
   for (const c of [{ name: 'Future AGI Docs', href: '/' }, ...eyebrow, { name: title, href: page }]) {
     if (!c.href || isHiddenRoute(c.href)) continue;
-    const h = normalizeHref(c.href);
+    const h = dotRoute(normalizeHref(c.href));
     if (h === page && c.name !== title) continue; // the item or tab landing is this page
     if (trail.some((t) => t.href === h)) continue;
     trail.push({ name: c.name, href: h });

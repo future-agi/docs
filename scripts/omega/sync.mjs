@@ -289,10 +289,14 @@ async function main() {
 
     // Pass 2: the real conversion, with anchors translated. Each page is compiled again, and
     // its headings must be the ones pass 1 saw (links never change a heading's id).
-    const mapAnchor = (slug, anchor) => {
+    const mapAnchor = (slug, anchor, { samePage = false } = {}) => {
       const entry = anchorMaps.get(slug);
       if (!entry) return null;
-      if (entry.map.has(anchor)) return entry.map.get(anchor);
+      if (entry.map.has(anchor)) {
+        const mapped = entry.map.get(anchor);
+        if (samePage && mapped === '' && entry.siteIds.has(anchor)) return anchor;
+        return mapped;
+      }
       if (entry.siteIds.has(anchor)) return anchor;
       return null;
     };

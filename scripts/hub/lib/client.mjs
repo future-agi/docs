@@ -41,6 +41,7 @@ async function get(fetchImpl, url, { timeoutMs, as = 'json', limit = Infinity })
     await pause(retryAfterMs(response.headers.get('retry-after')));
   }
   if (!response.ok) throw new RegistryError(`${url}: HTTP ${response.status}`);
+  if (response.status === 204 && as === 'text') return null;
   const bytes = Buffer.from(await response.arrayBuffer());
   if (bytes.length > limit) throw new RegistryError(`${url}: ${bytes.length} bytes, more than ${limit}`);
   if (as === 'bytes') return bytes;

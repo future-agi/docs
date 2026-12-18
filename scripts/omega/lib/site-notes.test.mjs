@@ -80,7 +80,7 @@ test('cookbook pages keep the checkout CLI form where their source uses it', () 
   const page04 = omegaPage('cookbook/04-openai-compatible-endpoint');
   assert.match(page04, /node packages\/cli\/dist\/index\.js eval /);
   const page19 = omegaPage('cookbook/19-least-privilege-audit-trail');
-  assert.match(page19, /^node packages\/cli\/dist\/index\.js audit logs list --store path\/to\/audit-log\.json --decision deny --json$/m);
+  assert.match(page19, /^node packages\/cli\/dist\/index\.js audit logs list --store (?:path\/to|\/tmp)\/audit-log\.json --decision deny --json$/m);
   assert.doesNotMatch(page19, /^omega audit logs list --store /m);
   const page30 = omegaPage('cookbook/30-gdpr-erasure');
   assert.match(page30, /^node packages\/cli\/dist\/index\.js memory delete <memoryId> --verify /m);
@@ -300,4 +300,27 @@ test('cookbook 26 and 29 example output matches what the recipes print (OME-2523
     assert.equal(applySiteNotes(slug, fixed, stats), fixed);
     assert.deepEqual(stats.siteNotes, { applied: [], missing: [] });
   }
+});
+
+test('site notes rewrite bare @omega/agent-server imports on integrations/channels/gmail to built checkout paths', () => {
+  const stats = newStats();
+  const text = [
+    '- **Import:** `import { startAgentServer } from "@omega/agent-server"`; the channel is the `gmail` option.',
+    '```ts',
+    'import { mintServeToken, startAgentServer, type AgentServerOptions } from "@omega/agent-server";',
+    '```',
+  ].join('\n');
+  const out = applySiteNotes('integrations/channels/gmail', text, stats);
+  assert.match(out, /\*\*Import \(built checkout\):\*\* `import \{ startAgentServer \} from "\.\.\/\.\.\/\.\.\/\.\.\/packages\/agent-server\/dist\/index\.js"`/);
+  assert.match(out, /from "\.\.\/\.\.\/\.\.\/\.\.\/packages\/agent-server\/dist\/index\.js"; \/\/ checkout-only: built from packages\/agent-server/);
+  assert.doesNotMatch(out, /from "@omega\/agent-server"/);
+});
+
+test('site notes add ungarbled checkout CLI instructions without @omega/* artifacts', () => {
+  const stats = newStats();
+  const text = '```bash\nomega serve --project examples/docs/deploy/serve-agent --port 8080 \\\n  --token-file run/token --create-token-file\n```';
+  const out = applySiteNotes('deploy/a2a-endpoint', text, stats);
+  assert.match(out, /<Note title="From a built checkout">/);
+  assert.match(out, /node packages\/cli\/dist\/index\.js serve --project examples\/docs\/deploy\/serve-agent/);
+  assert.doesNotMatch(out, /Omega workspace packages workspace packages/);
 });

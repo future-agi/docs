@@ -1,3 +1,4 @@
+import { dotRoute } from './dot-route.mjs';
 import { omegaRedirects } from './omega-redirects.mjs';
 import { referenceRedirects } from './reference/redirects.mjs';
 import { allMenuPages } from './navigation';
@@ -5,7 +6,7 @@ import { allMenuPages } from './navigation';
 // Auto-generated redirect map: old Mintlify URLs → new docs URLs
 // 275 redirects from futureagi.mintlify.app
 export const redirectMap: Record<string, string> = {
-  '/docs/omega/releases/0.1.0': '/docs/omega/releases/1.0.0',
+  '/docs/omega/releases/0.1.0': '/docs/omega/releases/1.0.0/',
   ...omegaRedirects,
   // Removed legacy Anthropic OAuth reference symbols redirect to omega-core overview
   '/reference/typescript/omega-core/ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK': '/reference/typescript/omega-core',
@@ -25,6 +26,9 @@ export const redirectMap: Record<string, string> = {
   '/help/troubleshooting/model-provider-errors.html': '/docs/omega/help/troubleshooting/model-provider-errors',
   '/help/troubleshooting/evals-and-releases.html': '/docs/omega/help/troubleshooting/evals-and-releases',
   '/help/troubleshooting/societies-and-subagents.html': '/docs/omega/help/troubleshooting/societies-and-subagents',
+  '/deploy/run-api.html': '/docs/omega/deploy/run-api',
+  '/chat/background-tasks.html': '/docs/omega/chat/background-tasks',
+  '/components/models-and-providers.html': '/docs/omega/components/models-and-providers',
   '/docs/integrations/coding-agents/hook-to-otlp': '/docs/integrations/coding-agents',
   // Scenario rows live in a dataset; this endpoint is documented under Datasets
   '/docs/api/scenarios/addemptyrowstodataset': '/docs/api/datasets/add-empty-rows',
@@ -675,6 +679,19 @@ export const redirectMap: Record<string, string> = {
   '/docs/cookbook/environments/rl-trainer-ors': '/docs/environments/quickstart',
   '/docs/cookbook/environments/browser-cua-agent': '/docs/environments/quickstart',
   '/docs/cookbook/case-studies/kestrel-logistics-rl-policy-training': '/docs/environments/quickstart',
+
+  // Top-level product short paths referenced from Future AGI Get Started cards and Studio CTA
+  '/docs/gateway': '/docs/command-center',
+  '/docs/console': '/docs/product/console',
+  '/docs/sandboxes': '/docs/product/sandboxes',
+  '/docs/deployments': '/docs/product/deployments',
+  '/studio': '/docs/product/studio',
+
+  // Client library deprecation and migration links referenced from Developer settings
+  '/docs/sdk/migrate/python': '/docs/sdk',
+  '/docs/sdk/migrate/python-modules': '/docs/sdk/reference',
+  '/docs/sdk/migrate/typescript-modules': '/docs/sdk',
+  '/docs/sdk/migrate/gateway': '/docs/sdk/reference/gateway-client',
 };
 
 /**
@@ -713,5 +730,5 @@ export function omegaFolderRedirects(files: string[], menuHrefs: string[]): Reco
 }
 const omegaFiles = Object.keys(import.meta.glob('../pages/docs/omega/**/*.{md,mdx}'));
 for (const [from, to] of Object.entries(omegaFolderRedirects(omegaFiles, allMenuPages().map((p) => p.href.replace(/\/$/, ''))))) {
-  if (!(from in redirectMap)) redirectMap[from] = to;
+  if (!(from in redirectMap)) redirectMap[from] = dotRoute(to);
 }
