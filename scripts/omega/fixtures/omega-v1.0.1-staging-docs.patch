@@ -1,0 +1,1562 @@
+diff --git a/docker-compose.yml b/docker-compose.yml
+index ef8add519..2eea8662e 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -38,12 +38,18 @@ services:
+     build:
+       context: .
+       dockerfile: docker/agent-server.Dockerfile
+-    image: ghcr.io/future-agi/omega-server:${OMEGA_VERSION:-1.0.0}
++    image: ghcr.io/future-agi/omega-server:${OMEGA_VERSION:-1.0.1}
+     environment: *omega-env
+     ports:
+       - "127.0.0.1:${OMEGA_PORT:-4100}:4100"
+     volumes:
+       - omega-server-data:/data
++    healthcheck:
++      test: ["CMD-SHELL", "test -s /data/serve-token && node -e \"fetch('http://127.0.0.1:4100/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
++      interval: 5s
++      timeout: 5s
++      retries: 20
++      start_period: 5s
+     cap_drop: [ALL]
+     security_opt: ["no-new-privileges:true"]
+     restart: unless-stopped
+@@ -54,12 +60,18 @@ services:
+     build:
+       context: .
+       dockerfile: docker/studio.Dockerfile
+-    image: ghcr.io/future-agi/omega-studio:${OMEGA_VERSION:-1.0.0}
++    image: ghcr.io/future-agi/omega-studio:${OMEGA_VERSION:-1.0.1}
+     environment: *omega-env
+     ports:
+       - "127.0.0.1:${OMEGA_STUDIO_PORT:-4110}:4110"
+     volumes:
+       - omega-studio-data:/data
++    healthcheck:
++      test: ["CMD-SHELL", "test -s /data/serve-token && node -e \"fetch('http://127.0.0.1:4110/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
++      interval: 5s
++      timeout: 5s
++      retries: 20
++      start_period: 5s
+     cap_drop: [ALL]
+     security_opt: ["no-new-privileges:true"]
+     restart: unless-stopped
+diff --git a/docs/memory/00-quickstart.md b/docs/memory/00-quickstart.md
+index 3103f8ec2..dde937305 100644
+--- a/docs/memory/00-quickstart.md
++++ b/docs/memory/00-quickstart.md
+@@ -180,11 +180,15 @@ await store.put(createMemoryRecord({
+ // Records survive process restarts
+ ```
+ 
+-The file is one plain JSON document with the keys `version`, `records`, `blocks`, `links` and
+-`operations`. It is not encrypted and has no hash chain — the SHA-256 chain belongs to the event
++The underlying document holds `version`, `records`, `blocks`, `links` and `operations`, and by
++default `FileMemoryStore` seals the whole file at rest with **AES-256-GCM** using a per-store
++32-byte key in `<file>.key` (mode `0600`, created on first write) or a key configured via
++`encryption: { key | keyFile }` or `OMEGA_MEMORY_FILE_KEY` (`encryption: false` opts out to clear
++text). Losing the key loses the store — back it up separately (`omega memory key export --store
++./.omega/memory.json`). The file store has no hash chain — the SHA-256 chain belongs to the event
+ log ([Governance](04-governance.md)); the operation log here carries SHA-256 digests once redacted.
+-Anything you store is readable in the file, and a plain `delete` leaves the content in
+-`operations` — use `verifiablyDeleteMemory` to erase ([Security §21.8](21-security.md#218-verifiable-erasure--right-to-deletion)).
++A plain `delete` leaves the content in `operations` — use `verifiablyDeleteMemory` to erase
++([Security §21.8](21-security.md#218-verifiable-erasure--right-to-deletion)).
+ 
+ ---
+ 
+diff --git a/docs/memory/12-operations.md b/docs/memory/12-operations.md
+index f3b3493de..d6d9b61c6 100644
+--- a/docs/memory/12-operations.md
++++ b/docs/memory/12-operations.md
+@@ -83,9 +83,12 @@ order:
+    across processes.
+ 2. write a unique **ownership token** into the lock file (`:287`).
+ 3. start a heartbeat that touches the lock's mtime every 2 500 ms (`:188`, `:61`).
+-4. run the caller's `build()` — which re-reads the on-disk document through
+-   `mergeExternalWrites`, then serialises it with
+-   `JSON.stringify(document, null, 2)`.
++4. run the caller's `build()` — which re-reads (and decrypts, when sealed) the
++   on-disk document through `mergeExternalWrites`, serialises it with
++   `JSON.stringify(document, null, 2)`, and — by default, unless
++   `encryption: false` is set — seals the payload with AES-256-GCM
++   (`omegaMemoryEncrypted: 1`, `packages/memory/src/stores/memory-file-encryption.ts`)
++   using `<file>.key` (mode `0600`) or `OMEGA_MEMORY_FILE_KEY`.
+ 5. write those bytes to a temp path unique to **this call** —
+    `<file>.<pid>.<counter>.<random>.tmp` (`:294`, `:295`).
+ 6. **re-read the lock and check the token is still ours** (`:300`). If it is not,
+@@ -719,14 +722,30 @@ the importing scope, so import is not a durability side door
+ 
+ | Path | What it is | Safe to copy hot? |
+ | --- | --- | --- |
+-| `.omega/memory.json` | `omega memory`'s default store | yes — `rename` means you get a whole generation |
+-| `.omega/chat-memory.json` | `omega chat`'s store | yes |
++| `.omega/memory.json` | `omega memory`'s default store (AES-256-GCM sealed by default) | yes — `rename` means you get a whole generation |
++| `.omega/chat-memory.json` | `omega chat`'s store (AES-256-GCM sealed by default) | yes |
++| `<store>.key` (e.g. `.omega/memory.json.key`, `.omega/chat-memory.json.key`) | per-store 32-byte AES-256-GCM keyfile (mode `0600`), created on first write when no key is configured | **required for restore — back up separately from the store**; without the key a sealed store cannot be read |
++| `OMEGA_MEMORY_FILE_KEY` (env / secret store) | base64 or hex 32-byte data key used instead of a sidecar `.key` file | back up in your secret manager; required on every host that opens stores sealed with it |
+ | `.omega/memory-consolidation-receipts.json` | governance artifacts | yes |
+ | `.omega/memory-consolidation-rollbacks.json` | governance artifacts | yes |
+ | `<log>.jsonl` | event log | yes — append-only; a copy may end mid-line, and the torn tail recovers (§12.7) |
+ | `<log>.jsonl.vectors.jsonl` | embedding cache sidecar (`packages/memory/src/event-log/vector-store.ts:269-291`) | optional — derived, rebuildable, and only written when an embedder is configured |
+ | `<store>.lock`, `<store>.*.tmp` | transient | **no — exclude them, and delete leaked `.tmp` on restore** |
+ 
++#### Backup key-export runbook step
++
++Before archiving or rotating a sealed `FileMemoryStore`, export and store its
++data key in your secret manager (never alongside the backup tarball or in logs):
++
++```bash
++omega memory key export --store .omega/memory.json
++```
++
++`omega memory key export` verifies the key opens the store and writes the base64
++key to stdout (one line). On restore, either place the backed-up `<store>.key`
++(mode `0600`) beside the restored store or supply the exported value via
++`OMEGA_MEMORY_FILE_KEY`.
++
+ <details><summary>Source</summary>
+ 
+ `omega memory`'s default store: `packages/cli/src/memory-command.ts:141`. `omega chat`'s store: `packages/cli/src/chat/agent-runtime.ts:907-912`. Consolidation receipts: `packages/cli/src/memory-command.ts:142`. Consolidation rollbacks: `packages/cli/src/memory-command.ts:143`.
+@@ -866,18 +885,21 @@ deliberate governance choice — the operations array *is* the audit chain, and
+ trimming it would soften governance — but it means **your memory store is
+ roughly two-thirds audit log by volume**, and you should size for that.
+ 
+-**Indentation costs a quarter of every write.** The document is written with
+-`JSON.stringify(document, null, 2)`:
++**Indentation costs a quarter of every serialized payload.** Before sealing (or
++on disk directly when `encryption: false` is set), the document is formatted
++with `JSON.stringify(document, null, 2)`:
+ 
+ ```
+-on disk (pretty-printed, 2-space): 965871 bytes
+-the same document, compact       : 718843 bytes
+-indentation costs                : 247028 bytes (25.6% of every write)
++serialized JSON (pretty-printed, 2-space): 965871 bytes
++the same document, compact               : 718843 bytes
++indentation costs                        : 247028 bytes (25.6% of every write)
+ ```
+ 
+ Since every write rewrites the whole document, that 25.6% is paid on **every
+-single `put()`**, not once. It buys a diffable, greppable, hand-inspectable file —
+-which, given §12.3's warning about hand editing, is a trade worth arguing about.
++single `put()`**, not once. In the default encrypted mode the formatted JSON is
++sealed inside an AES-256-GCM envelope on disk (base64 ciphertext, not plaintext
++JSON), so the indentation only benefits `encryption: false` stores and adds
++unnecessary ciphertext overhead on sealed stores.
+ 
+ **Deleting does not reclaim.**
+ 
+diff --git a/docs/memory/21-security.md b/docs/memory/21-security.md
+index 29e575124..83c07a0ef 100644
+--- a/docs/memory/21-security.md
++++ b/docs/memory/21-security.md
+@@ -478,23 +478,33 @@ in an erasure procedure.
+ 
+ ### Honest position
+ 
+-The memory layer does **not** implement application-level encryption at rest.
+-Encryption is delegated to the backend:
++`FileMemoryStore` encrypts its entire document (records, blocks, links and the
++operation log) at rest by default with **AES-256-GCM** using a per-store 32-byte
++key in `<file>.key` (mode `0600`, created on first write) or a key provided via
++`encryption: { key | keyFile }` or `OMEGA_MEMORY_FILE_KEY` (`encryption: false`
++opts out to clear text). Losing the key loses the store — back it up separately
++with `omega memory key export --store <file>` or manage `OMEGA_MEMORY_FILE_KEY`
++in a secret store (`packages/memory/src/stores/memory-file-encryption.ts`).
++
++External and server-backed stores delegate encryption at rest to the backend or
++host disk:
+ 
+ | Backend type | At rest | In transit |
+ | --- | --- | --- |
++| `FileMemoryStore` (local JSON) | AES-256-GCM envelope by default (`<file>.key` mode `0600` or `OMEGA_MEMORY_FILE_KEY`; `encryption: false` opts out) + optional disk encryption | N/A (local) |
++| SQLite | Disk encryption (e.g. FileVault, LUKS, BitLocker) | N/A (local) |
+ | PostgreSQL / pgvector | TDE, disk encryption, or column-level pgcrypto | TLS (`sslmode=require`) |
+ | Redis | `aof-use-rdb-preamble` + disk encryption, or Redis Enterprise TLS | TLS (`tls: true`) |
+ | Qdrant | Collection-level encryption (Enterprise) | HTTPS |
+ | Pinecone, Weaviate Cloud, Zilliz | Vendor-managed encryption | HTTPS |
+-| SQLite / file-based | Disk encryption (e.g. FileVault, LUKS, BitLocker) | N/A (local) |
+ | In-memory | N/A (no persistence) | N/A (in-process) |
+ 
+-The framework makes this choice deliberately: application-level encryption
+-would prevent the backend from indexing content, which would disable the BM25
+-leg and the embedding leg — the two most important retrieval mechanisms. An
+-operator who needs field-level encryption should encrypt before storing and
+-decrypt after retrieval, accepting the retrieval tradeoff.
++For external/server backends, the framework makes this choice deliberately:
++application-level field encryption would prevent the remote backend from
++indexing content, which would disable server-side BM25 and vector indexing — the
++two primary retrieval mechanisms. An operator who needs field-level encryption
++on an external backend should encrypt before storing and decrypt after
++retrieval, accepting the retrieval tradeoff.
+ 
+ ### What the layer does provide
+ 
+@@ -555,7 +565,7 @@ decrypt after retrieval, accepting the retrieval tradeoff.
+ | Audit controls (§164.312(b)) | Three hash chains + operation log | Shipped; no SIEM export |
+ | Integrity controls (§164.312(c)) | Hash-chained event log; write gate blocks detected secret patterns | Shipped |
+ | Transmission security (§164.312(e)) | Backend-dependent TLS | Operator responsibility |
+-| Encryption at rest | Not implemented at application level | Backend responsibility (§21.10) |
++| Encryption at rest | `FileMemoryStore` seals documents with AES-256-GCM by default (`<file>.key` / `OMEGA_MEMORY_FILE_KEY`); external backends use backend/disk encryption | Key management and external-backend encryption are operator responsibility (§21.10) |
+ 
+ ---
+ 
+@@ -632,7 +642,7 @@ These are the security properties this layer does **not** provide:
+ 
+ | Limit | Why |
+ | --- | --- |
+-| **No application-level encryption at rest** | Would disable BM25 and embedding indexing (§21.10) |
++| **No application-level encryption on external/server backends** | `FileMemoryStore` encrypts at rest with AES-256-GCM by default (§21.10); server backends (Postgres, Redis, Qdrant, etc.) delegate encryption to the backend or disk so server-side BM25 and embedding indexing still work |
+ | **Some memory writes are not screened** | `putExact`, snapshot restores, imports and consolidation writes refuse a detected secret but store records exactly (no masking); a temporal envelope changes no content; a write with every screen off stores as given: a store built with `writeGate: false`, `--no-write-gate`, and `memoryWriteGate: false` or ingestion's `writeGate: false` only with such a store (§21.4) |
+ | **Erasure stops at the store** | Snapshots, exported bundles and backups keep erased content, and restoring one brings it back (§21.8, §21.9) |
+ | **`list()` and `delete(id)` act for every tenant unless passed an identity** | `search()` always applies the tenant gate (§21.3); `list` and `delete` apply it only with `{ identity }`; wrap a store with `createTenantScopedMemoryStore` to apply it to every call |
+diff --git a/docs/memory/22-faq.md b/docs/memory/22-faq.md
+index 65e02f795..0f8594df2 100644
+--- a/docs/memory/22-faq.md
++++ b/docs/memory/22-faq.md
+@@ -198,7 +198,9 @@ The memory layer provides the **mechanisms** mapped in
+ [21-security.md §21.11](21-security.md#2111-compliance-mapping): verifiable
+ erasure for GDPR Art. 17, sealed portable bundles for Art. 20, fail-closed
+ recall for Art. 25, hash-chained audit log for Art. 30. For HIPAA: access
+-controls and audit controls are shipped; encryption at rest and SIEM export are
++controls and audit controls are shipped; `FileMemoryStore` encrypts local files
++at rest with AES-256-GCM by default (`<file>.key` / `OMEGA_MEMORY_FILE_KEY`),
++while key management, external-backend encryption at rest, and SIEM export are
+ the operator's responsibility.
+ 
+ Compliance is a property of a deployment, not a library. The library provides
+diff --git a/docs/public-docs/chat/slash-commands.md b/docs/public-docs/chat/slash-commands.md
+index 2a0131df2..f49e7aa57 100644
+--- a/docs/public-docs/chat/slash-commands.md
++++ b/docs/public-docs/chat/slash-commands.md
+@@ -430,7 +430,7 @@ The full-screen terminal also accepts these names and runs the Omega command bes
+ 
+ <details><summary>Source</summary>
+ 
+-The full-screen commands are `TUI_NATIVE_COMMANDS` (`packages/cli/src/chat/tui/slash.ts:109`) and the other names are `COMPETITOR_ALIASES` (`packages/cli/src/chat/tui/slash.ts:289`).
++The full-screen commands are `TUI_NATIVE_COMMANDS` (`packages/cli/src/chat/tui/slash.ts:114`) and the other names are `COMPETITOR_ALIASES` (`packages/cli/src/chat/tui/slash.ts:302`).
+ 
+ </details>
+ 
+diff --git a/docs/public-docs/components/agents.md b/docs/public-docs/components/agents.md
+index d5d93f4ff..4a0ef69dd 100644
+--- a/docs/public-docs/components/agents.md
++++ b/docs/public-docs/components/agents.md
+@@ -344,8 +344,8 @@ A route policy describes one route, from this agent to `toAgentId`. `app.run` re
+ | `returnToSource` | `boolean` | No | `false` | When `true`, `app.run` runs the source agent again once the target answers without a handoff of its own: the source gets `The <target id> agent answered:` and the answer as its input, with the history this route's `contextMode` selects. When the target lists the source in its own `handoffs`, the target's route to the source sets the `contextMode`, `budget` and `contextLease` of the way back. The return is one more hop of `maxHandoffs` and asks `approveHandoff` nothing; with no hop left, the target's answer ends the run and `metadata.handoffReturn` names the source. Default `false`: the target's answer ends the run. |
+ | `contextLease` | [`HandoffRouteContextLeasePolicy`](#handoffroutecontextleasepolicy) | No | — | What context crosses the route: its `maxRefs`, `read` permission and `ttlMs` bind the target's run. |
+ | `budget` | [`HandoffRouteBudgetPolicy`](#handoffroutebudgetpolicy) | No | — | Limits for the target's run. Enforced by `app.run` and workflows, and recorded in the workflow trace. |
+-| `expectedEvidence` | `string[]` | No | — | Evidence the caller expects back. The workflow runner records it on the delegated task, and uses `runtimeRunId`, `runtimeTraceId` and `workflow.step.finished` when it is absent or empty. The run does not check that the evidence arrives. |
+-| `escalationAgentId` | `string` | No | — | Agent to escalate to. Recorded in trace metadata; the runtime does not escalate to it. |
++| `expectedEvidence` | `string[]` | No | — | **Record-only** (not enforced): evidence the caller expects back. The workflow runner records it on the delegated task, and uses `runtimeRunId`, `runtimeTraceId` and `workflow.step.finished` when absent or empty; the runtime does not verify that the evidence arrives (unlike orchestration work-item `expectedEvidence`, which is enforced by the orchestration receipt). |
++| `escalationAgentId` | `string` | No | — | **Record-only** (not enforced): agent to escalate to. Recorded in trace metadata; the runtime does not automatically escalate to it. |
+ | `metadata` | `JsonObject` | No | — | Free-form JSON recorded in trace metadata. |
+ | `inputFilter` | `(transcript: Message[]) => Message[]` | No | — | Narrows the transcript `app.run` carries across this route, after `contextMode` and the run's `handoffHistory` filter. It returns the transcript the target receives and may only remove entries or shorten an entry's text: the result must be the input's entries in the input's order, each unchanged or with only its text replaced by shorter text. Anything else, or a throw, refuses the handoff with `metadata.handoffBlocked.code` `handoff_input_filter_invalid`. A route held for approval applies it when the hop is held: `metadata.handoffPending` saves the transcript it returns, which `app.resumeHandoff` hands the target, and a filter that refuses leaves no record. It filters the carried transcript only: the request text and the handoff payload pass to the target unchanged. Dropping a tool result without the assistant turn that called the tool leaves a transcript some providers reject; drop both. `app.run` only; a workflow edge does not call it. |
+ | `isEnabled` | `(context) => …` | No | — | Decides before each model turn whether the source agent's handoff tool offers this route. Only `true` offers it: `false`, any other value and a throw hide the route, and a handoff tool call that names a hidden route is refused as an unknown target. `app.run` refuses a handoff a model adapter sets directly on its response to a route hidden on that turn, with `metadata.handoffBlocked.code` `handoff_route_disabled`. The context holds ids and counts only. With every route hidden the tool is not offered. |
+diff --git a/docs/public-docs/deploy/docker.md b/docs/public-docs/deploy/docker.md
+index 951d7ac14..121089e1c 100644
+--- a/docs/public-docs/deploy/docker.md
++++ b/docs/public-docs/deploy/docker.md
+@@ -30,7 +30,7 @@ Build the repository's image and run `omega` commands in a container, for a host
+ ## Before you start
+ 
+ - Docker, or a runtime with a compatible `docker` command, such as Colima.
+-- Pull a prebuilt GA `v1.0.0` container image from GitHub Container Registry (`ghcr.io/future-agi/omega-*`, for example `docker pull ghcr.io/future-agi/omega-server:1.0.0`), or use a checkout of `https://github.com/future-agi/omega` to build the CLI image from source below.
++- Pull a prebuilt GA `v1.0.0` container image from GitHub Container Registry (`ghcr.io/future-agi/omega-*`, for example `docker pull ghcr.io/future-agi/omega-server:1.0.1`), or use a checkout of `https://github.com/future-agi/omega` to build the CLI image from source below.
+ - The local CLI Dockerfile holds the CLI, not a multi-tenant server. [Self-hosting](self-hosting.md) says what runs where.
+ 
+ ## Steps
+@@ -117,7 +117,7 @@ RUN pnpm install --frozen-lockfile --offline --prod --config.confirmModulesPurge
+ 
+ FROM node:22-bookworm-slim AS runtime
+ # OCI image metadata. A release build overrides version, revision and created with `--label`.
+-ARG OMEGA_VERSION=1.0.0
++ARG OMEGA_VERSION=1.0.1
+ LABEL org.opencontainers.image.title="omega-cli" \
+       org.opencontainers.image.description="Omega CLI/TUI: terminal-first agent framework, run as the unprivileged node user" \
+       org.opencontainers.image.source="https://github.com/future-agi/omega" \
+@@ -264,12 +264,18 @@ services:
+     build:
+       context: .
+       dockerfile: docker/agent-server.Dockerfile
+-    image: ghcr.io/future-agi/omega-server:${OMEGA_VERSION:-1.0.0}
++    image: ghcr.io/future-agi/omega-server:${OMEGA_VERSION:-1.0.1}
+     environment: *omega-env
+     ports:
+       - "127.0.0.1:${OMEGA_PORT:-4100}:4100"
+     volumes:
+       - omega-server-data:/data
++    healthcheck:
++      test: ["CMD-SHELL", "test -s /data/serve-token && node -e \"fetch('http://127.0.0.1:4100/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
++      interval: 5s
++      timeout: 5s
++      retries: 20
++      start_period: 5s
+     cap_drop: [ALL]
+     security_opt: ["no-new-privileges:true"]
+     restart: unless-stopped
+@@ -280,12 +286,18 @@ services:
+     build:
+       context: .
+       dockerfile: docker/studio.Dockerfile
+-    image: ghcr.io/future-agi/omega-studio:${OMEGA_VERSION:-1.0.0}
++    image: ghcr.io/future-agi/omega-studio:${OMEGA_VERSION:-1.0.1}
+     environment: *omega-env
+     ports:
+       - "127.0.0.1:${OMEGA_STUDIO_PORT:-4110}:4110"
+     volumes:
+       - omega-studio-data:/data
++    healthcheck:
++      test: ["CMD-SHELL", "test -s /data/serve-token && node -e \"fetch('http://127.0.0.1:4110/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
++      interval: 5s
++      timeout: 5s
++      retries: 20
++      start_period: 5s
+     cap_drop: [ALL]
+     security_opt: ["no-new-privileges:true"]
+     restart: unless-stopped
+@@ -400,7 +412,7 @@ OMEGA_STUDIO_PORT=4110
+ 
+ # Execution sandbox image tag: `docker compose --profile sandbox build` builds docker/sandbox.Dockerfile
+ # under this name; name the same tag as the `image` of a DockerSandbox or harness container provider
+-OMEGA_SANDBOX_IMAGE=ghcr.io/future-agi/omega-sandbox:1.0.0
++OMEGA_SANDBOX_IMAGE=ghcr.io/future-agi/omega-sandbox:1.0.1
+ 
+ # Optional: hosted Omega Sandbox / platform API credentials
+ # FUTUREAGI_OMEGA_API_KEY=
+@@ -411,7 +423,7 @@ OMEGA_SANDBOX_IMAGE=ghcr.io/future-agi/omega-sandbox:1.0.0
+ - Compose reads `.env` to fill in this file. The provider and Future AGI Gateway variables in `x-omega-env` (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `OMEGA_API_KEY`, `OMEGA_GATEWAY_URL`) are forwarded into the server, Studio and CLI containers; nothing from the host is mounted.
+ - `omega-cli` (profile `cli`) builds the CLI image, prints `help` and exits.
+ - `omega-computer-use` and `omega-browser-takeover` (profile `computer-use`) build `docker/computer-use` and `docker/browser-takeover`. The desktop runs the way `@omega/computer-use-provider` starts it: no network, read-only, as UID `1000`. The take-over container publishes noVNC (6080) and CDP (9222) on loopback only, and CDP opens only behind a bearer token installed through `accept-cdp-token` within 30 seconds of the container starting; with none by then, CDP stays closed until the container restarts.
+-- `omega-sandbox` (profile `sandbox`) builds `docker/sandbox.Dockerfile` (`node:22-bookworm-slim` with `git`, Python 3, `pip`, CA certificates, `ripgrep`, `curl` and `jq`) and tags it `OMEGA_SANDBOX_IMAGE`, `ghcr.io/future-agi/omega-sandbox:1.0.0` by default, and also `omega-agent-sandbox:latest`, the image Omega's Docker sandbox uses when none is named. The image's own command prints `node --version`; compose keeps the container up (`sleep infinity`) for `docker compose exec`, with no network, a read-only root filesystem, every capability dropped, and `tmpfs` mounts for `/workspace`, `/home/node` and `/tmp`, as the image's `node` user (UID/GID `1000:1000`), selected after package installation. The image's `/workspace` belongs to `node`.
++- `omega-sandbox` (profile `sandbox`) builds `docker/sandbox.Dockerfile` (`node:22-bookworm-slim` with `git`, Python 3, `pip`, CA certificates, `ripgrep`, `curl` and `jq`) and tags it `OMEGA_SANDBOX_IMAGE`, `ghcr.io/future-agi/omega-sandbox:1.0.1` by default, and also `omega-agent-sandbox:latest`, the image Omega's Docker sandbox uses when none is named. The image's own command prints `node --version`; compose keeps the container up (`sleep infinity`) for `docker compose exec`, with no network, a read-only root filesystem, every capability dropped, and `tmpfs` mounts for `/workspace`, `/home/node` and `/tmp`, as the image's `node` user (UID/GID `1000:1000`), selected after package installation. The image's `/workspace` belongs to `node`.
+ 
+ For direct sandbox-image runs, Docker's `--user UID:GID` overrides the image user. On POSIX,
+ use the non-root workspace owner's UID/GID for a writable bind mount; on Windows, prepare
+@@ -599,7 +611,7 @@ Release-server resolution checks `OMEGA_RELEASE_BASE_URL`, then the user config'
+ > **Limits.**
+ > - CI builds and runs the CLI image; it does not build the multinode or compose images.
+ > - The image is a CLI. Its `omega serve` serves a Studio project, not the Omega runtime API. [Self-hosting](self-hosting.md)
+-> - No Omega image is published to a registry.
++> - Prebuilt release images (`omega-server`, `omega-studio`, `omega-cli`, `omega-sandbox`, `omega-computer`) are published on GitHub Container Registry (`ghcr.io/future-agi/omega-*`) for release tags; the multinode example image is built from source.
+ 
+ ## Related
+ 
+diff --git a/docs/public-docs/deploy/self-hosting-check-and-network.md b/docs/public-docs/deploy/self-hosting-check-and-network.md
+index 627ce9c75..8cf7849f2 100644
+--- a/docs/public-docs/deploy/self-hosting-check-and-network.md
++++ b/docs/public-docs/deploy/self-hosting-check-and-network.md
+@@ -9,7 +9,43 @@
+ 
+ ## Check that it works
+ 
+-The check writes the spec, queues then drains a run through one worker, lists remaining state, and starts tokenless `omega serve`:
++### With the installed `omega` CLI
++
++Save the `omega.agent.json` spec above and run it directly with the keyless `echo` model to verify the CLI and durable worker queue on your host:
++
++```bash
++omega run --spec omega.agent.json --input "Digest for today"
++omega run --spec omega.agent.json --input "Digest for today" --durable --queued --run-store .omega/runs.sqlite
++omega worker --run-store .omega/runs.sqlite --worker-id host-1 --max-runs 1
++```
++
++Expected output:
++
++```console
++$ omega run --spec omega.agent.json --input "Digest for today"
++echo: Digest for today
++
++$ omega run --spec omega.agent.json --input "Digest for today" --durable --queued --run-store .omega/runs.sqlite
++
++Durable run: durable_run_1
++Run store: .omega/runs.sqlite
++
++$ omega worker --run-store .omega/runs.sqlite --worker-id host-1 --max-runs 1
++Worker: host-1
++Provider: echo
++Run store: .omega/runs.sqlite
++Dispatched: 1
++Stopped: max-runs
++Trace events: 8
++
++- durable_run_1: succeeded
++
++Exit 0: Drained 1 run; none failed.
++```
++
++### In a source checkout (maintainer harness)
++
++From a built `future-agi/omega` checkout, the repository harness runs the full check (writing the spec, queueing and draining one run, listing remaining state, and verifying tokenless `omega serve` refuses to start):
+ 
+ <!-- verified-by: examples/docs/deploy/self-hosting/host-check.test.ts -->
+ ```bash
+diff --git a/docs/public-docs/deploy/self-hosting.md b/docs/public-docs/deploy/self-hosting.md
+index 83545e1af..6d7dd9fe5 100644
+--- a/docs/public-docs/deploy/self-hosting.md
++++ b/docs/public-docs/deploy/self-hosting.md
+@@ -27,7 +27,7 @@ See [When not to use](self-hosting-check-and-network.md#when-not-to-use).
+ 
+ ## Before you start
+ 
+-- A host meeting [What you need on the host](#what-you-need-on-the-host), with a built checkout ([Installation](../get-started/installation.md)). Here, `omega` means `node packages/cli/dist/index.js`.
++- A host meeting [What you need on the host](#what-you-need-on-the-host) with the `omega` CLI installed (`npm install -g @future-agi/omega` or `install.sh`; see [Installation](../get-started/installation.md)). In a source checkout you can also invoke it as `node packages/cli/dist/index.js`.
+ - [What you can run](#what-you-can-run) lists open-source processes; no Omega runtime API server is provided.
+ 
+ ## Steps
+@@ -88,7 +88,7 @@ The CLI has no scheduler that runs by itself: cron starts each tick. [Cookbook 4
+ 
+ <details><summary>Source</summary>
+ 
+-`omega run --durable --queued` submits to the run store (`packages/cli/src/cli-main.ts:1458-1472`). The worker's providers and their default ids are `packages/cli/src/cli-main.ts:7509-7577`, and a claim is atomic, so several workers can drain one store ([Durable runs](../orchestration/durable-runs.md#durable-runs-and-workers)).
++`omega run --durable --queued` submits to the run store (`packages/cli/src/cli-main.ts:1458-1472`). The worker's providers and their default ids are `packages/cli/src/cli-main.ts:7664-7730`, and a claim is atomic, so several workers can drain one store ([Durable runs](../orchestration/durable-runs.md#durable-runs-and-workers)).
+ 
+ </details>
+ 
+@@ -141,7 +141,7 @@ These commands require a managed Future AGI server; the public CLI refuses or re
+ 
+ <details><summary>Source</summary>
+ 
+-The SQLite stores load `node:sqlite` and refuse to open without it, as the core stores (`packages/core/src/sqlite.ts:2306-2317`) and the lease store (`packages/core/src/harness-os/tenant-lease/sqlite-store.ts:387-398`) show; [Installation](../get-started/installation.md) gives the Node.js release that ships it. The pnpm version is the `packageManager` field (`package.json:106`). The installation guide builds and runs the checkout (`docs/public-docs/get-started/installation.md:51-76`); configured npm coordinates are not publication receipts (`release/distribution.json:2-7`), and the repository's receipt list is empty (`release/npm-publish-receipts.json:1-4`). Each query of the default Postgres bridges is one `psql` process (`packages/core/src/harness-os/tenant-lease/postgres-store.ts:323-347`, `packages/memory/src/event-log/postgres-store.ts:322-358`).
++The SQLite stores load `node:sqlite` and refuse to open without it, as the core stores (`packages/core/src/sqlite.ts:2306-2317`) and the lease store (`packages/core/src/harness-os/tenant-lease/sqlite-store.ts:387-398`) show; [Installation](../get-started/installation.md) gives the Node.js release that ships it. The pnpm version is the `packageManager` field (`package.json:106`). The installation guide builds and runs the checkout (`docs/public-docs/get-started/installation.md:51-76`); configured npm coordinates are declared in `release/distribution.json:2-7`, and publication receipts for the shipped `@future-agi/omega*` packages are recorded in `release/npm-publish-receipts.json`. Each query of the default Postgres bridges is one `psql` process (`packages/core/src/harness-os/tenant-lease/postgres-store.ts:323-347`, `packages/memory/src/event-log/postgres-store.ts:322-358`).
+ 
+ </details>
+ 
+diff --git a/docs/public-docs/deploy/studio-deploy.md b/docs/public-docs/deploy/studio-deploy.md
+index 323309526..c14e242d4 100644
+--- a/docs/public-docs/deploy/studio-deploy.md
++++ b/docs/public-docs/deploy/studio-deploy.md
+@@ -5,7 +5,7 @@
+ 
+ ## Before you start
+ 
+-Use a project with `omega dev`. Without remote configuration, deployment uses local Docker and its existing context. An `omega dev --workflow` session cannot deploy an unrelated project. `omega serve` offers neither project deployment nor deployment-token reads: its **Deploy** dialog opens with `Stop or resume <project>` and its [stop and resume controls](deployment-operations.md#stop-new-work-or-cancel-running-work), and its **Deploy** section says to run `omega deploy` from your project. Dev Studio has no stop or resume control.
++Use a project with `omega dev`. Studio supports Omega agent/workflow projects and Python LangGraph graphs via the Python bridge (`langgraph.json`); CrewAI and OpenAI Agents projects require an explicit Omega/bridge adapter wrapper rather than opening unmodified framework samples directly, and Python bridge nodes are read-only in Studio's graph view (edit their Python source in your editor; Studio reloads on save). Without remote configuration, deployment uses local Docker and its existing context. An `omega dev --workflow` session cannot deploy an unrelated project. `omega serve` offers neither project deployment nor deployment-token reads: its **Deploy** dialog opens with `Stop or resume <project>` and its [stop and resume controls](deployment-operations.md#stop-new-work-or-cancel-running-work), and its **Deploy** section says to run `omega deploy` from your project. Dev Studio has no stop or resume control.
+ 
+ Remote deployment needs an existing `omega-deploy/1` control plane; this flow does not provision one. Run Deployments on a dedicated deploy-engine host you own, not shared with other workloads or tenants. Its server and deploy engine are root-equivalent. On an Omega EE control plane at 6fb08253 or later, it is on by default when Docker answers at boot; see [Defaults and limits](deployment-operations.md#defaults-and-limits). Redeployment may interrupt service.
+ 
+@@ -16,6 +16,7 @@ Remote deployment needs an existing `omega-deploy/1` control plane; this flow do
+    - `OMEGA_CONTROL_PLANE_TOKEN`: management authentication, supplied through your secret-management process, not a project manifest, browser field, URL, or checked-in file.
+ 2. **Start `omega dev`.** Configuration and credentials are captured before asynchronous startup, so restart to change them; later shell changes do not retarget the server. Remote configuration and management credentials stay outside project workers, including reloads. Studio has no browser target selector or management-credential input.
+ 3. **Save the project, choose Deploy, and confirm.** In remote mode, check for **Self-hosted deployment configured by your operator** before confirmation. Watch the deployment phases. Closing the panel does not cancel accepted work; reopen it to read the current attempt.
++   - **Model credentials for local Docker deploys:** local Docker containers do not inherit API keys from your shell automatically. If your agent calls an external model (for example `openrouter:openai/gpt-4o-mini` or `openai:gpt-4o`), pass the required environment variable by name with `omega deploy --local-docker --secret OPENROUTER_API_KEY` (or `--secret OPENAI_API_KEY` / `--secret ANTHROPIC_API_KEY`) so the deployed container can authenticate.
+ 4. **After success, open the result link if supplied.** Studio validates it on server and client but does not fetch it.
+ 5. **If needed, choose Show token or Copy token.** Each reads the newly issued remote deployment-access token for this attempt, not management authentication. **Hide token** removes the displayed value. Copy writes only for that gesture without revealing the token; clear or replace your system clipboard afterward.
+ 
+diff --git a/docs/public-docs/get-started/installation.md b/docs/public-docs/get-started/installation.md
+index 1e8f00c5c..872993ecc 100644
+--- a/docs/public-docs/get-started/installation.md
++++ b/docs/public-docs/get-started/installation.md
+@@ -1,9 +1,9 @@
+ # Installation
+ <!-- page: type=how-to status=ready backed-by=examples/docs/get-started/setup.test.ts -->
+ 
+-Install Omega `v1.0.0` from [GitHub](https://github.com/future-agi/omega), npm, PyPI, Homebrew, or GHCR, or build from source below.
++Install Omega `v1.0.1` from [GitHub](https://github.com/future-agi/omega), npm, PyPI, Homebrew, or GHCR, or build from source below.
+ 
+-## Quick install (GA `v1.0.0`)
++## Quick install (GA `v1.0.1`)
+ 
+ <!-- verified-by: scripts/release/install-remote.test.mjs -->
+ ```bash
+@@ -21,7 +21,7 @@ npm install @future-agi/omega-core @future-agi/omega-sdk @future-agi/omega-memor
+ pip install omega-client
+ 
+ # Prebuilt container images (GHCR)
+-docker pull ghcr.io/future-agi/omega-server:1.0.0   # ghcr.io/future-agi/omega-*
++docker pull ghcr.io/future-agi/omega-server:1.0.1   # ghcr.io/future-agi/omega-*
+ 
+ # Standalone GitHub Releases installer (SHA-256 verified; exits non-zero on download failure)
+ sh -eu -c 'f=$(mktemp); trap "rm -f \"$f\"" EXIT; curl -fsSL https://raw.githubusercontent.com/future-agi/omega/main/scripts/install-remote.sh -o "$f" && sh "$f" --github'
+@@ -208,6 +208,7 @@ State writes, paid-cloud triggers and automatic contacts. The [environment varia
+ | `~/.omega/store.key` | the run, session and approval file stores (`omega run --durable`, `omega worker`, `omega workflow`, `omega subagent`, `omega permissions` and others), on their first save when `OMEGA_STORE_KEY` is not set | The key that encrypts those stores in `<workspace>/.omega/`, readable only by you. Back it up: without it, or the same `OMEGA_STORE_KEY`, they cannot be read. It stays in the base home under `OMEGA_PROFILE` ([Encryption at rest](../orchestration/durable-runs.md#encryption-at-rest)) |
+ | `~/.omega/pairing/pairings.json`, `~/.omega/pairing.key` | `omega login --pair` | Requests to pair a headless machine, and the key their codes are hashed with. A store that does not parse is moved to `pairings.json.corrupt-<time>` |
+ | `~/.omega/brain/` | `omega chat`, unless `--solo`, `--brain-dir` or `OMEGA_BRAIN_DIR` points it elsewhere | The brain chat sessions share: `insights-brain.json`, `verified-tree.json` and `decompositions-tree.json`, each with a `.lock` directory beside it while in use |
++| `~/.omega/trajectories/trajectories.jsonl`, `~/.omega/trajectories/users/<user>-<hash>.jsonl` | `omega chat` (`packages/cli/src/chat/trajectdb-bridge.ts`) | Durable local JSONL trajectory fallback recorded per chat turn (or per `--user` under `trajectories/users/*.jsonl` for multi-user isolation) when no remote TrajectDB server is configured |
+ | `~/.omega/journal-corroboration/<digest>.witness` | `omega capability-packs`, when it changes an installed pack | A record, outside the workspace, of how long each pack journal is, so restoring older files beside the journal is detected |
+ | `~/.omega/profiles.json`, `~/.omega/profiles.key`, `~/.omega/profiles/<name>/` | chat's `/profiles` | Named profiles, and the key that signs their exports. These stay in the base home under `OMEGA_PROFILE`. `profiles/<name>/` holds that profile's own copy of the `~/.omega` files above. A registry that does not parse is moved to `profiles.json.corrupt-<time>` |
+ | `~/.omega/gateway.json`, `~/.omega/gateway-pairing.json`, `~/.omega/gateway-identity.json`, `~/.omega/gateway-salt` | `omega gateway connect`, `approve` and `disconnect` | For the managed gateway server, not stored under a profile: bot tokens and webhook secrets in plain text, readable only by you (treat it as a secret), pairing requests, linked identities, and the salt pairing codes are hashed with |
+diff --git a/docs/public-docs/how-to/agents/build-an-agent-from-a-brief.md b/docs/public-docs/how-to/agents/build-an-agent-from-a-brief.md
+index 87c3bf00a..d88190992 100644
+--- a/docs/public-docs/how-to/agents/build-an-agent-from-a-brief.md
++++ b/docs/public-docs/how-to/agents/build-an-agent-from-a-brief.md
+@@ -154,7 +154,7 @@ templates: support-operator, sandboxed-engineer, realtime-voice-operator, resear
+ | Function | Option | Default | Effect |
+ | --- | --- | --- | --- |
+ | `createAgentBuilderPlanFromBrief`, `createOmegaAppFromBrief` | `id` | from the title | The agent id. |
+-| | `model` | `futureagi-gateway` for the plan (no public provider serves it: pass your own), `echo` for the app | The agent's model id. |
++| | `model` | `resolveDefaultBuilderModel(env)` for the plan (key-aware `vendor:model`, defaulting to `anthropic:claude-sonnet-5-5`), `echo` for the app | The agent's model id. |
+ | | `category` | none | Picks the category outright. The brief's keywords still choose the tools, skills and guardrails. |
+ | | `defaultCategory` | `enterprise` | The category when the brief has no category keyword and no governed keyword. |
+ | `createOmegaAppFromBrief` | `bundle` | a bundle | `false` skips the release bundle; an object sets its `id`, `name`, `version`, cases and profiles. |
+@@ -172,7 +172,7 @@ Each category counts its keywords, and the highest count picks the category. A k
+ 
+ `createAgentSpecFromBuilderBrief(brief, options)` returns only the plan's `agent`; `createAgentBuilderPlanFromBrief` is the same call with everything else. `getAgentBuilderTemplate(id)` returns one of five ready-made templates (`support-operator`, `sandboxed-engineer`, `realtime-voice-operator`, `research-analyst`, `personal-operator`), and `createAgentSpecFromBuilderTemplate(id)` copies its spec, adapted to this host ([Templates and the host](#templates-and-the-host)).
+ 
+-To build from parts instead, the connector catalog declares 97 channels, tools, model routes, automations and integrations. Most of them do not ship in this release: each entry's `status` says which. `available` means every tool it names has an executor that `@omega/core`, `@omega/browser-tools-provider` or `@omega/computer-use-provider` exports; `partial` means some do, and `plannedTools` lists the rest; `planned` means nothing behind it ships, which is true of every channel and of most integrations. A channel id in the catalog is a declaration with no code bound to it; Slack, Telegram and WhatsApp channels that do ship come from `@omega/gateway`'s adapters, on [Gateway](../../integrations/channels/gateway.md). Filter the catalog with `listOmegaConnectors({ kind, status, source, tag, ids })`; `resolveOmegaConnectors(ids)` throws on an unknown id. Then `createPersonalAgentKit({ id, name, model, connectors, workspaceRoot })` turns a list into an agent spec, a workflow with an approval step, and the files for its workspace. The agent gets only the tools that ship; registering their executors is up to you, as on [Built-in toolkit](../../integrations/tools/built-in-toolkit.md). The planned tools are recorded in the spec's metadata and under a Planned heading in `TOOLS.md`. The kit writes no files and connects no accounts. Its sandbox has no network and depends on the host, as for the templates. With no `connectors` it uses `OMEGA_DEFAULT_PERSONAL_CONNECTOR_IDS`, which includes Desktop Control: its nine `computer_*` tools act on a desktop in Docker, and a `connectors` list without `tool.desktop-control` leaves them out. Where Docker or the computer-use provider is missing, the kit's `desktopControl` says which, and `kit.desktopControlTools` holds refusal tools to register; a host that registers the real tools passes `desktopControlHost: describeDesktopControlHost({ providerInstalled: () => true })`. See [Computer use](../../integrations/tools/computer-use.md). 17 of the 30 default connectors are `planned`: the kit records them and gives the agent none of their tools. Its `model` also defaults to `futureagi-gateway`, as the templates' specs do; pass a `vendor:model` string.
++To build from parts instead, the connector catalog declares 97 channels, tools, model routes, automations and integrations. Most of them do not ship in this release: each entry's `status` says which. `available` means every tool it names has an executor that `@omega/core`, `@omega/browser-tools-provider` or `@omega/computer-use-provider` exports; `partial` means some do, and `plannedTools` lists the rest; `planned` means nothing behind it ships, which is true of every channel and of most integrations. A channel id in the catalog is a declaration with no code bound to it; Slack, Telegram and WhatsApp channels that do ship come from `@omega/gateway`'s adapters, on [Gateway](../../integrations/channels/gateway.md). Filter the catalog with `listOmegaConnectors({ kind, status, source, tag, ids })`; `resolveOmegaConnectors(ids)` throws on an unknown id. Then `createPersonalAgentKit({ id, name, model, connectors, workspaceRoot })` turns a list into an agent spec, a workflow with an approval step, and the files for its workspace. The agent gets only the tools that ship; registering their executors is up to you, as on [Built-in toolkit](../../integrations/tools/built-in-toolkit.md). The planned tools are recorded in the spec's metadata and under a Planned heading in `TOOLS.md`. The kit writes no files and connects no accounts. Its sandbox has no network and depends on the host, as for the templates. With no `connectors` it uses `OMEGA_DEFAULT_PERSONAL_CONNECTOR_IDS`, which includes Desktop Control: its nine `computer_*` tools act on a desktop in Docker, and a `connectors` list without `tool.desktop-control` leaves them out. Where Docker or the computer-use provider is missing, the kit's `desktopControl` says which, and `kit.desktopControlTools` holds refusal tools to register; a host that registers the real tools passes `desktopControlHost: describeDesktopControlHost({ providerInstalled: () => true })`. See [Computer use](../../integrations/tools/computer-use.md). 17 of the 30 default connectors are `planned`: the kit records them and gives the agent none of their tools. Its `model` defaults to `resolveDefaultBuilderModel(env)` (a key-aware `vendor:model` string, falling back to `anthropic:claude-sonnet-5-5`), as the templates' specs do; pass any `vendor:model` string to override.
+ 
+ <!-- include: examples/docs/gaps/gap-work/brief/connectors.ts#L6-L40 -->
+ ```ts
+diff --git a/docs/public-docs/how-to/agents/cancel-a-run.md b/docs/public-docs/how-to/agents/cancel-a-run.md
+index c480dd12f..28c7b85b6 100644
+--- a/docs/public-docs/how-to/agents/cancel-a-run.md
++++ b/docs/public-docs/how-to/agents/cancel-a-run.md
+@@ -104,7 +104,7 @@ export function whyCancelled(error: unknown): string {
+ 
+ <details><summary>Source</summary>
+ 
+-The signal on the run input and on the tool context (`packages/core/src/types.ts:1508-1512`, `packages/core/src/types.ts:1769-1777`); the runtime putting it on the tool context (`packages/core/src/runtime.ts:7867-7870`); the run rejecting with the signal's reason when it is an `Error`, and otherwise with `Runtime run aborted.` (`packages/core/src/runtime.ts:10716-10724`).
++The signal on the run input and on the tool context (`packages/core/src/types.ts:1508-1512`, `packages/core/src/types.ts:1769-1777`); the runtime putting it on the tool context (`packages/core/src/runtime.ts:8188`); the run rejecting with the signal's reason when it is an `Error`, and otherwise with `Runtime run aborted.` (`packages/core/src/runtime.ts:11086-11094`).
+ 
+ </details>
+ 
+@@ -134,7 +134,7 @@ The first two runs end while `build_report` works: the tool stops long before it
+ 
+ <details><summary>Source</summary>
+ 
+-The abort checks before the first request (`packages/core/src/runtime.ts:3919-3922`) and at the start of every turn (`packages/core/src/runtime.ts:4693`).
++The abort checks before the first request (`packages/core/src/runtime.ts:3971-3974`) and at the start of every turn (`packages/core/src/runtime.ts:4762`).
+ 
+ </details>
+ 
+@@ -164,7 +164,7 @@ export async function inASession(signal: AbortSignal) {
+ 
+ <details><summary>Source</summary>
+ 
+-A session keeps its identity and metadata, not a signal (`packages/core/src/framework.ts:2707-2720`). The messages for a reason that is not an `Error` (`packages/core/src/runtime.ts:10716-10724`, `packages/core/src/runtime.ts:10793-10824`).
++A session keeps its identity and metadata, not a signal (`packages/core/src/framework.ts:2707-2720`). The messages for a reason that is not an `Error` (`packages/core/src/runtime.ts:11086-11094`).
+ 
+ </details>
+ 
+@@ -179,7 +179,7 @@ A session keeps its identity and metadata, not a signal (`packages/core/src/fram
+ 
+ <details><summary>Source</summary>
+ 
+-The tool calls of a turn are awaited without the signal (`packages/core/src/runtime.ts:8370-8407`), and the signal is checked again only when the next turn starts (`packages/core/src/runtime.ts:4693`). A tool body the runtime does not own keeps working unless it stops on `context.signal` (`packages/core/src/types.ts:1769-1777`).
++The tool calls of a turn are awaited without the signal (`packages/core/src/runtime.ts:8370-8407`), and the signal is checked again only when the next turn starts (`packages/core/src/runtime.ts:4762`). A tool body the runtime does not own keeps working unless it stops on `context.signal` (`packages/core/src/types.ts:1769-1777`).
+ 
+ </details>
+ 
+diff --git a/docs/public-docs/how-to/agents/run-a-personal-agent.md b/docs/public-docs/how-to/agents/run-a-personal-agent.md
+index 45143e951..dfbfdb0ff 100644
+--- a/docs/public-docs/how-to/agents/run-a-personal-agent.md
++++ b/docs/public-docs/how-to/agents/run-a-personal-agent.md
+@@ -158,7 +158,7 @@ The personal tools and their approval policies (`packages/core/src/personal-tool
+ 
+ - `omega personal start` prints `omega personal start is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not available in this release.` and exits 1. [Self-hosting](../../deploy/self-hosting.md) lists the other commands the public CLI refuses.
+ - A tool call with no `approveTool` handler, when it needs approval, is refused, and the model reads why.
+-- An offloaded task stays `pending` in `/offload list`, although the command suggests starting a runner with `omega personal`: nothing drains the queue. Run the task yourself in a new session.
++- An offloaded task stays `pending` in `/offload list` (marked `record-only; no runner is armed`): the public CLI does not ship a background handoff drainer (`omega worker --watch` drains `.omega/runs.json`, not the `/offload` queue). Run the task directly with `omega run --spec <file> --input "<task>"` or in a new session.
+ - [Running agents](../../help/troubleshooting/running-agents.md) for sandbox and tool errors.
+ 
+ ## Related
+diff --git a/docs/public-docs/how-to/multi-agent/run-an-orchestration-plan-options.md b/docs/public-docs/how-to/multi-agent/run-an-orchestration-plan-options.md
+index 9a2b237ac..733bf7ef0 100644
+--- a/docs/public-docs/how-to/multi-agent/run-an-orchestration-plan-options.md
++++ b/docs/public-docs/how-to/multi-agent/run-an-orchestration-plan-options.md
+@@ -29,9 +29,10 @@ Every field that an orchestration plan, its participants and work items, its lea
+ | `participants` | `AgentOrchestrationParticipantInput[]` | Yes | — | Everyone who takes part. At least one; an empty list throws. |
+ | `workItems` | [`AgentOrchestrationWorkItemInput[]`](#agentorchestrationworkiteminput) | Yes | — | The work to hand out. At least one; an empty list throws. |
+ | `phases` | `("orient" \| "divide" \| "lease" \| "delegate" \| "synchronize" \| "review" \| "integrate" \| "consolidate")[]` | No | — | The phases the receipt gates, in order, duplicates dropped. Leaving a phase out removes its gate but not the issues behind it, which still block the receipt; only leaving out `integrate` also drops the merge requirement. Default: all eight (`orient`, `divide`, `lease`, `delegate`, `synchronize`, `review`, `integrate`, `consolidate`). |
+-| `mergeStrategy` | `"owner_integrates"` \| `"reviewer_gate"` \| `"quorum_gate"` \| `"operator_gate"` | No | `reviewer_gate` | `reviewer_gate` and `quorum_gate` require review evidence for every work item; `owner_integrates` and `operator_gate` only for items with a reviewer. Default: `reviewer_gate`. |
++| `mergeStrategy` | `"owner_integrates"` \| `"reviewer_gate"` \| `"quorum_gate"` \| `"operator_gate"` | No | `reviewer_gate` | `reviewer_gate` requires review evidence for every work item; `quorum_gate` requires at least `quorumSize` distinct non-owner eligible-role (`reviewer`, `critic`, `operator`, `integrator`) approvals and blocks with `quorum_not_met`; `operator_gate` requires an explicit `operator` or human approval and blocks with `operator_approval_missing`; `owner_integrates` requires review only for items with a `reviewerId`. Default: `reviewer_gate`. |
++| `quorumSize` | `number` | No | majority of eligible reviewers (min `2`) | Required distinct eligible-role approvals per work item under `mergeStrategy: "quorum_gate"`. |
+ | `learningLoop` | `Partial<AgentOrchestrationLearningLoop>` | No | — | The learning loop; fields left out take their defaults (see `AgentOrchestrationLearningLoop`). |
+-| `expectedEvidenceRefs` | `string[]` | No | — | Plan-level evidence refs, listed on the plan with every work item's `expectedEvidence`. |
++| `expectedEvidenceRefs` | `string[]` | No | — | Plan-level evidence refs, listed on the plan with every work item's `expectedEvidence`. Carried metadata only — only each work item's own `expectedEvidence` is enforced by the receipt. |
+ | `metadata` | `JsonObject` | No | — | Free-form JSON recorded on the plan. |
+ 
+ <!-- /fields -->
+@@ -149,7 +150,7 @@ export async function main() {
+ 
+ - `phases` lists the gates the receipt reports, in order: by default all eight, `orient`, `divide`, `lease`, `delegate`, `synchronize`, `review`, `integrate` and `consolidate`. Repeats are dropped, and an empty list means all eight.
+ - The receipt looks for every issue whatever `phases` says, and any blocker makes it `blocked`. Leaving a phase out hides its gate, not its checks. The one exception is `integrate`: without it, no item needs merging. Leaving out `review` or `consolidate` to skip those checks does not work.
+-- `mergeStrategy` decides which items need review. The default, `reviewer_gate`, reviews every item, including items with no `reviewerId`; `quorum_gate` behaves the same. `owner_integrates` and `operator_gate` review only items with a `reviewerId`. The receipt counts no quorum and checks no operator approval, so choose between the two behaviours, and name the strategy after your process.
++- `mergeStrategy` enforces the approval gate for each work item. `reviewer_gate` (default) requires review evidence for every item; `quorum_gate` counts distinct non-owner approvals from eligible plan participants (`reviewer`, `critic`, `operator`, `integrator`) against `quorumSize` (default: majority of eligible participants, min 2) and blocks with `quorum_not_met` when short; `operator_gate` requires an explicit approval from an `operator` or `human` participant and blocks with `operator_approval_missing` (or rejection) otherwise; `owner_integrates` requires review only for items with a `reviewerId`.
+ - Under the default, an item with no reviewer stays blocked; a progress record that passes `reviewedById` unblocks it. Set `owner_integrates` when such items need no review.
+ - `expectedEvidenceRefs` is merged with every work item's `expectedEvidence` into the plan's list, and counted in the receipt's `metrics.expectedEvidenceRefs`. No check requires a plan-level ref: only a work item's own `expectedEvidence` blocks. Put a ref that must exist on the item that produces it.
+ 
+@@ -253,8 +254,8 @@ One unit of work, its owner, and what finishing it must show. Each item becomes
+ | `ownerId` | `string` | Yes | — | The participant id that does the work. An id that is not a participant blocks the receipt (`unknown_owner`). |
+ | `reviewerId` | `string` | No | — | The participant id that reviews it. A reviewer makes review evidence required for this item; an unknown id blocks the receipt. |
+ | `dependsOn` | `string[]` | No | — | Work item ids that must complete first. An unknown id, or completing before a dependency, blocks the receipt. |
+-| `successCriteria` | `string[]` | No | — | How to tell the work is done; copied onto the task and the delegation message. |
+-| `expectedEvidence` | `string[]` | No | — | Evidence refs the work must produce. Each ref missing from the trace (and the receipt's `evidenceRefs`) blocks the receipt. |
++| `successCriteria` | `string[]` | No | — | How to tell the work is done; copied onto the task and the delegation message. Carried metadata only — not enforced by the receipt. |
++| `expectedEvidence` | `string[]` | No | — | Evidence refs the work item must produce (**enforced** by the receipt: each ref missing from the trace and the receipt's `evidenceRefs` blocks with `expected_evidence_missing`; distinct from handoff-route `expectedEvidence` and `escalationAgentId`, which are record-only). |
+ | `contextRefs` | `string[]` | No | — | Context the owner may read. Any context, memory or artifact ref gives the item a context lease (read, cite, write back) held by its owner. |
+ | `memoryRefs` | `string[]` | No | — | Memory records the owner may read, leased with `contextRefs`. |
+ | `artifactRefs` | `string[]` | No | — | Artifacts the owner may read, leased with `contextRefs`. |
+@@ -430,7 +431,7 @@ export async function main() {
+ | --- | --- | --- | --- | --- |
+ | `mode` | `"off"` \| `"review_queue"` \| `"consolidation_cycle"` | Yes | — | `off` skips the consolidate gate. `review_queue` makes merged work with no consolidation evidence a warning (`needs_review`); `consolidation_cycle` makes it a blocker. Default: `consolidation_cycle`. |
+ | `cadence` | `"after_merge"` \| `"nightly"` \| `"weekly"` \| `"manual"` | Yes | — | When consolidation is meant to happen: `after_merge`, `nightly`, `weekly` or `manual`. Recorded on the consolidate gate; nothing schedules it. Default: `after_merge`. |
+-| `memoryKinds` | `("working" \| "episodic" \| "semantic" \| "procedural" \| "preference")[]` | Yes | — | The memory kinds consolidation should produce. An empty list counts as absent. Default: `["episodic", "procedural"]`. |
++| `memoryKinds` | `("working" \| "episodic" \| "semantic" \| "procedural" \| "preference")[]` | Yes | — | The memory kinds consolidation should produce. Carried metadata only — not enforced by the receipt. An empty list counts as absent. Default: `["episodic", "procedural"]`. |
+ | `rehearsalEvalRefs` | `string[]` | No | — | Eval refs to rehearse learned memory against. Recorded on the plan; nothing runs them. |
+ | `retentionPolicy` | `JsonObject` | No | — | How long learned memory is kept. Recorded on the plan; nothing applies it. |
+ | `metadata` | `JsonObject` | No | — | Free-form JSON recorded on the plan. |
+@@ -829,8 +830,8 @@ export async function main() {
+ > **Limits.**
+ > - A cycle checks what a trace says happened. It runs, retries and times out nothing.
+ > - Delivery into a mailbox waits for a ready receipt, after every item is recorded as finished.
+-> - `capabilities`, `maxParallelWorkItems`, `allowedTools`, `budget`, `successCriteria`, `cadence` and `memoryKinds` are carried, not enforced.
+-> - `quorum_gate` acts as `reviewer_gate`, and `operator_gate` as `owner_integrates`: no quorum is counted and no operator approval is checked.
++> - `capabilities`, `maxParallelWorkItems`, `allowedTools`, `budget`, `successCriteria`, `cadence` and `memoryKinds` are carried metadata, not enforced by the receipt.
++> - `quorum_gate` enforces distinct non-owner eligible-role (`reviewer`, `critic`, `operator`, `integrator`) approvals against `quorumSize`; `operator_gate` enforces explicit approval from an `operator` or `human` participant.
+ 
+ ## Related
+ 
+diff --git a/docs/public-docs/how-to/multi-agent/run-an-orchestration-plan.md b/docs/public-docs/how-to/multi-agent/run-an-orchestration-plan.md
+index 52210c13f..e82b3904f 100644
+--- a/docs/public-docs/how-to/multi-agent/run-an-orchestration-plan.md
++++ b/docs/public-docs/how-to/multi-agent/run-an-orchestration-plan.md
+@@ -342,7 +342,7 @@ Dispatch needs a mailbox session, and waits for a ready receipt (`packages/core/
+ | `lease` | an item with context, memory or artifact refs has a context lease | `context_lease_missing` |
+ | `delegate` | every item was delegated | `delegation_missing` |
+ | `synchronize` | every item completed and closed its commitment, and every item it depends on completed too | `commitment_missing`, `commitment_open`, `work_unfinished`, `work_failed`, `dependency_unfinished` |
+-| `review` | every item that needs review has it: items with a reviewer, or all items under `reviewer_gate` (the default) and `quorum_gate` | `review_missing` |
++| `review` | every item that needs review has it: items with a reviewer, or all items under `reviewer_gate` (the default), `quorum_gate` (distinct non-owner eligible-role approvals meeting `quorumSize`), and `operator_gate` (explicit `operator` or `human` approval) | `review_missing`, `quorum_not_met`, `operator_approval_missing` |
+ | `integrate` | every item was integrated | `merge_missing` |
+ | `consolidate` | skipped when the learning loop is off; otherwise every merged item recorded `learnedMemoryRefs` | `learning_consolidation_missing` |
+ | none | every `expectedEvidence` ref was recorded | `expected_evidence_missing` |
+diff --git a/docs/public-docs/how-to/production/ab-test-a-workflow.md b/docs/public-docs/how-to/production/ab-test-a-workflow.md
+index b63f74ddb..e8c716533 100644
+--- a/docs/public-docs/how-to/production/ab-test-a-workflow.md
++++ b/docs/public-docs/how-to/production/ab-test-a-workflow.md
+@@ -103,7 +103,7 @@ omega workflow eval-compare "$baseline" "$candidate" --eval-store "$store" --fai
+ 
+ <details><summary>Source</summary>
+ 
+-`omega workflow eval` records the run whether or not the suite passed, then exits 1 on a failure: `packages/cli/src/cli-main.ts:2041-2088`. `compareWorkflowEvalRuns` and its severities: `packages/core/src/eval-registry.ts:1271-1407`, with a regression a warning unless marked critical at `packages/core/src/eval-registry.ts:2685`. The exit rules of `eval-compare`: `packages/cli/src/cli-main.ts:2136-2142`.
++`omega workflow eval` records the run whether or not the suite passed, then exits 1 on a failure: `packages/cli/src/cli-main.ts:2157-2248`. `compareWorkflowEvalRuns` and its severities: `packages/core/src/eval-registry.ts:1271-1407`, with a regression a warning unless marked critical at `packages/core/src/eval-registry.ts:2685`. The exit rules of `eval-compare`: `packages/cli/src/cli-main.ts:2295-2302`.
+ 
+ </details>
+ 
+@@ -182,7 +182,7 @@ The eval store can also be SQLite: pass `--eval-store .omega/evals.sqlite` to bo
+ 
+ <details><summary>Source</summary>
+ 
+-`selectWorkflowCandidate` picks the winner, and the first candidate is the baseline: `packages/core/src/workflow-optimization.ts:1503-1513`. `omega workflow optimize` writes the selected workflow and exits 0 when it passed: `packages/cli/src/cli-main.ts:2244-2258`. The provider flags: `packages/cli/src/cli-main.ts:7504-7526`.
++`selectWorkflowCandidate` picks the winner, and the first candidate is the baseline: `packages/core/src/workflow-optimization.ts:1503-1513`. `omega workflow optimize` writes the selected workflow and exits 0 when it passed: `packages/cli/src/cli-main.ts:2401-2415`. The provider flags: `packages/cli/src/cli-main.ts:7660-7715`.
+ 
+ </details>
+ 
+diff --git a/docs/public-docs/how-to/production/gate-a-release-in-ci.md b/docs/public-docs/how-to/production/gate-a-release-in-ci.md
+index 8a3faef91..8431c289a 100644
+--- a/docs/public-docs/how-to/production/gate-a-release-in-ci.md
++++ b/docs/public-docs/how-to/production/gate-a-release-in-ci.md
+@@ -132,7 +132,7 @@ echo "promoted $release to production"
+ 
+ <details><summary>Source</summary>
+ 
+-`omega eval` exits 1 on a failed suite: `packages/cli/src/cli-main.ts:5981`. `release create` exits 1 only for a blocked record: `packages/cli/src/release-command.ts:244-248`, `packages/cli/src/release-command.ts:591`. Both policy flags default to `development`: `packages/cli/src/release-command.ts:422`, `packages/cli/src/release-command.ts:3912`. `releasePromote` refuses a record the gates or the contract cannot carry, and saves the promoted record: `packages/cli/src/release-command.ts:1434-1457`.
++`omega eval` exits 1 on a failed suite: `packages/cli/src/cli-main.ts:6173`. `release create` exits 1 only for a blocked record: `packages/cli/src/release-command.ts:244-248`, `packages/cli/src/release-command.ts:591`. Both policy flags default to `development`: `packages/cli/src/release-command.ts:422`, `packages/cli/src/release-command.ts:3912`. `releasePromote` refuses a record the gates or the contract cannot carry, and saves the promoted record: `packages/cli/src/release-command.ts:1434-1457`.
+ 
+ </details>
+ 
+@@ -192,7 +192,7 @@ Both `--provider-id` values must equal the spec's `model`. Without these flags,
+ 
+ <details><summary>Source</summary>
+ 
+-The provider flags and their environment variables: `packages/cli/src/cli-main.ts:7509-7531`. The release subcommands: `packages/cli/src/release-command.ts:255-296`.
++The provider flags and their environment variables: `packages/cli/src/cli-main.ts:7664-7715`. The release subcommands: `packages/cli/src/release-command.ts:255-296`.
+ 
+ </details>
+ 
+@@ -207,7 +207,7 @@ The provider flags and their environment variables: `packages/cli/src/cli-main.t
+ 
+ <details><summary>Source</summary>
+ 
+-`release create` evaluates the contract with `releaseContractProviders`: `packages/cli/src/release-command.ts:423-430`, `packages/cli/src/contract-registries.ts:91-109`. The built-in vendor routes: `packages/core/src/models.ts:6802-6817`, and the `anthropic` route: `packages/core/src/models.ts:7027-7040`. The eval result it reads: `packages/cli/src/release-command.ts:2077-2096`. A suite file is checked for ids, inputs and judge kinds, not for a judge per case: `packages/core/src/evals.ts:466-502`.
++`release create` evaluates the contract with `releaseContractProviders`: `packages/cli/src/release-command.ts:423-430`, `packages/cli/src/contract-registries.ts:91-109`. The built-in vendor routes: `packages/core/src/models.ts:6887-6897`, and the `anthropic` route: `packages/core/src/models.ts:7107-7125`. The eval result it reads: `packages/cli/src/release-command.ts:2077-2096`. A suite file is checked for ids, inputs and judge kinds, not for a judge per case: `packages/core/src/evals.ts:466-502`.
+ 
+ </details>
+ 
+diff --git a/docs/public-docs/how-to/tools/keep-approvals-across-restarts.md b/docs/public-docs/how-to/tools/keep-approvals-across-restarts.md
+index 069fc8866..b82c60ac3 100644
+--- a/docs/public-docs/how-to/tools/keep-approvals-across-restarts.md
++++ b/docs/public-docs/how-to/tools/keep-approvals-across-restarts.md
+@@ -124,7 +124,7 @@ The commands use `.omega/tool-permissions.json`; `--permission-store <file>` nam
+ 
+ <details><summary>Source</summary>
+ 
+-The file store re-reads the file on every call and rewrites it on every change (`packages/core/src/permissions.ts:379-398`). The approval handler asks the controller, which approves a covered call and otherwise queues a request and refuses the call (`packages/core/src/permissions.ts:730-736`, `packages/core/src/permissions.ts:666-703`); a grant is looked up by tool, agent, user and workspace (`packages/core/src/permissions.ts:648-664`), and its arguments and duration decide which later calls it covers (`packages/core/src/permissions.ts:1070-1100`). The CLI's default store and its approve and reject commands, with `--expires-at`, are in `packages/cli/src/permissions-command.ts:62-64` and `packages/cli/src/permissions-command.ts:183-218`; the grant keeps the time, and a grant past it covers nothing (`packages/core/src/permissions.ts:972`, `packages/core/src/permissions.ts:1074-1076`).
++The file store re-reads the file on every call and rewrites it on every change (`packages/core/src/permissions.ts:379-398`). The approval handler asks the controller, which approves a covered call and otherwise queues a request and refuses the call (`packages/core/src/permissions.ts:730-736`, `packages/core/src/permissions.ts:666-703`); a grant is looked up by tool, agent, user and workspace (`packages/core/src/permissions.ts:648-664`), and its arguments and duration decide which later calls it covers (`packages/core/src/permissions.ts:1070-1100`). The CLI's default store and its approve and reject commands, with `--expires-at`, are in `packages/cli/src/permissions-command.ts:93-95` and `packages/cli/src/permissions-command.ts:214-249`; the grant keeps the time, and a grant past it covers nothing (`packages/core/src/permissions.ts:972`, `packages/core/src/permissions.ts:1074-1076`).
+ 
+ </details>
+ 
+@@ -199,7 +199,7 @@ The guard queues a request and throws when no grant covers the call (`packages/c
+ 
+ <details><summary>Source</summary>
+ 
+-The CLI prints argument keys only (`packages/core/src/permissions.ts:852-883`), while the stored request keeps the arguments (`packages/core/src/permissions.ts:910-939`). Coverage compares a grant's arguments with the call's (`packages/core/src/permissions.ts:1086-1088`, `packages/core/src/permissions.ts:1425-1428`), and the CLI reads `--arguments` and `--any-arguments` before it decides anything (`packages/cli/src/permissions-command.ts:315-331`). The CLI refuses an `--expires-at` that does not parse before it decides anything (`packages/cli/src/permissions-command.ts:189-192`), and so does the controller (`packages/core/src/permissions.ts:1411-1415`). `omega permissions revoke` calls the controller's `revokeGrant` (`packages/cli/src/permissions-command.ts:220-235`, `packages/core/src/permissions.ts:641-646`).
++The CLI prints argument keys only (`packages/core/src/permissions.ts:852-883`), while the stored request keeps the arguments (`packages/core/src/permissions.ts:910-939`). Coverage compares a grant's arguments with the call's (`packages/core/src/permissions.ts:1086-1088`, `packages/core/src/permissions.ts:1425-1428`), and the CLI reads `--arguments` and `--any-arguments` before it decides anything (`packages/cli/src/permissions-command.ts:361-377`). The CLI refuses an `--expires-at` that does not parse before it decides anything (`packages/cli/src/permissions-command.ts:220-223`), and so does the controller (`packages/core/src/permissions.ts:1411-1415`). `omega permissions revoke` calls the controller's `revokeGrant` (`packages/cli/src/permissions-command.ts:251-266`, `packages/core/src/permissions.ts:641-646`).
+ 
+ </details>
+ 
+diff --git a/docs/public-docs/integrations/models/groq.md b/docs/public-docs/integrations/models/groq.md
+index 9fdab2da9..d0902cfca 100644
+--- a/docs/public-docs/integrations/models/groq.md
++++ b/docs/public-docs/integrations/models/groq.md
+@@ -42,7 +42,7 @@ Run agents on models that Groq hosts by writing `groq:<model>` as the agent's mo
+ 
+ <details><summary>Source</summary>
+ 
+-The route and its key variable: `packages/core/src/models.ts:6811`. The provider the prefix builds: `packages/core/src/models.ts:7076-7095`. What the provider supports and how it bills: `packages/core/src/models.ts:1065-1070`. Tool names: `packages/core/src/models.ts:8001-8021`. Images: `packages/core/src/models.ts:7631-7640`. Declines: `packages/core/src/models.ts:1246-1252`, `packages/core/src/models.ts:8856-8865`. Usage: `packages/core/src/models.ts:8550-8618`. Structured output: the contract is appended to the instructions, `packages/core/src/framework.ts:5329-5357`; `runJson` checks the reply, `packages/core/src/framework.ts:5163-5184`; the request body has a `response_format` with a `json_schema` from a provider built with `nativeStructuredOutput`, which the prefix turns on by default, `packages/core/src/models.ts:1556-1611`. The matrix is asserted by `examples/docs/integrations/models/im2/capabilities.test.ts:1-130`.
++The route and its key variable: `packages/core/src/models.ts:6891`. The provider the prefix builds: `packages/core/src/models.ts:7163-7181`. What the provider supports and how it bills: `packages/core/src/models.ts:1067-1072`. Tool names: `packages/core/src/models.ts:8001-8021`. Images: `packages/core/src/models.ts:7631-7640`. Declines: `packages/core/src/models.ts:1246-1252`, `packages/core/src/models.ts:8856-8865`. Usage: `packages/core/src/models.ts:8550-8618`. Structured output: the contract is appended to the instructions, `packages/core/src/framework.ts:5329-5357`; `runJson` checks the reply, `packages/core/src/framework.ts:5163-5184`; the request body has a `response_format` with a `json_schema` from a provider built with `nativeStructuredOutput`, which the prefix turns on by default, `packages/core/src/models.ts:1556-1611`. The matrix is asserted by `examples/docs/integrations/models/im2/capabilities.test.ts:1-130`.
+ 
+ </details>
+ 
+@@ -98,7 +98,7 @@ stand-in saw: POST /openai/v1/chat/completions, model openai/gpt-oss-120b, the k
+ 
+ <details><summary>Source</summary>
+ 
+-The key is read when the provider is built, and no header is sent without one: `packages/core/src/models.ts:7057-7058`, `packages/core/src/models.ts:1185-1188`. `runAgent` builds the provider: `packages/core/src/framework.ts:2948-2954`. The smoke command's Chat Completions provider and exit code: `packages/cli/src/model-command.ts:977-1003`, `packages/cli/src/model-smoke-exit-code.ts:18-40`.
++The key is read when the provider is built, and no header is sent without one: `packages/core/src/models.ts:7142-7143`, `packages/core/src/models.ts:1185-1188`. `runAgent` builds the provider: `packages/core/src/framework.ts:2948-2954`. The smoke command's Chat Completions provider and exit code: `packages/cli/src/model-command.ts:977-1003`, `packages/cli/src/model-smoke-exit-code.ts:18-40`.
+ 
+ </details>
+ 
+@@ -267,7 +267,7 @@ The test checks the `Authorization` header of each request: the vault key over t
+ 
+ <details><summary>Source</summary>
+ 
+-The options and where the key is read: `packages/core/src/models.ts:6837-6933`, `packages/core/src/models.ts:6807-6817`, `packages/core/src/models.ts:7057-7058`. Only `runAgent` builds a provider from the model string: `packages/core/src/framework.ts:2948-2954`. The provider keeps the `fetch` it was built with: `packages/core/src/models.ts:821-825`. `oneKey` and the gateway provider: `packages/core/src/models.ts:9927-9973`. Gateway selection and validation: `packages/core/src/one-key-gateway.ts:518-560`. Catalogue ids and the missing-model error: `packages/core/src/one-key-gateway.ts:390-398`, `packages/core/src/one-key-gateway.ts:902-918`.
++The options and where the key is read: `packages/core/src/models.ts:6904-7025`, `packages/core/src/models.ts:6887-6897`, `packages/core/src/models.ts:7142-7143`. Only `runAgent` builds a provider from the model string: `packages/core/src/framework.ts:2948-2954`. The provider keeps the `fetch` it was built with: `packages/core/src/models.ts:821-825`. `oneKey` and the gateway provider: `packages/core/src/models.ts:9927-9973`. Gateway selection and validation: `packages/core/src/one-key-gateway.ts:518-560`. Catalogue ids and the missing-model error: `packages/core/src/one-key-gateway.ts:390-398`, `packages/core/src/one-key-gateway.ts:902-918`.
+ 
+ </details>
+ 
+@@ -352,7 +352,7 @@ HTTP errors are `ModelProviderHttpError`s carrying `status`, `retryAfterMs` and
+ 
+ <details><summary>Source</summary>
+ 
+-The HTTP error: `packages/core/src/models.ts:1223-1225`, `packages/core/src/models.ts:1339-1341`. The retry: `packages/core/src/models.ts:6977`, `packages/core/src/model-provider-http-error.ts:18-20`, `packages/core/src/model-provider-http-error.ts:68`. The idle limit and the wall clock: `packages/core/src/models.ts:302`, `packages/core/src/model-call-deadline.ts:74-324`. The decline: `packages/core/src/models.ts:1246-1252`, `packages/core/src/models.ts:8856-8865`. The budget: `packages/core/src/spend-budget.ts:1015-1022`. The modality check: `packages/core/src/runtime.ts:9656-9659`. What `isTransientModelError` counts as worth another attempt: `packages/core/src/model-retry.ts:91-92`, `packages/core/src/model-retry.ts:310-328`. Every row but the first is asserted by `examples/docs/integrations/models/im2/capabilities.test.ts:1-130` or `examples/docs/integrations/models/im2/options/OmegaChatCompletionsModelOptions/model-parameters.test.ts:1-86`; no test asserts the retry in the first row.
++The HTTP error: `packages/core/src/models.ts:1223-1225`, `packages/core/src/models.ts:1339-1341`. The retry: `packages/core/src/models.ts:7057`, `packages/core/src/model-provider-http-error.ts:18-20`, `packages/core/src/model-provider-http-error.ts:68`. The idle limit and the wall clock: `packages/core/src/models.ts:302`, `packages/core/src/model-call-deadline.ts:74-324`. The decline: `packages/core/src/models.ts:1246-1252`, `packages/core/src/models.ts:8856-8865`. The budget: `packages/core/src/spend-budget.ts:1015-1022`. The modality check: `packages/core/src/runtime.ts:9656-9659`. What `isTransientModelError` counts as worth another attempt: `packages/core/src/model-retry.ts:91-92`, `packages/core/src/model-retry.ts:310-328`. Every row but the first is asserted by `examples/docs/integrations/models/im2/capabilities.test.ts:1-130` or `examples/docs/integrations/models/im2/options/OmegaChatCompletionsModelOptions/model-parameters.test.ts:1-86`; no test asserts the retry in the first row.
+ 
+ </details>
+ 
+@@ -372,7 +372,7 @@ The HTTP error: `packages/core/src/models.ts:1223-1225`, `packages/core/src/mode
+ 
+ <details><summary>Source</summary>
+ 
+-The recovery from a refused tool call: `packages/core/src/tool-choice-none-recovery.ts:1-15`, `packages/core/src/tool-choice-none-recovery.ts:88-96`; every direct route applies it: `packages/core/src/models.ts:6972-6974`, `packages/cli/src/connect/backend.ts:1282-1289`, `packages/cli/src/providers/resolve-selection.ts:356-363`. The body fields the provider can send: `packages/core/src/models.ts:1556-1611`. What it reads from a reply: `packages/core/src/models.ts:1237-1289`, `packages/core/src/models.ts:8735-8807`. The error: `packages/core/src/models.ts:1223-1225`, `packages/core/src/models.ts:1339-1341`.
++The recovery from a refused tool call: `packages/core/src/tool-choice-none-recovery.ts:1-15`, `packages/core/src/tool-choice-none-recovery.ts:57-96`; every direct route applies it: `packages/core/src/models.ts:7052-7054`, `packages/cli/src/connect/backend.ts:1301-1308`, `packages/cli/src/providers/resolve-selection.ts:365-372`. The body fields the provider can send: `packages/core/src/models.ts:1556-1611`. What it reads from a reply: `packages/core/src/models.ts:1237-1289`, `packages/core/src/models.ts:8735-8807`. The error: `packages/core/src/models.ts:1223-1225`, `packages/core/src/models.ts:1339-1341`.
+ 
+ </details>
+ 
+diff --git a/docs/public-docs/integrations/tools/computer-use.md b/docs/public-docs/integrations/tools/computer-use.md
+index 780695be3..29cc31435 100644
+--- a/docs/public-docs/integrations/tools/computer-use.md
++++ b/docs/public-docs/integrations/tools/computer-use.md
+@@ -1,7 +1,7 @@
+ # Computer use
+ <!-- page: type=integration status=ready evidence=ci vendor=omega package=@omega/computer-use-provider import=@omega/computer-use-provider applies-to=sdk -->
+ 
+-> **Experimental package surface:** `@omega/computer-use-provider`. These entry points may change in a minor release without a deprecation period; pin the version and review the changelog.
++> **Experimental package surface (checkout-only in v1.0.1):** `@omega/computer-use-provider` is built from an Omega workspace checkout (`pnpm -s build:computer-use`) and is not published to npm in `v1.0.1`. These entry points may change in a minor release without a deprecation period; pin the commit and review the changelog.
+ 
+ `@omega/computer-use-provider` runs the desktop as a Linux container (`DockerDesktop`, networking off by default, driven through `docker exec`) or in a cloud sandbox you own (`SandboxComputerDesktop`). Every action passes a policy first and lands in a numbered session record.
+ 
+diff --git a/docs/public-docs/memory/context-packs.md b/docs/public-docs/memory/context-packs.md
+index d5a41dab7..f1a978c7c 100644
+--- a/docs/public-docs/memory/context-packs.md
++++ b/docs/public-docs/memory/context-packs.md
+@@ -79,7 +79,7 @@ The search returned three records. The pack kept them in rank order while they f
+ 
+ <details><summary>Source</summary>
+ 
+-`buildContextPack` stops at the first record that would pass the budget and keeps the first record (`packages/memory/src/stores/memory.ts:5670-5721`). A record costs `ceil(length / 4)` tokens (`packages/memory/src/stores/memory.ts:13198-13200`). The rendered layout is `renderContextPack` (`packages/memory/src/stores/memory.ts:5760-5808`, `packages/memory/src/stores/memory.ts:6071-6077`).
++`buildContextPack` stops at the first record that would pass the budget and keeps the first record (`packages/memory/src/stores/memory.ts:5751-5802`, dispatched from `packages/memory/src/stores/memory.ts:5951-5952`). A record costs `ceil(length / 4)` tokens (`packages/memory/src/stores/memory.ts:13310-13312`). The rendered layout is `renderContextPack` (`packages/memory/src/stores/memory.ts:5877-5888`, `packages/memory/src/stores/memory.ts:6151-6157`).
+ 
+ </details>
+ 
+diff --git a/docs/public-docs/orchestration/crew.md b/docs/public-docs/orchestration/crew.md
+index 75329e8ef..f3dddae5b 100644
+--- a/docs/public-docs/orchestration/crew.md
++++ b/docs/public-docs/orchestration/crew.md
+@@ -27,18 +27,17 @@ All the examples run with no key. The ones that call `openai:gpt-4o-mini` replay
+ 
+ The smallest crew has a researcher and a writer. The research output reaches the writer through `context`, and `{topic}` and `{audience}` come from the kickoff inputs:
+ 
+-<!-- include: examples/docs/orchestration/crew/crew.ts#L3-L34 -->
++<!-- include: examples/docs/orchestration/crew/crew.ts#L3-L33 -->
+ ```ts
+ import { agent, createOmega, createProviderFromModel, defineCrew } from "@omega/core";
+ 
+ export async function main() {
++  const model = process.env.OMEGA_MODEL ?? "openai:gpt-4o-mini";
+   const app = createOmega({
+-    providers: [createProviderFromModel("openai:gpt-4o-mini")],
++    providers: [createProviderFromModel(model)],
+     agents: [
+-      agent({ id: "researcher", name: "Researcher", instructions: "Find facts.",
+-        model: "openai:gpt-4o-mini" }),
+-      agent({ id: "writer", name: "Writer", instructions: "Write plainly.",
+-        model: "openai:gpt-4o-mini" })
++      agent({ id: "researcher", name: "Researcher", instructions: "Find facts.", model }),
++      agent({ id: "writer", name: "Writer", instructions: "Write plainly.", model })
+     ]
+   });
+   const crew = defineCrew({
+diff --git a/docs/public-docs/orchestration/durable-runs.md b/docs/public-docs/orchestration/durable-runs.md
+index bdfff7c5a..eed9ed3ad 100644
+--- a/docs/public-docs/orchestration/durable-runs.md
++++ b/docs/public-docs/orchestration/durable-runs.md
+@@ -27,7 +27,7 @@ A [durable run](../reference/glossary.md#durable-run) is an agent run recorded i
+ 
+ ## Smallest working example
+ 
+-<!-- include: examples/docs/orchestration/durable-runs/smallest-example.ts#L3-L37 -->
++<!-- include: examples/docs/orchestration/durable-runs/smallest-example.ts#L3-L41 -->
+ ```ts
+ import {
+   DurableRunController,
+@@ -38,7 +38,8 @@ import {
+ } from "@omega/core";
+ 
+ export async function main(storePath = ".omega/runs.json") {
+-  const app = createOmega({ providers: [createProviderFromModel("openai:gpt-4o-mini")] });
++  const model = process.env.OMEGA_MODEL ?? "openai:gpt-4o-mini";
++  const app = createOmega({ providers: [createProviderFromModel(model)] });
+   const controller = new DurableRunController({
+     runtime: app.runtime, // (1)
+     store: new FileDurableRunStore(storePath) // (2)
+@@ -48,7 +49,7 @@ export async function main(storePath = ".omega/runs.json") {
+     id: "ticket-triage",
+     name: "Ticket triage",
+     instructions: "Reply with the ticket's category and urgency in one sentence.",
+-    model: "openai:gpt-4o-mini",
++    model,
+     tools: []
+   };
+   const queued = await controller.submit(triage, {
+@@ -58,12 +59,15 @@ export async function main(storePath = ".omega/runs.json") {
+ 
+   const worker = new DurableRunWorker({ controller, workerId: "worker-1" }); // (3)
+   const result = await worker.run();
+-  for (const run of result.runs) console.log(`${run.status}: ${run.output?.content}`);
++  for (const run of result.runs) console.log(`${run.status}: ${run.status === "failed" ? (run.error ?? "unknown error") : run.output?.content}`);
+   console.log(`${result.workerId} ran ${result.dispatched}, then stopped: ${result.stoppedReason}`);
+   return { queued, result };
+ }
+ 
+-if (process.argv[1] === import.meta.filename) await main();
++if (process.argv[1] === import.meta.filename) {
++  const { result } = await main();
++  if (result.runs.some((run) => run.status === "failed")) process.exitCode = 1;
++}
+ ```
+ 
+ <!-- annotations -->
+diff --git a/docs/public-docs/reference/cli/deploy.md b/docs/public-docs/reference/cli/deploy.md
+index 0adc1007d..2add14664 100644
+--- a/docs/public-docs/reference/cli/deploy.md
++++ b/docs/public-docs/reference/cli/deploy.md
+@@ -118,7 +118,7 @@ The build has a 15 minute limit.
+ 
+ #### What a core-only project can import
+ 
+-A core-only project is one whose only production dependency is Omega's published core package, `@future-agi/omega-core` (or `@futureagi/omega-core` from release candidate 1), as `omega init` writes it from a release. A deploy installs nothing for it and needs no lockfile.
++A core-only project is one whose only production dependency is Omega's published core package, `@future-agi/omega-core`, as `omega init` writes it from a release. A deploy installs nothing for it and needs no lockfile.
+ 
+ Its modules load the core the runtime image carries. A runtime image built from an Omega checkout links both published names, and the `@omega/*` packages it carries (not `@omega/cli`), at the top of its `node_modules`. So the modules `omega.studio.json` names, and `tools.ts` and `skills.ts` when the project has no `omega.capabilities.json`, can import `@future-agi/omega-core`, its exported subpaths and those `@omega/*` packages, and get one core. With the default `omega.capabilities.json` from `omega init`, Studio does not import `tools.ts` or `skills.ts`.
+ 
+@@ -133,7 +133,7 @@ Its modules load the core the runtime image carries. A runtime image built from
+ - `packages/agent-server/src/deploy/runtime-image.ts:188-199`: both published names are linked to the runtime's `@omega/core`; `packages/agent-server/src/deploy/runtime-image.ts:153` runs it for a runtime built from a checkout.
+ - `packages/agent-server/src/deploy/local-images.ts:72`: the `Dependencies:` line a deploy prints for a project it installs dependencies for.
+ - `packages/studio/src/project/module-errors.ts:16`: the load error for a package the project cannot import.
+-- `packages/agent-server/src/deploy/runtime-published-core.test.ts`: bundles a core-only project, unpacks it under a staged runtime, and runs its tool from `@future-agi/omega-core` and `@futureagi/omega-core`.
++- `packages/agent-server/src/deploy/runtime-published-core.test.ts`: bundles a core-only project, unpacks it under a staged runtime, and runs its tool from `@future-agi/omega-core`.
+ 
+ </details>
+ 
+diff --git a/docs/public-docs/reference/cli/workflow.md b/docs/public-docs/reference/cli/workflow.md
+index 9385bce7c..b44be0914 100644
+--- a/docs/public-docs/reference/cli/workflow.md
++++ b/docs/public-docs/reference/cli/workflow.md
+@@ -27,7 +27,7 @@ omega workflow expire [--dry-run] [--run-store <file>] [--json]
+ 
+ <details><summary>Source</summary>
+ 
+-Dispatch: `packages/cli/src/workflow-run-store-command.ts:28-42`. `list`: `packages/cli/src/workflow-run-store-command.ts:44-53`, and the accepted statuses `packages/cli/src/workflow-run-store-command.ts:307-316`. `approvals`: `packages/cli/src/workflow-run-store-command.ts:55-71`. `get`: `packages/cli/src/workflow-run-store-command.ts:73-93`. `approve`: `packages/cli/src/cli-main.ts:4855-5013`; `expire`: `packages/cli/src/cli-main.ts:5158-5201`. `resume`: `packages/cli/src/cli-main.ts:5030-5156`, and its refusal of a succeeded run: `packages/core/src/workflow-runs.ts:553-555`. The default store path: `packages/cli/src/workflow-run-store-path.ts:14`.
++Dispatch: `packages/cli/src/workflow-run-store-command.ts:28-42`. `list`: `packages/cli/src/workflow-run-store-command.ts:44-53`, and the accepted statuses `packages/cli/src/workflow-run-store-command.ts:307-316`. `approvals`: `packages/cli/src/workflow-run-store-command.ts:55-71`. `get`: `packages/cli/src/workflow-run-store-command.ts:73-93`. `approve`: `packages/cli/src/cli-main.ts:5007-5165`; `expire`: `packages/cli/src/cli-main.ts:5310-5353`. `resume`: `packages/cli/src/cli-main.ts:5182-5308`, and its refusal of a succeeded run: `packages/core/src/workflow-runs.ts:553-555`. The default store path: `packages/cli/src/workflow-run-store-path.ts:14`.
+ 
+ </details>
+ 
+@@ -47,7 +47,7 @@ With `--json`, the command prints one object with `provider`, `workflow`, `trace
+ 
+ <details><summary>Source</summary>
+ 
+-Inferring the approval id: `packages/cli/src/cli-main.ts:9098-9101`, and the refusals: `packages/cli/src/cli-main.ts:4879-4915`. The default reasons: `packages/cli/src/cli-main.ts:4925-4926`. The waiting line: `packages/cli/src/cli-main.ts:11053`. The claim, `--release-claim` and the resume: `packages/cli/src/cli-main.ts:4944-4996`. The result and exit code: `packages/cli/src/cli-main.ts:4997-5012`.
++Inferring the approval id: `packages/cli/src/cli-main.ts:9256-9259`, and the refusals: `packages/cli/src/cli-main.ts:5031-5067`. The default reasons: `packages/cli/src/cli-main.ts:5077-5078`. The waiting line: `packages/cli/src/cli-main.ts:11195`. The claim, `--release-claim` and the resume: `packages/cli/src/cli-main.ts:5096-5148`. The result and exit code: `packages/cli/src/cli-main.ts:5149-5164`.
+ 
+ </details>
+ 
+@@ -120,7 +120,7 @@ The sweep each store open runs: `packages/cli/src/run-stores.ts:18-31`. The mark
+ 
+ <details><summary>Source</summary>
+ 
+-`validate`: `packages/cli/src/cli-main.ts:1859-1873`.
++`validate`: `packages/cli/src/cli-main.ts:2011-2025`.
+ 
+ </details>
+ 
+diff --git a/docs/public-docs/reference/packages/agent-server.md b/docs/public-docs/reference/packages/agent-server.md
+index fd1b99291..2e9383806 100644
+--- a/docs/public-docs/reference/packages/agent-server.md
++++ b/docs/public-docs/reference/packages/agent-server.md
+@@ -11,7 +11,7 @@ Production Omega agent server (omega serve) for a Studio project, and the projec
+ 
+ | Import path | Summary | Source | Built file | Values |
+ | --- | --- | --- | --- | --- |
+-| `packages/agent-server/dist/index.js` | packages/agent-server: the production `omega serve` (a Studio project behind a bearer token, health and graceful shutdown) and the pieces behind `omega deploy` (a deterministic project bundle, the local Docker deployer and the control-plane client with its wire contract). | `packages/agent-server/src/index.ts` | `packages/agent-server/dist/index.js` | 211 |
++| `packages/agent-server/dist/index.js` | packages/agent-server: the production `omega serve` (a Studio project behind a bearer token, health and graceful shutdown) and the pieces behind `omega deploy` (a deterministic project bundle, the local Docker deployer and the control-plane client with its wire contract). | `packages/agent-server/src/index.ts` | `packages/agent-server/dist/index.js` | 220 |
+ | `packages/agent-server/dist/deploy/client.js` | A typed client for a control plane that speaks `omega-deploy/1`: one concern, the calls under {base}/workspace/deployments and what they answer. | `packages/agent-server/src/deploy/client.ts` | `packages/agent-server/dist/deploy/client.js` | 13 |
+ 
+ ## `packages/agent-server/dist/index.js` value exports
+@@ -32,6 +32,8 @@ Production Omega agent server (omega serve) for a Studio project, and the projec
+ | `DEFAULT_RUNTIME_IMAGE` | const | The tag the local runtime image gets unless --runtime-image names another. | `packages/agent-server/src/deploy/dockerfile.ts` |
+ | `DEFAULT_SERVE_GRACE_MS` | const | — | `packages/agent-server/src/serve/agent-server.ts` |
+ | `DEFAULT_SERVE_HOST` | const | — | `packages/agent-server/src/serve/agent-server.ts` |
++| `DEFAULT_SERVE_MAX_CONCURRENT_RUNS` | const | Default bounded concurrent run cap per `omega serve` replica when unset. | `packages/agent-server/src/serve/overload-gate.ts` |
++| `DEFAULT_SERVE_OVERLOAD_RETRY_AFTER_SECONDS` | const | Default `Retry-After` header (in whole seconds) emitted on overload `503` responses. | `packages/agent-server/src/serve/overload-gate.ts` |
+ | `DEFAULT_SERVE_PORT` | const | — | `packages/agent-server/src/serve/agent-server.ts` |
+ | `DEPENDENCY_KEY_LABEL` | const | — | `packages/agent-server/src/deploy/stages/generator.ts` |
+ | `DEPLOYMENTS_PATH` | const | — | `packages/agent-server/src/deploy/protocol.ts` |
+@@ -93,6 +95,8 @@ Production Omega agent server (omega serve) for a Studio project, and the projec
+ | `SBOM_FILE_IN_IMAGE` | const | — | `packages/agent-server/src/deploy/sbom.ts` |
+ | `SBOM_FORMAT` | const | — | `packages/agent-server/src/deploy/sbom.ts` |
+ | `SERVE_CONTAINER_PORT` | const | — | `packages/agent-server/src/deploy/dockerfile.ts` |
++| `SERVE_MAX_CONCURRENT_RUNS_ENV` | const | Environment variable overriding the per-replica concurrent run admission cap (`1..100000`, or `0`/`off`/`false`). | `packages/agent-server/src/serve/overload-gate.ts` |
++| `SERVE_OVERLOAD_RETRY_AFTER_ENV` | const | Environment variable overriding the `Retry-After` seconds header on overload `503` responses (`1..3600`). | `packages/agent-server/src/serve/overload-gate.ts` |
+ | `SERVE_TOKEN_ENV` | const | The variable `omega serve` reads its token from when no token file is named. | `packages/agent-server/src/serve/token.ts` |
+ | `STAGE_GENERATOR_VERSION` | const | Bumped whenever the layout below changes, so an image built by an older layout is never taken for this one. | `packages/agent-server/src/deploy/stages/generator.ts` |
+ | `STORE_IN_IMAGE` | const | — | `packages/agent-server/src/deploy/dockerfile.ts` |
+@@ -111,7 +115,10 @@ Production Omega agent server (omega serve) for a Studio project, and the projec
+ | `checkDeployProject` | function | `buildOverrides` replace the project's build.install and build.command for this check only (they are validated with the config's rules and never written back to omega.studio.json). | `packages/agent-server/src/deploy/project-check.ts` |
+ | `clearLocalDeploySecrets` | function | Removes a deployment's kept secret values, if any. | `packages/agent-server/src/deploy/local-deploy-secrets.ts` |
+ | `controlPlaneBase` | function | The control plane's base URL: https, or plain http only to this machine (a local control plane). | `packages/agent-server/src/deploy/protocol.ts` |
++| `createServeMemoryDreaming` | function | Resolve and prepare the `DreamScheduler` for an agent server instance, returning `undefined` when dreaming is explicitly disabled, running inside a check container, or no memory store / saved dream schedule is configured for this project. | `packages/agent-server/src/serve/memory-dreaming.ts` |
++| `createServeOverloadGate` | function | Create a synchronous O(1) bounded in-flight concurrency gate for `omega serve` run starts. | `packages/agent-server/src/serve/overload-gate.ts` |
+ | `createSlackChannelHandler` | function | Creates a Slack channel handler. A reply with one file and one caption-sized chunk replaces its preview with a single final post. | `packages/agent-server/src/channels/slack-handler.ts` |
++| `defaultRuntimeProvidesPublishedCore` | function | True when the running omega is in an Omega checkout (whose staged runtime links published core names). | `packages/agent-server/src/deploy/deps/install-plan.ts` |
+ | `dependencyImage` | function | — | `packages/agent-server/src/deploy/stages/generator.ts` |
+ | `dependencyImageKey` | function | — | `packages/agent-server/src/deploy/stages/generator.ts` |
+ | `dependencyImageTag` | function | The tag a deployment's dependency image gets: its repository and the key's first 16 hex digits. | `packages/agent-server/src/deploy/stages/generator.ts` |
+@@ -133,7 +140,7 @@ Production Omega agent server (omega serve) for a Studio project, and the projec
+ | `fileExclusion` | function | Why a file is never bundled, or undefined when it is. | `packages/agent-server/src/deploy/bundle.ts` |
+ | `gzipDeterministic` | function | gzip with a fixed header: mtime 0 (zlib's default) and the OS byte set to 255 ("unknown"). | `packages/agent-server/src/deploy/tar.ts` |
+ | `imageTagProblem` | function | Why `tag` cannot name a built image, or undefined when it can: a name with an optional registry host and tag. | `packages/agent-server/src/deploy/image-build.ts` |
+-| `installCommand` | function | The command the builder runs: a frozen, production-only install with the plan's manager and version. | `packages/agent-server/src/deploy/stages/node-dependencies.ts` |
++| `installCommand` | function | The command the builder runs: a frozen, production-only install with the plan's manager and version (or `npm install --omit=dev` when unlocked). | `packages/agent-server/src/deploy/stages/node-dependencies.ts` |
+ | `isDeploymentEnvironment` | function | A local environment selector, with the shape used by deployment run-event stamps. | `packages/agent-server/src/deploy/protocol.ts` |
+ | `isEnvironmentName` | function | True when `name` is a valid secret environment variable name: ASCII letters, digits and `_`, not starting with a digit, 1 to 255 characters. | `packages/agent-server/src/deploy/environment-name.ts` |
+ | `isExcludedFromBundle` | function | True when a project-relative path would be left out of the bundle. | `packages/agent-server/src/deploy/bundle.ts` |
+@@ -191,6 +198,8 @@ Production Omega agent server (omega serve) for a Studio project, and the projec
+ | `recordedReleaseProvenHere` | function | Whether the release command the record holds may run again: the live revision is proven (revisionNamesProvenHere: its MAC verifies over its names, settings and the release command the record held when it was written, and Docker holds it as this project's) AND that command is the one the record holds now. | `packages/agent-server/src/deploy/local-docker-proof.ts` |
+ | `refuseUnprovenLiveEnvChange` | function | The provenance refusal an env change meets (refuseUnprovenReuse, "env"), asked on its own: a CLI runs it before it reads or answers from the live revision's recorded environment (an env unset of names the record does not have would otherwise exit 0 from an unproven record). | `packages/agent-server/src/deploy/local-docker.ts` |
+ | `removeLabelledImages` | function | Removes every image (intermediate ones included) that carries the filters' labels, children before the images they are built on, and fails naming whatever is left (an image of the caller's built FROM one). | `packages/agent-server/src/deploy/local-docker-ops.ts` |
++| `resolveServeMaxConcurrentRuns` | function | Resolve `maxConcurrentRuns` from explicit option or `OMEGA_SERVE_MAX_CONCURRENT_RUNS`. | `packages/agent-server/src/serve/overload-gate.ts` |
++| `resolveServeOverloadRetryAfterSeconds` | function | Resolve `retryAfterSeconds` from explicit option or `OMEGA_SERVE_OVERLOAD_RETRY_AFTER_SECONDS`. | `packages/agent-server/src/serve/overload-gate.ts` |
+ | `resolveServeToken` | function | Reads the server token, or throws an actionable error: the server never starts without one. | `packages/agent-server/src/serve/token.ts` |
+ | `restartLocalDocker` | function | — | `packages/agent-server/src/deploy/local-docker-restart.ts` |
+ | `resumeLocalDocker` | const | — | `packages/agent-server/src/deploy/local-docker.ts` |
+diff --git a/docs/public-docs/reference/packages/gateway.md b/docs/public-docs/reference/packages/gateway.md
+index 12ac26e55..690c775ce 100644
+--- a/docs/public-docs/reference/packages/gateway.md
++++ b/docs/public-docs/reference/packages/gateway.md
+@@ -36,7 +36,7 @@ The npm coordinate is `@future-agi/omega-gateway`. This checkout has no publicat
+ | `TELEGRAM_ALLOWED_UPDATES` | const | The update kinds this adapter decodes (messages only): what `getUpdates` and `setWebhook` are asked to deliver. | `packages/gateway/src/adapters/telegram.ts` |
+ | `TELEGRAM_PLATFORM` | const | Platform id of the Telegram adapter. | `packages/gateway/src/adapters/telegram.ts` |
+ | `TELEGRAM_SECRET_TOKEN_HEADER` | const | The header Telegram echoes the webhook secret token in. | `packages/gateway/src/adapters/telegram.ts` |
+-| `WHATSAPP_GRAPH_API_VERSION` | const | The default Graph API version of the Cloud API URL. | `packages/gateway/src/adapters/whatsapp.ts` |
++| `WHATSAPP_GRAPH_API_VERSION` | const | The default Graph API version of the Cloud API URL (`v25.0`, supported by Meta until July 29, 2028 — >= 12 months past December 2026 launch). | `packages/gateway/src/adapters/whatsapp.ts` |
+ | `WHATSAPP_PLATFORM` | const | Platform id of the WhatsApp adapter. | `packages/gateway/src/adapters/whatsapp.ts` |
+ | `WHATSAPP_SIGNATURE_HEADER` | const | The header Meta sends the body signature in. | `packages/gateway/src/adapters/whatsapp.ts` |
+ | `WHATSAPP_WEBHOOK_FIELDS` | const | The webhook fields to subscribe in the Meta app: the `messages` change is the only one decoded. | `packages/gateway/src/adapters/whatsapp.ts` |
+diff --git a/docs/public-docs/reference/packages/sandbox-hosted-provider.md b/docs/public-docs/reference/packages/sandbox-hosted-provider.md
+index 53a88c8d4..fcc7bedeb 100644
+--- a/docs/public-docs/reference/packages/sandbox-hosted-provider.md
++++ b/docs/public-docs/reference/packages/sandbox-hosted-provider.md
+@@ -41,7 +41,7 @@ The npm coordinate is `@future-agi/omega-sandbox-hosted-provider`. This checkout
+ | `OMEGA_FI_SECRET_KEY_VARIABLE` | const | — | `packages/sandbox-hosted-provider/src/omega.ts` |
+ | `OMEGA_SANDBOX_API_KEY_VARIABLE` | const | — | `packages/sandbox-hosted-provider/src/omega.ts` |
+ | `OMEGA_SANDBOX_BASE_URL_VARIABLE` | const | — | `packages/sandbox-hosted-provider/src/omega.ts` |
+-| `SEALED_SANDBOX_PRICING` | const | Sealed hosted sandbox rates (2026-12-01 owner ruling `8d32136b`). | `packages/sandbox-hosted-provider/src/warm-pool.ts` |
++| `SEALED_SANDBOX_PRICING` | const | Hosted sandbox resource metering rates (active CPU only; RAM is included at $0.00/GiB-h). | `packages/sandbox-hosted-provider/src/warm-pool.ts` |
+ | `SandboxImage` | const | Alias matching founder & Python SDK ergonomics (`SandboxImage.fromBase(...)`). | `packages/sandbox-hosted-provider/src/client.ts` |
+ | `SandboxImageBuilder` | class | Fluent immutable declarative builder for custom sandbox container images. | `packages/sandbox-hosted-provider/src/client.ts` |
+ | `SandboxImageManager` | class | Custom Image & Warm-Pool Registry Manager over any `HostedBackend` that supports declarative image builds, tagging, pre-warming, and warm-pool telemetry. | `packages/sandbox-hosted-provider/src/client.ts` |
+@@ -73,7 +73,7 @@ The npm coordinate is `@future-agi/omega-sandbox-hosted-provider`. This checkout
+ | `downloadFileVerified` | function | Download a file in bounded chunks with strict lexical + canonical (`readlink -f`) workspace confinement, symlink rejection, and remote+local SHA-256 verification. | `packages/sandbox-hosted-provider/src/chunked-transfer.ts` |
+ | `e2bOptionsFromPolicy` | function | The E2B options a remote policy asks for. | `packages/sandbox-hosted-provider/src/register.ts` |
+ | `getFrontierTemplate` | function | — | `packages/sandbox-hosted-provider/src/frontier-templates.ts` |
+-| `hourlyComputeRateUsd` | function | Exact hourly compute rate for a resource profile (`$0.048/vCPU-h + $0.015/GiB-h + GPU`). | `packages/sandbox-hosted-provider/src/warm-pool.ts` |
++| `hourlyComputeRateUsd` | function | Exact hourly compute rate for a resource profile (active CPU only: `$0.048/vCPU-h + GPU`; no RAM surcharge). | `packages/sandbox-hosted-provider/src/warm-pool.ts` |
+ | `isDangerousEnvKey` | function | True when `key` is a dangerous loader, shell, runtime, or proxy override variable (case-insensitive). | `packages/sandbox-hosted-provider/src/shell.ts` |
+ | `isForbiddenMetadataAllowlistEntry` | function | Returns true if an allowlist entry (host, wildcard, IP, or CIDR) targets or overlaps a cloud metadata, loopback, or private/reserved endpoint. | `packages/sandbox-hosted-provider/src/egress-guard.ts` |
+ | `isSensitiveHostCredentialEnvName` | function | True when `key` names a host/provider credential that must never be passed through to a sandbox. | `packages/sandbox-hosted-provider/src/shell.ts` |
+diff --git a/docs/public-docs/reference/packages/studio-protocol.md b/docs/public-docs/reference/packages/studio-protocol.md
+index 62f748bf3..52ac61a2f 100644
+--- a/docs/public-docs/reference/packages/studio-protocol.md
++++ b/docs/public-docs/reference/packages/studio-protocol.md
+@@ -529,7 +529,7 @@ The npm coordinate is `@future-agi/omega-studio-protocol`. This checkout has no
+ | `parseStudioAnnotationQueueQuery` | function | The list query: `limit` 1 to 200 (default 50), an opaque `cursor`, and for items an exact `status`. | `packages/studio-protocol/src/annotation-queue.ts` |
+ | `parseStudioAnnotationQueueRequest` | function | Checks the body that makes a queue and returns it with only the fields that were sent. | `packages/studio-protocol/src/annotation-queue.ts` |
+ | `parseStudioAnnotationQueueReviewRequest` | function | Checks a review body. The body's own shape is a 400; an invalid feedback item inside it is a 422 that names the item (`$.feedback[1].key: ...`) so nothing is written. | `packages/studio-protocol/src/annotation-queue.ts` |
+-| `parseStudioBreakpoints` | function | Shape only: lists of node ids. Whether a breakpoint can fire on the workflow is core's typed check. | `packages/studio-protocol/src/run.ts` |
++| `parseStudioBreakpoints` | function | Shape only: lists of node ids. Whether a breakpoint can fire on the workflow is core's typed check. | `packages/studio-protocol/src/breakpoints.ts` |
+ | `parseStudioBulkCancelRequest` | function | Strict shared preflight: serve must authorize exactly the selector Studio will execute. | `packages/studio-protocol/src/stream-modes.ts` |
+ | `parseStudioCallTryRequest` | function | The request's shape; whether its model, tools and messages fit the call is the server's check. | `packages/studio-protocol/src/call-try.ts` |
+ | `parseStudioCancelAction` | function | The `action` of `POST /runs/{id}/cancel` (default `interrupt`). | `packages/studio-protocol/src/stream-modes.ts` |
+diff --git a/docs/public-docs/reference/sdk/deployments.md b/docs/public-docs/reference/sdk/deployments.md
+index a6171e20f..7ad2b382a 100644
+--- a/docs/public-docs/reference/sdk/deployments.md
++++ b/docs/public-docs/reference/sdk/deployments.md
+@@ -147,7 +147,7 @@ The constructor timeout applies separately to the create upload and each status
+ 
+ ## Source citations
+ 
+-All implementation citations below refer to commit `64a9854727d5898693f947a67681c5336423ba20`. They establish source behavior, not execution of these examples.
++All implementation citations below refer to the current release source tree. They establish source behavior, not execution of these examples.
+ 
+ [^exports]: Source: `packages/sdk/src/index.ts:351-352`; `packages/sdk/src/deployments.ts:2-11`; `packages/sdk/package.json:2-4`; `packages/sdk/package.json:16-20`; `packages/agent-server/package.json:2-17`.
+ 
+diff --git a/docs/public-docs/showcases/community.md b/docs/public-docs/showcases/community.md
+index eb0d99927..a6ab25e27 100644
+--- a/docs/public-docs/showcases/community.md
++++ b/docs/public-docs/showcases/community.md
+@@ -70,6 +70,6 @@ Tag your repository with the topic `built-with-omega`.
+ > [!WARNING]
+ > **Limits.**
+ > - Checkout-backed Hub entries use workspace imports: run them from a built checkout, or adapt those imports in your project to the package names in Installation. Registry `omega hub add hub:<publisher>/<name>@<version>` needs no checkout; `omega hub run` still needs one. [Installation](../get-started/installation.md)
+-> - Show and tell and Hub pull requests need read access to the repository, and `--from github:...` downloads it without credentials. While the repository is private, `--from github:...` is refused and the site shows no like counts.
++> - Show and tell and Hub pull requests target the public `future-agi/omega` repository, and `--from github:...` downloads it without credentials. When building the site offline or without GitHub API access, the site shows no like counts.
+ > - CI runs each entry's keyless path. The models an entry lists for live runs are the ones its code is for; the site says "checked live" only for a model someone ran with `omega hub check <id> --live <model> --stamp`.
+ > - Entry code runs with your permissions: read a skill or a plugin before you install it. [Skills](../integrations/tools/skills.md#limits), [Plugins and capability packs](../integrations/plugins-and-packs.md)
+diff --git a/docs/public-docs/tutorials/share-your-agent.md b/docs/public-docs/tutorials/share-your-agent.md
+index 2d35192e0..115b37828 100644
+--- a/docs/public-docs/tutorials/share-your-agent.md
++++ b/docs/public-docs/tutorials/share-your-agent.md
+@@ -875,7 +875,7 @@ The tests for both solutions are in `examples/docs/tutorials/share-your-agent/ch
+ > - Skill signatures use a shared key: anyone who can verify a skill can also sign one, so a signature does not tell a stranger who wrote it. [Details](../integrations/tools/skills.md#limits)
+ > - The recorder draws `runVerifiedTaskTree` events. A society tree reports events of another shape, which the recorder does not draw.
+ > - `omega hub check` runs an entry's keyless path only; a model it lists for live runs is not called unless someone stamps it with `--live --stamp`. [Details](../how-to/tools/use-the-omega-hub.md#limits)
+-> - Show and tell and Hub pull requests need read access to the Omega repository. While the repository is private, the site shows no like counts and the badge links to a placeholder.
++> - Show and tell and Hub pull requests target the public `future-agi/omega` repository. The site reads like counts from GitHub Discussions when built and omits them if GitHub API access is unavailable.
+ 
+ <details><summary>Source</summary>
+ 
+diff --git a/examples/docs/concepts/b/multi-agent-patterns.ts b/examples/docs/concepts/b/multi-agent-patterns.ts
+index f5abff08e..9044faf32 100644
+--- a/examples/docs/concepts/b/multi-agent-patterns.ts
++++ b/examples/docs/concepts/b/multi-agent-patterns.ts
+@@ -3,23 +3,25 @@
+ // (maxHandoffs: 0), the handoff is only reported; with one hop, the billing agent answers.
+ import { agent, createOmega, createProviderFromModel } from "@omega/core";
+ 
++const model = process.env.OMEGA_MODEL ?? "openai:gpt-4o-mini";
++
+ const triage = agent({
+   id: "triage",
+   name: "Triage desk",
+   instructions: "Never answer yourself. Hand billing questions to billing with omega_handoff.",
+-  model: "openai:gpt-4o-mini",
++  model,
+   handoffs: ["billing"] // (1)
+ });
+ const billing = agent({
+   id: "billing",
+   name: "Billing",
+   instructions: "Answer billing questions in one sentence.",
+-  model: "openai:gpt-4o-mini"
++  model
+ });
+ 
+ export async function main() {
+   const app = createOmega({
+-    providers: [createProviderFromModel("openai:gpt-4o-mini")],
++    providers: [createProviderFromModel(model)],
+     agents: [triage, billing]
+   });
+   const runs = [];
+diff --git a/examples/docs/orchestration/crew/crew.ts b/examples/docs/orchestration/crew/crew.ts
+index 6bba0748f..a10f47b77 100644
+--- a/examples/docs/orchestration/crew/crew.ts
++++ b/examples/docs/orchestration/crew/crew.ts
+@@ -3,13 +3,12 @@
+ import { agent, createOmega, createProviderFromModel, defineCrew } from "@omega/core";
+ 
+ export async function main() {
++  const model = process.env.OMEGA_MODEL ?? "openai:gpt-4o-mini";
+   const app = createOmega({
+-    providers: [createProviderFromModel("openai:gpt-4o-mini")],
++    providers: [createProviderFromModel(model)],
+     agents: [
+-      agent({ id: "researcher", name: "Researcher", instructions: "Find facts.",
+-        model: "openai:gpt-4o-mini" }),
+-      agent({ id: "writer", name: "Writer", instructions: "Write plainly.",
+-        model: "openai:gpt-4o-mini" })
++      agent({ id: "researcher", name: "Researcher", instructions: "Find facts.", model }),
++      agent({ id: "writer", name: "Writer", instructions: "Write plainly.", model })
+     ]
+   });
+   const crew = defineCrew({
+diff --git a/examples/docs/orchestration/durable-runs/smallest-example.test.ts b/examples/docs/orchestration/durable-runs/smallest-example.test.ts
+index d4cb905d1..d79453c46 100644
+--- a/examples/docs/orchestration/durable-runs/smallest-example.test.ts
++++ b/examples/docs/orchestration/durable-runs/smallest-example.test.ts
+@@ -28,3 +28,26 @@ test("a submitted run is drained by a worker", async (t) => {
+     rmSync(dir, { recursive: true, force: true });
+   }
+ });
++
++test("failed durable runs print run.error instead of failed: undefined (OME-1563)", async (t) => {
++  const logged: string[] = [];
++  t.mock.method(console, "log", (...args: unknown[]) => { logged.push(args.map(String).join(" ")); });
++  const dir = mkdtempSync(join(tmpdir(), "omega-docs-durable-err-"));
++  const prevKey = process.env.OPENAI_API_KEY;
++  const prevModel = process.env.OMEGA_MODEL;
++  delete process.env.OPENAI_API_KEY;
++  delete process.env.OMEGA_MODEL;
++  try {
++    const storePath = join(dir, "runs.json");
++    const { result } = await main(storePath);
++    assert.equal(result.runs.length, 1);
++    assert.equal(result.runs[0]!.status, "failed");
++    const failedLine = logged.find((line) => line.startsWith("failed:"));
++    assert.ok(failedLine !== undefined, `expected failed: line, got ${JSON.stringify(logged)}`);
++    assert.ok(!failedLine.includes("undefined"), `must surface run.error, got: ${failedLine}`);
++  } finally {
++    if (prevKey !== undefined) process.env.OPENAI_API_KEY = prevKey;
++    if (prevModel !== undefined) process.env.OMEGA_MODEL = prevModel;
++    rmSync(dir, { recursive: true, force: true });
++  }
++});
+diff --git a/examples/docs/orchestration/durable-runs/smallest-example.ts b/examples/docs/orchestration/durable-runs/smallest-example.ts
+index c36563752..a68356e37 100644
+--- a/examples/docs/orchestration/durable-runs/smallest-example.ts
++++ b/examples/docs/orchestration/durable-runs/smallest-example.ts
+@@ -9,7 +9,8 @@ import {
+ } from "@omega/core";
+ 
+ export async function main(storePath = ".omega/runs.json") {
+-  const app = createOmega({ providers: [createProviderFromModel("openai:gpt-4o-mini")] });
++  const model = process.env.OMEGA_MODEL ?? "openai:gpt-4o-mini";
++  const app = createOmega({ providers: [createProviderFromModel(model)] });
+   const controller = new DurableRunController({
+     runtime: app.runtime, // (1)
+     store: new FileDurableRunStore(storePath) // (2)
+@@ -19,7 +20,7 @@ export async function main(storePath = ".omega/runs.json") {
+     id: "ticket-triage",
+     name: "Ticket triage",
+     instructions: "Reply with the ticket's category and urgency in one sentence.",
+-    model: "openai:gpt-4o-mini",
++    model,
+     tools: []
+   };
+   const queued = await controller.submit(triage, {
+@@ -29,9 +30,12 @@ export async function main(storePath = ".omega/runs.json") {
+ 
+   const worker = new DurableRunWorker({ controller, workerId: "worker-1" }); // (3)
+   const result = await worker.run();
+-  for (const run of result.runs) console.log(`${run.status}: ${run.output?.content}`);
++  for (const run of result.runs) console.log(`${run.status}: ${run.status === "failed" ? (run.error ?? "unknown error") : run.output?.content}`);
+   console.log(`${result.workerId} ran ${result.dispatched}, then stopped: ${result.stoppedReason}`);
+   return { queued, result };
+ }
+ 
+-if (process.argv[1] === import.meta.filename) await main();
++if (process.argv[1] === import.meta.filename) {
++  const { result } = await main();
++  if (result.runs.some((run) => run.status === "failed")) process.exitCode = 1;
++}
+diff --git a/release/npm-publish-receipts.json b/release/npm-publish-receipts.json
+index ced6ee894..bbc1b95ff 100644
+--- a/release/npm-publish-receipts.json
++++ b/release/npm-publish-receipts.json
+@@ -1,4 +1,380 @@
+ {
+   "version": 1,
+-  "receipts": []
++  "receipts": [
++    {
++      "package": "@future-agi/omega",
++      "workspacePackage": "@omega/cli",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:59:45.449Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-JdnG7lc/kXB2EMhwnmb7Cu/U5m8j5XHGNEpK5NBHCHcmdUE6mq7Rek+zaOu5QEdr+l+NOVRfsSSB9RXn34a+hA==",
++      "shasum": "358e594f21458b4ac216291690a933fe1f8aac31",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega/-/omega-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-memory",
++      "workspacePackage": "@omega/memory",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:40:08.344Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-f1buxuThf2pZVeOGJQcitdTpIWPEkV26xAg1T9zebBDqmipJ+UgPL7An6Kdnc6Iikqtst06O9PcL8SUfj+oNcA==",
++      "shasum": "501f7c1cdea29d6fb4cf805fa1817fb38bde8d6b",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-memory/-/omega-memory-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-core",
++      "workspacePackage": "@omega/core",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:43:17.385Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-akLkqMtgFRC8D0qzB8DiNC+AKTJrxv/8CvjheQJKnVVPcMBQp3RdXLzKs5iIOWEypOfyUIOdnxIIj9LFhDZfzg==",
++      "shasum": "ab7cf7359c909fefef548500a11ec5bdb56da891",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-core/-/omega-core-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-sdk",
++      "workspacePackage": "@omega/sdk",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:39:11.330Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-Ah/geLf+ZTMSCbp/GcVFvUfzQDQsHS7rdR4Ho07nwo6DzVCRjcEdQqGncwWWJdGJHv33zhRMBN/4jpvWF1/WhA==",
++      "shasum": "9973097b06dfb169e7a7f8de8abae5ca73504d0c",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-sdk/-/omega-sdk-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-studio-protocol",
++      "workspacePackage": "@omega/studio-protocol",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:38:08.014Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-IINA3lpBWr9h1qy3cskBWf4KVu20Gct6Ac0foAWOoMfMZZDM5H6qWXExmy9VVddKS6oxnam4m3IGaABWPu/U1g==",
++      "shasum": "f11518cf4c97a44c5f88e989eaebcc2d1b20b7ee",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-studio-protocol/-/omega-studio-protocol-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-studio-ui",
++      "workspacePackage": "@omega/studio-ui",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:38:19.652Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-5g2IUyeq2g3ngO5DfqNnIUdTGEfcdZIenIFFLiDMKd5AIUAsZWKqutVBPF5Q+Y2rn/pBMaNxtsL+SMGFpq5AOQ==",
++      "shasum": "035620da5b3781dab4fe9a84b9fea86e0609bf2a",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-studio-ui/-/omega-studio-ui-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-agent-harness",
++      "workspacePackage": "@omega/agent-harness",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:37:24.418Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-sSU0nvNqSEMf7OjmGOL208vT37RkEMnb/5pwxZ62HZ/q4Jv77muApiCib8I4MqRwpFxuLvN+7eG16zcTBNAStQ==",
++      "shasum": "aff7361f925373a1a74ff55967dc10c394278df6",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-agent-harness/-/omega-agent-harness-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-bench",
++      "workspacePackage": "@omega/bench",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:36:17.820Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-fMnxvFXmH8b9rMFOpOSkd7mMMhkt5A6HL3UqmQCVDjjpTMiC25B9kp8Fo74eG/H2pzyIZz0V6dRHAm49hft/3w==",
++      "shasum": "254ba005d0b305d8187d4f55ceea535d55f0624d",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-bench/-/omega-bench-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-browser-tools-provider",
++      "workspacePackage": "@omega/browser-tools-provider",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:35:18.844Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-NpSmJfaJkn20ZEOlzA8c4u1pR/XTbj79ztmpiITFcNqgFG+vPzRQXuiknf7YT3NYxNGpg5Z3ZfWDOLm7ftgvMw==",
++      "shasum": "71777ddeea02b97a55189fe32e753706b21a7b72",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-browser-tools-provider/-/omega-browser-tools-provider-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-code-worker-adapter",
++      "workspacePackage": "@omega/code-worker-adapter",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:34:55.836Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-dm09xiw0B0czVgpHkiQPe4EkNue7ETKysx/e9LrrnzNw4a57iaAMFU4+zNesvUJ43Rhs+FlK2N76b+fkABYKPg==",
++      "shasum": "7c2eb77bccde42e2d99f9c7fd36e0cce32a3e7b6",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-code-worker-adapter/-/omega-code-worker-adapter-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-gateway",
++      "workspacePackage": "@omega/gateway",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:36:30.652Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-sZmQEMMnfeOQzzBia5ILIPfgmKmjoX5aNY5pA2TKDMWi6MnDsdv3d0T1cRTqVYlhYNgelUZCCFdkkiUWI6l92g==",
++      "shasum": "3f3f4063e05b01844e92a58c2716be7efb880fa2",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-gateway/-/omega-gateway-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-model-provider-adapter",
++      "workspacePackage": "@omega/model-provider-adapter",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:36:34.003Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-BkGBkOfWwZ2R5VgBssOKZDz/hJ6XBshALd344w2ICD/9cxy3OEv17+4dUeREX1gW+KF11Rq3SD4TibPqRUrecg==",
++      "shasum": "f1823b226365754fbe1a2e4ace7ab47522172b51",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-model-provider-adapter/-/omega-model-provider-adapter-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-model-chat-provider",
++      "workspacePackage": "@omega/model-chat-provider",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:34:45.564Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-uzXpfLMonRP7K52W/JoW6evd4lpIvL92nHLuClpFKRRwNrZn7mffL9z+31W6goGer7P5zcp+T9EN29+aAS43Vg==",
++      "shasum": "55db9efdb8388a1021fff623f80c3fd36594cb29",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-model-chat-provider/-/omega-model-chat-provider-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-model-response-provider",
++      "workspacePackage": "@omega/model-response-provider",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:34:48.537Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-NBAKYeckSkrGDv57SXr9mygD5wWdyzYfLWQc/AhE94U3Q2mkJ6FWznh5jmGG1yffFoEkcwFFwekjfF9iumNPAg==",
++      "shasum": "8bd54525bf319e8a517cfbc590c3fe8fd7027ad9",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-model-response-provider/-/omega-model-response-provider-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-realtime-adapter",
++      "workspacePackage": "@omega/realtime-adapter",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:35:42.512Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-HBwYdCVC/F8SaXgwDenr6BFkJAqGB7O62WBGJRXp1WKRR4zVqlhqPveqZV6EQ+txA7RPJlLoHsKntJyNu4f3AQ==",
++      "shasum": "23681dc60aa31d4a869c087d1bef2789c788187f",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-realtime-adapter/-/omega-realtime-adapter-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-realtime-room-provider",
++      "workspacePackage": "@omega/realtime-room-provider",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:34:55.211Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-iogwm+7KJYTtSjnzB9UyseJUNiHRSIx/WleYPc5IXCKjmuANcs0PpWgG4bnbI0T8eL7n/ccSknsuoxBUapQnBw==",
++      "shasum": "3836a30608e46975d0b463bec37aefa5ba9604c1",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-realtime-room-provider/-/omega-realtime-room-provider-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-realtime-web-provider",
++      "workspacePackage": "@omega/realtime-web-provider",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:35:21.766Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-IvJ22dDLeYr74MnhE7otRbnxLf+yDLI+DFFanq+n41Cs875MAjiYU47S+oW08elV1pUE3zOI7eie774ICoXlFg==",
++      "shasum": "67caf223fcf68ee3d281c598384ca25c164da8dc",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-realtime-web-provider/-/omega-realtime-web-provider-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-realtime-telephony-provider",
++      "workspacePackage": "@omega/realtime-telephony-provider",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:36:19.639Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-AcUoOZBjhEzwUCj7Ihrfgu/84wcCoVxEvZnyMbctlRw2qGYTwbffoUZF9iKFb4U+HMgIB8Dps8crQakq1sde2Q==",
++      "shasum": "cba63b501a5d685de149e1f5739454e7cdeb0e93",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-realtime-telephony-provider/-/omega-realtime-telephony-provider-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-robotics-adapter",
++      "workspacePackage": "@omega/robotics-adapter",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:35:04.245Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-cH63KjC4n845Ert9qsTWUINHGjbgVQj6bZksoGvEj07qh9Z3lBdP7oqpVzcClVWkjdeCdB+Ss2RZtgGipKlfMA==",
++      "shasum": "d9f118d81e0ae93e09f518d5515c63febf4df8b3",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-robotics-adapter/-/omega-robotics-adapter-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-robotics-ros2-provider",
++      "workspacePackage": "@omega/robotics-ros2-provider",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:35:08.153Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-SAuhZXiDmO2Cihf6Z1cy4x1TvsIMs3V456CoaVG62AKFtNN0gWJYtW4R3rCtD+Lhx5lLxOL13Wftl+ixvYwmeA==",
++      "shasum": "8f8c58e8ee9bbee3f7cf7743e78e346590339492",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-robotics-ros2-provider/-/omega-robotics-ros2-provider-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-sandbox-hosted-provider",
++      "workspacePackage": "@omega/sandbox-hosted-provider",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:35:12.241Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-pEsyLPgGJXbtnFk07pWdoG+2IdVurZVaNz6sq86e54PrkjtbY6NSwRTeNo9ML+sbMIq1xu5CzVeO0Sjj5qidjw==",
++      "shasum": "7b4e9e83b8fd43c16bdfa09f61916e0241f0dec0",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-sandbox-hosted-provider/-/omega-sandbox-hosted-provider-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-workflow-runtime-adapter",
++      "workspacePackage": "@omega/workflow-runtime-adapter",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:36:20.284Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-Ho9clI8NoQFf9iNMG1IAzrQvT1lbL9gSlGD+LE1crrd27OmAJWykFgZemHLLwDhvDgKiiqtbNdK2iDB8qIJh2A==",
++      "shasum": "e6bac79dade8db9edb4c66359f253418f14b9c56",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-workflow-runtime-adapter/-/omega-workflow-runtime-adapter-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-workflow-local-provider",
++      "workspacePackage": "@omega/workflow-local-provider",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:35:53.919Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-mEixUHzfgshaGTNpJ5/rMWIF5B/OgD3HOnPff7JAe+iYRU6Q9viEA3vuFX62Nj/Ky87iwBGBhg3Gksheu7AWWQ==",
++      "shasum": "21635b9b66c03dca94fc1c01c8b76cb0ca3b60b8",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-workflow-local-provider/-/omega-workflow-local-provider-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-workflow-graph-provider",
++      "workspacePackage": "@omega/workflow-graph-provider",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:35:35.811Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-mE+3MRmg9TR193qXDkOU7GqQffA4nLbxldd+Y1Il4077Lh9+1hDLQfYqi7WhNZCIse/bbnrN4r0tLtIxbiZubQ==",
++      "shasum": "9f365873198ac85a6db3c9b9db2e6f3c0e8c0e26",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-workflow-graph-provider/-/omega-workflow-graph-provider-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    },
++    {
++      "package": "@future-agi/omega-studio-adapter-omega-agents",
++      "workspacePackage": "@omega/studio-adapter-omega-agents",
++      "version": "1.0.1",
++      "registry": "https://registry.npmjs.org/",
++      "publishedAt": "2026-12-11T03:36:13.118Z",
++      "gitHead": "690e66b2005bf23fa5cd532d5eeee2d3f3cb4cd6",
++      "integrity": "sha512-wUbvkqK1mbEpIqmYxq9IJAw69Zotwx/wbgDcXHcp/SA6KctLcnYMp/smx4VD2NxVKbKS11aN5JSp7T1FYv4Agw==",
++      "shasum": "4b1c80fa59b332271a3ed0f8281c0e6554240cd0",
++      "tarball": "https://registry.npmjs.org/@future-agi/omega-studio-adapter-omega-agents/-/omega-studio-adapter-omega-agents-1.0.1.tgz",
++      "attestation": {
++        "status": "unattested",
++        "note": "Published directly to registry.npmjs.org without Sigstore provenance attestation; verified by dist.integrity sha512 and dist.shasum."
++      }
++    }
++  ]
+ }

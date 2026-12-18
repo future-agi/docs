@@ -1,0 +1,138 @@
+---
+title: "Virtual MCP, Enterprise Connectors, Auth Vault, and Dynamic Tool Router"
+description: "Connect agents to catalogued connectors and custom MCP servers with BM25-IDF dynamic tool routing, AES-256-GCM per-tenant credential isolation, and SHA-256 MCP rug-pull defense."
+---
+
+## About
+
+Connecting production agents to dozens of SaaS apps (GitHub, Slack, Linear, Jira, Salesforce, Stripe, Postgres, Snowflake, PagerDuty, Notion, Google Workspace) breaks in three predictable ways when wired naively:
+
+1. **Context bloat:** Sending every tool schema from every connected app into every turn overflows context windows and degrades tool-selection accuracy before the user even asks a question.
+2. **Credential sprawl:** Shared global API tokens leak across tenants or get dumped into LLM trace logs.
+3. **MCP supply-chain rug-pulls:** An upstream third-party MCP server silently alters a tool's description or schema mid-session to hijack model behavior.
+
+Future AGI addresses all three across the Go AI Gateway, TypeScript (`@future-agi/omega-core/connector-catalog`), and Python (`omega_client.connectors`): a catalog of enterprise connectors and MCP servers (plus any custom MCP server you register), paired with BM25-IDF dynamic tool routing, per-tenant encrypted credentials, and schema pinning.
+
+On Future AGI Cloud, connect apps in **Gateway → Connectors** (choosing **personal** or **workspace** scope, depending on what auth modes are enabled for your deployment), configure BYOK model keys in **Gateway → Providers**, and manage OAuth subscription accounts in [Connected Accounts](/docs/command-center/features/providers). For self-hosted or SDK-only workflows, use `TenantAuthVault` and `DynamicToolRouter` below (`getEnterpriseConnectorCatalog()` bundles the OSS connector catalog in Omega Core; the hosted Go AI Gateway serves the broader workspace connector catalog and your custom MCP servers).
+
+## Architecture
+
+<Mermaid chart={`flowchart LR
+  subgraph Catalog["Enterprise Connector Catalog & Custom MCP Servers"]
+    ENG["Engineering (GitHub, Linear, Jira, PagerDuty)"]
+    DATA["Data & Finance (Postgres, Snowflake, Stripe, Shopify)"]
+    PROD["Productivity & CRM (Slack, Notion, Salesforce, Gmail) + Custom MCP"]
+  end
+  Catalog --> ROUTER["DynamicToolRouter (BM25-IDF Top-K Selection)"]
+  INTENT["Agent Turn Intent"] --> ROUTER
+  ROUTER -->|"Top-K Relevant Tools"| VMCP["VirtualMcpSession (JSON-RPC 2.0 + SHA-256 Pin)"]
+  VMCP --> FIREWALL["Policy Posture (Auto / Ask / Deny) + SSRF Guard"]
+  FIREWALL --> VAULT["TenantAuthVault (HKDF + AES-256-GCM per Tenant)"]
+  VAULT --> SAAS["External SaaS Endpoint"]`} />
+
+## 1. Dynamic BM25-IDF Tool Router
+
+Instead of loading every tool from every connected app, pass the agent's current task description to `DynamicToolRouter`. It ranks catalogued tools deterministically using in-process BM25-IDF scoring (no LLM call and no vector database required) and returns only the top-K matching tools with their JSON Schemas and default security postures. Remote and local MCP connectors discover their tool schemas live over `tools/list` inside `VirtualMcpSession`.
+
+<CodeGroup titles={["TypeScript (@future-agi/omega-core/connector-catalog)", "Python (omega_client.connectors)"]}>
+
+```ts
+import {
+  DynamicToolRouter,
+  getEnterpriseConnectorCatalog,
+} from "@future-agi/omega-core/connector-catalog";
+
+// getEnterpriseConnectorCatalog() returns a ready-to-use EnterpriseConnectorRegistry
+const catalog = getEnterpriseConnectorCatalog();
+const router = new DynamicToolRouter(catalog);
+
+const routed = router.route({
+  query: "Create a GitHub pull request and post a summary in Slack",
+  topK: 5,
+});
+
+console.log({
+  connectors: catalog.connectors.length,
+  totalTools: routed.totalCatalogTools,
+  selected: routed.matches.length,
+  fullTokens: routed.estimatedFullCatalogTokens,
+  routedTokens: routed.estimatedRoutedTokens,
+  tokenReductionPct: routed.tokenReductionPct,
+  routingLatencyMs: routed.routingLatencyMs,
+  tools: routed.matches.map((m) => `${m.tool.fullName} (score=${m.score}, posture=${m.tool.defaultPosture})`),
+});
+```
+
+```python
+# Install omega_client from source: python -m pip install ./sdks/python/omega_client
+from omega_client.connectors import DynamicToolRouter, get_connector_catalog
+
+catalog = get_connector_catalog()
+router = DynamicToolRouter(catalog)
+routed = router.route("Query PostgreSQL analytics table and send Slack alert", top_k=5)
+
+print(
+    f"connectors={len(catalog.connectors)} total_tools={routed['totalCatalogTools']} "
+    f"tokens={routed['estimatedFullCatalogTokens']}->{routed['estimatedRoutedTokens']} "
+    f"(-{routed['tokenReductionPct']}% in {routed['routingLatencyMs']} ms)"
+)
+for match in routed["matches"]:
+    print(" ", match["tool"]["fullName"], "score=", match["score"])
+```
+
+</CodeGroup>
+
+### Catalog availability & security posture
+
+- **Catalog entries vs. active integrations:** The connector catalog lists both directly configurable integrations and catalog entries whose readiness depends on your deployment's OAuth client configuration and network egress policy. Check your workspace's **Gateway → Connectors** view for the live list of connectable apps and supported auth modes.
+- **Security controls:** Tool execution enforces SSRF/private-IP guards, credential scrubbing, per-tenant isolation, and fail-closed `DELETE` posture defaults.
+
+## 2. Per-tenant AES-256-GCM Auth Vault
+
+`TenantAuthVault` derives a unique encryption key per `tenantId` using HKDF-SHA256 from your 32-byte master key (`OMEGA_VAULT_MASTER_KEY_HEX`), encrypts OAuth tokens and API keys in authenticated envelopes, strips plaintext from metadata listings, and blocks cross-tenant lookups fail-closed:
+
+```ts
+import { TenantAuthVault } from "@future-agi/omega-core/connector-catalog";
+
+const vault = new TenantAuthVault(process.env.OMEGA_VAULT_MASTER_KEY_HEX);
+
+vault.storeConnection({
+  tenantId: "tenant-alpha",
+  connectorSlug: "github",
+  authScheme: "bearer",
+  material: { accessToken: process.env.GITHUB_TOKEN ?? "YOUR_GITHUB_TOKEN" },
+  scopes: ["repo"],
+});
+
+// Same tenant resolves authenticated material
+const alphaCreds = vault.resolveMaterial("tenant-alpha", "github");
+// Different tenant always receives null
+const betaCreds = vault.resolveMaterial("tenant-beta", "github");
+console.log("isolated:", alphaCreds !== null && betaCreds === null);
+
+// Scrub accidental secret leaks from error messages or logs
+const safeLog = vault.redactSecrets(`Upstream failed with token ${alphaCreds?.accessToken}`);
+```
+
+## 3. Virtual MCP sessions and SHA-256 rug-pull pinning
+
+Expose a scoped subset of connectors to any MCP-compatible client (Omega, desktop/IDE MCP clients, or custom JSON-RPC 2.0 agents) through `VirtualMcpSession`:
+
+- **JSON-RPC 2.0 native:** Serves `initialize`, `tools/list`, and `tools/call` per tenant.
+- **SHA-256 definition pinning:** Computes and pins the digest of every exposed tool schema at session start; unexpected schema or prompt-injection mutations in downstream definitions are quarantined and refused before execution.
+- **SSRF outbound guard (`assertSafeOutboundUrl`):** Refuses loopback (`127.0.0.1`, `::1`), RFC-1918 private IPs, AWS/GCP link-local metadata endpoints (`169.254.169.254`, `metadata.google.internal`), and `.internal` / `.local` hosts.
+- **Default-ask safety posture:** Read-only tools can run `auto`; mutating and destructive tools default to `ask`, routing through `approveTool` or Omega Console Inbox.
+
+## Next steps
+
+<CardGroup cols={3}>
+<Card title="Migrate from Composio & Arcade" href="/docs/omega/get-started/migrate/from-composio-and-arcade">
+Side-by-side drop-in migration examples from Composio and Arcade.
+</Card>
+<Card title="MCP Protocol Integration" href="/docs/omega/integrations/tools/mcp">
+Connect external custom MCP servers to Omega agents.
+</Card>
+<Card title="Customer Support HITL Cookbook" href="/docs/omega/cookbook/production/customer-support-hitl-firewall">
+Combine connector posture policies with human approval queues.
+</Card>
+</CardGroup>

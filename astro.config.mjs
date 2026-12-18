@@ -35,6 +35,19 @@ const isSitemapPage = (page) => {
   return !redirectSources.has(path) || isPageFile(path);
 };
 
+// GFM table alignment as an inline style when mdx({ optimize: true }) serialises static HTML directly.
+function rehypeTableAlignToStyle() {
+  const visit = (node) => {
+    if (node.type === 'element' && (node.tagName === 'th' || node.tagName === 'td') && node.properties?.align) {
+      const rule = `text-align:${node.properties.align}`;
+      node.properties.style = node.properties.style ? `${rule};${node.properties.style}` : rule;
+      delete node.properties.align;
+    }
+    if (node.children) node.children.forEach(visit);
+  };
+  return (tree) => visit(tree);
+}
+
 // https://astro.build/config
 export default defineConfig({
   site: 'https://docs.futureagi.com',
@@ -50,7 +63,7 @@ export default defineConfig({
   },
   integrations: [
     react(),
-    mdx(),
+    mdx({ optimize: true, rehypePlugins: [rehypeTableAlignToStyle] }),
     sitemap({ filter: isSitemapPage })
   ],
   markdown: {

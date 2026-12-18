@@ -1,0 +1,220 @@
+---
+# Site-owned explanatory guide; not an upstream-generated page.
+title: "How Omega manages context"
+description: "The Dynamic Context Layer shapes requests with a working set, optional compaction, episodic consolidation, a goal stack and tool-output admission. Each stage has its own opt-in."
+metaDescription: "How Omega's RuntimeContextManager assembles requests, and which context stages require explicit configuration."
+descriptionInBody: true
+omegaEvidence: "Verified against Omega v1.0.0"
+omegaEvidenceNote: "APIs, defaults, and thresholds match Omega v1.0.0 (`@future-agi/omega-core`)."
+omegaAppliesTo: ["SDK", "CLI", "Chat"]
+sourceRepo: ""
+sourcePath: ""
+---
+
+With a `RuntimeContextManager` attached, the runtime assembles the context before a model request and reviews progress after tool turns. The working set controls the request view; compaction can rewrite the retained transcript. The episodic buffer (Stage 1), goal stack (Stage 2) and admission gate (Stage 2.5) are separate opt-ins, not stages that automatically activate as a run grows.
+
+**At a glance:**
+
+- **APIs:** `RuntimeContextManager`, `ContextAdmissionGate`, `GoalStack`.
+- **Import:** `import { createOmega, RuntimeContextManager, ContextAdmissionGate, GoalStack } from "@future-agi/omega-core"`.
+- **Configure:** pass `contextManager` to `createOmega`; choose each stage explicitly.
+- **Reference:** [Context engineering](/docs/omega/components/context-engineering).
+
+## When to use
+
+- **Large text results need an excerpt first.** The admission gate can retain a body behind an id and offer `omega_expand` for later access. Expansion can still be truncated.
+- **Older turns can be summarized.** Supply a `transcriptSummarizer` to make compaction decisions rewrite the transcript.
+- **A multi-step task needs explicit subgoals.** Supply a `GoalStack` to render open goals and expose `omega_subgoal`, subject to the runtime's tool allowlist.
+- **Relevant notes change during a run.** Supply `recall` to look them up again on engaged turns, rather than treating the initial prompt as the only retrieval point.
+
+## When not to use
+
+- **A short task needs no context reshaping.** A core SDK app has no manager unless you supply one. Other runtime policies can still affect requests; absence of this manager is not a promise of byte-for-byte replay.
+- **The task needs every original byte.** Excerpts and summaries are lossy. Keep the source separately and choose a workflow that can read the required material.
+- **You need durable task recovery.** A context manager is not a checkpoint of external tool effects. A goal snapshot saves plan state, not evidence that an action completed.
+
+## Smallest working example
+
+Configure a `RuntimeContextManager` with your app options, model-window budget, and summarizer:
+
+```ts
+import {
+  createOmega,
+  ContextAdmissionGate,
+  RuntimeContextManager,
+  type OmegaAppOptions,
+  type TranscriptSummarizer
+} from "@future-agi/omega-core";
+
+export function createInvestigationApp(
+  options: OmegaAppOptions,
+  windowMax: number,
+  summarize: TranscriptSummarizer
+) {
+  const contextManager = new RuntimeContextManager({
+    windowMax,
+    thresholds: {
+      compactAtTokenFraction: 0.7,
+      consolidateAtEpisodicPressure: 10,
+      stuckRepeatCount: 3,
+      stallTurns: 6,
+      maxFreshStarts: 1
+    },
+    transcriptSummarizer: summarize,
+    compactionKeepRecent: 8,
+    admissionGate: new ContextAdmissionGate({ expandMaxChars: 4_000 })
+  });
+  return createOmega({ ...options, contextManager });
+}
+```
+
+The thresholds above are example policy choices, not SDK defaults. This configuration enables transcript summarization and Stage 2.5; it does not enable episodic consolidation, a goal stack or recall. Your summarizer receives the goal and older transcript as text and returns a summary. A model-backed implementation adds provider work and needs its own handling of cost, cancellation and data access.
+
+For an eligible ordinary text result on its first reference, the gate's default full-admission threshold is 6,000 characters. Larger results can become head-and-tail excerpts with a stored id. Repeated references can promote results to full admission up to a separate ceiling. The example's 4,000-character expansion setting budgets ordinary body slices; an elision marker adds characters. It is not a hard limit on the entire tool response.
+
+## What the model sees
+
+The following is a **schematic, illustrative request**, not captured output. It combines optional blocks to show their roles; the example above does not enable all of them.
+
+```text
+system: [ANCHOR:GOAL] Investigate the failed export.
+system: [GOAL STACK — 1 open] ... only with a nonempty goal stack
+system: [RECALLED] ... only when recall returns notes
+user: [PROGRESS SUMMARY ...] ... after an adopted compaction
+...recent conversation and tool messages...
+tool: [STORED OUTPUT xN ...] ... when a result was admitted as a pointer
+```
+
+Assembly rebuilds a request view without necessarily rewriting the retained history. Admission changes a tool message before it enters that history, while leaving the structured tool result unchanged at that step. An adopted compaction or fresh start changes the retained transcript. Do not treat the transcript as an untouched archive of every original result.
+
+## Options
+
+| Component | Configuration and behavior | Default with a core manager |
+| --- | --- | --- |
+| Working set | `admitTokenFraction`, `keepRecent`, optional selection `ports` shape the request view | Fraction 0.6; recent-message setting 4 |
+| Window budget | Explicit `windowMax` takes precedence; otherwise `model` supplies the route used to resolve the window | Unknown or absent model falls back to 180,000 tokens; not a statement about any provider's actual limit |
+| Helper engagement | `engageMinTokens` delays recall and model-backed selection. Below it, oversized requests can still receive structural sizing | No threshold unless supplied |
+| Compaction | `transcriptSummarizer` replaces older turns with a summary when a compact decision produces a smaller transcript; `compactionKeepRecent` controls the recent tail, followed by tool-pair repair | No rewrite without a summarizer; recent-tail setting 8 |
+| Stage 1: episodic buffer | `episodicConsolidation` collects bounded tool-outcome episodes. Consolidation needs `executorHandles.embodiment`; a `distiller` can also run after it | Off |
+| Stage 2: goal stack | `goalStack` adds an open-goal block and enables the `omega_subgoal` schema | Off |
+| Stage 2.5: admission gate | `admissionGate` admits eligible large results as excerpts and enables `omega_expand` | Off |
+| Recall | `recall(goal, k)` supplies the `[RECALLED]` list on engaged turns; the assembler requests `k = 4` | Off |
+
+With `strictToolAllowlist: true`, include `omega_subgoal` and/or `omega_expand` in the agent's tool list if the corresponding feature is needed; attaching a stack or gate alone does not expose these tools through a strict allowlist.
+
+### Choose a stage
+
+| Need | Choose | Important boundary |
+| --- | --- | --- |
+| Reduce old transcript material | Working-set selection; optionally compaction | A retained recent message can itself exceed the budget |
+| Turn tool outcomes into lessons | Stage 1 plus a consolidation consumer | Buffering episodes alone does not persist memory |
+| Keep a plan in view | Stage 2 | Saving a snapshot is a separate application responsibility |
+| Delay reading large text results | Stage 2.5 | Stored ids can be evicted; expansion is not unlimited |
+| Refresh reference material | Recall | The callback must enforce the intended user or tenant scope |
+
+### Where it is on
+
+| Surface | Manager and stage behavior | Control |
+| --- | --- | --- |
+| Core SDK: `createOmega` | No manager by default | Supply `contextManager`; enable stages individually |
+| `omega chat` | The flagship profile supplies a provider-aware manager, with helper engagement at 8,000 estimated tokens and metacognition. That profile does not set a goal stack, episodic buffer or admission gate | `--lean` selects the no-organs path; do not infer chat settings from bare SDK defaults |
+| `omega code-worker` | Deep context is on unless disabled, with a default 180,000-token budget and 12,000-token helper threshold | `--minimal` or `--no-deep-context` disables it. `--deep-ports` opts into model-backed helpers. `--context-compaction` or the `OMEGA_TB_CONTEXT_COMPACTION` setting opts into transcript summarization |
+| Omega Agents | The base profile's manager is off. Local sessions enable summary compaction automatically; output offload and todo planning are separate | Local sessions compact by default (80% model-window ceiling / 75% pressure trigger, or half of `maxSessionMessages` = 5,000); pass `context: { compaction: false }` to disable. Explicit `compaction: true` / `--compact` triggers at 24,000 estimated tokens; `context.offload` opts in with a 6,000-character threshold |
+
+## Recover a plan after a restart
+
+A goal stack can be serialized with `snapshotState()` and rebuilt with `GoalStack.restore`:
+
+```ts
+import { GoalStack } from "@future-agi/omega-core";
+
+const stack = new GoalStack();
+stack.push({ goal: "Check export status", turn: 0 });
+const saved = JSON.stringify(stack.snapshotState());
+
+// Persist `saved` in your job store before exiting.
+// In a later process, read that saved JSON instead of re-creating the plan.
+const restored = GoalStack.restore(JSON.parse(saved));
+```
+
+Pass the restored stack as the next manager's `goalStack`. The snapshot contains open and closed frames plus the id counter. Restore checks the protocol, frame ids, order, statuses, text bounds and capacity; an unacceptable snapshot throws `GoalStackSnapshotError`, including when restored into bounds too small for its frames.
+
+This restores the plan, not the transcript, the gate's stored outputs or any external action. A frame marked `done` records a status; it does not establish that the corresponding task succeeded.
+
+## Context, memory and transcript history
+
+| Layer | Purpose | Persistence boundary |
+| --- | --- | --- |
+| Transcript history | Retained conversation and tool messages used for later requests | May already contain admission excerpts, summaries or a fresh-start brief |
+| Context | The messages and tool schemas prepared for one request | Reassembled as the run proceeds |
+| Memory | Records supplied by your memory integration or recall callback | Depends on the store and handles you configure |
+
+Stage 1 delegates consolidation to supplied handles. With no `embodiment` handle, its consolidation path does nothing even if a distiller is supplied, and the runtime clears the episode buffer after the decision. Keep durable records outside the manager when the task requires them.
+
+## Context in other parts of Omega
+
+Do not use a goal snapshot as a substitute for a multi-agent recovery protocol. See [Handoffs and teams](/docs/omega/orchestration/handoffs-and-teams) for orchestration and [Omega Agents](/docs/omega/components/omega-agents) for managed sessions. Managed output offload has session-storage behavior of its own; it is not the same lifetime as a bare `ContextAdmissionGate` instance.
+
+## Privacy and safety
+
+- **Summaries and recall cross data boundaries you choose.** A summarizer receives older transcript text, including tool material. Send it only to an approved destination; constrain recall to the intended user or tenant.
+- **An ordinary excerpt is not a content filter.** A gate can retain and return sensitive text. The separate runtime option `redactToolResultSecrets` is off by default; do not treat it as complete detection or as sanitization of the original structured tool result.
+- **Browser handling is format-specific.** Recognized browser JSON uses structural projection and field-based redaction, with grounding ahead of the residual body. This does not establish that arbitrary page text is free of sensitive content. Separate media parts follow their own runtime path, so do not promise that enabling the gate removes every screenshot.
+- **Snapshots hold task text.** Apply the same access and retention controls to goal statements and notes as to the transcript.
+
+## How it behaves under failure
+
+- **Assembly errors can fall back to the input transcript**, with tool-pair/conversation repairs where possible. That fallback is not a window-size check. Ordinary review errors return a continue decision; run cancellation is not swallowed by that fallback.
+- **A missing, throwing or empty summarizer does not rewrite the transcript.** With a configured summarizer that repeatedly produces no rewrite, `noopCompactEscapeThreshold` permits another monitor check after three such compactions by default. The implemented escape branch requires a configured summarizer; do not rely on it when no summarizer exists.
+- **An unknown or evicted expansion id** returns an unsuccessful result. A browser presentation that exceeds the gate's store capacity becomes an omission record without an expandable id.
+- **An invalid goal snapshot** throws `GoalStackSnapshotError`; handle that as a recovery error rather than silently starting a different plan.
+- **An escalation decision** ends the context-monitor loop and records `context.escalated` with a reason. It is not evidence of task completion.
+
+## Limits
+
+<Warning title={"Limits"}>
+
+- Token accounting uses character-based estimates (roughly four characters per token, plus message overhead), not the provider's tokenizer. Leave headroom for the real request and response.
+- `keepRecent`, pinned content, fallback paths and browser grounding can leave a request larger than the intended budget. Helper engagement thresholds do not make the window unlimited.
+- Reusing one manager shares its mutable state, goal stack and gate. Use separate instances for independent concurrent runs.
+- The bare gate's store is in process memory and bounded; saved ids are not durable retrieval references. A goal-stack snapshot does not save that store.
+- Ordinary expansion may return a head-and-tail slice with `truncated: true`. Browser grounding is kept separately from the residual-body expansion cap, so `expandMaxChars` is not a total browser-response ceiling.
+- Without a summarizer, a budget-triggered compact decision can continue to take precedence over other monitor rules. Do not use this manager as the sole termination or provider-window control.
+
+</Warning>
+
+## Related
+
+<CardGroup cols={3}>
+
+<Card title={"Context engineering"} href={"/docs/omega/components/context-engineering"}>
+Context-manager configuration reference.
+</Card>
+
+<Card title={"Sessions and context"} href={"/docs/omega/chat/sessions-and-context"}>
+Chat session context controls.
+</Card>
+
+<Card title={"Omega Agents"} href={"/docs/omega/components/omega-agents"}>
+Managed compaction, offload and todo planning.
+</Card>
+
+</CardGroup>
+
+## Next steps
+
+<CardGroup cols={3}>
+
+<Card title={"Short-term memory"} href={"/docs/omega/components/short-term-memory"}>
+Conversation history and session handling.
+</Card>
+
+<Card title={"Consolidation and snapshots"} href={"/docs/omega/memory/consolidation-and-snapshots"}>
+Memory consolidation and storage boundaries.
+</Card>
+
+<Card title={"Observability"} href={"/docs/omega/production/observability"}>
+Inspect context decisions alongside run outcomes.
+</Card>
+
+</CardGroup>

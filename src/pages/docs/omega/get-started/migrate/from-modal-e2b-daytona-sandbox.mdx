@@ -1,0 +1,174 @@
+---
+title: "Migrate from Modal, E2B, Daytona, and Vercel Sandbox"
+description: "Switch from Modal Sandboxes, E2B, Daytona, or Vercel Sandbox to Future AGI Sandboxes (81.49 ms warm claim, SandboxImage, live resize, GPUs, live previews) using one unified multi-provider SDK."
+---
+
+## About
+
+Code-executing agents need fast container startup, custom language toolchains, persistent volumes, outbound secret hygiene, and predictable per-second compute billing. Future AGI Sandboxes match the ergonomics of Modal's fluent `Image` builder and E2B/Daytona's workspace APIs while adding live vertical resize (`omega sandbox resize`), outbound credential-injecting Auth Proxy, warm pools (`81.49 ms` p50 claim), and a **unified multi-provider factory** (`createSandbox({ provider: "omega" | "modal" | "e2b" | "daytona" | "docker" })`) so you can migrate incrementally without rewriting agent tools.
+
+## Side-by-side comparison
+
+| Feature | Future AGI Sandboxes | Modal Sandbox | E2B | Daytona | Vercel Sandbox |
+| --- | --- | --- | --- | --- | --- |
+| **Warm startup** | **`81.49 ms` p50** (warm pool) | Sub-second cold/warm containers | `~150–300 ms` microVM | Sub-second container | Fast serverless microVM |
+| **Fluent image builder** | `SandboxImage.debian_slim().apt_install().pip_install()` + `6` Frontier templates | `modal.Image.debian_slim().pip_install()` | Custom `e2b.Dockerfile` templates | Declarative image snapshots | Fixed Node/Python runtimes |
+| **Live vertical resize** | **`omega sandbox resize`** / `sbx.resize(cpu, memory_mb, gpu)` preserving disk & state | Recreate sandbox | Recreate sandbox | Resize API | Fixed tiers |
+| **Outbound Auth Proxy** | Built-in `SandboxAuthProxy` (injects Bearer/SigV4 outside container; code never sees keys) | Manual proxy / env secrets | Env secrets | Env secrets | Env secrets |
+| **LangChain DeepAgents drop-in** | `OmegaLangChainSandbox` (`SandboxBackendProtocol`) | Custom adapter | Community adapter | Community adapter | Custom adapter |
+| **Pricing transparency** | Per-second active billing (`$0.00` paused/idle); see [Plans & pricing](/docs/billing/reference/pricing) | Per-second CPU/RAM/GPU | Per-second + Pro seat tiers | Per-second compute | Fluid Compute + Pro seats |
+
+## Concept map
+
+| Modal / E2B / Daytona / Vercel | Future AGI Sandboxes (Python `omega_client` / TS `@future-agi/omega-sandbox-hosted-provider` / CLI `omega`) |
+| --- | --- |
+| `modal.Image.debian_slim("3.12").pip_install(...)` | `SandboxImage.debian_slim("3.12").apt_install(...).pip_install(...).workdir("/workspace")` |
+| `modal.Sandbox.create(image=img)` / `e2b.Sandbox.create()` | `Sandbox.create(image=img)` (Python) or `createSandbox({ provider: "omega" })` (TS) |
+| `sbx.exec("pytest")` / `sbx.commands.run(...)` | `sbx.exec("pytest")` or `omega sandbox exec <id> -- pytest` |
+| `e2b_code_interpreter.Sandbox().run_code(...)` | `SandboxCodeInterpreter(sbx).run(snippet, language="python")` (stateful kernel + rich artifacts) |
+| `sbx.files.write()` / `read()` | `sbx.files.write()` / `read()` / `upload()` / `download()` or `omega sandbox files` |
+| `sbx.get_host(3000)` / tunnel URL | `SandboxPorts(sbx).expose(3000)` / `omega sandbox tunnel <id> --port 3000` (signed live preview URL) |
+| `sbx.pause()` / `resume()` / `snapshot()` | `sbx.pause()`, `sbx.resume()`, `sbx.snapshot_create()`, `sbx.fork(count=4)` |
+| Recreate on larger machine | `sbx.resize(cpu=4, memory_mb=8192, gpu="L4")` or `omega sandbox resize <id> --cpu 4 --memory 8192 --gpu L4` |
+
+## Setup & authentication
+
+- **Environment variables:** Set `OMEGA_SANDBOX_API_URL` (or `OMEGA_BASE_URL`) plus `FUTUREAGI_OMEGA_API_KEY` (or `FI_API_KEY` and `FI_SECRET_KEY`).
+- **Python `omega_client`:** Install from source checkout via `python -m pip install ./sdks/python/omega_client` (zero external dependencies; Python 3.10+ stdlib only).
+
+## Drop-in migration code
+
+<Tabs items={["From Modal (Python)", "From E2B (Python & TS)", "From Daytona / Multi-Provider Adapter (TS)", "CLI (omega)"]}>
+<Tab title="From Modal (Python)">
+
+```python
+# Before (Modal):
+# img = modal.Image.debian_slim("3.12").apt_install("git", "ripgrep").pip_install("pandas==2.2.3", "duckdb>=1.1.0")
+# sbx = modal.Sandbox.create(image=img, app=app)
+
+# After (Future AGI omega_client: zero external dependencies, Python 3.10+ stdlib only):
+from omega_client.sandbox import Sandbox, SandboxImage
+from omega_client.sandbox_extras import get_frontier_template
+
+# Fluent SandboxImage compiles to a deterministic content-addressed Dockerfile
+img = (
+    SandboxImage.debian_slim("3.12")
+    .apt_install("git", "ripgrep", "jq")
+    .pip_install("pandas==2.2.3", "duckdb>=1.1.0")
+    .env({"PYTHONUNBUFFERED": "1"})
+    .workdir("/workspace")
+)
+print(img.to_dockerfile())
+
+# Or claim one of the 6 built-in warm Frontier Templates immediately:
+# 'python-ml', 'node-fullstack', 'rust-systems', 'go-cloud', 'browser-playwright', 'gpu-cuda'
+ml_template = get_frontier_template("python-ml")
+
+with Sandbox.create(image=img, network="none") as sbx:
+    res = sbx.exec("python3 -c 'import duckdb; print(duckdb.__version__)'")
+    print(res.stdout)
+    # Resize vertically in-place without losing /workspace files
+    sbx.resize(cpu=4, memory_mb=8192)
+```
+
+</Tab>
+<Tab title="From E2B (Python & TS)">
+
+```python
+# Before (E2B Code Interpreter):
+# with Sandbox() as sbx:
+#     execution = sbx.run_code("x = 41 + 1\nx")
+
+# After (Future AGI omega_client):
+from omega_client.sandbox import Sandbox
+from omega_client.sandbox_extras import SandboxCodeInterpreter, SandboxAuthProxy, AuthProxyRule
+
+with Sandbox.create(template="python-ml", network="egress") as sbx:
+    # Outbound Auth Proxy injects secrets at the boundary; sandbox code never sees API keys
+    proxy = SandboxAuthProxy(sbx)
+    proxy.set_rules([
+        AuthProxyRule(host_pattern="api.github.com", secret_ref="vault:github-ro", auth_scheme="bearer")
+    ])
+
+    interp = SandboxCodeInterpreter(sbx)
+    r1 = interp.run("import pandas as pd; df = pd.DataFrame({'rev': [120, 340, 290]})")
+    r2 = interp.run("print(df['rev'].sum())")
+    print(r2.stdout)
+```
+
+</Tab>
+<Tab title="From Daytona / Multi-Provider Adapter (TS)">
+
+```ts
+import { createSandbox } from "@future-agi/omega-sandbox-hosted-provider";
+
+// Requires OMEGA_SANDBOX_API_URL (or OMEGA_BASE_URL) + FUTUREAGI_OMEGA_API_KEY (or FI_API_KEY + FI_SECRET_KEY).
+// Keep one identical interface across omega, modal, e2b, daytona, or local docker.
+const sbx = await createSandbox({
+  provider: "omega", // or "modal" | "e2b" | "daytona" | "docker"
+  size: "medium",
+  network: "none",
+});
+
+try {
+  await sbx.files.write("/workspace/check.js", "console.log(JSON.stringify({ ok: true, sum: 21 * 2 }));\n");
+  const exec = await sbx.exec("node", { args: ["/workspace/check.js"] });
+  console.log("exit:", exec.exitCode, "output:", exec.output.trim());
+} finally {
+  await sbx.close();
+}
+```
+
+</Tab>
+<Tab title="CLI (omega)">
+
+```bash
+# Inspect built-in Frontier templates and warm-pool readiness
+omega sandbox templates --provider omega
+omega sandbox warm-pool --provider omega
+
+# Build & pre-warm a custom image
+omega sandbox image build --name analytics-py312 --dockerfile ./Dockerfile --warm 4 --provider omega
+
+# Create, execute, resize live, expose live preview, snapshot, and fork
+omega sandbox create --name pr-runner --template node-fullstack --size small --network none --provider omega
+omega sandbox exec <sandboxId> --provider omega -- npm test
+omega sandbox resize <sandboxId> --cpu 4 --memory 8192 --provider omega
+omega sandbox tunnel <sandboxId> --port 3000 --provider omega
+omega sandbox snapshot create <sandboxId> --name before-migration --provider omega
+omega sandbox fork <sandboxId> --snapshot <snapId> --count 4 --provider omega
+```
+
+<Note>
+Use `omega sandbox ...` with `--provider omega|modal|e2b|daytona` (provider support varies by subcommand: `resize` and `warm-pool` are `omega`-only, `snapshot` supports `omega|modal`, and `tunnel`/`stop` support all four). When invoking the separate Future AGI platform CLI, prefer `fagi` over `fi` because `fi` is a POSIX shell reserved word.
+</Note>
+
+</Tab>
+</Tabs>
+
+## Drop-in LangChain DeepAgents compatibility (`OmegaLangChainSandbox`)
+
+If you are migrating a LangChain DeepAgents app away from Modal or Daytona without rewriting your LangGraph graph yet, `OmegaLangChainSandbox` implements DeepAgents' `SandboxBackendProtocol` (`execute`, `read`, `write`, `edit`, `ls_info`, `glob_info`, `grep_raw`):
+
+```python
+from omega_client.sandbox import Sandbox
+from omega_client.sandbox_extras import OmegaLangChainSandbox
+
+with Sandbox.create(template="node-fullstack", network="none") as sbx:
+    backend = OmegaLangChainSandbox(sbx)
+    # Pass `backend` directly into LangChain DeepAgents where Modal/Daytona previously sat
+```
+
+## Next steps
+
+<CardGroup cols={3}>
+<Card title="Sandboxes Engineering Guide" href="/docs/omega/guides/sandboxes-deep-dive">
+Custom images, GPU profiles, live resize billing transitions, warm pools, and live previews.
+</Card>
+<Card title="Sandboxes Product Overview" href="/docs/omega/guides/sandboxes-deep-dive">
+Console Sandboxes UI, security boundaries, and workspace limits.
+</Card>
+<Card title="Plans & Pricing" href="/docs/billing/reference/pricing">
+Exact per-second CPU, RAM, GPU, and volume rates across all tiers.
+</Card>
+</CardGroup>
