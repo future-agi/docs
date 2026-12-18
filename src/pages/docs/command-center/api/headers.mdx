@@ -33,11 +33,13 @@ Pass these headers directly with the OpenAI SDK (`default_headers` / `extra_head
 `x-agentcc-request-id` is a **response-only** header: the gateway always generates a fresh ULID per request and ignores any incoming `x-agentcc-request-id`. Use `x-agentcc-trace-id` for caller-supplied correlation IDs, and pass custom dimensions such as `user_id` inside `x-agentcc-metadata`.
 </Note>
 
+The gateway reserves some metadata keys for its own use, such as `stream_outcome`, and ignores a caller's value for them in `x-agentcc-metadata` or the body's `metadata` without rejecting the request. This does not remove those fields from the request body sent to a provider. A key such as `outcome` is an ordinary custom dimension. For a logged streaming chat completion, when the gateway records `stream_outcome: cancelled` because the client cancelled, the request log records status 499 and code `client_cancelled` in place of an unset, 200, 408, 500, 502 or 504 status. The 499 is a request-log status only: the client has already disconnected and receives no response with that status.
+
 ### Cache control
 
 | Header | Value | Description |
 |---|---|---|
-| `x-agentcc-cache-ttl` | Go duration (`300s`, `5m`) | Override the cache TTL for this request (must include a Go duration unit such as `s`, `m`, or `h`; bare numbers without a unit are ignored) |
+| `x-agentcc-cache-ttl` | Nonnegative whole seconds (`300`) or a nonnegative Go duration (`5m`) | Set how long to keep a cacheable response. Values below 60 seconds, including zero, use 60 seconds. Values above 30 days use 30 days. If the header is missing, negative, or can't be parsed, the gateway uses your organization's cache lifetime if set, or the gateway default otherwise. |
 | `x-agentcc-cache-namespace` | string | Route to a specific cache namespace for isolation (e.g., `prod`, `staging`) |
 | `x-agentcc-cache-force-refresh` | `true` | Bypass cache read, fetch a fresh response from the provider, and update the cache with the new result |
 | `Cache-Control` | `no-store` | Disable caching entirely for this request. The response is not read from or written to cache. |
@@ -71,11 +73,13 @@ Pass these headers directly with the OpenAI SDK (`default_headers` / `extra_head
 | Header | Value | Description |
 |---|---|---|
 | `x-agentcc-request-timeout` | integer (ms) | Total request timeout in milliseconds |
-| `x-agentcc-timeout` | duration (`180s`, `3m`) | The same setting as a Go duration. Accepted on every endpoint. When both headers are sent, this one wins. |
+| `x-agentcc-timeout` | duration (`180s`, `3m`) | The same setting as a Go duration. When both headers hold a valid positive value, this one wins. |
 
-Either header is held at `server.max_request_timeout`, and at the serving
+Both headers apply on every endpoint except, with MCP enabled, the MCP endpoint, the paths under it and its OAuth protected-resource metadata.
+On a connector trigger callback, either header can only shorten that route's 10-second limit.
+On any other synchronous request, either header is held at `server.max_request_timeout`, and at the serving
 provider's own `default_timeout`. Read `x-agentcc-timeout-ms` on the response
-for the limit that was actually applied, which may be lower than you asked for.
+for the resolved timeout, which may be lower than you asked for.
 A value that does not parse is ignored rather than rejected.
 
 ---
@@ -91,7 +95,7 @@ A value that does not parse is ignored rather than rejected.
 | `x-agentcc-provider` | `openai` | Which provider served this request. |
 | `x-agentcc-model-used` | `gpt-4o-2024-08-06` | Actual model returned by the provider. May differ from the requested model if routing redirected the request. |
 | `x-agentcc-latency-ms` | `342` | Total gateway latency in milliseconds, including the provider call. |
-| `x-agentcc-timeout-ms` | `30000` | The limit that bounded this request: whichever is shortest of the timeout you asked for, `server.max_request_timeout`, and the serving provider's `default_timeout`. Gateway error responses can omit this header, so its absence on a 504 does not identify where the timeout occurred. Check the response body and gateway logs to distinguish a gateway timeout from one returned by a proxy or ingress. |
+| `x-agentcc-timeout-ms` | `30000` | The request's resolved timeout in milliseconds: a valid timeout header, otherwise the requested model's timeout or the gateway default, held at `server.max_request_timeout` and at any shorter client timeout of the serving provider. It does not include extra time the gateway keeps for model fallbacks (see [Request timeouts](/docs/command-center/deployment/self-hosted#request-timeouts)) and does not reflect a separate `x-agentcc-deadline-ms` limit. Gateway error responses can omit this header, so its absence on a 504 does not identify where the timeout occurred. Check the response body and gateway logs to distinguish a gateway timeout from one returned by a proxy or ingress. |
 
 ### Conditional headers
 
@@ -106,7 +110,7 @@ A value that does not parse is ignored rather than rejected.
 | `x-agentcc-complexity-tier` | Complexity routing ran | Selected complexity tier name |
 | `x-agentcc-race-winner` | `fastest` routing ran | Provider ID that won the parallel race |
 | `x-agentcc-translation-drops` | Provider translation dropped unsupported fields | Comma-separated list of dropped parameter names |
-| `x-agentcc-metadata-error` | `x-agentcc-metadata` was malformed or truncated | Validation error reason |
+| `x-agentcc-metadata-error` | `x-agentcc-metadata` was malformed or truncated, or `metadata_enforcement: log_only` recorded a schema validation warning (missing required properties, type or enum mismatches, or an unsynced organization schema) | Validation error or schema warning reason (exposed to browser clients via CORS) |
 | `x-agentcc-credits-used` | Managed key with credit balance | USD deducted for this request |
 | `x-agentcc-credits-remaining` | Managed key with credit balance | Remaining USD balance (e.g., `12.50`) |
 
@@ -114,7 +118,7 @@ A value that does not parse is ignored rather than rejected.
 
 | Header | Present when | Value |
 |---|---|---|
-| `x-agentcc-upstream-status` | Upstream provider returned an error status | HTTP status code returned by the upstream provider (e.g., `429`, `503`), letting you distinguish upstream errors from gateway refusals |
+| `x-agentcc-upstream-status` | Some provider rejections | HTTP status code returned by the upstream provider (e.g., `429`, `503`), when the endpoint exposes it, letting you distinguish upstream errors from gateway refusals. For an attributed chat provider error, a positive `error.metadata.provider_status` in the body is the provider's HTTP error status, and `0` means no upstream HTTP error status was recorded |
 | `x-should-retry` | Guardrail fail-closed refusal (`503` `guardrail_unavailable` or `guardrail_misconfigured`) | `false` (signals callers not to replay an already completed call) |
 | `Retry-After` | Rate limit (`429`), upstream rate limit, or speech guardrail update (`503` `guardrail_config_updating`) | Seconds or HTTP-date to wait before retrying |
 
