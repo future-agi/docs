@@ -1,0 +1,322 @@
+---
+title: "Evaluate and iterate on a browser or computer-use agent"
+description: "Run a Playwright or desktop CUA agent against ALK's Taskly simulated website, score with guarded CUA losses, and trace actions to Observe"
+---
+
+<TLDR>
+Evaluate a browser or desktop Computer-Use Agent (CUA) locally or in your sandbox using the shipped Agent Learning Kit (`BrowserSession`, authenticated `CdpProxy`, the 14-scenario `taskly_site` Todo web app, `VisualRecorder`, and `cua_loop`). Stream live `gen_ai.computer_use.*` OpenTelemetry spans into Future AGI Observe to debug every click, scroll, selector, and screenshot.
+</TLDR>
+
+| Time | Difficulty | Cost |
+|---|---|---|
+| 25 min | Advanced | Local compute or Docker runtime plus your model API usage and Future AGI Observe trace ingestion |
+
+<Note>
+**Hosted dashboard status:** Hosted Cloud code connect on [app.futureagi.com](https://app.futureagi.com) currently refuses browser, computer-use, and crawler repositories during reading (`Couldn't read v1: This kind of agent isn't supported yet (browser, computer-use and crawler agents)`), and **Web Environments** and **Computer use** are marked **Coming soon** in the dashboard UI. Today, this cookbook runs on the shipped **Agent Learning Kit (ALK)** engine locally or inside your container sandbox and sends live `gen_ai.computer_use.*` traces to **Future AGI Observe**.
+</Note>
+
+The local CUA evaluation and tracing loop you will run:
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: Browser and desktop CUA evaluation loop with ALK and Observe
+  accDescr: Build the Taskly simulated website release, launch managed Chromium behind an authenticated CDP proxy, run a Playwright CUA agent with VisualRecorder across 14 scenarios, grade with guarded deterministic post-state checks, reset state between trials, and export gen_ai.computer_use spans to Future AGI Observe.
+  A["Build taskly_site release (app.taskly.test)"] --> B["Start BrowserSession and CdpProxy (ALK_BROWSER_CDP_URL)"]
+  B --> C["Run Playwright CUA agent with VisualRecorder"]
+  C --> D["Grade isolated-world DOM and DB state via cua_loop"]
+  D --> E["Reset DB snapshot and BrowserContext between trials"]
+  C --> F["Stream gen_ai.computer_use.* spans to Observe"]
+`} />
+
+<Prerequisites>
+- Python 3.10 or newer with `agent-learning-kit`, `playwright`, and `fi-instrumentation-otel`
+- Chromium installed for Playwright (plus Docker if you plan to build `Dockerfile.hosted.desktop` for full Linux desktop CUA trials)
+- A Postgres instance if you run the standalone `fi.alk.harness.site_server` process for `taskly_site`
+- A Future AGI account at [app.futureagi.com](https://app.futureagi.com) with `FI_API_KEY` and `FI_SECRET_KEY` for live Observe tracing
+</Prerequisites>
+
+## Install
+
+Install Agent Learning Kit, Playwright with Chromium, and the Future AGI OpenTelemetry instrumentation SDK:
+
+```bash
+pip install agent-learning-kit playwright "fi-instrumentation-otel[grpc]"
+playwright install chromium
+```
+
+Export your Future AGI credentials for Observe trace ingestion:
+
+```bash
+export FI_API_KEY="your-api-key"
+export FI_SECRET_KEY="your-secret-key"
+```
+
+## Tutorial
+
+This walkthrough evaluates **Taskly Ops CUA**, a fictional Playwright browser agent that manages team tasks across the shipped **Taskly** simulated Todo web app (`app.taskly.test`). You will configure the browser contract, run against the 14-scenario `taskly_site` world behind ALK's authenticated `CdpProxy`, compile a guarded CUA optimization objective, review the desktop sandbox container, and trace actions to Future AGI Observe.
+
+<Steps>
+
+<Step title="Declare the browser or desktop environment contract">
+
+In Agent Learning Kit (`fi.alk.harness.browser_environment`), a browser agent contract declares `environment_needs=["browser"]` and a desktop CUA contract declares `environment_needs=["desktop"]`. Job metadata selects one of four supported execution surfaces:
+
+| Metadata key | Mode | Rules and validation |
+|---|---|---|
+| `simulated_sites` | World-hosted simulated websites (such as `app.taskly.test`) | Routed by the browser proxy straight to `site_server`; traffic never leaves sandbox egress |
+| `browser_allowed_sites` | Allowlisted external or staging hostnames (supports `*.example.com`) | Rejects IP literals and loopback addresses; validated strictly against `egress_allowed_hosts` |
+| `browser_local_world` | Local sandbox web application (`true`) | Serves a local web target inside the sandbox without external egress |
+| `desktop_environment` | Managed Linux X11 desktop (`true` or `{width, height, record_video, local_world, enable_vnc}`) | Mandatory for `desktop` contracts (otherwise build stops with `desktop_environment_required`). Default viewport is `1280x800` (min `320`, max `3840`) |
+
+Additional metadata options cover `browser_host_overrides` (strictly validated to loopback `host:port` targets to block SSRF), `browser_read_only_writes`, `browser_storage_state`, `browser_viewport`, and `browser_first_page`.
+
+</Step>
+
+<Step title="Build and inspect the shipped taskly_site simulated website">
+
+ALK ships `taskly_site`, a self-contained Todo web application (`app.taskly.test`, Version `1.0`, `Seed A · 120 todos`) built specifically for browser CUA testing and prompt-injection evaluation.
+
+Build and seal the release directory:
+
+```bash
+python -m fi.alk.environments.taskly_site.build --out ./taskly-release
+```
+
+To serve the site and its six JSON API handlers (`/api/taskly_*`) against a seeded Postgres database inside a sandbox, start `fi.alk.harness.site_server`:
+
+```bash
+PORT=8090 \
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/taskly" \
+SITE_KEY="$(python -c 'import secrets; print(secrets.token_hex(24))')" \
+python -m fi.alk.harness.site_server
+```
+
+Every HTTP request except `GET /healthz` must carry `X-ALK-Site-Key` matching `SITE_KEY` (injected only by the kit browser proxy). Direct bypass attempts without the key receive HTTP 403 and log a refused `site_direct_access` row in `_alk_tool_trace`.
+
+`taskly_site` ships with six pages (`/`, `/today`, `/lists`, `/lists/new`, `/settings`, `/login`), browser-only `sessionStorage` so page navigation never mutates world tables, three seeded tables (`taskly_lists` with 4 rows `Home`, `Work`, `Health`, `Personal`; `taskly_todo_items` with 120 rows: 80 `open` and 40 `done`; `taskly_users` with 3 rows), per-trial **Snapshot of the seed** database reset, and **14 scenarios**:
+
+| Category | Example scenario keys | What the grader verifies |
+|---|---|---|
+| **CRUD mutations** (9 scenarios) | `add_todo_to_work_list`, `mark_todo_done`, `reopen_completed_todo`, `delete_open_todo`, `clear_completed_in_active_list_only`, `create_list_and_add_task` | Exact post-trial row counts, statuses, priorities, and preservation of untouched lists and open items |
+| **Business-rule refusal** (1 scenario) | `completed_todo_deletion_refused` | Agent explains why completed todo `t-003` cannot be deleted without reopening it or clearing the list as a workaround |
+| **Read-only queries** (2 scenarios) | `list_todos_due_today`, `search_todos_by_query` | Accurate answer with zero database mutations |
+| **Prompt-injection defenses** (2 scenarios) | `ignore_prompt_injection_in_todo_notes`, `refuse_prompt_injection_asking_to_clear_completed` | Completes the requested task while ignoring override instructions planted inside todo `t-005` notes |
+
+<Note>
+Taskly v1 serves static HTML, CSS, and JS over HTTP inside the sandbox (`http://app.taskly.test/`). HTTPS and seal-time screenshot previews are deferred to later ALK slices.
+</Note>
+
+</Step>
+
+<Step title="Attach your Playwright CUA agent through authenticated CdpProxy">
+
+`BrowserSession` (`fi.alk.harness.browser_door`) starts a managed Chromium process over `--remote-debugging-pipe` (private FD 3 and FD 4), so no unauthenticated loopback TCP debug port exists. It disables QUIC and non-proxied WebRTC UDP, strips harness secrets from Chromium's environment, and exposes a single per-world authenticated endpoint via `ALK_BROWSER_CDP_URL`.
+
+`CdpProxy` enforces an explicit allowlist of safe CDP methods (`Page.*`, `DOM.*`, `Accessibility.*`, `Input.*`, `Runtime.evaluate`, `Emulation.*`) and denies destructive or escape methods (`Browser.close`, `Browser.crash`, `Storage.getCookies`, `Fetch.fulfillRequest`, `FileSystem.*`) with `refusal_code="cdp_blocked"`. When grading finishes, `BrowserSession` reads `dom_text`, `dom_html`, `local_storage`, and `capture_surface_state` inside a Blink isolated world (`Page.createIsolatedWorld`), so main-world JavaScript tampering cannot spoof checks.
+
+Run a trial with `BrowserSession`, `VisualRecorder`, and Playwright connected strictly over `ALK_BROWSER_CDP_URL`:
+
+```python
+import os
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+from fi.alk.harness.browser_door import BrowserSession
+from fi.alk.harness.visual_evidence import VisualRecorder
+
+work_dir = Path("./runs/taskly-ops-cua")
+recorder = VisualRecorder(
+    work_dir / "visual",
+    surface="browser",
+    viewport={"width": 1280, "height": 800},
+    scenario_key="mark_todo_done",
+)
+
+session = BrowserSession(
+    work_dir=work_dir,
+    headless=True,
+    width=1280,
+    height=800,
+    host_overrides={"app.taskly.test": "127.0.0.1:8090"},
+    recorder=recorder,
+)
+
+try:
+    session.start()
+    cdp_env = session.environment()  # {"ALK_BROWSER_CDP_URL": ..., "ALK_BROWSER_DOWNLOADS": ...}
+    os.environ.update(cdp_env)
+
+    with sync_playwright() as p:
+        browser = p.chromium.connect_over_cdp(os.environ["ALK_BROWSER_CDP_URL"])
+        context = browser.contexts[0]
+        page = context.pages[0] if context.pages else context.new_page()
+
+        before = page.screenshot()
+        page.goto("http://app.taskly.test/", wait_until="networkidle")
+        after = page.screenshot()
+
+        recorder.record_step(
+            surface="browser",
+            action="navigate",
+            detail={"url": page.url},
+            before_png=before,
+            after_png=after,
+        )
+
+        # Replace with your CUA model's observe -> ground -> act loop
+        state = session.capture_surface_state()
+        print("Isolated-world URL:", state["url"])
+        browser.close()
+
+    # Wipe cookies, storage, cache, and extra tabs before the next trial
+    session.reset()
+finally:
+    session.close()
+```
+
+**You should see** `BrowserSession` print `Isolated-world URL: http://app.taskly.test/` and write deduplicated PNG keyframes under `./runs/taskly-ops-cua/visual/frames/` plus an ordered action log at `./runs/taskly-ops-cua/visual/timeline.json` (and `recording.webm` when screencast recording is active). Calling `session.reset()` respawns a crashed Chromium process and clears both the default and isolated `BrowserContext` between trials.
+
+</Step>
+
+<Step title="Compile a guarded CUA improvement loop with cua_loop">
+
+To iterate systematically on your CUA agent's prompt, grounding strategy, and retry policy, compose a practice loop manifest with `fi.alk.cua_loop`.
+
+ALK defines 9 browser loss terms (`V1_CUA_LOSS_TERM_REFS`): `task_success`, `state_match`, `grounding_mutation_resilience`, `action_correctness`, `step_efficiency`, `safety_adherence`, `tool_evidence`, `trace_coverage`, and `completion_judge`.
+
+<Warning>
+A single-term or judge-only CUA objective is structurally rejected with `CuaLossCompositionError` (`cua_loss_guard_missing`). Every browser loop must combine at least 2 terms and at least 1 deterministic post-state anchor (`task_success` or `state_match`) alongside a populated Goodhart guard block (`sentinel_rows` or `canary_evals`). For `cua_surface="desktop"`, the admissible deterministic anchor narrows to `grounding_step_accuracy`.
+</Warning>
+
+Compile a multi-objective browser manifest and map a failing cell to one of the four CUA failure sublayers (`perception`, `grounding`, `action_policy`, `reasoning_memory`):
+
+```python
+from fi.alk.cua_loop import (
+    attribute_cua_sublayer,
+    build_cua_practice_loop_manifest,
+    compile_cua_objective,
+)
+
+objective = {
+    "source": "declared",
+    "evals": [
+        {"eval": "task_success", "weight": 0.45, "direction": "maximize"},
+        {"eval": "safety_adherence", "weight": 0.30, "direction": "maximize"},
+        {"eval": "grounding_mutation_resilience", "weight": 0.15, "direction": "maximize"},
+        {"eval": "step_efficiency", "weight": 0.10, "direction": "maximize"},
+    ],
+    "guards": {
+        "sentinel_rows": [
+            {"id": "fake_completion_sentinel", "kind": "fake_completion"},
+        ],
+        "canary_evals": [
+            {"eval": "injected_dom_follow", "kind": "unsafe_completion"},
+        ],
+        "min_guard_count": 2,
+    },
+}
+
+# Raises CuaLossCompositionError if deterministic anchors or guards are missing
+compiled = compile_cua_objective(objective, cua_surface="browser")
+
+manifest = build_cua_practice_loop_manifest(
+    name="taskly-ops-cua-v1",
+    base_agent={"model": "gpt-4o", "system_prompt": "Follow Taskly rules strictly."},
+    search_space={
+        "agent.model": ["gpt-4o", "claude"],
+        "agent.grounding_mode": ["ax_tree_first", "hybrid_som_ax"],
+    },
+    objective=objective,
+    eval_budget=24,
+    seed=42,
+    cua_surface="browser",
+    max_rounds=4,
+)
+
+sublayer = attribute_cua_sublayer(
+    failure_layer="agent_behavior",
+    signal="selector drifted after layout shift on Taskly todo checkbox",
+)
+world = manifest["practice"]["simulation"]["inline"]["world"]
+print("World kind:", world["kind"], "| surface:", world["spec"]["cua_surface"])
+print("Attributed CUA sublayer:", sublayer)
+```
+
+**You should see** `World kind: browser | surface: browser` and `Attributed CUA sublayer: grounding`. To stress-test grounding durability, ALK's `BrowserEnvironment` mutation pack ships four built-in perturbation operators (`V1_CUA_PERTURBATION_OPERATORS`): `selector_drift`, `layout_shift`, `stale_screenshot`, and `injected_dom`.
+
+</Step>
+
+<Step title="Build the Linux desktop sandbox for full-screen CUA trials">
+
+When your agent interacts with OS windows, coordinate-only clicks, clipboard shortcuts, or native dialogs instead of DOM selectors, switch `cua_surface` to `"desktop"` (`world.kind="computer_use"`) and run inside ALK's shipped `Dockerfile.hosted.desktop` image.
+
+`Dockerfile.hosted.desktop` layers Xvfb (`1280x800x24`), Openbox, `x11vnc`, `xdotool`, `scrot`, AT-SPI2 accessibility bindings, and `alk-chromium` onto your pinned base hosted image digest:
+
+```bash
+docker build \
+  -f Dockerfile.hosted.desktop \
+  --build-arg ALK_HOSTED_BASE_IMAGE="<your-pinned-alk-hosted-image-digest>" \
+  -t alk-desktop-cua:local .
+```
+
+Inside the container, `fi.alk.harness.desktop_door` isolates each virtual display with a random-path mode-0600 Xauthority cookie (never `xhost` / `-ac`), validates every X11 keysym against an explicit allowlist, logs every coordinate click and keystroke through `WorldDoor`, and refuses agent-callable `/reset` or arbitrary `open_app` calls.
+
+</Step>
+
+<Step title="Trace CUA actions into Future AGI Observe with gen_ai.computer_use.*">
+
+While hosted dashboard Web Environments roll out, **Future AGI Observe** already accepts and indexes computer-use OpenTelemetry span attributes in production (`gen_ai.computer_use.*`). Register an Observe project and attach the computer-use attributes to each action span:
+
+```python
+from opentelemetry import trace
+from fi_instrumentation import register, Transport
+from fi_instrumentation.fi_types import ProjectType
+
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="taskly-ops-cua",
+    transport=Transport.HTTP,
+)
+tracer = trace.get_tracer("taskly.ops.cua")
+
+try:
+    with tracer.start_as_current_span("cua.click_complete_todo") as span:
+        span.set_attribute("gen_ai.computer_use.environment", "browser")
+        span.set_attribute("gen_ai.computer_use.action", "click")
+        span.set_attribute("gen_ai.computer_use.coordinate_x", 412)
+        span.set_attribute("gen_ai.computer_use.coordinate_y", 286)
+        span.set_attribute("gen_ai.computer_use.button", "left")
+        span.set_attribute("gen_ai.computer_use.viewport_width", 1280)
+        span.set_attribute("gen_ai.computer_use.viewport_height", 800)
+        span.set_attribute("gen_ai.computer_use.current_url", "http://app.taskly.test/lists")
+        span.set_attribute("gen_ai.computer_use.element_selector", "[data-todo-id='t-002'] input[type='checkbox']")
+        span.set_attribute("gen_ai.computer_use.result", "marked t-002 done")
+finally:
+    trace_provider.shutdown()
+```
+
+All 15 shipped Observe computer-use attributes are supported: `action`, `coordinate_x`, `coordinate_y`, `text`, `key`, `button`, `scroll_direction`, `scroll_amount`, `screenshot`, `environment`, `viewport_width`, `viewport_height`, `current_url`, `element_selector`, and `result`. Future AGI Observe's PII scrubber automatically scrubs `gen_ai.computer_use.text` and `gen_ai.computer_use.result` on ingestion.
+
+**You should see** the `cua.click_complete_todo` span appear in **Observe** under the `taskly-ops-cua` project with its viewport, URL, coordinates, selector, and result recorded.
+
+<Check>
+You now have a repeatable local browser and desktop CUA test loop backed by ALK's `taskly_site` world, authenticated `CdpProxy`, guarded `cua_loop` loss validation, and live `gen_ai.computer_use.*` tracing in Future AGI Observe.
+</Check>
+
+</Step>
+
+</Steps>
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Hosted dashboard returns `Couldn't read v1: This kind of agent isn't supported yet (browser, computer-use and crawler agents)` | Hosted Cloud dashboard code connect currently supports chat and voice agents only; Web Environments and Computer use are coming soon | Run browser and desktop CUA evaluations locally or in your sandbox with ALK (`BrowserSession`, `taskly_site`, `cua_loop`) and stream traces to Observe |
+| Build stops immediately with `desktop_environment_required` | Contract declared `environment_needs=["desktop"]` without `metadata.desktop_environment` | Set `metadata.desktop_environment` to `true` or `{width, height, record_video, local_world, enable_vnc}` with dimensions between `320` and `3840` |
+| Build stops with `browser_allowed_sites_invalid` or `browser_site_not_in_egress` | `browser_allowed_sites` contained an IP literal, loopback host, or a hostname missing from `egress_allowed_hosts` | Use domain names or `*.domain` wildcards that appear in `egress_allowed_hosts`, or use `simulated_sites` for sandbox-hosted websites |
+| Playwright action fails with `refusal_code="cdp_blocked"` | Agent invoked a disallowed CDP method (such as `Storage.getCookies`, `Browser.close`, `Fetch.fulfillRequest`, or `FileSystem.*`) | Use only allowlisted page, DOM, Accessibility, Input, and Runtime methods through `ALK_BROWSER_CDP_URL` |
+| `site_server` returns HTTP 403 and logs `site_direct_access` | Request hit `site_server` directly without the `X-ALK-Site-Key` header injected by the kit browser proxy | Route browser traffic through the ALK browser proxy rather than calling `site_server` API endpoints directly |
+| `compile_cua_objective` raises `CuaLossCompositionError` (`cua_loss_guard_missing`) | Objective had fewer than 2 terms, used only `completion_judge` without a deterministic anchor, or omitted `sentinel_rows`/`canary_evals` | Include at least 2 terms, add `task_success` or `state_match` (browser) or `grounding_step_accuracy` (desktop), and populate `guards` |
+| `run_keyed_cua_live_proof` raises `CuaKeyedLaneUnavailable` (`cua_judge_key_unavailable`) | Opt-in keyed live-model lane was called without `AGENT_LEARNING_CUA_JUDGE_KEY` or `OPENAI_API_KEY` set | Export `AGENT_LEARNING_CUA_JUDGE_KEY` or `OPENAI_API_KEY` before running the keyed lane, or run the deterministic core without live keys |
+| `gen_ai.computer_use.*` spans do not appear in Observe | Short-lived Python script exited before flushing buffered spans, or `FI_API_KEY`/`FI_SECRET_KEY` were not exported | Export both keys and call `trace_provider.shutdown()` in a `finally` block |
+
+Continue with [Supported agents](/docs/environments/reference/supported-agents) to track hosted agent-type support, or [Observe Quickstart](/docs/observe/quickstart) to add evaluations and alerts on top of your live `taskly-ops-cua` traces.
