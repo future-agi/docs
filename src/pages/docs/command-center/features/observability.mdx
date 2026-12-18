@@ -39,11 +39,13 @@ These are not logged:
 - Realtime WebSocket sessions (`/v1/realtime`) and MCP tool calls
 - Calls made with internal service keys
 
-A logged request appears under **Agent Command Center > Logs** only after the gateway delivers it to the Future AGI app (the control plane) and the app matches it to an organization:
+A logged request appears under **Gateway > Request Logs** only after the gateway delivers it to the Future AGI app (the control plane) and the app matches it to an organization:
 
 - A self-hosted gateway sends entries only when `control_plane.url` is set. It batches them and sends every 5 seconds.
 - Entries are dropped, not retried forever: when the gateway's in-memory buffers are full, after more than 3 consecutive failed sends, or when the app rejects a batch with a `4xx` status, which it does when the gateway's `control_plane.webhook_secret` (or `AGENTCC_WEBHOOK_SECRET`) does not match the app's `AGENTCC_WEBHOOK_SECRET`.
 - The app stores an entry only under the organization of the API key that made the call. A call with a missing or unknown API key has no organization, so it does not appear.
+
+The **Provider** and **Model** filters suggest names from recent request logs. **Model** also lists configured models. You can enter a name that isn't suggested. Commas separate names, and the filters trim leading and trailing whitespace before matching.
 
 ### What each entry records
 
@@ -66,7 +68,7 @@ Prompt and response bodies are kept only when `logging.request_logging.include_b
 | Level | What's logged |
 |---|---|
 | `error` | Error-level diagnostics emitted by gateway components |
-| `warn` | Warning-level diagnostics emitted by gateway components |
+| `warn` | Warning-level diagnostics emitted by gateway components. Stream parsing warnings for OpenAI, Azure OpenAI, Anthropic, Cohere, and Gemini report `error_type` instead of the error message or raw event data. Anthropic citation decoding warnings and `translator stream error` warnings follow the same format. |
 | `info` | Informational diagnostics, including `request.trace` records for logged requests (default level) |
 | `debug` | Debug diagnostics; this does not enable request-log or OTel body capture |
 
@@ -83,35 +85,24 @@ logging:
 
 Use `x-agentcc-trace-id` to correlate requests with gateway log records. W3C trace parenting is separate and is configured with `otel.trace_propagation` on a self-hosted gateway.
 
-<Tabs items={["Agent Command Center SDK", "OpenAI SDK", "cURL"]}>
-
-<Tab title="Python (Agent Command Center SDK)">
-
-```python
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello"}],
-    trace_id="trace-from-my-app-abc123",
-    user_id="user-42",
-)
-
-print(response.agentcc.trace_id)    # trace-from-my-app-abc123
-print(response.agentcc.provider)    # openai
-print(response.agentcc.latency_ms)  # 342
-print(response.agentcc.cost)        # 0.00015
-```
-
-</Tab>
+<Tabs items={["Python (OpenAI SDK)", "cURL"]}>
 
 <Tab title="Python (OpenAI SDK)">
 
 ```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://gateway.futureagi.com/v1",
+    api_key="sk-agentcc-your-key",
+)
+
 raw = client.chat.completions.with_raw_response.create(
     model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello"}],
+    messages=[{"role": "user", "content": "What is the capital of France?"}],
     extra_headers={
         "x-agentcc-trace-id": "trace-from-my-app-abc123",
-        "x-agentcc-user-id": "user-42",
+        "x-agentcc-metadata": '{"user_id":"user-42"}',
     },
 )
 print(raw.headers.get("x-agentcc-trace-id"))
@@ -126,9 +117,9 @@ print(raw.headers.get("x-agentcc-cost"))
 curl -i https://gateway.futureagi.com/v1/chat/completions \
   -H "Authorization: Bearer sk-agentcc-your-key" \
   -H "x-agentcc-trace-id: trace-from-my-app-abc123" \
-  -H "x-agentcc-user-id: user-42" \
+  -H 'x-agentcc-metadata: {"user_id":"user-42"}' \
   -H "Content-Type: application/json" \
-  -d '{"model": "gpt-4o", "messages": [{"role": "user", "content": "Hello"}]}'
+  -d '{"model": "gpt-4o", "messages": [{"role": "user", "content": "What is the capital of France?"}]}'
 # Look for x-agentcc-trace-id in response headers
 ```
 
@@ -203,9 +194,10 @@ otel:
   headers:
     X-Api-Key: "${AGENTCC_OTEL_API_KEY}"
     X-Secret-Key: "${AGENTCC_OTEL_SECRET_KEY}"
+    X-Project-Name: "${FI_PROJECT_NAME}" # required: Observe project the spans land in (no shell default syntax)
   attributes:
-    project_name: "my-chatbot"        # Observe project the spans land in
-  include_bodies: false               # see step 4
+    project_name: "${FI_PROJECT_NAME}"   # also set as a resource attribute
+  include_bodies: false                  # see step 4
   trace_propagation: false            # see step 5
 ```
 
@@ -226,7 +218,7 @@ otel:
 
    Don't reuse the names `FI_API_KEY` and `FI_SECRET_KEY`. Every service in the install reads `.env`, and the API and the simulation runner read those two names too, so they'd start using your key.
 
-3. **Project.** Spans land in the Observe project named by the `project_name` resource attribute, in the workspace the API key belongs to. If no project has that name yet, it's created on the first export. Pick a name no other project in that workspace uses: projects are matched by name, so an existing project with that name gets the spans. Without a `project_name`, the collector refuses the export.
+3. **Project.** Set `FI_PROJECT_NAME` in the gateway environment (plain `${FI_PROJECT_NAME}` — `os.ExpandEnv` does not support `${VAR:-default}` shell-default syntax; alternatively use a literal project name string). Spans land in the Observe project named by the `X-Project-Name` request header or the `project_name` resource attribute, in the workspace the API key belongs to. If no project has that name yet, it's created on the first export. Pick a name no other project in that workspace uses: projects are matched by name, so an existing project with that name gets the spans. Without `X-Project-Name` or `project_name`, the collector refuses the export with HTTP `400`.
 
 4. **Prompt and completion bodies.** `include_bodies` is off by default, so spans carry metrics and metadata but no message content. Turning it on sends prompts and completions to Observe, redacted with your organization's privacy settings, the same way the request log is. The request log has its own switch, `logging.request_logging.include_bodies`.
 
@@ -309,16 +301,25 @@ scrape_configs:
 Group related requests into sessions for conversation-level analytics. Set `x-agentcc-session-id` on each request in a conversation:
 
 ```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://gateway.futureagi.com/v1",
+    api_key="sk-agentcc-your-key",
+)
+
 session_id = "user-123-conversation-456"
 messages = []
 
-# Each turn in the conversation shares the same session_id
+# Each turn in the conversation shares the same x-agentcc-session-id header
 messages.append({"role": "user", "content": "What's the capital of France?"})
 response = client.chat.completions.create(
     model="gpt-4o",
     messages=messages,
-    session_id=session_id,
-    user_id="user-123",
+    extra_headers={
+        "x-agentcc-session-id": session_id,
+        "x-agentcc-metadata": '{"user_id":"user-123"}',
+    },
 )
 messages.append({"role": "assistant", "content": response.choices[0].message.content})
 
@@ -326,12 +327,14 @@ messages.append({"role": "user", "content": "What's its population?"})
 response = client.chat.completions.create(
     model="gpt-4o",
     messages=messages,
-    session_id=session_id,
-    user_id="user-123",
+    extra_headers={
+        "x-agentcc-session-id": session_id,
+        "x-agentcc-metadata": '{"user_id":"user-123"}',
+    },
 )
 ```
 
-Sessions appear in the dashboard under **Agent Command Center > Sessions** and show:
+Sessions appear in the dashboard under **Gateway > Sessions** and show:
 - Total requests in the session
 - Cumulative cost
 - Models and providers used
@@ -339,16 +342,63 @@ Sessions appear in the dashboard under **Agent Command Center > Sessions** and s
 
 ---
 
+## Privacy log redaction
+
+When prompt/response body capture is enabled (`logging.request_logging.include_bodies: true` or `otel.include_bodies: true`), configure the `privacy` block (in `config.yaml` or **Gateway > Settings > Org config > Security**) to redact sensitive content before logs or spans are written:
+
+```yaml
+privacy:
+  enabled: true
+  mode: patterns          # "full" (redact all bodies), "patterns" (regex redaction), or "none"
+  redact_patterns:
+    - name: internal-ticket
+      pattern: "PROJ-[0-9]{4,}"
+```
+
+In **Gateway > Settings > Org config**, open **Security** and use **Enable privacy mode** under **Privacy & PII Redaction**. Switching privacy mode off keeps the saved redaction patterns and mode. If you submit a full configuration with `POST /agentcc/org-configs/`, active masking requires Data Masking (`data_masking`). Without it, the API returns HTTP `402`. Masking counts as active if `privacy.enabled` is `true`, the redaction pattern list is non-empty, or the mode is a non-empty string other than `none` (case-insensitive). A `privacy.masking` key is not a supported gateway field: `privacy.masking.enabled: true` returns HTTP `402` without Data Masking and HTTP `400` with it.
+
+---
+
+## Audit log sinks
+
+To write structured audit events to `stdout`, enable audit logging in the gateway's `config.yaml`:
+
+```yaml
+audit:
+  enabled: true
+  buffer_size: 1024
+  min_severity: info      # info | warn | error | critical
+  categories: []          # empty = all categories
+  sinks:
+    - type: stdout
+```
+
+---
+
 ## Alerting
 
-Configure alerts to get notified about issues. See [Cost tracking > Budget alerts](/docs/command-center/features/cost-tracking#budget-alerts) for alert configuration.
+Configure gateway alerting rules under **Gateway > Settings > Org config > Alerting** and manage email notifications through `/agentcc/email-alerts/` with `X-Api-Key` and `X-Secret-Key` (see [Cost tracking > Budget and email alerts](/docs/command-center/features/cost-tracking#budget-and-email-alerts)).
 
-| Event | When it fires |
-|---|---|
-| Budget threshold crossed | Spend exceeds configured percentage |
-| Error rate spike | Error rate exceeds threshold over a time window |
-| Latency spike | P95 latency exceeds threshold |
-| Guardrail triggered | A guardrail blocks or flags a request |
+On a self-hosted gateway, `alerting` evaluates rolling-window rules over `error_count`, `request_count`, `cost_total`, `latency_avg`, and `tokens_total`, delivering to `webhook`, `slack`, or `log` channels:
+
+```yaml
+alerting:
+  enabled: true
+  channels:
+    - name: ops-slack
+      type: slack          # webhook | slack | log
+      url: "${SLACK_WEBHOOK_URL}"
+  rules:
+    - name: high-error-count
+      metric: error_count  # error_count | request_count | cost_total | latency_avg | tokens_total
+      condition: ">="      # >= | > | <= | < | ==
+      threshold: 25
+      window: 5m
+      cooldown: 15m
+      channels: [ops-slack]
+```
+
+An organization's webhook and Slack channel URLs follow the [guardrail and alert channel URL checks](/docs/command-center/features/self-hosted-models#private-and-local-provider-urls). When you save an enabled webhook or Slack channel, the API rejects loopback, link-local and cloud metadata DNS results. Private results require `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS=true` on the API. Slack URLs must use `hooks.slack.com`. At delivery, the gateway requires a matching `mcp.egress.private_allow` entry for private or loopback addresses and refuses link-local and cloud metadata addresses.
 
 ---
 

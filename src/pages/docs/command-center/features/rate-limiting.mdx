@@ -14,81 +14,45 @@ Rate limiting controls how many requests a key or org can make per minute. Budge
 - **Prevent abuse**: Cap RPM per key so one user can't monopolize gateway capacity
 - **Control spending**: Set monthly budgets per org so teams can't exceed their allocation
 - **Reseller billing**: Give each customer key a credit balance that auto-deducts per request
-- **Protect provider quotas**: Global RPM limits prevent hitting provider rate limits
+- **Protect provider quotas**: Organization-wide RPM limits cap the requests an organization's keys send together
 
 ---
 
 ## Rate limiting
 
-Agent Command Center supports rate limits at three levels: global, per-org, and per-key.
+Agent Command Center supports rate limits at three levels: gateway default, per-org, and per-key.
 
 | Level | Scope | How to set |
 |---|---|---|
-| **Global** | All requests to the gateway | `config.yaml` |
-| **Per-org** | All requests from one organization | Org config via admin API |
+| **Gateway default** | Default RPM for each API key, counted per key | `config.yaml` (`rate_limiting.global_rpm`) |
+| **Per-org** | An organization's keys, counted together (`global_rpm`, `global_tpm`) or as a default for each key (`per_key_rpm`) | Org config via admin API |
 | **Per-key** | Requests using a specific API key | Key config (RPM and TPM) |
 
-The most restrictive limit applies. If the global limit is 1000 RPM and a key's limit is 100 RPM, that key is capped at 100 RPM.
+For each key, one RPM limit applies: the key's own RPM setting takes precedence, followed by the organization's `per_key_rpm` on covered routes, then the gateway's `rate_limiting.global_rpm`. Organization-wide limits are separate counters shared by the organization's keys on covered routes, and are checked as well.
 
 ### Configuration
 
-<Tabs items={["Dashboard", "Python (Agent Command Center SDK)", "TypeScript (Agent Command Center SDK)"]}>
+<Tabs items={["Dashboard", "Org config API"]}>
 
 <Tab title="Dashboard">
 
-Go to **Agent Command Center > Rate Limits** in the Future AGI dashboard to set global and per-org limits.
-
-Per-key limits are set when creating or editing a key in **Settings > API Keys**.
+To set per-org rate limits, go to **Gateway > Settings > Org Config** in the Future AGI dashboard, click **Edit Config** (or **Create Custom Config**), open the **Rate Limiting** tab, and turn on **Enable per-org rate limiting**. Then set the per-key **RPM per Key** limit for your org.
 
 </Tab>
 
-<Tab title="Python (Agent Command Center SDK)">
+<Tab title="Org config API">
 
-```python
-from agentcc import AgentCC
+Send `POST /agentcc/org-configs/` with your `X-Api-Key` and `X-Secret-Key` headers (include all active sections you want to keep; see [Configuration](/docs/command-center/concepts/configuration#example-configuration)). Supported `rate_limiting` keys: `enabled`, `global_rpm`, `global_tpm`, `per_key_rpm`, `per_key_tpm`, `per_model_rpm`, `per_user_rpm`.
 
-client = AgentCC(
-    api_key="sk-agentcc-your-key",
-    base_url="https://gateway.futureagi.com",
-    control_plane_url="https://api.futureagi.com",
-)
-
-# Set per-org rate limits
-client.org_configs.create(
-    org_id="your-org-id",
-    config={
-        "rate_limiting": {
-            "enabled": True,
-            "rpm": 500,     # requests per minute for this org
-            "tpm": 100000,  # tokens per minute for this org
-        }
-    }
-)
-```
-
-</Tab>
-
-<Tab title="TypeScript (Agent Command Center SDK)">
-
-```typescript
-import { AgentCC } from "@futureagi/agentcc";
-
-const client = new AgentCC({
-    apiKey: "sk-agentcc-your-key",
-    baseUrl: "https://gateway.futureagi.com",
-    controlPlaneUrl: "https://api.futureagi.com",
-});
-
-await client.orgConfigs.create({
-    orgId: "your-org-id",
-    config: {
-        rate_limiting: {
-            enabled: true,
-            rpm: 500,
-            tpm: 100000,
-        },
-    },
-});
+```json
+{
+  "rate_limiting": {
+    "enabled": true,
+    "global_rpm": 500,
+    "global_tpm": 100000,
+    "per_key_rpm": 100
+  }
+}
 ```
 
 </Tab>
@@ -98,7 +62,7 @@ await client.orgConfigs.create({
 **Self-hosted config.yaml:**
 
 ```yaml
-# Global rate limit (all requests)
+# Default RPM per key
 rate_limiting:
   enabled: true
   global_rpm: 1000
@@ -114,29 +78,34 @@ auth:
 
 ### Response headers
 
-Every response includes rate limit headers:
+When the gateway evaluates a request-per-minute limit, the response can include these headers. They can be absent, for example when no RPM limit applies or an organization-wide limit refuses the request:
 
 | Header | Description |
 |---|---|
-| `X-Ratelimit-Limit-Requests` | Maximum requests allowed per minute |
-| `X-Ratelimit-Remaining-Requests` | Requests remaining in the current window |
-| `X-Ratelimit-Reset-Requests` | Unix timestamp when the window resets |
+| `x-ratelimit-limit-requests` | Maximum requests allowed per minute |
+| `x-ratelimit-remaining-requests` | Requests remaining in the current window |
+| `x-ratelimit-reset-requests` | Seconds until the window resets |
 
 ### Error response (429)
 
-When a rate limit is exceeded:
+On OpenAI-compatible endpoints, a gateway rate-limit refusal returns HTTP 429. `error.param` names the limiting setting, and `Retry-After` gives the delay in seconds. For example, a key's own RPM limit returns:
 
 ```json
 {
   "error": {
-    "type": "rate_limit_exceeded",
+    "type": "rate_limit_error",
     "code": "rate_limit_exceeded",
-    "message": "Rate limit exceeded. Please retry after the window resets."
+    "message": "Rate limit exceeded: this API key's own requests per minute (rate_limit_rpm = 100). Please retry after 42 seconds.",
+    "param": "rate_limit_rpm"
   }
 }
 ```
 
+A key's own TPM limit uses the code `token_rate_limit_exceeded` with `param` set to `rate_limit_tpm`.
+
 ### Retry logic
+
+Retry transient HTTP 429 responses: gateway rate limits (`rate_limit_exceeded`, `token_rate_limit_exceeded`), budget throttling (`budget_throttled`), and upstream provider rate limits (`provider_429`, `provider_rate_limit_error`, `provider_RESOURCE_EXHAUSTED`). Budget and quota refusals (`budget_exceeded`, `org_budget_exceeded`, `quota_exceeded`, `usage_paused`) also return HTTP 429, but waiting a few seconds does not clear them and they carry no `Retry-After`, so raise on those instead of backing off.
 
 <Tabs items={["Python (Agent Command Center SDK)", "Python (OpenAI SDK)", "cURL"]}>
 
@@ -151,6 +120,8 @@ client = AgentCC(
     base_url="https://gateway.futureagi.com",
 )
 
+NON_RETRYABLE_CODES = ("budget_exceeded", "org_budget_exceeded", "quota_exceeded", "usage_paused")
+
 def call_with_retry(max_retries=3):
     for attempt in range(max_retries):
         try:
@@ -158,9 +129,10 @@ def call_with_retry(max_retries=3):
                 model="gpt-4o",
                 messages=[{"role": "user", "content": "Hello"}],
             )
-        except RateLimitError:
-            if attempt < max_retries - 1:
-                time.sleep(2 ** attempt)  # 1s, 2s, 4s
+        except RateLimitError as e:
+            # Budget and quota 429s do not clear by waiting
+            if e.code not in NON_RETRYABLE_CODES and attempt < max_retries - 1:
+                time.sleep(2 ** attempt)  # 1s, 2s
                 continue
             raise
 
@@ -178,7 +150,10 @@ from openai import OpenAI, RateLimitError
 client = OpenAI(
     base_url="https://gateway.futureagi.com/v1",
     api_key="sk-agentcc-your-key",
+    max_retries=0,
 )
+
+NON_RETRYABLE_CODES = ("budget_exceeded", "org_budget_exceeded", "quota_exceeded", "usage_paused")
 
 def call_with_retry(max_retries=3):
     for attempt in range(max_retries):
@@ -187,8 +162,9 @@ def call_with_retry(max_retries=3):
                 model="gpt-4o",
                 messages=[{"role": "user", "content": "Hello"}],
             )
-        except RateLimitError:
-            if attempt < max_retries - 1:
+        except RateLimitError as e:
+            # Budget and quota 429s do not clear by waiting
+            if e.code not in NON_RETRYABLE_CODES and attempt < max_retries - 1:
                 time.sleep(2 ** attempt)
                 continue
             raise
@@ -220,83 +196,75 @@ curl -i -X POST https://gateway.futureagi.com/v1/chat/completions \
 
 ## Budgets
 
-Set spending limits per org, per key, per user, or per model. Budgets can be daily, weekly, monthly, or total.
+Set spending limits per org, team, user, key, tag, or model. Budgets can be `daily`, `weekly`, `monthly`, or `total`.
 
-| Setting | Description |
+| Setting (`config.yaml`) | Description |
 |---|---|
-| `period` | `daily`, `weekly`, `monthly`, or `total` |
-| `limit` | USD amount |
-| `action` | `block` (hard limit, reject requests) or `warn` (soft limit, log warning) |
+| `enabled` | Turn budget enforcement on or off |
+| `default_period` | Default reset period: `daily`, `weekly`, `monthly`, or `total` |
+| `warn_threshold` | Warning fraction between `0` and `1` (e.g., `0.8` = 80%) |
+| `org` / `teams` / `users` / `keys` / `tags` | Budget level entries with `limit` (USD), `period`, `hard` (boolean, defaults to `true`), and optional `per_model` map |
 
-<Tabs items={["Dashboard", "Python (Agent Command Center SDK)", "TypeScript (Agent Command Center SDK)"]}>
+<Tabs items={["Dashboard", "Org config API"]}>
 
 <Tab title="Dashboard">
 
-Go to **Agent Command Center > Budgets** in the Future AGI dashboard to set org-level budgets and alerts.
+Go to **Gateway > Budgets** (or **Gateway > Settings > Org Config > Budgets**) in the Future AGI dashboard to set org, team, user, key, and tag budgets.
 
 </Tab>
 
-<Tab title="Python (Agent Command Center SDK)">
+<Tab title="Org config API">
 
-```python
-client.org_configs.create(
-    org_id="your-org-id",
-    config={
-        "budgets": {
-            "enabled": True,
-            "org_budget": {
-                "period": "monthly",
-                "limit": 500.00,
-                "action": "block",
-            }
-        }
-    }
-)
+Send `POST /agentcc/org-configs/` with your `X-Api-Key` and `X-Secret-Key` headers (include all active sections you want to keep):
+
+```json
+{
+  "budgets": {
+    "enabled": true,
+    "default_period": "monthly",
+    "org_limit": 500.0,
+    "org_period": "monthly",
+    "hard_limit": true,
+    "warn_threshold": 0.8
+  }
+}
 ```
 
-</Tab>
+You can also define nested `teams`, `users`, `keys`, and `tags` objects with `{ "limit": 100.0, "period": "monthly", "hard": true, "per_model": { "gpt-4o": 50.0 } }`.
 
-<Tab title="TypeScript (Agent Command Center SDK)">
-
-```typescript
-await client.orgConfigs.create({
-    orgId: "your-org-id",
-    config: {
-        budgets: {
-            enabled: true,
-            org_budget: {
-                period: "monthly",
-                limit: 500.00,
-                action: "block",
-            },
-        },
-    },
-});
-```
+In the organization configuration API/SDK payload above, flat keys such as `org_limit`, `org_period`, and `hard_limit` apply to the organization's stored config. Setting `org_limit: 0` means no organization-wide spend cap (not zero allowed spend); `hard_limit` only controls enforcement when a positive cap is configured.
 
 </Tab>
 
 </Tabs>
 
-**Self-hosted config.yaml:**
+**Self-hosted `config.yaml` (gateway file format — uses nested `budgets.org.limit`, `period`, and `hard` keys rather than the flat org-config API fields above):**
 
 ```yaml
 budgets:
   enabled: true
-  org_budget:
-    period: monthly
+  default_period: monthly
+  warn_threshold: 0.8
+  org:
     limit: 500.00
-    action: block
+    period: monthly
+    hard: true
+    per_model:
+      gpt-4o: 250.00
 ```
 
-When a budget is exceeded with `action: block`, new requests return:
+A model fallback that has already reached a hard per-model budget limit is skipped. The gateway tries the next fallback, or returns the requested model's own error if no fallback is left.
+
+All organizations on the gateway share the budget set by `budgets.org` in `config.yaml`. On restart, if the control plane provides spend for the budget's current period, the gateway restores the combined total and the total for each model.
+
+When a hard budget blocks a billable request, the gateway returns HTTP `429` with `error.type` set to `insufficient_quota`. The `error.code` is `budget_exceeded` for a budget set in `config.yaml` and `org_budget_exceeded` for a per-organization budget. For the $500 monthly `budgets.org` limit above, the Chat Completions response includes these fields:
 
 ```json
 {
   "error": {
-    "type": "budget_exceeded",
-    "code": "rate_limit_exceeded",
-    "message": "Organization monthly budget of $500.00 exceeded"
+    "type": "insufficient_quota",
+    "code": "budget_exceeded",
+    "refusal": { "code": "GATEWAY_BUDGET_EXHAUSTED" }
   }
 }
 ```
@@ -307,20 +275,18 @@ When a budget is exceeded with `action: block`, new requests return:
 
 Managed keys have a USD credit balance that auto-deducts the cost of each request. When credits run out, requests are blocked.
 
-**Create a managed key with credits:**
+**Create a managed key with credits:** on a standalone self-hosted gateway, set `key_type: managed` and `credit_balance` on the key's `auth.keys` entry in `config.yaml`. `POST /-/keys` does not accept these fields, and a gateway synced with the Future AGI control plane refuses `config.yaml` keys other than `internal` ones.
 
-```bash
-curl -X POST https://gateway.futureagi.com/-/keys \
-  -H "Authorization: Bearer your-admin-token" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "customer-key",
-    "key_type": "managed",
-    "credit_balance": 25.00
-  }'
+```yaml
+auth:
+  keys:
+    - name: "customer-key"
+      key: "sk-agentcc-..."
+      key_type: managed
+      credit_balance: 25.00
 ```
 
-**Add more credits:**
+**Add credits to an existing managed key** (this updates the balance that gateway holds):
 
 ```bash
 curl -X POST "https://gateway.futureagi.com/-/keys/key_123/credits" \
@@ -329,7 +295,23 @@ curl -X POST "https://gateway.futureagi.com/-/keys/key_123/credits" \
   -d '{"amount": 50.00}'
 ```
 
-The remaining balance is returned in the `x-agentcc-credits-remaining` response header on every request made with a managed key.
+Responses for managed keys include two credit headers:
+
+- `x-agentcc-credits-used`: USD deducted for the request
+- `x-agentcc-credits-remaining`: Remaining USD credit balance
+
+When a managed key's credit balance reaches zero, requests are blocked before calling the provider with HTTP `402 Payment Required`:
+
+```json
+{
+  "error": {
+    "type": "insufficient_credits",
+    "code": "payment_required",
+    "message": "Insufficient credits. Current balance: $0.0000. Top up to continue.",
+    "param": null
+  }
+}
+```
 
 ---
 

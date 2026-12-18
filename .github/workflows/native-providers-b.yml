@@ -1,0 +1,94 @@
+name: Native provider pages (watsonx.ai, SageMaker, Writer, Transformers, Bedrock Go)
+
+on:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - 'src/pages/docs/integrations/providers/watsonx.mdx'
+      - 'src/pages/docs/integrations/providers/sagemaker.mdx'
+      - 'src/pages/docs/integrations/providers/writer.mdx'
+      - 'src/pages/docs/integrations/providers/transformers.mdx'
+      - 'src/pages/docs/integrations/traceai/go/bedrock.mdx'
+      - 'examples/providers/watsonx/**'
+      - 'examples/providers/sagemaker/**'
+      - 'examples/providers/writer/**'
+      - 'examples/providers/transformers/**'
+      - 'examples/traceai/go-bedrock/**'
+      - '.github/workflows/native-providers-b.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  python-page:
+    name: ${{ matrix.provider }} page block (Python 3.12, loopback only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [watsonx, sagemaker, writer, transformers]
+    env:
+      PAGE: src/pages/docs/integrations/providers/${{ matrix.provider }}.mdx
+      EXAMPLE: examples/providers/${{ matrix.provider }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the CPU build of PyTorch
+        if: matrix.provider == 'transformers'
+        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Install with the exact command on the page
+        run: |
+          command="$(grep -m1 '^pip install ' "$PAGE")"
+          test -n "$command"
+          echo "$command"
+          sh -c "python -m $command"
+          python -m pip install 'pytest>=8,<10'
+          python -m pip check
+      - name: Download the page's model before the network is cut
+        if: matrix.provider == 'transformers'
+        env:
+          HF_HOME: ${{ runner.temp }}/hf
+        run: |
+          python -I -c "from huggingface_hub import snapshot_download; snapshot_download('HuggingFaceTB/SmolLM2-135M-Instruct', allow_patterns=['*.json', '*.safetensors', '*.txt'])"
+      - name: Run the page's Python block with loopback-only networking
+        run: |
+          sudo unshare --net env HF_HOME="$RUNNER_TEMP/hf" HF_HUB_OFFLINE=1 \
+            sh -c 'ip link set lo up; exec "$@"' sh \
+            "$(command -v python)" -I -m pytest -q -p no:cacheprovider \
+            --confcutdir="$EXAMPLE" "$EXAMPLE/test_page.py"
+
+  go-bedrock:
+    name: Bedrock Go program (go/bedrock v0.1.1, loopback only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - name: Build the page's program and its loopback test against the tagged module
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: |
+          WORK="$RUNNER_TEMP/go-bedrock"
+          mkdir -p "$WORK"
+          cp examples/traceai/go-bedrock/*.go "$WORK/"
+          cd "$WORK"
+          go mod init example.com/bedrock-go-example
+          go get github.com/future-agi/traceAI/go/bedrock@v0.1.1
+          go mod tidy
+          test "$(go list -m -f '{{.Version}}' github.com/future-agi/traceAI/go/bedrock)" = v0.1.1
+          go vet ./...
+          go build -o bedrock-go-example .
+          go test -c -o bedrock.test .
+      - name: Run the program against a Bedrock Runtime stand-in with loopback-only networking
+        run: |
+          cd "$RUNNER_TEMP/go-bedrock"
+          sudo unshare --net env BEDROCK_PAGE="$GITHUB_WORKSPACE/src/pages/docs/integrations/traceai/go/bedrock.mdx" \
+            sh -c 'ip link set lo up; exec "$@"' sh \
+            ./bedrock.test -test.v -test.count=1

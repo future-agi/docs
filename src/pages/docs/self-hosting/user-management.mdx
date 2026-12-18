@@ -5,10 +5,10 @@ description: "Create accounts, invite your team, reset passwords, understand sig
 
 ## In this page
 
-A self-hosted instance manages its own accounts. This page covers creating them from the installer, the command line or the UI, sending invites and password resets by email or without it, what happens after too many failed sign-ins, and single sign-on.
+A self-hosted instance manages its own accounts. This page covers creating them from the installer, the command line or the UI, sending invites and password resets by email or without it, what happens after too many failed sign-ins or two-factor attempts, the sign-up limits, and single sign-on.
 
 <TLDR>
-The installer creates the first account. After that, use `create_user`, sign-up in the UI, or team invites. Without email, an administrator resets passwords with `reset_password`. Ten failed sign-ins lock an email address for an hour, unless an administrator clears the lock.
+The installer can create the first account. On an open-source install, public sign-up closes by default once the first account exists. To add people after that, use `create_user` or send team invites. Without email, an administrator resets passwords with `reset_password`. Ten failed sign-ins for one email from one IP address block that email from that IP for an hour. A separate account-wide limit (30 failures by default) blocks sign-in from every IP for an hour. See [Sign-in lockout](#sign-in-lockout) for recovery options.
 </TLDR>
 
 ## Create accounts
@@ -35,8 +35,8 @@ The password must pass the sign-up rules: at least 8 characters, not a common pa
 
 Other ways to add people:
 
-- **Sign-up in the UI.** Anyone who can reach the instance can create an account on the sign-up page.
-- **Team invites.** Invite people from the app's settings. With [email](#email) set up, the invite is emailed. Without it, the invite dialog returns a link for each invitee to share yourself.
+- **Sign-up in the UI.** On an open-source install, the sign-up page creates the first account when the installer skipped it. Once an account exists, the API closes public sign-up by default and returns `SIGNUP_CLOSED`. When the sign-up page detects an active account, it sends signed-out visitors to sign-in.
+- **Team invites.** Invite people from the app's settings. With [email](#email) set up, the invite is emailed. On an open-source install, members who can manage users can copy an activation link from the **Invite link** column under **Settings → Members** and share it with a pending invitee who has not yet activated an account. The invite dialog opened from the workspace switcher also shows those links after it sends the invites. People with an active account do not need an activation link. On Enterprise Edition, activation links are sent only by email, so set up email before inviting people who do not have an account yet.
 - **Helm.** Set `bootstrap.admin.existingSecret` to a Secret with the keys `email`, `name` and `password`, and the bootstrap job creates the first account if no account with that email exists. See [Create the first account](/docs/self-hosting/helm#create-the-first-account).
 
 <Note>
@@ -45,13 +45,13 @@ An account made with `create_user` or on the sign-up page owns a new organizatio
 
 ## Email
 
-Email is optional. Without it, invites return a link for you to share, and **Forgot password** answers with the command an administrator runs on the host. To send invites and password resets, set up Mailgun as in [Email](/docs/self-hosting/configuration/environment#email) on the Environment variables page. On Helm, set `secrets.mailgunApiKey` and `config.email.mailgunSenderDomain`.
+Email is optional. Without it, an administrator resets passwords with `reset_password` on the host, and on an open-source install you can share activation links with pending invitees as described under **Team invites** above. Enterprise Edition delivers invitation activation links and reset links only by email. To send invites and password resets, set up Mailgun as in [Email](/docs/self-hosting/configuration/environment#email) on the Environment variables page. On Helm, set `secrets.mailgunApiKey` and `config.email.mailgunSenderDomain`.
 
 ## Reset a password
 
-With email set up, **Forgot password** on the sign-in page emails a reset link. It answers the same whether or not the address has an account.
+With email set up, **Forgot password** on the sign-in page emails a reset link to an active account that signs in with a password. A deactivated account, or one that belongs to an organization with SAML single sign-on enabled, gets no link. By default, the page shows the same message whether or not the address has an account. If a reset link you requested before an upgrade doesn't work, request another one. Resetting your password through the link signs you out on every device, even if you selected **Remember me**.
 
-Without email, **Forgot password** answers with the command an administrator runs on the host:
+Without email, an administrator resets a password with `reset_password` on the host. On an open-source install with `OSS_RETURN_PASSWORD_RESET_LINK` off (the default), **Forgot password** also answers with that command:
 
 ```bash
 docker compose exec app python manage.py reset_password --email you@example.com       # Standalone
@@ -69,46 +69,74 @@ printf '%s\n' "$PASSWORD" | docker compose exec -T app python manage.py reset_pa
 A deactivated account is active again, and browsers signed in without **Remember me** are signed out. A browser signed in with **Remember me** keeps its refresh token and uses it to get new access for up to 30 days after it signed in, until the account signs in again: each sign-in ends the refresh tokens of earlier ones. If you reset the password because the account may be compromised, end those sessions too:
 
 ```bash
-docker compose exec app python manage.py shell -c "from accounts.models.auth_token import AuthToken; AuthToken.objects.filter(user__email__iexact='you@example.com', auth_type='refresh', is_active=True).update(is_active=False)"
+docker compose exec -e NO_STARTUP_DB_MUTATIONS=false -e ALLOW_OPERATOR_SHELL=true app python manage.py shell -c "from accounts.models.auth_token import AuthToken; AuthToken.objects.filter(user__email__iexact='you@example.com', auth_type='refresh', is_active=True).update(is_active=False)"
 ```
 
-On Distributed, use `backend` in place of `app`.
+The two `-e` values open the Django shell for this one session; without them, `manage.py shell` is refused, whatever `ENV_TYPE` is set to. On Distributed, use `backend` in place of `app`. With the production overlay, also add its `--env-file` and `-f` flags, as in [Start Distributed with the production overlay](/docs/self-hosting/production/checklist#start-distributed-with-the-production-overlay):
+
+```bash
+docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+  exec -e NO_STARTUP_DB_MUTATIONS=false -e ALLOW_OPERATOR_SHELL=true backend python manage.py shell -c "from accounts.models.auth_token import AuthToken; AuthToken.objects.filter(user__email__iexact='you@example.com', auth_type='refresh', is_active=True).update(is_active=False)"
+```
 
 <Warning>
-`OSS_RETURN_PASSWORD_RESET_LINK=true` in `.env` makes **Forgot password** return the reset link in the browser, email or not. The endpoint takes no authentication, so anyone who can reach the instance can request a link for any address and take over that account. It defaults to `false`, and `./bin/install` warns while `.env` sets it. Turn it on only where reaching the instance already implies full trust, such as a laptop, and keep it off on anything internet-facing.
+On an open-source install, `OSS_RETURN_PASSWORD_RESET_LINK=true` in `.env` makes **Forgot password** return the reset link in the browser, email or not, for any active account that signs in with a password. The endpoint takes no authentication, so anyone who can reach the instance can request a link for such an account and take it over. It defaults to `false`, and `./bin/install` warns while `.env` sets it. Turn it on only where reaching the instance already implies full trust, such as a laptop, and keep it off on anything internet-facing.
 </Warning>
 
 ## Sign-in lockout
 
-After 10 failed sign-ins for one email address, including sign-ins to an address that has no account, that address is locked for 1 hour. After the tenth failure the sign-in page reads:
+A wrong password, or a sign-in to an email that has no account, counts toward both limits below. Each count expires after an hour without a new failure. A failed reCAPTCHA check counts toward neither:
+
+- **Per address and email.** The tenth failure for one email from one IP address blocks sign-in to that email from that address for 1 hour. This block does not affect other emails from the same address.
+- **Per account, from every address together.** When the failures reach `MAX_LOGIN_ATTEMPTS_PER_ACCOUNT` (30 by default, three times the per-address limit), sign-in to that email is blocked from every address for 1 hour, without checking the password.
+
+A sign-in with the correct password clears both counts. When a block starts, the sign-in page reads:
 
 ```text
 Account temporarily blocked due to too many failed attempts.
 ```
 
-Each sign-in during the lock shows the time left, rounded up to the minute:
+When the API reports time left on an existing block, the sign-in page rounds it up to the minute:
 
 ```text
 Account temporarily blocked. Please try again in N minutes.
 ```
 
-The API's own messages differ: its tenth failure answers `Too many failed login attempts. Account blocked for 1 hour.`, and it rounds the minutes down. The next successful sign-in resets the count.
+The API's own messages differ: the failure that starts a block answers `Too many failed login attempts. Account blocked for 1 hour.`, and it rounds the minutes down.
 
-`reset_password` does not clear the lock. To clear it sooner, delete the lock's two cache keys, with the address in lowercase:
+The account-wide sign-in block doesn't prevent a password reset. If you can't receive a reset link, wait for the block to expire. A password reset completed through its link, from the email or from the browser, lifts the account's block and the block on the address it was completed from. Resetting the password with the `reset_password` command does not lift a block. Otherwise, wait for the block to expire. On Standalone, restarting `app` also clears every block, because the Redis inside it keeps nothing on disk.
 
-```bash
-docker compose exec app python manage.py shell -c "from django.core.cache import cache; cache.delete_many(['user_blocked_you@example.com', 'login_attempts_you@example.com'])"
-```
+On an install with an Enterprise Edition license, account requests also have hourly budgets, 10 by default. There are four budgets for each IP address: sign-in and token refresh share one, and sign-up, reset-link requests and marketplace verification each have their own. Each route also has its own budget for each IP address and the email or token the request names. A successful sign-in, token refresh or marketplace verification gives its slot back; sign-ups and reset-link requests stay counted, and completing a reset through its link uses no slot. The budgets for each IP address apply when `AUTH_TRUSTED_PROXY_CIDRS` is set; list the proxy in front of the API so the API sees each client's address (see [Security & TLS](/docs/self-hosting/production/security-tls)). With it empty, only the budgets for an IP address and an email or token apply, using the connection address. Past a budget, the API answers `429` with `Too many authentication attempts.` and a `Retry-After` header.
 
-On Distributed, use `backend` in place of `app`. On Standalone, restarting `app` also clears every lock, because the Redis inside it keeps nothing on disk.
+Two-factor verification after the password step has separate limits per sign-in session and per account. See [Verification limits](/docs/admin-settings/profile-security#verification-limits). Completing a password reset through the link clears the account's verification attempts. The `reset_password` command does not. Otherwise, wait for the window to pass.
 
-On an open-source install the lock is per address only, so anyone who can reach the sign-in page can lock out any address they know, the administrator's included, and lock it again every hour. On an install with an Enterprise Edition license, each IP address is also limited to 10 sign-in and sign-up requests an hour.
-
-When Postgres or Redis is down, sign-in answers with a 503 and the message below. That failure does not count toward the lock. Check the services on the [first-run setup](/docs/self-hosting/configuration/launch-mode) screen at `/setup`.
+When Postgres or Redis fails while sign-in checks the account, the API answers `503` with the message below. That failure does not count toward a block. On an open-source install, request `GET /api/setup-checks/` from the API server, for example `curl -s http://localhost:8000/api/setup-checks/`. In `result.checks`, look for `Core application database` (Postgres) and `Cache and session store` (Redis). On Enterprise Edition, a Redis failure during the request-budget check can instead answer `503` with `Admission unavailable.`
 
 ```text
 Sign-in is temporarily unavailable. Please try again in a moment.
 ```
+
+## Two-factor verification limits
+
+For an account with [two-factor authentication](/docs/admin-settings/profile-security) on, each sign-in's verification step allows 5 attempts. Across all its sign-ins, an account also gets at most 15 verification attempts in 15 minutes and 50 in 24 hours, with an authenticator code, a recovery code or a passkey. Past the per-sign-in limit, the verification session ends and the user signs in again. Past an account limit, verification answers `Invalid or expired verification session.` until that window ends.
+
+Completing a password reset through a reset link (emailed, or returned in the browser with `OSS_RETURN_PASSWORD_RESET_LINK=true`) clears the account's counted verification attempts, so the user can verify again at once. A reset completed through the link also lifts the [account-wide sign-in block](#sign-in-lockout) and the block for that email on the IP address used for the reset. The `reset_password` command neither clears verification attempts nor lifts sign-in blocks.
+
+## Sign-up limits
+
+On an install with an Enterprise Edition license where `ENV_TYPE` is not `local`, sign-up is capped at 3 new accounts per client IP address and 5 per email domain. Twelve shared mail provider domains (`gmail.com`, `yahoo.com`, `outlook.com`, `hotmail.com`, `live.com`, `googlemail.com`, `icloud.com`, `me.com`, `proton.me`, `protonmail.com`, `aol.com` and `msn.com`) are capped at 500 each instead (`SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY`). Each cap counts over 24 hours from the first counted sign-up, and only sign-ups that create an account count. An open-source install, or any install with `ENV_TYPE=local` (the Compose default), is never capped.
+
+When a cap is reached, sign-up answers with a 403, creates no account, and returns one of these:
+
+| `error_code` | Message |
+|---|---|
+| `SIGNUP_IP_RATE_LIMITED` | `Too many accounts have been created from your network recently. Please try again later.` |
+| `SIGNUP_DOMAIN_RATE_LIMITED` | `Too many accounts have been created for your email domain recently. Please try again later.` |
+
+The per-IP cap counts an IPv6 address per /64 block, and an IPv4-mapped IPv6 address as its IPv4 address. A client IP in a private IPv4 range (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), a loopback, link-local or unspecified address, or one that cannot be read skips the per-IP cap, while the per-domain cap still applies. A private IPv6 address is counted per /64 like any other. If the API sees only the proxy's address, clients share the proxy's per-IP cap unless that address is in one of the skipped ranges above or cannot be read. The per-domain cap applies either way. Each skipped sign-up logs a `signup_ip_cap_skipped` warning with the reason `non_public_client_ip` or `unreadable_client_ip`.
+
+The caps are counted in Redis. When Redis is down, sign-up on an install with the caps answers with a 503 and the same `Sign-in is temporarily unavailable. Please try again in a moment.` message, and creates no account.
 
 ## Roles and permissions
 
@@ -126,7 +154,7 @@ With a license, set the provider's client ID and secret in `.env` and run `docke
 | GitHub | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`: a GitHub OAuth app | `auth.github` | `<API URL>/saml2_auth/github/callback/` |
 | Microsoft | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`: a multi-tenant Entra app registration | `auth.microsoft` | `<API URL>/saml2_auth/microsoft/callback/` |
 
-The app names Google's settings `AUTH0_*`. SAML is configured per organization in the app. Give your identity provider the ACS URL `<API URL>/saml2_auth/acs/` and the entity ID `https://<app host>`, which the app builds from `APP_URL`.
+The app names Google's settings `AUTH0_*`. SAML is configured per organization in the app. Give your identity provider the ACS URL and entity ID from your organization's SAML configuration, the values `acs_url` and `audience_url`. The ACS URL is `<API URL>/saml2_auth/acs/`. The entity ID uses the host and port from `APP_URL`, with `http://` when `ENV_TYPE` is `local` or `test` (`local` is the Compose default) and `https://` otherwise.
 
 ## Dive deeper
 
