@@ -1689,6 +1689,8 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'List Datasets', href: '/docs/api/datasets/list-datasets' },
               { title: 'Get Dataset Table', href: '/docs/api/datasets/get-dataset-table' },
+              { title: 'List Dataset Versions', href: '/docs/api/datasets/list-dataset-versions' },
+              { title: 'Get Dataset Version', href: '/docs/api/datasets/get-dataset-version' },
               { title: 'Download Dataset', href: '/docs/api/datasets/download-dataset' },
               { title: 'Create Dataset', href: '/docs/api/datasets/create-dataset' },
               { title: 'Create Empty Dataset', href: '/docs/api/datasets/create-empty-dataset' },
