@@ -425,6 +425,13 @@ test('Omega reference pages satisfy public reference hygiene, CLI/doctor/team/ev
 });
 
 test('connector, gateway client, how-to verification, and release wording hygiene rules hold', () => {
+  const gmailDoc = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/channels/gmail.mdx'), 'utf8');
+  assert.ok(gmailDoc.includes('../../../../packages/agent-server/dist/index.js'), 'gmail.mdx uses built-checkout agent-server import');
+  assert.ok(gmailDoc.includes('if (process.argv[1] === import.meta.filename) await main();'), 'gmail.mdx minimal example invokes main() when run directly');
+  assert.ok(gmailDoc.includes('gmail-channel.ts#L2-L38'), 'gmail.mdx code fence and source link span L2-L38');
+  assert.ok(gmailDoc.includes('lines 2–38 on GitHub'), 'gmail.mdx caption matches lines 2-38');
+  assert.doesNotMatch(gmailDoc, /gmail-channel\.ts#L2-L36|lines 2[–-]36 on GitHub/);
+
   const browserOpts = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/tools/browser-options.mdx'), 'utf8');
   assert.ok(browserOpts.includes('Array.of<Parameters<typeof browser.type>[0]>('), 'browser-options uses explicit overload helper type');
   assert.doesNotMatch(browserOpts, /for \(const input of \[\{ role: "textbox", text: "x" \}, \{ label: "Phone", text: "x" \}\]\)/);

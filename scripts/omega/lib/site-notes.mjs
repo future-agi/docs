@@ -415,6 +415,26 @@ const NOTES = [
     with:
       'import { mintServeToken, startAgentServer, type AgentServerOptions } from "../../../../packages/agent-server/dist/index.js"; // checkout-only: built from packages/agent-server (not published to npm in this release)'
   },
+  {
+    slug: 'integrations/channels/gmail',
+    replace: 'title="examples/docs/integrations/channels/gmail-channel.ts#L2-L36"',
+    with: 'title="examples/docs/integrations/channels/gmail-channel.ts#L2-L38"'
+  },
+  {
+    slug: 'integrations/channels/gmail',
+    replace: '    gmail: mailbox\n  });\n}\n```',
+    with: '    gmail: mailbox\n  });\n}\n\nif (process.argv[1] === import.meta.filename) await main();\n```'
+  },
+  {
+    slug: 'integrations/channels/gmail',
+    replace: 'Source: [lines 2–36 on GitHub](',
+    with: 'Source: [lines 2–38 on GitHub]('
+  },
+  {
+    slug: 'integrations/channels/gmail',
+    replace: '/examples/docs/integrations/channels/gmail-channel.ts#L2-L36)',
+    with: '/examples/docs/integrations/channels/gmail-channel.ts#L2-L38)'
+  },
   // FileMemoryStore default AES-256-GCM encryption & keyfile backup (optional once upstream handbook includes AES-256-GCM)
   {
     slug: 'reference/memory/00-quickstart',
