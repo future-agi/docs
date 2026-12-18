@@ -47,7 +47,8 @@ For the complete endpoint, header, and error tables, see [Endpoints overview](/d
 | `/v1/assistants/*` | OpenAI Assistants API |
 | `/v1/threads/*` | Threads, Runs, and Steps API |
 | `/v1/async/*` | Async inference job retrieval and deletion |
-| `/v1/scheduled/*` | Scheduled completions (`POST`, `GET`, `DELETE`) |
+| `/v1/batches/*` | Batch chat completions submitted with a gateway API key |
+| `/v1/scheduled/*` | Scheduled completions: not available (returns HTTP `501` `endpoint_not_configured`) |
 | `POST /mcp`, `GET /mcp` | Model Context Protocol gateway |
 | `POST /a2a`, `POST /v1/a2a`, `GET /v1/agents` | Agent-to-Agent (A2A) gateway |
 
@@ -58,9 +59,9 @@ For the complete endpoint, header, and error tables, see [Endpoints overview](/d
 | Header | Description |
 | --- | --- |
 | `x-agentcc-session-id` | Group requests into a logical session |
-| `x-agentcc-metadata` | Attach custom metadata as key=value pairs |
+| `x-agentcc-metadata` | Attach custom metadata as a JSON object, for example `{"team":"ml"}` |
 | `x-agentcc-trace-id` | Set a custom trace ID for distributed tracing |
-| `x-agentcc-cache-ttl` | Override cache TTL for this request (e.g. 5m, 1h) |
+| `x-agentcc-cache-ttl` | Override cache TTL for this request, in whole seconds or as a Go duration (e.g. 300, 5m, 1h) |
 | `x-agentcc-cache-force-refresh` | Bypass cache and fetch a fresh response (true/false) |
 | `Cache-Control: no-store` | Disable caching for this request entirely |
 
@@ -68,27 +69,27 @@ For the complete endpoint, header, and error tables, see [Endpoints overview](/d
 
 ## Response Headers
 
-### Always present
+### Common response headers
 
 | Header | Description |
 | --- | --- |
 | `X-AgentCC-Request-Id` | Unique request identifier for log correlation |
 | `X-AgentCC-Trace-Id` | Trace ID for distributed tracing |
-| `X-AgentCC-Latency-Ms` | Total latency including the provider call |
-| `X-AgentCC-Model-Used` | Actual model used (may differ from requested if routing redirected) |
-| `X-AgentCC-Provider` | Provider that served the request |
-| `X-AgentCC-Timeout-Ms` | Timeout applied to this request |
+| `X-AgentCC-Latency-Ms` | Elapsed time when the response headers are sent; on a stream, not the stream's full duration |
 
 ### Conditional
 
 | Header | Present when |
 | --- | --- |
+| `X-AgentCC-Provider` | The response includes routing data. Provider that served the request; may be absent on deferred submissions, model listings and early refusals |
+| `X-AgentCC-Model-Used` | The model is known when the headers are sent. Actual model used (may differ from requested if routing redirected) |
+| `X-AgentCC-Timeout-Ms` | A timeout was applied to the request; may be absent on deferred submissions and early refusals |
 | `X-AgentCC-Cost` | Model has pricing data (absent on cache hits) |
-| `X-AgentCC-Cache` | Caching is enabled. Value is `miss`, `hit`, or `skip` |
+| `X-AgentCC-Cache` | Caching is enabled. Value is a detailed status such as `miss`, `hit_exact`, `hit_semantic` or `skip`. `X-AgentCC-Cache-Status` groups these as `HIT`, `MISS` or `BYPASS` |
 | `X-AgentCC-Guardrail-Triggered` | A guardrail policy triggered. Value is `true` |
 | `X-AgentCC-Fallback-Used` | A provider fallback occurred. Value is `true` |
 | `X-AgentCC-Routing-Strategy` | The requested model has routing targets on the gateway. Value is the strategy name, e.g. `round-robin` |
-| `X-Ratelimit-Limit-Requests` | Rate limiting is enabled. Ceiling per minute |
+| `X-Ratelimit-Limit-Requests` | The gateway evaluates a request-per-minute limit. Ceiling per minute |
 | `X-Ratelimit-Remaining-Requests` | Requests remaining in current window |
 | `X-Ratelimit-Reset-Requests` | Seconds until the rate limit window resets |
 
@@ -115,29 +116,28 @@ A guardrail whose action is `block` returns 403 for a non-streamed request: pre-
 
 ### Budget exceeded (429)
 
-When your spending limit is reached, new requests are blocked until the next billing period (`code` is `"budget_exceeded"` for global budgets or `"org_budget_exceeded"` for organization budgets):
+When a hard spending budget blocks a billable request, the gateway returns HTTP `429`. The `error.code` is `budget_exceeded` for a global budget or `org_budget_exceeded` for an organization budget. Raise the limit. For a daily, weekly, or monthly budget, you can also wait for the next period, unless the request's estimated cost is larger than the whole limit. A `total` budget never resets. For a global budget, the Chat Completions response includes these fields:
 
 ```json
 {
   "error": {
-    "type": "rate_limit_error",
+    "type": "insufficient_quota",
     "code": "budget_exceeded",
-    "message": "Organization monthly budget of $100.00 exceeded",
-    "param": null
+    "refusal": { "code": "GATEWAY_BUDGET_EXHAUSTED" }
   }
 }
 ```
 
 ### Provider unavailable (502)
 
-When the selected provider returns an upstream error and no failover is configured (`code` is `"provider_<status>"`, for example `"provider_503"`):
+When the selected provider returns an upstream error and no failover is configured, the request can fail with HTTP `502`. The gateway can keep a well-formed provider error code, or use a code such as `provider_503`; a provider that rejects the credential returns `502` `provider_auth_failed`. Example (selected fields):
 
 ```json
 {
   "error": {
     "type": "upstream_error",
     "code": "provider_503",
-    "message": "Provider openai returned 503: Service Unavailable",
+    "message": "Provider \"openai\" returned HTTP 503: Service Unavailable",
     "param": null
   }
 }
@@ -146,6 +146,28 @@ When the selected provider returns an upstream error and no failover is configur
 <Tip>
 To avoid provider failures affecting your users, configure [routing with failover](/docs/command-center/features/routing) so Agent Command Center automatically retries with a backup provider. A backup the request is not allowed to use, such as a provider or model the API key cannot access, is skipped.
 </Tip>
+
+### Speech audio read failure (502, 504)
+
+For `POST /v1/audio/speech`, the gateway reads the whole audio stream the provider returns before it answers. If that read fails, the gateway returns:
+
+| Status | `type` | `code` | When |
+|---|---|---|---|
+| 504 | `gateway_timeout` | `gateway_timeout` | The read timed out |
+| 502 | `upstream_error` | `provider_502` | The read failed for another reason |
+
+If the request is canceled during the read, the gateway returns 500 with code `internal_error`. The error message doesn't include the underlying read error.
+
+```json
+{
+  "error": {
+    "type": "gateway_timeout",
+    "code": "gateway_timeout",
+    "message": "speech response read timed out",
+    "param": null
+  }
+}
+```
 
 ---
 
@@ -180,7 +202,7 @@ print(response.choices[0].message.content)
 ```
 
 ```typescript TypeScript
-import { AgentCC } from "@futureagi/agentcc";
+import { AgentCC } from "@agentcc/client";
 
 const client = new AgentCC({ apiKey: "sk-agentcc-...", baseUrl: "https://gateway.futureagi.com" });
 
