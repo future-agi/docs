@@ -1,3 +1,4 @@
+import './prismml-page.test.mjs';
 import './ragflow-page.test.mjs';
 import './auto-page.test.mjs';
 import './autogen-page.test.mjs';
