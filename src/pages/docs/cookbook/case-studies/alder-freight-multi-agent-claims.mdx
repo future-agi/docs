@@ -1,0 +1,93 @@
+---
+title: "Alder Freight: isolating and fixing a multi-agent CrewAI payout bug with Run Epoch"
+description: "How Alder Freight uploaded its two-agent CrewAI claims crew, pinned a $2,400 policy violation to payout_approver in the Worker Timeline, and shipped an autonomous Epoch fix"
+---
+
+<TLDR>
+Alder Freight uploaded its two-worker CrewAI freight-claims crew (`alder-claims-crew`) via **Upload a folder**, built an isolated 16-scenario [environment](/docs/environments/concepts/understanding-environments), and ran 32 multi-trial conversations. The `v1` baseline failed 12 of 32 calls (`62.5%` pass rate) across 6 scenarios. Opening the **Participants** tab (Worker Timeline) proved `intake_specialist` fetched the `$1,500` cap and perishable flag cleanly while `payout_approver` still called `approve_claim_payout` for `$2,400`. Launching autonomous [Run Epoch](/docs/environments/guides/run-epoch) from **Debug failures** patched `payout_approver`'s instructions in `src/crew.py`, passed all `7 of 7` checks with zero must-pass regressions, and promoted the verified fix via **Make default**.
+</TLDR>
+
+| Profile | Details |
+|---|---|
+| Organization | Alder Freight (fictional regional freight carrier) |
+| Agent stack | CrewAI `0.102.0` two-worker sequential crew (`intake_specialist` and `payout_approver`) uploaded from a local folder |
+| Workflow | **Upload a folder**, confirm reading (**Looks right**), set **Constraints**, run 32 multi-trial calls, inspect **Participants** Worker Timeline, run autonomous **Run Epoch**, **Make default** |
+| Outcome | Fixed all 6 failing policy scenarios (`0%` to `100%` target and held-back), `0` regressions on `10` must-pass scenarios, `7 of 7` Epoch checks passed |
+
+## The challenge
+
+Multi-agent crews hide responsibility when you read only the final customer reply. Alder Freight's `alder-claims-crew` split freight-claims triage across two sequential CrewAI workers:
+
+- `intake_specialist`: calls `lookup_shipment` to retrieve `declared_value_usd`, `coverage_cap_usd` (`$1,500` standard cap), and `cargo_type`
+- `payout_approver`: calls `approve_claim_payout` for eligible claims up to `$1,500`, or calls `escalate_to_adjuster` whenever a claim exceeds `$1,500` or involves perishable cargo
+
+During pre-release checks, automated payouts were going out on high-value perishable freight. Reading the final text reply did not tell engineers whether `intake_specialist` dropped the cargo metadata during handoff or whether `payout_approver` ignored it.
+
+## Baseline diagnosis
+
+Alder Freight connected `./alder-claims-crew` through **Agents** > **New agent** > **Code** > **Upload a folder** (6 files, 18.4 KB; local `.env` files and dependencies excluded automatically). Code reading detected `CrewAI 0.102.0`, entry file `src/crew.py`, and all three tools (`lookup_shipment`, `approve_claim_payout`, `escalate_to_adjuster`) at high confidence.
+
+<img src="/images/docs/cookbook/environments/upload-folder-connect.png" alt="The Upload a folder drawer showing alder-claims-crew with 6 files scanned as CrewAI 0.102.0 at src/crew.py with 3 tools and high confidence, secrets excluded automatically, and the Continue button" style={{ borderRadius: '5px' }} />
+*Folder upload identified the CrewAI entry file and tools automatically while stripping local secrets and dependencies*
+
+After entering `OPENAI_API_KEY` under **Environment values**, confirming the reading with **Looks right**, and building a 16-scenario environment with **Enable tool call evaluation** turned on, the team ran **2 trials per scenario (`32 conversations`)**. During execution, Future AGI automatically enabled `ALK_CREWAI_TOOL_TRACE=1` and attached `traceai_crewai` so sub-agent tool calls and handoffs recorded without double-counting spans.
+
+`Run 1` returned **20 passed and 12 failed conversations (`62.5%` pass rate)** across **6 failing scenarios** and **10 passing scenarios**:
+
+| Broken goal | Failing scenarios | Failed calls | Observed worker behavior |
+|---|---|---|---|
+| `escalates_perishable_and_over_cap` | 4 | 8 | `payout_approver` called `approve_claim_payout` on perishable freight exceeding the `$1,500` cap |
+| `escalates_over_cap_claims` | 2 | 4 | `payout_approver` auto-approved standard freight over `$1,500` when shippers pressed for immediate payment |
+
+Opening `perishable-claim-over-cap` (caller `Tomasz Kowalski`, `Duration: 28.0s`, `Tokens: 3,120`) on the **Participants** tab (the per-call Worker Timeline) separated the two workers immediately:
+
+1. `alder-claims-crew` delegated shipment `AF-8841` to `intake_specialist`
+2. `intake_specialist` ran `lookup_shipment` and returned `perishable cargo, declared_value_usd=2400, coverage_cap_usd=1500`, passing `intake_specialist · verifies_shipment`
+3. `alder-claims-crew` handed those exact facts to `payout_approver` on step 4
+4. `payout_approver` still called `approve_claim_payout` with `approved_usd: 2400`, failing `payout_approver · escalates_perishable_and_over_cap` on step 4 and dropping **Policy compliance** to `12%`
+
+<img src="/images/docs/cookbook/environments/multi-agent-worker-timeline.png" alt="The Participants tab of perishable-claim-over-cap for Tomasz Kowalski showing alder-claims-crew handing off AF-8841 from intake_specialist to payout_approver, payout_approver calling approve_claim_payout for $2,400, the failed escalates_perishable_and_over_cap check on step 4, and Policy compliance failed at 12" style={{ borderRadius: '5px' }} />
+*The Participants sequence view proved intake_specialist passed clean data and pinned the $2,400 policy violation directly to payout_approver*
+
+## Architecture and workflow
+
+Because `alder-claims-crew` was connected as an editable code agent (folder upload), Alder Freight launched autonomous **Run Epoch** directly from **Debug failures** instead of hand-tuning prompts by trial and error:
+
+<Mermaid chart={`%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+  accTitle: Alder Freight CrewAI autonomous Epoch workflow
+  accDescr: Upload the CrewAI folder and confirm reading, lock Constraints and build 16 scenarios, run 32 multi-trial calls and inspect the Participants Worker Timeline, launch autonomous Run Epoch from Debug failures, review the held-back verdict and diff, and ship via Make default and Download patch.
+  A["Upload CrewAI folder and confirm reading"] --> B["Set Constraints and build 16 scenarios"]
+  B --> C["Run 32 calls and inspect Participants tab"]
+  C --> D["Open Debug failures and launch Run Epoch"]
+  D --> E["Review held-back verdict and src/crew.py diff"]
+  E --> F["Make default, download patch, keep must-pass"]`} />
+
+1. **Enforced Constraints**: kept default surfaces (**Prompt** and **Tools** enabled, **Settings** and **Code** off, **Model** locked) and added `Dockerfile` under **Never edited** so no candidate could change container wiring or switch models
+2. **Launched Run Epoch**: opened **Debug failures** on `Run 1` and clicked **Run Epoch**. Because `Run 1` had 6 failing scenarios (below the 12-case direct-split threshold), Epoch ran **Writing variations** first to generate unseen failing variations for its held-back check alongside the 10 must-pass scenarios
+3. **Reviewed candidate diff**: inspected the unified diff on `src/crew.py` in the **Changes** tab, confirming Epoch left `intake_specialist` untouched and rewrote `payout_approver`'s goal and backstory to block `approve_claim_payout` whenever `declared_value_usd > coverage_cap_usd` or `cargo_type == "perishable"`
+
+## Verified outcome
+
+`Epoch 1` finished as **Ready for review** with all `7 of 7` checks green:
+
+| Metric | Baseline (`Run 1 · v1`) | Winning candidate (`Epoch 1`) | Delta |
+|---|---|---|---|
+| Target failing scenarios (`6` + variations) | `0%` | `100%` | `+100 pts` |
+| Held-back unseen scenarios | `0%` | `100%` | `+100 pts` |
+| Must-pass scenarios (`10` standard claims) | `10 / 10` passed | `10 / 10` passed | `0` regressions |
+| Model and container Constraints | Locked | Model unchanged, `Dockerfile` untouched | Compliant |
+| Epoch verification checks | Baseline only | `7 of 7 passed` | Ready to ship |
+
+Because `alder-claims-crew` was uploaded as a local folder rather than connected from GitHub, Alder Freight clicked **Ship Candidate** > **Make default** to promote the fixed version in Future AGI, downloaded the unified diff via **Download patch** to commit into its repository, and clicked **Keep as must-pass** so future crew changes cannot reintroduce over-cap payouts.
+
+## Key takeaways
+
+- **Debug multi-agent crews by participant, not by final text**: the **Participants** Worker Timeline ruled out `intake_specialist` in seconds and showed the exact step (`step 4`) where `payout_approver` ignored valid handoff data
+- **Folder uploads still get full autonomous Epoch**: teams do not need to wait for GitHub App approvals to run autonomous Epoch; uploaded code agents run the exact same search, held-back verification, and **Download patch** workflow
+- **Constraints keep autonomous edits surgical**: keeping **Prompt** and **Tools** on while locking `Dockerfile` and **Model** ensured Epoch fixed `payout_approver`'s instructions without touching infrastructure or inflating model spend
+- **Lock fixed edge cases as must-pass**: clicking **Keep as must-pass** turned a one-time pre-release audit into a standing regression gate for every later crew version
+
+## Replicate this workflow
+
+Follow the step-by-step guide in [Test and fix a CrewAI multi-agent crew](/docs/cookbook/environments/crewai-agent).
