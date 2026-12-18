@@ -532,3 +532,28 @@ test('lintDocsPolicies allows unavailability notes for cross-dataset Leaderboard
     assert.deepEqual(lintDocsPolicies(dir), []);
   });
 });
+
+test('lintDocsPolicies keeps FI_BASE_URL on the API and FI_TRACES_URL on the collector outside generated Omega pages', () => {
+  withTempDocs({
+    'src/pages/docs/observe/bad.mdx': [
+      'For self-hosted tracing, set `FI_BASE_URL` to your own collector.',
+      '```bash',
+      'export FI_BASE_URL="http://localhost:4318"',
+      '```',
+    ].join('\n'),
+    'src/pages/docs/observe/ok.mdx': [
+      'Set `FI_BASE_URL` to the platform API and `FI_TRACES_URL` to the trace collector.',
+      'export FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="http://localhost:4318"',
+      '# export FI_BASE_URL="http://localhost:4318"',
+      'With fi-instrumentation-otel below 1.5.0, set `FI_BASE_URL` to the collector origin instead.',
+      "Node's `@traceai/auto` agent reads only `FI_BASE_URL`: set `FI_BASE_URL` to the collector address.",
+    ].join('\n'),
+    'src/pages/docs/omega/generated.mdx': 'Set `FI_BASE_URL` to your own collector.',
+  }, (dir) => {
+    const violations = lintDocsPolicies(dir);
+    assert.deepEqual(
+      violations.map((v) => `${v.rule} ${v.file}:${v.line}`),
+      ['fi-base-url-collector src/pages/docs/observe/bad.mdx:1', 'fi-base-url-collector src/pages/docs/observe/bad.mdx:3'],
+    );
+  });
+});

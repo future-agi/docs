@@ -165,6 +165,17 @@ const SELF_HOSTING_CODE_EXECUTOR_RULES = [
   },
 ];
 
+// FI_BASE_URL is the platform API (:8000 on a Compose host); FI_TRACES_URL is the trace collector (:4318).
+// Flags prose that sends readers to set FI_BASE_URL to the collector, and an uncommented export of FI_BASE_URL
+// to a local :4318, unless the line names the exception (an SDK older than FI_TRACES_URL, or Node's @traceai/auto).
+// Pages under src/pages/docs/omega/ are generated from the Omega repository, whose docs check guards the same rule.
+export const FI_BASE_URL_COLLECTOR_RULE = {
+  id: 'fi-base-url-collector',
+  pattern: /\bset\s+`?FI_BASE_URL`?\s+to\s+(?:your\s+own\s+|the\s+|a\s+)?(?:trace\s+)?collector\b|^\s*(?:export\s+)?FI_BASE_URL=["']?https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):4318\b/i,
+  allow: /@traceai\/auto|\bolder\b|below\s+1\.5/i,
+  message: 'FI_BASE_URL is the platform API; point FI_TRACES_URL at the trace collector. Only an SDK older than FI_TRACES_URL or Node\'s @traceai/auto needs FI_BASE_URL set to the collector: say so on the same line.',
+};
+
 export function selfHostingCodeExecutorScope(rel) {
   return rel.startsWith('src/pages/docs/self-hosting')
     || rel.startsWith('src/pages/docs/cookbook/self-hosting/')
@@ -296,6 +307,20 @@ export function lintDocsPolicies(rootDir = ROOT) {
           line: i + 1,
           snippet: line.trim().slice(0, 140),
           message: TRAJECTDB_CLAIM_MESSAGES[ruleId],
+        });
+      }
+
+      if (
+        !rel.startsWith('src/pages/docs/omega/') &&
+        FI_BASE_URL_COLLECTOR_RULE.pattern.test(line) &&
+        !FI_BASE_URL_COLLECTOR_RULE.allow.test(line)
+      ) {
+        violations.push({
+          rule: FI_BASE_URL_COLLECTOR_RULE.id,
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: FI_BASE_URL_COLLECTOR_RULE.message,
         });
       }
 
