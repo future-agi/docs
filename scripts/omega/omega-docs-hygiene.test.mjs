@@ -38,15 +38,15 @@ test('subagent-model imports startStudioServer and installation cites v1.0.1', (
   assert.ok(sub.includes('startStudioServer') && sub.includes('@omega/studio'), 'subagent-model imports startStudioServer from @omega/studio');
   assert.ok(sub.includes('@future-agi/omega-studio-protocol'), 'subagent-model cites published studio-protocol');
   const inst = fs.readFileSync(path.join(OMEGA_DIR, 'get-started/installation.mdx'), 'utf8');
-  assert.ok(inst.includes('v1.0.1'), 'installation references v1.0.1');
+  assert.ok(inst.includes('v1.5.0'), 'installation references v1.5.0');
 });
 
 test('docker.mdx preserves verbatim Dockerfile and docker-compose.yml blocks and accurate GHCR limits', () => {
   const docker = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/docker.mdx'), 'utf8');
   assert.ok(docker.includes('pnpm --filter "@omega/cli..." build'), 'Dockerfile filter stays verbatim');
-  assert.ok(docker.includes('ARG OMEGA_VERSION=1.0.1'), 'Dockerfile carries v1.0.1 version');
+  assert.ok(docker.includes('ARG OMEGA_VERSION=1.5.0'), 'Dockerfile carries v1.5.0 version');
   assert.ok(docker.includes('# @omega/computer-use-provider starts it'), 'docker-compose.yml comment stays verbatim');
-  assert.ok(docker.includes('ghcr.io/future-agi/omega-server:${OMEGA_VERSION:-1.0.1}'), 'docker-compose.yml has v1.0.1 server image');
+  assert.ok(docker.includes('ghcr.io/future-agi/omega-server:${OMEGA_VERSION:-1.5.0}'), 'docker-compose.yml has v1.5.0 server image');
   assert.doesNotMatch(docker, /No Omega image is published to a registry/i, 'stale no-image limit removed');
 });
 
@@ -217,6 +217,8 @@ test('no generated Omega page or navigation links to moving blob/main/', () => {
 test('deploy docs contain no internal 7-40 char commit hashes in prose', () => {
   const ALLOWLIST = new Set([
     // Locked public OSS commit & example UUIDs / third-party upstream pins
+    'c9f66edc91c7eef72a402c6f40d7beca645a1f0b',
+    'c9f66edc91c7',
     '9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d',
     '9526fd88f8b9',
     'bc8e9df8d99e2d9f37beb39851883b25632315e6',
