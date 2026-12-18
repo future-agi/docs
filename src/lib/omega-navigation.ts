@@ -1106,7 +1106,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
             "href": "/docs/omega/memory/write-guards-scanning"
           },
           {
-            "title": "Foundational Multimodal & Living Memory",
+            "title": "Foundational Multimodal & Omega Memory",
             "href": "/docs/omega/memory/foundational-multimodal-and-living-memory"
           },
           {
