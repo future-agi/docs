@@ -1,3 +1,4 @@
+import { dotRoute } from './dot-route.mjs';
 import { omegaRedirects } from './omega-redirects.mjs';
 import { referenceRedirects } from './reference/redirects.mjs';
 import { allMenuPages } from './navigation';
@@ -5,11 +6,19 @@ import { allMenuPages } from './navigation';
 // Auto-generated redirect map: old Mintlify URLs → new docs URLs
 // 275 redirects from futureagi.mintlify.app
 export const redirectMap: Record<string, string> = {
+  '/docs/omega/releases/0.1.0': '/docs/omega/releases/1.0.0/',
   ...omegaRedirects,
+  // Removed legacy Anthropic OAuth reference symbols redirect to omega-core overview
+  '/reference/typescript/omega-core/ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK': '/reference/typescript/omega-core',
+  '/reference/typescript/omega-core/ANTHROPIC_OAUTH_BETA_HEADER': '/reference/typescript/omega-core',
   // Short-path aliases to the Omega Foundational OS guide
   '/docs/omega/concepts/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
   '/docs/omega/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
   '/docs/omega-2-0-foundational-os': '/docs/omega/guides/omega-2-0-foundational-os',
+  // Hand-typed Omega CTA paths used by the site launch manifest (OME-1759)
+  '/docs/omega/getting-started/quickstart': '/docs/omega/get-started/quickstart',
+  '/docs/omega/getting-started': '/docs/omega/get-started',
+  '/docs/omega/studio': '/docs/omega/components/studio',
   // Legacy .html paths printed by omega CLI diagnostics -> unified /docs/omega/* routes
   '/reference/cli/deploy.html': '/docs/omega/reference/cli/deploy',
   '/help/known-issues.html': '/docs/omega/help/known-issues',
@@ -17,6 +26,9 @@ export const redirectMap: Record<string, string> = {
   '/help/troubleshooting/model-provider-errors.html': '/docs/omega/help/troubleshooting/model-provider-errors',
   '/help/troubleshooting/evals-and-releases.html': '/docs/omega/help/troubleshooting/evals-and-releases',
   '/help/troubleshooting/societies-and-subagents.html': '/docs/omega/help/troubleshooting/societies-and-subagents',
+  '/deploy/run-api.html': '/docs/omega/deploy/run-api',
+  '/chat/background-tasks.html': '/docs/omega/chat/background-tasks',
+  '/components/models-and-providers.html': '/docs/omega/components/models-and-providers',
   '/docs/integrations/coding-agents/hook-to-otlp': '/docs/integrations/coding-agents',
   // Scenario rows live in a dataset; this endpoint is documented under Datasets
   '/docs/api/scenarios/addemptyrowstodataset': '/docs/api/datasets/add-empty-rows',
@@ -30,6 +42,8 @@ export const redirectMap: Record<string, string> = {
   '/docs/prototype/features/evals': '/docs/evaluation/builtin',
   '/docs/prototype/features/choose-winner': '/docs/evaluation',
   '/docs/cookbook/quickstart/prototype-llm-app': '/docs/cookbook/quickstart/experimentation-compare-prompts',
+  // Falcon AI cookbook slug renamed to match the golden-dataset terminology
+  '/docs/cookbook/falcon-ai/eval-datasets-from-traces': '/docs/cookbook/falcon-ai/golden-datasets-from-traces',
   // Error Feed revamp: Concepts/Features replaced by Concepts/Guides/Reference/Troubleshooting.
   // NOTE /docs/error-feed/features/sampling is linked from inside the product
   // (frontend ConfigureProject.jsx), so that redirect must not be removed.
@@ -75,9 +89,8 @@ export const redirectMap: Record<string, string> = {
   '/docs/installation': '/docs/sdk',
   // billing-pricing.mdx deleted as legacy
   '/docs/admin-settings/billing-pricing': '/docs/admin-settings',
-  // API pages emptied and dropped from the API sidebar in 061f140b; the empty files built as blank pages, so they were deleted
-  '/docs/api/run-tests/getcallexecutions': '/docs/api/run-tests/gettestexecutions',
-  '/docs/api/run-tests/updatetestcomponents': '/docs/api/run-tests/getruntestdetails',
+  // changelog.mdx retired: the old 2024 changelog was replaced by Release Notes
+  '/changelog': '/docs/release-notes',
   '/docs/observability': '/docs/integrations/traceai',
   '/docs/tracing': '/docs/integrations/traceai',
   // guessable URLs that 404 (register A8, A12, A14)
@@ -98,7 +111,7 @@ export const redirectMap: Record<string, string> = {
   '/docs/evaluation/features/evaluate': '/docs/evaluation/guides/running-evaluations',
   '/docs/evaluation/features/futureagi-models': '/docs/evaluation/concepts/evaluator-models',
   '/docs/evaluation/concepts/eval-results': '/docs/evaluation/reference/output-types',
-  '/docs/optimization/optimizers/overview': '/docs/optimization',
+  '/docs/optimization/optimizers/overview': '/docs/agent-learning-kit/optimize',
   '/docs/dataset/add-annotations': '/docs/annotations/guides/explore-queue/add-items',
   '/docs/knowledge-base/concept': '/docs/knowledge-base/concepts/understanding-knowledge-base',
   '/docs/prompt-workbench': '/docs/prompt',
@@ -150,7 +163,7 @@ export const redirectMap: Record<string, string> = {
   '/cookbook/ai-evaluation/llm-judge': '/docs/cookbook',
   '/cookbook/ai-evaluation/local-metrics': '/docs/cookbook',
   '/cookbook/ai-evaluation/multimodal-judge': '/docs/cookbook',
-  '/cookbook/ai-evaluation/overview': '/docs/optimization',
+  '/cookbook/ai-evaluation/overview': '/docs/agent-learning-kit',
   '/cookbook/ai-evaluation/rag-evaluation': '/docs/cookbook/quickstart/rag-evaluation',
   '/cookbook/ai-evaluation/streaming': '/docs/command-center/features/streaming',
   '/cookbook/cookbook1/AI-Evaluation-for-Meeting-Summarization': '/docs/cookbook/meeting-summarization',
@@ -217,7 +230,7 @@ export const redirectMap: Record<string, string> = {
   '/future-agi/get-started/evaluation/builtin-evals/is-informal-tone': '/docs/evaluation/builtin/is-informal-tone',
   '/future-agi/get-started/evaluation/builtin-evals/is-json': '/docs/evaluation/builtin/is-json',
   '/future-agi/get-started/evaluation/builtin-evals/is-polite': '/docs/evaluation/builtin/is-polite',
-  '/future-agi/get-started/evaluation/builtin-evals/lavenshtein-similarity': '/docs/evaluation/builtin/lavenshtein-similarity',
+  '/future-agi/get-started/evaluation/builtin-evals/lavenshtein-similarity': '/docs/evaluation/builtin/levenshtein-similarity',
   '/future-agi/get-started/evaluation/builtin-evals/length-evals': '/docs/evaluation/builtin',
   '/future-agi/get-started/evaluation/builtin-evals/llm-function-calling': '/docs/evaluation/builtin/llm-function-calling',
   '/future-agi/get-started/evaluation/builtin-evals/mrr': '/docs/evaluation/builtin/mrr',
@@ -271,16 +284,16 @@ export const redirectMap: Record<string, string> = {
   '/future-agi/get-started/observability/manual-tracing/set-session-user-id': '/docs/sdk/tracing/set-session-user-id',
   '/future-agi/get-started/observability/manual-tracing/set-up-tracing': '/docs/sdk/tracing/set-up-tracing',
   '/future-agi/get-started/optimization/dataset-optimization': '/docs/cookbook/quickstart/dataset-optimization',
-  '/future-agi/get-started/optimization/how-to/using-python-sdk': '/docs/optimization/guides/optimize-from-the-sdk',
+  '/future-agi/get-started/optimization/how-to/using-python-sdk': '/docs/agent-learning-kit/optimize',
   '/future-agi/get-started/optimization/optimizers/bayesian-search': '/docs/optimization/reference/optimizers/bayesian-search',
   '/future-agi/get-started/optimization/optimizers/gepa': '/docs/optimization/reference/optimizers/gepa',
   '/future-agi/get-started/optimization/optimizers/meta-prompt': '/docs/optimization/reference/optimizers/meta-prompt',
-  '/future-agi/get-started/optimization/optimizers/overview': '/docs/optimization',
+  '/future-agi/get-started/optimization/optimizers/overview': '/docs/agent-learning-kit/optimize',
   '/future-agi/get-started/optimization/optimizers/promptwizard': '/docs/optimization/reference/optimizers/promptwizard',
   '/future-agi/get-started/optimization/optimizers/protegi': '/docs/optimization/reference/optimizers/protegi',
   '/future-agi/get-started/optimization/optimizers/random-search': '/docs/optimization/reference/optimizers/random-search',
-  '/future-agi/get-started/optimization/overview': '/docs/optimization',
-  '/future-agi/get-started/optimization/quickstart': '/docs/optimization',
+  '/future-agi/get-started/optimization/overview': '/docs/epoch',
+  '/future-agi/get-started/optimization/quickstart': '/docs/epoch/quickstart',
   '/future-agi/get-started/protect/concept': '/docs/protect/concepts/understanding-protect',
   '/future-agi/get-started/protect/how-to': '/docs/protect/guides/run-protect-from-the-sdk',
   '/future-agi/get-started/protect/overview': '/docs/protect',
@@ -452,9 +465,9 @@ export const redirectMap: Record<string, string> = {
   '/docs/knowledge-base/concepts/concept': '/docs/knowledge-base/concepts/understanding-knowledge-base',
   '/docs/knowledge-base/features/sdk': '/docs/knowledge-base/guides/manage-with-the-sdk',
   '/docs/knowledge-base/features/ui': '/docs/knowledge-base/guides/create-knowledge-base',
-  '/docs/optimization/concepts/concept': '/docs/optimization/concepts/understanding-optimization',
-  '/docs/optimization/features/using-platform': '/docs/optimization/guides/run-an-optimization',
-  '/docs/optimization/features/using-python-sdk': '/docs/optimization/guides/optimize-from-the-sdk',
+  '/docs/optimization/concepts/concept': '/docs/epoch',
+  '/docs/optimization/features/using-platform': '/docs/epoch/quickstart',
+  '/docs/optimization/features/using-python-sdk': '/docs/agent-learning-kit/optimize',
   '/docs/optimization/optimizers/bayesian-search': '/docs/optimization/reference/optimizers/bayesian-search',
   '/docs/optimization/optimizers/gepa': '/docs/optimization/reference/optimizers/gepa',
   '/docs/optimization/optimizers/meta-prompt': '/docs/optimization/reference/optimizers/meta-prompt',
@@ -661,6 +674,24 @@ export const redirectMap: Record<string, string> = {
   '/docs/tracing/concepts/otel': '/docs/observe/reference/otlp-ingestion',
   '/docs/tracing/concepts/spans': '/docs/observe/concepts/spans',
   '/docs/tracing/concepts/traceai': '/docs/observe/concepts/traceai',
+
+  // Dev-only cookbooks retired: the modules they import are not in Agent Learning Kit 0.3.8 (OME-2164)
+  '/docs/cookbook/environments/rl-trainer-ors': '/docs/environments/quickstart',
+  '/docs/cookbook/environments/browser-cua-agent': '/docs/environments/quickstart',
+  '/docs/cookbook/case-studies/kestrel-logistics-rl-policy-training': '/docs/environments/quickstart',
+
+  // Top-level product short paths referenced from Future AGI Get Started cards and Studio CTA
+  '/docs/gateway': '/docs/command-center',
+  '/docs/console': '/docs/product/console',
+  '/docs/sandboxes': '/docs/product/sandboxes',
+  '/docs/deployments': '/docs/product/deployments',
+  '/studio': '/docs/product/studio',
+
+  // Client library deprecation and migration links referenced from Developer settings
+  '/docs/sdk/migrate/python': '/docs/sdk',
+  '/docs/sdk/migrate/python-modules': '/docs/sdk/reference',
+  '/docs/sdk/migrate/typescript-modules': '/docs/sdk',
+  '/docs/sdk/migrate/gateway': '/docs/sdk/reference/gateway-client',
 };
 
 /**
@@ -699,5 +730,5 @@ export function omegaFolderRedirects(files: string[], menuHrefs: string[]): Reco
 }
 const omegaFiles = Object.keys(import.meta.glob('../pages/docs/omega/**/*.{md,mdx}'));
 for (const [from, to] of Object.entries(omegaFolderRedirects(omegaFiles, allMenuPages().map((p) => p.href.replace(/\/$/, ''))))) {
-  if (!(from in redirectMap)) redirectMap[from] = to;
+  if (!(from in redirectMap)) redirectMap[from] = dotRoute(to);
 }

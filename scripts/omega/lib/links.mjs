@@ -33,13 +33,13 @@ const IMAGE = /\.(png|jpe?g|gif|svg|webp|avif|ico)$/i;
 export function createLinkRewriter({ bySitePath, routes, mapAnchor, assetExists }) {
   return function rewriterFor(page, report) {
     const from = page.markdown; // e.g. "orchestration/governed-processes.md"
-    const anchorFor = (slug, fragment) => {
+    const anchorFor = (slug, fragment, { samePage = false } = {}) => {
       if (!fragment) return '';
       let decoded = fragment;
       try {
         decoded = decodeURIComponent(fragment);
       } catch {}
-      const mapped = mapAnchor(slug, decoded);
+      const mapped = mapAnchor(slug, decoded, { samePage });
       if (mapped === null) {
         report.unresolvedAnchors.push({ from: page.slug, to: slug, anchor: decoded });
         return `#${fragment}`;
@@ -58,7 +58,7 @@ export function createLinkRewriter({ bySitePath, routes, mapAnchor, assetExists 
       const fragment = hash >= 0 ? href.slice(hash + 1) : '';
       if (pathPart === '') {
         report.internal += 1;
-        return anchorFor(page.slug, fragment) || '#';
+        return anchorFor(page.slug, fragment, { samePage: true }) || '#';
       }
       let decodedPath = pathPart;
       try {

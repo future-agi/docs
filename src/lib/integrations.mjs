@@ -65,7 +65,7 @@ export const integrations = [
   { id: 'cloudflare-think', name: 'Cloudflare Think', href: '/docs/integrations/frameworks/cloudflare-think', category: 'frameworks', summary: 'Forward native Worker agent spans through a privacy-filtering collector.', method: 'Native OTLP', logo: 'generic-framework' },
   { id: 'openrouter-broadcast', name: 'OpenRouter Broadcast', href: '/docs/integrations/gateways/openrouter-broadcast', category: 'gateways', summary: 'Send native Broadcast traces directly with an endpoint and three headers.', method: 'Native OTLP', logo: 'generic-framework' },
   { id: 'everos', name: 'EverOS', href: '/docs/integrations/traceai/everos', category: 'frameworks', summary: 'Export memory-server spans to Future AGI through a local Collector.', method: 'Native OTLP', logo: 'generic-framework' },
-  { id: 'openinference', name: 'OpenInference', href: '/docs/integrations/import/openinference', category: 'frameworks', summary: 'Send native Python, TypeScript, Java and Go OpenInference spans over OTLP.', method: 'OpenInference SDK', logo: 'generic-framework' },
+  { id: 'openinference', name: 'OpenInference', href: '/docs/integrations/import/openinference', category: 'import', summary: 'Send native Python, TypeScript, Java and Go OpenInference spans over OTLP.', method: 'OpenInference SDK', logo: 'generic-framework' },
   { id: 'oh-my-pi', name: 'Oh My Pi', href: '/docs/integrations/coding-agents/oh-my-pi', category: 'coding', summary: 'Connect Oh My Pi in one command to trace prompts, generations, tools and subagents.', method: 'Native plugin', logo: 'generic-framework' },
   { id: 'claude-code', name: 'Claude Code', href: '/docs/integrations/coding-agents/claude-code', category: 'coding', summary: 'Trace prompts, model generations, tools and subagents with one setup command.', method: 'traceAI plugin', logo: 'generic-framework' },
   { id: 'pi', name: 'Pi', href: '/docs/integrations/coding-agents/pi', category: 'coding', summary: 'Connect Pi in one command to trace prompts, model requests, tools and sessions.', method: 'Native plugin', logo: 'generic-framework' },
@@ -217,16 +217,14 @@ export const integrations = [
   { id: 'open-webui', name: 'Open WebUI', href: '/docs/integrations/no-code/open-webui', category: 'apps', summary: 'Trace Chat Completions requests from self-hosted Open WebUI 0.11.4–0.12.x.', method: 'Pipe Function', logo: 'open-webui', aliases: ['OpenWebUI', 'traceAI-openwebui', 'Traced model'] },
   { id: 'lobechat', name: 'LobeHub', href: '/docs/integrations/no-code/lobechat', category: 'apps', summary: 'Export server-side agent runs from self-hosted LobeHub.', method: 'OTel collector', logo: 'lobehub', aliases: ['LobeChat'] },
 
-  { id: 'langfuse-import', name: 'Langfuse import', href: '/docs/integrations/import/langfuse', category: 'import', summary: 'Langfuse historical import reference (not enabled in Connectors UI; use Langfuse SDK for live traces).', method: 'Reference', logo: 'langfuse' },
   { id: 'datadog', name: 'Datadog', href: '/docs/integrations/export/datadog', category: 'export', summary: 'Forward logs and metrics to your monitoring stack.', method: 'Data export', logo: 'datadog' },
   { id: 'posthog', name: 'PostHog', href: '/docs/integrations/export/posthog', category: 'export', summary: 'Send LLM usage events to product analytics.', method: 'Data export', logo: 'posthog' },
   { id: 'mixpanel', name: 'Mixpanel', href: '/docs/integrations/export/mixpanel', category: 'export', summary: 'Connect LLM usage events with product behavior.', method: 'Data export', logo: 'mixpanel' },
-  { id: 'pagerduty', name: 'PagerDuty', href: '/docs/integrations/export/pagerduty', category: 'export', summary: 'Route Observe alert monitors to PagerDuty with an Events API v2 routing key.', method: 'Monitor alerts', logo: 'pagerduty' },
-  { id: 'cloud-storage', name: 'Cloud storage', href: '/docs/integrations/export/cloud-storage', category: 'export', summary: 'Archive Agent Command Center logs in Amazon S3 (Azure Blob and GCS not enabled in UI).', method: 'Data export', logo: 'generic-cloud', aliases: ['AWS', 'S3', 'Azure', 'GCS'] },
-  { id: 'message-queues', name: 'Message queues', href: '/docs/integrations/export/message-queues', category: 'export', summary: 'Amazon SQS and Google Pub/Sub export reference (not enabled in Connectors UI in this release).', method: 'Reference', logo: 'generic-queue', aliases: ['AWS', 'SQS', 'PubSub', 'Pub/Sub'] },
+  { id: 'pagerduty', name: 'PagerDuty', href: '/docs/integrations/export/pagerduty', category: 'export', summary: 'Connect PagerDuty under AI Gateway > Connectors with an Events API v2 routing key.', method: 'Connectors', logo: 'pagerduty' },
+  { id: 'cloud-storage', name: 'Cloud storage', href: '/docs/integrations/export/cloud-storage', category: 'export', summary: 'Archive AI Gateway logs in Amazon S3 (Azure Blob and GCS not enabled in UI).', method: 'Data export', logo: 'generic-cloud', aliases: ['AWS', 'S3', 'Azure', 'GCS'] },
 
   // Unified-docs preserved integrations (Omega, direct OTLP, traceAI providers, frameworks & vector DBs)
-  { id: 'omega', name: 'Omega', href: '/docs/integrations/omega', category: 'frameworks', summary: 'Trace Omega 1.0 agent runs automatically in Observe and route model calls through Agent Command Center.', method: 'Built-in tracing', logo: 'generic-framework', aliases: ['Omega v1.0', 'Omega OS'] },
+  { id: 'omega', name: 'Omega', href: '/docs/integrations/omega', category: 'frameworks', summary: 'Trace Omega agent runs automatically in Observe and route model calls through AI Gateway.', method: 'Built-in tracing', logo: 'generic-framework', aliases: ['Omega v1.0', 'Omega OS'] },
   { id: 'dotnet', name: '.NET', href: '/docs/integrations/traceai/dotnet', category: 'frameworks', summary: 'Export OpenTelemetry spans from .NET and C# apps using fi-instrumentation-otel.', method: 'NuGet SDK', logo: 'generic-framework', aliases: ['C#', 'CSharp', 'fi-instrumentation-otel'] },
   { id: 'opentelemetry', name: 'OpenTelemetry (OTLP)', href: '/docs/integrations/opentelemetry', category: 'frameworks', summary: 'Export traces to Future AGI from any OpenTelemetry SDK or Collector.', method: 'Native OTLP', logo: 'generic-framework', aliases: ['OTLP', 'OTel'] },
   { id: 'a2a', name: 'A2A (traceAI)', href: '/docs/integrations/traceai/a2a', category: 'frameworks', summary: 'Propagate trace context across Agent2Agent calls with traceAI-a2a.', method: 'traceAI SDK', logo: 'generic-framework', aliases: ['Agent2Agent'] },
@@ -256,6 +254,8 @@ export const integrationAids = [
   { name: 'OpenTelemetry GenAI compatibility', href: '/docs/integrations/traceai/otel-genai-conformance' },
   { name: 'Trace privacy settings', href: '/docs/sdk/tracing/trace-config' },
   { name: 'Java SDK setup', href: '/docs/integrations/traceai/java', category: 'java' },
+  { name: 'Langfuse historical import (not enabled in Connectors UI)', href: '/docs/integrations/import/langfuse', category: 'import' },
+  { name: 'Message queues export (not enabled in Connectors UI)', href: '/docs/integrations/export/message-queues', category: 'export' },
 ];
 
 // Earlier published copies remain reachable; prefer their current traceAI guide

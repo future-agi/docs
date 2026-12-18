@@ -158,7 +158,7 @@ export function symbolView(model, id) {
 
   // Kind-specific blocks (rendered right after the import)
   if (s.kind === 'operation') T('endpoint', 'Request'), T('responses', 'Responses'), T('examples', 'Example');
-  if (s.kind === 'tool') { T('call', 'Call'); if (s.schema) T('input', 'Input'); if (s.tool?.operation) T('backed-by', 'Backed by'); }
+  if (s.kind === 'tool') { T('call', 'Call'); if (s.schema) T('input', 'Input'); if (model.symbols.get(s.tool?.operation)) T('backed-by', 'Backed by'); }
   if (s.kind === 'schema' && s.schema) T('fields', 'Fields');
 
   if (declHtml || sigs.length) T('signature', declHtml ? 'Declaration' : 'Signature');

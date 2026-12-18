@@ -11,13 +11,42 @@ import { viteDocsTransform } from './src/plugins/vite-docs-transform.mjs';
 import { redirectMap } from './src/lib/redirects.ts';
 import { isHiddenRoute } from './src/lib/hidden-routes.mjs';
 import { rehypeHiddenLinks } from './src/plugins/rehype-hidden-links.mjs';
+import { isExcludedRoute } from './src/lib/excluded-routes.mjs';
 import { excludeRoutes } from './src/plugins/exclude-routes.mjs';
+import { flatHtmlRedirects } from './src/plugins/flat-html-redirects.mjs';
+import { isZeroWeightBodyRoute, routeFromPagesFile } from './src/lib/search-config.mjs';
 
 /**
  * GFM table alignment as an inline style, the way MDX's JSX output writes it.
  * `mdx({ optimize: true })` serialises static HTML directly, which would keep
  * the `align` attribute, and `th { text-align: left }` in global.css overrides it.
  */
+/**
+ * Index-time Pagefind weights for compiled MDX elements: promote section
+ * headings (h2/h3) and down-weight large code blocks and lookup tables so
+ * canonical guide pages outrank reference dumps on prose queries.
+ * Pages whose body DocsLayout indexes at weight 0 (release notes, changelogs,
+ * known issues) get none: a weighted heading would put that page back in
+ * front of the guides, while unweighted elements inherit the body's 0.
+ */
+function rehypePagefindWeights() {
+  const weights = { h2: '0.8', h3: '0.4', table: '0.05', pre: '0.04' };
+  const visit = (node) => {
+    if (node.type === 'element' && weights[node.tagName]) {
+      node.properties = node.properties || {};
+      if (node.properties['data-pagefind-weight'] === undefined) {
+        node.properties['data-pagefind-weight'] = weights[node.tagName];
+      }
+    }
+    if (node.children) node.children.forEach(visit);
+  };
+  return (tree, file) => {
+    const route = routeFromPagesFile(file?.path || file?.history?.[0]);
+    if (route && isZeroWeightBodyRoute(route)) return;
+    visit(tree);
+  };
+}
+
 function rehypeTableAlignToStyle() {
   const visit = (node) => {
     if (node.type === 'element' && (node.tagName === 'th' || node.tagName === 'td') && node.properties?.align) {
@@ -57,8 +86,27 @@ function unlistedRoutes() {
   return out;
 }
 
+/**
+ * A redirect key can share its path with a real page, which then wins the route
+ * (e.g. /docs/sdk/tracing). Such a page stays in the sitemap, unless its file is
+ * an .astro file that only redirects.
+ */
+function isPageFile(route) {
+  const base = `./src/pages${route === '/' ? '' : decodeURIComponent(route)}`;
+  return ['.mdx', '.md', '.astro', '/index.mdx', '/index.md', '/index.astro'].some((ext) => {
+    const file = new URL(`${base}${ext}`, import.meta.url);
+    if (!fs.existsSync(file)) return false;
+    return !ext.endsWith('.astro') || !/\bAstro\.redirect\(/.test(fs.readFileSync(file, 'utf8'));
+  });
+}
+
+const normalizeRoute = (p) => p.replace(/\/+$/, '') || '/';
+
 /** Sitemap URLs that are not pages to index: redirect stubs and unlisted pages. */
-const notInSitemap = new Set([...Object.keys(redirectMap), ...unlistedRoutes()].map((p) => p.replace(/\/+$/, '') || '/'));
+const notInSitemap = new Set([
+  ...Object.keys(redirectMap).map(normalizeRoute).filter((p) => !isPageFile(p)),
+  ...[...unlistedRoutes()].map(normalizeRoute),
+]);
 
 // https://astro.build/config
 export default defineConfig({
@@ -70,6 +118,9 @@ export default defineConfig({
   // Optimize build output
   compressHTML: true,
   vite: {
+    build: {
+      sourcemap: true
+    },
     // No vite-plugin-compression: it gzipped every SSR chunk at level 9 (about
     // 13 s per build), shipped the .mjs.gz server modules in dist, and never
     // compressed the HTML. CloudFront compresses on the fly.
@@ -81,7 +132,8 @@ export default defineConfig({
     // optimize: static MDX subtrees (code blocks, tables, prose) are compiled to one
     // HTML string instead of one JSX call per element and per Shiki token. This
     // takes the build's live heap from about 8 GB to about 1.2 GB.
-    mdx({ optimize: true, rehypePlugins: [rehypeTableAlignToStyle, rehypeHiddenLinks] }),
+    mdx({ optimize: true, rehypePlugins: [rehypeTableAlignToStyle, rehypeHiddenLinks, rehypePagefindWeights] }),
+    flatHtmlRedirects({ redirectMap, site: 'https://docs.futureagi.com', isExcludedRoute }),
     sitemap({
       // /reference/-/… are fragments the reference pages load (widgets, nav), not pages.
       // Reference listing pages 2..N (…/-/all/2, …/-/<topic>/2, <module>/-/2) are noindex.
