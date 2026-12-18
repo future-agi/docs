@@ -36,7 +36,7 @@ The password must pass the sign-up rules: at least 8 characters, not a common pa
 Other ways to add people:
 
 - **Sign-up in the UI.** On an open-source install, the sign-up page creates the first account when the installer skipped it. Once an account exists, the API closes public sign-up by default and returns `SIGNUP_CLOSED`. When the sign-up page detects an active account, it sends signed-out visitors to sign-in.
-- **Team invites.** Invite people from the app's settings. With [email](#email) set up, the invite is emailed. Without it, the invite dialog returns a link for each invitee to share yourself.
+- **Team invites.** Invite people from the app's settings. With [email](#email) set up, the invite is emailed. On an open-source install, members who can manage users can copy an activation link from the **Invite link** column under **Settings → Members** and share it with a pending invitee who has not yet activated an account. The invite dialog opened from the workspace switcher also shows those links after it sends the invites. People with an active account do not need an activation link. On Enterprise Edition, activation links are sent only by email, so set up email before inviting people who do not have an account yet.
 - **Helm.** Set `bootstrap.admin.existingSecret` to a Secret with the keys `email`, `name` and `password`, and the bootstrap job creates the first account if no account with that email exists. See [Create the first account](/docs/self-hosting/helm#create-the-first-account).
 
 <Note>
@@ -45,13 +45,13 @@ An account made with `create_user` or on the sign-up page owns a new organizatio
 
 ## Email
 
-Email is optional. Without it, invites return a link for you to share, and **Forgot password** answers with the command an administrator runs on the host. To send invites and password resets, set up Mailgun as in [Email](/docs/self-hosting/configuration/environment#email) on the Environment variables page. On Helm, set `secrets.mailgunApiKey` and `config.email.mailgunSenderDomain`.
+Email is optional. Without it, an administrator resets passwords with `reset_password` on the host, and on an open-source install you can share activation links with pending invitees as described under **Team invites** above. Enterprise Edition delivers invitation activation links and reset links only by email. To send invites and password resets, set up Mailgun as in [Email](/docs/self-hosting/configuration/environment#email) on the Environment variables page. On Helm, set `secrets.mailgunApiKey` and `config.email.mailgunSenderDomain`.
 
 ## Reset a password
 
-With email set up, **Forgot password** on the sign-in page emails a reset link. By default, the page shows the same message whether or not the address has an account. If a reset link you requested before upgrading no longer works, request a new one. Resetting your password through the link signs you out on every device, even if you selected **Remember me**.
+With email set up, **Forgot password** on the sign-in page emails a reset link to an active account that signs in with a password. A deactivated account, or one that belongs to an organization with SAML single sign-on enabled, gets no link. By default, the page shows the same message whether or not the address has an account. If a reset link you requested before an upgrade doesn't work, request another one. Resetting your password through the link signs you out on every device, even if you selected **Remember me**.
 
-Without email, **Forgot password** answers with the command an administrator runs on the host:
+Without email, an administrator resets a password with `reset_password` on the host. On an open-source install with `OSS_RETURN_PASSWORD_RESET_LINK` off (the default), **Forgot password** also answers with that command:
 
 ```bash
 docker compose exec app python manage.py reset_password --email you@example.com       # Standalone
@@ -69,13 +69,19 @@ printf '%s\n' "$PASSWORD" | docker compose exec -T app python manage.py reset_pa
 A deactivated account is active again, and browsers signed in without **Remember me** are signed out. A browser signed in with **Remember me** keeps its refresh token and uses it to get new access for up to 30 days after it signed in, until the account signs in again: each sign-in ends the refresh tokens of earlier ones. If you reset the password because the account may be compromised, end those sessions too:
 
 ```bash
-docker compose exec app python manage.py shell -c "from accounts.models.auth_token import AuthToken; AuthToken.objects.filter(user__email__iexact='you@example.com', auth_type='refresh', is_active=True).update(is_active=False)"
+docker compose exec -e NO_STARTUP_DB_MUTATIONS=false -e ALLOW_OPERATOR_SHELL=true app python manage.py shell -c "from accounts.models.auth_token import AuthToken; AuthToken.objects.filter(user__email__iexact='you@example.com', auth_type='refresh', is_active=True).update(is_active=False)"
 ```
 
-On Distributed, use `backend` in place of `app`.
+The two `-e` values open the Django shell for this one session; without them, `manage.py shell` is refused, whatever `ENV_TYPE` is set to. On Distributed, use `backend` in place of `app`. With the production overlay, also add its `--env-file` and `-f` flags, as in [Start Distributed with the production overlay](/docs/self-hosting/production/checklist#start-distributed-with-the-production-overlay):
+
+```bash
+docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+  exec -e NO_STARTUP_DB_MUTATIONS=false -e ALLOW_OPERATOR_SHELL=true backend python manage.py shell -c "from accounts.models.auth_token import AuthToken; AuthToken.objects.filter(user__email__iexact='you@example.com', auth_type='refresh', is_active=True).update(is_active=False)"
+```
 
 <Warning>
-`OSS_RETURN_PASSWORD_RESET_LINK=true` in `.env` makes **Forgot password** return the reset link in the browser, email or not. The endpoint takes no authentication, so anyone who can reach the instance can request a link for any address and take over that account. It defaults to `false`, and `./bin/install` warns while `.env` sets it. Turn it on only where reaching the instance already implies full trust, such as a laptop, and keep it off on anything internet-facing.
+On an open-source install, `OSS_RETURN_PASSWORD_RESET_LINK=true` in `.env` makes **Forgot password** return the reset link in the browser, email or not, for any active account that signs in with a password. The endpoint takes no authentication, so anyone who can reach the instance can request a link for such an account and take it over. It defaults to `false`, and `./bin/install` warns while `.env` sets it. Turn it on only where reaching the instance already implies full trust, such as a laptop, and keep it off on anything internet-facing.
 </Warning>
 
 ## Sign-in lockout
@@ -128,7 +134,7 @@ When a cap is reached, sign-up answers with a 403, creates no account, and retur
 | `SIGNUP_IP_RATE_LIMITED` | `Too many accounts have been created from your network recently. Please try again later.` |
 | `SIGNUP_DOMAIN_RATE_LIMITED` | `Too many accounts have been created for your email domain recently. Please try again later.` |
 
-The per-IP cap counts an IPv6 address per /64 block, and an IPv4-mapped IPv6 address as its IPv4 address. A client IP in a private IPv4 range (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), a loopback, link-local or unspecified address, or one that cannot be read skips the per-IP cap, while the per-domain cap still applies. A private IPv6 address is counted per /64 like any other. Behind a proxy that does not pass the client's address through, every sign-up looks like it comes from such an address, so the per-IP cap is off. Each skipped sign-up logs a `signup_ip_cap_skipped` warning with the reason `non_public_client_ip` or `unreadable_client_ip`.
+The per-IP cap counts an IPv6 address per /64 block, and an IPv4-mapped IPv6 address as its IPv4 address. A client IP in a private IPv4 range (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), a loopback, link-local or unspecified address, or one that cannot be read skips the per-IP cap, while the per-domain cap still applies. A private IPv6 address is counted per /64 like any other. If the API sees only the proxy's address, clients share the proxy's per-IP cap unless that address is in one of the skipped ranges above or cannot be read. The per-domain cap applies either way. Each skipped sign-up logs a `signup_ip_cap_skipped` warning with the reason `non_public_client_ip` or `unreadable_client_ip`.
 
 The caps are counted in Redis. When Redis is down, sign-up on an install with the caps answers with a 503 and the same `Sign-in is temporarily unavailable. Please try again in a moment.` message, and creates no account.
 
@@ -148,7 +154,7 @@ With a license, set the provider's client ID and secret in `.env` and run `docke
 | GitHub | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`: a GitHub OAuth app | `auth.github` | `<API URL>/saml2_auth/github/callback/` |
 | Microsoft | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`: a multi-tenant Entra app registration | `auth.microsoft` | `<API URL>/saml2_auth/microsoft/callback/` |
 
-The app names Google's settings `AUTH0_*`. SAML is configured per organization in the app. Give your identity provider the ACS URL `<API URL>/saml2_auth/acs/` and the entity ID `https://<app host>`, which the app builds from `APP_URL`.
+The app names Google's settings `AUTH0_*`. SAML is configured per organization in the app. Give your identity provider the ACS URL and entity ID from your organization's SAML configuration, the values `acs_url` and `audience_url`. The ACS URL is `<API URL>/saml2_auth/acs/`. The entity ID uses the host and port from `APP_URL`, with `http://` when `ENV_TYPE` is `local` or `test` (`local` is the Compose default) and `https://` otherwise.
 
 ## Dive deeper
 
