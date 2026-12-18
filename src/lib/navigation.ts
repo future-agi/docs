@@ -701,6 +701,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
               { title: 'Sample whole contacts', href: '/docs/observe/guides/sample-eval-tasks' },
+              { title: 'Share a trace or report link', href: '/docs/observe/guides/share-a-trace' },
               { title: 'Instant eval', href: '/docs/observe/features/instant-eval' },
               { title: 'Insights', href: '/docs/observe/features/insights' },
               { title: 'Query', href: '/docs/observe/features/query' },
@@ -916,7 +917,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Integrations', href: '/docs/admin-settings/integrations' },
               { title: 'MCP Server', href: '/docs/admin-settings/mcp-server' },
               { title: 'SSO & SAML', href: '/docs/admin-settings/sso-saml' },
-              { title: 'Usage Summary', href: '/docs/admin-settings/usage-summary' },
+              { title: 'Usage & Billing', href: '/docs/admin-settings/usage-summary' },
               { title: 'License', href: '/docs/admin-settings/license' },
             ]
           },
@@ -955,6 +956,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Actors', href: '/docs/environments/concepts/actors' },
               { title: 'Personas', href: '/docs/environments/concepts/personas' },
               { title: 'Epoch', href: '/docs/environments/concepts/epoch' },
+              { title: 'Understanding RL training', href: '/docs/environments/concepts/understanding-rl-training' },
             ]
           },
           {
@@ -981,6 +983,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
               { title: 'Check run readiness', href: '/docs/environments/guides/check-run-readiness' },
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
+              { title: 'Train with RL', href: '/docs/environments/guides/train-with-rl' },
               { title: 'Run outbound calls and voicemail cases', href: '/docs/environments/guides/outbound-voice' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
               { title: 'Compare runs', href: '/docs/environments/guides/compare-runs' },
@@ -1005,7 +1008,9 @@ export const tabNavigation: NavTab[] = [
               { title: 'Ready environment catalog', href: '/docs/environments/reference/ready-environment-catalog' },
               { title: 'Public benchmark catalog', href: '/docs/environments/reference/public-benchmark-catalog' },
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
+              { title: 'Sandbox network access', href: '/docs/environments/reference/sandbox-network-access' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
+              { title: 'Environments API', href: '/docs/environments/reference/environments-api' },
               { title: 'Scenarios API', href: '/docs/environments/reference/scenarios-api' },
               { title: 'Evidence imports API', href: '/docs/environments/reference/evidence-imports-api' },
               { title: 'Public benchmarks API', href: '/docs/environments/reference/public-benchmarks-api' },
@@ -1013,6 +1018,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Call receipts and voice metrics', href: '/docs/environments/reference/call-metrics' },
               { title: 'Run call scoring', href: '/docs/environments/reference/run-call-scoring' },
               { title: 'Evaluation API', href: '/docs/environments/reference/evaluation-api' },
+              { title: 'RL API', href: '/docs/environments/reference/rl-api' },
             ]
           },
           {
@@ -1292,7 +1298,9 @@ export const tabNavigation: NavTab[] = [
         icon: 'flask',
         items: [
           { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
+          { title: 'Run on the platform', href: '/docs/sdk/agent-learning-kit/platform-runs' },
           { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
+          { title: 'RL trainer SDK', href: '/docs/sdk/agent-learning-kit/rl-trainer-sdk' },
         ]
       },
       {
@@ -1453,6 +1461,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Environments', href: '/docs/cli/environments' },
               { title: 'Scenarios, suites and personas', href: '/docs/cli/scenarios-suites-and-personas' },
               { title: 'Runs', href: '/docs/cli/runs' },
+              { title: 'RL', href: '/docs/cli/rl' },
               { title: 'Epoch', href: '/docs/cli/epoch' },
               { title: 'Actors and evaluations', href: '/docs/cli/actors-and-evaluations' },
             ]
@@ -1632,6 +1641,13 @@ export const tabNavigation: NavTab[] = [
               { title: 'Get Agent Version', href: '/docs/api/agent-versions/getagentversion' },
               { title: 'Get Version Call Executions', href: '/docs/api/agent-versions/getversioncallexecutions' },
               { title: 'Get Version Eval Summary', href: '/docs/api/agent-versions/getversionevalsummary' },
+            ]
+          },
+          {
+            title: 'Harness Environments',
+            items: [
+              { title: 'Upload Environment Bundle', href: '/docs/api/harness-environments/upload-bundle' },
+              { title: 'Compare Environment Secrets', href: '/docs/api/harness-environments/compare-secrets' },
             ]
           },
           {

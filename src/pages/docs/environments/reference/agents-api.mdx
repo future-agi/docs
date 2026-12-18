@@ -101,6 +101,7 @@ Rows are grouped by area and, within each group, listed in the order you usually
 | Delete | [Delete one agent](#deleting) | DELETE | `/simulate/agent-definitions/{agent_id}/delete/` |
 | Delete | [Delete several agents](#deleting) | DELETE | `/simulate/agent-definitions/` |
 | Delete | [Delete a version (removed, answers 410)](#deleting) | DELETE | `/simulate/agent-definitions/{agent_id}/versions/{version_id}/delete/` |
+| Results | [Report an ALK call's result](#alk-simulation-results) | PATCH | `/simulate/api/alk-simulate/call-executions/{call_execution_id}/result/` |
 
 `{agent_id}`, `{version_id}`, `{scan_id}` and `{id}` are UUIDs. Every call that takes a request body rejects unknown body fields with a `400`. Production, retry, discard, found-check, activate, restore, the tracing pull request call and adaptation approval take no body: omit it or send `{}`. Sending any fields returns `400` with the body-level message `This endpoint does not accept a request body.`, not `Unknown field.` under each field. Deleting a single agent reads no body. The connected lookup, agent runs, compatibility, build-preflight, file, changes, compare and patches calls also reject unknown query parameters, and the other calls ignore them.
 
@@ -113,6 +114,10 @@ Rows are grouped by area and, within each group, listed in the order you usually
 | Field | Type | Description |
 |---|---|---|
 | `reading_enabled` | boolean | Whether this installation reads agents. When `false`, scan and connect answer `422 reading_unavailable` |
+| `hosted_runner_ready` | boolean | Optional, read-only. Whether the hosted runner is ready to run environments. Reading agents can be enabled while the runner is not ready |
+| `hosted_runner_blockers` | array | Optional, read-only. What keeps the hosted runner from being ready. Each entry can carry `code` (such as `simulator_model_not_configured`), `message` and `docs_path`, a docs page that explains the fix |
+
+A `200` answer means only that the call succeeded. Read `hosted_runner_ready` to tell whether runs can start.
 
 ### Scan
 
@@ -278,6 +283,7 @@ When `commit_sha` is omitted and the branch can't be read, connect answers `422 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `commit_message` | string | yes | Non-blank message recorded on the initial version |
+| `description` | string | no (unless LiveKit or phone with no `system_prompt`) | Optional agent description. Omit `description` to default to `""`. Sending `null` returns `400 Bad Request` |
 | `system_prompt` | string | for LiveKit and phone (unless `description` is set) | Up to 65,536 characters. For a LiveKit or phone agent it becomes the agent's prompt, which is used to write scenarios. When it is absent or blank, the API uses `description` |
 
 | Status | Meaning |
@@ -377,11 +383,15 @@ Returns `200` with `agent_id` (UUID or null), `agent_name` (string or null) and 
 
 ### Edit an agent
 
-`PUT /simulate/agent-definitions/{agent_id}/edit/` updates editable fields on an existing agent definition, its observability toggle, linked tracing project, or Epoch constraints. All body fields are optional (partial updates supported), and unknown body fields are rejected with `400`.
+`PUT /simulate/agent-definitions/{agent_id}/edit/` updates editable fields on an existing agent definition, its observability toggle, linked tracing project, or Epoch constraints. All body fields are optional (partial updates supported), and unknown body fields are rejected with `400`. Omit `description` to keep the agent's current description, or send `""` to clear it. Sending `null` for `description` returns `400 Bad Request`.
 
 Accepted fields include agent metadata (`agent_name`, `agent_type`, `description`, `provider`, `api_key`, `assistant_id`, `authentication_method`, `language`, `languages`, `contact_number`, `inbound`, `target_speaks_first`, `knowledge_base`, `model`, `model_details`, `websocket_url`, `websocket_headers`, `livekit_url`, `livekit_api_key`, `livekit_api_secret`, `livekit_agent_name`, `livekit_config_json`, `livekit_max_concurrency`), `source_version_id` (UUID), `observability_enabled` (boolean), tracing-project fields (`production_project_id`, `production_project_name`, `reserve_project`, `confirm_move`), and `epoch_constraints` (object or null).
 
-Returns `200` with `{"message": "Agent definition updated successfully", "agent": {...}}`. Errors: `400` validation error / observability refusal / credentials need re-entry, `404` (`Agent definition not found`), `409 project_already_linked`. The Viewer `{action}` text is `edit an agent`.
+For an agent that isn't on a voice provider after the save, a stored API key is bound to the scheme, host and port of `websocket_url`. A save that alters only the path keeps the key, and a default port (`443` for `https`, `80` for `http`) matches the same URL written without it. While the agent stores a key (its own, on any version, or in a version's values), a save that sets `websocket_url` to another scheme, host or port, sets it where none was saved, or sets a URL with a backslash, user info (`user:pass@`) or no readable host answers `400` with `Enter the API key again to change where the endpoint URL connects.` To go ahead, type the key in `api_key` in the same save, or send `api_key` empty to continue with no key. A masked value or an `enc::` value doesn't count as a typed key. Once the save is accepted, every other key the agent stores is cleared: its own `api_key`, the key on every version's credentials (drafts included), and the `ALK_RUNNER_TARGET_API_KEY`, `API_KEY` and `api_key` entries in the values of each version that reaches a chat endpoint. Other values and files stay. A voice provider's key isn't sent to `websocket_url`, so this rule doesn't apply to a voice agent.
+
+A save that switches `provider`, where either side isn't a voice provider (an agent with no provider counts as not voice), clears every stored key in the same places once it is accepted, except a key typed in that save. A switch between two voice providers keeps each version's own key.
+
+Returns `200` with `{"message": "Agent definition updated successfully", "agent": {...}}`. Errors: `400` validation error / observability refusal / credentials need re-entry, `400 credentials_unreadable` (`This agent's stored credentials can't be read, so its endpoint can't be changed. Support can reset them.`) when a `websocket_url` move or a `provider` switch meets a stored credential set that could be sent to the endpoint and can't be read (nothing is written, and sets of deleted or discarded versions don't block it), `404` (`Agent definition not found`), `409 project_already_linked`. The Viewer `{action}` text is `edit an agent`.
 
 ### Agent runs
 
@@ -459,6 +469,17 @@ The list row and the detail shape share most fields. The detail adds `release_no
 | `stored_at` | datetime | When the document was stored |
 | `setup_stale` | boolean | `true` when the stored setup may lag behind a newer change |
 | `origin` | string | `build` or `reading` |
+
+`agent.extension.tool_binding` is `null` or `{"tools": [{"name", "binding", "path", "line"}]}`. Only an agent read from its code can have it, and it lists the tool-binding verdicts the reading recorded for the stored tools, at most one entry per tool name:
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | string | A tool name from `agent.tools` |
+| `binding` | string | `bound`, `factory_created`, `not_module_level`, `no_entrypoint`, `started_as_script`, `import_failed` or `call_failed`; [Tool shapes](/docs/environments/reference/supported-agents#tool-shapes) explains each |
+| `path` | string or null | The tool's file, relative to the agent's code, or `null` when it isn't known |
+| `line` | integer or null | The line in `path`, or `null` when it isn't known or `path` is `null` |
+
+The list may cover only some of the stored tools. `tool_binding` is `null` for other kinds of agent and when the reading recorded no usable verdict, so a `null` or a missing entry doesn't show that a tool binds; only `bound` does.
 
 Returns `200`. Errors: `404` (`Agent definition not found`, `Agent version not found`, or `Agent not stored for this version`).
 
@@ -555,9 +576,9 @@ Returns `200` with `version` (now `active`, without `participants`) and `moved_e
 
 `POST /simulate/agent-definitions/{agent_id}/versions/{version_id}/restore/` restores an agent from an earlier version's snapshot (rolling back). It takes no request body and rejects a non-empty body with `400` (send no body or `{}`).
 
-For code and upload agents, restoring creates a new numbered version (`origin: "skills"`, commit message `Rolled back to v{N}`, keeping non-archived library skills) and automatically promotes it to production; when a production version is active, the target version must have passed its check. Restoring never copies historical secrets across a changed provider or assistant destination.
+For code and upload agents, restoring creates a new numbered version (`origin: "skills"`, commit message `Rolled back to v{N}`, keeping non-archived library skills) and automatically promotes it to production; when a production version is active, the target version must have passed its check. Restoring never copies historical secrets across a changed provider or assistant destination. When the restored provider differs from the agent's and either side isn't a voice provider, every key the agent stores is cleared once the restore is written, as under [Edit an agent](#edit-an-agent), and the restore keeps none, so enter the key again afterwards.
 
-Returns `200` with `{"message": "Agent definition restored successfully from version", "agent": {...}, "version": {...}}` (`version` omits `participants`). Errors: `400` (missing snapshot or target version not checked while a production version is active), `404` (`Agent definition not found` / `Agent version not found`), `409` / `422` promotion refusals. The Viewer `{action}` text is `restore an agent version`.
+Returns `200` with `{"message": "Agent definition restored successfully from version", "agent": {...}, "version": {...}}` (`version` omits `participants`). Errors: `400` (missing snapshot or target version not checked while a production version is active), `400 credentials_unreadable` (the message under [Edit an agent](#edit-an-agent)) when such a restore meets a stored credential set that could be sent to the endpoint and can't be read, `404` (`Agent definition not found` / `Agent version not found`), `409` / `422` promotion refusals. The Viewer `{action}` text is `restore an agent version`.
 
 ### Activate
 
@@ -732,7 +753,7 @@ If the builder requests a source review, review and accept the selected sources.
 |---|---|---|---|
 | `suite_id` | UUID | one of the two | A ready environment's suite. With `environment_id`, it must be the suite that environment runs |
 | `environment_id` | UUID | one of the two | A finished environment built from scratch. The agent replaces the agent already on it, and the environment keeps its name and design |
-| `agent_version_id` | UUID | yes | The agent version to connect. The agent needs at least one tool of its own |
+| `agent_version_id` | UUID | yes | The agent version to connect. Ordinary tool pairing requires at least one tool of the agent's own. A locked public benchmark binds the world's tools directly and accepts a supported agent with no tools of its own |
 | `agent` | object | no | Omit for code agents. For Vapi and Retell agents, omit to use the stored connection. For an explicit connection, match the selected version's provider and agent ID and set `agent.mode` to `provider_import`. The top-level `mode` is separate (`review` or `run`). LiveKit and phone agents can't be adapted |
 | `credential_values` | object | no | Write-only map of credential names to string values for an explicit connection |
 | `pairing` | object | no | Maps environment tools to agent tools |
@@ -756,6 +777,8 @@ For a new adaptation, `POST /simulate/api/harness-adaptations/` returns `404 age
 | 409 | `environment_connect_in_progress` | `another agent is being connected to this environment; finish or cancel it first` |
 | 409 | `agent_type_undecided` | `this environment's agent type is not decided yet, so no agent can be connected` |
 | 409 | `agent_type_mismatch` | `this environment tests {type} agents` |
+
+For an OpenAI-compatible chat endpoint agent (`provider` `others`) with a stored API key, the endpoint URL must use `https`. Otherwise the call returns `409 chat_endpoint_https_required` with `This endpoint must use https to receive a stored key.`, and the key isn't sent. An `http` endpoint with no stored key connects as usual.
 
 ### Follow the connection
 
@@ -898,6 +921,24 @@ Bulk delete returns:
 Unknown or already deleted ids are left out of the response, and are not listed in `skipped_agent_ids`.
 
 The version delete route checks that the agent and version exist (`404 agent_not_found` / `404 version_not_found` if not), then answers `410 Gone` with code `version_delete_removed` and the response header `Deprecation: true` (it does not apply a Viewer `action` check). Discard a version instead. Errors: [Delete errors](#delete-errors).
+
+## ALK simulation results
+
+`PATCH /simulate/api/alk-simulate/call-executions/{call_execution_id}/result/` reports a finished ALK call. Besides the call's status, transcript, timing and costs, the body can say which case the call played:
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `persona` | any JSON or null | no | The persona the call used, such as its name or a persona object |
+| `scenario` | string or null | no | The scenario, up to 2,000 characters |
+| `ideal_outcome` | string or null | no | The ideal outcome, up to 10,000 characters |
+| `allow_positional_mapping` | boolean | no | Default `false`. Lets a result with no `persona`, `scenario` or `ideal_outcome` be stored against a template row, described below |
+
+A template row is a scenario row that carries its own persona or outcome, outside hosted environment runs and scenarios created for ALK results. A submitted case is recorded in `persona_attribution` as `matched` when the persona's name matches the row's, and otherwise as `submitted` when the row is not a template row. On a template row:
+
+- A result that names none of the three fields is refused with `400` unless `allow_positional_mapping` is `true`. With it, the result is stored and the call records `persona_attribution` as `unknown`. To avoid the refusal, provision a matching run test with `POST /simulate/api/alk-simulate/run-tests/provision/` or send the case fields
+- Any other submitted case, such as a persona whose name differs from the row's, or a `scenario` or `ideal_outcome` sent without a persona name, replaces the row's case, and the call records `persona_attribution` as `mapped`. Without a submitted persona name, the persona is stored as `Unknown persona`.
+
+Read the recorded value from `persona_attribution` in [Get call execution details](/docs/api/test-executions/getcallexecutiondetails).
 
 ## Errors
 
@@ -1070,6 +1111,8 @@ These errors come from `POST /simulate/api/harness-jobs/` (the environment build
 | 409 | `agent_has_no_version` | `This agent has no version to build from yet` |
 | 422 | `agent_preflight_failed` | The create request tests the agent's stored keys live and refuses before anything is spent. `preflight_report.invalid` lists the rejected names |
 | 422 | `credential_missing` | The `credentials` message under [Build-preflight](#build-preflight), for a version that lists credential names but holds no values of its own, with a top-level `names` array listing the missing credential names |
+
+When a hosted build or run launches for an HTTP chat endpoint agent (`connector` `http` or `chat_endpoint`) and would send a stored `ALK_RUNNER_TARGET_API_KEY`, `API_KEY` or `api_key` to a `config.url` that is not `https`, or that does not match the scheme, host and port of each endpoint the key is bound to (the agent's endpoint URL for an agent not on a voice provider, and the version's own `config.url`), launch stops without starting a sandbox. A version with neither URL is refused, an unpinned job checks its environment's version for values read from it, and a value from the job's own secret reference gets the `https` check only. The job fails terminally (`status.failure.retryable: false`) with `status.failure.code` set to `endpoint_key_refused` and `status.failure.message` set to `The hosted run could not launch: A stored endpoint key is sent only over https to the agent's own endpoint.`.
 
 #### Tracing pull request errors
 

@@ -74,7 +74,7 @@ Run Caddy, nginx, or Traefik on the host in front of the stack. Caddy is the sho
     With the production overlay, never run a plain `docker compose` or `./bin/install`: they read the wrong files and settings. Run the overlay's command instead, as in [Start Distributed with the production overlay](/docs/self-hosting/production/checklist#start-distributed-with-the-production-overlay):
 
     ```bash
-    docker compose --env-file deploy/.env.production \
+    python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
       -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
       up -d --no-build --wait --wait-timeout 1200
     ```
@@ -110,13 +110,34 @@ For anything past a single trial host, keep the source of truth in a dedicated m
 
 Replace the published defaults first: the [Checklist](/docs/self-hosting/production/checklist#replace-published-defaults-with-real-secrets) lists them and what breaks when one changes later. Then inject the values at deploy time. Compose gives a variable exported in your shell precedence over `.env` when it fills the compose files' `${VAR}` references. `deploy/setup.sh` is the exception: it clears exported secrets before Compose reads `deploy/.env.production`, so with the overlay, write the values into that file. Whichever way you inject them, `PG_PASSWORD`, `INTEGRATION_ENCRYPTION_KEY` and `CH_PASSWORD` must keep the values the data was created with.
 
+## Rotate the gateway admin token
+
+`AGENTCC_ADMIN_TOKEN` guards the gateway's admin API, and the gateway sends it when it loads keys from the app. During a rotation, the gateway's `GET /-/config` and the backend's `GET /agentcc/api-keys/bulk/` accept either `AGENTCC_ADMIN_TOKEN` or `AGENTCC_ADMIN_TOKEN_PREVIOUS`. Connected Accounts admin calls (`/-/account-pools`) accept either gateway admin token during overlap. Move these callers to the new token before retiring the old one. The agent trigger admin routes (`/-/orgs/{orgId}/agents/{agentId}/triggers` and `/-/orgs/{orgId}/connectors/{connectorId}/trigger-events`) accept either gateway admin token during overlap. Both services need a nonempty current token.
+
+**Before step 1:** Pause batch submissions, let outstanding work finish and collect the results before recreating the gateway. Do this for both memory and Redis storage. Redis retains shared batch state, but a running batch can end when its replica stops. In-memory batches and their duplicate-submission records last only for the life of the gateway process. Keep submissions paused until the rotation is done.
+
+Apply each step to both the backend and the gateway. After each edit, recreate the affected containers with the command for your install; a restart keeps the old environment. Wait until every replica of both services runs with the change before you check it and move on.
+
+- **Without the production overlay:** set both tokens in the repository-root `.env` and run `docker compose up -d` with the Compose file selection you use for this install.
+- **With the production overlay:** set both `AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS` in `deploy/.env.production`, the env file the production Compose helper reads, as literal values. The helper passes both tokens to the backend and the gateway. At retirement, keep the line `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in that file. After each edit, run this from the repository root:
+
+  ```bash
+  python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
+    -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+    up -d --no-build --wait --wait-timeout 1200
+  ```
+
+1. **Enable overlap.** Keep `AGENTCC_ADMIN_TOKEN` set to the old token and set `AGENTCC_ADMIN_TOKEN_PREVIOUS` to the new one. Before you switch any caller, call `GET /-/config` on each gateway replica and `GET /agentcc/api-keys/bulk/` on each backend replica, once with each token in `Authorization: Bearer <token>`. Read only the status code: every request must return `200`.
+2. **Switch callers.** Swap the two values, so the new token is current and the old one is still accepted on the two routes above. Move callers to the new token. `/v1/batches` callers keep using their API key. The pause and result collection before step 1 apply to these batches too.
+3. **Retire the old token.** Keep the new token current and set `AGENTCC_ADMIN_TOKEN_PREVIOUS=` explicitly. Repeat the checks on every replica. The rotation is done when the new token still returns `200` on both routes, and the old one returns `401` on the gateway route and `403` on the backend route.
+
 ## Isolate the code executor
 
 Custom code evals run code your users write. How it is isolated depends on the setup:
 
 - **Standalone**: Python evals run inside the `app` container as an unprivileged user, with an empty environment, resource limits and a private temporary directory. That user cannot read the app's data or mounted secrets. On Docker hosts with Linux 6.7 or later and Landlock, evals may connect only to TCP ports 80 and 443 (`CODE_EXECUTOR_EGRESS_PORTS`); on older kernels they can reach the Temporal dev server, Postgres and ClickHouse over the Docker network. This suits installs where everyone who can write a code eval is trusted with the data. Otherwise set `COMPOSE_PROFILES=sandbox` in `.env` and run `./bin/install` again: every run then gets its own nsjail jail with a read-only view of the filesystem. The `sandbox` profile needs privileged containers, and JavaScript evals run only with it.
 - **Distributed**: code evals always run in the nsjail `code-executor`, which needs `privileged: true`. It listens on `127.0.0.1:8060` only and runs any code it is sent, without authentication: never publish that port. `CODE_EXECUTOR_LOCAL_FALLBACK=true` runs code evals inside the worker, next to the platform's secrets, when `code-executor` cannot be reached; use it only on a platform that cannot run `code-executor` and where everyone who can write a code eval is trusted.
-- **Helm**: the sandbox is off by default (`codeExecutor.enabled`), and custom code evals are refused until you turn it on on nodes that allow privileged pods. With `networkPolicy.enabled`, the chart blocks the sandbox from every private, link-local and metadata address.
+- **Helm**: the sandbox is off by default (`codeExecutor.enabled`), and custom code evals are refused until you turn it on on nodes that allow privileged pods. With `networkPolicy.enabled`, the sandbox may reach DNS on TCP and UDP port 53 at any address. Other outbound traffic is allowed only when `codeExecutor.allowInternetEgress` is enabled, and then only to IPv4 addresses outside the private, carrier-grade NAT, link-local (including metadata) and loopback ranges.
 
 nsjail still allows network access, in both the `sandbox` profile and Distributed. On any install that holds sensitive data, keep code-eval authorship to people you trust with the databases.
 
