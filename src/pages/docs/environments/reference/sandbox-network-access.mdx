@@ -1,0 +1,93 @@
+---
+title: "Sandbox network access"
+description: "How hosted environment sandboxes control outbound network access: auto-allowed providers, _BASE_URL rules, additional egress domains, limits, and fixes"
+---
+
+Every hosted environment build and simulation run executes in an isolated sandbox with outbound internet access blocked by default. Future AGI builds a per-run allowlist from your credentials, connector settings, and any hostnames under **Additional egress domains**, enforced by both the sandbox firewall and an in-sandbox egress proxy.
+
+## What is allowed automatically
+
+Core AI and voice providers open automatically once their credentials or connector settings are configured:
+
+| Provider | Trigger (environment variable or connector) | Allowed host(s) |
+|---|---|---|
+| OpenAI | `OPENAI_API_KEY` | `api.openai.com`, or a public `OPENAI_BASE_URL` / `OPENAI_API_BASE` host |
+| Anthropic | `ANTHROPIC_API_KEY` | `api.anthropic.com`, or a public `ANTHROPIC_BASE_URL` host |
+| Google Gemini | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `generativelanguage.googleapis.com`, or a public `GOOGLE_GEMINI_BASE_URL` / `GEMINI_BASE_URL` host |
+| Google Vertex AI | `GOOGLE_APPLICATION_CREDENTIALS` or `GOOGLE_APPLICATION_CREDENTIALS_JSON` | `oauth2.googleapis.com`, `aiplatform.googleapis.com`, `us-east5-aiplatform.googleapis.com`, and the regional or multi-region Vertex host for `GOOGLE_CLOUD_LOCATION` or `CLOUD_ML_REGION` |
+| Deepgram | `DEEPGRAM_API_KEY` | `api.deepgram.com` |
+| Cartesia | `CARTESIA_API_KEY` | `api.cartesia.ai` |
+| Vapi | Explicit `vapi` connector (with `VAPI_API_KEY`) | `*.vapi.ai`, plus configured Vapi API or WebSocket endpoint hosts |
+| Retell AI | Explicit `retell` or `retell_chat` connector (with `RETELL_API_KEY`) | `api.retellai.com`, `turn.retellai.com`, `*.livekit.cloud`, `*.turn.livekit.cloud`, plus configured API or LiveKit hosts |
+| LiveKit | `LIVEKIT_URL` (env var or connector config) | The server hostname; `.livekit.cloud` URLs also allow `*.livekit.cloud` and `*.turn.livekit.cloud` |
+| Agent Command Center | `AGENTCC_API_KEY` | `gateway.futureagi.com`, or a public `AGENTCC_BASE_URL` host |
+
+Any other environment variable ending in `_BASE_URL` (for example, `GROQ_BASE_URL` or `CRM_BASE_URL`) also opens its host automatically when its value starts with `https://` and names a public domain (not an IP address or private host).
+
+- **Self-hosted LiveKit**: only the signaling hostname from `LIVEKIT_URL` opens automatically; add any separate TURN server under **Additional egress domains**
+- **Vapi and Retell**: `VAPI_API_KEY` and `RETELL_API_KEY` only open provider hosts on an explicit `vapi`, `retell`, or `retell_chat` connector (not `auto`)
+- **Code agents**: GitHub and folder-upload builds and runs also allow `github.com`, `codeload.github.com`, `api.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`, `pypi.org`, and `files.pythonhosted.org`, plus Future AGI platform and observability hosts
+
+## Allow another host
+
+For external APIs that are hardcoded or not passed in a `*_BASE_URL` variable (such as ElevenLabs, Tavily, weather APIs, or a custom TURN host), list their bare hostnames when you build:
+
+1. Open **Build environment** → **Connect your agent** → **Code**, choose **GitHub** or **Without a repository**, and pick your agent (see [Build an environment](/docs/environments/guides/build-an-environment#add-environment-values))
+2. Under **Additional egress domains** (below **Environment values**), enter comma- or newline-separated bare hostnames, for example:
+
+```text
+api.elevenlabs.io, api.tavily.com
+```
+
+**Additional egress domains** appears on new GitHub and folder-upload builds in the **Build environment** drawer. It is hidden when picking an already-connected GitHub agent, on hosted-platform forms (Vapi, Retell AI, LiveKit project, Phone number), and in the standalone **Agents** connect flow, and cannot be edited later in workspace **Settings** (rebuild to change it, or pass an `https://` `*_BASE_URL` under **Environment values** on connected code agents). In the API, pass bare hostnames in `security.allowed_egress_domains` on `POST /simulate/api/harness-jobs/` or `/preflight/`.
+
+| Rule | Requirement | If violated |
+|---|---|---|
+| Format | Bare public hostnames only (no `https://`, `/path`, `:port`, or `*.` wildcard), up to `253` chars (`1` to `63` per label) | The UI silently ignores malformed entries (including full URLs like `https://api.tavily.com` or `localhost`), leaving the host blocked; the API rejects them |
+| Normalization | Comma- or newline-separated; trimmed, lowercased, trailing dots stripped, deduplicated | Normalized automatically |
+| Domain caps | Up to `20` customer hostnames; on the default sandbox runtime, at most `20` total resolved domains including auto-allowed hosts (some runtimes have no provider cap on the resolved total) | Rejected with `egress_domain_limit_exceeded`, or `bundle_cache_miss_egress` if a bundle rebuild adds authoring hosts past `20` |
+
+## What never works
+
+- **Unlisted hosts**: outbound requests to any host outside the resolved allowlist are blocked by the sandbox firewall and egress proxy
+- **Private networks, localhost, and internal addresses**: private ranges, loopback (`localhost`, `127.0.0.1`), cloud metadata hosts, and `host.docker.internal` are rejected with `egress_domain_private`, and a `*_BASE_URL` that resolves to one is never opened
+- **Customer wildcards**: `*.example.com` is not accepted in **Additional egress domains** or `security.allowed_egress_domains`; list each subdomain explicitly
+- **Heavy consumer websites (Google, YouTube, Amazon)**: even when the main domain is allowed, they pull assets across many third-party CDN hosts that stay blocked or exceed the `20`-domain cap, and serve CAPTCHAs to cloud sandbox IPs; use a dedicated API (such as Tavily at `api.tavily.com`) instead
+
+## Recognize and fix a blocked call
+
+| Surface | What you see |
+|---|---|
+| **World state** tab on a call | Blocked requests count under **Refused** and appear under **Blocked outside the world** with host, method, and count (for example, `api.tavily.com POST ×3`). See [World state](/docs/environments/guides/read-run-results#world-state) |
+| **Participants** sequence view | Refused tool calls display `network access blocked` (for example, `Refused · network access blocked` or `Refused by the world · network access blocked`) |
+| Trial event / API record | Refused tool call carries `"refusal_code": "egress_blocked"` |
+| **Agent logs** / **Logs** tab | Connection refusal, proxy error, or timeout for the blocked host. See [Read sandbox logs](/docs/environments/guides/read-sandbox-logs) |
+| Build or preflight error | `egress_domain_private` for a private/reserved host; `egress_domain_limit_exceeded` or `bundle_cache_miss_egress` when over `20` domains |
+
+1. Check **Blocked outside the world** on **World state** or open **Agent logs** to find the exact blocked hostname
+2. Confirm it is a public API (not private/localhost or a consumer site); otherwise switch to a public API or let the test world mock the tool
+3. If your agent reads a `*_BASE_URL` variable (for example, `TAVILY_BASE_URL=https://api.tavily.com`), set it under **Environment values**; connected agents can update values without rebuilding (see [Change the agent's values](/docs/environments/guides/manage-agent-versions#change-the-agents-values))
+4. Otherwise, rebuild with the bare hostname under **Additional egress domains** (or `security.allowed_egress_domains`); if you hit the `20`-domain cap, remove unused keys or domains
+
+## Base URL edge cases
+
+| Variable(s) | Requirement | On private or invalid URL |
+|---|---|---|
+| `OPENAI_BASE_URL`, `OPENAI_API_BASE`, `ANTHROPIC_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`, `GEMINI_BASE_URL` | Matching provider API key must also be set; accepts public `https://`, public `http://`, or a public IP | Falls back to the provider's default host instead of opening the private address |
+| `AGENTCC_BASE_URL` | `AGENTCC_API_KEY` must also be set; accepts a public URL | Fails closed and opens neither the custom host nor `gateway.futureagi.com` |
+| `FI_BASE_URL` | Reserved | Never opened by `*_BASE_URL`; observability export manages collector egress separately |
+| Any other `*_BASE_URL` | Must start with `https://` and use a public domain name (not an IP literal) | Ignored; host is not added to the allowlist |
+
+## Keep exploring
+
+<CardGroup cols={3}>
+  <Card title="Build an environment" icon="layer-group" href="/docs/environments/guides/build-an-environment">
+    Configure environment values, egress domains, and preflight checks when building from code
+  </Card>
+  <Card title="Read sandbox logs" icon="magnifying-glass" href="/docs/environments/guides/read-sandbox-logs">
+    Inspect agent and sandbox logs to trace blocked requests and runtime errors
+  </Card>
+  <Card title="Environment FAQ & fixes" icon="wrench" href="/docs/environments/troubleshooting">
+    Look up common build, connection, and runtime fixes across Environments
+  </Card>
+</CardGroup>
