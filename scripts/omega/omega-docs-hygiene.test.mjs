@@ -106,6 +106,17 @@ test('framework labels match the code catalogue and the deployments API lists sc
   }
 });
 
+test('deployment operations describes only Console controls shipped on dev', () => {
+  const page = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/deployment-operations.mdx'), 'utf8');
+  for (const label of ['Deploy vN', 'History & rollback', 'Definition history']) {
+    assert.ok(page.includes(label), `deployment-operations includes the current Console label: ${label}`);
+  }
+  for (const stale of ['Show monitoring', 'Last 15 min', 'Compare two revisions', 'Show activity', 'Deploy a project bundle', 'Upload project bundle', 'Upload bundle', "Console's Deployments area"]) {
+    assert.ok(!page.includes(stale), `deployment-operations omits the unavailable Console label: ${stale}`);
+  }
+  assert.doesNotMatch(page, /\b7d\b/, 'deployment-operations omits the unavailable Console label: 7d');
+});
+
 
 test('no unlabelled preload.ts or packages/*/dist commands remain outside contributing docs', () => {
   const unlabelled = [];
