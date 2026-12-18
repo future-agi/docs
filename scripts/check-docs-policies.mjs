@@ -172,7 +172,7 @@ const SELF_HOSTING_CODE_EXECUTOR_RULES = [
 export const FI_BASE_URL_COLLECTOR_RULE = {
   id: 'fi-base-url-collector',
   pattern: /\bset\s+`?FI_BASE_URL`?\s+to\s+(?:your\s+own\s+|the\s+|a\s+)?(?:trace\s+)?collector\b|^\s*(?:export\s+)?FI_BASE_URL=["']?https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):4318\b/i,
-  allow: /\binstead\b|@traceai\/auto|\bolder\b|below\s+1\.5/i,
+  allow: /@traceai\/auto|\bolder\b|below\s+1\.5/i,
   message: 'FI_BASE_URL is the platform API; point FI_TRACES_URL at the trace collector. Only an SDK older than FI_TRACES_URL or Node\'s @traceai/auto needs FI_BASE_URL set to the collector: say so on the same line.',
 };
 
