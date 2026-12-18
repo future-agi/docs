@@ -30,9 +30,10 @@ function functionSource(source, name) {
 function element(props = {}) {
   const handlers = {};
   const attrs = {};
-  return Object.assign({
-    textContent: '',
-    innerHTML: '',
+  const { textContent, innerHTML, title, ...rest } = props;
+  // Like the DOM: setting textContent replaces the markup, and reading it drops the tags.
+  let html = innerHTML ?? '';
+  const node = {
     dataset: {},
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     addEventListener(type, fn) { (handlers[type] ||= []).push(fn); },
@@ -44,7 +45,25 @@ function element(props = {}) {
     removeAttribute(k) { delete attrs[k]; },
     contains: () => false,
     closest: () => null,
-  }, props);
+    ...rest,
+  };
+  Object.defineProperty(node, 'innerHTML', { get: () => html, set: (v) => { html = String(v); } });
+  Object.defineProperty(node, 'textContent', { get: () => html.replace(/<[^>]*>/g, ''), set: (v) => { html = String(v).replace(/</g, '&lt;'); } });
+  if (textContent !== undefined) node.textContent = textContent;
+  if (title !== undefined) attrs.title = title;
+  return node;
+}
+
+/** setTimeout/clearTimeout that queue callbacks until the test runs them. */
+function fakeTimers() {
+  const pending = new Map();
+  let next = 1;
+  return {
+    setTimeout: (fn) => { const id = next++; pending.set(id, fn); return id; },
+    clearTimeout: (id) => { pending.delete(id); },
+    get count() { return pending.size; },
+    runAll() { const fns = [...pending.values()]; pending.clear(); for (const fn of fns) fn(); },
+  };
 }
 
 const clipboards = {
@@ -132,41 +151,64 @@ test('AI chat copy buttons report a refused or missing clipboard and reset their
 
 test('MCP setup copy buttons report a refused or missing clipboard and restore themselves', async () => {
   const body = scriptContaining(read('components/MCPIDETabs.astro'), 'mcp-ide-copy-btn');
+  const ICON = '<svg>copy</svg>';
+  const CHECK = 'M5 13l4 4L19 7';
+  const WARNING = 'M12 9v4';
+  function mount(navigator) {
+    const timers = fakeTimers();
+    const label = element({ textContent: 'Copy config' });
+    const actionBtn = element({
+      dataset: { action: 'copy', code: 'npx omega mcp' },
+      querySelector: (sel) => (sel === '.mcp-ide-action-btn-label' ? label : null),
+    });
+    const iconBtn = element({ dataset: { code: 'npx omega mcp' }, innerHTML: ICON, title: 'Copy' });
+    const lists = { '.mcp-ide-tab': [], '.mcp-ide-action-btn': [actionBtn], '.mcp-ide-copy-btn': [iconBtn] };
+    new Script(body).runInNewContext({
+      document: { querySelectorAll: (sel) => lists[sel] || [], addEventListener() {} },
+      window: { open() {} },
+      navigator,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+    });
+    return { timers, label, actionBtn, iconBtn };
+  }
+  function assertRestored({ label, iconBtn }, kind) {
+    assert.equal(label.textContent, 'Copy config', kind);
+    assert.equal(iconBtn.innerHTML, ICON, kind);
+    assert.equal(iconBtn.getAttribute('title'), 'Copy', kind + ': the original title comes back');
+  }
+
   for (const [kind, failed] of [['refused', true], ['missing', true], ['granted', false]]) {
     await withoutUnhandledRejections(async () => {
-      const timers = [];
-      const label = element({ textContent: 'Copy config' });
-      const actionBtn = element({
-        dataset: { action: 'copy', code: 'npx omega mcp' },
-        querySelector: (sel) => (sel === '.mcp-ide-action-btn-label' ? label : null),
-      });
-      const iconBtn = element({ dataset: { code: 'npx omega mcp' }, innerHTML: '<svg>copy</svg>' });
-      const lists = { '.mcp-ide-tab': [], '.mcp-ide-action-btn': [actionBtn], '.mcp-ide-copy-btn': [iconBtn] };
-      new Script(body).runInNewContext({
-        document: { querySelectorAll: (sel) => lists[sel] || [], addEventListener() {} },
-        window: { open() {} },
-        navigator: clipboards[kind](),
-        setTimeout: (fn) => timers.push(fn),
-      });
-
-      actionBtn.click();
+      const ui = mount(clipboards[kind]());
+      ui.actionBtn.click();
+      ui.iconBtn.click();
       await settle();
-      assert.equal(label.textContent, failed ? 'Could not copy' : 'Copied!', kind + ' (labelled button)');
-
-      iconBtn.click();
-      await settle();
-      if (failed) {
-        assert.equal(iconBtn.textContent, 'Could not copy', kind + ' (icon button)');
-        assert.match(iconBtn.getAttribute('title') || '', /Could not copy/);
-      } else {
-        assert.notEqual(iconBtn.innerHTML, '<svg>copy</svg>', 'success shows the check mark');
-      }
-
-      assert.equal(timers.length, 2, kind + ': both buttons reset later');
-      for (const fn of timers) fn();
-      assert.equal(label.textContent, 'Copy config', kind);
-      assert.equal(iconBtn.innerHTML, '<svg>copy</svg>', kind);
-      assert.equal(iconBtn.getAttribute('title'), null, kind + ': no leftover failure title');
+      assert.equal(ui.label.textContent, failed ? 'Could not copy' : 'Copied!', kind + ' (labelled button)');
+      assert.ok(ui.iconBtn.innerHTML.includes(failed ? WARNING : CHECK), kind + ' (icon button shows the outcome)');
+      assert.match(ui.iconBtn.getAttribute('title') || '', failed ? /Could not copy/ : /Copied/);
+      assert.equal(ui.timers.count, 2, kind + ': one pending reset per button');
+      ui.timers.runAll();
+      assertRestored(ui, kind);
     });
   }
+
+  // Clicking again while the failure is still shown, and succeeding, must not save the failure as the original.
+  await withoutUnhandledRejections(async () => {
+    const navigator = clipboards.refused();
+    const ui = mount(navigator);
+    ui.actionBtn.click();
+    ui.iconBtn.click();
+    await settle();
+    assert.equal(ui.label.textContent, 'Could not copy');
+    Object.assign(navigator, clipboards.granted());
+    ui.actionBtn.click();
+    ui.iconBtn.click();
+    await settle();
+    assert.equal(ui.label.textContent, 'Copied!');
+    assert.ok(ui.iconBtn.innerHTML.includes(CHECK));
+    assert.equal(ui.timers.count, 2, 'a new click replaces the pending reset');
+    ui.timers.runAll();
+    assertRestored(ui, 'retry');
+  });
 });
