@@ -1295,6 +1295,7 @@ export const tabNavigation: NavTab[] = [
         icon: 'flask',
         items: [
           { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
+          { title: 'Run on the platform', href: '/docs/sdk/agent-learning-kit/platform-runs' },
           { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
           { title: 'RL trainer SDK', href: '/docs/sdk/agent-learning-kit/rl-trainer-sdk' },
         ]
@@ -1637,6 +1638,13 @@ export const tabNavigation: NavTab[] = [
               { title: 'Get Agent Version', href: '/docs/api/agent-versions/getagentversion' },
               { title: 'Get Version Call Executions', href: '/docs/api/agent-versions/getversioncallexecutions' },
               { title: 'Get Version Eval Summary', href: '/docs/api/agent-versions/getversionevalsummary' },
+            ]
+          },
+          {
+            title: 'Harness Environments',
+            items: [
+              { title: 'Upload Environment Bundle', href: '/docs/api/harness-environments/upload-bundle' },
+              { title: 'Compare Environment Secrets', href: '/docs/api/harness-environments/compare-secrets' },
             ]
           },
           {
