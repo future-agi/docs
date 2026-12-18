@@ -116,3 +116,20 @@ test('all critical Future AGI UI docs URLs and anchors resolve to real pages', (
     }
   }
 });
+
+test('experiment guide documents the four-step Setup, Data, Evals, Review wizard sequence', () => {
+  const guidePath = path.join(DOCS_DIR, 'dataset', 'guides', 'run-an-experiment.mdx');
+  const content = fs.readFileSync(guidePath, 'utf8');
+  const buildSectionMatch = content.match(/## Build the experiment([\s\S]*?)\n## /);
+  assert.ok(buildSectionMatch, 'Expected "## Build the experiment" section in run-an-experiment.mdx');
+  const buildSection = buildSectionMatch[1];
+
+  const stepTitles = [...buildSection.matchAll(/<Step\s+title="([^"]+)"\s*>/g)].map((m) => m[1]);
+  assert.deepEqual(stepTitles, ['Setup', 'Data', 'Evals', 'Review']);
+  assert.doesNotMatch(buildSection, /three-step/i, 'Experiment guide must not claim a three-step form');
+  assert.match(buildSection, /\*\*Run experiment\*\*/, 'Experiment guide must document the Run experiment action');
+  assert.match(buildSection, /\/docs\/dataset\/guides\/use-splits/, 'Data step should link to dataset splits guide');
+  assert.match(content, /\*\*Send to QA…\*\*/, 'Experiment guide should document the Send to QA… results action');
+  assert.match(content, /\*\*Add to annotation queue\*\*/, 'Experiment guide should document the Add to annotation queue drawer action');
+  assert.doesNotMatch(content, /Send to QA \(not yet available/i, 'Experiment guide must not claim Send to QA is unavailable');
+});
