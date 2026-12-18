@@ -29,6 +29,55 @@ const subsectionHeading = (title) => `<div class="mt-6 mb-3 text-lg font-semibol
 // expressions, < for JSX tags) so release-body content can't break the build.
 // Applied to release-body content lines only — never to the markup this
 // script generates itself.
+// Technical standards that can legitimately appear in parentheses or brackets
+// (e.g. "(UTF-8)", "(SHA-256)", "(RFC-9110)") and must not be stripped as
+// internal tracker IDs.
+const TECHNICAL_ID_PREFIXES = new Set([
+  "AES", "ANSI", "ARM", "ASCII", "CVE", "CWE", "EC", "ED", "FIPS", "GPT",
+  "HMAC", "HTTP", "HTTPS", "IEEE", "ISO", "JSON", "JWT", "LLVM", "MD",
+  "NIST", "OAUTH", "OIDC", "PKCS", "RFC", "RSA", "SAML", "SHA", "SIMD",
+  "SQL", "SSH", "SSL", "TLS", "UTF", "UUID", "WCAG", "XML", "YAML",
+]);
+
+function isInternalTrackerToken(prefix) {
+  return !TECHNICAL_ID_PREFIXES.has(prefix.toUpperCase());
+}
+
+// Strip internal automation markers (such as "[agent]") and bracketed or
+// parenthesized internal issue-tracker IDs from release-note bullets before
+// publishing, while keeping markdown PR/commit links and technical standards
+// (UTF-8, SHA-256, RFC-9110, etc.) intact.
+export function sanitizeReleaseBullet(line) {
+  let out = line;
+  // Remove standalone "[agent]" markers (case-insensitive).
+  out = out.replace(/\s*\[agent\](?!\()/gi, "");
+  // Remove conventional-commit bold scope when the scope itself is an internal
+  // tracker ID (e.g. "- **PROJ-123:** description" -> "- description").
+  out = out.replace(
+    /^(\s*-\s+)\*\*([A-Z]{2,5})-\d+:\*\*\s*/u,
+    (match, lead, prefix) => (isInternalTrackerToken(prefix) ? lead : match)
+  );
+  // Remove nested "([ID])", bracketed "[ID]", or parenthesized "(ID)" internal
+  // tracker IDs (single or list), never touching markdown links like "[...](url)".
+  out = out.replace(
+    /\s*\(\s*\[\s*([A-Z]{2,5})-\d+(?:\s*[,/&]\s*[A-Z]{2,5}-\d+)*\s*\]\s*\)/gu,
+    (match, firstPrefix) => (isInternalTrackerToken(firstPrefix) ? "" : match)
+  );
+  out = out.replace(
+    /\s*(?:\[\s*([A-Z]{2,5})-\d+(?:\s*[,/&]\s*[A-Z]{2,5}-\d+)*\s*\](?!\()|\(\s*([A-Z]{2,5})-\d+(?:\s*[,/&]\s*[A-Z]{2,5}-\d+)*\s*\))/gu,
+    (match, p1, p2) => (isInternalTrackerToken(p1 || p2) ? "" : match)
+  );
+  // Collapse excess whitespace left behind without touching leading indent.
+  out = out.replace(/^(\s*-\s+)(.*)$/u, (_, lead, rest) => {
+    const cleaned = rest
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/\s+([,.;:!?])/g, "$1")
+      .trim();
+    return `${lead}${cleaned}`;
+  });
+  return out;
+}
+
 export function escapeMdx(text) {
   return text
     .replace(/</g, "&lt;")
@@ -48,7 +97,7 @@ export function transform(version, body, now = new Date()) {
       continue;
     }
     if (current && line.trim().startsWith("*")) {
-      buckets.get(current).push(escapeMdx(line.replace(/^\s*\*/, "-")));
+      buckets.get(current).push(escapeMdx(sanitizeReleaseBullet(line.replace(/^\s*\*/, "-"))));
     }
   }
   const out = [`## ${version} (${date})`, "", WRAPPER_OPEN, ""];
