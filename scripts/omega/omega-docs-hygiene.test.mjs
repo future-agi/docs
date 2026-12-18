@@ -495,3 +495,55 @@ test('connector, gateway client, how-to verification, and release wording hygien
   const webhooks = fs.readFileSync(path.join(OMEGA_DIR, 'how-to/deploy/notify-when-a-run-finishes.mdx'), 'utf8');
   assert.ok(webhooks.includes('examples/docs/how-to/deploy/run-webhooks.test.ts'), 'notify-when-a-run-finishes includes verification suite command');
 });
+
+test('no public Omega doc leaks internal markers, maintainer OMEGA_DOCS_LIVE commands, or stale 0.1.0 text', () => {
+  const internalRe = /\bOME-\d+\b|\bNEW_WALL\b|\bP3-LATENCY\b|\bH2H-2f\b|\bC3b\b|Meta-W-OPS|Policy-OS|DEV \/ INTERNAL|\brelay_413\b|\bDOSSIER\b|59 P0 \/ 98 P1|\bprefixmesh\b|\bconformal\b|\bclaude-fable-5-2\b/;
+  const staleVersionRe = /Omega is pre-release|at version `0\.1\.0`|@future-agi\/omega-[a-z-]+@0\.1\.0/;
+  const walk = (dir) => {
+    const out = [];
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) out.push(...walk(full));
+      else if (ent.name.endsWith('.mdx')) out.push(full);
+    }
+    return out;
+  };
+  for (const file of walk(OMEGA_DIR)) {
+    const rel = path.relative(OMEGA_DIR, file);
+    if (rel.startsWith('contributing/')) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(text, internalRe, `${rel}: contains internal marker`);
+    assert.ok(!text.includes('OMEGA_DOCS_LIVE'), `${rel}: contains maintainer OMEGA_DOCS_LIVE command`);
+    if (rel !== 'releases/0.1.0.mdx') {
+      assert.doesNotMatch(text, staleVersionRe, `${rel}: contains stale 0.1.0 or pre-release text`);
+    }
+  }
+});
+
+test('REST API pages have no non-UUID placeholders and keep strict serializer contracts', () => {
+  const apiDir = path.resolve(OMEGA_DIR, '../api');
+  const walk = (dir) => {
+    const out = [];
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) out.push(...walk(full));
+      else if (ent.name.endsWith('.mdx')) out.push(full);
+    }
+    return out;
+  };
+  for (const file of walk(apiDir)) {
+    const rel = path.relative(apiDir, file);
+    const text = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(text, /[a-z]-uuid["\/]/, `api/${rel}: contains non-UUID placeholder`);
+  }
+  const addItems = fs.readFileSync(path.join(apiDir, 'annotations/items/add-items.mdx'), 'utf8');
+  assert.ok(addItems.includes('name="filter"'), 'add-items.mdx documents selection.filter');
+  assert.ok(!addItems.includes('name="filters"'), 'add-items.mdx does not document invalid selection.filters');
+  assert.ok(addItems.includes('"filter_value": "ERROR"'), 'add-items.mdx uses canonical filter_value');
+  const listItems = fs.readFileSync(path.join(apiDir, 'annotations/items/list-items.mdx'), 'utf8');
+  assert.ok(listItems.includes('pending_review') && !listItems.includes('needs_revision'), 'list-items.mdx uses canonical review_status enum');
+  const createVer = fs.readFileSync(path.join(apiDir, 'agent-versions/createagentversion.mdx'), 'utf8');
+  assert.ok(createVer.includes('code agent keeps its existing observability switch'), 'createagentversion.mdx documents code-agent observability_enabled rule');
+  const tools = fs.readFileSync(path.resolve(OMEGA_DIR, '../command-center/api/tools.mdx'), 'utf8');
+  assert.ok(tools.includes('"tool":') && !tools.includes('"tool_id":'), 'command-center/api/tools.mdx sends tool not tool_id');
+});

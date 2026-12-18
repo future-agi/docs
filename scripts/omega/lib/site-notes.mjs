@@ -67,7 +67,7 @@ const DEPLOYMENT_OPERATIONS_CONSOLE_OLD = [
 ].join('\n');
 
 const DEPLOYMENT_OPERATIONS_CONSOLE_NEW = [
-  '### Watch a deployment in Future AGI',
+  '### Watch a deployment in the Console',
   '',
   "In **Future AGI → Agent infrastructure → Deployments**, the current Console shows an agent's saved revisions and active deployment pin. Use **Deploy vN** to deploy the current saved revision. Monitoring charts, time-range presets and a **Live** refresh control are not shipped in this Console build; use the deployment's serving endpoint for runtime metrics.",
   '',
@@ -1549,6 +1549,108 @@ const NOTES = [
     replace: 'The plan format is on [Optimize plan file format](/docs/omega/reference/file-formats/optimize).',
     with: 'See [Simulation and optimization](#simulation-and-optimization) and the [CLI reference](/docs/omega/reference/cli#omega-optimize) for the optimize plan flags and schema.'
   },
+  // Version alignment for v1.0.1 generated pages
+  {
+    slug: 'tutorials/01-quickstart',
+    optional: true,
+    replace: "Omega's runtime is published as `@future-agi/omega-core` at version `0.1.0`.",
+    with: "Omega's runtime is published as `@future-agi/omega-core` at version `1.0.1` (first GA `1.0.0`)."
+  },
+  {
+    slug: 'get-started/coding-agents',
+    optional: true,
+    replace: "Omega's first public npm version is `0.1.0`.",
+    with: "Omega's current public npm version is `1.0.1` (first GA `1.0.0`)."
+  },
+  {
+    slug: 'get-started/coding-agents',
+    optional: true,
+    replace: 'I have a clone of the Omega repository at /path/to/omega. Omega is pre-release: read its docs',
+    with: 'I have a clone of the Omega repository at /path/to/omega (v1.0.1). Read its docs'
+  },
+  {
+    slug: 'get-started/migrate/memory-from-mem0-and-others',
+    optional: true,
+    all: true,
+    replace: '@future-agi/omega-memory@0.1.0',
+    with: '@future-agi/omega-memory@1.0.1'
+  },
+  // Package count & PyPI alignment in versioning guide
+  {
+    slug: 'help/versioning',
+    optional: true,
+    replace: '- The first public release is `1.0.0`: 25 npm packages under the `@future-agi` scope, comprising the `@future-agi/omega` CLI and 24 libraries. [Installation](/docs/omega/get-started/installation) covers npm installation and source builds.',
+    with: '- The workspace contains `33` TypeScript packages, of which `25` ship on npm under `@future-agi` (`@future-agi/omega` CLI plus `24` libraries; first GA `1.0.0`, current release `1.0.1`), alongside the Python `omega-client` package on PyPI (`pip install omega-client`). [Installation](/docs/omega/get-started/installation) covers npm, PyPI, and source builds.'
+  },
+  // How-to: retrieval loaders cross-link Gateway Connections
+  {
+    slug: 'how-to/retrieval/load-documents-from-google-drive-notion-github-and-sharepoint',
+    optional: true,
+    replace: 'The loaders sit on top of the native connectors, so they take the connector\'s connection options (`token`, `accessToken`, `getAccessToken`, `baseUrl`, `fetch`) and copy no HTTP or sign-in code.',
+    with: 'The loaders sit on top of the native connectors, so they take the connector\'s connection options (`token`, `accessToken`, `getAccessToken`, `baseUrl`, `fetch`) and copy no HTTP or sign-in code. For multi-user or production deployments on Future AGI Cloud, prefer centrally managed OAuth connections via **Gateway → Connectors** (`createGatewayClient` and `createConnectorMcpBundle` in [Virtual MCP & Connectors](/docs/omega/guides/virtual-mcp-and-connectors)) instead of embedding raw tokens in application code.'
+  },
+  // Generated page v1.0.1 / npm / tracing / Console prose alignments
+  {
+    slug: 'components/omega-agents',
+    optional: true,
+    all: true,
+    replace: '@future-agi/omega-agent-harness@0.1.0',
+    with: '@future-agi/omega-agent-harness@1.0.1'
+  },
+  {
+    slug: 'deploy/overview',
+    optional: true,
+    replace: 'Both SDK and agent-server packages are marked `private: true`; this is a source capability, not an npm availability claim.',
+    with: 'The JavaScript client ships on npm as `@future-agi/omega-sdk` (`1.0.1`). The agent server is not published to npm and runs from a source checkout.'
+  },
+  {
+    slug: 'help/troubleshooting/diagnostics',
+    optional: true,
+    replace: '| Wrong endpoint / `404` | Set `FI_BASE_URL` to the collector address without a path. Compose clients on the Docker host use `http://localhost:4318`, not port 8000. Omega appends `/tracer/v1/traces`. |',
+    with: '| Wrong endpoint / `404` | Set `FI_TRACES_URL` to the collector address without a path (`http://localhost:4318` on a self-hosted Compose host, not Django port `8000`, which belongs in `FI_BASE_URL`). Omega appends `/tracer/v1/traces`. |'
+  },
+  {
+    slug: 'deploy/deployment-operations',
+    optional: true,
+    replace: 'The defaults below apply to an Omega EE control plane at 6fb08253 or later; an older control plane is described where it differs.',
+    with: 'The defaults below apply to an Omega EE control plane from the `v1.0.1` release or later; an older control plane is described where it differs.'
+  },
+  {
+    slug: 'cookbook/04-openai-compatible-endpoint',
+    optional: true,
+    replace: 'The package does not resolve under their workspace names from the repository root, so the recipe imports it from `packages/model-chat-provider/dist/index.js`.',
+    with: 'The recipe imports the published `@future-agi/omega-model-chat-provider` package by name.'
+  },
+  {
+    slug: 'cookbook/11-byo-provider-adapter',
+    optional: true,
+    replace: 'The model provider adapter is published as `@future-agi/omega-model-provider-adapter`. This checkout-based recipe imports its built file by path.',
+    with: 'The model provider adapter is published as `@future-agi/omega-model-provider-adapter`, and the recipe imports it by package name.'
+  },
+  {
+    slug: 'cookbook/53-delegated-worker-admission',
+    optional: true,
+    replace: 'The package is not linked at the repository root, so the recipe imports it from `packages/code-worker-adapter/dist/index.js`.',
+    with: 'The recipe imports the published package by name.'
+  },
+  {
+    slug: 'cookbook/60-bench-your-agent',
+    optional: true,
+    replace: '`@future-agi/omega-agent-harness` is not linked at the repository root. Recipes import it by relative path from `packages/agent-harness/dist/index.js`, and its CLI is `node packages/agent-harness/dist/cli.js`.',
+    with: 'Recipes import `@future-agi/omega-agent-harness` by package name, and its CLI is `node packages/agent-harness/dist/cli.js` from a built source checkout.'
+  },
+  {
+    slug: 'cookbook/62-signed-webhook-agent',
+    optional: true,
+    replace: 'The recipe uses the checkout\'s built `dist/`; the library is also published as `@future-agi/omega-gateway`.',
+    with: 'The recipe imports the published library by package name.'
+  },
+  {
+    slug: 'cookbook/63-slack-and-whatsapp-handlers',
+    optional: true,
+    replace: 'The recipe uses the checkout\'s built `dist/`; the library is also published as `@future-agi/omega-gateway`.',
+    with: 'The recipe imports the published library by package name.'
+  },
   {
     slug: 'production/testing',
     optional: true,
@@ -1791,6 +1893,7 @@ function normalizeProseSegment(segment) {
 export function normalizeFrontmatterProse(text, slug) {
   let out = String(text);
   for (const [from, to] of DESCRIPTION_NOTES[slug] ?? []) out = out.replace(from, to);
+  out = out.replace(/at version 0\.1\.0\./g, 'at version 1.0.1.');
   return out
     .replace(/\s*\(OME-\d+\)/g, '')
     .replace(/\bNot tested\b/g, 'Not verified in CI')
