@@ -332,3 +332,30 @@ test('generated source-test captions never claim Verified by', async () => {
   assert.doesNotMatch(out, /verified by/i);
   assert.equal(stats.code.verifiedBy, 1);
 });
+
+test('same-page link keeps a rendered section id that collides with a stripped H1 title', () => {
+  const omegaHeadings = [
+    { depth: 1, id: 'opensearch', text: 'OpenSearch' },
+    { depth: 2, id: 'options', text: 'Options' },
+    { depth: 3, id: 'opensearch-1', text: 'opensearch' },
+  ];
+  const siteHeadings = [
+    { depth: 2, slug: 'options', text: 'Options' },
+    { depth: 3, slug: 'opensearch', text: 'opensearch' },
+  ];
+  const entry = anchorMapFor(omegaHeadings, siteHeadings);
+  const mapAnchor = (_slug, anchor, { samePage = false } = {}) => {
+    if (entry.map.has(anchor)) {
+      const mapped = entry.map.get(anchor);
+      if (samePage && mapped === '' && entry.siteIds.has(anchor)) return anchor;
+      return mapped;
+    }
+    return entry.siteIds.has(anchor) ? anchor : null;
+  };
+  const page = { slug: 'integrations/memory/opensearch', markdown: 'integrations/memory/opensearch.md' };
+  const bySitePath = new Map([[page.markdown, page]]);
+  const routes = new Map([[page.slug, { href: '/docs/omega/integrations/memory/opensearch' }]]);
+  const rewrite = createLinkRewriter({ bySitePath, routes, mapAnchor, assetExists: () => false })(page, newLinkReport());
+  assert.equal(rewrite('#opensearch'), '#opensearch');
+  assert.equal(rewrite('opensearch.md#opensearch'), '/docs/omega/integrations/memory/opensearch');
+});
