@@ -1,18 +1,21 @@
 ---
 title: "Async & batch"
-description: "Run async chat jobs, scheduled completions, and admin batch jobs through Agent Command Center. Poll job IDs for results or submit bulk chat requests via /-/batches"
+description: "Run async chat jobs and batch jobs through Agent Command Center. Poll job IDs for results or submit bulk chat requests via /v1/batches"
 ---
 
 ## About
 
-Agent Command Center supports three modes for deferred or bulk processing:
+Agent Command Center supports two modes for deferred or bulk processing:
 
 - **Async inference**: Sends a single chat completion with `x-agentcc-async: true` and returns a `job_id` you poll at `GET /v1/async/{job_id}`
-- **Scheduled completions**: Schedules a completion to run at a future timestamp (`POST /v1/scheduled`), with optional webhook delivery
-- **Batch processing**: Submits a JSON array of chat completion requests through the gateway admin batch API (`POST /-/batches`) or the **Gateway > Settings > Batch Jobs** dashboard tab
+- **Batch processing**: Submits a JSON array of chat completion requests with a gateway API key (`POST /v1/batches`), as a delegated submission (`POST /-/batches`), or from the **Gateway > Settings > Batch Jobs** dashboard tab
 
 <Note>
-Agent Command Center does **not** expose the OpenAI `/v1/batches` JSONL file batch API. Bulk execution uses the gateway's `/-/batches` admin endpoints (or **Gateway > Settings > Batch Jobs** in the dashboard) at standard provider rates. Async inference (`x-agentcc-async: true`) and scheduled completions (`/v1/scheduled`) are not available for organization API keys or self-hosted builds in this release.
+The batch API takes chat completion requests inline, as a JSON `requests` array; it does not accept OpenAI JSONL batch files. Batch items run at standard provider rates.
+</Note>
+
+<Note>
+Scheduled completions are not available. The `/v1/scheduled` routes return `501` (`endpoint_not_configured`), and a self-hosted gateway rejects a configuration that sets `routing.scheduled.enabled: true`. Async inference (`x-agentcc-async: true`) is also not available for organization API keys or self-hosted builds in this release.
 </Note>
 
 ---
@@ -23,21 +26,23 @@ Agent Command Center does **not** expose the OpenAI `/v1/batches` JSONL file bat
 |---|---|---|---|
 | GET | `/v1/async/{job_id}` | Virtual key | Get async job status and result |
 | DELETE | `/v1/async/{job_id}` | Virtual key | Cancel an async job |
-| POST | `/v1/scheduled` | Virtual key | Schedule a completion for later |
-| GET | `/v1/scheduled` | Virtual key | List scheduled jobs |
-| GET | `/v1/scheduled/{job_id}` | Virtual key | Get a scheduled job |
-| DELETE | `/v1/scheduled/{job_id}` | Virtual key | Cancel a scheduled job |
-| POST | `/-/batches` | Admin token | Submit a batch of chat completion requests |
-| GET | `/-/batches/{batch_id}` | Admin token | Get batch status, summary, and results |
-| POST | `/-/batches/{batch_id}/cancel` | Admin token | Cancel an in-progress batch |
+| POST | `/v1/batches` | Virtual key | Submit a batch of chat completion requests |
+| GET | `/v1/batches` | Virtual key | List the batches this key submitted |
+| GET | `/v1/batches/{batch_id}` | Virtual key | Get batch status, summary, and results |
+| POST | `/v1/batches/{batch_id}/cancel` | Virtual key | Cancel an in-progress batch |
+| POST | `/-/batches` | Delegated request | Submit a delegated batch of chat completion requests |
+| GET | `/-/batches/{batch_id}` | Admin token or delegated request | Get batch status, summary, and results |
+| POST | `/-/batches/{batch_id}/cancel` | Admin token or delegated request | Cancel an in-progress batch |
 
 ---
 
 ## Async inference
 
-Send a chat completion request with `x-agentcc-async: true`. The gateway returns HTTP `202 Accepted` immediately with a `job_id`, `status` (`queued`), `created_at`, and `expires_at`. Optionally pass `x-agentcc-async-job-result-ttl` (integer seconds) to override how long the completed result is kept. Poll `GET /v1/async/{job_id}` to fetch the result.
+Send a chat completion request with `x-agentcc-async: true`. An accepted request returns HTTP `202 Accepted` immediately with a `job_id`, the job's current `status` (such as `queued`), `created_at`, and `expires_at`. Optionally pass `x-agentcc-async-job-result-ttl` (integer seconds) to override how long the completed result is kept. Poll `GET /v1/async/{job_id}` to fetch the result. Async inference is for keys with `key_type: "internal"`: a request made with a `byok` or `managed` key, including keys created in the dashboard, returns `400` (`deferred_run_unavailable`), and a managed-service token returns `400` (`async_not_supported`), so send those requests synchronously instead.
 
 ### Sending an async request
+
+These examples use a [self-hosted gateway](/docs/command-center/deployment/self-hosted) and a `config.yaml` key with `key_type: "internal"`.
 
 <Tabs items={["Python", "cURL"]}>
 
@@ -47,9 +52,9 @@ Send a chat completion request with `x-agentcc-async: true`. The gateway returns
 import requests
 
 resp = requests.post(
-    "https://gateway.futureagi.com/v1/chat/completions",
+    "http://localhost:8080/v1/chat/completions",
     headers={
-        "Authorization": "Bearer sk-agentcc-your-key",
+        "Authorization": "Bearer sk-agentcc-my-key-here",
         "Content-Type": "application/json",
         "x-agentcc-async": "true",
         "x-agentcc-async-job-result-ttl": "3600",
@@ -70,8 +75,8 @@ print(f"Job ID: {job_id}, status: {job['status']}")
 <Tab title="cURL">
 
 ```bash
-curl -X POST https://gateway.futureagi.com/v1/chat/completions \
-  -H "Authorization: Bearer sk-agentcc-your-key" \
+curl -X POST http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-agentcc-my-key-here" \
   -H "Content-Type: application/json" \
   -H "x-agentcc-async: true" \
   -H "x-agentcc-async-job-result-ttl: 3600" \
@@ -91,25 +96,30 @@ curl -X POST https://gateway.futureagi.com/v1/chat/completions \
 import time
 import requests
 
-headers = {"Authorization": "Bearer sk-agentcc-your-key"}
+headers = {"Authorization": "Bearer sk-agentcc-my-key-here"}
 
 while True:
     resp = requests.get(
-        f"https://gateway.futureagi.com/v1/async/{job_id}",
+        f"http://localhost:8080/v1/async/{job_id}",
         headers=headers,
     )
+    if resp.status_code == 404:
+        print("Job unavailable (expired, deleted, or never existed)")
+        break
     resp.raise_for_status()
     data = resp.json()
 
     if data["status"] == "completed":
         print(data["response"]["choices"][0]["message"]["content"])
         break
-    elif data["status"] in ("failed", "cancelled"):
-        print(f"Job ended ({data['status']}): {data.get('error')}")
+    elif data["status"] == "failed":
+        print(f"Job failed: {data.get('error')}")
         break
     else:
         time.sleep(2)
 ```
+
+`DELETE /v1/async/{job_id}` cancels the job and removes it, answering `status: cancelled`. Stop polling after a successful `DELETE`: a later poll returns `404`, which alone does not tell you the job was cancelled.
 
 ### Job statuses
 
@@ -119,65 +129,26 @@ while True:
 | `processing` | Job is currently running |
 | `completed` | Result is ready in the `response` field |
 | `failed` | Job failed (check `error` field) |
-| `cancelled` | Job was cancelled via `DELETE /v1/async/{job_id}` |
-
----
-
-## Scheduled completions
-
-Schedule a request to run at a specific time. Useful for time-sensitive content generation or deferred workloads.
-
-```bash
-curl -X POST https://gateway.futureagi.com/v1/scheduled \
-  -H "Authorization: Bearer sk-agentcc-your-key" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "scheduled_at": "2026-04-05T09:00:00Z",
-    "webhook_url": "https://example.com/hooks/scheduled",
-    "request": {
-      "model": "gpt-4o",
-      "messages": [{"role": "user", "content": "Generate the daily summary report"}]
-    }
-  }'
-```
-
-`webhook_url` is optional. When it is set, the gateway POSTs the job's outcome to it once the job has run. Nothing is sent when the URL is, or resolves to, a loopback, link-local or cloud metadata address, or a private address unless a self-hosted gateway sets `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS=true`. See [Private and local provider URLs](/docs/command-center/features/self-hosted-models#private-and-local-provider-urls).
-
-### Managing scheduled jobs
-
-```bash
-# List scheduled jobs
-curl https://gateway.futureagi.com/v1/scheduled \
-  -H "Authorization: Bearer sk-agentcc-your-key"
-
-# Get a specific job
-curl https://gateway.futureagi.com/v1/scheduled/job_123 \
-  -H "Authorization: Bearer sk-agentcc-your-key"
-
-# Cancel a scheduled job
-curl -X DELETE https://gateway.futureagi.com/v1/scheduled/job_123 \
-  -H "Authorization: Bearer sk-agentcc-your-key"
-```
+| `cancelled` | Returned by a successful `DELETE /v1/async/{job_id}`, which also removes the job |
 
 ---
 
 ## Batch processing
 
-Submit multiple chat completion requests in one call through the dashboard (**Gateway > Settings > Batch Jobs**) or the gateway's admin batch API (`POST /-/batches`). Each item runs through the gateway's chat completion pipeline with configurable concurrency (`max_concurrency`) at standard provider rates.
+Submit multiple chat completion requests in one call with a gateway API key (`POST /v1/batches`), as a delegated submission (`POST /-/batches`), or through the dashboard (**Gateway > Settings > Batch Jobs**). Each item runs through the gateway's chat completion pipeline with configurable concurrency (`max_concurrency`) at standard provider rates.
 
 ### Submitting a batch
 
-The request body is a JSON object up to **10 MB** containing a non-empty `requests` array of chat completion payloads and an optional `max_concurrency` integer. Authenticate with your gateway admin token (`Authorization: Bearer <admin-token>`).
+For direct API calls, send `POST /v1/batches` with an active gateway API key (`Authorization: Bearer <api-key>`). The request body is a JSON object up to **10 MB** containing a `requests` array of 1 to 1,000 chat completion payloads and an optional `max_concurrency` integer. Use the same key to read, list, and cancel the batch under `/v1/batches`; another key gets `404`.
 
-- `X-Agentcc-Batch-Owner`: Scopes ownership of the batch (the control plane sets this to your organization ID). Reads and cancellations must send the same owner header (or the same admin token if omitted), otherwise the gateway returns `404`
-- `Idempotency-Key`: Optional printable ASCII string (up to 255 characters). Resubmitting the same key and requests for the same owner returns the original `batch_id` without re-running work; reusing the key with different requests returns `422`; reusing a key after its batch expired returns `409`
+A confirmed submission returns HTTP `202` with `batch_id`, the batch's current `status`, `total`, `max_concurrency`, and `created_at`. If a `202` response reports `outcome_unknown`, check the returned `batch_id` before submitting again.
 
 <Tabs items={["Dashboard", "cURL", "Python"]}>
 
 <Tab title="Dashboard">
 
 1. Go to **Gateway > Settings** and open the **Batch Jobs** tab
-2. Submit a JSON array of chat completion requests and set the concurrency limit
+2. Dashboard submission needs a control plane and gateway configured for delegated batches. Where it is available, select **Submit batch job**, enter a JSON array of chat completion requests, and set **Max concurrency**. Otherwise, submit with `POST /v1/batches`
 3. Track job status, inspect item results, or cancel running batches from the tracked jobs list
 
 </Tab>
@@ -185,10 +156,8 @@ The request body is a JSON object up to **10 MB** containing a non-empty `reques
 <Tab title="cURL">
 
 ```bash
-curl -X POST https://gateway.futureagi.com/-/batches \
-  -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
-  -H "X-Agentcc-Batch-Owner: org_123" \
-  -H "Idempotency-Key: nightly-summaries-2026-12-09" \
+curl -X POST https://gateway.futureagi.com/v1/batches \
+  -H "Authorization: Bearer sk-agentcc-your-key" \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrency": 5,
@@ -205,8 +174,6 @@ curl -X POST https://gateway.futureagi.com/-/batches \
   }'
 ```
 
-An accepted batch returns HTTP `202` with `batch_id`, `status` (`processing`), `total`, `max_concurrency`, and `created_at`.
-
 </Tab>
 
 <Tab title="Python">
@@ -217,14 +184,13 @@ import requests
 
 BASE_URL = "https://gateway.futureagi.com"
 HEADERS = {
-    "Authorization": "Bearer YOUR_ADMIN_TOKEN",
-    "X-Agentcc-Batch-Owner": "org_123",
+    "Authorization": "Bearer sk-agentcc-your-key",
     "Content-Type": "application/json",
 }
 
 submit = requests.post(
-    f"{BASE_URL}/-/batches",
-    headers={**HEADERS, "Idempotency-Key": "nightly-summaries-2026-12-09"},
+    f"{BASE_URL}/v1/batches",
+    headers=HEADERS,
     json={
         "max_concurrency": 5,
         "requests": [
@@ -243,11 +209,11 @@ submit.raise_for_status()
 batch_id = submit.json()["batch_id"]
 
 while True:
-    poll = requests.get(f"{BASE_URL}/-/batches/{batch_id}", headers=HEADERS)
+    poll = requests.get(f"{BASE_URL}/v1/batches/{batch_id}", headers=HEADERS)
     poll.raise_for_status()
     data = poll.json()
     print(f"Batch {batch_id}: {data['status']}")
-    if data["status"] in ("completed", "cancelled", "not_accepted"):
+    if data["status"] in ("completed", "failed", "cancelled", "not_accepted"):
         for item in data.get("results", []):
             print(item)
         break
@@ -262,17 +228,22 @@ while True:
 
 ```bash
 # Get status and results (completed/cancelled batches are retained for 1 hour)
-curl https://gateway.futureagi.com/-/batches/batch_123 \
-  -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
-  -H "X-Agentcc-Batch-Owner: org_123"
+curl https://gateway.futureagi.com/v1/batches/batch_123 \
+  -H "Authorization: Bearer sk-agentcc-your-key"
 
 # Cancel an in-progress batch
-curl -X POST https://gateway.futureagi.com/-/batches/batch_123/cancel \
-  -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
-  -H "X-Agentcc-Batch-Owner: org_123"
+curl -X POST https://gateway.futureagi.com/v1/batches/batch_123/cancel \
+  -H "Authorization: Bearer sk-agentcc-your-key"
 ```
 
-When `redis.enabled` is true on a multi-replica gateway, batch state is stored in Redis so any replica can read, cancel, or resume a batch. See [Batch jobs](/docs/command-center/api/endpoints#batch-jobs) for full replica, `outcome_unknown`, and error semantics.
+### Delegated batches
+
+`POST /-/batches` accepts only a verified delegated request; an admin token alone cannot submit a batch there. A delegated batch belongs to the verified caller's organization.
+
+- `Idempotency-Key`: Optional, 1 to 128 ASCII letters, digits, `:`, `_`, `.`, or `-`. Retrying with the same key, owner, requests and `max_concurrency` returns the original `batch_id` without re-running work. Changing the requests or concurrency for a retained key returns `422`. With Redis, a key used for a batch that has expired returns `409` while the gateway still remembers it; in memory, deduplication lasts only while the batch is stored
+- Admin reads and cancellations: with your gateway admin token, pass the batch's organization ID as `?org_id=<organization-id>` on `GET /-/batches/{batch_id}` or `POST /-/batches/{batch_id}/cancel`. With a replicated store, the gateway also accepts `X-Agentcc-Batch-Owner` when `org_id` is absent. A different organization returns `404`
+
+With shared Redis storage, any replica can read a batch or request its cancellation, and the replica that took the batch runs its items. If that replica loses its lease, an unkeyed batch ends as `failed` with `owner_lost`. For a keyed batch, a replacement replica can finalize the batch but cannot run the remaining items without the submitter's context. See [Batch jobs](/docs/command-center/api/endpoints#batch-jobs) for full replica, `outcome_unknown`, and error semantics.
 
 ---
 
@@ -282,8 +253,7 @@ When `redis.enabled` is true on a multi-replica gateway, batch state is stored i
 |---|---|---|---|
 | Synchronous | Interactive apps, real-time responses | Lowest | Standard |
 | Async | Long-running requests, fire-and-forget | Medium (poll) | Standard |
-| Scheduled | Time-triggered jobs, deferred work | Scheduled | Standard |
-| Batch (`/-/batches`) | Concurrent bulk chat completions from control plane or admin scripts | Seconds to minutes (parallel) | Standard |
+| Batch (`/v1/batches`, `/-/batches`) | Concurrent bulk chat completions from scripts or the control plane | Seconds to minutes (parallel) | Standard |
 
 ---
 
