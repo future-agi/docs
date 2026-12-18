@@ -6,6 +6,9 @@ export const redirectMap: Record<string, string> = {
   '/docs/api/scenarios/addemptyrowstodataset': '/docs/api/datasets/add-empty-rows',
   // Fix My Agent became Epoch; the old guide's readers land on starting one
   '/docs/simulation/guides/fix-my-agent': '/docs/environments/guides/run-epoch',
+  '/docs/simulation/guides/environments': '/docs/environments',
+  // Short environments path linked from earlier product UI
+  '/docs/environments/supported-agents': '/docs/environments/reference/supported-agents',
   // Prototype was deprecated and removed from the dashboard; its pages now point at Evaluation
   '/docs/prototype': '/docs/evaluation',
   '/docs/prototype/concepts/understanding-prototype': '/docs/evaluation',
@@ -560,6 +563,7 @@ export const redirectMap: Record<string, string> = {
   '/docs/simulation/guides/optimization-runs': '/docs/environments/guides/review-an-epoch',
   '/docs/simulation/reference/built-in-personas': '/docs/environments/concepts/personas',
   '/docs/simulation/reference/voice-providers': '/docs/environments/reference/supported-agents',
+  '/docs/environments/supported-agents': '/docs/environments/reference/supported-agents',
   '/docs/simulation/reference/call-metrics': '/docs/environments/reference/call-metrics',
   '/docs/simulation/reference/sdk-api': '/docs/environments/quickstart',
   '/docs/simulation/troubleshooting': '/docs/environments/troubleshooting',

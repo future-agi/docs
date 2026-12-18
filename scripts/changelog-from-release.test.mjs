@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { transform, insert, escapeMdx } from "./changelog-from-release.mjs";
+import { transform, insert, escapeMdx, sanitizeReleaseBullet } from "./changelog-from-release.mjs";
 
 const RELEASE_BODY = `## [1.23.1](https://github.com/future-agi/future-agi/compare/v1.23.0...v1.23.1) (2026-08-01)
 
@@ -71,4 +71,25 @@ test("MDX-significant characters in release bullets are escaped", () => {
   assert.doesNotMatch(s, /<Tag>/);
   assert.doesNotMatch(s, /\{expr\}/);
   assert.equal(escapeMdx("<a>{b}"), "&lt;a>&#123;b&#125;");
+});
+
+test("sanitizeReleaseBullet strips internal tracker ids and agent markers while preserving PR links", () => {
+  const body = `### Features
+
+* **studio:** build from scratch v2, agent type and connect your agent in place [PROJ-1234] [agent] ([#910](https://github.com/future-agi/future-agi/pull/910))
+* **PROJ-567:** tighten request validation ([TASK-42]) ([#911](https://github.com/future-agi/future-agi/pull/911))
+
+### Bug Fixes
+
+* **gateway:** preserve UTF-8 (UTF-8) and SHA-256 (SHA-256) handling [AGENT] ([ENG-99, ENG-100]) ([#912](https://github.com/future-agi/future-agi/pull/912))
+`;
+  const s = transform("v1.65.0", body, new Date("2026-12-18T00:00:00Z"));
+  assert.match(s, /- \*\*studio:\*\* build from scratch v2, agent type and connect your agent in place \(\[#910\]\(https:\/\/github\.com\/future-agi\/future-agi\/pull\/910\)\)/);
+  assert.match(s, /- tighten request validation \(\[#911\]\(https:\/\/github\.com\/future-agi\/future-agi\/pull\/911\)\)/);
+  assert.match(s, /- \*\*gateway:\*\* preserve UTF-8 \(UTF-8\) and SHA-256 \(SHA-256\) handling \(\[#912\]\(https:\/\/github\.com\/future-agi\/future-agi\/pull\/912\)\)/);
+  assert.doesNotMatch(s, /PROJ-1234|PROJ-567|TASK-42|ENG-99|ENG-100|\[agent\]/i);
+  assert.equal(
+    sanitizeReleaseBullet("- **api:** support RFC-9110 (RFC-9110) headers [agent]"),
+    "- **api:** support RFC-9110 (RFC-9110) headers"
+  );
 });
