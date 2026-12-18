@@ -106,6 +106,11 @@ test('framework labels match the code catalogue and the deployments API lists sc
   }
 });
 
+test('channels end-to-end guide drops the stale signing-secret placeholder note', () => {
+  const e2e = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/channels/end-to-end.mdx'), 'utf8');
+  assert.ok(!e2e.includes('<slack-test-signing-secret>'), 'end-to-end removes stale placeholder note');
+});
+
 test('deployment operations describes only Console controls shipped on dev', () => {
   const page = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/deployment-operations.mdx'), 'utf8');
   for (const label of ['Deploy vN', 'History & rollback', 'Definition history']) {

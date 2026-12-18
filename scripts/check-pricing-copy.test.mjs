@@ -86,3 +86,31 @@ test("lintPricingCopy catches cross-column table rows, multi-sentence/heading+bu
     }
   );
 });
+
+test("lintPricingCopy flags RL/Epoch multiplier and at-cost claims but not version strings or AI Gateway BYOK pass-through", () => {
+  withTempTree(
+    {
+      "src/pages/docs/billing/sample.mdx": [
+        "RL environments charge 1.2× provider list price.",
+        "Epochs add a 20% markup on model tokens.",
+      ].join("\n"),
+      "src/pages/docs/self-hosting/helm.mdx": [
+        "Temporal 1.2x server over plain gRPC.",
+        "Compression is 31.2× smaller.",
+      ].join("\n"),
+      "src/pages/docs/billing/bad.mdx": "RL environments bill model credits with 0% markup at-cost.\n",
+      "src/pages/docs/billing/good.mdx": [
+        "AI Gateway BYOK routing carries 0% pass-through markup.",
+        "RL environments bill sandbox minutes + model credits.",
+      ].join("\n"),
+    },
+    (dir) => {
+      const got = lintPricingCopy(dir).map((v) => `${v.file}:${v.line}`).sort();
+      assert.deepEqual(got, [
+        "src/pages/docs/billing/bad.mdx:1",
+        "src/pages/docs/billing/sample.mdx:1",
+        "src/pages/docs/billing/sample.mdx:2",
+      ]);
+    }
+  );
+});

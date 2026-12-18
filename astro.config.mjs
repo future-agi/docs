@@ -83,6 +83,26 @@ function unlistedRoutes() {
     }
   };
   if (fs.existsSync(docs)) walk(docs, '/docs');
+  const pagesRoot = fileURLToPath(new URL('./src/pages', import.meta.url));
+  for (const entry of fs.readdirSync(pagesRoot, { withFileTypes: true })) {
+    if (!entry.isFile() || !/\.mdx?$/.test(entry.name)) continue;
+    const full = path.join(pagesRoot, entry.name);
+    const fm = fs.readFileSync(full, 'utf8').match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (!fm || !/^unlisted:\s*true\s*$/m.test(fm[1])) continue;
+    const stem = entry.name.replace(/\.mdx?$/, '');
+    out.add(stem === 'index' ? '/' : `/${stem}`);
+  }
+  const navHiddenFile = fileURLToPath(new URL('./scripts/tools/nav-hidden.json', import.meta.url));
+  if (fs.existsSync(navHiddenFile)) {
+    const parsed = JSON.parse(fs.readFileSync(navHiddenFile, 'utf8'));
+    // Entries are a route string, a prefix glob ("/docs/foo/**", skipped here) or {path, reason}.
+    for (const item of parsed.hidden ?? []) {
+      const route = typeof item === 'string' ? item : item?.path;
+      if (typeof route === 'string' && route && !route.includes('*')) {
+        out.add(route.replace(/\/+$/, '') || '/');
+      }
+    }
+  }
   return out;
 }
 

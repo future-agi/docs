@@ -1636,13 +1636,21 @@ export function applySiteNotes(slug, text, stats, options = {}) {
           'Omega CLI & packages installed from npm (`npm i -g @future-agi/omega`, `npm install @future-agi/omega-core`), or a built checkout of `https://github.com/future-agi/omega` ('
         )
     );
+    const computerUseSlugs = new Set([
+      'how-to/tools/hand-the-desktop-to-a-person',
+      'how-to/tools/review-a-computer-session',
+      'how-to/tools/replay-a-computer-session',
+    ]);
+    const repoNote = computerUseSlugs.has(slug)
+      ? '$1\n<Note title="Checkout-only package (@omega/computer-use-provider)">\nThis guide depends on the workspace package `@omega/computer-use-provider`, which is not published to npm. Run these examples from a built source checkout of `https://github.com/future-agi/omega` rather than installing `@future-agi/omega-core` from npm.\n</Note>\n\n$2'
+      : '$1\n<Note title="Repository verification command">\nThe command below runs the checked-in test harness from a source checkout of `https://github.com/future-agi/omega`. In your own project, install `@future-agi/omega-core` (and `@future-agi/omega`) from npm and run your script directly with `node --import tsx <your-file>.ts`.\n</Note>\n\n$2';
     out = out.replace(
       /^- A built checkout:\s*(`pnpm install && pnpm build`[^\n]*)$/gm,
       '- Omega CLI & packages installed from npm (`npm i -g @future-agi/omega`, `npm install @future-agi/omega-core`), or a built checkout of `https://github.com/future-agi/omega`: $1'
     );
     out = out.replace(
       /^(## Check that it works\s*\n)(?![\s\S]{0,160}source checkout)([\s\S]*?examples\/docs\/_shared\/preload\.ts)/m,
-      '$1\n<Note title="Repository verification command">\nThe command below runs the checked-in test harness from a source checkout of `https://github.com/future-agi/omega`. In your own project, install `@future-agi/omega-core` (and `@future-agi/omega`) from npm and run your script directly with `node --import tsx <your-file>.ts`.\n</Note>\n\n$2'
+      repoNote
     );
     // Label any remaining unlabelled preload.ts or packages/*/dist commands (fenced or standalone inline)
     const CHECKOUT_LABEL = '<Note title="From a source checkout (contributors)">\nThis command runs from a built source checkout of `https://github.com/future-agi/omega` (`pnpm install && pnpm build`). In a standalone npm project, install `@future-agi/omega-core` (and `@future-agi/omega`) from npm and run your script directly.\n</Note>\n\n';
