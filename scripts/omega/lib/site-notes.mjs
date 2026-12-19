@@ -871,7 +871,6 @@ const NOTES = [
     replace: '- Python 3.10 or newer with `omega_client` importable. From a checkout, create a virtual environment (`python3 -m venv .venv`) and run `.venv/bin/python -m pip install ./sdks/python/omega_client` ([Connect from Python](/docs/omega/deploy/connect-from-python)). For an offline install, use the commands below instead.',
     with: '- Python 3.10 or newer with `omega-client` installed from PyPI (`python3 -m venv .venv && .venv/bin/python -m pip install omega-client`; see [Connect from Python](/docs/omega/deploy/connect-from-python)).'
   },
-  // chat/slash-commands restore pickModelOrAskForKey App.tsx:2090-2104 at 8344da3f
   {
     slug: 'help/upgrading',
     optional: true,
@@ -968,15 +967,72 @@ const NOTES = [
     replace: '`packages/cli/src/cli-main.ts:7555`',
     with: '`packages/cli/src/cli-main.ts:7676`'
   },
+  // chat/slash-commands: pin citations to exact line ranges at locked 9526fd88f8b9
   {
     slug: 'chat/slash-commands',
     optional: true,
     replace: [
       'packages/cli/src/chat/tui/App.tsx:1903-1910',
       'packages/cli/src/chat/tui/App.tsx:1967-1974',
+      'packages/cli/src/chat/tui/App.tsx:1985-1992',
     ],
-    with: 'packages/cli/src/chat/tui/App.tsx:2090-2104'
-  }  ,
+    with: 'packages/cli/src/chat/tui/App.tsx:2112-2119'
+  },
+  {
+    slug: 'chat/slash-commands',
+    optional: true,
+    replace: 'packages/cli/src/chat/tui/App.tsx:4287-4348',
+    with: 'packages/cli/src/chat/tui/App.tsx:4943-5034'
+  },
+  {
+    slug: 'chat/slash-commands',
+    optional: true,
+    replace: 'packages/cli/src/chat/tui/App.tsx:2702-2708',
+    with: 'packages/cli/src/chat/tui/App.tsx:2898-2904'
+  },
+  {
+    slug: 'chat/slash-commands',
+    optional: true,
+    replace: 'packages/cli/src/chat/tui/live-controller.ts:5253-5272',
+    with: 'packages/cli/src/chat/tui/live-controller.ts:5353-5370'
+  },
+  {
+    slug: 'chat/slash-commands',
+    optional: true,
+    replace: 'packages/cli/src/chat/tui/live-controller.ts:5278-5286',
+    with: 'packages/cli/src/chat/tui/live-controller.ts:5376-5384'
+  },
+  {
+    slug: 'chat/slash-commands',
+    optional: true,
+    replace: 'packages/cli/src/chat/tui/live-controller.ts:5501-5507',
+    with: 'packages/cli/src/chat/tui/live-controller.ts:5572-5578'
+  },
+  {
+    slug: 'chat/slash-commands',
+    optional: true,
+    replace: 'packages/cli/src/chat/tui/slash-discovery.ts:249-251',
+    with: 'packages/cli/src/chat/tui/slash-discovery.ts:256-258'
+  },
+  {
+    slug: 'chat/slash-commands',
+    optional: true,
+    replace: 'packages/cli/src/chat/tui/slash.ts:127',
+    with: 'packages/cli/src/chat/tui/slash.ts:132'
+  },
+  {
+    slug: 'chat/slash-commands',
+    optional: true,
+    replace: 'packages/cli/src/chat/tui/slash.ts:871-882',
+    with: 'packages/cli/src/chat/tui/slash.ts:883-894'
+  },
+  // reference/memory/04-governance: pin admittedMemoryRecords line range at locked 9526fd88f8b9
+  {
+    slug: 'reference/memory/04-governance',
+    optional: true,
+    replace: '`admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:11615`.',
+    with: '`admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:11616-11622`.'
+  },
   {
     slug: 'cookbook/index',
     optional: true,
