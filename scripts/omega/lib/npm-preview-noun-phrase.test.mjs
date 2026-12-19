@@ -60,7 +60,7 @@ for (const scoped of unpublished) {
 test('published coordinates and non-preview contexts retain their surrounding words', () => {
   assert.equal(mapPackageNames(page('The @omega/core package runs.')),
     page('The @future-agi/omega-core package runs.'));
-  const input = '---\ntitle: "The @omega/studio package"\n---\n\n`The @omega/studio package`';
-  assert.equal(mapPackageNames(input), input.replaceAll('@omega/studio', 'studio'));
-  assert.equal(mapPackageNames('The @omega/studio package', { context: 'sidebar' }), 'The studio package');
+  const input = '---\ntitle: "The @omega/managed-client package"\n---\n\n`The @omega/managed-client package`';
+  assert.equal(mapPackageNames(input), input.replaceAll('@omega/managed-client', 'managed-client'));
+  assert.equal(mapPackageNames('The @omega/managed-client package', { context: 'sidebar' }), 'The managed-client package');
 });

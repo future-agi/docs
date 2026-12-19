@@ -159,7 +159,7 @@ test('the map is the recorded ship list; the docs home names agree', () => {
   for (const name of distribution.ship.libraries) assert.equal(npmNames.get(name), `${distribution.names.npm}-${name.slice('@omega/'.length)}`);
   assert.equal(npmNames.get('@omega/cli'), '@future-agi/omega');
   assert.equal(distribution.names.npm, '@future-agi/omega');
-  assert.match(distribution.decision, /ruling 711/);
+  assert.match(distribution.decision, /@future-agi\/omega/);
   assert.deepEqual(distribution.thirdPartyHeld.npm, ['@omega/*']);
   const configUrl = new URL('../../reference/reference.config.json', import.meta.url);
   if (existsSync(configUrl)) {
@@ -170,21 +170,21 @@ test('the map is the recorded ship list; the docs home names agree', () => {
 
 test('UNMAPPED: packages absent from ship get release wording and are reported with their place', () => {
   const text = [
-    'import { createComputerUseAgent } from "@omega/computer-use-provider";',
-    'build `@omega/hub`, `@omega/studio` and `@omega/agent-server` from source; `@omega/studio-protocol` ships.',
+    'import { createSonioxProvider } from "@omega/realtime-soniox-provider";',
+    'build `@omega/managed-client`, `@omega/unshipped-a` and `@omega/unshipped-b` from source; `@omega/studio-protocol` ships.',
     '`@omega/core-extra` is not `@omega/core`.'
   ].join('\n');
   const report = newNameReport();
-  const out = mapPackageNames(text, { report, where: 'integrations/tools/computer-use' });
-  assert.match(out, /^import \{ createComputerUseAgent \} from "@omega\/computer-use-provider"; \/\/ checkout-only: built from packages\/computer-use-provider \(not published to npm in this release\)$/m);
-  for (const name of ['hub', 'studio', 'agent-server', 'core-extra']) assert.ok(out.includes('`' + name + '`'));
+  const out = mapPackageNames(text, { report, where: 'integrations/realtime/soniox-omnio' });
+  assert.match(out, /^import \{ createSonioxProvider \} from "@omega\/realtime-soniox-provider"; \/\/ checkout-only: built from packages\/realtime-soniox-provider \(not published to npm in this release\)$/m);
+  for (const name of ['managed-client', 'unshipped-a', 'unshipped-b', 'core-extra']) assert.ok(out.includes('`' + name + '`'));
   assert.match(out, /`@future-agi\/omega-studio-protocol` ships/);
   assert.equal(mapPackageNames(out), out, 'idempotent');
-  assert.deepEqual([...report.unmapped.keys()].sort(), ['@omega/agent-server', '@omega/computer-use-provider', '@omega/core-extra', '@omega/hub', '@omega/studio']);
-  assert.deepEqual([...report.unmapped.get('@omega/hub')], ['integrations/tools/computer-use']);
+  assert.deepEqual([...report.unmapped.keys()].sort(), ['@omega/core-extra', '@omega/managed-client', '@omega/realtime-soniox-provider', '@omega/unshipped-a', '@omega/unshipped-b']);
+  assert.deepEqual([...report.unmapped.get('@omega/managed-client')], ['integrations/realtime/soniox-omnio']);
   assert.equal(report.mapped, 2);
   const lines = describeNameReport(report).join('\n');
-  assert.match(lines, /UNPUBLISHED.*@omega\/hub on 1 place\(s\): integrations\/tools\/computer-use/);
+  assert.match(lines, /UNPUBLISHED.*@omega\/managed-client on 1 place\(s\): integrations\/realtime\/soniox-omnio/);
 });
 
 test('scope mentions are described without implying npm coordinates; malformed names stay visible', () => {
@@ -200,7 +200,7 @@ test('scope mentions are described without implying npm coordinates; malformed n
   assert.ok(report.scope.has('@omega/...'));
   assert.ok(report.scope.has('@omega/'));
   assert.ok(report.scope.has('@omega/${name}'));
-  assert.deepEqual(classifyRemaining('@omega/hub](/x)'), { kind: 'unmapped', key: '@omega/hub' });
+  assert.deepEqual(classifyRemaining('@omega/managed-client](/x)'), { kind: 'unmapped', key: '@omega/managed-client' });
   assert.deepEqual(classifyRemaining('@omega/*'), { kind: 'scope', key: '@omega/*' });
 });
 
@@ -276,7 +276,7 @@ test('workspace directory reader derives paths from package manifests, not name 
 });
 
 test('unpublished rule follows ship, including future additions, and sidebar stays unscoped', () => {
-  for (const name of ['hub', 'studio', 'agent-server', 'managed-runtime', 'computer-use-provider', 'new-unshipped']) {
+  for (const name of ['unshipped-hub', 'managed-client', 'unshipped-server', 'managed-runtime', 'realtime-soniox-provider', 'new-unshipped']) {
     const full = `@omega/${name}`;
     assert.equal(npmNames.has(full), false);
     assert.equal(mapPackageNames(full), `the ${name} package, which is not published to npm in this release`);
@@ -302,42 +302,42 @@ test('scope references do not become fabricated directory names or npm commands'
 
 test('an unpublished import never consumes an adjacent published declaration', () => {
   for (const specifier of ['@omega/core', '@future-agi/omega-core']) {
-    const text = `import type { ModelProvider } from "${specifier}";\nimport { create } from "@omega/computer-use-provider";\nimport { local } from "./local.ts";`;
-    const expected = 'import type { ModelProvider } from "@future-agi/omega-core";\nimport { create } from "@omega/computer-use-provider"; // checkout-only: built from packages/computer-use-provider (not published to npm in this release)\nimport { local } from "./local.ts";';
+    const text = `import type { ModelProvider } from "${specifier}";\nimport { create } from "@omega/realtime-soniox-provider";\nimport { local } from "./local.ts";`;
+    const expected = 'import type { ModelProvider } from "@future-agi/omega-core";\nimport { create } from "@omega/realtime-soniox-provider"; // checkout-only: built from packages/realtime-soniox-provider (not published to npm in this release)\nimport { local } from "./local.ts";';
     assert.equal(mapPackageNames(text), expected);
     assert.equal(mapPackageNames(expected), expected, 'idempotent');
   }
 });
 
 test('unpublished multiline imports keep resolving checkout imports with checkout-only note', () => {
-  const input = 'import {\n  a,\n  b\n} from "@omega/hub";\nconst n = 1;';
-  const expected = 'import {\n  a,\n  b\n} from "@omega/hub"; // checkout-only: built from packages/hub (not published to npm in this release)\nconst n = 1;';
+  const input = 'import {\n  a,\n  b\n} from "@omega/unshipped-hub";\nconst n = 1;';
+  const expected = 'import {\n  a,\n  b\n} from "@omega/unshipped-hub"; // checkout-only: built from packages/unshipped-hub (not published to npm in this release)\nconst n = 1;';
   assert.equal(mapPackageNames(input), expected);
   assert.equal(mapPackageNames(expected), expected, 'idempotent');
 });
 
 const phrase = (name) => `the ${name} package, which is not published to npm in this release`;
 const contextCases = [
-  ['title', '---\ntitle: "@omega/studio"\n---', '---\ntitle: "studio"\n---'],
-  ['heading', '## `@omega/studio` exports\n\n@omega/studio runs.', '## `studio` exports\n\n' + phrase('studio') + ' runs.'],
-  ['setext heading', '@omega/hub\n===\n\nUse @omega/hub.', 'hub\n===\n\nUse ' + phrase('hub') + '.'],
-  ['code span', 'Use `@omega/studio` and ``@omega/hub``.', 'Use `studio` and ``hub``.'],
-  ['table cell', '| @omega/studio | `@omega/hub` |\n\nUse @omega/studio.', '| studio | `hub` |\n\nUse ' + phrase('studio') + '.'],
-  ['table without edge pipes', 'Package | Notes\n--- | ---\n@omega/studio | @omega/hub', 'Package | Notes\n--- | ---\nstudio | hub'],
-  ['link text', 'See [@omega/studio](/studio) and [`@omega/hub`](/hub).', 'See [studio](/studio) and [`hub`](/hub).'],
-  ['reference link text', 'See [@omega/studio][studio].', 'See [studio][studio].'],
-  ['type reference', 'type Server = import("@omega/studio").Server;', 'type Server = import("studio").Server;'],
-  ['specifier reference', 'See `@omega/studio/client` and `@omega/computer-use-provider#Options`.', 'See `studio/client` and `computer-use-provider#Options`.'],
-  ['first prose mention', 'Use @omega/computer-use-provider.', 'Use ' + phrase('computer-use-provider') + '.'],
-  ['later prose mention', 'Use @omega/studio. Then @omega/studio runs.\n\nUse @omega/hub; @omega/hub validates.', 'Use ' + phrase('studio') + '. Then studio runs.\n\nUse ' + phrase('hub') + '; hub validates.'],
-  ['private sentence', '@omega/studio is `private: true`. Then @omega/studio runs.', 'studio is `private: true`. Then studio runs.'],
-  ['not-published sentence', '@omega/hub is not\npublished to npm. Then @omega/hub validates.', 'hub is not\npublished to npm. Then hub validates.'],
-  ['unrelated private catalog is not a disclosure', 'Use @omega/hub to publish a private catalog.', 'Use ' + phrase('hub') + ' to publish a private catalog.'],
-  ['unrelated unpublished draft is not a disclosure', '@omega/hub validates a draft that is not published.', phrase('hub') + ' validates a draft that is not published.'],
-  ['another package disclosure is not this package disclosure', '@omega/studio is private; use @omega/hub.', 'studio is private; use ' + phrase('hub') + '.'],
-  ['separate sentence is not a disclosure', 'Other code is private. Use @omega/hub.', 'Other code is private. Use ' + phrase('hub') + '.'],
-  ['import line', 'import { server } from "@omega/studio";', 'import { server } from "@omega/studio"; // checkout-only: built from packages/studio (not published to npm in this release)'],
-  ['fenced code', '~~~ts\nconst name = "@omega/studio";\n~~~\n\nUse @omega/studio.', '~~~ts\nconst name = "studio";\n~~~\n\nUse ' + phrase('studio') + '.']
+  ['title', '---\ntitle: "@omega/managed-client"\n---', '---\ntitle: "managed-client"\n---'],
+  ['heading', '## `@omega/managed-client` exports\n\n@omega/managed-client runs.', '## `managed-client` exports\n\n' + phrase('managed-client') + ' runs.'],
+  ['setext heading', '@omega/unshipped-hub\n===\n\nUse @omega/unshipped-hub.', 'unshipped-hub\n===\n\nUse ' + phrase('unshipped-hub') + '.'],
+  ['code span', 'Use `@omega/managed-client` and ``@omega/unshipped-hub``.', 'Use `managed-client` and ``unshipped-hub``.'],
+  ['table cell', '| @omega/managed-client | `@omega/unshipped-hub` |\n\nUse @omega/managed-client.', '| managed-client | `unshipped-hub` |\n\nUse ' + phrase('managed-client') + '.'],
+  ['table without edge pipes', 'Package | Notes\n--- | ---\n@omega/managed-client | @omega/unshipped-hub', 'Package | Notes\n--- | ---\nmanaged-client | unshipped-hub'],
+  ['link text', 'See [@omega/managed-client](/studio) and [`@omega/unshipped-hub`](/hub).', 'See [managed-client](/studio) and [`unshipped-hub`](/hub).'],
+  ['reference link text', 'See [@omega/managed-client][managed-client].', 'See [managed-client][managed-client].'],
+  ['type reference', 'type Server = import("@omega/managed-client").Server;', 'type Server = import("managed-client").Server;'],
+  ['specifier reference', 'See `@omega/managed-client/client` and `@omega/realtime-soniox-provider#Options`.', 'See `managed-client/client` and `realtime-soniox-provider#Options`.'],
+  ['first prose mention', 'Use @omega/realtime-soniox-provider.', 'Use ' + phrase('realtime-soniox-provider') + '.'],
+  ['later prose mention', 'Use @omega/managed-client. Then @omega/managed-client runs.\n\nUse @omega/unshipped-hub; @omega/unshipped-hub validates.', 'Use ' + phrase('managed-client') + '. Then managed-client runs.\n\nUse ' + phrase('unshipped-hub') + '; unshipped-hub validates.'],
+  ['private sentence', '@omega/managed-client is `private: true`. Then @omega/managed-client runs.', 'managed-client is `private: true`. Then managed-client runs.'],
+  ['not-published sentence', '@omega/unshipped-hub is not\npublished to npm. Then @omega/unshipped-hub validates.', 'unshipped-hub is not\npublished to npm. Then unshipped-hub validates.'],
+  ['unrelated private catalog is not a disclosure', 'Use @omega/unshipped-hub to publish a private catalog.', 'Use ' + phrase('unshipped-hub') + ' to publish a private catalog.'],
+  ['unrelated unpublished draft is not a disclosure', '@omega/unshipped-hub validates a draft that is not published.', phrase('unshipped-hub') + ' validates a draft that is not published.'],
+  ['another package disclosure is not this package disclosure', '@omega/managed-client is private; use @omega/unshipped-hub.', 'managed-client is private; use ' + phrase('unshipped-hub') + '.'],
+  ['separate sentence is not a disclosure', 'Other code is private. Use @omega/unshipped-hub.', 'Other code is private. Use ' + phrase('unshipped-hub') + '.'],
+  ['import line', 'import { server } from "@omega/managed-client";', 'import { server } from "@omega/managed-client"; // checkout-only: built from packages/managed-client (not published to npm in this release)'],
+  ['fenced code', '~~~ts\nconst name = "@omega/managed-client";\n~~~\n\nUse @omega/managed-client.', '~~~ts\nconst name = "managed-client";\n~~~\n\nUse ' + phrase('managed-client') + '.']
 ];
 for (const [context, before, after] of contextCases) {
   test(`unpublished context rule: ${context}`, () => {
@@ -347,36 +347,36 @@ for (const [context, before, after] of contextCases) {
 }
 
 test('unpublished context rule: sidebar labels are bare and retain code formatting', () => {
-  assert.equal(mapPackageNames('`@omega/computer-use-provider`', { context: 'sidebar' }), '`computer-use-provider`');
+  assert.equal(mapPackageNames('`@omega/realtime-soniox-provider`', { context: 'sidebar' }), '`realtime-soniox-provider`');
 });
 
 test('unpublished context rule: structured page titles and headings are not running prose', () => {
-  const lead = 'Use @omega/studio.';
-  const page = { title: '@omega/studio', lead, headings: [{ depth: 1, id: 'omegastudio', text: '@omega/studio' }], twin: '# @omega/studio\n\n' + lead + '\n\nThen @omega/studio runs.' };
+  const lead = 'Use @omega/managed-client.';
+  const page = { title: '@omega/managed-client', lead, headings: [{ depth: 1, id: 'omegamanaged-client', text: '@omega/managed-client' }], twin: '# @omega/managed-client\n\n' + lead + '\n\nThen @omega/managed-client runs.' };
   const out = mapPackageNamesDeep(page);
-  assert.equal(out.title, 'studio');
-  assert.equal(out.headings[0].text, 'studio');
-  assert.equal(out.headings[0].id, 'omegastudio');
-  assert.equal(out.lead, 'Use ' + phrase('studio') + '.');
-  assert.equal(out.twin, '# studio\n\n' + out.lead + '\n\nThen studio runs.');
+  assert.equal(out.title, 'managed-client');
+  assert.equal(out.headings[0].text, 'managed-client');
+  assert.equal(out.headings[0].id, 'omegamanaged-client');
+  assert.equal(out.lead, 'Use ' + phrase('managed-client') + '.');
+  assert.equal(out.twin, '# managed-client\n\n' + out.lead + '\n\nThen managed-client runs.');
   assert.equal(mapPackageNamesDeep(page).lead, out.lead, 'each page starts a fresh prose state');
 });
 
 test('unpublished context rule: legacy generated wording is reclassified without touching import comments', () => {
-  const input = ['---', 'title: "' + phrase('studio') + '"', '---', '',
-    'Use `' + phrase('studio') + '`.', '', phrase('studio') + ' runs. Then ' + phrase('studio') + ' stops.', '',
-    '`the computer-use provider package, which is not published to npm in this release`',
-    '// the computer-use provider package is not published to npm in this release and is built from the omega repo'].join('\n');
-  const expected = ['---', 'title: "studio"', '---', '', 'Use `studio`.', '',
-    phrase('studio') + ' runs. Then studio stops.', '', '`computer-use-provider`',
-    '// the computer-use provider package is not published to npm in this release and is built from the omega repo'].join('\n');
+  const input = ['---', 'title: "' + phrase('managed-client') + '"', '---', '',
+    'Use `' + phrase('managed-client') + '`.', '', phrase('managed-client') + ' runs. Then ' + phrase('managed-client') + ' stops.', '',
+    '`the realtime-soniox provider package, which is not published to npm in this release`',
+    '// the realtime-soniox provider package is not published to npm in this release and is built from the omega repo'].join('\n');
+  const expected = ['---', 'title: "managed-client"', '---', '', 'Use `managed-client`.', '',
+    phrase('managed-client') + ' runs. Then managed-client stops.', '', '`realtime-soniox-provider`',
+    '// the realtime-soniox provider package is not published to npm in this release and is built from the omega repo'].join('\n');
   assert.equal(mapPackageNames(input), expected);
   assert.equal(mapPackageNames(expected), expected);
 });
 
 test('unpublished context rule: direct type/specifier fields never become comments or prose', () => {
-  const out = mapPackageNamesDeep({ importPath: '@omega/studio/tools', importPaths: ['@omega/hub'], type: { text: 'import("@omega/studio").Server' } });
-  assert.deepEqual(out, { importPath: 'studio/tools', importPaths: ['hub'], type: { text: 'import("studio").Server' } });
+  const out = mapPackageNamesDeep({ importPath: '@omega/managed-client/tools', importPaths: ['@omega/unshipped-hub'], type: { text: 'import("@omega/managed-client").Server' } });
+  assert.deepEqual(out, { importPath: 'managed-client/tools', importPaths: ['unshipped-hub'], type: { text: 'import("managed-client").Server' } });
 });
 
 test('registry installs and published imports stay public beside checkout advice', () => {
@@ -393,13 +393,13 @@ test('registry installs and published imports stay public beside checkout advice
 test('preserves in-image node_modules/@omega/ paths, Install from npm prose, scope warnings, and checkout import paths', () => {
   const workspaceDirs = new Map([
     ['@omega/core', 'packages/core'],
-    ['@omega/agent-server', 'packages/agent-server'],
-    ['@omega/studio-adapter-bridge', 'packages/studio-adapter-bridge']
+    ['@omega/unshipped-server', 'packages/unshipped-server'],
+    ['@omega/unshipped-bridge', 'packages/unshipped-bridge']
   ]);
   // In-image launcher paths must keep the real @omega/ scope inside node_modules/
   assert.equal(
-    mapPackageNames('"command": ["node", "/srv/omega/node_modules/@omega/studio-adapter-bridge/dist/runtimes.js", "agent:answer"]', { workspaceDirs }),
-    '"command": ["node", "/srv/omega/node_modules/@omega/studio-adapter-bridge/dist/runtimes.js", "agent:answer"]'
+    mapPackageNames('"command": ["node", "/srv/omega/node_modules/@omega/unshipped-bridge/dist/runtimes.js", "agent:answer"]', { workspaceDirs }),
+    '"command": ["node", "/srv/omega/node_modules/@omega/unshipped-bridge/dist/runtimes.js", "agent:answer"]'
   );
   // Prose "Install `@future-agi/omega-core` from npm" must not become "Install `packages/core` from npm"
   assert.equal(
@@ -417,15 +417,15 @@ test('preserves in-image node_modules/@omega/ paths, Install from npm prose, sco
   );
   // Unpublished imports/subpaths with workspaceDirs keep their real workspace specifier and carry a checkout-only label
   assert.equal(
-    mapPackageNames('Import `startAgentServer` from `@omega/agent-server`.', { workspaceDirs }),
-    'Import `startAgentServer` from `@omega/agent-server` (checkout-only workspace package in `packages/agent-server`).'
+    mapPackageNames('Import `startAgentServer` from `@omega/unshipped-server`.', { workspaceDirs }),
+    'Import `startAgentServer` from `@omega/unshipped-server` (checkout-only workspace package in `packages/unshipped-server`).'
   );
   assert.equal(
-    mapPackageNames('Imported from `@omega/studio-adapter-bridge/postgres-provision`.', { workspaceDirs }),
-    'Imported from `@omega/studio-adapter-bridge/postgres-provision` (checkout-only workspace package in `packages/studio-adapter-bridge`).'
+    mapPackageNames('Imported from `@omega/unshipped-bridge/postgres-provision`.', { workspaceDirs }),
+    'Imported from `@omega/unshipped-bridge/postgres-provision` (checkout-only workspace package in `packages/unshipped-bridge`).'
   );
   // Idempotent on re-application
-  const once = mapPackageNames('Import `startAgentServer` from `@omega/agent-server`.', { workspaceDirs });
+  const once = mapPackageNames('Import `startAgentServer` from `@omega/unshipped-server`.', { workspaceDirs });
   assert.equal(mapPackageNames(once, { workspaceDirs }), once);
 });
 
@@ -472,25 +472,25 @@ test('verbatim titled source blocks (Dockerfile, docker-compose.yml, .dockerigno
 
 test('unpublished checkout imports emit resolving workspace specifiers with checkout-only note', () => {
   const dirs = new Map([
-    ['@omega/computer-use-provider', 'packages/computer-use-provider'],
-    ['@omega/studio', 'packages/studio']
+    ['@omega/realtime-soniox-provider', 'packages/realtime-soniox-provider'],
+    ['@omega/managed-client', 'packages/managed-client']
   ]);
   assert.equal(
-    comment('computer-use-provider', dirs),
-    '// checkout-only: built from packages/computer-use-provider (not published to npm in this release)'
+    comment('realtime-soniox-provider', dirs),
+    '// checkout-only: built from packages/realtime-soniox-provider (not published to npm in this release)'
   );
   const code = [
     'import type { ModelProvider } from "@omega/core";',
-    'import { createComputerUseAgent } from "@omega/computer-use-provider";',
-    'const studio = await import("@omega/studio");',
-    '- **Import:** `import { createComputerUseAgent } from "@omega/computer-use-provider"`.'
+    'import { createComputerUseAgent } from "@omega/realtime-soniox-provider";',
+    'const studio = await import("@omega/managed-client");',
+    '- **Import:** `import { createComputerUseAgent } from "@omega/realtime-soniox-provider"`.'
   ].join('\n');
   const out = mapPackageNames(code, { workspaceDirs: dirs });
   assert.equal(out, [
     'import type { ModelProvider } from "@future-agi/omega-core";',
-    'import { createComputerUseAgent } from "@omega/computer-use-provider"; // checkout-only: built from packages/computer-use-provider (not published to npm in this release)',
-    'const studio = await import("@omega/studio"); // checkout-only: built from packages/studio (not published to npm in this release)',
-    '- **Import:** `import { createComputerUseAgent } from "@omega/computer-use-provider"` (checkout-only: built from `packages/computer-use-provider`, not published to npm in this release).'
+    'import { createComputerUseAgent } from "@omega/realtime-soniox-provider"; // checkout-only: built from packages/realtime-soniox-provider (not published to npm in this release)',
+    'const studio = await import("@omega/managed-client"); // checkout-only: built from packages/managed-client (not published to npm in this release)',
+    '- **Import:** `import { createComputerUseAgent } from "@omega/realtime-soniox-provider"` (checkout-only: built from `packages/realtime-soniox-provider`, not published to npm in this release).'
   ].join('\n'));
   assert.equal(mapPackageNames(out, { workspaceDirs: dirs }), out, 'idempotent');
 });
