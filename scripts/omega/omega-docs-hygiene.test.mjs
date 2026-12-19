@@ -442,7 +442,8 @@ test('connector, gateway client, how-to verification, and release wording hygien
   assert.ok(remoteMcp.includes('AI Gateway → MCP Tools'), 'remote-mcp-console cites AI Gateway -> MCP Tools');
   assert.ok(remoteMcp.includes('/dashboard/gateway/mcp'), 'remote-mcp-console cites /dashboard/gateway/mcp');
   assert.ok(remoteMcp.includes('not yet available on Future AGI Cloud'), 'remote-mcp-console preserves Cloud caveat');
-  assert.doesNotMatch(remoteMcp, /\/dashboard\/gateway\/connectors/);
+  assert.ok(remoteMcp.includes('Gateway → Connectors'), 'remote-mcp-console names Gateway -> Connectors for redirected deployments');
+  assert.ok(remoteMcp.includes('/dashboard/gateway/connectors'), 'remote-mcp-console cites /dashboard/gateway/connectors');
   assert.doesNotMatch(remoteMcp, /AI Gateway → Connectors & MCP/);
   assert.doesNotMatch(remoteMcp, /from the Omega Console on a self-hosted deployment/);
 
