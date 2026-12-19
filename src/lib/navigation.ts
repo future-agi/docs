@@ -701,6 +701,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
               { title: 'Sample whole contacts', href: '/docs/observe/guides/sample-eval-tasks' },
+              { title: 'Share a trace or report link', href: '/docs/observe/guides/share-a-trace' },
               { title: 'Instant eval', href: '/docs/observe/features/instant-eval' },
               { title: 'Insights', href: '/docs/observe/features/insights' },
               { title: 'Query', href: '/docs/observe/features/query' },
@@ -916,7 +917,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Integrations', href: '/docs/admin-settings/integrations' },
               { title: 'MCP Server', href: '/docs/admin-settings/mcp-server' },
               { title: 'SSO & SAML', href: '/docs/admin-settings/sso-saml' },
-              { title: 'Usage Summary', href: '/docs/admin-settings/usage-summary' },
+              { title: 'Usage & Billing', href: '/docs/admin-settings/usage-summary' },
               { title: 'License', href: '/docs/admin-settings/license' },
             ]
           },
@@ -955,6 +956,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Actors', href: '/docs/environments/concepts/actors' },
               { title: 'Personas', href: '/docs/environments/concepts/personas' },
               { title: 'Epoch', href: '/docs/environments/concepts/epoch' },
+              { title: 'Understanding RL training', href: '/docs/environments/concepts/understanding-rl-training' },
             ]
           },
           {
@@ -981,6 +983,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Run a simulation', href: '/docs/environments/guides/run-a-simulation' },
               { title: 'Check run readiness', href: '/docs/environments/guides/check-run-readiness' },
               { title: 'Run a split', href: '/docs/environments/guides/run-a-split' },
+              { title: 'Train with RL', href: '/docs/environments/guides/train-with-rl' },
               { title: 'Run outbound calls and voicemail cases', href: '/docs/environments/guides/outbound-voice' },
               { title: 'Read run results', href: '/docs/environments/guides/read-run-results' },
               { title: 'Compare runs', href: '/docs/environments/guides/compare-runs' },
@@ -1005,7 +1008,9 @@ export const tabNavigation: NavTab[] = [
               { title: 'Ready environment catalog', href: '/docs/environments/reference/ready-environment-catalog' },
               { title: 'Public benchmark catalog', href: '/docs/environments/reference/public-benchmark-catalog' },
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
+              { title: 'Sandbox network access', href: '/docs/environments/reference/sandbox-network-access' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
+              { title: 'Environments API', href: '/docs/environments/reference/environments-api' },
               { title: 'Scenarios API', href: '/docs/environments/reference/scenarios-api' },
               { title: 'Evidence imports API', href: '/docs/environments/reference/evidence-imports-api' },
               { title: 'Public benchmarks API', href: '/docs/environments/reference/public-benchmarks-api' },
@@ -1013,6 +1018,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Call receipts and voice metrics', href: '/docs/environments/reference/call-metrics' },
               { title: 'Run call scoring', href: '/docs/environments/reference/run-call-scoring' },
               { title: 'Evaluation API', href: '/docs/environments/reference/evaluation-api' },
+              { title: 'RL API', href: '/docs/environments/reference/rl-api' },
             ]
           },
           {
@@ -1069,18 +1075,72 @@ export const tabNavigation: NavTab[] = [
       },
       {
         group: 'Environments',
-        icon: 'layers',
+        icon: 'robot',
         items: [
           { title: 'Environments Cookbooks', href: '/docs/cookbook/environments' },
-          { title: 'Vapi Voice Agent', href: '/docs/cookbook/environments/vapi-voice-agent' },
-          { title: 'Retell Voice Agent', href: '/docs/cookbook/environments/retell-voice-agent' },
-          { title: 'Retell Chat Agent', href: '/docs/cookbook/environments/retell-chat-agent' },
-          { title: 'LiveKit Voice Agent', href: '/docs/cookbook/environments/livekit-voice-agent' },
-          { title: 'Phone Number Agent', href: '/docs/cookbook/environments/phone-number-agent' },
-          { title: 'Code Agent from GitHub or Folder', href: '/docs/cookbook/environments/code-agent-from-github-or-folder' },
-          { title: 'Ready Environment with Your Agent', href: '/docs/cookbook/environments/ready-environment-with-your-agent' },
-          { title: 'Run from a Coding Agent', href: '/docs/cookbook/environments/run-from-a-coding-agent' },
-          { title: 'Terminal and CI', href: '/docs/cookbook/environments/terminal-and-ci' },
+          {
+            title: 'Voice & Chat Providers',
+            collapsible: true,
+            items: [
+              { title: 'Test and verify a Vapi or Retell AI voice agent', href: '/docs/cookbook/environments/vapi-retell-voice' },
+              { title: 'Test and verify a Retell AI chat agent', href: '/docs/cookbook/environments/retell-chat' },
+              { title: 'Test and verify a LiveKit or phone voice agent', href: '/docs/cookbook/environments/livekit-phone-voice' },
+            ]
+          },
+          {
+            title: 'Agent Frameworks',
+            collapsible: true,
+            items: [
+              { title: 'Test and fix a LangGraph agent with Run Epoch', href: '/docs/cookbook/environments/langgraph-agent' },
+              { title: 'Test and fix an OpenAI Agents SDK agent with Run Epoch', href: '/docs/cookbook/environments/openai-agents-sdk' },
+              { title: 'Test and fix a Claude Agent SDK agent with Run Epoch', href: '/docs/cookbook/environments/claude-agent-sdk' },
+              { title: 'Test and fix a CrewAI multi-agent crew', href: '/docs/cookbook/environments/crewai-agent' },
+              { title: 'Test and fix a Google ADK multi-agent orchestrator', href: '/docs/cookbook/environments/google-adk-agent' },
+              { title: 'Test and fix a Pydantic AI tool-calling agent', href: '/docs/cookbook/environments/pydantic-ai-agent' },
+              { title: 'Test and fix a LangChain SQL agent', href: '/docs/cookbook/environments/langchain-sql-agent' },
+              { title: 'Test and fix a Deep Agents workflow', href: '/docs/cookbook/environments/deep-agents' },
+              { title: 'Test and fix a LlamaIndex RAG agent', href: '/docs/cookbook/environments/llamaindex-rag-agent' },
+            ]
+          },
+          {
+            title: 'Protocols, Benchmarks, RL & CUA',
+            collapsible: true,
+            items: [
+              { title: 'Test and fix a custom HTTP chat agent', href: '/docs/cookbook/environments/http-endpoint-chat' },
+              { title: 'Drive Environments and fix failures from a coding agent', href: '/docs/cookbook/environments/coding-agent-mcp-cli' },
+              { title: 'Import and run a public benchmark', href: '/docs/cookbook/environments/public-benchmark-run' },
+              { title: 'Train agent weights with RL using Environments', href: '/docs/cookbook/environments/rl-trainer-ors' },
+              { title: 'Evaluate and iterate on a browser or computer-use agent', href: '/docs/cookbook/environments/browser-cua-agent' },
+            ]
+          },
+          {
+            title: 'Core Setup & CI Workflows',
+            collapsible: true,
+            items: [
+              { title: 'Vapi Voice Agent', href: '/docs/cookbook/environments/vapi-voice-agent' },
+              { title: 'Retell Voice Agent', href: '/docs/cookbook/environments/retell-voice-agent' },
+              { title: 'Retell Chat Agent', href: '/docs/cookbook/environments/retell-chat-agent' },
+              { title: 'LiveKit Voice Agent', href: '/docs/cookbook/environments/livekit-voice-agent' },
+              { title: 'Phone Number Agent', href: '/docs/cookbook/environments/phone-number-agent' },
+              { title: 'Code Agent from GitHub or Folder', href: '/docs/cookbook/environments/code-agent-from-github-or-folder' },
+              { title: 'Ready Environment with Your Agent', href: '/docs/cookbook/environments/ready-environment-with-your-agent' },
+              { title: 'Run from a Coding Agent', href: '/docs/cookbook/environments/run-from-a-coding-agent' },
+              { title: 'Terminal and CI', href: '/docs/cookbook/environments/terminal-and-ci' },
+            ]
+          },
+        ]
+      },
+      {
+        group: 'Case Studies',
+        icon: 'book',
+        items: [
+          { title: 'Case Studies', href: '/docs/cookbook/case-studies' },
+          { title: 'How Harborline Logistics stopped mid-call ZIP code errors on Vapi', href: '/docs/cookbook/case-studies/harborline-voice-delivery-desk' },
+          { title: 'How Alderwood Commerce shipped a verified LangGraph fix with Run Epoch', href: '/docs/cookbook/case-studies/alderwood-returns-autonomous-epoch' },
+          { title: 'Cedarbrook Clinic: catching after-hours voice dispatch errors before callers do', href: '/docs/cookbook/case-studies/cedarbrook-clinical-voice-dispatch' },
+          { title: 'Alder Freight: isolating and fixing a multi-agent CrewAI payout bug with Run Epoch', href: '/docs/cookbook/case-studies/alder-freight-multi-agent-claims' },
+          { title: 'How Clearledger Ops verified coding-agent fixes without held-back leakage', href: '/docs/cookbook/case-studies/clearledger-coding-agent-mcp-loop' },
+          { title: 'How Kestrel Logistics trained an 8B tool-calling policy with RL on Environments', href: '/docs/cookbook/case-studies/kestrel-logistics-rl-policy-training' },
         ]
       },
       {
@@ -1238,7 +1298,9 @@ export const tabNavigation: NavTab[] = [
         icon: 'flask',
         items: [
           { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
+          { title: 'Run on the platform', href: '/docs/sdk/agent-learning-kit/platform-runs' },
           { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
+          { title: 'RL trainer SDK', href: '/docs/sdk/agent-learning-kit/rl-trainer-sdk' },
         ]
       },
       {
@@ -1399,6 +1461,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Environments', href: '/docs/cli/environments' },
               { title: 'Scenarios, suites and personas', href: '/docs/cli/scenarios-suites-and-personas' },
               { title: 'Runs', href: '/docs/cli/runs' },
+              { title: 'RL', href: '/docs/cli/rl' },
               { title: 'Epoch', href: '/docs/cli/epoch' },
               { title: 'Actors and evaluations', href: '/docs/cli/actors-and-evaluations' },
             ]
@@ -1424,6 +1487,7 @@ export const tabNavigation: NavTab[] = [
             title: 'Reference',
             items: [
               { title: 'Configuration and output', href: '/docs/cli/configuration-and-output' },
+              { title: 'Tracing config file', href: '/docs/cli/config-file' },
               { title: 'Call any endpoint', href: '/docs/cli/api' },
             ]
           },
@@ -1444,6 +1508,12 @@ export const tabNavigation: NavTab[] = [
             title: 'Health',
             items: [
               { title: 'Health Check', href: '/docs/api/health/healthcheck' },
+            ]
+          },
+          {
+            title: 'Audit Logs',
+            items: [
+              { title: 'List Audit Log Events', href: '/docs/api/audit-logs/listauditlogs' },
             ]
           },
           {
@@ -1580,6 +1650,13 @@ export const tabNavigation: NavTab[] = [
             ]
           },
           {
+            title: 'Harness Environments',
+            items: [
+              { title: 'Upload Environment Bundle', href: '/docs/api/harness-environments/upload-bundle' },
+              { title: 'Compare Environment Secrets', href: '/docs/api/harness-environments/compare-secrets' },
+            ]
+          },
+          {
             title: 'Run Tests',
             items: [
               { title: 'List Test Runs', href: '/docs/api/run-tests/listruntests' },
@@ -1618,6 +1695,8 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'List Datasets', href: '/docs/api/datasets/list-datasets' },
               { title: 'Get Dataset Table', href: '/docs/api/datasets/get-dataset-table' },
+              { title: 'List Dataset Versions', href: '/docs/api/datasets/list-dataset-versions' },
+              { title: 'Get Dataset Version', href: '/docs/api/datasets/get-dataset-version' },
               { title: 'Download Dataset', href: '/docs/api/datasets/download-dataset' },
               { title: 'Create Dataset', href: '/docs/api/datasets/create-dataset' },
               { title: 'Create Empty Dataset', href: '/docs/api/datasets/create-empty-dataset' },

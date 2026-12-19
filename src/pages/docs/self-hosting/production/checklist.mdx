@@ -16,7 +16,7 @@ Apply a `.env` change with `docker compose up -d`, which recreates every contain
 Decide before the first account exists. A self-hosted install sends deployment telemetry to Future AGI by default. Right after the first account is created, which `./bin/install` does, it sends a registration with the email addresses of the owner, admin, staff and superuser accounts, then usage counts.
 
 - To opt out from the start, install with `./bin/install --no-telemetry`, or with the production overlay, set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `deploy/.env.production` before you start the stack.
-- Setting `FUTURE_AGI_TELEMETRY_DISABLED=true` later stops the heartbeats, but the registration already sent cannot be taken back.
+- Turning telemetry off later (`FUTURE_AGI_TELEMETRY_DISABLED=true`) stops the heartbeats and events, but the registration already sent cannot be taken back.
 
 What is sent, and how to send nothing: [Telemetry](/docs/self-hosting/configuration/telemetry).
 
@@ -96,7 +96,7 @@ Leave `OSS_RETURN_PASSWORD_RESET_LINK` unset or `false`: `true` lets anyone who 
 
 ## Isolate code evals
 
-Standalone runs Python code evals in an unprivileged sandbox inside the `app` container, which suits installs where everyone who can write a code eval is trusted with the data. If they must not trust one another, set `COMPOSE_PROFILES=sandbox` in `.env` and run `./bin/install` again. Distributed always uses the nsjail `code-executor`. Details, and what each option needs, are in [Isolate the code executor](/docs/self-hosting/production/security-tls#isolate-the-code-executor).
+Both Standalone and Distributed run custom Python and JavaScript code evals in the dedicated `code-executor` container (`privileged: false`), authenticated with `CODE_EXECUTOR_API_TOKEN` and isolated with nsjail, seccomp, `NET_ADMIN` nftables egress filtering, and (on Linux) the `fa-code-executor` AppArmor profile. Setting `CODE_EXECUTOR_LOCAL_FALLBACK=true` has no effect (evals never execute inside the app or worker container). Details, and what each option needs, are in [Isolate the code executor](/docs/self-hosting/production/security-tls#isolate-the-code-executor).
 
 ## Test a restore
 
@@ -106,17 +106,19 @@ Back up Postgres, ClickHouse and object storage, and restore the backup once as 
 
 `deploy/docker-compose.production.yml` layers on `docker-compose.distributed.yml`. It sets `ENV_TYPE=production` and re-binds each required value with `${VAR:?}`, so Compose names any unset or empty required variable it encounters and stops before starting services. It requires:
 
-- `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN`, `PG_PASSWORD` and `MINIO_ROOT_PASSWORD`
-- `PROPERTY_CATALOG_API_PASSWORD` and `PROPERTY_CATALOG_CONSUMER_PASSWORD`, which match the observed-attribute catalog's ClickHouse users
-- `BASE_URL`, `FRONTEND_URL` and `VITE_HOST_API`
-- Every image version: `FUTURE_AGI_VERSION`, `FRONTEND_VERSION`, `AGENTCC_GATEWAY_VERSION`, `FI_COLLECTOR_VERSION`, `SERVING_VERSION`, `CODE_EXECUTOR_VERSION` and `SIMULATION_RUNNER_VERSION`
+- `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN`, `PG_PASSWORD`, `MINIO_ROOT_PASSWORD`, `PROPERTY_CATALOG_API_PASSWORD`, and `PROPERTY_CATALOG_CONSUMER_PASSWORD`
+- `BASE_URL`, `FRONTEND_URL`, and `VITE_HOST_API`
+- Every pinned image version: `FUTURE_AGI_VERSION`, `FRONTEND_VERSION`, `AGENTCC_GATEWAY_VERSION`, `FI_COLLECTOR_VERSION`, `SERVING_VERSION`, `CODE_EXECUTOR_VERSION`, and `SIMULATION_RUNNER_VERSION`
+- Plus the ClickHouse, Redis, and PeerDB credentials (`CH_PASSWORD`, `REDIS_PASSWORD`, `PEERDB_CATALOG_PASSWORD`, `PEERDB_MINIO_ROOT_PASSWORD`, `PEERDB_SERVER_PASSWORD`, `PEERDB_UI_PASSWORD`, `PEERDB_UI_NEXTAUTH_SECRET`) that `deploy/setup.sh` generates for the overlay services
 
-Run every `docker compose` command for this install with the overlay's env file and files, for example:
+Run every `docker compose` command for this install through the production Compose helper, from the checkout root with Python 3, with the overlay's env file and files, for example:
 
 ```bash
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml ps
 ```
+
+The helper takes exactly one `--env-file` and gives the backend and the gateway the admin token entries from that file, through private env files that last only for the command. Write those tokens as literal values, not references to other variables; single quotes keep a literal `$`. An admin token exported in your shell is ignored.
 
 A plain `docker compose` command reads the Standalone `docker-compose.yml` under the same project name, and `./bin/install` ignores the overlay. [Upgrade with the production overlay](/docs/self-hosting/production/upgrades-rollback#upgrade-with-the-production-overlay) has the upgrade steps.
 
@@ -128,16 +130,10 @@ A plain `docker compose` command reads the Standalone `docker-compose.yml` under
     ./deploy/setup.sh --skip-up               # write deploy/.env.production, start nothing
     ```
 
-    It asks for `FRONTEND_URL`, `BASE_URL` and `VITE_HOST_API`, every image version and the two catalog passwords, and generates `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN`, `AGENTCC_WEBHOOK_SECRET`, `PG_PASSWORD` and `MINIO_ROOT_PASSWORD`. It does not ask for `APP_URL`, `MINIO_URL` or `FI_COLLECTOR_PUBLIC_URL`: add them to `deploy/.env.production` yourself, with the values from [Set the public URLs](#set-the-public-urls).
+    It prompts for `FRONTEND_URL`, `BASE_URL`, and `VITE_HOST_API`, every image version, and the two catalog passwords, writes `APP_URL` (defaulting to `FRONTEND_URL`), and automatically generates `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN`, `AGENTCC_WEBHOOK_SECRET`, `PG_PASSWORD`, `CH_PASSWORD`, `REDIS_PASSWORD`, `MINIO_ROOT_PASSWORD`, `PEERDB_CATALOG_PASSWORD`, `PEERDB_MINIO_ROOT_PASSWORD`, `PEERDB_SERVER_PASSWORD`, `PEERDB_UI_PASSWORD`, and `PEERDB_UI_NEXTAUTH_SECRET`.
   </Step>
-  <Step title="Add the secrets setup.sh leaves out">
-    `deploy/setup.sh` writes no `CH_PASSWORD` and an empty `INTEGRATION_ENCRYPTION_KEY`. Without them ClickHouse's `default` user has no password and connecting an integration fails. Add them before the initialization in the next step: PeerDB's `ch_dest` peer is created with `CH_PASSWORD` then and is not updated afterwards.
-
-    ```bash
-    echo "CH_PASSWORD=$(openssl rand -hex 32)" >> deploy/.env.production
-    ```
-
-    Then replace the empty `INTEGRATION_ENCRYPTION_KEY=""` line in `deploy/.env.production` with a key from the Fernet command in [Replace published defaults with real secrets](#replace-published-defaults-with-real-secrets). A `CH_PASSWORD` you choose yourself must not contain `<`, `>` or `&`.
+  <Step title="Set optional integration key and public URLs">
+    Replace the empty `INTEGRATION_ENCRYPTION_KEY=""` line in `deploy/.env.production` with a Fernet key from [Replace published defaults with real secrets](#replace-published-defaults-with-real-secrets), and add `MINIO_URL` and `FI_COLLECTOR_PUBLIC_URL` from [Set the public URLs](#set-the-public-urls) when exposing MinIO or the collector externally. Do not append a second `CH_PASSWORD` line — `deploy/setup.sh` already writes `CH_PASSWORD` for both ClickHouse and PeerDB's `ch_dest` peer (any custom value must not contain `<`, `>`, or `&`).
   </Step>
   <Step title="Initialize the databases">
     The overlay's start-up jobs only check the database schema, the ClickHouse objects and the PeerDB mirrors; they never create them. Run the initialization jobs once by hand, as [`deploy/README.md`](https://github.com/future-agi/future-agi/blob/main/deploy/README.md#performing-that-initialization-first-install) describes. That guide also covers the manual flow, deployment topologies and resource sizing.
@@ -184,7 +180,7 @@ Under Compose, the repository documents these overrides:
 
 - **Object storage**: `STORAGE_BACKEND` takes `minio` (the default), `s3` or `gcs`. `s3` needs `S3_ENDPOINT_URL`, `S3_ACCESS_KEY` and `S3_SECRET_KEY`, and `gcs` needs `GCS_HMAC_ACCESS_KEY` and `GCS_HMAC_SECRET_KEY`, set in a compose override.
 
-  Agent code and the harness archives built around it are private to the app's own credentials. This covers Epoch source archives and patches, connected agent code and repository checkouts, chat workspaces and agent contracts, stored under `agent-fix/`, `harness-sources/`, `code-archives/`, `harness-conversations/` and `agent-contracts/`. It also covers the environment, suite, authoring, sealed, assembled, bundle, release and diagnostics archives under `harness-environments/`, `harness-suites/`, `harness-authoring/`, `harness-sealed/`, `harness-assembled/`, `harness-bundles/`, `harness-releases/` and `harness-diagnostics/`. The app's bucket policy refuses anonymous reads of those keys in any bucket the app creates, and in the bundled MinIO's existing bucket. The bundled MinIO is the one both compose files run (they set `STORAGE_BUNDLED: "true"`); under Helm it is `objectStorage.mode=bundled`. Each backend and worker process checks that bucket on its first upload; after an upgrade, upload a file to a dataset to apply the policy at once. The app adds nothing to the policy of an existing bucket you run yourself. A compose override that points `S3_*` at your own MinIO also sets `STORAGE_BUNDLED: "false"`. If your bucket's policy lets anyone read objects, add this statement to it, with your bucket name in place of `BUCKET`. If it already has a `PrivateObjectsNotAnonymous` statement, replace that statement with this one:
+  Agent code, the harness archives built around it and some other stored files are private to the app's own credentials: the app reads them with its own keys or serves them through short-lived signed links. This covers Epoch source archives and patches, connected agent code and repository checkouts, chat workspaces and agent contracts, stored under `agent-fix/`, `harness-sources/`, `code-archives/`, `harness-conversations/` and `agent-contracts/`, and Falcon attachments under `falcon-ai/`. It also covers the environment, suite, authoring, sealed, assembled, bundle, bundle upload, release and diagnostics archives under `harness-environments/`, `harness-suites/`, `harness-authoring/`, `harness-sealed/`, `harness-assembled/`, `harness-bundles/`, `harness-bundle-uploads/`, `harness-releases/` and `harness-diagnostics/`; environment source files and design documents under `environment-source-imports/`, `environment-source-snapshots/` and `harness-design-documents/`; trial screenshots and replay videos under `harness-trial-media/`; and knowledge base files under `knowledge-base/`. Models read knowledge base files through signed links that last one hour, and users download them through the app. The app's bucket policy refuses anonymous reads of those keys in any bucket the app creates, and in the bundled MinIO's existing bucket. The bundled MinIO is the one both compose files run (they set `STORAGE_BUNDLED: "true"`); under Helm it is `objectStorage.mode=bundled`. Each backend and worker process checks that bucket on its first upload; after an upgrade, upload a file to a dataset to apply the policy at once. The app adds nothing to the policy of an existing bucket you run yourself. A compose override that points `S3_*` at your own MinIO also sets `STORAGE_BUNDLED: "false"`. If your bucket's policy lets anyone read objects, add this statement to it, with your bucket name in place of `BUCKET`. If it already has a `PrivateObjectsNotAnonymous` statement, replace that statement with this one:
 
   ```json
   {
@@ -197,6 +193,7 @@ Under Compose, the repository documents these overrides:
       "arn:aws:s3:::BUCKET/harness-sources/*",
       "arn:aws:s3:::BUCKET/code-archives/*",
       "arn:aws:s3:::BUCKET/harness-conversations/*",
+      "arn:aws:s3:::BUCKET/falcon-ai/*",
       "arn:aws:s3:::BUCKET/agent-contracts/*",
       "arn:aws:s3:::BUCKET/harness-environments/*",
       "arn:aws:s3:::BUCKET/harness-suites/*",
@@ -204,8 +201,14 @@ Under Compose, the repository documents these overrides:
       "arn:aws:s3:::BUCKET/harness-sealed/*",
       "arn:aws:s3:::BUCKET/harness-assembled/*",
       "arn:aws:s3:::BUCKET/harness-bundles/*",
+      "arn:aws:s3:::BUCKET/harness-bundle-uploads/*",
       "arn:aws:s3:::BUCKET/harness-releases/*",
-      "arn:aws:s3:::BUCKET/harness-diagnostics/*"
+      "arn:aws:s3:::BUCKET/harness-diagnostics/*",
+      "arn:aws:s3:::BUCKET/environment-source-imports/*",
+      "arn:aws:s3:::BUCKET/environment-source-snapshots/*",
+      "arn:aws:s3:::BUCKET/harness-design-documents/*",
+      "arn:aws:s3:::BUCKET/harness-trial-media/*",
+      "arn:aws:s3:::BUCKET/knowledge-base/*"
     ],
     "Condition": {"StringEquals": {"aws:principaltype": ["Anonymous"]}}
   }
@@ -215,7 +218,7 @@ Under Compose, the repository documents these overrides:
 
   To check a bucket, read its policy and look for the `PrivateObjectsNotAnonymous` statement: `mc anonymous get-json ALIAS/BUCKET` on MinIO, or `aws s3api get-bucket-policy --bucket BUCKET` on S3.
 
-  On GCS, bucket policies can't restrict anonymous reads by prefix, so this statement has no GCS equivalent: a bucket with public read serves every object in it. The app serves stored files by plain object URLs, so making the bucket private breaks those downloads. Until these archives move to a bucket of their own, choose between them.
+  On GCS, bucket policies can't restrict anonymous reads by prefix, so this statement has no GCS equivalent: a bucket with public read serves every object in it. The app serves stored files by plain object URLs, so making the bucket private breaks those downloads. Until these private files move to a bucket of their own, choose between them.
 - **Redis**: Standalone runs its Redis inside the `app` container, with nothing in it that must survive a restart. Distributed's services find Redis at addresses `docker-compose.distributed.yml` sets. If you move it, the backend's `REDIS_URL` and the collector's `FI_AUTH_REDIS_ADDR` must name the same server: a mismatch fails silently, and key revocation stops reaching the collector.
 
 On Distributed, `.env` sets `COMPOSE_FILE`, which turns off Compose's automatic loading of `docker-compose.override.yml`. List the override there too:

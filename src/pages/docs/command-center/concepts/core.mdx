@@ -74,7 +74,7 @@ On an exact cache hit:
 - Response guardrails still check the cached response. The Budget plugin records no spend for it: that spend belongs to the provider call that filled the cache
 - Logging, audit, metrics, alerting and OpenTelemetry still run, so cache hits are recorded in the [request log](/docs/command-center/features/observability#which-requests-are-logged) and appear in your dashboards
 
-Semantic cache hits (similar but not identical requests) also short-circuit the provider call. Cost and credits plugins still run on semantic hits, unlike exact hits where they're skipped entirely.
+Semantic cache hits (similar but not identical requests) also short-circuit the provider call. Cost and credits are skipped on semantic hits too, so only the provider call that filled the cache is charged.
 
 ---
 
@@ -148,13 +148,17 @@ Configuration changes take effect without restarting the gateway.
 
 **Control plane sync:** The gateway pulls the latest org configs and API keys from the control plane every `control_plane.sync_interval` (`AGENTCC_SYNC_INTERVAL`), which a self-hosted Future AGI install sets to 60 seconds. Only orgs whose config actually changed (detected via SHA-256 hash comparison) trigger updates. Unchanged orgs are skipped.
 
+**Key pulls:** Keys from `config.yaml` stay in place. When a successful pull returns `result: []` and `complete: true`, the gateway removes synced keys. It keeps an unrevoked key that this replica created or imported during the pull or within the grace period (`KEY_SYNC_NEW_KEY_GRACE_SECONDS`, 5 seconds by default) before it started. Each pull checks this on its own, measuring the key's age when the pull starts: a complete empty pull that starts after the grace period has passed removes the key, and a nonempty pull that loads the key also ends this protection. Within a complete empty pull, a revocation that reaches this replica always wins: revoked synced keys are removed whatever their age, and the grace period applies only to unrevoked keys.
+
+Without `complete: true`, the gateway ignores an empty list if any synced key is still unrevoked. Otherwise it removes any remaining revoked synced keys. Once the gateway has applied a pull's response, an empty one included, it discards any response from a pull that started earlier.
+
 **What happens on a config change:**
 - Provider clients are rebuilt with new credentials
 - Dynamic guardrail configs are refreshed
 - Budget counters are recalculated
 - Cache namespaces are isolated per org, so one org's cache change doesn't affect others
 
-**Key revocation:** When a key is revoked via the admin API, the revocation is broadcast to all gateway replicas via Redis pub/sub immediately - no waiting for the next sync.
+**Key revocation:** Deleting a key asks the gateway to revoke it first and then deletes the record; if the gateway cannot be reached, the key is kept. Revoking a key asks the gateway to revoke it and marks it revoked, even if the gateway cannot be reached. The replica that receives the notification stops accepting the key; other replicas pick up the change through Redis pub/sub when it is configured, or on their next successful scheduled key pull. Revocation is not guaranteed within a fixed time. Keys defined in the gateway's configuration file are managed in that file.
 
 **Model database:** The model pricing and capability database is swapped atomically via an atomic pointer. No locking, no downtime.
 
@@ -170,7 +174,7 @@ Configuration changes take effect without restarting the gateway.
 
 ## Streaming
 
-For streaming requests, pre-request plugins run normally before the stream starts. The stream then flows directly to your application chunk by chunk. Post-response plugins run after the final chunk, once the full response (including token usage) is available. If the stream ends early, they run with the usage known at that point.
+For streaming requests, pre-request plugins run normally before the stream starts. Without a blocking check on the response, the gateway then relays chunks to your application as they arrive. If an applicable blocking check needs the complete answer, the gateway sends the headers first and releases the held chunks only after the answer passes. Post-response plugins run after the final chunk, once the full response (including token usage) is available. If the stream ends early, they run with the usage known at that point.
 
 Streaming requests bypass the cache entirely - both on read and write. This is because streaming responses arrive in chunks and caching partial streams creates consistency problems.
 
