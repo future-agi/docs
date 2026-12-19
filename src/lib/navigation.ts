@@ -1511,6 +1511,12 @@ export const tabNavigation: NavTab[] = [
             ]
           },
           {
+            title: 'Audit Logs',
+            items: [
+              { title: 'List Audit Log Events', href: '/docs/api/audit-logs/listauditlogs' },
+            ]
+          },
+          {
             title: 'Observability',
             items: [
               { title: 'OTLP Trace Ingestion', href: '/docs/api/observability/otlp-ingestion' },
