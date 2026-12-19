@@ -415,26 +415,6 @@ const NOTES = [
     with:
       'import { mintServeToken, startAgentServer, type AgentServerOptions } from "../../../../packages/agent-server/dist/index.js"; // checkout-only: built from packages/agent-server (not published to npm in this release)'
   },
-  {
-    slug: 'integrations/channels/gmail',
-    replace: 'title="examples/docs/integrations/channels/gmail-channel.ts#L2-L36"',
-    with: 'title="examples/docs/integrations/channels/gmail-channel.ts#L2-L38"'
-  },
-  {
-    slug: 'integrations/channels/gmail',
-    replace: '    gmail: mailbox\n  });\n}\n```',
-    with: '    gmail: mailbox\n  });\n}\n\nif (process.argv[1] === import.meta.filename) await main();\n```'
-  },
-  {
-    slug: 'integrations/channels/gmail',
-    replace: 'Source: [lines 2–36 on GitHub](',
-    with: 'Source: [lines 2–38 on GitHub]('
-  },
-  {
-    slug: 'integrations/channels/gmail',
-    replace: '/examples/docs/integrations/channels/gmail-channel.ts#L2-L36)',
-    with: '/examples/docs/integrations/channels/gmail-channel.ts#L2-L38)'
-  },
   // FileMemoryStore default AES-256-GCM encryption & keyfile backup (optional once upstream handbook includes AES-256-GCM)
   {
     slug: 'reference/memory/00-quickstart',
@@ -1060,22 +1040,23 @@ const NOTES = [
       '',
       '</CardGroup>',
       '',
-      '## Dreaming, multimodal, and living-memory subcommands',
+      '<a id="dreaming-multimodal-and-living-memory-subcommands"></a>',
+      '## Dreaming, multimodal, and Omega Memory subcommands',
       '',
-      'In addition to core record, block, link, and maintenance commands, `omega memory` dispatches eight `v1.0.x` subcommands for background consolidation, multimodal ingestion, and living-memory operations:',
+      'In addition to core record, block, link, and maintenance commands, `omega memory` dispatches eight `v1.0.x` subcommands for background consolidation, multimodal ingestion, and Omega Memory operations:',
       '',
       '| Command | Purpose |',
       '| --- | --- |',
       '| `omega memory dream [run\\|schedule\\|status\\|history\\|rollback]` | Run or schedule background dreaming consolidation passes, inspect consolidation history, or roll back a pass. |',
       '| `omega memory multimodal [ingest\\|search\\|list]` | Ingest, list, and search multimodal memory attachments (images, documents, and structured artifacts). |',
       '| `omega memory ingest <path-or-url>` | Ingest files or URLs directly into a governed memory store (`omega memory multimodal ingest` shorthand). |',
-      '| `omega memory brief` | Generate a structured living-memory brief summarizing active facts, recent changes, and open conflicts. |',
+      '| `omega memory brief` | Generate a structured Omega Memory brief summarizing active facts, recent changes, and open conflicts. |',
       '| `omega memory doctor` | Diagnose store health, encryption key status, schema integrity, and quarantined entries. |',
       '| `omega memory mcp` | Expose the local memory store over Model Context Protocol (MCP) for external coding agents and tools. |',
       '| `omega memory proxy` | Start a local memory HTTP proxy in front of a `MemoryStore` for cross-language clients. |',
-      '| `omega memory evolve` | Inspect or apply living-memory consolidation and refinement proposals (`--dry-run` / `--apply`). |',
+      '| `omega memory evolve` | Inspect or apply Omega Memory consolidation and refinement proposals (`--dry-run` / `--apply`). |',
       '',
-      'See [`omega memory` CLI reference](/docs/omega/reference/cli/memory) and [Multimodal & Living Memory](/docs/omega/memory/foundational-multimodal-and-living-memory) for full workflows.'
+      'See [`omega memory` CLI reference](/docs/omega/reference/cli/memory) and [Multimodal & Omega Memory](/docs/omega/memory/foundational-multimodal-and-living-memory) for full workflows.'
     ].join('\n')
   },
   // Managed sandbox providers: the release package also ships Modal and Omega sandbox server
@@ -1799,6 +1780,18 @@ export function applySiteNotes(slug, text, stats, options = {}) {
     out = heading.test(out) ? out.replace(heading, section + '\n\n') : out.trimEnd() + '\n\n' + section;
     out = out.trimEnd();
     stats.siteNotes.applied.push(slug);
+  }
+  // Replace stale pre-publish caveat on published @future-agi/omega-sdk connect-to-a-deployment page
+  if (slug === 'deploy/connect-to-a-deployment') {
+    out = out
+      .replace(
+        '- `connect` and `asTool` are new in `@future-agi/omega-sdk`: their names and options may still change before the package is published.',
+        '- `connect` and `asTool` are recent additions in `@future-agi/omega-sdk`: check [SDK and core exports](/docs/omega/reference/sdk-api) for the current method names and options.'
+      )
+      .replace(
+        '- `connect` and `asTool` are new in `@omega/sdk`: their names and options may still change before the package is published.',
+        '- `connect` and `asTool` are recent additions in `@future-agi/omega-sdk`: check [SDK and core exports](/docs/omega/reference/sdk-api) for the current method names and options.'
+      );
   }
   // Replace stale pre-publish receipt disclaimers on published v1.0.1 reference pages
   if (slug === 'reference/index' || slug === 'reference/sdk-api' || slug.startsWith('reference/packages/')) {
