@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { OMEGA_CURRENT_VERSION } from './omega/lib/site-notes.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -27,7 +28,7 @@ function extractFencedBlocks(markdown) {
 export function checkQuickstartBlocks(repoRoot = ROOT) {
   const errors = [];
 
-  // 1. Omega Quickstart must be npm-first, version 1.0.1, with keyless echo turn before any git clone
+  // 1. Omega Quickstart must be npm-first, at OMEGA_CURRENT_VERSION, with keyless echo turn before any git clone
   const omegaQsPath = join(repoRoot, 'src/pages/docs/omega/get-started/quickstart.mdx');
   const omegaQs = readFileSync(omegaQsPath, 'utf8');
   const npmInstallIdx = omegaQs.indexOf('npm i -g @future-agi/omega');
@@ -42,8 +43,11 @@ export function checkQuickstartBlocks(repoRoot = ROOT) {
   if (!omegaQs.includes('"Echo: hello there"')) {
     errors.push('omega quickstart: missing expected `"Echo: hello there"` output');
   }
-  if (/```text\n1\.0\.0\n```/.test(omegaQs)) {
-    errors.push('omega quickstart: stale `1.0.0` version checkpoint found; expected `1.0.1`');
+  if (/```text\n1\.0\.[01]\n```/.test(omegaQs)) {
+    errors.push(`omega quickstart: stale version checkpoint found; expected \`${OMEGA_CURRENT_VERSION}\``);
+  }
+  if (!omegaQs.includes(`\`\`\`text\n${OMEGA_CURRENT_VERSION}\n\`\`\``)) {
+    errors.push(`omega quickstart: missing \`${OMEGA_CURRENT_VERSION}\` version checkpoint`);
   }
 
   // 2. Omega Installation must split Quick install channels into separate copyable blocks
@@ -110,7 +114,7 @@ export function runLiveOmegaQuickstart() {
     OMEGA_OFFLINE: '1',
   };
   try {
-    const ver = spawnSync('npx', ['-y', '@future-agi/omega@1.0.1', '--version'], {
+    const ver = spawnSync('npx', ['-y', `@future-agi/omega@${OMEGA_CURRENT_VERSION}`, '--version'], {
       env,
       encoding: 'utf8',
       timeout: 120000,
@@ -119,11 +123,11 @@ export function runLiveOmegaQuickstart() {
       throw new Error(`omega --version failed (${ver.status}): ${ver.stderr || ver.stdout}`);
     }
     const versionOut = ver.stdout.trim().split(/\r?\n/)[0]?.trim();
-    if (versionOut !== '1.0.1') {
-      throw new Error(`omega --version expected "1.0.1", got ${JSON.stringify(versionOut)}`);
+    if (versionOut !== OMEGA_CURRENT_VERSION) {
+      throw new Error(`omega --version expected ${JSON.stringify(OMEGA_CURRENT_VERSION)}, got ${JSON.stringify(versionOut)}`);
     }
 
-    const chat = spawnSync('npx', ['-y', '@future-agi/omega@1.0.1', 'chat', '--backend', 'echo', '--json'], {
+    const chat = spawnSync('npx', ['-y', `@future-agi/omega@${OMEGA_CURRENT_VERSION}`, 'chat', '--backend', 'echo', '--json'], {
       env,
       input: 'hello there\n',
       encoding: 'utf8',
