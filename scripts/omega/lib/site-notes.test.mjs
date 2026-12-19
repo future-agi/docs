@@ -302,7 +302,7 @@ test('cookbook 26 and 29 example output matches what the recipes print (OME-2523
   }
 });
 
-test('site notes rewrite bare @omega/agent-server imports on integrations/channels/gmail to built checkout paths', () => {
+test('site notes rewrite bare @omega/agent-server imports on integrations/channels/gmail to published @future-agi/omega-agent-server', () => {
   const stats = newStats();
   const text = [
     '- **Import:** `import { startAgentServer } from "@omega/agent-server"`; the channel is the `gmail` option.',
@@ -311,8 +311,8 @@ test('site notes rewrite bare @omega/agent-server imports on integrations/channe
     '```',
   ].join('\n');
   const out = applySiteNotes('integrations/channels/gmail', text, stats);
-  assert.match(out, /\*\*Import \(built checkout\):\*\* `import \{ startAgentServer \} from "\.\.\/\.\.\/\.\.\/\.\.\/packages\/agent-server\/dist\/index\.js"`/);
-  assert.match(out, /from "\.\.\/\.\.\/\.\.\/\.\.\/packages\/agent-server\/dist\/index\.js"; \/\/ checkout-only: built from packages\/agent-server/);
+  assert.match(out, /\*\*Import:\*\* `import \{ startAgentServer \} from "@future-agi\/omega-agent-server"`/);
+  assert.match(out, /from "@future-agi\/omega-agent-server";/);
   assert.doesNotMatch(out, /from "@omega\/agent-server"/);
 });
 

@@ -291,6 +291,14 @@ export function sanitizeOmegaShard(shard, { registry = null, releaseVersion = nu
           .replace(
             /`@future-agi\/omega-[a-z0-9-]+`(?: and `@future-agi\/omega-[a-z0-9-]+`)* names on the public npm registry belong to third parties/g,
             'names under the unrelated `omega` scope on the public npm registry belong to third parties'
+          )
+          .replace(
+            /Run `node packages\/bridge-runtime-node\/src\/runtime\.mjs` from the admitted project directory/g,
+            'Run the bridge runtime (`@future-agi/omega-bridge-runtime-node`, or `dist/runtime.mjs` in a checkout) from the admitted project directory'
+          )
+          .replace(
+            /This private package hosts trusted adapters and explicit Node callables behind `omega-bridge\/1`\./g,
+            'This package (`@future-agi/omega-bridge-runtime-node`) hosts trusted adapters and explicit Node callables behind `omega-bridge/1`.'
           );
       }
     } else {

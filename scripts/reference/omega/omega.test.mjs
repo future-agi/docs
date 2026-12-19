@@ -156,7 +156,7 @@ const namedShard = () => {
       package: {
         id: 'typescript:omega-core', language: 'typescript', name: '@omega/core', slug: 'omega-core',
         registry: { kind: 'none', name: '@omega/core', published: false },
-        readme: { markdown: '# @omega/core\n\n`npm install @omega/core`\nSee @omega/hub and @omega/*.' }
+        readme: { markdown: '# @omega/core\n\n`npm install @omega/core`\nSee @omega/managed-client and @omega/*.' }
       }
     },
     null,
@@ -173,15 +173,15 @@ test('mapShardText writes recorded package names, keeps the layout, and reports 
   const text = namedShard();
   const report = newNameReport();
   const mapped = mapShardText(text, { report, where: 'typescript/omega-core.json' });
-  assert.equal(mapped, text.replaceAll('@omega/core', '@future-agi/omega-core').replaceAll('@omega/memory', '@future-agi/omega-memory').replaceAll('@omega/sdk', '@future-agi/omega-sdk').replaceAll('@omega/cli', '@future-agi/omega').replaceAll('@omega/hub', 'the hub package, which is not published to npm in this release').replaceAll('@omega/*', 'Omega workspace packages'));
+  assert.equal(mapped, text.replaceAll('@omega/core', '@future-agi/omega-core').replaceAll('@omega/memory', '@future-agi/omega-memory').replaceAll('@omega/sdk', '@future-agi/omega-sdk').replaceAll('@omega/cli', '@future-agi/omega').replaceAll('@omega/managed-client', 'the managed-client package, which is not published to npm in this release').replaceAll('@omega/*', 'Omega workspace packages'));
   assert.equal(mapped.split('\n').length, text.split('\n').length, 'one element per line, as the extractor wrote it');
   const shard = JSON.parse(mapped);
   assert.equal(shard.package.name, '@future-agi/omega-core');
   assert.equal(shard.package.registry.name, '@future-agi/omega-core');
-  assert.equal(shard.package.readme.markdown, '# @future-agi/omega-core\n\n`npm install @future-agi/omega-core`\nSee the hub package, which is not published to npm in this release and Omega workspace packages.');
+  assert.equal(shard.package.readme.markdown, '# @future-agi/omega-core\n\n`npm install @future-agi/omega-core`\nSee the managed-client package, which is not published to npm in this release and Omega workspace packages.');
   assert.deepEqual(shard.symbols[0].importPaths, ['@future-agi/omega-core', '@future-agi/omega-memory/eval']);
   assert.deepEqual(shard.symbols[0].hashes, { signature: '2732f985f65ebc05' });
-  assert.deepEqual([...report.unmapped.keys()], ['@omega/hub']);
+  assert.deepEqual([...report.unmapped.keys()], ['@omega/managed-client']);
   assert.deepEqual([...report.scope.keys()], ['@omega/*']);
   assert.equal(mapShardText(mapped), mapped, 'idempotent');
   assert.equal(mapShardText('{"a":1}\n'), '{"a":1}\n');
@@ -224,7 +224,7 @@ test('the step writes publish names, passes the drift check, and --check reprodu
 });
 
 test('shards use bare names for unshipped packages, retaining JSON layout and provenance', () => {
-  for (const name of ['hub', 'studio', 'agent-server', 'managed-runtime', 'computer-use-provider', 'future-private']) {
+  for (const name of ['managed-client', 'realtime-soniox-provider', 'managed-runtime', 'future-private']) {
     const text = JSON.stringify({ name: `@omega/${name}`, importPath: `@omega/${name}/tools`, type: { text: `import("@omega/${name}").A` }, hashes: { signature: 'untouched' } }, null, 2) + '\n';
     const mapped = mapShardText(text);
     assert.equal(mapped, text.replaceAll(`@omega/${name}`, name));
@@ -252,31 +252,31 @@ test('shard string values retain checkout contexts through JSON escaping', () =>
 
 test('shard context rule: decoded Markdown distinguishes prose, labels, types and imports', () => {
   const markdown = [
-    '# @omega/studio',
+    '# @omega/managed-client',
     '',
-    'Use @omega/studio. Then @omega/studio runs.',
+    'Use @omega/managed-client. Then @omega/managed-client runs.',
     '',
-    '| @omega/studio | `@omega/hub` |',
-    'See [@omega/hub](/hub).',
+    '| @omega/managed-client | `@omega/unshipped-hub` |',
+    'See [@omega/unshipped-hub](/hub).',
     '```ts',
-    'import { server } from "@omega/studio";',
-    'type Server = import("@omega/studio").Server;',
+    'import { server } from "@omega/managed-client";',
+    'type Server = import("@omega/managed-client").Server;',
     '```'
   ].join('\n');
-  const input = { package: { name: '@omega/studio', readme: { markdown } }, modules: [{ importPath: '@omega/studio', summary: '@omega/studio is private.' }], symbols: [{ type: { text: 'import("@omega/studio").Server' } }] };
+  const input = { package: { name: '@omega/managed-client', readme: { markdown } }, modules: [{ importPath: '@omega/managed-client', summary: '@omega/managed-client is private.' }], symbols: [{ type: { text: 'import("@omega/managed-client").Server' } }] };
   const text = JSON.stringify(input, null, 2) + '\n';
   const mapped = mapShardText(text);
   const out = JSON.parse(mapped);
-  assert.equal(out.package.name, 'studio');
-  assert.equal(out.modules[0].importPath, 'studio');
-  assert.equal(out.modules[0].summary, 'studio is private.');
-  assert.equal(out.symbols[0].type.text, 'import("studio").Server');
+  assert.equal(out.package.name, 'managed-client');
+  assert.equal(out.modules[0].importPath, 'managed-client');
+  assert.equal(out.modules[0].summary, 'managed-client is private.');
+  assert.equal(out.symbols[0].type.text, 'import("managed-client").Server');
   assert.equal(out.package.readme.markdown, [
-    '# studio', '',
-    'Use the studio package, which is not published to npm in this release. Then studio runs.', '',
-    '| studio | `hub` |', 'See [hub](/hub).', '```ts',
-    '// the studio package is not published to npm in this release and is built from the omega repo',
-    'type Server = import("studio").Server;', '```'
+    '# managed-client', '',
+    'Use the managed-client package, which is not published to npm in this release. Then managed-client runs.', '',
+    '| managed-client | `unshipped-hub` |', 'See [unshipped-hub](/hub).', '```ts',
+    '// the managed-client package is not published to npm in this release and is built from the omega repo',
+    'type Server = import("managed-client").Server;', '```'
   ].join('\n'));
   assert.equal(mapped.split('\n').length, text.split('\n').length);
   assert.equal(mapShardText(mapped), mapped);
@@ -284,8 +284,8 @@ test('shard context rule: decoded Markdown distinguishes prose, labels, types an
 
 test('shard policy follows the distribution when a formerly private package ships', async () => {
   const { distribution } = await import('../../omega/lib/npm-names.mjs');
-  const next = { ...distribution, ship: { ...distribution.ship, libraries: [...distribution.ship.libraries, '@omega/hub'] } };
-  assert.equal(mapShardText('{"name":"@omega/hub"}\n', { distribution: next }), '{"name":"@future-agi/omega-hub"}\n');
+  const next = { ...distribution, ship: { ...distribution.ship, libraries: [...distribution.ship.libraries, '@omega/managed-client'] } };
+  assert.equal(mapShardText('{"name":"@omega/managed-client"}\n', { distribution: next }), '{"name":"@future-agi/omega-managed-client"}\n');
 });
 
 test('sanitizeOmegaShard replaces stale not-on-npm README boilerplate on published TS packages and keeps unpublished intact', () => {

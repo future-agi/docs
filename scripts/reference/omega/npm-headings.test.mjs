@@ -9,10 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 test('published and unpublished README headings retain old fragment destinations', () => {
-  const before = '# `@omega/core`\n\n## @omega/hub\n\n## @omega/hub\n\n## Install';
+  const before = '# `@omega/core`\n\n## @omega/managed-client\n\n## @omega/managed-client\n\n## Install';
   const after = JSON.parse(mapShardText(JSON.stringify({ markdown: before }))).markdown;
   const aliases = npmHeadingAliases(before, after);
-  assert.deepEqual(aliases, { omegacore: 'future-agiomega-core', omegahub: 'hub', 'omegahub-1': 'hub-1' });
+  assert.deepEqual(aliases, { omegacore: 'future-agiomega-core', 'omegamanaged-client': 'managed-client', 'omegamanaged-client-1': 'managed-client-1' });
   const html = withHeadingIds(docHtml(after, {}, 2), aliases);
   for (const old of Object.keys(aliases)) assert.ok(html.includes(`id="${old}"`));
   assert.equal(heldOmegaNames(html).length, 0);
@@ -25,7 +25,7 @@ test('compatibility anchors never duplicate canonical IDs or inject arbitrary ma
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(ids, ['legacy', 'install', 'install-1']);
   assert.ok(!html.includes('<script>'));
-  assert.throws(() => npmHeadingAliases('# @omega/hub\n\n# omegahub', '# hub\n\n# omegahub'), /reassign an existing README fragment/);
+  assert.throws(() => npmHeadingAliases('# @omega/managed-client\n\n# omegamanaged-client', '# managed-client\n\n# omegamanaged-client'), /reassign an existing README fragment/);
 });
 
 test('the actual reference ingest records and preserves heading aliases in its index', () => {
