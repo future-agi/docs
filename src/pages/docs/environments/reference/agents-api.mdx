@@ -55,6 +55,8 @@ A `coding_agent` key is bound to one environment. It may make only these calls, 
 
 A call that names an environment must name the key's own environment. A run or call is read only when this key started the run; any other answers `404`. Every call is refused while the key's environment has no scenarios version to hold cases back from, or while environment versioning is off. These refusals are listed under [Authentication errors](#authentication-errors).
 
+Both attempt calls refuse a tree that isn't safe to check with `400 fix_tree_invalid`, before any attempt is made. An attempt keeps the symlinks of the run's code: it can't add, retarget or replace a symlink, or put a file at or under one. A tarball can't hold hard links, the same symlink twice, or a symlink entry with file data. Symlink paths and targets must be UTF-8, with no drive prefix or `.git` component, and a target must be relative and nonempty, with no backslash. Paths can't collide, and every link must resolve inside the source tree in at most 40 hops. The run's own links are checked the same way: if its code holds a link that breaks these rules, fix the source, run that version, and submit against that run.
+
 ## Job to endpoint
 
 Rows are grouped by area and, within each group, listed in the order you usually call them. Each job links to its section.
@@ -101,6 +103,7 @@ Rows are grouped by area and, within each group, listed in the order you usually
 | Delete | [Delete one agent](#deleting) | DELETE | `/simulate/agent-definitions/{agent_id}/delete/` |
 | Delete | [Delete several agents](#deleting) | DELETE | `/simulate/agent-definitions/` |
 | Delete | [Delete a version (removed, answers 410)](#deleting) | DELETE | `/simulate/agent-definitions/{agent_id}/versions/{version_id}/delete/` |
+| Results | [Report an ALK call's result](#alk-simulation-results) | PATCH | `/simulate/api/alk-simulate/call-executions/{call_execution_id}/result/` |
 
 `{agent_id}`, `{version_id}`, `{scan_id}` and `{id}` are UUIDs. Every call that takes a request body rejects unknown body fields with a `400`. Production, retry, discard, found-check, activate, restore, the tracing pull request call and adaptation approval take no body: omit it or send `{}`. Sending any fields returns `400` with the body-level message `This endpoint does not accept a request body.`, not `Unknown field.` under each field. Deleting a single agent reads no body. The connected lookup, agent runs, compatibility, build-preflight, file, changes, compare and patches calls also reject unknown query parameters, and the other calls ignore them.
 
@@ -113,6 +116,10 @@ Rows are grouped by area and, within each group, listed in the order you usually
 | Field | Type | Description |
 |---|---|---|
 | `reading_enabled` | boolean | Whether this installation reads agents. When `false`, scan and connect answer `422 reading_unavailable` |
+| `hosted_runner_ready` | boolean | Optional, read-only. Whether the hosted runner is ready to run environments. Reading agents can be enabled while the runner is not ready |
+| `hosted_runner_blockers` | array | Optional, read-only. What keeps the hosted runner from being ready. Each entry can carry `code` (such as `simulator_model_not_configured`), `message` and `docs_path`, a docs page that explains the fix |
+
+A `200` answer means only that the call succeeded. Read `hosted_runner_ready` to tell whether runs can start.
 
 ### Scan
 
@@ -172,11 +179,14 @@ Each entry in `agents`:
 |---|---|---|
 | `name` | string | Agent name |
 | `subfolder` | string | Folder inside the source, empty for the root |
-| `entry` | string | Entry file |
+| `entry` | string | Entry file, the scan's choice |
+| `entry_options` | object[] | Entry files the scan found, each `{path, reason}`, at most 10 with no repeats. `reason` is `start_command`, `serves`, `picked` or `runnable`; options with an invalid path or unknown reason are left out. `[]` when the scan offered none: use `entry`. Otherwise you can send a listed `path` as `entry` when you [connect](#connect-an-agent) |
 | `framework` | object | `{name, version, label}`, `version` and `label` may be null |
 | `confidence` | string | `high`, `medium` or `low` |
 | `evidence` | string[] | Where the agent was recognized |
 | `env_names` | string[] | Environment variable names the code reads |
+| `required_env_names` | string[] | Names the agent needs a value for, also listed in `env_names` |
+| `required_env_choices` | string[][] | Groups of names where a value for any one is enough. A name in `required_env_names` isn't repeated here |
 | `estimates` | object | `{tools, prompt_files}`, both integers |
 | `connected_agent_id` | UUID or null | The agent already connected from this entry in the workspace, if any |
 
@@ -190,6 +200,7 @@ A finished scan:
   "agents": [
     {
       "name": "support-bot", "subfolder": "", "entry": "agent.py",
+      "entry_options": [{"path": "agent.py", "reason": "picked"}, {"path": "server.py", "reason": "start_command"}],
       "framework": {"name": "langchain", "version": "0.3.1", "label": null},
       "confidence": "high", "evidence": ["agent.py:12 create_react_agent"],
       "env_names": ["OPENAI_API_KEY"],
@@ -242,7 +253,7 @@ A complete request for a public GitHub repository:
 | `name` | string | yes | Up to 255 characters, surrounding spaces trimmed. Blank or only spaces is refused with `This field may not be blank` |
 | `commit_sha` | string | no | 40 hex characters. `github` only. When omitted, the branch head is read now |
 | `subfolder` | string | no | Relative folder, up to 512 characters. No leading or trailing slash, no `.` or `..` segment. Blank means the root. `github` only |
-| `entry` | string | no | The agent's entry file path, same pattern, up to 512 characters |
+| `entry` | string | no | The agent's entry file path, same pattern, up to 512 characters. Besides telling connections apart, it names the file the agent's reading and builds start from, and later versions of the agent can carry it over |
 | `env_values` | object | no | Environment variable name to non-empty string value, each value up to 65,536 characters. Blank values (`""`) fail with `400` (`This field may not be blank.`); whitespace-only strings are kept. Same rules as `secret_values` under [Change](#change) |
 | `production_project_id` | UUID or null | no | Existing Observe tracing project to link. Cannot be combined with `production_project_name` or `reserve_project` |
 | `production_project_name` | string or null | no | Name for a new Observe tracing project to reserve and link |
@@ -278,6 +289,7 @@ When `commit_sha` is omitted and the branch can't be read, connect answers `422 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `commit_message` | string | yes | Non-blank message recorded on the initial version |
+| `description` | string | no (unless LiveKit or phone with no `system_prompt`) | Optional agent description. Omit `description` to default to `""`. Sending `null` returns `400 Bad Request` |
 | `system_prompt` | string | for LiveKit and phone (unless `description` is set) | Up to 65,536 characters. For a LiveKit or phone agent it becomes the agent's prompt, which is used to write scenarios. When it is absent or blank, the API uses `description` |
 
 A `livekit_url` must point to a public host. Use a `wss://` or `https://` URL with no username or password in it. These are refused with a `400` validation error on `livekit_url`:
@@ -385,11 +397,15 @@ Returns `200` with `agent_id` (UUID or null), `agent_name` (string or null) and 
 
 ### Edit an agent
 
-`PUT /simulate/agent-definitions/{agent_id}/edit/` updates editable fields on an existing agent definition, its observability toggle, linked tracing project, or Epoch constraints. All body fields are optional (partial updates supported), and unknown body fields are rejected with `400`.
+`PUT /simulate/agent-definitions/{agent_id}/edit/` updates editable fields on an existing agent definition, its observability toggle, linked tracing project, or Epoch constraints. All body fields are optional (partial updates supported), and unknown body fields are rejected with `400`. Omit `description` to keep the agent's current description, or send `""` to clear it. Sending `null` for `description` returns `400 Bad Request`.
 
 Accepted fields include agent metadata (`agent_name`, `agent_type`, `description`, `provider`, `api_key`, `assistant_id`, `authentication_method`, `language`, `languages`, `contact_number`, `inbound`, `target_speaks_first`, `knowledge_base`, `model`, `model_details`, `websocket_url`, `websocket_headers`, `livekit_url`, `livekit_api_key`, `livekit_api_secret`, `livekit_agent_name`, `livekit_config_json`, `livekit_max_concurrency`), `source_version_id` (UUID), `observability_enabled` (boolean), tracing-project fields (`production_project_id`, `production_project_name`, `reserve_project`, `confirm_move`), and `epoch_constraints` (object or null).
 
-Returns `200` with `{"message": "Agent definition updated successfully", "agent": {...}}`. Errors: `400` validation error / observability refusal / credentials need re-entry, `404` (`Agent definition not found`), `409 project_already_linked`. The Viewer `{action}` text is `edit an agent`.
+For an agent that isn't on a voice provider after the save, a stored API key is bound to the scheme, host and port of `websocket_url`. A save that alters only the path keeps the key, and a default port (`443` for `https`, `80` for `http`) matches the same URL written without it. While the agent stores a key (its own, on any version, or in a version's values), a save that sets `websocket_url` to another scheme, host or port, sets it where none was saved, or sets a URL with a backslash, user info (`user:pass@`) or no readable host answers `400` with `Enter the API key again to change where the endpoint URL connects.` To go ahead, type the key in `api_key` in the same save, or send `api_key` empty to continue with no key. A masked value or an `enc::` value doesn't count as a typed key. Once the save is accepted, every other key the agent stores is cleared: its own `api_key`, the key on every version's credentials (drafts included), and the `ALK_RUNNER_TARGET_API_KEY`, `API_KEY` and `api_key` entries in the values of each version that reaches a chat endpoint. Other values and files stay. A voice provider's key isn't sent to `websocket_url`, so this rule doesn't apply to a voice agent.
+
+A save that switches `provider`, where either side isn't a voice provider (an agent with no provider counts as not voice), clears every stored key in the same places once it is accepted, except a key typed in that save. A switch between two voice providers keeps each version's own key.
+
+Returns `200` with `{"message": "Agent definition updated successfully", "agent": {...}}`. Errors: `400` validation error / observability refusal / credentials need re-entry, `400 credentials_unreadable` (`This agent's stored credentials can't be read, so its endpoint can't be changed. Support can reset them.`) when a `websocket_url` move or a `provider` switch meets a stored credential set that could be sent to the endpoint and can't be read (nothing is written, and sets of deleted or discarded versions don't block it), `404` (`Agent definition not found`), `409 project_already_linked`. The Viewer `{action}` text is `edit an agent`.
 
 ### Agent runs
 
@@ -435,6 +451,7 @@ The list row and the detail shape share most fields. The detail adds `release_no
 | `check_failure` | object or null | yes | yes | Why a check failed |
 | `check_started_at` | datetime or null | yes | yes | When the latest check was asked for (creation, retry or restart) |
 | `environments_count` | integer | yes | yes | Environments whose default agent version is this one |
+| `reading_environment` | object or null | yes | yes | `{id, name}` of an environment in the same organization that is still reading this version, else null. It can be set while `preflight_status` is `passed` and `check_step` is null. Nothing is built or adapted from the version until it clears |
 | `source` | object or null | yes | yes | `{kind}` plus, when present, `repository`, `ref`, `commit_sha`, `subfolder`, `archive_artifact_id` |
 | `library_skills` | array | yes | yes | Resolved library skills attached to this version (`{id, skill_id, skill_name, skill_description, selector, selector_kind, label, resolved_version_id, resolved_version_number, display, attached_at}`) |
 | `created_at` | datetime | yes | yes | Creation time |
@@ -467,6 +484,17 @@ The list row and the detail shape share most fields. The detail adds `release_no
 | `stored_at` | datetime | When the document was stored |
 | `setup_stale` | boolean | `true` when the stored setup may lag behind a newer change |
 | `origin` | string | `build` or `reading` |
+
+`agent.extension.tool_binding` is `null` or `{"tools": [{"name", "binding", "path", "line"}]}`. Only an agent read from its code can have it, and it lists the tool-binding verdicts the reading recorded for the stored tools, at most one entry per tool name:
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | string | A tool name from `agent.tools` |
+| `binding` | string | `bound`, `factory_created`, `not_module_level`, `no_entrypoint`, `started_as_script`, `import_failed` or `call_failed`; [Tool shapes](/docs/environments/reference/supported-agents#tool-shapes) explains each |
+| `path` | string or null | The tool's file, relative to the agent's code, or `null` when it isn't known |
+| `line` | integer or null | The line in `path`, or `null` when it isn't known or `path` is `null` |
+
+The list may cover only some of the stored tools. `tool_binding` is `null` for other kinds of agent and when the reading recorded no usable verdict, so a `null` or a missing entry doesn't show that a tool binds; only `bound` does.
 
 Returns `200`. Errors: `404` (`Agent definition not found`, `Agent version not found`, or `Agent not stored for this version`).
 
@@ -563,9 +591,9 @@ Returns `200` with `version` (now `active`, without `participants`) and `moved_e
 
 `POST /simulate/agent-definitions/{agent_id}/versions/{version_id}/restore/` restores an agent from an earlier version's snapshot (rolling back). It takes no request body and rejects a non-empty body with `400` (send no body or `{}`).
 
-For code and upload agents, restoring creates a new numbered version (`origin: "skills"`, commit message `Rolled back to v{N}`, keeping non-archived library skills) and automatically promotes it to production; when a production version is active, the target version must have passed its check. Restoring never copies historical secrets across a changed provider or assistant destination.
+For code and upload agents, restoring creates a new numbered version (`origin: "skills"`, commit message `Rolled back to v{N}`, keeping non-archived library skills) and automatically promotes it to production; when a production version is active, the target version must have passed its check. Restoring never copies historical secrets across a changed provider or assistant destination. When the restored provider differs from the agent's and either side isn't a voice provider, every key the agent stores is cleared once the restore is written, as under [Edit an agent](#edit-an-agent), and the restore keeps none, so enter the key again afterwards.
 
-Returns `200` with `{"message": "Agent definition restored successfully from version", "agent": {...}, "version": {...}}` (`version` omits `participants`). Errors: `400` (missing snapshot or target version not checked while a production version is active), `404` (`Agent definition not found` / `Agent version not found`), `409` / `422` promotion refusals. The Viewer `{action}` text is `restore an agent version`.
+Returns `200` with `{"message": "Agent definition restored successfully from version", "agent": {...}, "version": {...}}` (`version` omits `participants`). Errors: `400` (missing snapshot or target version not checked while a production version is active), `400 credentials_unreadable` (the message under [Edit an agent](#edit-an-agent)) when such a restore meets a stored credential set that could be sent to the endpoint and can't be read, `404` (`Agent definition not found` / `Agent version not found`), `409` / `422` promotion refusals. The Viewer `{action}` text is `restore an agent version`.
 
 ### Activate
 
@@ -633,14 +661,14 @@ Call it after [connecting](#connect-an-agent) an agent and before building an en
 |---|---|---|
 | `ok` | boolean | `true` when every check is `ok` or `warning`. `blocked`, `in_progress` and `pending` each set `ok` to `false` |
 | `version_id` | string or null | The version checked |
-| `checks` | array | `{name, status, message}`, with `status` `ok`, `warning`, `pending`, `in_progress` or `blocked`. `in_progress` means the version is still being checked; `pending` means a step of yours is still due, such as the [found-check](#found-check) |
+| `checks` | array | `{name, status, message}`, with `status` `ok`, `warning`, `pending`, `in_progress` or `blocked`. `in_progress` means the version's own check is running, or another environment is still reading the version even though its check passed; `pending` means a step of yours is still due, such as the [found-check](#found-check) |
 | `invalid` | string[] | Names of stored keys rejected by a provider in the version's last check. Empty when none was |
 | `missing` | string[] | Required variable names the version has no value for |
 | `credential_files` | string[] | Subset of `missing` that are credential file names (such as `GOOGLE_APPLICATION_CREDENTIALS`) |
 
 | Check `name` | Message |
 |---|---|
-| `version` | `This agent has no version to build from yet`, `v{N} is ready`, `v{N} is still checking. Wait for the check to pass before building.` (`in_progress`), `v{N} check failed: {detail}` (or `v{N} check failed. Fix the issue and retry the check.`), or `v{N} was {preflight_status}`. A version made before versions were checked is blocked with `v{N} can't be built from here: it was made before agent versions were checked. Add a version of the agent to make a version that can be built` (LiveKit/phone), `...Sync the agent to make a version that can be built` (Vapi/Retell), or `..., and this agent's source can't be synced` (other sources). A version of an agent not connected on the Agents page is blocked with `v{N} can't be built from here: its agent is not connected on the Agents page. Connect the agent to make a version that can be built` |
+| `version` | `This agent has no version to build from yet`, `v{N} is ready`, `v{N} is still checking. Wait for the check to pass before building.` (`in_progress`), `v{N} is still being read for the environment "{name}". Wait for the read to finish before building.` (`in_progress`, for a version that passed its check), `v{N} check failed: {detail}` (or `v{N} check failed. Fix the issue and retry the check.`), or `v{N} was {preflight_status}`. A version made before versions were checked is blocked with `v{N} can't be built from here: it was made before agent versions were checked. Add a version of the agent to make a version that can be built` (LiveKit/phone), `...Sync the agent to make a version that can be built` (Vapi/Retell), or `..., and this agent's source can't be synced` (other sources). A version of an agent not connected on the Agents page is blocked with `v{N} can't be built from here: its agent is not connected on the Agents page. Connect the agent to make a version that can be built` |
 | connection error code (`blocked`) | Present when a LiveKit or phone version has an invalid or missing connection configuration (`runtime_connection` refusal), named after the error code |
 | `code`, GitHub version | `the commit's code is stored`, `the commit is pinned; its code is fetched on the first build`, or (`blocked`) `no commit is pinned; sync the agent to pin one` |
 | `code`, upload version | `the upload is stored`, or (`blocked`) `the upload expired; upload again` |
@@ -688,9 +716,9 @@ Both return:
 | `policy` | string | yes | `follow` or `pinned` |
 | `version_id` | UUID | no | Only with `pinned` |
 
-`follow` moves the environment to the agent's production version now, if it is not already on it. `pinned` with `version_id` pins the environment to that version. `pinned` without it pins the current default. As with [Production](#production), a move can wait for a pairing validation, so the response can still show the old default.
+`follow` moves the environment to the agent's production version now, if it is not already on it. On a first build that stopped (failed or canceled, can be retried, and no environment version yet), `follow` also moves the build to the production version, so the next retry builds that version. `pinned` with `version_id` pins the environment to that version. `pinned` without it pins the current default. As with [Production](#production), a move can wait for a pairing validation, so the response can still show the old default.
 
-Returns `200`:
+`POST /simulate/api/harness-environments/{id}/agent-policy/` returns `200`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -711,6 +739,16 @@ Domain errors on this route use a flat body:
 ```
 
 Validation errors, the Viewer refusal and authentication errors still use the common envelope.
+
+### First-build retry offers
+
+A stopped first build can also be offered a retry on a newer version. `GET /simulate/api/harness-environments/{id}/nudges/` lists the environment's offers, newest first (`state` filters by a comma-separated list of states). A `pending` offer with `facts.first_build: true` retries the stopped first build on `trigger_agent_version`. Its `facts.reuse` says what the retry keeps:
+
+- `status`: `checking` while that version is still being read (wait), `keep` to resume at `runs_again_from`, or `start_over` to start the build again
+- `steps_again`: the steps that run again
+- `reason`: why the retry keeps or repeats those steps
+
+To answer, `POST /simulate/api/harness-environments/{id}/nudges/{nudge_id}/answer/` with `{"answer": "yes"}` to make that version the default and retry the build, or `{"answer": "no"}` to skip the offer. It returns `200` with the updated offer, including its `state`, `facts` and `trigger_agent_version`, not the policy fields above. A state of `applied` means the retry was accepted, not that the environment is ready. On `409 first_build_still_checking`, wait for the version to be read, then answer again. On `409 first_build_not_stopped`, refresh the build to see where it is. If the retry can't be scheduled, check the environment's default and whether the offer is still `pending` before answering again.
 
 ## Environments built from scratch
 
@@ -740,7 +778,7 @@ If the builder requests a source review, review and accept the selected sources.
 |---|---|---|---|
 | `suite_id` | UUID | one of the two | A ready environment's suite. With `environment_id`, it must be the suite that environment runs |
 | `environment_id` | UUID | one of the two | A finished environment built from scratch. The agent replaces the agent already on it, and the environment keeps its name and design |
-| `agent_version_id` | UUID | yes | The agent version to connect. The agent needs at least one tool of its own |
+| `agent_version_id` | UUID | yes | The agent version to connect. Ordinary tool pairing requires at least one tool of the agent's own. A locked public benchmark binds the world's tools directly and accepts a supported agent with no tools of its own |
 | `agent` | object | no | Omit for code agents. For Vapi and Retell agents, omit to use the stored connection. For an explicit connection, match the selected version's provider and agent ID and set `agent.mode` to `provider_import`. The top-level `mode` is separate (`review` or `run`). LiveKit and phone agents can't be adapted |
 | `credential_values` | object | no | Write-only map of credential names to string values for an explicit connection |
 | `pairing` | object | no | Maps environment tools to agent tools |
@@ -753,7 +791,7 @@ Sending neither `suite_id` nor `environment_id` is a `400` with `suite_id or env
 
 In `review` mode, poll `GET /simulate/api/harness-adaptations/{id}/design/` while its `state` is `checking`, and stop if it reads `needs_input` or `failed`. Once the state reads `awaiting_approval`, review the tool pairing and send `POST /simulate/api/harness-adaptations/{id}/approve/` with no body. Approval returns `202` with the job's `id`. Approving earlier returns `409`. In both routes, `{id}` is `job.job_id` from the create response, not the environment's ID.
 
-For a new adaptation, `POST /simulate/api/harness-adaptations/` returns `404 agent_version_not_found` if `agent_version_id` refers to a discarded version or doesn't match a version in this workspace. With `environment_id`, the call can also return the errors below. These use the flat body shown under [Environment policy](#environment-policy).
+For a new adaptation, `POST /simulate/api/harness-adaptations/` returns `404 agent_version_not_found` if `agent_version_id` refers to a discarded version or doesn't match a version in this workspace. In both modes, with or without `environment_id`, it returns `409 version_not_ready` when the version is still being read or checked, failed its check, or another environment is still reading it, as for a [build](#building-flat-body), and creates no adaptation job. Check `preflight_status`, `check_step` and any `reading_environment`, then wait for the read or check to finish, or fix a failed version on the **Agents** page, and send the request again. An adaptation can't wait for a check the way a build with `hold_until_checked` can. With `environment_id`, the call can also return the errors below. These use the flat body shown under [Environment policy](#environment-policy).
 
 | Status | Code | Message |
 |---|---|---|
@@ -764,6 +802,8 @@ For a new adaptation, `POST /simulate/api/harness-adaptations/` returns `404 age
 | 409 | `environment_connect_in_progress` | `another agent is being connected to this environment; finish or cancel it first` |
 | 409 | `agent_type_undecided` | `this environment's agent type is not decided yet, so no agent can be connected` |
 | 409 | `agent_type_mismatch` | `this environment tests {type} agents` |
+
+For an OpenAI-compatible chat endpoint agent (`provider` `others`) with a stored API key, the endpoint URL must use `https`. Otherwise the call returns `409 chat_endpoint_https_required` with `This endpoint must use https to receive a stored key.`, and the key isn't sent. An `http` endpoint with no stored key connects as usual.
 
 ### Follow the connection
 
@@ -907,6 +947,24 @@ Unknown or already deleted ids are left out of the response, and are not listed 
 
 The version delete route checks that the agent and version exist (`404 agent_not_found` / `404 version_not_found` if not), then answers `410 Gone` with code `version_delete_removed` and the response header `Deprecation: true` (it does not apply a Viewer `action` check). Discard a version instead. Errors: [Delete errors](#delete-errors).
 
+## ALK simulation results
+
+`PATCH /simulate/api/alk-simulate/call-executions/{call_execution_id}/result/` reports a finished ALK call. Besides the call's status, transcript, timing and costs, the body can say which case the call played:
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `persona` | any JSON or null | no | The persona the call used, such as its name or a persona object |
+| `scenario` | string or null | no | The scenario, up to 2,000 characters |
+| `ideal_outcome` | string or null | no | The ideal outcome, up to 10,000 characters |
+| `allow_positional_mapping` | boolean | no | Default `false`. Lets a result with no `persona`, `scenario` or `ideal_outcome` be stored against a template row, described below |
+
+A template row is a scenario row that carries its own persona or outcome, outside hosted environment runs and scenarios created for ALK results. A submitted case is recorded in `persona_attribution` as `matched` when the persona's name matches the row's, and otherwise as `submitted` when the row is not a template row. On a template row:
+
+- A result that names none of the three fields is refused with `400` unless `allow_positional_mapping` is `true`. With it, the result is stored and the call records `persona_attribution` as `unknown`. To avoid the refusal, provision a matching run test with `POST /simulate/api/alk-simulate/run-tests/provision/` or send the case fields
+- Any other submitted case, such as a persona whose name differs from the row's, or a `scenario` or `ideal_outcome` sent without a persona name, replaces the row's case, and the call records `persona_attribution` as `mapped`. Without a submitted persona name, the persona is stored as `Unknown persona`.
+
+Read the recorded value from `persona_attribution` in [Get call execution details](/docs/api/test-executions/getcallexecutiondetails).
+
 ## Errors
 
 Most errors use the common envelope below. That includes the `402` when a usage limit blocks design creation and the `404` when an adaptation design or approval request can't find the adaptation job. Domain refusals from [Building](#building-flat-body), [environment policy](#environment-policy-flat-body), [design creation](#design-an-environment-from-scratch) (such as `422 design_template_invalid`) and [adaptation](#connect-an-agent-to-an-environment), including early approval, use a flat `{error, message, retryable}` body instead. Some responses contain only `detail`:
@@ -1039,7 +1097,7 @@ Saving a voice agent's provider, assistant ID or API key can be refused with a `
 | Status | Code | Message |
 |---|---|---|
 | 409 | `managed_by_environment` | `An environment manages this agent; change its version from there` |
-| 409 | `version_not_ready` | Status-specific message with `details.preflight_status`: `This version is still being checked; wait a moment and try again` (`pending`), `This version was discarded and can't be used` (`discarded`), or `This version failed its check: {detail}` (`failed`) |
+| 409 | `version_not_ready` | Status-specific message with `details.preflight_status`. For `pending`, `{label} is still being read, so nothing was built. Build again once the read finishes; it usually takes a few minutes.` while the agent is being read (wait for the read to finish), else `{label} is still being checked, so nothing was built. Build again once the check passes.` (wait for the check to pass). Otherwise `This version was discarded and can't be used` (`discarded`), or `This version failed its check: {detail}` (`failed`) |
 | 409 | `version_discarded` | `This version was discarded; it can't be made production` (concurrent-race path; already-discarded versions normally return `version_not_ready`) |
 | 409 | `version_not_checked` | `This version has no check to retry` |
 | 422 | `version_not_retryable` | `Only a version whose check failed can be checked again` |
@@ -1076,8 +1134,19 @@ These errors come from `POST /simulate/api/harness-jobs/` (the environment build
 | 409 | `version_not_buildable` | `Version {label} has no stored settings to build from, so nothing was built. Pick a version that has them, then build again.` or `This agent version can't be built from here: its agent is not connected on the Agents page...` / `...it was made before agent versions were checked...` |
 | 409 | `agent_type_mismatch` | `This agent is a {agent_type} agent and can't be built on {connector}, so nothing was built. Pick an agent of that type, or build without naming one.` |
 | 409 | `agent_has_no_version` | `This agent has no version to build from yet` |
+| 409 | `version_not_ready` | The version the build names, including a connected upload, or a connected version matched automatically by GitHub source or provider identity, is still being read or checked, failed its check, or another environment is still reading it. Messages as under [Versions: production, retry, discard](#versions-production-retry-discard), or `{label} is still being read for the environment "{name}", so nothing was built. Build again once the read finishes; it usually takes a few minutes.` No job is created |
 | 422 | `agent_preflight_failed` | The create request tests the agent's stored keys live and refuses before anything is spent. `preflight_report.invalid` lists the rejected names |
 | 422 | `credential_missing` | The `credentials` message under [Build-preflight](#build-preflight), for a version that lists credential names but holds no values of its own, with a top-level `names` array listing the missing credential names |
+
+A `version_not_ready` body carries `preflight_status` and `check_step`. When another environment is still reading a version that passed its check, `check_step` is `reading` and `reading_environment` gives that environment's `id` and `name`. Wait for the read or check to finish, then submit the build again. For a failed check, fix its cause first.
+
+To have the build wait instead, send the top-level boolean `hold_until_checked: true` (default `false`) with both `metadata.agent_definition_id`, naming the connected agent, and `metadata.agent_version_id`, naming its version whose check is still pending. A version ID alone doesn't request a hold. A held build still needs any confirmation of what was found about the agent (`found_check_required`). Only that case can wait: the flag doesn't apply to a version matched automatically, a LiveKit or phone version, a build that waits for design review, or a build with selected sources, and it doesn't override a failed or discarded check. Without it, the same request returns `409 version_not_ready`. Job preflight (`POST /simulate/api/harness-jobs/preflight/`) and [design creation](#design-an-environment-from-scratch) (`POST /simulate/api/harness-environment-designs/`) don't take the field and reject it as an unknown field (`400`).
+
+A held build returns `202`. While it waits, `GET /simulate/api/harness-jobs/{id}/` shows the job `received`, with `status.stage` `waiting_for_agent_check` and `job.metadata.agent_check_hold` set to `{agent_version_id, version_label}`. The build is accepted but not running: no sandbox runs and no build credits are spent, so don't submit it again. When the check passes, the hold is removed and the same job is queued automatically, even if no one has the page open. Its runtime limit starts then. If the start can't be scheduled, the job goes back to waiting and is tried again automatically.
+
+A build from code (`POST /simulate/api/harness-jobs/`) and its job preflight (`POST /simulate/api/harness-jobs/preflight/`) take an optional `source.entry`, the agent's entry file: a relative path up to 512 characters with the same pattern as `subfolder`, blank or null allowed. A build from a connected version uses the version's stored entry first. A direct GitHub or archive build without `source.entry` can name it in `metadata.agent_entry`. For a direct GitHub build, `metadata.agent_entry` is also what picks among connected agents in the same folder: put the selected repository-relative path there, and if you also send `source.entry`, use the same path. `source.entry` alone doesn't select a GitHub connection, and without `metadata.agent_entry` the build can match the folder's only connected agent and build that agent's stored entry. If you send more than one, preflight checks the first non-blank of `metadata.agent_entry`, `agent.config.entry` and `source.entry`. When that path is a scanned agent's `entry` or one of its `entry_options`, preflight takes that agent's `required_env_names` and `required_env_choices` from the scan.
+
+When a hosted build or run launches for an HTTP chat endpoint agent (`connector` `http` or `chat_endpoint`) and would send a stored `ALK_RUNNER_TARGET_API_KEY`, `API_KEY` or `api_key` to a `config.url` that is not `https`, or that does not match the scheme, host and port of each endpoint the key is bound to (the agent's endpoint URL for an agent not on a voice provider, and the version's own `config.url`), launch stops without starting a sandbox. A version with neither URL is refused, an unpinned job checks its environment's version for values read from it, and a value from the job's own secret reference gets the `https` check only. The job fails terminally (`status.failure.retryable: false`) with `status.failure.code` set to `endpoint_key_refused` and `status.failure.message` set to `The hosted run could not launch: A stored endpoint key is sent only over https to the agent's own endpoint.`.
 
 #### Tracing pull request errors
 
@@ -1115,7 +1184,7 @@ Each of these carries `retryable`. `{repository}` is the agent's `owner/name` an
 | 404 | `environment_not_found` | `environment not found` |
 | 404 | `version_not_found` | `that version is not one of this agent's` |
 | 409 | `version_not_pickable` | `that version can't be this environment's default yet` |
-| 409 | `environment_busy` | `The environment isn't ready; the default can't be changed now` or `The environment is being built or extended; try again when it finishes` |
+| 409 | `environment_busy` | `The environment isn't ready; the default can't be changed now` or `The environment is being built or extended; try again when it finishes`. A first build that stopped before it finished (no environment version yet) and can be retried isn't busy: moving its default answers `200` and moves the stopped build too. A building or extending environment still is |
 | 409 | `version_conflict` | `The default changed to {label} since you opened this; pick again` |
 | 422 | `version_not_pickable` | `This agent version can't be picked for this environment` or `This older agent version can't be made the default` |
 | 422 | `rollback_unavailable` | `This combination hasn't been prepared yet` |

@@ -5,7 +5,7 @@ description: "Deploy Agent Command Center on your own infrastructure via Docker 
 
 ## About
 
-Agent Command Center is distributed as a Go binary and Docker image. Self-hosting gives you full control over data residency, network topology, and configuration. All requests stay within your infrastructure.
+Agent Command Center is distributed as a Go binary and Docker image. Self-hosting gives you full control over data residency, network topology, and configuration. The gateway runs on your infrastructure and sends requests to the providers you configure, such as the external OpenAI endpoint in the quick start below. If data must stay on your network, use local providers and review where the gateway exports data, such as request logs sent to a connected Future AGI app.
 
 Whether you're running a single instance for development or scaling to production, Agent Command Center handles routing, failover, caching, and rate limiting across multiple LLM providers.
 
@@ -239,7 +239,7 @@ auth:
 
 The `models` field is optional. If omitted, the key can access all models.
 
-Keys with `key_type: "internal"` can use the providers in `config.yaml`. A `managed` key can be served by a `config.yaml` provider only under an accepted [provider lock](/docs/command-center/features/routing#provider-lock-sticky-routing), including that lock's fallback, failover and async jobs, and the cost is paid from the key's credits. A `byok` key is never served by a `config.yaml` provider. A key without `key_type` is a `byok` key, which can use only the providers an organization adds in a connected Future AGI app, so on a gateway you run on its own its requests fail with 403 `model "<model>" is not available for this API key`. Requests made with an internal key get no `request.trace` log line and are not sent to a connected Future AGI app, and on chat completions the gateway does not apply the key's `providers` list to the providers that serve the requested model. It does apply it to the providers that serve a model in `routing.model_fallbacks`, and it still enforces `models`.
+Keys with `key_type: "internal"` can use the providers in `config.yaml`. On a gateway with no providers marked `managed: true`, a `managed` key can be served by an ordinary `config.yaml` provider under an accepted [provider lock](/docs/command-center/features/routing#provider-lock-sticky-routing), including that lock's fallback and failover, and the cost is paid from the key's credits. On a gateway with `managed: true` providers, a `managed` key is served only by its organization's providers and, when the organization opts in to managed models, the `managed: true` providers. A `byok` key is never served by an ordinary `config.yaml` provider. Providers marked `managed: true` are the exception: an organization that opts in to managed models can use eligible models on them with a `byok` key, billed to the organization's Future AGI credits. Async requests made with a `byok` or `managed` key return `400` (`deferred_run_unavailable`); send them synchronously. A key without `key_type` is a `byok` key, which uses the providers an organization adds in a connected Future AGI app, so on a gateway you run on its own its requests fail with 403 `model "<model>" is not available for this API key`. Requests made with an internal key get no `request.trace` log line and are not sent to a connected Future AGI app, and on chat completions the gateway does not apply the key's `providers` list to the providers that serve the requested model. It does apply it to the providers that serve a model in `routing.model_fallbacks`, and it still enforces `models`.
 
 ## Server configuration reference
 
@@ -255,8 +255,8 @@ Keys with `key_type: "internal"` can use the providers in `config.yaml`. A `mana
 | `server.shutdown_timeout` | `30s` | How long shutdown waits for in-flight requests (`AGENTCC_SHUTDOWN_TIMEOUT`). See [Graceful shutdown](#graceful-shutdown) |
 | `server.max_request_body_size` | `52428800` | Max request body (50MB). `config.example.yaml` and the Future AGI Helm chart set it to `10485760` (10MB). |
 | `server.max_header_bytes` | `1048576` | Max request header size (1MB) |
-| `server.default_request_timeout` | `60s` | Timeout for a request that sets none of its own. Also `AGENTCC_DEFAULT_REQUEST_TIMEOUT`. |
-| `server.max_request_timeout` | `server.write_timeout` | The longest any request may run. Also `AGENTCC_MAX_REQUEST_TIMEOUT`. See [Request timeouts](#request-timeouts). |
+| `server.default_request_timeout` | `60s` | Timeout for a model request that sends no timeout header and has no per-model timeout. It does not apply to connector trigger callbacks or, with MCP enabled, to the MCP endpoint. Also `AGENTCC_DEFAULT_REQUEST_TIMEOUT`. See [Request timeouts](#request-timeouts). |
+| `server.max_request_timeout` | `server.write_timeout` | The longest a synchronous request may run, except on the MCP endpoint and connector trigger callbacks. Also `AGENTCC_MAX_REQUEST_TIMEOUT`. See [Request timeouts](#request-timeouts). |
 | `server.tls.enabled` | `false` | Enable native HTTPS listener (`AGENTCC_TLS_ENABLED`) |
 | `server.tls.port` | `8443` | HTTPS port (`AGENTCC_TLS_PORT`) |
 | `server.tls.cert_file` / `key_file` | none | PEM certificate and private key paths (`AGENTCC_TLS_CERT_FILE`, `AGENTCC_TLS_KEY_FILE`) |
@@ -273,20 +273,49 @@ overriding the file at all. The gateway logs a warning when that happens.
 
 ### Request timeouts
 
-A request's deadline is the first of these that is set. The ceiling then
+A model request's deadline is the first of these that is set. For a synchronous request the ceiling then
 holds it, and the serving provider can cut it shorter still.
 
 | Set it | Where | Scope |
 |---|---|---|
-| Per request | `x-agentcc-timeout: 180s` or `x-agentcc-request-timeout: 180000` | One call, any endpoint |
+| Per request | `x-agentcc-timeout: 180s` or `x-agentcc-request-timeout: 180000` | One call, any endpoint except MCP |
 | Per model | `routing.model_timeouts`, or Routing in the dashboard | Every call for that model |
-| Per gateway | `server.default_request_timeout` | Every call that sets nothing else |
-| Ceiling | `server.max_request_timeout` | Holds all three above |
+| Per gateway | `server.default_request_timeout` | Every model call that sets nothing else |
+| Ceiling | `server.max_request_timeout` | Holds all three above for synchronous requests |
 
-Unset, the ceiling is `server.write_timeout`. A larger value is lowered to it
-with a warning, because the response write fails there whatever the request
-deadline says. A `server.default_request_timeout` above the ceiling stops the
-gateway at startup.
+With MCP enabled, the MCP endpoint, the paths under it and its OAuth
+protected-resource metadata are outside this list: neither the ceiling nor the
+timeout headers apply there. Each MCP tool call is bounded by that MCP server's
+own timeout when it sets one, otherwise by `mcp.tool_call_timeout`.
+
+Connector trigger callbacks are outside this list too. Each callback is held at 10 seconds, or at a shorter
+timeout header; neither the ceiling nor `server.default_request_timeout`
+applies there.
+
+Unset, the ceiling is `server.write_timeout`. You can set it higher: the gateway
+moves the response write deadline past each request's own deadline, so the
+request can still answer. Where the connection cannot take a later write
+deadline, `server.write_timeout` still bounds the response write. A
+`server.default_request_timeout` above the ceiling stops the gateway at startup.
+
+For synchronous chat completions, a valid timeout header limits the whole
+request, fallbacks included. Without one, when the request has a nonempty
+fallback plan at the point the gateway sets its deadline, the request keeps at
+least `server.default_request_timeout`, held at the ceiling. That plan can come
+from `routing.model_fallbacks`, the organization's chains (with fallbacks
+enabled), or a `models` or `fallbacks` list in the request body, which replaces
+the configured chains; the requested model itself does not count as a
+fallback. A shorter per-model timeout can then end a non-streaming attempt on
+the primary model and leave time for an eligible fallback. Fallback targets
+sent only in `x-agentcc-config` are applied later and do not by themselves
+reserve that extra time.
+
+The ceiling does not hold async chat jobs: a job runs to the timeout its request
+resolves, even when that is longer than `server.max_request_timeout`, and
+`async.max_job_timeout` caps the whole job. Unset, it is the longest of `server.default_request_timeout`,
+any `routing.model_timeouts` entry and any provider's `default_timeout` in
+`config.yaml`. The provider's `default_timeout` can still end a call sooner (see
+below).
 
 One more limit sits outside this list: each provider builds its own HTTP client
 from `providers.<id>.default_timeout`, and that covers the whole exchange,
@@ -294,8 +323,11 @@ including reading a streamed response. It can only shorten a call, never
 extend one, so raising a per-model timeout means raising the provider's
 timeout with it. A provider created from the dashboard starts at 60 seconds.
 
-The response carries `x-agentcc-timeout-ms`, which is the limit that applied
-after all of the above.
+When a synchronous response carries `x-agentcc-timeout-ms`, it reports the
+timeout resolved for the requested model before routing, held at the ceiling and
+at any shorter client timeout of the serving provider. It does not include the
+extra time kept for fallbacks, and error responses can omit it. The
+`202 Accepted` that queues an async job does not carry it.
 
 ## Provider configuration reference
 
@@ -306,16 +338,16 @@ Each provider in the `providers:` section supports:
 | `api_key` | Cloud only | API key (can use `${ENV_VAR}` syntax). Not needed for self-hosted providers like Ollama. |
 | `api_format` | Yes (unless filled by `type`) | Format: `openai`, `anthropic`, `gemini`, `google`, `bedrock`, `cohere`, `azure`, `systemone` (alias `typesafe`), `deepgram`, `cartesia` |
 | `base_url` | Yes (unless filled by `type`) | Provider endpoint, such as `https://api.openai.com`. The gateway refuses to start without it (after presets run) |
-| `type` | No | Preset name. For the 15 built-in cloud presets (`groq`, `mistral`, `together`, `fireworks`, `deepinfra`, `perplexity`, `cerebras`, `xai`, `huggingface`, `anyscale`, `replicate`, `openrouter`, `telnyx`, `api-route`, `azure`), `ApplyProviderPreset` auto-fills `base_url`, `api_format`, and `api_path_prefix` before validation (`azure` still requires `base_url`). Has no effect for local servers like `ollama` or `vllm` |
+| `type` | No | Preset name. There are 16 built-in cloud presets (`groq`, `mistral`, `together`, `fireworks`, `deepinfra`, `perplexity`, `cerebras`, `xai`, `huggingface`, `anyscale`, `replicate`, `openrouter`, `vercel`, `telnyx`, `api-route`, `azure`). For the OpenAI-format presets, `ApplyProviderPreset` fills in `base_url`, `api_format`, and `api_path_prefix` before validation unless you set them. The `azure` preset fills in only `api_format: azure`, so `azure` still requires `base_url`. Has no effect for local servers like `ollama` or `vllm` |
 | `models` | No | List of available models. If you leave it out, the gateway asks the server's `/v1/models` endpoint when it starts, without credentials. That works for a server that checks no key, such as Ollama. List the models for cloud providers. |
 | `rotation` | No | Zero-downtime key rotation settings: `enabled: true` and `drain_period: 30s` (default). Managed via `/-/admin/providers/{id}/rotate`, `GET .../rotation`, `POST .../rotate/promote`, and `POST .../rotate/rollback` |
-| `default_timeout` | No | A hard ceiling on every call this provider serves, streamed responses included. It can only shorten a request, never extend one, so it has to be at least as long as any per-model timeout or header you expect to use. Defaults to 60s for OpenAI, Azure and Cohere, 120s for Gemini, Anthropic and Bedrock, and 60s for a provider created from the dashboard. |
+| `default_timeout` | No | A hard ceiling on every call this provider serves, streamed responses included. It can only shorten a request, never extend one, so it has to be at least as long as any per-model timeout or header you expect to use. A `config.yaml` provider classified as local, such as one whose `base_url` host is `localhost` or a loopback or private IP address, defaults to 120s. Other providers default to 60s for OpenAI, Azure and Cohere, 120s for Gemini, Anthropic and Bedrock, and 60s for a provider created from the dashboard. |
 | `max_concurrent` | No | Max concurrent requests |
 | `conn_pool_size` | No | Connection pool size |
 
 ## Connecting to a Future AGI app
 
-A gateway connected to a Future AGI app (the control plane) loads API keys and organization settings from it, sends it request logs when request logging is enabled, and serves the providers that organizations add in the dashboard. API keys created in the dashboard can use only their organization's providers, not `providers:` in `config.yaml`. The settings below apply only when the gateway is connected. Each has a `config.yaml` key and an environment variable; the variable wins when both are set.
+A gateway connected to a Future AGI app (the control plane) loads API keys and organization settings from it, sends it request logs when request logging is enabled, and serves the providers that organizations add in the dashboard. API keys created in the dashboard use their organization's providers, not ordinary `providers:` in `config.yaml`, apart from the `managed: true` providers and `managed`-key provider locks described under the key types above. The settings below apply only when the gateway is connected. Each has a `config.yaml` key and an environment variable; the variable wins when both are set.
 
 | Setting | Environment variable | Default | Description |
 |---------|----------------------|---------|-------------|
@@ -325,7 +357,7 @@ A gateway connected to a Future AGI app (the control plane) loads API keys and o
 | `control_plane.sync_interval` | `AGENTCC_SYNC_INTERVAL` | Unset (off) | Load them again this often, as a Go duration such as `60s` or `5m`. Unset or `0` turns periodic sync off. An `AGENTCC_SYNC_INTERVAL` that does not parse is ignored; in `config.yaml`, one stops the gateway from starting. Set it when you run more than one replica, so a key created on one reaches the others. |
 | `org_providers.allow_private_urls` | `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS` | `false` | Let providers and scheduled-completion webhook URLs that organizations add use private and LAN addresses. It does not apply to `providers:` in `config.yaml`, which are trusted. Private destinations for organization guardrails and alert channels must match `mcp.egress.private_allow`, except when a Future AGI Evaluation check uses the gateway's own `FI_BASE_URL` backend. See [Private and local provider URLs](/docs/command-center/features/self-hosted-models#private-and-local-provider-urls). |
 
-The gateway logs `control plane startup sync succeeded` once the startup sync has loaded everything. While it keeps failing, it logs `control plane not ready yet, retrying startup sync`, and after two minutes a warning that starts with `control plane sync still failing`.
+The gateway logs `control plane startup sync succeeded` when both startup requests finish without an error. The message does not guarantee that the gateway applied a new key list. While it keeps failing, it logs `control plane not ready yet, retrying startup sync`, and after two minutes a warning that starts with `control plane sync still failing`.
 
 ## Health checks
 
@@ -341,7 +373,7 @@ curl http://localhost:8080/readyz
 ```
 </CodeGroup>
 
-`/healthz` returns `{"status":"ok"}` while the process is up. `/readyz` returns `{"status":"ready"}` while the gateway is serving, and 503 with `{"status":"not_ready"}` once it starts shutting down.
+`/healthz` returns `{"status":"ok"}` while the process is up. For `/readyz`, check the HTTP status and the `status` field. It returns 200 with `"status":"ready"` while the gateway is serving, and that body can include additional health details. It returns 503 with `"status":"not_ready"` during startup, once it starts shutting down, or when a readiness check fails; inspect `reason` when present.
 
 ## Connecting your application
 
@@ -364,7 +396,7 @@ print(response.choices[0].message.content)
 ```
 
 ```typescript TypeScript
-import { AgentCC } from "@futureagi/agentcc";
+import { AgentCC } from "@agentcc/client";
 
 const client = new AgentCC({
   apiKey: "sk-agentcc-my-key-here",
@@ -427,12 +459,14 @@ All values in `config.yaml` that use `${VAR_NAME}` syntax are resolved from envi
 | `AGENTCC_AUTH_ENABLED` | `auth.enabled` (`true` or `false`) |
 | `AGENTCC_INTERNAL_API_KEY` | Forces `auth.enabled: true` and seeds an `internal` key (`access_groups: internal`) |
 | `AGENTCC_REDIS_ADDRESS` / `AGENTCC_REDIS_PASSWORD` / `AGENTCC_REDIS_DB` | Enables `redis` shared state and configures address/password/DB |
+| `AGENTCC_REDIS_FILE_TTL` | `redis.file_ttl`: how long Files API uploads are kept when Redis shared state is on (Go duration, default `168h`, 7 days) |
 | `AGENTCC_VIDEO_ENABLED` / `AGENTCC_VIDEO_KILL_SWITCH` | `video.enabled` / `video.kill_switch` |
 | `AGENTCC_CONTROL_PLANE_URL` / `AGENTCC_CONTROL_PLANE_TOKEN` | `control_plane.url` / `control_plane.admin_token` |
 | `AGENTCC_SYNC_ON_STARTUP` / `AGENTCC_SYNC_INTERVAL` | `control_plane.sync_on_startup` / `control_plane.sync_interval` |
 | `AGENTCC_WEBHOOK_SECRET` | `control_plane.webhook_secret` |
 | `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS` | `org_providers.allow_private_urls` |
 | `AGENTCC_PLATFORM_EVAL_ORIGINS` | Comma-separated `scheme://host[:port]` origins appended to `org_providers.platform_eval_origins` |
+| `GATEWAY_POOL_MASTER_KEY` / `GATEWAY_POOL_STORE_PATH` | Vault master key and explicit durable file path for Connected Accounts pools (hosted or durable deployments require Redis or an explicit `GATEWAY_POOL_STORE_PATH` alongside `GATEWAY_POOL_MASTER_KEY`) |
 
 ## Production operations
 
@@ -447,6 +481,7 @@ redis:
   password: "${REDIS_PASSWORD}"
   db: 0
   prefix: "agentcc:"
+  file_ttl: 168h
 
 cluster:
   enabled: true
@@ -456,6 +491,8 @@ cluster:
   heartbeat_ttl: 30s
   drain_timeout: 30s
 ```
+
+For Connected Accounts pools, hosted or durable gateway deployments (`requireDurable`) require Redis or an explicit `GATEWAY_POOL_STORE_PATH` alongside `GATEWAY_POOL_MASTER_KEY` rather than falling back to `./account-pools.json`. Configuring Redis also shares Connected Accounts daily token and monthly USD quota counters across gateway replicas.
 
 ### External secret managers
 
@@ -491,8 +528,8 @@ Enable `rotation` on any provider in `config.yaml` and drive rotation through th
 - **CORS (`cors`)**: Configure `enabled`, `allowed_origins`, `allowed_methods`, `allowed_headers`, `exposed_headers`, `max_age` (default `86400`), and `allow_credentials` (cannot combine `allow_credentials: true` with wildcard `"*"`)
 - **Tool policy (`tool_policy`)**: Set `enabled: true`, `max_tools_per_request`, `default_action` (`"strip"` or `"reject"`), `allow`, and `deny` lists
 - **License auth (`license_auth`)**: Verify managed-service JWT tokens (`enabled`, `public_key` / `public_keys`, `issuer`, `audience`, `token_type`, `clock_skew_seconds`, `runtime_state_required`, `rate_limit_rpm`, `monthly_usage_limit`)
-- **Model catalog sync (`model_database`)**: Configure `validation_enabled` (default `true`), `catalogue_url` (set empty for air-gapped deploys), `catalogue_sync_interval` (default `24h`, min `1h`), and `overrides`. Inspect the loaded source with `GET /-/model-catalogue/source`
-- **Config reload**: Edits to `config.yaml` are not auto-watched. Call `POST /-/reload` with your admin token (or restart the gateway) to reload providers, keys, and routes
+- **Model catalog sync (`model_database`)**: Configure `validation_enabled` (default `true`), `catalogue_url` (set empty for air-gapped deploys), `catalogue_sync_interval` (default `24h`, min `1h`), and `overrides`. Inspect the catalog with `GET /-/catalog`, `GET /-/catalog/endpoints`, `GET /-/catalog/history`, `GET /-/catalog/stats`, `GET /-/catalog/snapshots/{id}`, or refresh via `POST /-/catalog/refresh`
+- **Config reload**: Edits to `config.yaml` are not auto-watched. Call `POST /-/reload` with your admin token to apply routing changes, such as routes, fallbacks, retries and model timeouts. Restart the gateway to apply changes to providers or gateway API keys
 
 ## Logging
 
@@ -527,16 +564,17 @@ services:
     stop_grace_period: 35s
 ```
 
-Two log lines report what happened to the buffered request logs:
+These log lines report what happened to the buffered request logs at shutdown:
 
-- `log flusher: delivered buffered request logs before shutdown`, with `count`: all of them reached the app.
-- `log flusher: request logs not delivered before shutdown`, with `undelivered`: some did not. It is a warning when the app was already gone, for example when the connection was refused, and an error otherwise.
+- `log flusher: spooled undelivered request logs at shutdown`, with `count`: entries the gateway could not send were kept in its request-log spool for later delivery. The spool needs the gateway's Redis and a spool key (`AGENTCC_LOGSPOOL_KEY` or the webhook secret).
+- `log flusher: delivered buffered request logs before shutdown`, with `count`: the number of buffered entries handled at shutdown. The count can include spooled entries and entries the app refused permanently, so it does not confirm that the app received every entry.
+- `log flusher: request logs not delivered before shutdown`, with `undelivered`: the number of entries that remain undelivered. It is a warning when the app was already gone, for example when the connection was refused, and an error otherwise.
 
 In a self-hosted Future AGI install:
 
 - **Helm** gives the gateway enough time by default: see [Configure](/docs/self-hosting/helm#configure).
 - **Distributed** sets no `stop_grace_period` on `agentcc-gateway`, so Docker's default stop timeout applies. To give it the time above, set `stop_grace_period: 35s` on `agentcc-gateway` in `docker-compose.override.yml`, and list the override in `COMPOSE_FILE`: see [Move to managed data stores](/docs/self-hosting/production/checklist#move-to-managed-data-stores).
-- **Standalone** runs the gateway inside the `app` container, where it stops after the API. Request logs it still holds at that point cannot reach the app, and it logs `log flusher: request logs not delivered before shutdown`.
+- **Standalone** runs the gateway inside the `app` container, where it stops after the API. Request logs it still holds at that point cannot reach the app before it stops. It logs `log flusher: request logs not delivered before shutdown`, or `log flusher: spooled undelivered request logs at shutdown` when it keeps them in its request-log spool.
 
 If you alert on the gateway's log lines, see [LLM gateway changes](/docs/self-hosting/production/upgrades-rollback#llm-gateway-changes) for the request-log lines that changed.
 
