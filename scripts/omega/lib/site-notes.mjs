@@ -24,6 +24,9 @@
  * here instead of flattening every tab group into stacked text.
  */
 
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { normalizeHubText } from './hub-site.mjs';
 import { sitePolicy } from './site-policy.mjs';
 import { scanOutsideFences } from './markers.mjs';
@@ -34,8 +37,41 @@ const SITE_LLMS =
 
 const HUB_GUIDE = 'how-to/tools/use-the-omega-hub';
 
-/** The Omega release the site documents, as `omega --version` prints it. */
-export const OMEGA_CURRENT_VERSION = '1.0.1';
+/** Known Omega release tags by locked commit SHA when omega.lock.json tracks a branch ref. */
+const RELEASE_VERSION_BY_COMMIT = {
+  '9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d': '1.5.0'
+};
+
+/**
+ * Derive the current documented Omega release version from omega.lock.json (explicit version,
+ * semver tag ref, or locked commit release map). Fails closed on unmapped commits so a lock
+ * bump cannot silently publish stale version numbers.
+ */
+export function resolveCurrentVersion(lock) {
+  if (typeof lock?.version === 'string' && /^\d+\.\d+\.\d+$/.test(lock.version)) return lock.version;
+  if (typeof lock?.ref === 'string' && /^v\d+\.\d+\.\d+$/.test(lock.ref)) return lock.ref.slice(1);
+  if (typeof lock?.commit === 'string' && RELEASE_VERSION_BY_COMMIT[lock.commit]) {
+    return RELEASE_VERSION_BY_COMMIT[lock.commit];
+  }
+  throw new Error(
+    `Cannot resolve current Omega release version from omega.lock.json (ref=${JSON.stringify(lock?.ref ?? null)}, commit=${JSON.stringify(lock?.commit ?? null)}). Set a semver tag ref/version in omega.lock.json or add the commit to RELEASE_VERSION_BY_COMMIT.`
+  );
+}
+
+function readOmegaLock() {
+  const lockPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../omega.lock.json');
+  if (!existsSync(lockPath)) return null;
+  return JSON.parse(readFileSync(lockPath, 'utf8'));
+}
+
+/** The published Omega npm/GHCR release the site documents (printed by the published npm CLI). */
+export const OMEGA_CURRENT_VERSION = resolveCurrentVersion(readOmegaLock());
+
+/** The workspace package.json version in the locked omega source tree (printed by source builds and pack:cli). */
+export const OMEGA_SOURCE_VERSION = '1.0.1';
+
+/** The current published PyPI version of the Python omega-client package. */
+export const OMEGA_PYTHON_CLIENT_VERSION = '1.6.0';
 
 const HOSTED_LEAD_OLD = "Run an agent's commands and files on a machine that Daytona or E2B hosts,";
 const HOSTED_LEAD_NEW = "Run an agent's commands and files on a machine that Daytona, E2B, Modal or an Omega sandbox server hosts,";
@@ -143,21 +179,28 @@ const NOTES = [
     ],
     with: SITE_LLMS
   },
-  // Current-version lines: the v1.0.1 source still types `1.0.0` (or `0.1.0`).
-  // Optional, because the Omega source now states them with a release version token, which
-  // syncs as plain text.
+  // Current-version lines: locked Omega sources still type `0.1.0`, `1.0.0`, or `1.0.1`.
+  // Optional, so any source that already renders the current release version passes untouched.
+  {
+    slug: 'index',
+    optional: true,
+    replace: [
+      'The source tree builds version `1.0.0`, which `omega --version` prints.',
+      'The source tree builds version `1.0.1`, which `omega --version` prints.'
+    ],
+    with: `Published npm packages and GHCR images ship at version \`${OMEGA_CURRENT_VERSION}\` (which the npm-installed \`omega --version\` prints); building directly from the locked source tree reports workspace version \`${OMEGA_SOURCE_VERSION}\`.`
+  },
   ...[
-    ['index', 'The source tree builds version `1.0.0`, which'],
-    ['help/faq', 'under the `@future-agi` scope, each at `1.0.0`.'],
+    ['help/faq', 'under the `@future-agi` scope, each at `{v}`.', ['1.0.0', '1.0.1']],
     ...['from-crewai', 'from-genkit', 'from-google-adk', 'from-langchain', 'from-langgraph-persistence', 'from-langgraph']
-      .map((guide) => [`get-started/migrate/${guide}`, "Omega's packages are version `1.0.0`"]),
+      .map((guide) => [`get-started/migrate/${guide}`, "Omega's packages are version `{v}`", ['1.0.0', '1.0.1']]),
     ...['from-mastra', 'from-openai-agents-sdk', 'from-vercel-ai-sdk']
-      .map((guide) => [`get-started/migrate/${guide}`, "Omega's packages are version `0.1.0`"])
-  ].map(([slug, replace]) => ({
+      .map((guide) => [`get-started/migrate/${guide}`, "Omega's packages are version `{v}`", ['0.1.0', '1.0.0', '1.0.1']])
+  ].map(([slug, template, staleVersions]) => ({
     slug,
     optional: true,
-    replace,
-    with: replace.replace(/`\d+\.\d+\.\d+`/, `\`${OMEGA_CURRENT_VERSION}\``)
+    replace: staleVersions.map((v) => template.replace('{v}', v)),
+    with: template.replace('{v}', OMEGA_CURRENT_VERSION)
   })),
   {
     slug: 'get-started/coding-agents',
@@ -735,9 +778,9 @@ const NOTES = [
     optional: true,
     before: '## Related',
     insert: [
-      '## Additional `omega-client` 1.0.1 public APIs',
+      `## Additional \`omega-client\` ${OMEGA_PYTHON_CLIENT_VERSION} public APIs`,
       '',
-      'Beyond the synchronous deployment `Client`, `omega-client` `1.0.1` exports async, sandbox, fleet, tracing, prompt, and evaluation APIs from `omega_client`:',
+      `Beyond the synchronous deployment \`Client\`, \`omega-client\` \`${OMEGA_PYTHON_CLIENT_VERSION}\` exports async, sandbox, fleet, tracing, prompt, and evaluation APIs from \`omega_client\`:`,
       '',
       '| Surface | Key exports | Purpose |',
       '| --- | --- | --- |',
@@ -905,7 +948,7 @@ const NOTES = [
     slug: 'deploy/connect-from-python',
     optional: true,
     replace: '> **Limits:** Distributed as source, not a published Python package.',
-    with: '> **Limits:** Published on PyPI as `omega-client` (1.0.1 is the current release), with the source in `sdks/python/omega_client`. It needs Python 3.10+.'
+    with: `> **Limits:** Published on PyPI as \`omega-client\` (${OMEGA_PYTHON_CLIENT_VERSION} is the current PyPI release), with the source in \`sdks/python/omega_client\`. It needs Python 3.10+.`
   },
   {
     slug: 'deploy/run-the-image-runtimes',
@@ -940,14 +983,21 @@ const NOTES = [
   {
     slug: 'integrations/models/bring-your-own-provider',
     optional: true,
-    replace: 'each at `0.1.0` ([Installation](/docs/omega/get-started/installation))',
-    with: 'each at `1.0.1` ([Installation](/docs/omega/get-started/installation))'
+    replace: [
+      'each at `0.1.0` ([Installation](/docs/omega/get-started/installation))',
+      'each at `1.0.0` ([Installation](/docs/omega/get-started/installation))',
+      'each at `1.0.1` ([Installation](/docs/omega/get-started/installation))'
+    ],
+    with: `each at \`${OMEGA_CURRENT_VERSION}\` ([Installation](/docs/omega/get-started/installation))`
   },
   {
     slug: 'reference/refusals',
     optional: true,
-    replace: '(GA `v1.0.0` packages `@future-agi/omega*` are published on npm)',
-    with: '(GA `v1.0.1` packages `@future-agi/omega*` are published on npm)'
+    replace: [
+      '(GA `v1.0.0` packages `@future-agi/omega*` are published on npm)',
+      '(GA `v1.0.1` packages `@future-agi/omega*` are published on npm)'
+    ],
+    with: `(GA \`v${OMEGA_CURRENT_VERSION}\` packages \`@future-agi/omega*\` are published on npm)`
   },
   {
     slug: 'memory/in-agents',
@@ -1626,38 +1676,60 @@ const NOTES = [
     replace: 'The plan format is on [Optimize plan file format](/docs/omega/reference/file-formats/optimize).',
     with: 'See [Simulation and optimization](#simulation-and-optimization) and the [CLI reference](/docs/omega/reference/cli#omega-optimize) for the optimize plan flags and schema.'
   },
-  // Version alignment for v1.0.1 generated pages
+  // Version alignment for generated pages against OMEGA_CURRENT_VERSION
   {
     slug: 'tutorials/01-quickstart',
     optional: true,
-    replace: "Omega's runtime is published as `@future-agi/omega-core` at version `0.1.0`.",
-    with: "Omega's runtime is published as `@future-agi/omega-core` at version `1.0.1` (first GA `1.0.0`)."
+    replace: [
+      "Omega's runtime is published as `@future-agi/omega-core` at version `0.1.0`.",
+      "Omega's runtime is published as `@future-agi/omega-core` at version `1.0.1`."
+    ],
+    with: `Omega's runtime is published as \`@future-agi/omega-core\` at version \`${OMEGA_CURRENT_VERSION}\` (first GA \`1.0.0\`).`
   },
   {
     slug: 'get-started/coding-agents',
     optional: true,
     replace: "Omega's first public npm version is `0.1.0`.",
-    with: "Omega's current public npm version is `1.0.1` (first GA `1.0.0`)."
+    with: `Omega's current public npm version is \`${OMEGA_CURRENT_VERSION}\` (first GA \`1.0.0\`).`
   },
   {
     slug: 'get-started/coding-agents',
     optional: true,
     replace: 'I have a clone of the Omega repository at /path/to/omega. Omega is pre-release: read its docs',
-    with: 'I have a clone of the Omega repository at /path/to/omega (v1.0.1). Read its docs'
+    with: `I have a clone of the Omega repository at /path/to/omega (v${OMEGA_CURRENT_VERSION}). Read its docs`
   },
   {
     slug: 'get-started/migrate/memory-from-mem0-and-others',
     optional: true,
     all: true,
-    replace: '@future-agi/omega-memory@0.1.0',
-    with: '@future-agi/omega-memory@1.0.1'
+    replace: ['@future-agi/omega-memory@0.1.0', '@future-agi/omega-memory@1.0.1'],
+    with: `@future-agi/omega-memory@${OMEGA_CURRENT_VERSION}`
+  },
+  {
+    slug: 'reference/sdk-api',
+    optional: true,
+    all: true,
+    replace: '(version `1.0.1`)',
+    with: `(version \`${OMEGA_CURRENT_VERSION}\`)`
+  },
+  {
+    slug: 'integrations/tools/computer-use',
+    optional: true,
+    replace: '(checkout-only in v1.0.1):',
+    with: `(checkout-only in v${OMEGA_CURRENT_VERSION}):`
+  },
+  {
+    slug: 'integrations/tools/computer-use',
+    optional: true,
+    replace: 'not published to npm in `v1.0.1`.',
+    with: `not published to npm in \`v${OMEGA_CURRENT_VERSION}\`.`
   },
   // Package count & PyPI alignment in versioning guide
   {
     slug: 'help/versioning',
     optional: true,
     replace: '- The first public release is `1.0.0`: 25 npm packages under the `@future-agi` scope, comprising the `@future-agi/omega` CLI and 24 libraries. [Installation](/docs/omega/get-started/installation) covers npm installation and source builds.',
-    with: '- The workspace contains `33` TypeScript packages, of which `25` ship on npm under `@future-agi` (`@future-agi/omega` CLI plus `24` libraries; first GA `1.0.0`, current release `1.0.1`), alongside the Python `omega-client` package on PyPI (`pip install omega-client`). [Installation](/docs/omega/get-started/installation) covers npm, PyPI, and source builds.'
+    with: `- The workspace contains \`33\` TypeScript packages, of which \`25\` ship on npm under \`@future-agi\` (\`@future-agi/omega\` CLI plus \`24\` libraries; first GA \`1.0.0\`, current release \`${OMEGA_CURRENT_VERSION}\`), alongside the Python \`omega-client\` package on PyPI (\`pip install omega-client\`). [Installation](/docs/omega/get-started/installation) covers npm, PyPI, and source builds.`
   },
   // How-to: retrieval loaders cross-link Gateway Connections
   {
@@ -1671,14 +1743,14 @@ const NOTES = [
     slug: 'components/omega-agents',
     optional: true,
     all: true,
-    replace: '@future-agi/omega-agent-harness@0.1.0',
-    with: '@future-agi/omega-agent-harness@1.0.1'
+    replace: ['@future-agi/omega-agent-harness@0.1.0', '@future-agi/omega-agent-harness@1.0.1'],
+    with: `@future-agi/omega-agent-harness@${OMEGA_CURRENT_VERSION}`
   },
   {
     slug: 'deploy/overview',
     optional: true,
     replace: 'Both SDK and agent-server packages are marked `private: true`; this is a source capability, not an npm availability claim.',
-    with: 'The JavaScript client ships on npm as `@future-agi/omega-sdk` (`1.0.1`). The agent server is not published to npm and runs from a source checkout.'
+    with: `The JavaScript client ships on npm as \`@future-agi/omega-sdk\` (\`${OMEGA_CURRENT_VERSION}\`). The agent server is not published to npm and runs from a source checkout.`
   },
   {
     slug: 'help/troubleshooting/diagnostics',
@@ -1877,7 +1949,7 @@ export function applySiteNotes(slug, text, stats, options = {}) {
     );
     out = out.replace(
       /This checkout has no publication receipt for either of them\./g,
-      'Both packages are published on npm at `v1.0.1` (`npm install @future-agi/omega-sdk @future-agi/omega-core`).'
+      `Both packages are published on npm at \`v${OMEGA_CURRENT_VERSION}\` (\`npm install @future-agi/omega-sdk @future-agi/omega-core\`).`
     );
   }
   // Strip maintainer-only OMEGA_DOCS_LIVE harness commands and "has not been recorded" notes from public docs
@@ -1982,7 +2054,7 @@ function normalizeProseSegment(segment) {
 export function normalizeFrontmatterProse(text, slug) {
   let out = String(text);
   for (const [from, to] of DESCRIPTION_NOTES[slug] ?? []) out = out.replace(from, to);
-  out = out.replace(/at version 0\.1\.0\./g, 'at version 1.0.1.');
+  out = out.replace(/at version (?:0\.1\.0|1\.0\.0|1\.0\.1)\./g, `at version ${OMEGA_CURRENT_VERSION}.`);
   return out
     .replace(/\s*\(OME-\d+\)/g, '')
     .replace(/\bNot tested\b/g, 'Not verified in CI')

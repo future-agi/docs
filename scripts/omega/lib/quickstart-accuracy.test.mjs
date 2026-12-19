@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { OMEGA_CURRENT_VERSION } from './site-notes.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const DOCS_DIR = path.join(ROOT, 'src/pages/docs');
@@ -59,7 +60,7 @@ test('Console and Fleet quickstarts separate /omega/api key-pair auth from direc
   }
 });
 
-test('Sandboxes product page and Omega quickstart match published 1.0.1 packages and 0.9.0/0.4.0 boundaries', () => {
+test('Sandboxes product page and Omega quickstart match published current Omega packages and 0.9.0/0.4.0 boundaries', () => {
   const sandboxesDoc = fs.readFileSync(path.join(DOCS_DIR, 'product/sandboxes.mdx'), 'utf8');
   assert.match(sandboxesDoc, /pip install omega-client/);
   assert.match(sandboxesDoc, /from omega_client\.sandbox import Sandbox/);
@@ -69,6 +70,6 @@ test('Sandboxes product page and Omega quickstart match published 1.0.1 packages
   assert.match(sandboxesDoc, /Published `futureagi` \(`0\.9\.0` on PyPI\)/);
 
   const quickstart = fs.readFileSync(path.join(DOCS_DIR, 'omega/get-started/quickstart.mdx'), 'utf8');
-  assert.match(quickstart, /```text\n1\.0\.1\n```/);
+  assert.ok(quickstart.includes("```text\n" + OMEGA_CURRENT_VERSION + "\n```"));
   assert.match(quickstart, /Standalone npm projects vs\. source checkout/);
 });

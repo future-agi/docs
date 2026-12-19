@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { npmNames, distribution } from './lib/npm-names.mjs';
+import { OMEGA_CURRENT_VERSION } from './lib/site-notes.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OMEGA_DIR = path.join(ROOT, 'src/pages/docs/omega');
@@ -33,12 +34,12 @@ test('permissions revoke citation points to revokeGrant at permissions-command.t
   assert.ok(!txt.includes('packages/cli/src/permissions-command.ts:220-235'), 'no stale decide range');
 });
 
-test('subagent-model imports startStudioServer and installation cites v1.0.1', () => {
+test('subagent-model imports startStudioServer and installation cites the current Omega release', () => {
   const sub = fs.readFileSync(path.join(OMEGA_DIR, 'components/subagent-model.mdx'), 'utf8');
   assert.ok(sub.includes('startStudioServer') && sub.includes('@omega/studio'), 'subagent-model imports startStudioServer from @omega/studio');
   assert.ok(sub.includes('@future-agi/omega-studio-protocol'), 'subagent-model cites published studio-protocol');
   const inst = fs.readFileSync(path.join(OMEGA_DIR, 'get-started/installation.mdx'), 'utf8');
-  assert.ok(inst.includes('v1.0.1'), 'installation references v1.0.1');
+  assert.ok(inst.includes(`v${OMEGA_CURRENT_VERSION}`), `installation references v${OMEGA_CURRENT_VERSION}`);
 });
 
 test('docker.mdx preserves verbatim Dockerfile and docker-compose.yml blocks and accurate GHCR limits', () => {
@@ -47,6 +48,8 @@ test('docker.mdx preserves verbatim Dockerfile and docker-compose.yml blocks and
   assert.ok(docker.includes('ARG OMEGA_VERSION=1.0.1'), 'Dockerfile carries v1.0.1 version');
   assert.ok(docker.includes('# @omega/computer-use-provider starts it'), 'docker-compose.yml comment stays verbatim');
   assert.ok(docker.includes('ghcr.io/future-agi/omega-server:${OMEGA_VERSION:-1.0.1}'), 'docker-compose.yml has v1.0.1 server image');
+  assert.ok(docker.includes(`ghcr.io/future-agi/omega-cli:${OMEGA_CURRENT_VERSION}`), `docker.mdx prose cites current v${OMEGA_CURRENT_VERSION} CLI image`);
+  assert.ok(docker.includes(`ghcr.io/future-agi/omega-server:${OMEGA_CURRENT_VERSION}`), `docker.mdx prose cites current v${OMEGA_CURRENT_VERSION} server image`);
   assert.doesNotMatch(docker, /No Omega image is published to a registry/i, 'stale no-image limit removed');
 });
 
@@ -276,7 +279,7 @@ test('zero Omega documentation pages carry stale 8344da3f alignment footers', ()
 test('package reference marks every row as on npm or checkout only, states one count and renders one table', () => {
   const text = fs.readFileSync(path.join(OMEGA_DIR, 'reference/index.mdx'), 'utf8');
   const published = new Set(npmNames.values());
-  const version = '1.0.1';
+  const version = OMEGA_CURRENT_VERSION;
   const lines = text.split('\n');
   const header = lines.indexOf('| Package | npm | What it is for | Entry points | Bins | Cookbooks that use it |');
   assert.ok(header > 0, 'table has an npm column');
