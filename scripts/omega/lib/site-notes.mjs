@@ -42,11 +42,10 @@ const RELEASE_VERSION_BY_COMMIT = {
   '9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d': '1.5.0'
 };
 
-const DEFAULT_OMEGA_RELEASE_VERSION = '1.5.0';
-
 /**
  * Derive the current documented Omega release version from omega.lock.json (explicit version,
- * semver tag ref, or locked commit release map) with a deterministic fallback.
+ * semver tag ref, or locked commit release map). Fails closed on unmapped commits so a lock
+ * bump cannot silently publish stale version numbers.
  */
 export function resolveCurrentVersion(lock) {
   if (typeof lock?.version === 'string' && /^\d+\.\d+\.\d+$/.test(lock.version)) return lock.version;
@@ -54,7 +53,9 @@ export function resolveCurrentVersion(lock) {
   if (typeof lock?.commit === 'string' && RELEASE_VERSION_BY_COMMIT[lock.commit]) {
     return RELEASE_VERSION_BY_COMMIT[lock.commit];
   }
-  return DEFAULT_OMEGA_RELEASE_VERSION;
+  throw new Error(
+    `Cannot resolve current Omega release version from omega.lock.json (ref=${JSON.stringify(lock?.ref ?? null)}, commit=${JSON.stringify(lock?.commit ?? null)}). Set a semver tag ref/version in omega.lock.json or add the commit to RELEASE_VERSION_BY_COMMIT.`
+  );
 }
 
 function readOmegaLock() {
@@ -63,8 +64,14 @@ function readOmegaLock() {
   return JSON.parse(readFileSync(lockPath, 'utf8'));
 }
 
-/** The Omega release the site documents, as `omega --version` prints it. */
+/** The published Omega npm/GHCR release the site documents (printed by the published npm CLI). */
 export const OMEGA_CURRENT_VERSION = resolveCurrentVersion(readOmegaLock());
+
+/** The workspace package.json version in the locked omega source tree (printed by source builds and pack:cli). */
+export const OMEGA_SOURCE_VERSION = '1.0.1';
+
+/** The current published PyPI version of the Python omega-client package. */
+export const OMEGA_PYTHON_CLIENT_VERSION = '1.6.0';
 
 const HOSTED_LEAD_OLD = "Run an agent's commands and files on a machine that Daytona or E2B hosts,";
 const HOSTED_LEAD_NEW = "Run an agent's commands and files on a machine that Daytona, E2B, Modal or an Omega sandbox server hosts,";
@@ -174,8 +181,16 @@ const NOTES = [
   },
   // Current-version lines: locked Omega sources still type `0.1.0`, `1.0.0`, or `1.0.1`.
   // Optional, so any source that already renders the current release version passes untouched.
+  {
+    slug: 'index',
+    optional: true,
+    replace: [
+      'The source tree builds version `1.0.0`, which `omega --version` prints.',
+      'The source tree builds version `1.0.1`, which `omega --version` prints.'
+    ],
+    with: `Published npm packages and GHCR images ship at version \`${OMEGA_CURRENT_VERSION}\` (which the npm-installed \`omega --version\` prints); building directly from the locked source tree reports workspace version \`${OMEGA_SOURCE_VERSION}\`.`
+  },
   ...[
-    ['index', 'The source tree builds version `{v}`, which', ['1.0.0', '1.0.1']],
     ['help/faq', 'under the `@future-agi` scope, each at `{v}`.', ['1.0.0', '1.0.1']],
     ...['from-crewai', 'from-genkit', 'from-google-adk', 'from-langchain', 'from-langgraph-persistence', 'from-langgraph']
       .map((guide) => [`get-started/migrate/${guide}`, "Omega's packages are version `{v}`", ['1.0.0', '1.0.1']]),
@@ -763,9 +778,9 @@ const NOTES = [
     optional: true,
     before: '## Related',
     insert: [
-      `## Additional \`omega-client\` ${OMEGA_CURRENT_VERSION} public APIs`,
+      `## Additional \`omega-client\` ${OMEGA_PYTHON_CLIENT_VERSION} public APIs`,
       '',
-      `Beyond the synchronous deployment \`Client\`, \`omega-client\` \`${OMEGA_CURRENT_VERSION}\` exports async, sandbox, fleet, tracing, prompt, and evaluation APIs from \`omega_client\`:`,
+      `Beyond the synchronous deployment \`Client\`, \`omega-client\` \`${OMEGA_PYTHON_CLIENT_VERSION}\` exports async, sandbox, fleet, tracing, prompt, and evaluation APIs from \`omega_client\`:`,
       '',
       '| Surface | Key exports | Purpose |',
       '| --- | --- | --- |',
@@ -933,7 +948,7 @@ const NOTES = [
     slug: 'deploy/connect-from-python',
     optional: true,
     replace: '> **Limits:** Distributed as source, not a published Python package.',
-    with: `> **Limits:** Published on PyPI as \`omega-client\` (${OMEGA_CURRENT_VERSION} is the current release), with the source in \`sdks/python/omega_client\`. It needs Python 3.10+.`
+    with: `> **Limits:** Published on PyPI as \`omega-client\` (${OMEGA_PYTHON_CLIENT_VERSION} is the current PyPI release), with the source in \`sdks/python/omega_client\`. It needs Python 3.10+.`
   },
   {
     slug: 'deploy/run-the-image-runtimes',

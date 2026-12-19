@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { OMEGA_CURRENT_VERSION } from './omega/lib/site-notes.mjs';
+import { OMEGA_CURRENT_VERSION, OMEGA_SOURCE_VERSION } from './omega/lib/site-notes.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -43,11 +43,24 @@ export function checkQuickstartBlocks(repoRoot = ROOT) {
   if (!omegaQs.includes('"Echo: hello there"')) {
     errors.push('omega quickstart: missing expected `"Echo: hello there"` output');
   }
-  if (/```text\n1\.0\.[01]\n```/.test(omegaQs)) {
-    errors.push(`omega quickstart: stale version checkpoint found; expected \`${OMEGA_CURRENT_VERSION}\``);
+  const npmSection = gitCloneIdx === -1 ? omegaQs : omegaQs.slice(0, gitCloneIdx);
+  const sourceSection = gitCloneIdx === -1 ? '' : omegaQs.slice(gitCloneIdx);
+  if (/```text\n1\.0\.[01]\n```/.test(npmSection)) {
+    errors.push(`omega quickstart: stale npm version checkpoint found; expected \`${OMEGA_CURRENT_VERSION}\``);
   }
-  if (!omegaQs.includes(`\`\`\`text\n${OMEGA_CURRENT_VERSION}\n\`\`\``)) {
-    errors.push(`omega quickstart: missing \`${OMEGA_CURRENT_VERSION}\` version checkpoint`);
+  if (!npmSection.includes(`\`\`\`text\n${OMEGA_CURRENT_VERSION}\n\`\`\``)) {
+    errors.push(`omega quickstart: missing \`${OMEGA_CURRENT_VERSION}\` npm version checkpoint`);
+  }
+  if (sourceSection.includes('node packages/cli/dist/index.js --version')) {
+    if (!sourceSection.includes(`\`\`\`text\n${OMEGA_SOURCE_VERSION}\n\`\`\``)) {
+      errors.push(`omega quickstart: source-build checkpoint must print workspace version \`${OMEGA_SOURCE_VERSION}\``);
+    }
+    if (
+      OMEGA_SOURCE_VERSION !== OMEGA_CURRENT_VERSION &&
+      sourceSection.includes(`\`\`\`text\n${OMEGA_CURRENT_VERSION}\n\`\`\``)
+    ) {
+      errors.push(`omega quickstart: source-build checkpoint must not claim published version \`${OMEGA_CURRENT_VERSION}\``);
+    }
   }
 
   // 2. Omega Installation must split Quick install channels into separate copyable blocks
