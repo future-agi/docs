@@ -262,6 +262,20 @@ test('coding-pr-review-agent uploads PR snapshot before git diff and zero pages 
   assert.deepEqual(stale, [], `Omega pages still claim at release v1.0.0: ${stale.join(', ')}`);
 });
 
+test('zero Omega documentation pages carry stale 8344da3f alignment footers', () => {
+  const stale = [];
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    const hit = lines.some(
+      (line) =>
+        (line.startsWith('*Maintained as a site-owned') || line.startsWith('*Generated from')) &&
+        line.includes('8344da3f')
+    );
+    if (hit) stale.push(path.relative(OMEGA_DIR, file));
+  }
+  assert.deepEqual(stale, [], `Omega pages still carry stale 8344da3f footers: ${stale.join(', ')}`);
+});
+
 test('package reference marks every row as on npm or checkout only, states one count and renders one table', () => {
   const text = fs.readFileSync(path.join(OMEGA_DIR, 'reference/index.mdx'), 'utf8');
   const published = new Set(npmNames.values());
