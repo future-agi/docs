@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readdirSync, readFileSync } from 'node:fs';
-import { applySiteNotes, normalizeFrontmatterProse } from './site-notes.mjs';
+import { applySiteNotes, normalizeFrontmatterProse, normalizeFrontmatterTitle } from './site-notes.mjs';
 import { sitePolicy } from './site-policy.mjs';
 import { restoreHubCapture } from './hub-site.mjs';
 
@@ -334,4 +334,27 @@ test('site notes replace stale pre-publish caveat on deploy/connect-to-a-deploym
     assert.match(out, /@future-agi\/omega-sdk/);
     assert.match(out, /\/docs\/omega\/reference\/sdk-api/);
   }
+});
+
+test('site notes harmonize remaining Living Memory naming in cookbook 77 and cookbook index', () => {
+  assert.equal(
+    normalizeFrontmatterTitle('Living memory dreaming and O(1) rollback', 'cookbook/77-dreaming-rollback'),
+    'Omega Memory dreaming and O(1) rollback'
+  );
+  assert.equal(
+    normalizeFrontmatterTitle('Living memory dreaming and O(1) rollback', 'cookbook/other'),
+    'Living memory dreaming and O(1) rollback'
+  );
+  const body = applySiteNotes(
+    'cookbook/77-dreaming-rollback',
+    '// Cookbook 77: Living Memory 4-phase Dreaming consolidation + byte-exact O(1) rollback.',
+    newStats()
+  );
+  assert.equal(body, '// Cookbook 77: Omega Memory 4-phase Dreaming consolidation + byte-exact O(1) rollback.');
+  const idx = applySiteNotes(
+    'cookbook/index',
+    '| [Living memory dreaming and O(1) rollback](/docs/omega/cookbook/77-dreaming-rollback) |',
+    newStats()
+  );
+  assert.equal(idx, '| [Omega Memory dreaming and O(1) rollback](/docs/omega/cookbook/77-dreaming-rollback) |');
 });
