@@ -21,6 +21,7 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { isRecipeSlug, recipeTitle } from './cookbook-names.mjs';
 import { plainText } from './inline.mjs';
+import { normalizeFrontmatterTitle } from './site-notes.mjs';
 
 /** Omega's tabs, in its order, and where each sits on the lifecycle. */
 const TABS = [
@@ -123,7 +124,8 @@ export async function buildNavigation({ omegaDir, pages, hrefOf, emptySlugs = ne
     // A stub's sidebar label names the page it is meant to become ("Navigating the library"
     // for the Reference landing, whose content is the package list): show its real title.
     // A cookbook recipe is listed by name, not by its list number ("01 · Your first agent").
-    const title = page.status === 'stub' ? plainText(page.title).split(' — ')[0] : isRecipeSlug(page.slug) ? recipeTitle(item.label) : item.label;
+    const rawTitle = page.status === 'stub' ? plainText(page.title).split(' — ')[0] : isRecipeSlug(page.slug) ? recipeTitle(item.label) : item.label;
+    const title = normalizeFrontmatterTitle(rawTitle, page.slug);
     return { title, href: hrefOf(page.slug) };
   };
   const flatten = (items) => items.flatMap((item) => (item.items ? flatten(item.items) : [item]));

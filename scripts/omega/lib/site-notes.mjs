@@ -1962,6 +1962,19 @@ export function applySiteNotes(slug, text, stats, options = {}) {
     out = out.trimEnd();
     stats.siteNotes.applied.push(slug);
   }
+  // Harmonize remaining Living Memory naming in cookbook 77 and cookbook index
+  if (slug === 'cookbook/77-dreaming-rollback') {
+    out = out.replace(
+      '// Cookbook 77: Living Memory 4-phase Dreaming consolidation + byte-exact O(1) rollback.',
+      '// Cookbook 77: Omega Memory 4-phase Dreaming consolidation + byte-exact O(1) rollback.'
+    );
+  }
+  if (slug === 'cookbook/index') {
+    out = out.replace(
+      '[Living memory dreaming and O(1) rollback](/docs/omega/cookbook/77-dreaming-rollback)',
+      '[Omega Memory dreaming and O(1) rollback](/docs/omega/cookbook/77-dreaming-rollback)'
+    );
+  }
   // Replace stale pre-publish caveat on published @future-agi/omega-sdk connect-to-a-deployment page
   if (slug === 'deploy/connect-to-a-deployment') {
     out = out
@@ -2084,6 +2097,18 @@ function normalizeProseSegment(segment) {
   s = s.replace(/\balpha (runtime|composition|receipt|surface|product|parity)\b/gi, 'experimental $1');
   s = s.replace(/(?<!\bAleph )\balpha\b/gi, 'experimental');
   return s;
+}
+
+const TITLE_NOTES = {
+  'cookbook/77-dreaming-rollback': [
+    ['Living memory dreaming and O(1) rollback', 'Omega Memory dreaming and O(1) rollback']
+  ]
+};
+
+export function normalizeFrontmatterTitle(text, slug) {
+  let out = String(text);
+  for (const [from, to] of TITLE_NOTES[slug] ?? []) out = out.replace(from, to);
+  return out;
 }
 
 export function normalizeFrontmatterProse(text, slug) {

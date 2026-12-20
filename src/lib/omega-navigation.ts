@@ -3509,7 +3509,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
                 "href": "/docs/omega/cookbook/76-bar-mem-causal-credit"
               },
               {
-                "title": "Living memory dreaming and O(1) rollback",
+                "title": "Omega Memory dreaming and O(1) rollback",
                 "href": "/docs/omega/cookbook/77-dreaming-rollback"
               },
               {
