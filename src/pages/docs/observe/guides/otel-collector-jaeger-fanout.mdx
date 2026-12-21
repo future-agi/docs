@@ -1,0 +1,139 @@
+---
+title: "Fan out traces alongside Jaeger"
+description: "Run a stock OpenTelemetry Collector that forwards the same OTLP trace stream to Jaeger and Future AGI without adding Future AGI headers or project attributes in application code."
+---
+
+## About
+
+When your services already export standard OTLP traces to Jaeger through an OpenTelemetry Collector, you can send a parallel copy to Future AGI from the same Collector pipeline without changing application code or adding Future AGI headers to every service.
+
+```text
+Application OTLP SDK -> OpenTelemetry Collector -+-> Jaeger (otlp/jaeger)
+  (no FI headers,                                 |
+   no project_name)                               +-> Future AGI (otlphttp/futureagi)
+                                                      adds X-Api-Key, X-Secret-Key,
+                                                      and X-Project-Name
+```
+
+The Future AGI collector accepts standard OTLP/HTTP (`POST /v1/traces` or `POST /tracer/v1/traces`) and OTLP/gRPC (`opentelemetry.proto.collector.trace.v1.TraceService/Export`), and resolves the destination Observe project from the `X-Project-Name` header (gRPC metadata key `x-project-name`, or alias `FI-Project-Name`) whenever an incoming `ResourceSpans` has no `project_name` resource attribute. Credentials and project routing therefore live on the Collector's Future AGI exporter rather than inside each instrumented service.
+
+<Note>
+  If a service already sets a non-empty string `project_name` resource attribute, that attribute takes precedence over `X-Project-Name` for that resource. Resources without `project_name` inherit the exporter's `X-Project-Name` header. Automatic fallback to `service.name` or a per-key default project without either `project_name` or `X-Project-Name` is not supported: batches with neither are rejected with `400` (`INVALID_ARGUMENT`).
+</Note>
+
+## Configure the OpenTelemetry Collector
+
+Download the [complete fan-out configuration](/examples/observe/collector-jaeger-fanout.yaml) as `otelcol-fanout.yaml`. It receives OTLP over HTTP or gRPC on loopback and fans each batch out to both `otlp/jaeger` and `otlphttp/futureagi`:
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:14318
+        max_request_body_size: 16777216
+      grpc:
+        endpoint: 127.0.0.1:14317
+        max_recv_msg_size_mib: 16
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+exporters:
+  otlp/jaeger:
+    endpoint: ${env:JAEGER_OTLP_GRPC_ENDPOINT}
+    tls:
+      insecure: ${env:JAEGER_OTLP_GRPC_INSECURE:-false}
+
+  otlphttp/futureagi:
+    traces_endpoint: ${env:FI_OTLP_HTTP_ENDPOINT}
+    compression: gzip
+    timeout: 10s
+    headers:
+      X-Api-Key: ${env:FI_API_KEY}
+      X-Secret-Key: ${env:FI_SECRET_KEY}
+      X-Project-Name: ${env:FI_PROJECT_NAME}
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 10s
+      max_elapsed_time: 300s
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [otlp/jaeger, otlphttp/futureagi]
+```
+
+Supply `FI_API_KEY` and `FI_SECRET_KEY` through your secret manager rather than hardcoding them in YAML. One exporter instance targets one Future AGI workspace and one fallback project name.
+
+```bash
+# Supply FI_API_KEY and FI_SECRET_KEY from your secret manager first.
+export FI_PROJECT_NAME=checkout-agent
+export FI_OTLP_HTTP_ENDPOINT=https://api.futureagi.com/tracer/v1/traces
+export JAEGER_OTLP_GRPC_ENDPOINT=jaeger.internal:4317
+export JAEGER_OTLP_GRPC_INSECURE=false
+
+IMAGE=otel/opentelemetry-collector-contrib:0.163.2@sha256:7f22d2a6748110ffb6a59bc0df448bccbf501cdb667d610ede4c61d3863d5849
+
+docker run --rm --network host   -e FI_API_KEY -e FI_SECRET_KEY -e FI_PROJECT_NAME -e FI_OTLP_HTTP_ENDPOINT   -e JAEGER_OTLP_GRPC_ENDPOINT -e JAEGER_OTLP_GRPC_INSECURE   -v "$PWD/otelcol-fanout.yaml:/etc/otelcol-contrib/config.yaml:ro"   "$IMAGE" validate --config=/etc/otelcol-contrib/config.yaml
+```
+
+For self-hosted Future AGI, set `FI_OTLP_HTTP_ENDPOINT` to your collector's full trace URL (for example `http://127.0.0.1:4318/v1/traces` on a local host or your reverse-proxied HTTPS endpoint).
+
+### Using OTLP/gRPC to Future AGI instead of HTTP
+
+If your network prefers OTLP/gRPC to Future AGI, replace the `otlphttp/futureagi` exporter with `otlp/futureagi` and set `compression: none` (Future AGI's gRPC receiver accepts uncompressed requests only) with lowercase gRPC metadata keys:
+
+```yaml
+exporters:
+  otlp/futureagi:
+    endpoint: ${env:FI_OTLP_GRPC_ENDPOINT} # e.g. api.futureagi.com:443
+    tls:
+      insecure: ${env:FI_OTLP_GRPC_INSECURE:-false}
+    compression: none
+    timeout: 10s
+    headers:
+      x-api-key: ${env:FI_API_KEY}
+      x-secret-key: ${env:FI_SECRET_KEY}
+      x-project-name: ${env:FI_PROJECT_NAME}
+```
+
+Do not attach both `otlphttp/futureagi` and `otlp/futureagi` to the same pipeline, or every span will be exported to Future AGI twice.
+
+### Routing multiple services to separate projects
+
+Because `X-Project-Name` carries one project name per request (commas and repeated headers are rejected), use one of two patterns when a shared Collector serves multiple services:
+
+- **Per-service `project_name` resource attribute:** If you can set `OTEL_RESOURCE_ATTRIBUTES=project_name=<name>` on a service or use the Collector's `transform` / `resource` processor to copy `service.name` into `project_name`, the resource attribute wins per `ResourceSpans` (up to 16 new project names resolved per request).
+- **One pipeline per project:** Define a separate receiver or `routing` connector into one `otlphttp/futureagi_<project>` exporter per project, each with its own `X-Project-Name` header.
+
+<Warning>
+  Do not expose the unauthenticated loopback receivers (`127.0.0.1:14317` / `127.0.0.1:14318`) directly on an untrusted network, and do not mix API keys from different Future AGI workspaces in the same exporter.
+</Warning>
+
+## Point your application at the Collector
+
+Applications keep exporting plain OTLP with no Future AGI headers or SDK changes:
+
+```bash
+export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:14318/v1/traces
+```
+
+## Verify both destinations
+
+1. Send a test trace from your application to the Collector and record its 32-character hex `trace_id`.
+2. Confirm the trace appears in Jaeger under the same `trace_id`.
+3. Open **Observe** → **Traces** in Future AGI under the project named by `FI_PROJECT_NAME` (or the resource's `project_name` attribute) and confirm the same `trace_id` is present.
+
+## Next Steps
+
+- [Export and endpoints](/docs/observe/reference/export-formats): OTLP/HTTP and OTLP/gRPC contract, header rules, compression, and request limits.
+- [Buffer bursty trace traffic](/docs/observe/guides/buffer-bursty-traces): add a disk-backed `sending_queue` to the Future AGI exporter for bursty workloads.
+- [No traces appearing](/docs/observe/troubleshooting/no-traces-appearing): diagnose missing spans, `400` / `401` responses, and project routing issues.
