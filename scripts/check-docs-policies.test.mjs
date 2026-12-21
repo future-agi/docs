@@ -286,14 +286,17 @@ test('self-hosting docs describe the current environment terminology and safe pr
   assert.doesNotMatch(users, /NO_STARTUP_DB_MUTATIONS=false.*manage\.py shell/);
 });
 
-test('rejects Claude Pro/Max OAuth pooling and internal ticket IDs in public docs', () => {
+test('allows Claude OAuth Connected Accounts docs while rejecting legacy impersonation helpers and internal ticket IDs', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-policy-oauth-'));
   try {
     const file = path.join(dir, 'src/pages/docs/command-center/features/connected-accounts.mdx');
     fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'Connect Claude (Pro / Max) via anthropic-oauth PKCE.\n');
+    const allowed = lintDocsPolicies(dir).filter((v) => v.rule.startsWith('no-claude-oauth'));
+    assert.deepEqual(allowed, []);
+
     const synthId = ['OME', '9999'].join('-');
-    fs.writeFileSync(file, `Use anthropic-oauth for Claude Pro & Max (${synthId}).
-`);
+    fs.writeFileSync(file, `Use ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK (${synthId}).\n`);
     const violations = lintDocsPolicies(dir);
     assert.ok(violations.some((v) => v.rule === 'no-claude-oauth'));
     assert.ok(violations.some((v) => v.rule === 'no-internal-ids'));
@@ -302,7 +305,7 @@ test('rejects Claude Pro/Max OAuth pooling and internal ticket IDs in public doc
   }
 });
 
-test('allows truthful omega login claude --oauth local Claude Code delegation while blocking direct Anthropic OAuth claims', () => {
+test('allows omega login claude --oauth docs while blocking legacy Claude Code impersonation prose', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-policy-claude-cli-'));
   try {
     const refDir = path.join(tmp, 'src/data/reference/cli');
@@ -316,21 +319,21 @@ test('allows truthful omega login claude --oauth local Claude Code delegation wh
           {
             id: 'cli:omega/login/login',
             cli: { usage: ['omega login claude --oauth | omega login --reuse'] },
-            doc: { markdown: '`claude --oauth` delegates to your local Claude Code CLI (no Claude token stored).' },
+            doc: { markdown: '`claude --oauth` signs in with Claude OAuth PKCE.' },
           },
         ],
       }, null, 2),
     );
     fs.writeFileSync(
       path.join(docsDir, 'login.mdx'),
-      'Run `omega login claude --oauth` to delegate to your unmodified local Claude Code CLI.\n',
+      'Run `omega login claude --oauth` to connect Claude.\n',
     );
     const allowed = lintDocsPolicies(tmp).filter((v) => v.rule.startsWith('no-claude-oauth'));
     assert.deepEqual(allowed, []);
 
     fs.writeFileSync(
       path.join(docsDir, 'bad.mdx'),
-      'Run `omega login claude --oauth` for direct Anthropic OAuth token login.\n',
+      'Enable Claude Code impersonation via ANTHROPIC_OAUTH_BETA_HEADER.\n',
     );
     const blocked = lintDocsPolicies(tmp).filter((v) => v.rule === 'no-claude-oauth');
     assert.equal(blocked.length, 1);
@@ -339,7 +342,7 @@ test('allows truthful omega login claude --oauth local Claude Code delegation wh
   }
 });
 
-test('blocks Claude Pro/Max OAuth wording in src/data/reference JSON and internal IDs in docs', () => {
+test('blocks legacy Anthropic impersonation helpers in src/data/reference JSON and internal IDs in docs', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-policy-ref-'));
   try {
     const refDir = path.join(tmp, 'src/data/reference/cli');
@@ -348,7 +351,7 @@ test('blocks Claude Pro/Max OAuth wording in src/data/reference JSON and interna
     fs.mkdirSync(docsDir, { recursive: true });
     fs.writeFileSync(
       path.join(refDir, 'omega.json'),
-      JSON.stringify({ symbols: [{ id: 'cli:omega/login', doc: { markdown: 'OAuth sign-in for Anthropic Claude Pro/Max' } }] }, null, 2),
+      JSON.stringify({ symbols: [{ id: 'cli:omega/login', doc: { markdown: 'Uses ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK' } }] }, null, 2),
     );
     fs.writeFileSync(
       path.join(docsDir, 'sample.mdx'),

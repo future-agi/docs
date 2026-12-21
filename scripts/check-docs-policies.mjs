@@ -32,7 +32,7 @@ export const PUBLISHED_FAGI_SUBCOMMANDS = new Set([
 
 export const UPCOMING_FAGI_SUBCOMMANDS = new Set(['settings', 'agents', 'github']);
 
-const CLAUDE_OAUTH_FORBIDDEN_RE = /\banthropic-oauth\b|Claude\s*\(\s*Pro\s*\/\s*Max\s*\)|Claude\s+Pro\s*(?:\/|&|and|or)\s*Max|(?:omega\s+)?login\s+(?:claude|anthropic)\s+--oauth[^\n]*(?:Claude\.ai|Anthropic\s+OAuth|stores?\s+(?:a\s+)?(?:Claude|Anthropic)\s+(?:OAuth\s+)?token|direct\s+OAuth)|Continue to Claude Sign-In|ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK|ANTHROPIC_OAUTH_BETA_HEADER|Claude Code impersonation|ToS gray area|You are Claude Code, Anthropic's official CLI for Claude/i;
+const CLAUDE_OAUTH_FORBIDDEN_RE = /ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK|ANTHROPIC_OAUTH_BETA_HEADER|Claude Code impersonation|ToS gray area|You are Claude Code, Anthropic's official CLI for Claude/i;
 const INTERNAL_TICKET_ID_RE = /\bOME-\d+\b|\bNEW_WALL\b|\bMeta-W-OPS\b|\b[A-Z0-9_-]+-EVIDENCE-r\d+\.json\b/;
 const ZERO_MARKUP_RE = /\b(?:0%|zero)\s+markup\b/i;
 
@@ -381,7 +381,7 @@ export function lintDocsPolicies(rootDir = ROOT) {
           file: rel,
           line: i + 1,
           snippet: line.trim().slice(0, 140),
-          message: 'Docs must not advertise Claude Pro/Max OAuth pooling or legacy Anthropic OAuth impersonation helpers.',
+          message: 'Docs must not advertise legacy Anthropic OAuth impersonation helpers.',
         });
       }
 
@@ -480,7 +480,7 @@ export function lintDocsPolicies(rootDir = ROOT) {
           file: rel,
           line: i + 1,
           snippet: lines[i].trim().slice(0, 140),
-          message: 'Reference JSON must not advertise Claude Pro/Max OAuth pooling or legacy Anthropic OAuth impersonation helpers.',
+          message: 'Reference JSON must not advertise legacy Anthropic OAuth impersonation helpers.',
         });
       }
     }
