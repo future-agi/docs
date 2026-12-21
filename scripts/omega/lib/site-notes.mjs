@@ -39,7 +39,8 @@ const HUB_GUIDE = 'how-to/tools/use-the-omega-hub';
 
 /** Known Omega release tags by locked commit SHA when omega.lock.json tracks a branch ref. */
 const RELEASE_VERSION_BY_COMMIT = {
-  '9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d': '1.5.0'
+  '9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d': '1.5.0',
+  'aac65bdb9cfc52e794b225917b1c0ba420bad148': '1.7.0'
 };
 
 /**
@@ -68,10 +69,10 @@ function readOmegaLock() {
 export const OMEGA_CURRENT_VERSION = resolveCurrentVersion(readOmegaLock());
 
 /** The workspace package.json version in the locked omega source tree (printed by source builds and pack:cli). */
-export const OMEGA_SOURCE_VERSION = '1.0.1';
+export const OMEGA_SOURCE_VERSION = '1.6.0';
 
 /** The current published PyPI version of the Python omega-client package. */
-export const OMEGA_PYTHON_CLIENT_VERSION = '1.6.0';
+export const OMEGA_PYTHON_CLIENT_VERSION = '1.7.0';
 
 const HOSTED_LEAD_OLD = "Run an agent's commands and files on a machine that Daytona or E2B hosts,";
 const HOSTED_LEAD_NEW = "Run an agent's commands and files on a machine that Daytona, E2B, Modal or an Omega sandbox server hosts,";
@@ -186,16 +187,23 @@ const NOTES = [
     optional: true,
     replace: [
       'The source tree builds version `1.0.0`, which `omega --version` prints.',
-      'The source tree builds version `1.0.1`, which `omega --version` prints.'
+      'The source tree builds version `1.0.1`, which `omega --version` prints.',
+      'The source tree builds version `1.6.0`, which `omega --version` prints.',
+      'The source tree builds version 1.6.0, which `omega --version` prints.'
     ],
     with: `Published npm packages and GHCR images ship at version \`${OMEGA_CURRENT_VERSION}\` (which the npm-installed \`omega --version\` prints); building directly from the locked source tree reports workspace version \`${OMEGA_SOURCE_VERSION}\`.`
   },
   ...[
-    ['help/faq', 'under the `@future-agi` scope, each at `{v}`.', ['1.0.0', '1.0.1']],
+    ['help/faq', 'under the `@future-agi` scope, each at `{v}`.', ['1.0.0', '1.0.1', '1.6.0']],
+    ['help/faq', 'under the `@future-agi` scope, each at {v}.', ['1.6.0']],
     ...['from-crewai', 'from-genkit', 'from-google-adk', 'from-langchain', 'from-langgraph-persistence', 'from-langgraph']
-      .map((guide) => [`get-started/migrate/${guide}`, "Omega's packages are version `{v}`", ['1.0.0', '1.0.1']]),
+      .map((guide) => [`get-started/migrate/${guide}`, "Omega's packages are version `{v}`", ['1.0.0', '1.0.1', '1.6.0']]),
+    ...['from-crewai', 'from-genkit', 'from-google-adk', 'from-langchain', 'from-langgraph-persistence', 'from-langgraph']
+      .map((guide) => [`get-started/migrate/${guide}`, "Omega's packages are version {v}", ['1.6.0']]),
     ...['from-mastra', 'from-openai-agents-sdk', 'from-vercel-ai-sdk']
-      .map((guide) => [`get-started/migrate/${guide}`, "Omega's packages are version `{v}`", ['0.1.0', '1.0.0', '1.0.1']])
+      .map((guide) => [`get-started/migrate/${guide}`, "Omega's packages are version `{v}`", ['0.1.0', '1.0.0', '1.0.1', '1.6.0']]),
+    ...['from-mastra', 'from-openai-agents-sdk', 'from-vercel-ai-sdk']
+      .map((guide) => [`get-started/migrate/${guide}`, "Omega's packages are version {v}", ['1.6.0']])
   ].map(([slug, template, staleVersions]) => ({
     slug,
     optional: true,
@@ -442,21 +450,23 @@ const NOTES = [
   },
   {
     slug: 'integrations/channels/gmail',
+    optional: true,
     replace: [
       '- **Import:** `import { startAgentServer } from "@omega/agent-server"` (checkout-only: built from `packages/agent-server`, not published to npm in this release); the channel is the `gmail` option.',
       '- **Import:** `import { startAgentServer } from "@omega/agent-server"`; the channel is the `gmail` option.'
     ],
     with:
-      '- **Import (built checkout):** `import { startAgentServer } from "../../../../packages/agent-server/dist/index.js"` from `examples/docs/integrations/channels/` (checkout-only: built from `packages/agent-server`, not published to npm in this release; or `./packages/agent-server/dist/index.js` from the checkout root); the channel is the `gmail` option.'
+      '- **Import:** `import { startAgentServer } from "@future-agi/omega-agent-server"`; the channel is the `gmail` option.'
   },
   {
     slug: 'integrations/channels/gmail',
+    optional: true,
     replace: [
       'import { mintServeToken, startAgentServer, type AgentServerOptions } from "@omega/agent-server"; // checkout-only: built from packages/agent-server (not published to npm in this release)',
       'import { mintServeToken, startAgentServer, type AgentServerOptions } from "@omega/agent-server";'
     ],
     with:
-      'import { mintServeToken, startAgentServer, type AgentServerOptions } from "../../../../packages/agent-server/dist/index.js"; // checkout-only: built from packages/agent-server (not published to npm in this release)'
+      'import { mintServeToken, startAgentServer, type AgentServerOptions } from "@future-agi/omega-agent-server";'
   },
   {
     slug: 'integrations/channels/gmail',
@@ -606,7 +616,9 @@ const NOTES = [
     optional: true,
     replace: [
       'Its launcher is the installed\n`packages/studio-adapter-bridge/dist/runtimes.js`, run with Node from the project',
-      'Its launcher is the installed `packages/studio-adapter-bridge/dist/runtimes.js`, run with Node from the project'
+      'Its launcher is the installed `packages/studio-adapter-bridge/dist/runtimes.js`, run with Node from the project',
+      'Its launcher is the installed\n`@future-agi/omega-studio-adapter-bridge/dist/runtimes.js`, run with Node from the project',
+      'Its launcher is the installed `@future-agi/omega-studio-adapter-bridge/dist/runtimes.js`, run with Node from the project'
     ],
     with: 'In an Omega source checkout, its launcher is the checkout-built\n`packages/studio-adapter-bridge/dist/runtimes.js`, run with Node from the project'
   },
@@ -798,9 +810,9 @@ const NOTES = [
     optional: true,
     before: '## Decide each action',
     insert: [
-      '<Note title="Checkout-only package">',
+      '<Note title="Package import">',
       '',
-      'The types and helpers used in the excerpts below (`ComputerUsePolicy`, `ComputerAction`, `anthropicComputerTool`, `parseGeminiComputerCall`, `runAnthropicComputerUse`) are imported from `@omega/computer-use-provider` (checkout-only workspace package in `packages/computer-use-provider`).',
+      'The types and helpers used in the excerpts below (`ComputerUsePolicy`, `ComputerAction`, `anthropicComputerTool`, `parseGeminiComputerCall`, `runAnthropicComputerUse`) are imported from `@future-agi/omega-computer-use-provider`. Install it from npm with `npm install @future-agi/omega-computer-use-provider`.',
       '',
       '</Note>',
       ''
@@ -880,15 +892,15 @@ const NOTES = [
     ],
     with: 'Use the workspace checkout CLI (`pnpm exec omega`, or `node packages/cli/dist/index.js`); a globally npm-installed `omega` cannot load checkout-relative workspace examples:\n\n```bash\npnpm exec omega serve --project examples/docs/deploy/omega-deploy/support-bot \\\n  --token-file .omega/token --create-token-file --store .omega/runs.sqlite\n```'
   },
-  // Checkout-only notes naming @omega/computer-use-provider and @omega/agent-server
+  // Published package notes for @future-agi/omega-computer-use-provider and @future-agi/omega-agent-server
   ...['how-to/tools/hand-the-desktop-to-a-person', 'how-to/tools/review-a-computer-session', 'how-to/tools/replay-a-computer-session'].map((slug) => ({
     slug,
     optional: true,
     before: '## Before you start',
     insert: [
-      '<Note title="Checkout-only workspace package (@omega/computer-use-provider)">',
+      '<Note title="Published package (@future-agi/omega-computer-use-provider)">',
       '',
-      'This guide imports `@omega/computer-use-provider`, a checkout-only workspace package in `future-agi/omega` (`packages/computer-use-provider`) that is not published separately on npm. Run the example from a built source checkout (`pnpm install && pnpm build`).',
+      'This guide imports `@future-agi/omega-computer-use-provider` (`npm install @future-agi/omega-computer-use-provider`). To run the checked-in repository examples under `examples/docs/`, use a built source checkout (`pnpm install && pnpm build`).',
       '',
       '</Note>',
       ''
@@ -899,9 +911,9 @@ const NOTES = [
     optional: true,
     before: '## Before you start',
     insert: [
-      '<Note title="Checkout-only workspace harness (@omega/agent-server)">',
+      '<Note title="Published server package (@future-agi/omega-agent-server)">',
       '',
-      'The in-process server harness used in this guide imports `@omega/agent-server`, a checkout-only workspace package in `future-agi/omega` (`packages/agent-server`) that is not published separately on npm. Run the full example file from a built source checkout (`pnpm install && pnpm build`), or point the client requests at any running `omega serve` / hosted deployment URL.',
+      'The in-process server harness used in this guide imports `@future-agi/omega-agent-server` (`npm install @future-agi/omega-agent-server`). To run the checked-in repository example files directly, use a built source checkout (`pnpm install && pnpm build`), or point the client requests at any running `omega serve` / hosted deployment URL.',
       '',
       '</Note>',
       ''
@@ -977,8 +989,11 @@ const NOTES = [
   {
     slug: 'deploy/gateway-routing',
     optional: true,
-    replace: 'The configured proof fixture\'s `bridge.command` runs the packaged Python launcher at its location in the ordinary deployment runtime image, `node /srv/omega/node_modules/@omega/studio-adapter-bridge/dist/runtimes.js`',
-    with: 'The configured proof fixture\'s `bridge.command` runs the Python launcher at its location in a **checkout-built** deployment runtime image (built from an Omega source checkout), `node /srv/omega/node_modules/@omega/studio-adapter-bridge/dist/runtimes.js`'
+    replace: [
+      'The configured proof fixture\'s `bridge.command` runs the packaged Python launcher at its location in the ordinary deployment runtime image, `node /srv/omega/node_modules/@omega/studio-adapter-bridge/dist/runtimes.js`',
+      'The configured proof fixture\'s `bridge.command` runs the packaged Python launcher at its location in the ordinary deployment runtime image, `node /srv/omega/node_modules/@future-agi/omega-studio-adapter-bridge/dist/runtimes.js`'
+    ],
+    with: 'The configured proof fixture\'s `bridge.command` runs the Python launcher at its location in a **checkout-built** deployment runtime image (built from an Omega source checkout), `node /srv/omega/node_modules/@future-agi/omega-studio-adapter-bridge/dist/runtimes.js`'
   },
   {
     slug: 'integrations/models/bring-your-own-provider',
@@ -986,7 +1001,9 @@ const NOTES = [
     replace: [
       'each at `0.1.0` ([Installation](/docs/omega/get-started/installation))',
       'each at `1.0.0` ([Installation](/docs/omega/get-started/installation))',
-      'each at `1.0.1` ([Installation](/docs/omega/get-started/installation))'
+      'each at `1.0.1` ([Installation](/docs/omega/get-started/installation))',
+      'each at `1.6.0` ([Installation](/docs/omega/get-started/installation))',
+      'each at 1.6.0 ([Installation](/docs/omega/get-started/installation))'
     ],
     with: `each at \`${OMEGA_CURRENT_VERSION}\` ([Installation](/docs/omega/get-started/installation))`
   },
@@ -995,7 +1012,9 @@ const NOTES = [
     optional: true,
     replace: [
       '(GA `v1.0.0` packages `@future-agi/omega*` are published on npm)',
-      '(GA `v1.0.1` packages `@future-agi/omega*` are published on npm)'
+      '(GA `v1.0.1` packages `@future-agi/omega*` are published on npm)',
+      '(GA `v1.6.0` packages `@future-agi/omega*` are published on npm)',
+      '(GA v1.6.0 packages `@future-agi/omega*` are published on npm)'
     ],
     with: `(GA \`v${OMEGA_CURRENT_VERSION}\` packages \`@future-agi/omega*\` are published on npm)`
   },
@@ -1076,12 +1095,15 @@ const NOTES = [
     replace: 'packages/cli/src/chat/tui/slash.ts:871-882',
     with: 'packages/cli/src/chat/tui/slash.ts:883-894'
   },
-  // reference/memory/04-governance: pin admittedMemoryRecords line range at locked 9526fd88f8b9
+  // reference/memory/04-governance: pin admittedMemoryRecords line range at locked aac65bdb9cfc
   {
     slug: 'reference/memory/04-governance',
     optional: true,
-    replace: '`admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:11615`.',
-    with: '`admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:11616-11622`.'
+    replace: [
+      '`admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:11615`.',
+      '`admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:11758`.'
+    ],
+    with: '`admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:11729-11735`.'
   },
   {
     slug: 'cookbook/index',
@@ -1450,8 +1472,11 @@ const NOTES = [
   {
     slug: 'integrations/tools/browser-options',
     optional: true,
-    replace: 'Source: [lines 3–27 on GitHub](https://github.com/future-agi/omega/blob/9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d/examples/docs/options-rem/ot1/browser/type-text.ts#L3-L27)',
-    with: 'Adapted from [`examples/docs/options-rem/ot1/browser/type-text.ts`](https://github.com/future-agi/omega/blob/9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d/examples/docs/options-rem/ot1/browser/type-text.ts) (using `Array.of<Parameters<typeof browser.type>[0]>(...)` for strict overload checking)'
+    replace: [
+      'Source: [lines 3–27 on GitHub](https://github.com/future-agi/omega/blob/9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d/examples/docs/options-rem/ot1/browser/type-text.ts#L3-L27)',
+      'Source: [lines 3–27 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/options-rem/ot1/browser/type-text.ts#L3-L27)'
+    ],
+    with: 'Adapted from [`examples/docs/options-rem/ot1/browser/type-text.ts`](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/options-rem/ot1/browser/type-text.ts) (using `Array.of<Parameters<typeof browser.type>[0]>(...)` for strict overload checking)'
   },
   {
     slug: 'integrations/tools/remote-mcp-console',
@@ -1475,8 +1500,10 @@ const NOTES = [
   {
     slug: 'how-to/workflows/run-an-event-driven-workflow-human-input',
     optional: true,
-    replace:
+    replace: [
       '<div class="omega-code-caption text-xs -mt-3 mb-4">\n\nSource: [lines 730–751 on GitHub](https://github.com/future-agi/omega/blob/9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d/packages/core/src/event-workflow.test.ts#L730-L751)\n\n</div>',
+      '<div class="omega-code-caption text-xs -mt-3 mb-4">\n\nSource: [lines 730–751 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/packages/core/src/event-workflow.test.ts#L730-L751)\n\n</div>'
+    ],
     with:
       '<div class="omega-code-caption text-xs -mt-3 mb-4">\n\nStandalone example (`human-input-workflow.ts`) using `@future-agi/omega-core`\n\n</div>'
   },
@@ -1678,11 +1705,18 @@ const NOTES = [
   },
   // Version alignment for generated pages against OMEGA_CURRENT_VERSION
   {
+    slug: 'help/faq',
+    optional: true,
+    replace: "Omega's npm coordinates are `@future-agi/omega` for the CLI and 24 libraries under the `@future-agi` scope",
+    with: "Omega's npm coordinates are `@future-agi/omega` for the CLI and 31 libraries under the `@future-agi` scope"
+  },
+  {
     slug: 'tutorials/01-quickstart',
     optional: true,
     replace: [
       "Omega's runtime is published as `@future-agi/omega-core` at version `0.1.0`.",
-      "Omega's runtime is published as `@future-agi/omega-core` at version `1.0.1`."
+      "Omega's runtime is published as `@future-agi/omega-core` at version `1.0.1`.",
+      "Omega's runtime is published as `@future-agi/omega-core` at version `1.6.0`."
     ],
     with: `Omega's runtime is published as \`@future-agi/omega-core\` at version \`${OMEGA_CURRENT_VERSION}\` (first GA \`1.0.0\`).`
   },
@@ -1702,34 +1736,33 @@ const NOTES = [
     slug: 'get-started/migrate/memory-from-mem0-and-others',
     optional: true,
     all: true,
-    replace: ['@future-agi/omega-memory@0.1.0', '@future-agi/omega-memory@1.0.1'],
+    replace: ['@future-agi/omega-memory@0.1.0', '@future-agi/omega-memory@1.0.1', '@future-agi/omega-memory@1.6.0'],
     with: `@future-agi/omega-memory@${OMEGA_CURRENT_VERSION}`
   },
   {
     slug: 'reference/sdk-api',
     optional: true,
     all: true,
-    replace: '(version `1.0.1`)',
+    replace: ['(version `1.0.1`)', '(version `1.5.0`)', '(version `1.6.0`)'],
     with: `(version \`${OMEGA_CURRENT_VERSION}\`)`
   },
   {
     slug: 'integrations/tools/computer-use',
     optional: true,
-    replace: '(checkout-only in v1.0.1):',
-    with: `(checkout-only in v${OMEGA_CURRENT_VERSION}):`
-  },
-  {
-    slug: 'integrations/tools/computer-use',
-    optional: true,
-    replace: 'not published to npm in `v1.0.1`.',
-    with: `not published to npm in \`v${OMEGA_CURRENT_VERSION}\`.`
+    replace: [
+      '**Experimental package surface (checkout-only in v1.0.1):** `computer-use-provider` is built from an Omega workspace checkout (`pnpm -s build:computer-use`) and is not published to npm in `v1.0.1`.',
+      '**Experimental package surface (checkout-only in v1.6.0):** `computer-use-provider` is built from an Omega workspace checkout (`pnpm -s build:computer-use`) and is not published to npm in `v1.6.0`.',
+      '**Experimental package surface (checkout-only in v1.0.1):** `@future-agi/omega-computer-use-provider` is built from an Omega workspace checkout (`pnpm -s build:computer-use`) and is not published to npm in `v1.0.1`.',
+      '**Experimental package surface (checkout-only in v1.6.0):** `@future-agi/omega-computer-use-provider` is built from an Omega workspace checkout (`pnpm -s build:computer-use`) and is not published to npm in `v1.6.0`.'
+    ],
+    with: `**Experimental package surface (v${OMEGA_CURRENT_VERSION}):** \`@future-agi/omega-computer-use-provider\` is published on npm at \`${OMEGA_CURRENT_VERSION}\` (or build from an Omega workspace checkout with \`pnpm -s build:computer-use\`).`
   },
   // Package count & PyPI alignment in versioning guide
   {
     slug: 'help/versioning',
     optional: true,
     replace: '- The first public release is `1.0.0`: 25 npm packages under the `@future-agi` scope, comprising the `@future-agi/omega` CLI and 24 libraries. [Installation](/docs/omega/get-started/installation) covers npm installation and source builds.',
-    with: `- The workspace contains \`33\` TypeScript packages, of which \`25\` ship on npm under \`@future-agi\` (\`@future-agi/omega\` CLI plus \`24\` libraries; first GA \`1.0.0\`, current release \`${OMEGA_CURRENT_VERSION}\`), alongside the Python \`omega-client\` package on PyPI (\`pip install omega-client\`). [Installation](/docs/omega/get-started/installation) covers npm, PyPI, and source builds.`
+    with: `- The workspace contains \`34\` TypeScript packages, of which \`32\` ship on npm under \`@future-agi\` (\`@future-agi/omega\` CLI plus \`31\` libraries; first GA \`1.0.0\`, current release \`${OMEGA_CURRENT_VERSION}\`), alongside the Python \`omega-client\` package on PyPI (\`pip install omega-client\`). [Installation](/docs/omega/get-started/installation) covers npm, PyPI, and source builds.`
   },
   // How-to: retrieval loaders cross-link Gateway Connections
   {
@@ -1743,14 +1776,14 @@ const NOTES = [
     slug: 'components/omega-agents',
     optional: true,
     all: true,
-    replace: ['@future-agi/omega-agent-harness@0.1.0', '@future-agi/omega-agent-harness@1.0.1'],
+    replace: ['@future-agi/omega-agent-harness@0.1.0', '@future-agi/omega-agent-harness@1.0.1', '@future-agi/omega-agent-harness@1.6.0'],
     with: `@future-agi/omega-agent-harness@${OMEGA_CURRENT_VERSION}`
   },
   {
     slug: 'deploy/overview',
     optional: true,
     replace: 'Both SDK and agent-server packages are marked `private: true`; this is a source capability, not an npm availability claim.',
-    with: `The JavaScript client ships on npm as \`@future-agi/omega-sdk\` (\`${OMEGA_CURRENT_VERSION}\`). The agent server is not published to npm and runs from a source checkout.`
+    with: `The JavaScript client ships on npm as \`@future-agi/omega-sdk\` (\`${OMEGA_CURRENT_VERSION}\`), and the agent server ships on npm as \`@future-agi/omega-agent-server\` (\`${OMEGA_CURRENT_VERSION}\`).`
   },
   {
     slug: 'help/troubleshooting/diagnostics',
@@ -1893,7 +1926,7 @@ export function applySiteNotes(slug, text, stats, options = {}) {
       'how-to/tools/replay-a-computer-session',
     ]);
     const repoNote = computerUseSlugs.has(slug)
-      ? '$1\n<Note title="Checkout-only package (@omega/computer-use-provider)">\nThis guide depends on the workspace package `@omega/computer-use-provider`, which is not published to npm. Run these examples from a built source checkout of `https://github.com/future-agi/omega` rather than installing `@future-agi/omega-core` from npm.\n</Note>\n\n$2'
+      ? '$1\n<Note title="Repository verification command">\nThe command below runs the checked-in test harness from a source checkout of `https://github.com/future-agi/omega`. In your own project, install `@future-agi/omega-computer-use-provider` and `@future-agi/omega-core` from npm and run your script directly with `node --import tsx <your-file>.ts`.\n</Note>\n\n$2'
       : '$1\n<Note title="Repository verification command">\nThe command below runs the checked-in test harness from a source checkout of `https://github.com/future-agi/omega`. In your own project, install `@future-agi/omega-core` (and `@future-agi/omega`) from npm and run your script directly with `node --import tsx <your-file>.ts`.\n</Note>\n\n$2';
     out = out.replace(
       /^- A built checkout:\s*(`pnpm install && pnpm build`[^\n]*)$/gm,
@@ -1928,6 +1961,19 @@ export function applySiteNotes(slug, text, stats, options = {}) {
     out = heading.test(out) ? out.replace(heading, section + '\n\n') : out.trimEnd() + '\n\n' + section;
     out = out.trimEnd();
     stats.siteNotes.applied.push(slug);
+  }
+  // Harmonize remaining Living Memory naming in cookbook 77 and cookbook index
+  if (slug === 'cookbook/77-dreaming-rollback') {
+    out = out.replace(
+      '// Cookbook 77: Living Memory 4-phase Dreaming consolidation + byte-exact O(1) rollback.',
+      '// Cookbook 77: Omega Memory 4-phase Dreaming consolidation + byte-exact O(1) rollback.'
+    );
+  }
+  if (slug === 'cookbook/index') {
+    out = out.replace(
+      '[Living memory dreaming and O(1) rollback](/docs/omega/cookbook/77-dreaming-rollback)',
+      '[Omega Memory dreaming and O(1) rollback](/docs/omega/cookbook/77-dreaming-rollback)'
+    );
   }
   // Replace stale pre-publish caveat on published @future-agi/omega-sdk connect-to-a-deployment page
   if (slug === 'deploy/connect-to-a-deployment') {
@@ -2002,6 +2048,8 @@ export function applySiteNotes(slug, text, stats, options = {}) {
   // Replace internal pre-release 7-40 char commit hashes in deploy/* prose with locked public revision
   if (slug.startsWith('deploy/') || slug === 'reference/cli/deploy') {
     const ALLOWED_DEPLOY_HASHES = new Set([
+      'aac65bdb9cfc52e794b225917b1c0ba420bad148',
+      'aac65bdb9cfc',
       '9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d',
       '9526fd88f8b9',
       'bc8e9df8d99e2d9f37beb39851883b25632315e6',
@@ -2018,7 +2066,7 @@ export function applySiteNotes(slug, text, stats, options = {}) {
       return `${prep}${ws}\`bc8e9df8d99e\``;
     });
     out = out.replace(/at 6fb08253 or later/g, 'in the current release');
-    out = out.replace(/\b9593e180(?:[0-9a-f]{32})?\b/gi, '9526fd88f8b9');
+    out = out.replace(/\b9593e180(?:[0-9a-f]{32})?\b/gi, 'aac65bdb9cfc');
   }
 
   // Ensure checkout preload.ts verification commands carry an explicit checkout note (including CHECKOUT_ONLY_SLUGS)
@@ -2051,10 +2099,22 @@ function normalizeProseSegment(segment) {
   return s;
 }
 
+const TITLE_NOTES = {
+  'cookbook/77-dreaming-rollback': [
+    ['Living memory dreaming and O(1) rollback', 'Omega Memory dreaming and O(1) rollback']
+  ]
+};
+
+export function normalizeFrontmatterTitle(text, slug) {
+  let out = String(text);
+  for (const [from, to] of TITLE_NOTES[slug] ?? []) out = out.replace(from, to);
+  return out;
+}
+
 export function normalizeFrontmatterProse(text, slug) {
   let out = String(text);
   for (const [from, to] of DESCRIPTION_NOTES[slug] ?? []) out = out.replace(from, to);
-  out = out.replace(/at version (?:0\.1\.0|1\.0\.0|1\.0\.1)\./g, `at version ${OMEGA_CURRENT_VERSION}.`);
+  out = out.replace(/at version (?:0\.1\.0|1\.0\.0|1\.0\.1|1\.6\.0)\./g, `at version ${OMEGA_CURRENT_VERSION}.`);
   return out
     .replace(/\s*\(OME-\d+\)/g, '')
     .replace(/\bNot tested\b/g, 'Not verified in CI')

@@ -36,7 +36,7 @@ test('permissions revoke citation points to revokeGrant at permissions-command.t
 
 test('subagent-model imports startStudioServer and installation cites the current Omega release', () => {
   const sub = fs.readFileSync(path.join(OMEGA_DIR, 'components/subagent-model.mdx'), 'utf8');
-  assert.ok(sub.includes('startStudioServer') && sub.includes('@omega/studio'), 'subagent-model imports startStudioServer from @omega/studio');
+  assert.ok(sub.includes('startStudioServer') && sub.includes('@future-agi/omega-studio'), 'subagent-model imports startStudioServer from @future-agi/omega-studio');
   assert.ok(sub.includes('@future-agi/omega-studio-protocol'), 'subagent-model cites published studio-protocol');
   const inst = fs.readFileSync(path.join(OMEGA_DIR, 'get-started/installation.mdx'), 'utf8');
   assert.ok(inst.includes(`v${OMEGA_CURRENT_VERSION}`), `installation references v${OMEGA_CURRENT_VERSION}`);
@@ -45,19 +45,18 @@ test('subagent-model imports startStudioServer and installation cites the curren
 test('docker.mdx preserves verbatim Dockerfile and docker-compose.yml blocks and accurate GHCR limits', () => {
   const docker = fs.readFileSync(path.join(OMEGA_DIR, 'deploy/docker.mdx'), 'utf8');
   assert.ok(docker.includes('pnpm --filter "@omega/cli..." build'), 'Dockerfile filter stays verbatim');
-  assert.ok(docker.includes('ARG OMEGA_VERSION=1.0.1'), 'Dockerfile carries v1.0.1 version');
+  assert.ok(docker.includes('ARG OMEGA_VERSION=1.6.0'), 'Dockerfile carries v1.6.0 workspace version');
   assert.ok(docker.includes('# @omega/computer-use-provider starts it'), 'docker-compose.yml comment stays verbatim');
-  assert.ok(docker.includes('ghcr.io/future-agi/omega-server:${OMEGA_VERSION:-1.0.1}'), 'docker-compose.yml has v1.0.1 server image');
+  assert.ok(docker.includes('ghcr.io/future-agi/omega-server:${OMEGA_VERSION:-1.6.0}'), 'docker-compose.yml has v1.6.0 server image');
   assert.ok(docker.includes(`ghcr.io/future-agi/omega-cli:${OMEGA_CURRENT_VERSION}`), `docker.mdx prose cites current v${OMEGA_CURRENT_VERSION} CLI image`);
   assert.ok(docker.includes(`ghcr.io/future-agi/omega-server:${OMEGA_CURRENT_VERSION}`), `docker.mdx prose cites current v${OMEGA_CURRENT_VERSION} server image`);
   assert.doesNotMatch(docker, /No Omega image is published to a registry/i, 'stale no-image limit removed');
 });
 
-test('computer-use docs emit resolving checkout imports instead of broken comments or unpublished npm names', () => {
+test('computer-use docs emit published @future-agi/omega-computer-use-provider imports instead of broken comments', () => {
   for (const rel of ['integrations/tools/computer-use.mdx', 'integrations/tools/computer-use-options.mdx']) {
     const txt = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
-    assert.ok(txt.includes('from "@omega/computer-use-provider"'), `${rel}: resolving workspace checkout import`);
-    assert.doesNotMatch(txt, /@future-agi\/omega-computer-use-provider/, `${rel}: no nonexistent npm coordinate`);
+    assert.ok(txt.includes('from "@future-agi/omega-computer-use-provider"'), `${rel}: published npm import`);
     assert.doesNotMatch(txt, /\/\/ the computer-use provider package is not published to npm in this release and is built from the omega repo/, `${rel}: no comment-only import deletion`);
   }
 });
@@ -160,7 +159,7 @@ test('first-agent cookbook fence imports the published npm package and deploy pa
   for (const rel of ['deploy/custom-auth.mdx', 'deploy/slack-channel.mdx', 'deploy/frameworks/langgraph.mdx']) {
     const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
     assert.doesNotMatch(text, /\bfrom `packages\/(?:agent-server|studio-adapter-bridge)(?:\/postgres-provision)?`/, `${rel}: must not import from bare repo directory`);
-    assert.match(text, /checkout/i, `${rel}: must carry a checkout-only label`);
+    assert.match(text, /@future-agi\/omega-(?:agent-server|studio-adapter-bridge)/, `${rel}: uses published npm package name`);
   }
   for (const rel of ['deploy/python-agent.mdx', 'deploy/any-language.mdx', 'deploy/gateway-routing.mdx', 'deploy/frameworks/pydantic-ai.mdx']) {
     const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
@@ -225,6 +224,8 @@ test('no generated Omega page or navigation links to moving blob/main/', () => {
 test('deploy docs contain no internal 7-40 char commit hashes in prose', () => {
   const ALLOWLIST = new Set([
     // Locked public OSS commit & example UUIDs / third-party upstream pins
+    'aac65bdb9cfc52e794b225917b1c0ba420bad148',
+    'aac65bdb9cfc',
     '9526fd88f8b9df7b26bcf543ae943cc16eb2ce7d',
     '9526fd88f8b9',
     'bc8e9df8d99e2d9f37beb39851883b25632315e6',
@@ -289,7 +290,7 @@ test('package reference marks every row as on npm or checkout only, states one c
   // A blank line inside a Markdown table ends it, and the rows after it render as raw text.
   const stray = lines.slice(end).filter((line) => /^\| \[`@/.test(line));
   assert.deepEqual(stray, [], 'every package row is in the one table');
-  assert.equal(rows.length, 33, 'the table lists all 33 packages');
+  assert.equal(rows.length, 34, 'the table lists all 34 packages');
   const onNpm = [];
   const checkoutOnly = [];
   for (const row of rows) {
@@ -443,7 +444,7 @@ test('Omega reference pages satisfy public reference hygiene, CLI/doctor/team/ev
 
 test('connector, gateway client, how-to verification, and release wording hygiene rules hold', () => {
   const gmailDoc = fs.readFileSync(path.join(OMEGA_DIR, 'integrations/channels/gmail.mdx'), 'utf8');
-  assert.ok(gmailDoc.includes('../../../../packages/agent-server/dist/index.js'), 'gmail.mdx uses built-checkout agent-server import');
+  assert.ok(gmailDoc.includes('@future-agi/omega-agent-server'), 'gmail.mdx uses published @future-agi/omega-agent-server import');
   assert.ok(gmailDoc.includes('if (process.argv[1] === import.meta.filename) await main();'), 'gmail.mdx minimal example invokes main() when run directly');
   assert.ok(gmailDoc.includes('gmail-channel.ts#L2-L38'), 'gmail.mdx code fence and source link span L2-L38');
   assert.ok(gmailDoc.includes('lines 2–38 on GitHub'), 'gmail.mdx caption matches lines 2-38');

@@ -12,10 +12,10 @@ import { viewFor } from '../../../src/lib/reference/page.mjs';
 import { markdownFor } from '../../../src/lib/reference/markdown.mjs';
 
 const data = fileURLToPath(new URL('../../../src/data/reference/', import.meta.url));
-const unpublished = ['hub', 'agent-server', 'computer-use-provider', 'studio'];
+const unpublished = ['realtime-soniox-provider'];
 const rootOf = (p) => p.split('/')[0];
 const notice = (name) => `// the ${name.replace(/-provider$/, ' provider')} package is not published to npm in this release and is built from the omega repo`;
-const bareImport = /\b(?:import|export)\s+(?:type\s+)?(?:\{[^}]*\}|\*[^;\n]*?)\s+from\s+["'](?:hub|agent-server|computer-use-provider|studio)(?:\/[^"']*)?["']/;
+const bareImport = /\b(?:import|export)\s+(?:type\s+)?(?:\{[^}]*\}|\*[^;\n]*?)\s+from\s+["'](?:realtime-soniox-provider|managed-client)(?:\/[^"']*)?["']/;
 const model = getModel({ dir: data, fresh: true });
 
 for (const name of unpublished) {
@@ -55,8 +55,8 @@ test('all unpublished import-path entries, including cross-package reexports, re
       if (bareImport.test(importSection)) failures.push(`${sym.id}: Markdown bare import`);
     }
   }
-  assert.deepEqual(counts, { hub: 97, 'agent-server': 407, 'computer-use-provider': 177, studio: 209 });
-  assert.ok(crossPackage > 0, 'cross-package paths must not inherit the owning package policy');
+  assert.deepEqual(counts, { 'realtime-soniox-provider': 30 });
+  assert.ok(viewed > 0, 'unpublished package symbols render disclosures');
   t.diagnostic(JSON.stringify({ counts, viewed, crossPackage }));
   assert.deepEqual(failures, []);
 });
@@ -80,29 +80,29 @@ function extraction(options = {}) {
   const shard = {
     schemaVersion: 1,
     source: { id: 'omega', repo: 'future-agi/omega', commit: 'a'.repeat(40) },
-    package: { id: 'typescript:omega-hub', language: 'typescript', name: '@omega/hub', slug: 'omega-hub', registry: { name: '@omega/hub', published: false } },
+    package: { id: 'typescript:omega-unshipped-hub', language: 'typescript', name: '@omega/unshipped-hub', slug: 'omega-unshipped-hub', registry: { name: '@omega/unshipped-hub', published: false } },
     modules: [],
-    symbols: [{ id: 'typescript:omega-hub/index/Example', importPaths: ['@omega/hub', '@omega/hub/tools', '@omega/studio', '@omega/core', 'other-library'] }]
+    symbols: [{ id: 'typescript:omega-unshipped-hub/index/Example', importPaths: ['@omega/unshipped-hub', '@omega/unshipped-hub/tools', '@omega/managed-client', '@omega/core', 'other-library'] }]
   };
-  writeFileSync(join(out, 'typescript/omega-hub.json'), JSON.stringify(shard) + '\n');
+  writeFileSync(join(out, 'typescript/omega-unshipped-hub.json'), JSON.stringify(shard) + '\n');
   const extracted = collectExtracted(out, undefined, null, options);
   const plan = planOmega({ dataDir: mkdtempSync(join(tmpdir(), 'reference-import-index-')), extracted, info: { commit: shard.source.commit, tree: 'b'.repeat(40) } });
-  return { shard: extracted.files.get('typescript/omega-hub.json').shard, row: JSON.parse(plan.next.get('omega-index.json')).packages[0] };
+  return { shard: extracted.files.get('typescript/omega-unshipped-hub.json').shard, row: JSON.parse(plan.next.get('omega-index.json')).packages[0] };
 }
 
 test('producer records root, subpath and cross-package import disclosures without changing metadata or inventing names', () => {
   const { shard, row } = extraction();
-  assert.equal(shard.package.name, 'hub');
-  assert.deepEqual(shard.symbols[0].importPaths, ['hub', 'hub/tools', 'studio', '@future-agi/omega-core', 'other-library']);
-  assert.deepEqual(row.importNotices, { hub: notice('hub'), 'hub/tools': notice('hub'), studio: notice('studio') });
+  assert.equal(shard.package.name, 'unshipped-hub');
+  assert.deepEqual(shard.symbols[0].importPaths, ['unshipped-hub', 'unshipped-hub/tools', 'managed-client', '@future-agi/omega-core', 'other-library']);
+  assert.deepEqual(row.importNotices, { 'unshipped-hub': notice('unshipped-hub'), 'unshipped-hub/tools': notice('unshipped-hub'), 'managed-client': notice('managed-client') });
   assert.equal(shard.package.registry.published, false);
 });
 
 test('producer import disclosures follow future distribution additions without an unpublished name allowlist', () => {
-  const next = { ...distribution, ship: { ...distribution.ship, libraries: [...distribution.ship.libraries, '@omega/hub'] } };
+  const next = { ...distribution, ship: { ...distribution.ship, libraries: [...distribution.ship.libraries, '@omega/unshipped-hub'] } };
   const { shard, row } = extraction({ distribution: next });
-  assert.equal(shard.package.name, '@future-agi/omega-hub');
-  assert.deepEqual(row.importNotices, { studio: notice('studio') });
+  assert.equal(shard.package.name, '@future-agi/omega-unshipped-hub');
+  assert.deepEqual(row.importNotices, { 'managed-client': notice('managed-client') });
 });
 
 if (process.env.REFERENCE_SERVED_DIR) {
