@@ -25,6 +25,16 @@ export const apiNavigation: ApiNavGroup[] = [
     ]
   },
   {
+    "title": "Audit logs",
+    "items": [
+      {
+        "title": "List audit log events",
+        "href": "/docs/api/audit-logs/listauditlogs",
+        "method": "GET"
+      }
+    ]
+  },
+  {
     "title": "Personas",
     "items": [
       {
@@ -352,6 +362,8 @@ export const apiNavigation: ApiNavGroup[] = [
     "items": [
       { "title": "List Datasets", "href": "/docs/api/datasets/list-datasets", "method": "GET" },
       { "title": "Get Dataset Table", "href": "/docs/api/datasets/get-dataset-table", "method": "GET" },
+      { "title": "List Dataset Versions", "href": "/docs/api/datasets/list-dataset-versions", "method": "GET" },
+      { "title": "Get Dataset Version", "href": "/docs/api/datasets/get-dataset-version", "method": "GET" },
       { "title": "Download Dataset", "href": "/docs/api/datasets/download-dataset", "method": "GET" },
       { "title": "Create Dataset", "href": "/docs/api/datasets/create-dataset", "method": "POST" },
       { "title": "Create Empty Dataset", "href": "/docs/api/datasets/create-empty-dataset", "method": "POST" },
