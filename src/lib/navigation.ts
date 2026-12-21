@@ -701,6 +701,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
               { title: 'Sample whole contacts', href: '/docs/observe/guides/sample-eval-tasks' },
+              { title: 'Share a trace or report link', href: '/docs/observe/guides/share-a-trace' },
               { title: 'Instant eval', href: '/docs/observe/features/instant-eval' },
               { title: 'Insights', href: '/docs/observe/features/insights' },
               { title: 'Query', href: '/docs/observe/features/query' },
@@ -916,7 +917,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Integrations', href: '/docs/admin-settings/integrations' },
               { title: 'MCP Server', href: '/docs/admin-settings/mcp-server' },
               { title: 'SSO & SAML', href: '/docs/admin-settings/sso-saml' },
-              { title: 'Usage Summary', href: '/docs/admin-settings/usage-summary' },
+              { title: 'Usage & Billing', href: '/docs/admin-settings/usage-summary' },
               { title: 'License', href: '/docs/admin-settings/license' },
             ]
           },
@@ -1007,7 +1008,9 @@ export const tabNavigation: NavTab[] = [
               { title: 'Ready environment catalog', href: '/docs/environments/reference/ready-environment-catalog' },
               { title: 'Public benchmark catalog', href: '/docs/environments/reference/public-benchmark-catalog' },
               { title: 'Agent versions & limits', href: '/docs/environments/reference/agent-versions-and-limits' },
+              { title: 'Sandbox network access', href: '/docs/environments/reference/sandbox-network-access' },
               { title: 'Agents API', href: '/docs/environments/reference/agents-api' },
+              { title: 'Environments API', href: '/docs/environments/reference/environments-api' },
               { title: 'Scenarios API', href: '/docs/environments/reference/scenarios-api' },
               { title: 'Evidence imports API', href: '/docs/environments/reference/evidence-imports-api' },
               { title: 'Public benchmarks API', href: '/docs/environments/reference/public-benchmarks-api' },
@@ -1295,6 +1298,7 @@ export const tabNavigation: NavTab[] = [
         icon: 'flask',
         items: [
           { title: 'Run and verify a manifest', href: '/docs/sdk/agent-learning-kit/cli' },
+          { title: 'Run on the platform', href: '/docs/sdk/agent-learning-kit/platform-runs' },
           { title: 'LangChain and LangGraph targets', href: '/docs/sdk/agent-learning-kit/framework-adapters' },
           { title: 'RL trainer SDK', href: '/docs/sdk/agent-learning-kit/rl-trainer-sdk' },
         ]
@@ -1507,6 +1511,12 @@ export const tabNavigation: NavTab[] = [
             ]
           },
           {
+            title: 'Audit Logs',
+            items: [
+              { title: 'List Audit Log Events', href: '/docs/api/audit-logs/listauditlogs' },
+            ]
+          },
+          {
             title: 'Observability',
             items: [
               { title: 'OTLP Trace Ingestion', href: '/docs/api/observability/otlp-ingestion' },
@@ -1640,6 +1650,13 @@ export const tabNavigation: NavTab[] = [
             ]
           },
           {
+            title: 'Harness Environments',
+            items: [
+              { title: 'Upload Environment Bundle', href: '/docs/api/harness-environments/upload-bundle' },
+              { title: 'Compare Environment Secrets', href: '/docs/api/harness-environments/compare-secrets' },
+            ]
+          },
+          {
             title: 'Run Tests',
             items: [
               { title: 'List Test Runs', href: '/docs/api/run-tests/listruntests' },
@@ -1678,6 +1695,8 @@ export const tabNavigation: NavTab[] = [
             items: [
               { title: 'List Datasets', href: '/docs/api/datasets/list-datasets' },
               { title: 'Get Dataset Table', href: '/docs/api/datasets/get-dataset-table' },
+              { title: 'List Dataset Versions', href: '/docs/api/datasets/list-dataset-versions' },
+              { title: 'Get Dataset Version', href: '/docs/api/datasets/get-dataset-version' },
               { title: 'Download Dataset', href: '/docs/api/datasets/download-dataset' },
               { title: 'Create Dataset', href: '/docs/api/datasets/create-dataset' },
               { title: 'Create Empty Dataset', href: '/docs/api/datasets/create-empty-dataset' },
