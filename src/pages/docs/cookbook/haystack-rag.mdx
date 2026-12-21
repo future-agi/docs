@@ -1,0 +1,228 @@
+---
+title: "Haystack RAG"
+slug: "haystack-rag"
+description: "Build a Haystack 2.x RAG pipeline, trace it with traceAI-haystack in Observe, and score retrieval and groundedness with fi.evals"
+date: "2026-12-21"
+author: "futureagi-engineering"
+products:
+  - "fi.evals"
+  - "traceAI"
+frameworks:
+  - "Haystack"
+difficulty: "intermediate"
+time-to-complete: "20 minutes"
+tags:
+  - "rag"
+  - "evaluation"
+  - "haystack"
+page-type: "cookbook"
+canonical: "https://docs.futureagi.com/docs/cookbook/haystack-rag"
+---
+
+<TLDR>
+Build a minimal Haystack 2.x RAG pipeline over an in-memory document store, trace retrieval and generation spans in Observe with `traceAI-haystack`, and score context relevance and groundedness with `fi.evals`.
+</TLDR>
+
+| Time | Difficulty | Packages |
+| --- | --- | --- |
+| 20 min | Intermediate | Agent Learning Kit, Haystack 2.x, traceAI-haystack |
+
+<Prerequisites>
+- Python 3.10 or newer (3.12 recommended) and a terminal with Bash or Zsh
+- `FI_API_KEY` and `FI_SECRET_KEY` from your [Future AGI workspace](/docs/admin-settings) for tracing and Turing evaluations
+- An `OPENAI_API_KEY` with access to `gpt-4o-mini`
+</Prerequisites>
+
+## Install
+
+Install the packages in a fresh virtual environment and export your API keys:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install agent-learning-kit fi-instrumentation-otel traceAI-haystack haystack-ai
+```
+
+```bash
+export FI_API_KEY="your-api-key"
+export FI_SECRET_KEY="your-secret-key"
+export OPENAI_API_KEY="your-openai-key"
+```
+
+For a self-hosted installation, also set `FI_BASE_URL` to your API base URL and `FI_TRACES_URL` to your collector base URL (for example, `export FI_TRACES_URL="https://your-collector.example.com"`).
+
+## Tutorial
+
+Run the Python blocks in order in the same Python session.
+
+<Steps>
+<Step title="Configure tracing and instrument Haystack">
+
+Register your Observe project and attach `HaystackInstrumentor` before you create or run the pipeline so every component execution emits spans to Future AGI.
+
+```python
+from uuid import UUID
+
+from fi.evals import evaluate
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from traceai_haystack import HaystackInstrumentor
+
+provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="haystack-rag-cookbook",
+    verbose=False,
+)
+HaystackInstrumentor().instrument(tracer_provider=provider)
+tracer = provider.get_tracer("haystack-rag-cookbook")
+```
+
+</Step>
+<Step title="Build an in-memory Haystack 2.x RAG pipeline">
+
+Load a small static policy corpus into `InMemoryDocumentStore` and wire `InMemoryBM25Retriever`, `ChatPromptBuilder`, and `OpenAIChatGenerator` into a Haystack 2.x `Pipeline`. Using BM25 with an in-memory store lets you run the pipeline without external vector database infrastructure.
+
+```python
+from haystack import Document, Pipeline
+from haystack.components.builders import ChatPromptBuilder
+from haystack.components.generators.chat import OpenAIChatGenerator
+from haystack.components.retrievers.in_memory import InMemoryBM25Retriever
+from haystack.dataclasses import ChatMessage
+from haystack.document_stores.in_memory import InMemoryDocumentStore
+
+documents = [
+    Document(
+        content=(
+            "Unused hiking boots can be returned within 30 days of delivery with original tags. "
+            "Refunds post to the original payment method within 5 business days after inspection."
+        ),
+        meta={"source": "returns-policy"},
+    ),
+    Document(
+        content=(
+            "Daypack buckle repairs are covered under the 2-year hardware warranty. "
+            "Send your order number and a photo of the buckle to repairs@example.com; "
+            "standard repair turnaround is 7 to 10 business days."
+        ),
+        meta={"source": "warranty-policy"},
+    ),
+    Document(
+        content=(
+            "Standard ground shipping is free on orders over $75. "
+            "Two-business-day express shipping is $14.95 regardless of order total."
+        ),
+        meta={"source": "shipping-policy"},
+    ),
+]
+
+document_store = InMemoryDocumentStore()
+document_store.write_documents(documents)
+
+prompt_template = [
+    ChatMessage.from_system(
+        "Answer in one or two sentences using only the provided policies. "
+        "Say what is unknown if the policies do not answer the question."
+    ),
+    ChatMessage.from_user(
+        "Policies:\n"
+        "{% for document in documents %}\n"
+        "- {{ document.content }}\n"
+        "{% endfor %}\n\n"
+        "Question: {{ query }}"
+    ),
+]
+
+rag_pipeline = Pipeline()
+rag_pipeline.add_component("retriever", InMemoryBM25Retriever(document_store=document_store, top_k=2))
+rag_pipeline.add_component("prompt_builder", ChatPromptBuilder(template=prompt_template))
+rag_pipeline.add_component("llm", OpenAIChatGenerator(model="gpt-4o-mini"))
+
+rag_pipeline.connect("retriever.documents", "prompt_builder.documents")
+rag_pipeline.connect("prompt_builder.prompt", "llm.messages")
+```
+
+</Step>
+<Step title="Run queries and score retrieval and groundedness">
+
+Wrap each query in a parent span so the retriever, prompt builder, and LLM spans group together in Observe, then run `context_relevance` and `groundedness` evaluations and attach the scores as span attributes.
+
+<Note>
+Turing models run on Future AGI's managed service. On Future AGI Cloud, each Turing evaluation uses [AI credits](/docs/billing/concepts/what-you-are-billed-for) from your organization's plan. A self-hosted deployment needs a license that includes the [`turing_models` feature](/docs/self-hosting/configuration/reference#enterprise-edition). Set `FI_BASE_URL` to your API URL before calling `evaluate()` on a self-hosted install.
+</Note>
+
+```python
+questions = [
+    "When can I return unused boots, and when will I get my refund?",
+    "Is two-business-day shipping free on an $80 order?",
+]
+
+for question in questions:
+    with tracer.start_as_current_span("haystack-rag-query") as span:
+        result = rag_pipeline.run(
+            {
+                "retriever": {"query": question},
+                "prompt_builder": {"query": question},
+            },
+            include_outputs_from={"retriever"},
+        )
+        retrieved_docs = result["retriever"]["documents"]
+        context = "\n\n".join(doc.content for doc in retrieved_docs)
+        answer = result["llm"]["replies"][0].text
+
+        relevance = evaluate("context_relevance", model="turing_flash", input=question, context=context)
+        grounded = evaluate(
+            "groundedness",
+            model="turing_flash",
+            input=question,
+            context=context,
+            output=answer,
+        )
+
+        if relevance.score is not None:
+            span.set_attribute("rag.context_relevance", relevance.score)
+        if grounded.score is not None:
+            span.set_attribute("rag.groundedness", grounded.score)
+
+        trace_id = str(UUID(int=span.get_span_context().trace_id))
+        print(f"Question: {question}")
+        print(f"Answer:   {answer}")
+        print(f"Scores:   context_relevance={relevance.score}, groundedness={grounded.score}")
+        print(f"Trace ID: {trace_id}\n")
+
+provider.force_flush()
+```
+
+</Step>
+<Step title="Inspect traces and scores in Observe">
+
+Open **Observe** in your Future AGI workspace and select the `haystack-rag-cookbook` project:
+
+1. Find a trace using one of the printed `Trace ID` values
+2. Expand the `haystack-rag-query` parent span to inspect the child Haystack pipeline, retriever (`InMemoryBM25Retriever`), prompt builder, and `OpenAIChatGenerator` spans
+3. Check the `rag.context_relevance` and `rag.groundedness` attributes recorded on the parent span alongside the retrieved documents and generated answer
+
+</Step>
+</Steps>
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| No traces appear in Observe | Confirm `FI_API_KEY`, `FI_SECRET_KEY`, and (for self-hosted) `FI_TRACES_URL` are exported, that `HaystackInstrumentor().instrument(tracer_provider=provider)` ran before `rag_pipeline.run(...)`, and that `provider.force_flush()` completed |
+| `evaluate()` returns `None` or an auth error | Check your `FI_API_KEY` and `FI_SECRET_KEY` values and verify your workspace plan or self-hosted license allows Turing evaluations |
+| `OpenAIChatGenerator` fails | Confirm `OPENAI_API_KEY` is set and has access to `gpt-4o-mini` |
+| Retriever returns no documents | Check that `document_store.write_documents(documents)` ran before `rag_pipeline.run(...)` |
+
+## Dive deeper
+
+<CardGroup cols={3}>
+  <Card title="Haystack traceAI integration" icon="plug" href="/docs/integrations/traceai/haystack">
+    Full setup reference for automatic Haystack tracing
+  </Card>
+  <Card title="LangChain RAG Evaluation" icon="book" href="/docs/cookbook/rag-langchain">
+    Compare chunking and retrieval strategies on a RAG pipeline
+  </Card>
+  <Card title="Evaluating RAG Applications" icon="flask" href="/docs/cookbook/evaluate-rag">
+    Measure retrieval and generation quality across RAG metrics
+  </Card>
+</CardGroup>
