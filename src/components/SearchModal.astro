@@ -4,6 +4,7 @@
  * Searches page titles, headings, and body content
  * Infinite scroll, keyboard nav, AI assistant integration
  */
+import { PAGEFIND_RANKING } from '../lib/search-config.mjs';
 ---
 
 <!-- Search Modal Overlay -->
@@ -37,7 +38,7 @@
   </div>
 </div>
 
-<script is:inline>
+<script is:inline define:vars={{ pagefindRanking: PAGEFIND_RANKING }}>
 (function() {
   var pagefind = null;
   var pagefindFailed = false; // set once Pagefind can't load or search; later queries use the fallback
@@ -126,7 +127,7 @@
     if (pagefind) return pagefind;
     try {
       var pf = await import('/pagefind/pagefind.js');
-      await pf.options({ excerptLength: 20 });
+      await pf.options({ excerptLength: 20, ranking: pagefindRanking });
       await pf.init();
       pagefind = pf;
       return pagefind;
@@ -253,10 +254,41 @@
       '</a>';
     }
 
+    // Title matching for the re-rank: lower-case words, plural "s" dropped.
+    function titleWords(text) {
+      return String(text || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(function(w) {
+        return w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w;
+      });
+    }
+    // 0: the title is the query (or "<query> Overview"); 1: it starts with the
+    // query; 2: it contains every query word; 3: a long query (a pasted error)
+    // contains most of the title's words; 4: anything else.
+    function titleTier(title, q, url) {
+      var t = titleWords(String(title || '').split(' | ')[0]);
+      if (t.length > 1 && t[0] === 'omega' && q.indexOf('omega') === -1) t = t.slice(1);
+      var u = titleWords(String(url || '').replace(/^\/docs\//, '').replace(/\//g, ' '));
+      var combined = t.concat(u);
+      var qCore = q.filter(function(w) { return w !== 'get' && w !== 'how' && w !== 'to' && w !== 'the' && w !== 'a'; });
+      var effectiveQ = qCore.length ? qCore : q;
+      if (!q.length || !t.length) return 4;
+      var tj = t.join(' '), qj = q.join(' '), eqj = effectiveQ.join(' ');
+      if (tj === qj || tj === eqj || tj === qj + ' overview' || tj === eqj + ' overview') return 0;
+      if (t.length === 1 && q.length === 1 && q[0].length >= 5 && t[0].indexOf(q[0]) === 0) return 0;
+      if (tj.indexOf(qj + ' ') === 0 || tj.indexOf(eqj + ' ') === 0) return 1;
+      if (effectiveQ.every(function(w) { return t.indexOf(w) !== -1; })) return 2;
+      if (effectiveQ.every(function(w) { return combined.some(function(c) { return c === w || c.indexOf(w) === 0; }); })) return 2.5;
+      if (q.length >= 4 && t.length >= 2) {
+        var hits = t.filter(function(w) { return q.indexOf(w) !== -1; }).length;
+        if (hits >= 2 && hits / t.length >= 2 / 3) return 3;
+      }
+      return 4;
+    }
+
+    var CRUMB_WORDS = { cli: 'CLI', mcp: 'MCP', rest: 'REST', api: 'API', sdk: 'SDK', llm: 'LLM', ai: 'AI', typescript: 'TypeScript', javascript: 'JavaScript' };
     function buildBreadcrumb(url) {
       var pathParts = url.replace(/\/$/, '').split('/').filter(Boolean);
       return pathParts.slice(0, -1).map(function(p) {
-        return p.replace(/-/g, ' ').replace(/\b\w/g, function(c) { return c.toUpperCase(); });
+        return p.split('-').map(function(w) { return CRUMB_WORDS[w] || w.replace(/^\w/, function(c) { return c.toUpperCase(); }); }).join(' ');
       }).join(' › ');
     }
 
@@ -278,6 +310,31 @@
       // --- Pagefind mode (production) ---
       if (pf) {
         try {
+          if (typeof pf.preload === 'function') {
+            var stemHints = query.trim().split(/[\s-]+/).reduce(function(acc, w) {
+              var push = function(x) { if (x && x.length >= 2 && acc.indexOf(x) === -1) acc.push(x); };
+              var clean = w.toLowerCase().replace(/[^a-z0-9]/g, '');
+              push(clean);
+              if (clean.length >= 8 && clean.endsWith('ations')) push(clean.slice(0, -6));
+              else if (clean.length >= 7 && clean.endsWith('ation')) push(clean.slice(0, -5));
+              if (clean.length >= 7 && clean.endsWith('ities')) push(clean.slice(0, -5));
+              else if (clean.length >= 6 && clean.endsWith('ity')) push(clean.slice(0, -3));
+              if (clean.length >= 6 && clean.endsWith('al')) push(clean.slice(0, -2));
+              if (clean.length >= 5 && clean.endsWith('ies')) push(clean.slice(0, -3) + 'i');
+              if (clean.length >= 4 && clean.endsWith('y')) push(clean.slice(0, -1) + 'i');
+              if (clean.length >= 6 && clean.endsWith('ing')) {
+                var st = clean.slice(0, -3);
+                push(st);
+                if (/(.)\1$/.test(st)) push(st.slice(0, -1));
+              }
+              if (clean.length >= 5 && clean.endsWith('ed')) push(clean.slice(0, -2));
+              if (clean.length >= 5 && clean.endsWith('es') && !clean.endsWith('ies')) push(clean.slice(0, -2));
+              if (clean.length >= 4 && clean.endsWith('s') && !clean.endsWith('ss')) push(clean.slice(0, -1));
+              if (clean.length >= 5 && clean.endsWith('e')) push(clean.slice(0, -1));
+              return acc;
+            }, []);
+            if (stemHints.length) await pf.preload(stemHints.join(' '));
+          }
           var search = await pf.search(query.trim());
           if (seq !== searchSeq) return;
 
@@ -290,8 +347,16 @@
           }
 
           var toLoad = search.results.slice(0, 20);
-          var loaded = await Promise.all(toLoad.map(function(r) { return r.data(); }));
+          var loadedRaw = await Promise.all(toLoad.map(function(r) { return r.data(); }));
           if (seq !== searchSeq) return;
+          var qWords = titleWords(query);
+          var loaded = loadedRaw
+            .map(function(item, i) {
+              var url = item.url || '';
+              return { item: item, i: i, tier: titleTier(item.meta && item.meta.title, qWords, url) };
+            })
+            .sort(function(a, b) { return a.tier - b.tier || a.i - b.i; })
+            .map(function(x) { return x.item; });
 
           var html = '<div class="results-count">' + search.results.length + ' result' + (search.results.length > 1 ? 's' : '') + '</div>';
           html += loaded.map(function(item) {
