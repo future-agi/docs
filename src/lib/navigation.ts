@@ -1471,10 +1471,10 @@ export const tabNavigation: NavTab[] = filterNavigation([
               { title: 'Semantic conventions', href: '/docs/sdk/tracing/semantic-conventions' },
               { title: 'Tracing Packages Reference', href: '/docs/sdk/tracing/packages-reference' },
               { title: 'SDK Reference: Contexts', href: '/docs/sdk/reference/contexts' },
-              { title: 'SDK Reference: Gateway Client (fi.gateway)', href: '/docs/sdk/reference/gateway-client' },
+              { title: 'Gateway Client (fi.gateway)', href: '/docs/sdk/gateway-client' },
               { title: 'SDK Reference: Skills', href: '/docs/sdk/reference/skills' },
               { title: 'SDK Reference: SQL', href: '/docs/sdk/reference/sql' },
-              { title: 'SDK Reference: Telemetry', href: '/docs/sdk/reference/telemetry' },
+              { title: 'Telemetry & Attribution', href: '/docs/sdk/telemetry' },
             ]
           },
         ]
@@ -1483,7 +1483,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
         group: 'RL Environments',
         icon: 'play',
         items: [
-          { title: 'Environments & Epochs SDK', href: '/docs/sdk/reference/environments' },
+          { title: 'Environments & Epochs SDK', href: '/docs/sdk/reference/simulation' },
           { title: 'Change and re-test an environment', href: '/docs/sdk/simulate/change-and-re-test-an-environment' },
         ]
       },
@@ -1543,14 +1543,14 @@ export const tabNavigation: NavTab[] = filterNavigation([
         icon: 'code',
         items: [
           { title: 'Reference Overview', href: '/docs/sdk/reference' },
-          { title: 'Gateway Client (fi.gateway)', href: '/docs/sdk/reference/gateway-client' },
+          { title: 'Gateway Client (fi.gateway)', href: '/docs/sdk/gateway-client' },
           { title: 'Contexts', href: '/docs/sdk/reference/contexts' },
           { title: 'Context Credentials', href: '/docs/sdk/reference/context-credentials' },
           { title: 'Skills', href: '/docs/sdk/reference/skills' },
           { title: 'Skill Consumption', href: '/docs/sdk/reference/skill-consumption' },
           { title: 'Skills Models', href: '/docs/sdk/reference/skills-models' },
           { title: 'SQL Query SDK', href: '/docs/sdk/reference/sql' },
-          { title: 'Telemetry & Attribution', href: '/docs/sdk/reference/telemetry' },
+          { title: 'Telemetry & Attribution', href: '/docs/sdk/telemetry' },
         ]
       }
     ]

@@ -691,7 +691,12 @@ export const redirectMap: Record<string, string> = {
   '/docs/sdk/migrate/python': '/docs/sdk',
   '/docs/sdk/migrate/python-modules': '/docs/sdk/reference',
   '/docs/sdk/migrate/typescript-modules': '/docs/sdk',
-  '/docs/sdk/migrate/gateway': '/docs/sdk/reference/gateway-client',
+  '/docs/sdk/migrate/gateway': '/docs/sdk/gateway-client',
+
+  // Hand-written pages moved out of the generated SDK reference, and the environments page it replaced
+  '/docs/sdk/reference/gateway-client': '/docs/sdk/gateway-client',
+  '/docs/sdk/reference/telemetry': '/docs/sdk/telemetry',
+  '/docs/sdk/reference/environments': '/docs/sdk/reference/simulation',
 };
 
 /**
