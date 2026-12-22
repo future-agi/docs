@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { referenceSitemapRoutes } from '../../src/lib/reference/sitemap.mjs';
+import { referenceRoutesNotInSitemap, referenceSitemapRoutes } from '../../src/lib/reference/sitemap.mjs';
 
 const model = (routes, deprecatedPackages = {}) => ({
   config: { publish: { deprecatedPackages } },
@@ -26,4 +26,14 @@ test('referenceSitemapRoutes leaves out retired packages', () => {
     { route: '/reference/python/retired', type: 'package', id: 'python:retired' }
   ], { 'python:retired': { status: 'Deprecated' } }));
   assert.deepEqual([...out], ['/reference/python/live']);
+});
+
+test('referenceRoutesNotInSitemap is every other route of the model', () => {
+  const out = referenceRoutesNotInSitemap(model([
+    { route: '/reference', type: 'home' },
+    { route: '/reference/python/pkg', type: 'package', id: 'python:pkg' },
+    { route: '/reference/python/pkg/mod', type: 'module', id: 'python:pkg/mod' },
+    { route: '/reference/python/retired', type: 'package', id: 'python:retired' }
+  ], { 'python:retired': { status: 'Deprecated' } }));
+  assert.deepEqual(out, ['/reference/python/pkg/mod', '/reference/python/retired']);
 });

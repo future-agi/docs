@@ -2102,13 +2102,27 @@ function normalizeProseSegment(segment) {
 const TITLE_NOTES = {
   'cookbook/77-dreaming-rollback': [
     ['Living memory dreaming and O(1) rollback', 'Omega Memory dreaming and O(1) rollback']
-  ],
-  // Pages that share a title with another page get one of their own.
+  ]
+};
+
+/**
+ * Titles for pages that share a title with another page. They set the page's own title
+ * (heading, browser tab, search) only: the sidebar keeps Omega's short label, which its
+ * section already qualifies.
+ */
+const PAGE_TITLE_NOTES = {
   'concepts/self-improvement': [[/^Self-improvement$/, 'Self-improvement loop']],
   'production/self-improvement': [[/^Self-improvement$/, 'Self-improvement in production']],
   'integrations/channels/slack': [[/^Slack$/, 'Slack channel']],
   'integrations/tools/slack': [[/^Slack$/, 'Slack tools']]
 };
+
+/** A page's frontmatter title: the shared title notes, then the page-only ones. */
+export function pageTitle(text, slug) {
+  let out = normalizeFrontmatterTitle(text, slug);
+  for (const [from, to] of PAGE_TITLE_NOTES[slug] ?? []) out = out.replace(from, to);
+  return out;
+}
 
 /**
  * Search-result descriptions for pages whose own lead is too short for one or gets cut
