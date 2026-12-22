@@ -1539,17 +1539,10 @@ export const tabNavigation: NavTab[] = filterNavigation([
         ]
       },
       {
-        group: 'Platform SDK Reference',
+        group: 'Gateway & Telemetry Helpers',
         icon: 'code',
         items: [
-          { title: 'Reference Overview', href: '/docs/sdk/reference' },
           { title: 'Gateway Client (fi.gateway)', href: '/docs/sdk/gateway-client' },
-          { title: 'Contexts', href: '/docs/sdk/reference/contexts' },
-          { title: 'Context Credentials', href: '/docs/sdk/reference/context-credentials' },
-          { title: 'Skills', href: '/docs/sdk/reference/skills' },
-          { title: 'Skill Consumption', href: '/docs/sdk/reference/skill-consumption' },
-          { title: 'Skills Models', href: '/docs/sdk/reference/skills-models' },
-          { title: 'SQL Query SDK', href: '/docs/sdk/reference/sql' },
           { title: 'Telemetry & Attribution', href: '/docs/sdk/telemetry' },
         ]
       }

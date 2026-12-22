@@ -696,7 +696,7 @@ export const redirectMap: Record<string, string> = {
   // Hand-written pages moved out of the generated SDK reference, and the environments page it replaced
   '/docs/sdk/reference/gateway-client': '/docs/sdk/gateway-client',
   '/docs/sdk/reference/telemetry': '/docs/sdk/telemetry',
-  '/docs/sdk/reference/environments': '/docs/sdk/reference/simulation',
+  '/docs/sdk/reference/environments': '/docs/sdk/reference/simulation#clientsimulationenvironments',
 };
 
 /**
