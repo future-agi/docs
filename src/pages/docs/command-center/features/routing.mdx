@@ -46,13 +46,15 @@ These keys go inside a routing policy's `config`. Durations are strings such as 
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `enabled` | boolean | Turn retries on or off |
-| `max_retries` | integer | Maximum number of retries per provider |
+| `enabled` | boolean | Turn routing-policy retries on or off |
+| `max_retries` | integer | Maximum number of routing-policy retries per provider |
 | `initial_delay` | duration | Ceiling of the first jittered backoff wait. A longer provider `Retry-After` can extend the wait, up to the retry plan's maximum delay |
 | `max_delay` | duration | Upper limit on the wait between retries |
 | `multiplier` | number | Factor applied to the wait after each retry |
 | `on_status_codes` | integer[] | Provider status codes that trigger a retry |
 | `on_timeout` | boolean | Also retry when a provider times out |
+
+Independently of this policy, the OpenAI-compatible adapter can resend a request once on a fresh connection if the connection fails before any response arrives, for example after HTTP/2 `GOAWAY`, a connection reset, EOF, a broken pipe, or a refused connection. This applies to any request that adapter sends with a resendable body, even with `retry.enabled: false`. It does not apply to a request that was canceled or whose deadline expired.
 
 **Model fallbacks and timeouts:**
 
@@ -200,6 +202,8 @@ Set a timeout per model with `model_timeouts`:
   }
 }
 ```
+
+On `/v1/chat/completions`, a valid `x-agentcc-timeout` or `x-agentcc-request-timeout` header caps the whole chat request, and per-model timeouts are not applied. Otherwise, the primary model's timeout can bound a direct non-streaming primary attempt while request time remains for fallbacks. When that per-attempt timeout expires before the overall request deadline, the gateway treats it as HTTP `504` `gateway_timeout` (`"upstream provider request timed out"`) and can try an eligible fallback under the active policy. Provider failover has a separate `per_attempt_timeout` that can limit stream opening; the request deadline continues to apply after streaming starts.
 
 ---
 
@@ -353,6 +357,22 @@ routing:
 If a `gpt-4o` error triggers failover, Agent Command Center considers `claude-sonnet-4-6` first, then `gemini-2.0-pro`. It skips models and providers the request does not have permission to use, and skips a model if its spending has reached an applicable hard budget limit for that model. If it skips every fallback, it returns the original `gpt-4o` error.
 
 For a chat completion, the chain also applies when the gateway looks the requested model up among its own `config.yaml` providers, as it can for an `internal` key, and none of them resolves it. A key that can use only its organization's providers does not take that path. Its request can still try the chain when the organization provider that serves the model cannot be set up and that failure is a 5xx error, such as 502 `provider_unavailable`. If no eligible fallback resolves, the request returns that error before any call to a provider. A model the key cannot use, an organization provider the gateway refuses to call for a 4xx reason such as a blocked base URL or a configuration error, and a provider lock from a key served by the gateway's own providers that names a provider that does not know the model all end the request without trying a fallback.
+
+### Per-request chat fallbacks
+
+A `/v1/chat/completions` request can supply its own ordered fallback models in the JSON body with `models` or `fallbacks`:
+
+```json
+{
+  "model": "gpt-4o",
+  "fallbacks": [{"model": "claude-sonnet-4-6"}, {"model": "gpt-4o-mini"}],
+  "messages": [{"role": "user", "content": "Hello"}]
+}
+```
+
+Send either `models` (up to five distinct nonblank model ID strings; if `model` is omitted, the first entry is the primary model) or `fallbacks` (with `model`, up to three `{model}` objects), not both. Invalid lists return HTTP `400` `invalid_routing_field` with `error.param` naming the field.
+
+When request fallbacks are enabled, a nonempty `models` or `fallbacks` list takes precedence over fallback targets in `x-agentcc-config` and replaces the configured model chain for that request, even if no alternatives remain after filtering. The gateway trims IDs, removes duplicates, and excludes the routed model name and the model selected for the first attempt. For streams, fallback is only available before model output starts; once content or a completed answer has been sent, fallback stops. Each candidate is still checked against the key's model and provider limits, RBAC permissions, and hard per-model budget limits. On a successful, uncached response served by a fallback, `x-agentcc-fallback-used: true` and `x-agentcc-provider` identify the serving provider.
 
 ---
 

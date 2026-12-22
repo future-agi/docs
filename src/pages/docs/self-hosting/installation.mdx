@@ -132,6 +132,52 @@ In Standalone, `docker compose logs -f app` starts with a summary of the configu
 
 The instance is ready when `/health/` returns OK. That's the same check `./bin/install` polls while it waits for the API. [Troubleshooting](/docs/self-hosting/troubleshooting) covers anything that stays red.
 
+## Provision the dedicated Deployments engine (optional)
+
+When embedded Omega EE runs alongside a self-hosted Future AGI install (host assertions enabled), Omega EE treats itself as a hosted control plane and refuses to run user deployments on the control-plane host's own Docker daemon. Admitting Deployments without configuring a dedicated deployment engine causes both `/dashboard/deployments` (`GET /omega/api/workspace/deployments`) and `/dashboard/deployments/agents` (`GET /omega/api/workspace/agents`) to return `503 deployments_unavailable`.
+
+To enable self-hosted Deployments on a dedicated engine:
+
+1. **Provision a dedicated Docker engine host (the `deploy-host` profile)** separate from the Future AGI control plane:
+   - Expose Docker over mTLS (`2376/tcp`) using a CA dedicated to this engine and client certificates issued for the Omega EE daemon.
+   - Isolate outbound container traffic so deployed containers cannot reach the Future AGI control-plane network, link-local metadata endpoints (`169.254.169.254`), or RFC 1918 internal networks.
+   - Reserve a dedicated host port range (for example `20000-29999`) for deployed agent containers and allow traffic from the Omega EE control plane to that engine address and port range.
+2. **Load the serve runtime image into the deploy engine**:
+   - Every deployment is built `FROM` the serve runtime image that `OMEGA_WORKSPACE_DEPLOY_RUNTIME_IMAGE` names on the Omega EE daemon (default `omega-serve-runtime:local`). No serve runtime image is published, so build one and load it into the deploy engine before you admit Deployments.
+   - Build it from an Omega source checkout. In any Omega project (for example one `omega init` creates), run `omega deploy --local-docker --rebuild-runtime` with the checkout's CLI (`node <omega-checkout>/packages/cli/dist/index.js`). It builds `omega-serve-runtime:local` on that machine. Then `omega deploy teardown --local-docker --yes` removes the test deployment and keeps the runtime image.
+   - Do not build it with an `omega` installed from npm, npx, Homebrew, or `install.sh`: that CLI builds the same tag from its own package, which inlines the Omega core so a core-only project cannot load it from the runtime. Before loading the image, verify this prints `checkout`:
+     ```bash
+     docker image inspect --format '{{index .Config.Labels "org.omega.runtime.source"}}' omega-serve-runtime:local
+     ```
+   - Load it into the deploy engine with the client certificates from step 1:
+     ```bash
+     docker save omega-serve-runtime:local | \
+       DOCKER_HOST=tcp://<deploy-host>:2376 DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH=<client-cert-dir> docker load
+     ```
+     Load it again after each rebuild. To use another tag, set `OMEGA_WORKSPACE_DEPLOY_RUNTIME_IMAGE` on the Omega EE daemon to the tag the engine has.
+3. **Configure the same Omega EE instance that `OMEGA_REMOTE_BASE_URL` targets**:
+   - The deploy engine configuration must be applied to the **exact same Omega EE instance** that Future AGI's `OMEGA_REMOTE_BASE_URL` points to, and that Omega EE instance must trust both the Future AGI JWT issuer (`OMEGA_TRUSTED_ISSUERS` / issuer public key) and the shared host-events signing secret (`OMEGA_HOST_EVENTS_SECRET`).
+   - Set the deploy-engine environment variables on that Omega EE daemon and restart it:
+     - `OMEGA_WORKSPACE_DEPLOY_ENGINE_ADDRESS`: reachable hostname or IP of the dedicated deploy engine.
+     - `OMEGA_WORKSPACE_DEPLOY_PORT_RANGE`: port range reserved on the deploy host (for example `20000-29999`).
+     - `DOCKER_HOST`: `tcp://<deploy-host>:2376`.
+     - `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH`: path inside the Omega EE container holding the mTLS client certificates (`ca.pem`, `cert.pem`, `key.pem`).
+4. **Admit Deployments for your organization** after restarting the control plane:
+   - Set `OMEGA_DEPLOYMENTS_PREVIEW=accept` in `.env` and restart the Future AGI stack.
+   - Admit the target organization with the Django management command (supplying `--org`, `--actor`, and `--reason`):
+     ```bash
+     docker compose exec app python manage.py omega_rollout allow deployments \
+       --org <org-uuid> \
+       --actor <operator-email> \
+       --reason "<operator-reason>"
+     # Distributed: replace `app` with `backend`
+     ```
+5. **Verify**: as an organization owner, confirm `GET /omega/api/workspace/deployments` and `GET /omega/api/workspace/agents` return HTTP `200` (and `/dashboard/deployments` opens without `503`), and confirm `docker ps` on the control-plane host shows no user deployment containers. Then deploy the sample project the New deployment page offers: it must go live. If it fails its health check, check the runtime image's label (step 2).
+
+<Warning>
+The control-plane host's own Docker engine is **never** used for user deployments by default. For non-production, single-host development evaluation only, you can explicitly opt in to the local engine by setting `OMEGA_WORKSPACE_DEPLOY_ALLOW_LOCAL=1` on the Omega EE daemon. Do not enable `OMEGA_WORKSPACE_DEPLOY_ALLOW_LOCAL=1` on multi-tenant or production hosts: user-deployed containers then share the control-plane host's Docker daemon. With the local engine, build the runtime image from a checkout as in step 2, and do not run `omega deploy --local-docker --rebuild-runtime` from an installed `omega` on this host, which replaces it.
+</Warning>
+
 ## Everyday operations
 
 If you opted in to automatic updates, complete the [safe handoff to manual operations](/docs/self-hosting/automatic-updates#safe-handoff-to-manual-operations) before using manual stop, uninstall or upgrade commands. Removing containers during backup or recovery destroys identities the updater needs, even if volumes are kept. Use the enrolled Docker context for diagnostics and subsequent manual commands. Manual configuration changes and upgrades invalidate the enrolled baseline.
