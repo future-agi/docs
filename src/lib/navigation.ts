@@ -698,6 +698,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Dashboards', href: '/docs/observe/features/dashboard' },
               { title: 'Query a project with MCP SQL', href: '/docs/observe/guides/query-project-sql-with-mcp' },
               { title: 'Buffer bursty trace traffic', href: '/docs/observe/guides/buffer-bursty-traces' },
+              { title: 'Fan out traces alongside Jaeger', href: '/docs/observe/guides/otel-collector-jaeger-fanout' },
               { title: 'Setup alerts', href: '/docs/observe/guides/setup-alerts' },
               { title: 'Setup evals', href: '/docs/observe/guides/setup-evals' },
               { title: 'Sample whole contacts', href: '/docs/observe/guides/sample-eval-tasks' },
