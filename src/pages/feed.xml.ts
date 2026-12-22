@@ -1,97 +1,82 @@
 import type { APIRoute } from 'astro';
-import fs from 'fs';
-import path from 'path';
-import { tabNavigation } from '../lib/navigation';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const SITE = 'https://docs.futureagi.com';
 
-interface PageInfo {
+interface ReleaseEntry {
   title: string;
-  href: string;
+  slug: string;
+  pubDate: string;
   description: string;
-  lastModified: string;
-}
-
-function extractFrontmatter(content: string): { title?: string; description?: string } {
-  const match = content.match(/^---\n([\s\S]*?)\n---/);
-  if (!match) return {};
-  const fm: Record<string, string> = {};
-  for (const line of match[1].split('\n')) {
-    const [key, ...rest] = line.split(':');
-    if (key && rest.length) {
-      fm[key.trim()] = rest.join(':').trim().replace(/^["']|["']$/g, '');
-    }
-  }
-  return fm;
-}
-
-function collectPages(items: any[], out: PageInfo[]) {
-  for (const item of items) {
-    if (item.href) {
-      const filePath = item.href.replace(/^\//, '') + '.mdx';
-      const fullPath = path.resolve('src/pages', filePath);
-      const indexPath = path.resolve('src/pages', item.href.replace(/^\//, ''), 'index.mdx');
-
-      let description = '';
-      let lastModified = new Date().toISOString();
-
-      for (const p of [fullPath, indexPath]) {
-        try {
-          if (fs.existsSync(p)) {
-            const content = fs.readFileSync(p, 'utf-8');
-            const fm = extractFrontmatter(content);
-            description = fm.description || '';
-            const stat = fs.statSync(p);
-            lastModified = stat.mtime.toISOString();
-            break;
-          }
-        } catch {}
-      }
-
-      out.push({
-        title: item.title,
-        href: item.href,
-        description,
-        lastModified,
-      });
-    }
-    if (item.items) collectPages(item.items, out);
-  }
 }
 
 function escapeXml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function parseReleaseNotes(): ReleaseEntry[] {
+  const filePath = path.resolve('src/pages/docs/release-notes.mdx');
+  if (!fs.existsSync(filePath)) return [];
+  const raw = fs.readFileSync(filePath, 'utf-8');
+  const sections = raw.split(/^##\s+/m).slice(1);
+  const entries: ReleaseEntry[] = [];
+
+  for (const section of sections) {
+    const lines = section.split('\n');
+    const heading = (lines[0] || '').trim();
+    const dateMatch = heading.match(/(\d{4}-\d{2}-\d{2})/);
+    if (!dateMatch) continue;
+    const isoDate = `${dateMatch[1]}T00:00:00.000Z`;
+    const slug = heading
+      .toLowerCase()
+      .replace(/[^a-z0-9\s-]/g, '')
+      .trim()
+      .replace(/\s+/g, '-');
+    const bullets = lines
+      .slice(1)
+      .filter((l) => /^\s*-\s+\*\*/.test(l))
+      .map((l) =>
+        l
+          .replace(/^\s*-\s+/, '')
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+          .replace(/\*\*/g, '')
+          .trim(),
+      );
+    const summary = bullets.slice(0, 4).join(' • ') || `Future AGI platform release notes for ${heading}.`;
+    entries.push({
+      title: `Future AGI Release Notes — ${heading}`,
+      slug,
+      pubDate: new Date(isoDate).toUTCString(),
+      description: summary,
+    });
+  }
+  return entries.slice(0, 50);
 }
 
 export const GET: APIRoute = () => {
-  const pages: PageInfo[] = [];
-  for (const tab of tabNavigation) {
-    for (const group of tab.groups) {
-      collectPages(group.items, pages);
-    }
-  }
-
-  // Sort by last modified (newest first)
-  pages.sort((a, b) => new Date(b.lastModified).getTime() - new Date(a.lastModified).getTime());
-
-  // Take top 50 for the feed
-  const feedPages = pages.slice(0, 50);
+  const entries = parseReleaseNotes();
+  const lastBuildDate = entries[0]?.pubDate ?? new Date('2026-12-13T00:00:00.000Z').toUTCString();
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
-    <title>Future AGI Documentation</title>
-    <description>Documentation for Future AGI — the AI lifecycle platform for building, evaluating, observing, and optimizing AI applications.</description>
-    <link>${SITE}</link>
+    <title>Future AGI Documentation Release Notes</title>
+    <description>Weekly release notes and platform updates for Future AGI.</description>
+    <link>${SITE}/docs/release-notes</link>
     <atom:link href="${SITE}/feed.xml" rel="self" type="application/rss+xml" />
     <language>en</language>
-    <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>
-${feedPages.map(p => `    <item>
-      <title>${escapeXml(p.title)}</title>
-      <link>${SITE}${p.href}</link>
-      <guid>${SITE}${p.href}</guid>
-      <description>${escapeXml(p.description)}</description>
-      <pubDate>${new Date(p.lastModified).toUTCString()}</pubDate>
+    <lastBuildDate>${lastBuildDate}</lastBuildDate>
+${entries.map((entry) => `    <item>
+      <title>${escapeXml(entry.title)}</title>
+      <link>${SITE}/docs/release-notes#${entry.slug}</link>
+      <guid isPermaLink="true">${SITE}/docs/release-notes#${entry.slug}</guid>
+      <description>${escapeXml(entry.description)}</description>
+      <pubDate>${entry.pubDate}</pubDate>
     </item>`).join('\n')}
   </channel>
 </rss>`;
