@@ -841,6 +841,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'Find, archive and restore skills', href: '/docs/skills/guides/manage-the-library' },
               { title: 'Agent contexts', href: '/docs/skills/guides/agent-contexts' },
               { title: 'Reviews', href: '/docs/skills/guides/reviews' },
+              { title: 'Label move webhooks', href: '/docs/skills/guides/label-move-webhooks' },
               { title: 'Workspace allowance', href: '/docs/skills/guides/workspace-allowance' },
               { title: 'Repository rollouts (Preview)', href: '/docs/skills/guides/repository-rollouts' },
               { title: 'Draft with AI (Preview)', href: '/docs/skills/guides/draft-with-ai' },
