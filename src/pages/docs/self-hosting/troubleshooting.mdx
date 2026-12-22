@@ -106,6 +106,15 @@ Standalone needs a writable `/data` volume that allows the container to set owne
 
 ---
 
+### The trace collector does not start after changing trajectory settings
+
+The collector refuses to start when `FI_TRAJECTORY_DEDUP_MODE` is anything other than `off`, when `FI_TRAJECTORY_DEDUP_PROJECTS` is set, or when `FI_COMPACT_SPAN_ATTRS` or `FI_BILL_DEDUPED_BYTES` is `true`.
+
+- **Compose:** remove those settings, or set `FI_TRAJECTORY_DEDUP_MODE=off`, then run `docker compose up -d`. Check `docker compose logs app` on Standalone or `docker compose logs fi-collector` on Distributed.
+- **Helm:** set `fiCollector.trajectory.dedupMode` back to `"off"`; the chart refuses any other value. If you also set `fiCollector.trajectory.canaryProjects` or `fiCollector.trajectory.billDedupedBytes: "true"`, remove those overrides before you retry the upgrade.
+
+---
+
 ### `FATAL: password authentication failed for user "futureagi"`
 `PG_PASSWORD` was changed after the Postgres volume was initialized. Postgres sets the password only on first boot.
 - Option 1: revert `PG_PASSWORD` to the original value
@@ -127,28 +136,19 @@ If you mean to change it, re-run with `--force`. ClickHouse and the dictionaries
 ## Code evals
 
 ### `code-executor` crashes with `clone: Operation not permitted`
-The host kernel or container platform blocks `privileged: true`, as on Fargate, Cloud Run and some Kubernetes policies. Only the nsjail `code-executor` needs it: always on Distributed, and on Standalone with the `sandbox` profile. Standalone without that profile runs Python code evals in the sandbox built into the `app` container and needs no privileged containers, so removing `sandbox` from `COMPOSE_PROFILES` is one fix. It costs JavaScript code evals, and the built-in sandbox isolates less: evals share the app's network, and unless the Docker host runs Linux 6.7 or later with Landlock enabled, they can connect to Postgres, ClickHouse and the Temporal dev server. Do it only where everyone who can write a code eval is trusted with the data: see [sandbox: isolated code evals](/docs/self-hosting/configuration/profiles#sandbox-isolated-code-evals). Otherwise run on a platform that allows privileged containers (EC2, GKE with privileged enabled, bare metal) or turn off code evaluation features. The rest of the stack runs either way.
+The host kernel or container runtime blocks unprivileged user namespaces, `NET_ADMIN`, or the seccomp/AppArmor profile required by nsjail (common on managed serverless container hosts like Fargate or Cloud Run, or Kubernetes `baseline`/`restricted` Pod Security namespaces). Both Standalone and Distributed run `code-executor` by default as a dedicated non-privileged container (`privileged: false`).
 
-On Helm the sandbox is off by default (`codeExecutor.enabled=false`), and custom code evals are refused until you turn it on, which needs nodes that allow privileged pods. `codeExecutor.localFallback=true` runs them inside the worker pods instead, next to the platform's secrets: set it only when everyone who can create evals is trusted.
-
----
-
-### JavaScript code evals fail with `JavaScript evals need Node.js`
-Standalone's built-in sandbox runs Python code evals only. Add the nsjail sandbox, which runs both and needs privileged containers:
-```bash
-echo "COMPOSE_PROFILES=sandbox" >> .env   # or add sandbox to an existing COMPOSE_PROFILES line
-docker compose up -d
-```
-The app then sends every code eval to it. Set the profile in `.env`, not only with `--profile`: the app reads `COMPOSE_PROFILES` from `.env` to make that switch.
+- On Linux hosts restricting user namespaces under AppArmor, load the profile (`sudo bash bin/lib/sandbox-profile.sh -y`) or set `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed` (or `unconfined`) in `.env` and run `docker compose up -d`.
+- On Kubernetes/Helm, `codeExecutor.enabled` defaults to `false`; enabling it requires a namespace Pod Security admission label that permits `NET_ADMIN` and custom seccomp/AppArmor (the pod still runs `privileged: false`). See [Helm profiles and values](/docs/self-hosting/configuration/profiles#helm).
 
 ---
 
 ### Code evals fail with `Code executor unavailable`
-The app or the workers cannot reach the code sandbox: its container is not running, or `CODE_EXECUTOR_URL` is wrong. Each code eval then returns this error instead of a score.
-- Standalone: the built-in sandbox runs inside `app` (`docker compose restart app`); with the `sandbox` profile it is `code-executor` (`docker compose up -d code-executor`).
-- Distributed: `docker compose up -d code-executor`, then `docker compose logs code-executor`.
+The app or the workers cannot reach the dedicated `code-executor` container (it is not running, `CODE_EXECUTOR_API_TOKEN` is missing/mismatched, or `CODE_EXECUTOR_URL` is wrong). Both Standalone and Distributed run Python and JavaScript (Node.js) code evals in `code-executor` by default:
+- Check status and logs: `docker compose up -d code-executor && docker compose logs code-executor`.
+- Verify `CODE_EXECUTOR_API_TOKEN` (32+ characters) is set in `.env` so `code-executor` does not answer `503 executor_token_unconfigured`.
 
-If your platform cannot run `code-executor` at all, Distributed can run code evals inside the worker container instead: set `CODE_EXECUTOR_LOCAL_FALLBACK=true` in `.env` and run `docker compose up -d`. Enable it only where everyone who can create or edit code evals is trusted. Standalone never falls back to running code evals in its API process.
+Custom code evals require the `code-executor` service (Compose) or `codeExecutor.enabled=true` (Helm); otherwise they fail with `Code executor unavailable`. Setting `CODE_EXECUTOR_LOCAL_FALLBACK=true` (or Helm `codeExecutor.localFallback=true`) has no effect — the runtime always refuses to execute eval code inside the app or worker container.
 
 ---
 
@@ -181,6 +181,13 @@ A browser on another machine also needs the other public URLs, object storage's 
 
 ### API calls fail with 502
 The API isn't healthy. Check `docker compose ps` and `docker compose logs app` (Distributed: `docker compose logs backend`).
+
+---
+
+### Deployments and Agents return `503 deployments_unavailable`
+On a self-hosted install with embedded Omega EE (host assertions enabled), admitting Deployments without configuring a dedicated deployment engine causes both `GET /omega/api/workspace/deployments` (`/dashboard/deployments`) and `GET /omega/api/workspace/agents` (`/dashboard/deployments/agents`) to return HTTP `503` with error code `deployments_unavailable`.
+
+Omega EE intentionally refuses to schedule user deployments on the control-plane host's own Docker daemon by default. Follow [Provision the dedicated Deployments engine](/docs/self-hosting/installation#provision-the-dedicated-deployments-engine-optional) to stand up an isolated mTLS Docker-in-Docker deploy host, point the same Omega EE instance that `OMEGA_REMOTE_BASE_URL` targets at it (`OMEGA_WORKSPACE_DEPLOY_ENGINE_ADDRESS`, `OMEGA_WORKSPACE_DEPLOY_PORT_RANGE`, `DOCKER_HOST`, `DOCKER_TLS_VERIFY=1`, `DOCKER_CERT_PATH`), verify issuer and host-events secret trust, and run `python manage.py omega_rollout allow deployments --org <org-uuid> --actor <operator-email> --reason "<operator-reason>"`. For single-host local development only (not production), you can explicitly opt in with `OMEGA_WORKSPACE_DEPLOY_ALLOW_LOCAL=1`.
 
 ---
 
