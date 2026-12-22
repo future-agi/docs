@@ -16,6 +16,7 @@ export const redirectMap: Record<string, string> = {
   '/docs/prototype/features/set-up-prototype': '/docs/evaluation/guides/running-evaluations',
   '/docs/prototype/features/evals': '/docs/evaluation/builtin',
   '/docs/prototype/features/choose-winner': '/docs/evaluation',
+  '/docs/leaderboards': '/docs/evaluation/guides/leaderboards',
   '/docs/cookbook/quickstart/prototype-llm-app': '/docs/cookbook/quickstart/experimentation-compare-prompts',
   // Error Feed revamp: Concepts/Features replaced by Concepts/Guides/Reference/Troubleshooting.
   // NOTE /docs/error-feed/features/sampling is linked from inside the product
