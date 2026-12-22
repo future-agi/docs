@@ -1168,6 +1168,7 @@ export const tabNavigation: NavTab[] = [
               { title: 'RAG Chatbot Trustworthiness', href: '/docs/cookbook/trustworthy-rag' },
               { title: 'Decrease RAG Hallucinations', href: '/docs/cookbook/decrease-hallucination' },
               { title: 'LangChain RAG Evaluation', href: '/docs/cookbook/rag-langchain' },
+              { title: 'Haystack RAG', href: '/docs/cookbook/haystack-rag' },
               { title: 'LlamaIndex PDF RAG Chatbot', href: '/docs/cookbook/llamaindex-pdf-rag' },
               { title: 'MongoDB Atlas RAG Chatbot', href: '/docs/cookbook/mongodb' },
               { title: 'Knowledge Base', href: '/docs/cookbook/quickstart/knowledge-base' },
