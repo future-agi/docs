@@ -15,6 +15,10 @@ import { isExcludedRoute } from './src/lib/excluded-routes.mjs';
 import { excludeRoutes } from './src/plugins/exclude-routes.mjs';
 import { flatHtmlRedirects } from './src/plugins/flat-html-redirects.mjs';
 import { isZeroWeightBodyRoute, routeFromPagesFile } from './src/lib/search-config.mjs';
+import { getModel } from './src/lib/reference/load.mjs';
+import { referenceSitemapRoutes } from './src/lib/reference/sitemap.mjs';
+import { hub } from './src/lib/hub/data';
+import { hubNoindexRoutes } from './src/lib/hub/sitemap.mjs';
 
 /**
  * GFM table alignment as an inline style, the way MDX's JSX output writes it.
@@ -122,11 +126,19 @@ function isPageFile(route) {
 
 const normalizeRoute = (p) => p.replace(/\/+$/, '') || '/';
 
-/** Sitemap URLs that are not pages to index: redirect stubs and unlisted pages. */
+/**
+ * Sitemap URLs that are not pages to index: redirect stubs, unlisted pages, the Hub's
+ * moved and removed entries, and /community (it forwards to Discord).
+ */
 const notInSitemap = new Set([
   ...Object.keys(redirectMap).map(normalizeRoute).filter((p) => !isPageFile(p)),
   ...[...unlistedRoutes()].map(normalizeRoute),
+  ...hubNoindexRoutes(hub.registry),
+  '/community',
 ]);
+
+/** The only reference URLs the sitemap lists: the home, each interface and each live package's main page. */
+const referenceInSitemap = referenceSitemapRoutes(getModel());
 
 // https://astro.build/config
 export default defineConfig({
@@ -155,11 +167,12 @@ export default defineConfig({
     mdx({ optimize: true, rehypePlugins: [rehypeTableAlignToStyle, rehypeHiddenLinks, rehypePagefindWeights] }),
     flatHtmlRedirects({ redirectMap, site: 'https://docs.futureagi.com', isExcludedRoute }),
     sitemap({
-      // /reference/-/… are fragments the reference pages load (widgets, nav), not pages.
-      // Reference listing pages 2..N (…/-/all/2, …/-/<topic>/2, <module>/-/2) are noindex.
+      // Reference: only the main pages (see referenceSitemapRoutes). Module, listing and
+      // symbol pages stay on the site but are not listed, and retired packages not at all.
       filter: (page) => {
         const p = new URL(page).pathname.replace(/\/+$/, '') || '/';
-        return !isHiddenRoute(p) && !notInSitemap.has(p) && !p.startsWith('/reference/-/') && !(p.startsWith('/reference/') && /\/-\/(?:[^/]+\/)?\d+$/.test(p));
+        if (p === '/reference' || p.startsWith('/reference/')) return referenceInSitemap.has(p) && !isHiddenRoute(p);
+        return !isHiddenRoute(p) && !notInSitemap.has(p);
       },
     }),
   ],

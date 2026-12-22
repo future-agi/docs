@@ -2102,8 +2102,29 @@ function normalizeProseSegment(segment) {
 const TITLE_NOTES = {
   'cookbook/77-dreaming-rollback': [
     ['Living memory dreaming and O(1) rollback', 'Omega Memory dreaming and O(1) rollback']
-  ]
+  ],
+  // Pages that share a title with another page get one of their own.
+  'concepts/self-improvement': [[/^Self-improvement$/, 'Self-improvement loop']],
+  'production/self-improvement': [[/^Self-improvement$/, 'Self-improvement in production']],
+  'integrations/channels/slack': [[/^Slack$/, 'Slack channel']],
+  'integrations/tools/slack': [[/^Slack$/, 'Slack tools']]
 };
+
+/**
+ * Search-result descriptions for pages whose own lead is too short for one or gets cut
+ * mid-sentence. Each stays within 120-160 characters and says only what the page says.
+ */
+const META_DESCRIPTION_NOTES = {
+  'concepts/self-improvement': "Self-improvement is Omega's loop for proposing agent changes from recorded evidence: runs and evals produce learning items, and a gate checks held-out results.",
+  'production/self-improvement': "Gate an agent's changes on its own evidence: runs become reviewed learning items, and spec changes apply only when they win on held-out tasks.",
+  'integrations/channels/slack': "Put an Omega agent in Slack through the Events API: the gateway checks Slack's request signature, runs the agent and posts the reply with your bot token.",
+  'integrations/tools/slack': 'Give an agent Slack tools with createSlackTools: read channels, threads, users and search, and post messages, replies and reactions after approval.'
+};
+
+/** A page's search-result description when the site sets one, else null. */
+export function metaDescriptionNote(slug) {
+  return META_DESCRIPTION_NOTES[slug] ?? null;
+}
 
 export function normalizeFrontmatterTitle(text, slug) {
   let out = String(text);
