@@ -8,9 +8,13 @@ export default function PageFeedback({ pagePath }: { pagePath: string }) {
   const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
-    const saved = localStorage.getItem(storageKey);
-    if (saved === 'helpful' || saved === 'not-helpful') {
-      setState(saved);
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved === 'helpful' || saved === 'not-helpful') {
+        setState(saved);
+      }
+    } catch {
+      // Storage may be unavailable in restricted browsing contexts.
     }
   }, [storageKey]);
 
@@ -30,7 +34,11 @@ export default function PageFeedback({ pagePath }: { pagePath: string }) {
   function handleVote(helpful: boolean) {
     const value = helpful ? 'helpful' : 'not-helpful';
     setState(value);
-    localStorage.setItem(storageKey, value);
+    try {
+      localStorage.setItem(storageKey, value);
+    } catch {
+      // Ignore storage quota or privacy restrictions.
+    }
     setShowTextarea(true);
     trackEvent('docs_page_feedback', { page: pagePath, helpful });
   }

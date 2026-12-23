@@ -602,4 +602,16 @@ export const redirectMap: Record<string, string> = {
   '/docs/tracing/concepts/otel': '/docs/observe/reference/otlp-ingestion',
   '/docs/tracing/concepts/spans': '/docs/observe/concepts/spans',
   '/docs/tracing/concepts/traceai': '/docs/observe/concepts/traceai',
+
+  // UI-linked product, gateway, skills, and SDK migration aliases
+  '/docs/gateway': '/docs/command-center',
+  '/docs/skills/campaigns': '/docs/skills/guides/repository-rollouts',
+  '/docs/skills/migration': '/docs/skills/guides/import-skills',
+  '/docs/skills/reviewed-releases': '/docs/skills/guides/reviews',
+  '/docs/skills/rollout-recovery': '/docs/skills/guides/repository-rollouts',
+  '/docs/sdk/migrate/python': '/docs/sdk',
+  '/docs/sdk/migrate/python-modules': '/docs/sdk/reference',
+  '/docs/sdk/migrate/typescript-modules': '/docs/sdk',
+  '/docs/sdk/migrate/gateway': '/docs/sdk/reference/gateway-client',
+  '/docs/sdk/agent-learning-kit': '/docs/sdk/agent-learning-kit/cli',
 };
