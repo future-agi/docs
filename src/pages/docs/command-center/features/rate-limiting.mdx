@@ -273,6 +273,60 @@ When a hard budget blocks a billable request, the gateway returns HTTP `429` wit
 }
 ```
 
+### Requests in flight
+
+A hard organization budget counts the requests in flight, not only the ones that have finished. Each request holds an estimate of its cost until its real cost is known. The estimate uses your organization's custom price when you set one.
+
+| Request | What it holds |
+|---|---|
+| Chat, completions, Messages, Responses, Gemini | Its prompt, plus its output token limit up to 4,096 tokens |
+| Embeddings, images, speech, rerank | The cost of its input at the model's price |
+| Transcription, translation, OCR, or a text request to OpenRouter, Perplexity or xAI for a model without a price | $0.10 (`budgets.default_hold_usd` in a self-hosted `config.yaml`) |
+
+- If the requests in flight leave no room for one more, the gateway returns `429` with `"code": "budget_throttled"` and a `Retry-After` header. The budget is not spent. Retry after the wait.
+- A request that runs alone is accepted while the budget has money left, even if its estimate is more than what remains.
+- Before a fallback is sent, the hold is raised to what the fallback can cost. If there is no room for it, the fallback is skipped and you get the error of the provider before it. The request log shows the skipped attempt as `skipped_budget`.
+
+Spend can pass a hard limit by the cost of one request that runs alone. It can also pass it by what each parallel request costs above its hold. For example, without [strict budget checks](#strict-budget-checks) a chat request holds at most 4,096 output tokens, so many parallel requests with a larger output limit can pass the budget together.
+
+The hold prices the whole prompt at the normal input rate. A request that writes to the provider's prompt cache costs more than that, so it can pass the limit by the difference: for Claude, a quarter of the input price, or the full input price for the one-hour cache. The real cost is booked when the request ends.
+
+Content that a request only names counts almost nothing in the hold, because the gateway cannot read its size before the call. Examples are `previous_response_id`, a conversation, a file ID, and a video link.
+
+A Responses request with `background: true` on your organization's own provider key is recorded without a cost, so a budget does not count it.
+
+### Models with no price
+
+If the gateway has no price for a model, it cannot count the model's cost. By default the request is accepted, adds $0 to the budget, and is recorded with `cost_source: "unpriced"`. An exhausted budget still refuses it.
+
+If the gateway had a price before it sent the request, but the answer is recorded without a cost, the budget counts the estimate made before the request. The request is still recorded as `unpriced`. A request paid with Future AGI credits adds $0 in this case, because the credits charge nothing for it. The estimate includes the output limit of the request up to 4,096 tokens, or the full limit with [strict budget checks](#strict-budget-checks), so a short answer is counted too high. An example is a text request to `gemini-3.1-pro-preview` on Vertex AI.
+
+To count these requests, [set a price for the model](/docs/command-center/features/cost-tracking#custom-model-pricing). A price of `0` is a price: the request is free and is not marked as unpriced.
+
+OpenRouter, Perplexity and xAI state the cost in their response, so a text request to one of them for a model without a price holds $0.10. This applies when the gateway calls the provider at its own address and `ignore_provider_cost` is not set. An embedding or image request without a price holds nothing. When any other provider states a cost for a model without a price, that cost is counted after the request ends, but the request holds nothing while it runs. Requests at the same time can pass the limit by their cost. To hold them, set your own price for the model.
+
+### Strict budget checks
+
+Strict budget checks are off by default. To refuse requests that may not fit in the budget, set `admission_estimate` to `true` in your organization's `budgets` config:
+
+```json
+{
+  "budgets": {
+    "enabled": true,
+    "org_limit": 500.0,
+    "hard_limit": true,
+    "admission_estimate": true
+  }
+}
+```
+
+This applies to chat, completions, Messages, Responses and Gemini requests:
+
+- The hold counts the request's full output token limit, not only the first 4,096 tokens.
+- A request that sets no output limit is counted with 4,096 output tokens, or the model's maximum if that is lower. The answer can be longer than that. Set an output limit, such as `max_tokens`, when the check must bound the cost of the answer.
+- A request that can cost more than what remains is refused, even when it runs alone.
+- A request whose cost the gateway cannot estimate, such as one to a model with no price, returns `400` with `"code": "budget_unenforceable"`. This includes a model with no price on OpenRouter, Perplexity or xAI.
+
 ---
 
 ## Managed key credits
