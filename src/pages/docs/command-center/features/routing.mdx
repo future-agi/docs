@@ -451,6 +451,76 @@ A lock on a `byok` key is served with the organization's own credentials for the
 
 ---
 
+## Organization rules: provider lock and data policy
+
+These organization settings decide which providers may get your requests. A request that they refuse is not sent to the provider and costs nothing.
+
+### Provider lock (`routing.provider_lock`)
+
+The lock works only when `enabled` is `true`. Both lists take provider names and patterns such as `azure-*`.
+
+| Field | What it does |
+| --- | --- |
+| `allowed_providers` | Only these providers may serve a request. An empty list allows every provider. |
+| `deny_providers` | These providers never serve a request. This list wins over `allowed_providers`. |
+
+### Data policy (`routing.data_policy`)
+
+| Field | What it does | What a provider on your own key needs |
+| --- | --- | --- |
+| `zdr` | Requires zero data retention. | `zdr_attested: true` in its settings |
+| `data_collection: "deny"` | Refuses providers that may collect data. | `zdr_attested: true` in its settings |
+| `allowed_regions` | Requires a data region from the list. `eu` also allows `eu-west-1`. | `data_region` in its settings. For AWS Bedrock, `aws_region` is used when `data_region` is empty. |
+| `block_preview_in_envs` | Refuses preview models in the named environments. | Nothing |
+
+`zdr_attested` is your own statement about your contract with the provider. The gateway does not verify it.
+
+### Where the rules hold
+
+| Endpoints | Provider lock | `zdr`, `data_collection`, `allowed_regions` | `block_preview_in_envs` |
+| --- | --- | --- | --- |
+| Chat completions | Yes | Yes | Yes |
+| Embeddings, rerank | Yes | Yes | Yes |
+| Messages and its token count | Yes | Yes | No |
+| Responses, completions | Yes | Yes | No |
+| Image generation, speech, transcription, translation | Yes | Yes | No |
+| OCR, search | Yes | Yes | No |
+| Gemini routes (`/v1beta/models/…`) | Yes | Yes | No |
+| MCP tool search (its embedding call) | Yes | Yes | No |
+| Assistants, threads, vector stores | Yes, except delete and cancel | Yes, except delete and cancel | No |
+| `/v1/decisions`, `/v1/systemone` | Yes | Yes | No |
+| Speech WebSocket routes (Deepgram, Cartesia) | Yes | Yes | No |
+| Videos | Yes, when you submit the job | Yes, when you submit the job | No |
+| The copy of a chat request that a mirror sends | Yes | Yes | Yes |
+
+The rules also hold on each provider that a failover or a model fallback tries, and on the failover of a scheduled chat job. An asynchronous chat job is checked when you submit it. In the shared store it is checked again when it runs.
+
+Some endpoints need more detail:
+
+- **Assistants, threads, vector stores:** the rules also hold on a list and a read. A delete and the cancel of a run still pass, so you can remove your data after you set the rule. Note the ids first, because the list is refused.
+- **Speech WebSocket routes:** you get the refusal before the WebSocket opens. If you have more than one provider for the vendor, the next allowed one serves the session.
+- **Videos:** a job keeps the provider it was accepted for. A rule that you set later does not stop it. Status, cancel and delete keep working. Video jobs run on the operator's account. If you use `zdr`, `data_collection` or `allowed_regions` and have no settings for the video provider, a submit is refused.
+- **Mirrors:** a refused copy is skipped. Your request is answered as usual.
+
+### What you get when a request is refused
+
+HTTP 403 with the code `model_not_permitted`. `metadata.reason` names the rule:
+
+| Reason | Rule |
+| --- | --- |
+| `org_provider_denied` | Provider lock |
+| `data_policy_zdr` | `zdr` |
+| `data_policy_collection` | `data_collection` |
+| `region_not_allowed` | `allowed_regions` |
+| `region_unpinnable_on_aggregator` | `allowed_regions`, for a Future AGI model that cannot be held to a region |
+| `preview_blocked_in_env` | `block_preview_in_envs` |
+
+The Gemini routes answer in Google's format: status `PERMISSION_DENIED`, with the rule in `error.details[0].metadata.reason`. Messages answers with a `permission_error`; the message gives the reason.
+
+The gateway checks the provider that routing picks first. If the rules refuse it, you get the 403, even when another of your providers lists the model. Remove the model from the providers that the lock denies, so that routing picks an allowed one.
+
+In a failover after that, a refused provider is passed over and does not use one of `max_attempts`. If the rules refuse every provider of the model, you get the 403. If an allowed provider is only down for now, you get a 503 and can try again.
+
 ## Adaptive strategy details
 
 The adaptive strategy learns from real traffic and adjusts weights over time:
