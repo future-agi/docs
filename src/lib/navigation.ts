@@ -135,6 +135,9 @@ export const tabNavigation: NavTab[] = [
                   { title: 'Overview', href: '/docs/agent-playground/guides/build-workflow' },
                   { title: 'Configure an LLM Prompt node', href: '/docs/agent-playground/guides/build-workflow/configure-an-llm-prompt-node' },
                   { title: 'Configure an Agent node', href: '/docs/agent-playground/guides/build-workflow/configure-an-agent-node' },
+                  { title: 'Configure an If/Else node', href: '/docs/agent-playground/guides/build-workflow/configure-an-if-else-node' },
+                  { title: 'Configure a Code Execution node', href: '/docs/agent-playground/guides/build-workflow/configure-a-code-execution-node' },
+                  { title: 'Configure an Evaluation node', href: '/docs/agent-playground/guides/build-workflow/configure-an-evaluation-node' },
                   { title: 'Set input variables', href: '/docs/agent-playground/guides/build-workflow/set-input-variables' },
                 ]
               },
