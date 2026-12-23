@@ -171,6 +171,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
         icon: 'server',
         items: [
           { title: 'Overview', href: '/docs/product' },
+          { title: 'Omega Managed Harness', href: '/docs/product/managed-harness' },
           { title: 'Omega Console', href: '/docs/product/console' },
           {
             title: 'Console Guides',
