@@ -2105,6 +2105,41 @@ const TITLE_NOTES = {
   ]
 };
 
+/**
+ * Titles for pages that share a title with another page. They set the page's own title
+ * (heading, browser tab, search) only: the sidebar keeps Omega's short label, which its
+ * section already qualifies.
+ */
+const PAGE_TITLE_NOTES = {
+  'concepts/self-improvement': [[/^Self-improvement$/, 'Self-improvement loop']],
+  'production/self-improvement': [[/^Self-improvement$/, 'Self-improvement in production']],
+  'integrations/channels/slack': [[/^Slack$/, 'Slack channel']],
+  'integrations/tools/slack': [[/^Slack$/, 'Slack tools']]
+};
+
+/** A page's frontmatter title: the shared title notes, then the page-only ones. */
+export function pageTitle(text, slug) {
+  let out = normalizeFrontmatterTitle(text, slug);
+  for (const [from, to] of PAGE_TITLE_NOTES[slug] ?? []) out = out.replace(from, to);
+  return out;
+}
+
+/**
+ * Search-result descriptions for pages whose own lead is too short for one or gets cut
+ * mid-sentence. Each stays within 120-160 characters and says only what the page says.
+ */
+const META_DESCRIPTION_NOTES = {
+  'concepts/self-improvement': "Self-improvement is Omega's loop for proposing agent changes from recorded evidence: runs and evals produce learning items, and a gate checks held-out results.",
+  'production/self-improvement': "Gate an agent's changes on its own evidence: runs become reviewed learning items, and spec changes apply only when they win on held-out tasks.",
+  'integrations/channels/slack': "Put an Omega agent in Slack through the Events API: the gateway checks Slack's request signature, runs the agent and posts the reply with your bot token.",
+  'integrations/tools/slack': 'Give an agent Slack tools with createSlackTools: read channels, threads, users and search, and post messages, replies and reactions after approval.'
+};
+
+/** A page's search-result description when the site sets one, else null. */
+export function metaDescriptionNote(slug) {
+  return META_DESCRIPTION_NOTES[slug] ?? null;
+}
+
 export function normalizeFrontmatterTitle(text, slug) {
   let out = String(text);
   for (const [from, to] of TITLE_NOTES[slug] ?? []) out = out.replace(from, to);
