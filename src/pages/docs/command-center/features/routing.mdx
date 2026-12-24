@@ -22,7 +22,7 @@ Agent Command Center's routing layer distributes requests across multiple provid
 
 | Term | Definition |
 |------|-----------|
-| **Failover** | Automatic rerouting of requests to a backup provider when the primary provider fails or returns errors (429, 5xx) |
+| **Failover** | Automatic rerouting of requests to a backup provider when the primary provider fails or returns errors (401 to 404, 429, 5xx) |
 | **Retries** | Repeated attempts to send a request after a failure, using exponential backoff to avoid overwhelming the provider |
 | **Circuit breaking** | A protection mechanism that stops sending requests to a failing provider entirely, then gradually tests recovery before resuming full traffic |
 | **Timeouts** | Maximum duration Agent Command Center waits for a provider response before treating the request as failed |
@@ -38,7 +38,7 @@ These keys go inside a routing policy's `config`. Durations are strings such as 
 |-----------|------|-------------|
 | `enabled` | boolean | Turn failover on or off |
 | `max_attempts` | integer | Maximum number of providers to try |
-| `on_status_codes` | integer[] | Provider status codes that trigger failover (e.g., 429, 500, 502, 503, 504) |
+| `on_status_codes` | integer[] | Provider status codes that trigger failover. Default: 401, 402, 403, 404, 429, 500, 502, 503, 504. A list you set replaces the default |
 | `on_timeout` | boolean | Also fail over when a provider times out |
 | `per_attempt_timeout` | duration | Time limit for each attempt |
 
@@ -127,6 +127,10 @@ An automatic push skips an older policy whose configuration is no longer valid. 
 ## Failover
 
 Failover moves a request to another provider when the current one returns one of the listed status codes or, with `on_timeout`, times out. It skips any provider the API key or its role is not permitted to use.
+
+Without `on_status_codes`, failover acts on 401, 402, 403, 404, 429, 500, 502, 503 and 504. A 401 to 404 means that the provider refused the key, the credit, the access or the model, so another provider or model can still answer. A 400 means that the request itself is invalid, so it does not trigger failover.
+
+A 401 to 404 from the gateway itself, such as a policy refusal, never triggers failover. A provider's 403 for content moderation does not either, when the gateway can recognize it: by the provider's error code or message, or by the moderation details in OpenRouter's `error.metadata`.
 
 ```json
 {
@@ -354,7 +358,7 @@ routing:
       - gemini-2.0-pro
 ```
 
-If a `gpt-4o` error triggers failover, Agent Command Center considers `claude-sonnet-4-6` first, then `gemini-2.0-pro`. It skips models and providers the request does not have permission to use, and skips a model if its spending has reached an applicable hard budget limit for that model. If it skips every fallback, it returns the original `gpt-4o` error.
+If a `gpt-4o` error triggers failover, Agent Command Center considers `claude-sonnet-4-6` first, then `gemini-2.0-pro`. The same status codes apply. A switch to another model can change the cost of the request. It skips models and providers the request does not have permission to use, and skips a model if its spending has reached an applicable hard budget limit for that model. If it skips every fallback, it returns the original `gpt-4o` error.
 
 For a chat completion, the chain also applies when the gateway looks the requested model up among its own `config.yaml` providers, as it can for an `internal` key, and none of them resolves it. A key that can use only its organization's providers does not take that path. Its request can still try the chain when the organization provider that serves the model cannot be set up and that failure is a 5xx error, such as 502 `provider_unavailable`. If no eligible fallback resolves, the request returns that error before any call to a provider. A model the key cannot use, an organization provider the gateway refuses to call for a 4xx reason such as a blocked base URL or a configuration error, and a provider lock from a key served by the gateway's own providers that names a provider that does not know the model all end the request without trying a fallback.
 
@@ -450,6 +454,82 @@ If `allowed_providers` is empty, all providers are allowed (except those in `den
 A lock on a `byok` key is served with the organization's own credentials for the locked provider, never by an ordinary provider in the gateway's `config.yaml`. On a gateway with providers marked `managed: true`, an organization that has opted in to managed models and has not added its own credentials for such a provider can have an eligible model served by it, billed to the organization's managed credits. On such a gateway, any other lock the key may not use is refused with the model or permission error for that key. On a gateway with no `managed: true` providers, a lock to a provider the organization has not added fails with 403 `provider_lock_not_allowed` and the message `Provider lock target "<provider>" is not configured for this organization.`, and a `managed` key may also be served by a `config.yaml` provider under an accepted lock, paid from the key's credits.
 
 ---
+
+## Organization rules: provider lock and data policy
+
+These organization settings decide which providers may get your requests. A request that they refuse is not sent to the provider and costs nothing.
+
+### Provider lock (`routing.provider_lock`)
+
+The lock works only when `enabled` is `true`. Both lists take provider names and patterns such as `azure-*`.
+
+| Field | What it does |
+| --- | --- |
+| `allowed_providers` | Only these providers may serve a request. An empty list allows every provider. |
+| `deny_providers` | These providers never serve a request. This list wins over `allowed_providers`. |
+
+### Data policy (`routing.data_policy`)
+
+| Field | What it does | What a provider on your own key needs |
+| --- | --- | --- |
+| `zdr` | Requires zero data retention. | `zdr_attested: true` in its settings |
+| `data_collection: "deny"` | Refuses providers that may collect data. | `zdr_attested: true` in its settings |
+| `allowed_regions` | Requires a data region from the list. `eu` also allows `eu-west-1`. | `data_region` in its settings. For AWS Bedrock, `aws_region` is used when `data_region` is empty. |
+| `block_preview_in_envs` | Refuses preview models in the named environments. | Nothing |
+
+`zdr_attested` is your own statement about your contract with the provider. The gateway does not verify it.
+
+### Where the rules hold
+
+| Endpoints | Provider lock | `zdr`, `data_collection`, `allowed_regions` | `block_preview_in_envs` |
+| --- | --- | --- | --- |
+| Chat completions | Yes | Yes | Yes |
+| Embeddings, rerank | Yes | Yes | Yes |
+| Messages and its token count | Yes | Yes | No |
+| Responses, completions | Yes | Yes | No |
+| Image generation, speech, transcription, translation | Yes | Yes | No |
+| OCR, search | Yes | Yes | No |
+| Gemini routes (`/v1beta/models/…`) | Yes | Yes | No |
+| MCP tool search (its embedding call) | Yes | Yes | No |
+| Assistants, threads, vector stores | Yes, except delete and cancel | Yes, except delete and cancel | No |
+| `/v1/decisions`, `/v1/systemone` | Yes | Yes | No |
+| Speech WebSocket routes (Deepgram, Cartesia) | Yes | Yes | No |
+| Videos | Yes, when you submit the job | Yes, when you submit the job | No |
+| The copy of a chat request that a mirror sends | Yes | Yes | Yes |
+
+The rules also hold on each provider that a failover or a model fallback tries, and on the failover of a scheduled chat job. An asynchronous chat job is checked when you submit it. In the shared store it is checked again when it runs.
+
+Some endpoints need more detail:
+
+- **Assistants, threads, vector stores:** the rules also hold on a list and a read. A delete and the cancel of a run still pass, so you can remove your data after you set the rule. Note the ids first, because the list is refused.
+- **Speech WebSocket routes:** you get the refusal before the WebSocket opens. If you have more than one provider for the vendor, the next allowed one serves the session.
+- **Videos:** a job keeps the provider it was accepted for. A rule that you set later does not stop it. Status, cancel and delete keep working. Video jobs run on the operator's account. If you use `zdr`, `data_collection` or `allowed_regions` and have no settings for the video provider, a submit is refused.
+- **Mirrors:** a refused copy is skipped. Your request is answered as usual.
+
+### What you get when a request is refused
+
+HTTP 403 with the code `model_not_permitted`. `metadata.reason` names the rule:
+
+| Reason | Rule |
+| --- | --- |
+| `org_provider_denied` | Provider lock |
+| `data_policy_zdr` | `zdr` |
+| `data_policy_collection` | `data_collection` |
+| `region_not_allowed` | `allowed_regions` |
+| `region_unpinnable_on_aggregator` | `allowed_regions`, for a Future AGI model that cannot be held to a region |
+| `preview_blocked_in_env` | `block_preview_in_envs` |
+
+The Gemini routes answer in Google's format: status `PERMISSION_DENIED`, with the rule in `error.details[0].metadata.reason`. Messages answers with a `permission_error`; the message gives the reason.
+
+When more than one of your providers lists the model, the gateway sends the call to one that the rules allow. You get the 403 when:
+
+- the rules refuse every provider of yours that lists the model
+- your request names a refused provider, in a header or as `<provider>/<model>`
+- a routing rule sends the request to one named provider, and the rules refuse it
+
+A call on your own provider key never moves to Future AGI credits because of a rule.
+
+In a failover, a refused provider is passed over and does not use one of `max_attempts`. If an allowed provider is only down for now, you get a 503 and can try again.
 
 ## Adaptive strategy details
 
