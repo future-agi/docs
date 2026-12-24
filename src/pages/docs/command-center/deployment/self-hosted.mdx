@@ -254,8 +254,8 @@ Keys with `key_type: "internal"` can use the providers in `config.yaml`. On a ga
 | `server.idle_timeout` | `120s` | Idle connection timeout |
 | `server.shutdown_timeout` | `30s` | How long shutdown waits for in-flight requests (`AGENTCC_SHUTDOWN_TIMEOUT`). See [Graceful shutdown](#graceful-shutdown) |
 | `server.max_request_body_size` | `52428800` | Max request body (50MB). `config.example.yaml` and the Future AGI Helm chart set it to `10485760` (10MB). |
-| `server.max_in_flight_body_bytes` | from the gateway's memory | Bytes that the request bodies in progress may take together on this instance. `0` turns this limit off. Also `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES`. See [Request bodies in memory](#request-bodies-in-memory). |
-| `server.max_org_in_flight_body_bytes` | a quarter@@B@@ of the default above | Bytes that one organization can still get while others fill that limit. `0` turns this share off. Also `AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES`. See [Request bodies in memory](#request-bodies-in-memory). |
+| `server.max_in_flight_body_bytes` | from the gateway's memory | Bytes that the request bodies in progress may take together on this instance. `0` turns this limit off, and the one for organizations with it unless you set that one. Also `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES`. See [Request bodies in memory](#request-bodies-in-memory). |
+| `server.max_org_in_flight_body_bytes` | a quarter of `server.max_in_flight_body_bytes` | Bytes that one organization can still get while others fill that limit. `0` turns this share off. Also `AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES`. See [Request bodies in memory](#request-bodies-in-memory). |
 | `server.max_header_bytes` | `1048576` | Max request header size (1MB) |
 | `server.max_in_flight` | `max(GOMAXPROCS * 64, 512)` | Maximum concurrent data-plane requests on this instance. Set `0` or less to disable the limit. Excess requests receive `503` `server_overloaded` with `Retry-After: 1` before API-key authentication and quota checks. `/healthz`, `/readyz`, `/livez`, `/-/` control-plane routes, and long-lived GET session streams (speech vendor WebSocket relays and MCP SSE streams) bypass this limit. |
 | `server.default_request_timeout` | `60s` | Timeout for a model request that sends no timeout header and has no per-model timeout. It does not apply to connector trigger callbacks or, with MCP enabled, to the MCP endpoint. Also `AGENTCC_DEFAULT_REQUEST_TIMEOUT`. See [Request timeouts](#request-timeouts). |
@@ -280,25 +280,26 @@ Many large requests at the same time, such as long prompts or inline images, can
 the gateway limits how many bytes of request bodies are in progress together. A body counts from the moment the
 gateway accepts the request until it has answered.
 
-- **Small requests do not count and do not wait.** A body is small up to 1/2048@@B@@ of the limit, about 250 KB@@B@@ in a 4 GiB container.
-- **A large request that does not fit waits** up to 30 seconds@@B@@ for others to finish. Then it gets `503` `server_overloaded` with `Retry-After: 1`.
-- **At most 128@@B@@ requests wait.** The next ones get the `503` at once. A waiting request also holds a place in `server.max_in_flight`.
+- **Small requests do not count and do not wait.** A body is small up to 1/2048 of the limit, about 220 KB in a 4 GiB container.
+- **A large request that does not fit waits** up to 30 seconds for others to finish. Then it gets `503` `server_overloaded` with `Retry-After: 1`. A batch item waits until its own deadline instead.
+- **At most 128 requests wait**: one for each MiB of the limit, and no more than a quarter of `server.max_in_flight`. One organization gets at most half of these places. The next requests get the `503` at once. A waiting request also holds a place in `server.max_in_flight`.
 - **A body larger than the whole limit** can still run, when no other large body is in progress. `server.max_request_body_size` decides how large one body may be.
-- **One organization can use the whole limit.** While the limit is full, a quarter@@B@@ more is open to organizations that hold less than their share, `server.max_org_in_flight_body_bytes`. The platform key from `AGENTCC_INTERNAL_API_KEY` has a larger share, half@@B@@ of the limit.
+- **One organization can use the whole limit.** While the limit is full, a quarter more is open to organizations that hold less than their share, `server.max_org_in_flight_body_bytes`. The platform key from `AGENTCC_INTERNAL_API_KEY` has a larger share, half of the limit.
 
-The default follows the gateway's memory. These are the values for a container with this memory limit and no `GOMEMLIMIT`:
+The default follows the gateway's memory:
 
-| Container memory | Limit | More for other organizations | Limit with the exact cache in memory | More for other organizations |
-|---|---|---|---|---|
-| 2 GiB | 224 MiB@@B@@ | 56 MiB@@B@@ | 158 MiB@@B@@ | 40 MiB@@B@@ |
-| 4 GiB | 485 MiB@@B@@ | 121 MiB@@B@@ | 354 MiB@@B@@ | 89 MiB@@B@@ |
-| 8 GiB | 1,010 MiB@@B@@ | 252 MiB@@B@@ | 748 MiB@@B@@ | 187 MiB@@B@@ |
+| Gateway | Limit | More for other organizations | Both, with the exact cache in memory |
+|---|---|---|---|
+| 512 MiB container@@B@@ | 24 MiB | 6 MiB | 16 + 4 MiB |
+| `GOMEMLIMIT=768MiB`, as in the Future AGI Helm chart | 75 MiB | 19 MiB | 48 + 12 MiB |
+| 2 GiB container | 200 MiB | 50 MiB | 141 + 35 MiB |
+| 4 GiB container | 434 MiB | 108 MiB | 317 + 79 MiB |
+| 8 GiB container | 902 MiB | 225 MiB | 668 + 167 MiB |
 
-The default is (Go memory limit - 240 MiB@@B@@ - memory of the response caches) / 6.25@@B@@, and at least 16 MiB@@B@@.
-The Go memory limit is `GOMEMLIMIT`. If that is not set, it is 80% of the container's memory, or of the machine's
-memory when the container has no limit. With `GOMEMLIMIT=768MiB`, as in the Future AGI Helm chart, the default is
-84 MiB@@B@@ and 21 MiB@@B@@ more. Only response caches with the `memory` backend are subtracted. With `GOMEMLIMIT=off`,
-or in a container under 320 MiB, there is no limit unless you set one.
+The default is (Go memory limit - 240 MiB - memory of the response caches) / 7, and at least 16 MiB. The Go memory
+limit is `GOMEMLIMIT`. If that is not set, it is 80% of the container's memory, or of the machine's memory when the
+container has no limit. Only response caches with the `memory` backend are subtracted. With `GOMEMLIMIT=off`, or in a
+container under 320 MiB, there is no limit unless you set one.
 
 **To change it**, give the gateway more memory first, and raise `GOMEMLIMIT` too if you set it. The default then
 follows. If you raise only `server.max_in_flight_body_bytes`, the gateway can run out of memory and restart. The
@@ -308,13 +309,13 @@ gateway reads both settings at start.
 
 | Setting at `0` | Effect |
 |---|---|
+| `server.max_in_flight_body_bytes` | No limit. Many large requests at once can use up the gateway's memory. If you set `server.max_org_in_flight_body_bytes` yourself, it stays on as a fixed limit for each organization |
 | `server.max_org_in_flight_body_bytes` | No share for other organizations. While one organization fills the limit, the large requests of all others wait and can get the `503` |
-| `server.max_in_flight_body_bytes` | No limit for the instance. `server.max_org_in_flight_body_bytes` stays on, as a fixed limit for each organization |
-| both | No limit. Many large requests at once can use up the gateway's memory |
 
-The wait counts toward `server.max_request_timeout` and toward a timeout header on the request. A request with a
-timeout header shorter than 30 seconds@@B@@ waits only that long. The timeouts for a model and for the gateway
-(`server.default_request_timeout`) start after the wait.
+**The wait and the timeouts:** the timeouts for a model and for the gateway (`server.default_request_timeout`) start
+after the wait, so a large request can take up to 30 seconds longer than they say. `server.max_request_timeout` and a
+timeout header on the request include the wait. If one of them ends during the wait, the request gets `408`
+`request_timeout`. After the wait, the body has the full `server.read_timeout` to arrive.
 
 ### Request timeouts
 
