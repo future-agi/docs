@@ -1031,6 +1031,16 @@ export const tabNavigation: NavTab[] = [
           },
         ]
       },
+      {
+        group: 'Omega Swarm',
+        icon: 'layers',
+        items: [
+          { title: 'Overview & Quickstart', href: '/docs/omega-swarm' },
+          { title: '35-Tool MCP Control', href: '/docs/omega-swarm/mcp-control' },
+          { title: 'Compute Mesh & 7 Inventions', href: '/docs/omega-swarm/compute-and-inventions' },
+          { title: 'Dual-Arch CI Benchmarks', href: '/docs/omega-swarm/benchmarks' },
+        ]
+      },
     ]
   },
   {
