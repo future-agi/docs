@@ -254,6 +254,8 @@ Keys with `key_type: "internal"` can use the providers in `config.yaml`. On a ga
 | `server.idle_timeout` | `120s` | Idle connection timeout |
 | `server.shutdown_timeout` | `30s` | How long shutdown waits for in-flight requests (`AGENTCC_SHUTDOWN_TIMEOUT`). See [Graceful shutdown](#graceful-shutdown) |
 | `server.max_request_body_size` | `52428800` | Max request body (50MB). `config.example.yaml` and the Future AGI Helm chart set it to `10485760` (10MB). |
+| `server.max_in_flight_body_bytes` | from the gateway's memory | Bytes that the request bodies in progress may take together on this instance. `0` turns this limit off, and the one for organizations with it unless you set that one. Also `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES`. See [Request bodies in memory](#request-bodies-in-memory). |
+| `server.max_org_in_flight_body_bytes` | three eighths of the limit above, or 64 MiB if that is more | The most bytes that the request bodies of one organization may take at any time. When the limit above is full, it also decides who can use the extra quarter. `0`: no maximum, and no extra quarter. Also `AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES`. See [Request bodies in memory](#request-bodies-in-memory). |
 | `server.max_header_bytes` | `1048576` | Max request header size (1MB) |
 | `server.max_in_flight` | `max(GOMAXPROCS * 64, 512)` | Maximum concurrent data-plane requests on this instance. Set `0` or less to disable the limit. Excess requests receive `503` `server_overloaded` with `Retry-After: 1` before API-key authentication and quota checks. `/healthz`, `/readyz`, `/livez`, `/-/` control-plane routes, and long-lived GET session streams (speech vendor WebSocket relays and MCP SSE streams) bypass this limit. |
 | `server.default_request_timeout` | `60s` | Timeout for a model request that sends no timeout header and has no per-model timeout. It does not apply to connector trigger callbacks or, with MCP enabled, to the MCP endpoint. Also `AGENTCC_DEFAULT_REQUEST_TIMEOUT`. See [Request timeouts](#request-timeouts). |
@@ -271,6 +273,69 @@ Keys with `key_type: "internal"` can use the providers in `config.yaml`. On a ga
 Every duration here is a Go duration string: `60s`, `3m`, `1h30m`. A bare
 number has no unit and is ignored, which reads as the environment not
 overriding the file at all. The gateway logs a warning when that happens.
+
+### Request bodies in memory
+
+Many large requests at the same time, such as long prompts or inline images, can use up the gateway's memory. So
+the gateway limits how many bytes of request bodies are in progress together. A body counts from the moment the
+gateway accepts the request until it has answered.
+
+- **Small requests do not count and do not wait.** A body is small up to 1/2048 of the limit, about 130 KB in a container with 4 GiB or more.
+- **A large request that does not fit waits** up to 30 seconds for others to finish. Then it gets `503` `server_overloaded` with `Retry-After: 1`. When room comes free, the oldest waiting request is asked first, but a smaller or a new one that fits can go before it. Under constant load with large texts, a request can get its `503` only after these 30 seconds, not at once. A steady flow of smaller requests, from other organizations or from the same one, can keep a larger one out until its wait ends. A batch item does not wait 30 seconds but until `server.max_request_timeout`, 300 seconds by default, and then it fails.
+- **Some large requests do not wait**: those with a license token (`license_auth`) and delegated chat requests. They get room or the `503` at once. A chunked body waits only at its start. If a later part does not fit, it gets the `503` at once.
+- **At most 128 requests wait**: one for each MiB of the limit, and no more than a quarter of `server.max_in_flight`. One organization gets at most half of these places, rounded up. The next requests get the `503` at once. A waiting request also holds a place in `server.max_in_flight`.
+- **A body larger than the whole limit** can still run, when no other large body is in progress. `server.max_request_body_size` decides how large one body may be.
+
+One organization can hold only a part of the limit, `server.max_org_in_flight_body_bytes`, so that others have room:
+
+- **If you do not set it**, one organization holds at most three eighths of the limit, or 64 MiB if that is more. In a container below about 860 MiB the whole limit is less than 64 MiB, so one organization can use all of it.
+- **If you set it**, one organization holds at most your value.
+- **When the limit is full**, the gateway opens a quarter more, which all organizations share. An organization can use it only up to five sixteenths of the limit in total, or up to your value if you set one. This is not a guaranteed amount: when the extra quarter is full too, its large requests wait.
+- **Exceptions:** one larger body can still run, when its organization has no other large body in progress. For the platform key from `AGENTCC_INTERNAL_API_KEY`, both numbers are half of the limit where that is more. Requests with a license token, and requests on a gateway without key authentication, have no maximum.
+
+The default follows the gateway's memory:
+
+| Gateway | Limit | More when the limit is full | Most for one organization | The same three, with the exact cache in memory |
+|---|---|---|---|---|
+| 512 MiB container | 24 MiB | 6 MiB | the whole limit | 16, 4 and 16 MiB |
+| `GOMEMLIMIT=768MiB`, as in the Future AGI Helm chart | 75 MiB | 19 MiB | 64 MiB | 48, 12 and 48 MiB |
+| 2 GiB container | 200 MiB | 50 MiB | 75 MiB | 141, 35 and 64 MiB |
+| 4 GiB container and more | 256 MiB | 64 MiB | 96 MiB | 256, 64 and 96 MiB |
+
+The default is (Go memory limit - 240 MiB - memory of the response caches) / 7, at least 16 MiB and at most 256 MiB.
+Without a response cache in memory, a container of about 2.5 GiB reaches these 256 MiB. Above that size, the CPU and
+not the memory decides how many large requests end in time. The Go memory limit is `GOMEMLIMIT`. If that is not set,
+it is 80% of the container's memory, or of the machine's memory when the container has no limit. Only response caches
+with the `memory` backend are subtracted. With `GOMEMLIMIT=off`, or in a container under 320 MiB, there is no limit
+unless you set one. A value that you set is used exactly as you wrote it, also with a response cache in memory.
+
+In a 512 MiB container the gateway starts and serves requests. Give it more memory if you expect large ones.
+
+**To change it**, give the gateway more memory first, and raise `GOMEMLIMIT` too if you set it. The default then
+follows, up to 256 MiB. For more than that, set `server.max_in_flight_body_bytes` yourself, and give the gateway more
+CPU too. If you raise only this setting, the gateway can run out of memory and restart. The maximum for one
+organization follows your limit: with a limit of 1 GiB, one organization can hold 384 MiB. The gateway reads both
+settings at start.
+
+**With less than 4 GiB**, many large requests of one organization can still make the large requests of others wait.
+Some of them then get the `503`, above all when the provider takes longer than the 30 seconds of the wait. What helps:
+more memory, or a `server.max_org_in_flight_body_bytes` below the "Most for one organization" in the table. With the
+Future AGI Helm chart and `docker-compose.yml`, more memory helps only if you raise `GOMEMLIMIT` too, because it is
+fixed at 768 MiB there (`agentccGateway.goMemLimit`, `AGENTCC_GOMEMLIMIT`). If you use a response cache in memory, it
+also helps to make it smaller (`cache.max_size_bytes`) or to keep it in Redis (`cache.backend: redis`).
+
+**What `0` does:**
+
+| Setting at `0` | Effect |
+|---|---|
+| `server.max_in_flight_body_bytes` | No limit. Many large requests at once can use up the gateway's memory. If you set `server.max_org_in_flight_body_bytes` yourself, it stays on as a fixed limit for each organization |
+| `server.max_org_in_flight_body_bytes` | No maximum for one organization, and no extra quarter when the limit is full. So one organization can use the whole limit, and the large requests of all others then wait and can get the `503` |
+
+**The wait and the timeouts:** the timeouts for a model and for the gateway (`server.default_request_timeout`) start
+after the wait, so a large request can take up to 30 seconds longer than they say. `server.max_request_timeout` and a
+timeout header on the request include the wait. If one of them ends during the wait, the request gets `408`
+`request_timeout`; with a chunked body it can get the `503` instead. After the wait, a body that is not chunked has the
+full `server.read_timeout` to arrive.
 
 ### Request timeouts
 
@@ -455,6 +520,7 @@ All values in `config.yaml` that use `${VAR_NAME}` syntax are resolved from envi
 | `AGENTCC_SECURITY_HEADERS_ENABLED` | `server.security_headers.enabled` (`true` or `false`) |
 | `AGENTCC_HSTS_MAX_AGE` / `AGENTCC_HSTS_INCLUDE_SUBDOMAINS` | `server.security_headers.hsts_max_age` / `hsts_include_subdomains` |
 | `AGENTCC_DEFAULT_REQUEST_TIMEOUT` / `AGENTCC_MAX_REQUEST_TIMEOUT` / `AGENTCC_SHUTDOWN_TIMEOUT` | Request and graceful-shutdown timeouts (Go durations) |
+| `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES` / `AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES` | `server.max_in_flight_body_bytes` / `server.max_org_in_flight_body_bytes`, in bytes |
 | `AGENTCC_LOG_LEVEL` | `logging.level` (`debug`, `info`, `warn`, `error`) |
 | `AGENTCC_ADMIN_TOKEN` | `admin.token` (required for `/-/*` endpoints) |
 | `AGENTCC_ADMIN_TOKEN_PREVIOUS` | `admin.previous_token`: optional previous admin token accepted alongside `AGENTCC_ADMIN_TOKEN` on gateway admin endpoints during rotation (`Authorization: Bearer <token>` on `/-/*` routes, and `X-Gateway-Admin-Token` on account-pool admin routes). It has no expiry, so clear it with an empty value once every caller uses the current token. Provider key rotation is separate |
