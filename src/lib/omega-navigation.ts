@@ -1107,7 +1107,7 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           },
           {
             "title": "Foundational Multimodal & Omega Memory",
-            "href": "/docs/omega/memory/foundational-multimodal-and-living-memory"
+            "href": "/docs/omega/memory/foundational-multimodal-memory"
           },
           {
             "title": "Governed Memory Production Guide (Video & Logs)",

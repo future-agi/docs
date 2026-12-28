@@ -1204,7 +1204,7 @@ const NOTES = [
       '| `omega memory proxy` | Start a local memory HTTP proxy in front of a `MemoryStore` for cross-language clients. |',
       '| `omega memory evolve` | Inspect or apply Omega Memory consolidation and refinement proposals (`--dry-run` / `--apply`). |',
       '',
-      'See [`omega memory` CLI reference](/docs/omega/reference/cli/memory) and [Multimodal & Omega Memory](/docs/omega/memory/foundational-multimodal-and-living-memory) for full workflows.'
+      'See [`omega memory` CLI reference](/docs/omega/reference/cli/memory) and [Multimodal & Omega Memory](/docs/omega/memory/foundational-multimodal-memory) for full workflows.'
     ].join('\n')
   },
   // Managed sandbox providers: the release package also ships Modal and Omega sandbox server
