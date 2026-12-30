@@ -114,3 +114,83 @@ test("lintPricingCopy flags RL/Epoch multiplier and at-cost claims but not versi
     }
   );
 });
+
+test("PricingCalculator retires per-minute Voice Sim tariff, publishes Text Sim tiers, and lists truthful Security Pack features", () => {
+  const calcPath = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname),
+    "..",
+    "src/components/docs/PricingCalculator.astro"
+  );
+  const source = fs.readFileSync(calcPath, "utf8");
+  assert.doesNotMatch(source, /voice_sim_minutes|voiceRate|Voice Sim/i);
+  assert.doesNotMatch(source, /\bZDR\b|\bSIEM\b|IP allow-list/i);
+  assert.match(source, /SAML SSO, HIPAA BAA, audit-log export, PII masking, custom roles/);
+
+  const metersMatch = source.match(/const METERS = (\[[\s\S]*?\]);/);
+  const plansMatch = source.match(/const PLANS = (\[[\s\S]*?\]);/);
+  const calcMatch = source.match(/function calcMeter\(key, qty, plan\) \{[\s\S]*?\n  \}/);
+  assert.ok(metersMatch && plansMatch && calcMatch, "expected METERS, PLANS, and calcMeter in PricingCalculator.astro");
+
+  const evaluate = new Function(
+    `const METERS = ${metersMatch[1]}; const PLANS = ${plansMatch[1]}; const values = {}; METERS.forEach((m) => { values[m.key] = m.def; }); ${calcMatch[0]}; return { METERS, PLANS, calcMeter };`
+  );
+  const { METERS, PLANS, calcMeter } = evaluate();
+  assert.equal(METERS.length, 12);
+  assert.equal(PLANS.length, 4);
+  for (const plan of PLANS) {
+    assert.equal("voiceRate" in plan, false);
+    for (const m of METERS) {
+      const res = calcMeter(m.key, m.def, plan);
+      assert.equal(Number.isFinite(res.cost), true);
+      assert.equal(res.cost >= 0, true);
+    }
+  }
+  const team = PLANS.find((p) => p.id === "team");
+  const cpu = calcMeter("sandbox_vcpu_hours", 110, team);
+  assert.equal(cpu.allow, 10);
+  assert.equal(cpu.billable, 100);
+  assert.ok(Math.abs(cpu.cost - 3.0) < 1e-9);
+
+  // Text Simulation tiered pricing: <=10M @ $2.00, 10-100M @ $1.50, >100M @ $1.00
+  assert.ok(Math.abs(calcMeter("simulate_text_m", 10, team).cost - 20.0) < 1e-9);
+  assert.ok(Math.abs(calcMeter("simulate_text_m", 50, team).cost - 80.0) < 1e-9);
+  assert.ok(Math.abs(calcMeter("simulate_text_m", 150, team).cost - 205.0) < 1e-9);
+});
+
+test("billing pages reflect Pricing V2 truth (Security Pack, one-time Dev allowances, retired Voice Sim, Text Sim, UI labels)", () => {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const pricing = fs.readFileSync(path.join(root, "src/pages/docs/billing/reference/pricing.mdx"), "utf8");
+  const billed = fs.readFileSync(path.join(root, "src/pages/docs/billing/concepts/what-you-are-billed-for.mdx"), "utf8");
+  const index = fs.readFileSync(path.join(root, "src/pages/docs/billing/index.mdx"), "utf8");
+  const manage = fs.readFileSync(path.join(root, "src/pages/docs/billing/guides/manage-your-plan.mdx"), "utf8");
+  const secPack = fs.readFileSync(path.join(root, "src/pages/docs/billing/guides/security-pack.mdx"), "utf8");
+  const modelCredits = fs.readFileSync(path.join(root, "src/pages/docs/billing/concepts/model-credits.mdx"), "utf8");
+  const usage = fs.readFileSync(path.join(root, "src/pages/docs/admin-settings/usage-summary.mdx"), "utf8");
+
+  for (const [name, content] of [
+    ["pricing.mdx", pricing],
+    ["what-you-are-billed-for.mdx", billed],
+    ["billing/index.mdx", index],
+    ["manage-your-plan.mdx", manage],
+  ]) {
+    assert.doesNotMatch(content, /\$0\.25\/min|\$0\.20\/min/, `${name} must not list retired per-minute Voice Sim rates`);
+  }
+
+  for (const [name, content] of [
+    ["pricing.mdx", pricing],
+    ["manage-your-plan.mdx", manage],
+    ["security-pack.mdx", secPack],
+  ]) {
+    assert.doesNotMatch(content, /IP allow-list|ZDR attestation|SIEM/i, `${name} must not list unbuilt Security Pack features`);
+  }
+
+  assert.match(pricing, /Once on Developer, every month on Team and Business/);
+  assert.match(pricing, /1 GB\/mo/);
+  assert.match(pricing, /Text Simulation[\s\S]{0,80}\$2\.00\/1M[\s\S]{0,40}\$1\.50\/1M[\s\S]{0,40}\$1\.00\/1M/);
+  assert.match(billed, /\$2\.00 \/ \$1\.50 \/ \$1\.00 per 1M tokens/);
+  assert.doesNotMatch(index, /progress bar/i);
+  assert.match(index, /Settings → Usage & Billing/);
+  assert.doesNotMatch(modelCredits, /auto_reload_unavailable|Automatic credit reload is disabled/i);
+  assert.doesNotMatch(usage, /\*\*Voice & Text Simulation\*\*/);
+  assert.match(usage, /unified \*\*Simulation\*\* card/);
+});
