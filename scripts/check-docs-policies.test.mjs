@@ -187,23 +187,22 @@ test('lintDocsPolicies catches retired cookbook labels, stale SDK metric counts,
   });
 });
 
-test('lintDocsPolicies blocks retired Settings, Gateway, and Usage & Billing menu paths outside formerly notes and quoted strings', () => {
+test('lintDocsPolicies blocks retired Settings and Gateway menu paths while allowing live Settings → Usage & Billing', () => {
   withTempDocs({
     'src/pages/docs/billing/bad.mdx': [
-      'Open **Settings → Usage & Billing** to view invoices.',
       'Go to **Settings > AI Providers** to add a key.',
       'Connect Slack under **Settings > Integrations**.',
       'Create a key in **Gateway > API Keys** or **Gateway > MCP Tools**.',
       'Map models under **Agent Command Center > Settings > Model Mapping**.',
     ].join('\n'),
     'src/pages/docs/billing/ok.mdx': [
-      'Open **Settings → Billing** (formerly **Settings → Usage & Billing**).',
+      'Open **Settings → Usage & Billing** for live consumption and **Settings → Billing** for invoices.',
       'Quoted backend message: `Connect GitHub in Settings > Integrations`.',
       'Go to **AI Gateway → Providers (BYOK)** and **AI Gateway → Gateway keys**.',
     ].join('\n'),
   }, (dir) => {
     const violations = lintDocsPolicies(dir);
-    assert.equal(violations.length, 5);
+    assert.equal(violations.length, 4);
     assert.ok(violations.every((v) => v.rule === 'retired-ui-menu-path' && v.file === 'src/pages/docs/billing/bad.mdx'));
   });
 });
