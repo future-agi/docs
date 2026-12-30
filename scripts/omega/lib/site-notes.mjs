@@ -1838,8 +1838,18 @@ const NOTES = [
     optional: true,
     replace: '([Simulation file format](/docs/omega/reference/file-formats/simulation))',
     with: '([`omega simulate`](/docs/omega/reference/cli#omega-simulate))'
+  },
+  // Published sandbox compute rates: the source doc comment still quotes the earlier rates. Remove
+  // this note once the locked Omega source quotes the rates on /docs/billing/reference/pricing.
+  {
+    slug: 'reference/packages/sandbox-hosted-provider',
+    optional: true,
+    replace: [
+      '$0.048/vCPU-h + $0.015/GiB-h RAM + GPU',
+      '$0.03/vCPU-h + $0.015/GiB-h RAM + GPU'
+    ],
+    with: '$0.030/vCPU-h + $0.008/GiB-h RAM + GPU'
   }
-
 ];
 
 /** Frontmatter descriptions come from the source lead, before the body notes run. */
