@@ -584,6 +584,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
                       { title: 'Tool Call Accuracy', href: '/docs/evaluation/builtin/tool-call-accuracy' },
                       { title: 'Trajectory Match', href: '/docs/evaluation/builtin/trajectory-match' },
                       { title: 'Step Count', href: '/docs/evaluation/builtin/step-count' },
+                      { title: 'Trajectory Quality', href: '/docs/evaluation/builtin/trajectory-quality' },
                     ]
                   },
                   {
