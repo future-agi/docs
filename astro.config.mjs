@@ -15,6 +15,10 @@ import { isExcludedRoute } from './src/lib/excluded-routes.mjs';
 import { excludeRoutes } from './src/plugins/exclude-routes.mjs';
 import { flatHtmlRedirects } from './src/plugins/flat-html-redirects.mjs';
 import { isZeroWeightBodyRoute, routeFromPagesFile } from './src/lib/search-config.mjs';
+import { getModel } from './src/lib/reference/load.mjs';
+import { referenceRoutesNotInSitemap } from './src/lib/reference/sitemap.mjs';
+import { hub } from './src/lib/hub/data';
+import { hubNoindexRoutes } from './src/lib/hub/sitemap.mjs';
 
 /**
  * GFM table alignment as an inline style, the way MDX's JSX output writes it.
@@ -122,10 +126,17 @@ function isPageFile(route) {
 
 const normalizeRoute = (p) => p.replace(/\/+$/, '') || '/';
 
-/** Sitemap URLs that are not pages to index: redirect stubs and unlisted pages. */
+/**
+ * Sitemap URLs that are not pages to index: redirect stubs, unlisted pages, the Hub's
+ * moved and removed entries, /community (it forwards to Discord), and every reference
+ * page but the main ones (see referenceRoutesNotInSitemap).
+ */
 const notInSitemap = new Set([
   ...Object.keys(redirectMap).map(normalizeRoute).filter((p) => !isPageFile(p)),
   ...[...unlistedRoutes()].map(normalizeRoute),
+  ...hubNoindexRoutes(hub.registry),
+  '/community',
+  ...referenceRoutesNotInSitemap(getModel()),
 ]);
 
 // https://astro.build/config
