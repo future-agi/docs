@@ -3,7 +3,9 @@
  * AI Chat Widget — World-class documentation assistant
  * Features: marked.js markdown, highlight.js syntax coloring, agent step-by-step progress,
  * code copy buttons, message actions (copy answer, feedback), stop generating, smart auto-scroll
- * Security: session tokens, Cloudflare Turnstile, progressive challenge escalation, input limits
+ * Requests: session tokens, Cloudflare Turnstile when the server asks for it, size limits
+ * Rendering: answers and restored chats go through sanitizeHtml; marked and highlight.js have exact versions with
+ * integrity hashes (Turnstile has none: Cloudflare requires its script to be loaded from its own address)
  */
 const apiBaseUrl = import.meta.env.PUBLIC_DOCS_AGENT_URL || 'https://api.futureagi.com/docs-agent';
 const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
@@ -12,25 +14,41 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
 <!-- Chat dependencies loaded lazily when widget opens (saves ~350KB on initial page load) -->
 <script is:inline>
   window._chatDepsLoaded = false;
-  window._chatDepsLoading = false;
+  // Resolves when the scripts are there, or after 5 seconds: a slow CDN does not hold up the chat. When they arrive later,
+  // the event makes the chat render its answers again.
   window.loadChatDeps = function() {
-    if (window._chatDepsLoaded || window._chatDepsLoading) return Promise.resolve();
-    window._chatDepsLoading = true;
+    // Checked at every call: a page change inside the site drops this stylesheet, but not the scripts
+    if (!document.querySelector('link[href*="github-dark"]')) {
+      var link = document.createElement('link'); link.rel = 'stylesheet'; link.href = 'https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css'; link.integrity = 'sha384-wH75j6z1lH97ZOpMOInqhgKzFkAInZPPSPlZpYKYTOqsaizPvhQZmAtLcPKXpLyH'; link.crossOrigin = 'anonymous'; document.head.appendChild(link);
+    }
+    if (window._chatDepsReady) return window._chatDepsReady;
     var loads = [];
+    // marked and highlight.js: exact versions with Subresource Integrity (sha384 of the files jsDelivr serves at these URLs, 2026-12-31; the
+    // marked file is byte-identical to marked@15.0.12/marked.min.js in the npm tarball). A changed file fails to load
+    // and the chat falls back to plain escaped text.
+    var addScript = function(src, integrity) {
+      return new Promise(function(r) { var s = document.createElement('script'); s.src = src; s.integrity = integrity; s.crossOrigin = 'anonymous'; s.onload = r; s.onerror = r; document.head.appendChild(s); })
+        // After each script, so that one that hangs does not hold up what the other one can do
+        .then(function() { window.dispatchEvent(new Event('ai-chat-deps')); });
+    };
     // marked.js
     if (typeof marked === 'undefined') {
-      loads.push(new Promise(function(r) { var s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/marked/marked.min.js'; s.onload = r; s.onerror = r; document.head.appendChild(s); }));
+      loads.push(addScript('https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js', 'sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+'));
     }
     // highlight.js
     if (typeof hljs === 'undefined') {
-      loads.push(new Promise(function(r) { var s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js'; s.onload = r; s.onerror = r; document.head.appendChild(s); }));
-      var link = document.createElement('link'); link.rel = 'stylesheet'; link.href = 'https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css'; document.head.appendChild(link);
+      loads.push(addScript('https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js', 'sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp'));
     }
-    // Cloudflare Turnstile
-    if (typeof turnstile === 'undefined') {
-      var ts = document.createElement('script'); ts.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'; ts.async = true; document.head.appendChild(ts);
+    // Cloudflare Turnstile — only load when a site key is configured (no unconfigured third-party script load)
+    var popupForTs = document.getElementById('ai-chat-popup');
+    var tsSiteKey = popupForTs ? (popupForTs.dataset.turnstileKey || '') : '';
+    if (tsSiteKey && typeof turnstile === 'undefined') {
+      var ts = document.createElement('script'); ts.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'; ts.async = true; ts.onerror = function() { window._turnstileBlocked = true; }; document.head.appendChild(ts);
+      window._turnstileAskedAt = performance.now();
     }
-    return Promise.all(loads).then(function() { window._chatDepsLoaded = true; window._chatDepsLoading = false; });
+    var allLoaded = Promise.all(loads).then(function() { window._chatDepsLoaded = true; });
+    window._chatDepsReady = Promise.race([allLoaded, new Promise(function(r) { setTimeout(r, 5000); })]);
+    return window._chatDepsReady;
   };
 </script>
 
@@ -38,8 +56,10 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
 <div
   data-pagefind-ignore
   id="ai-chat-popup"
-  class="fixed z-50 rounded-2xl border border-[var(--color-border-default)] shadow-2xl shadow-black/30 flex-col overflow-hidden hidden"
-  style="background: var(--color-bg-secondary); bottom: 24px; right: 24px; width: 420px; height: 560px;"
+  role="dialog"
+  aria-label="AI Assistant"
+  class="ph-no-capture fixed z-50 rounded-2xl border border-[var(--color-border-default)] shadow-2xl shadow-black/30 flex-col overflow-hidden hidden"
+  style="background: var(--color-bg-secondary); bottom: 24px; right: 24px; width: 420px; height: min(560px, calc(100vh - 48px));"
   data-api-url={apiBaseUrl}
   data-turnstile-key={turnstileSiteKey}
 >
@@ -53,7 +73,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
   <div id="ai-resize-left" class="absolute top-4 left-0 bottom-0 w-2 z-10" style="cursor: w-resize;"></div>
 
   <!-- Header -->
-  <div class="flex items-center gap-2.5 px-4 py-2.5 border-b border-[var(--color-border-subtle)] flex-shrink-0" style="background: var(--color-bg-tertiary);">
+  <div class="ai-chat-header flex items-center gap-2.5 px-4 py-2.5 border-b border-[var(--color-border-subtle)] flex-shrink-0" style="background: var(--color-bg-tertiary);">
     <div class="w-5 h-5 rounded-md flex items-center justify-center flex-shrink-0" style="background: #8b5cf6;">
       <svg class="w-3 h-3" viewBox="0 0 24 24" fill="white" stroke="none">
         <path d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
@@ -108,6 +128,8 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
 
   <!-- Stop button (deprecated — send button toggles to stop icon during generation) -->
   <div id="ai-stop-wrap" class="hidden" style="display:none !important;"></div>
+  <!-- Read out by screen readers -->
+  <div id="ai-chat-status" role="status" class="sr-only"></div>
 
   <!-- Input -->
   <div class="px-4 py-3 border-t border-[var(--color-border-subtle)] flex-shrink-0" style="background: var(--color-bg-tertiary);">
@@ -116,17 +138,18 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
         id="ai-widget-input"
         placeholder="Ask a question..."
         rows="1"
-        maxlength="1000"
+        autocomplete="off"
         class="flex-1 bg-transparent border-none resize-none text-[13px] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] leading-snug"
         style="min-height: 20px; max-height: 80px; outline: none !important; box-shadow: none !important;"
+        aria-label="Ask a question"
       ></textarea>
-      <button id="ai-widget-send" class="w-7 h-7 flex items-center justify-center rounded-lg flex-shrink-0 cursor-pointer hover:opacity-90 transition-opacity" style="background: #8b5cf6;">
+      <button id="ai-widget-send" type="button" aria-label="Send message" class="w-7 h-7 flex items-center justify-center rounded-lg flex-shrink-0 cursor-pointer hover:opacity-90 transition-opacity" style="background: #8b5cf6;">
         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="white" stroke="none">
           <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
         </svg>
       </button>
     </div>
-    <p class="text-[10px] text-[var(--color-text-muted)] text-center mt-2">Built by FAGI with ❤️</p>
+    <p class="ai-built-by text-[10px] text-[var(--color-text-muted)] text-center mt-1">Built by FAGI with ❤️</p>
   </div>
 </div>
 
@@ -137,6 +160,29 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
 
 <script is:inline>
 (function() {
+  // True while the page is being left: the browser then fails open requests, although a keepalive one still arrives
+  var leavingPage = false;
+  var current = null; // the chat window on this page: { save, leave, readAgain, typedAndSent, renderAgain, nameStarter }
+  window.addEventListener('pagehide', function() { leavingPage = true; if (current) current.save(); });
+  // persisted: the Back button shows this page as it was left, but the chat may have gone on on another page since
+  window.addEventListener('pageshow', function(e) {
+    leavingPage = false;
+    if (!e.persisted || !current) return;
+    current.readAgain();
+    // The page that was left saves a moment later: its draft, and an answer that was still arriving. What the visitor has
+    // typed or sent here by then counts more
+    var before = current.typedAndSent();
+    setTimeout(function() { if (current && !leavingPage && current.typedAndSent() === before) current.readAgain(); }, 100);
+  });
+  // Firefox gives such a page the sessionStorage it had when it was left, and a chat from the page after it would be lost.
+  // With a listener for unload it loads the page again
+  if (/Firefox\//.test(navigator.userAgent)) window.addEventListener('unload', function() {});
+  // Not while the page is being left or comes back: a page that is shown again still has the old chat
+  document.addEventListener('visibilitychange', function() { if (document.hidden && current && !leavingPage) current.save(); });
+  // A page change inside the site brings a new window without a reload. It goes on from what the old one saves here.
+  document.addEventListener('astro:before-swap', function() { if (current) current.leave(); current = null; });
+  window.addEventListener('ai-chat-deps', function() { if (current) current.renderAgain(); });
+  window.addEventListener('fastnav', function() { if (current) current.nameStarter(); });
   function setupWidget() {
     var popup = document.getElementById('ai-chat-popup');
     if (!popup || popup._wl) return;
@@ -152,6 +198,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
     var inputWrap = document.getElementById('ai-input-wrap');
     var sendBtn = document.getElementById('ai-widget-send');
     var messagesEl = document.getElementById('ai-widget-messages');
+    var statusEl = document.getElementById('ai-chat-status');
     var emptyState = document.getElementById('ai-empty-state');
     var stopWrap = document.getElementById('ai-stop-wrap');
     var stopBtn = document.getElementById('ai-stop-btn');
@@ -168,108 +215,326 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
     var isFullscreen = false;
     var isSidebar = false;
     var isSending = false;
+    var sendAttempt = 0; // a message still waiting for its session is dropped when this has moved on
     var currentAbortController = null;
+    var pending = null; // the answer that is still arriving: { group, text }. Nothing is written for any other one
+    var chatNumber = 0; // moves on with New chat
+    var INCOMPLETE = 'This answer may be incomplete.', INTERRUPTED = 'This answer was interrupted.';
     var SIDEBAR_WIDTH = 420;
 
-    // --- Session & security state ---
+    // Storage can be full or switched off. The chat then still works, and is only not kept for the next page.
+    function readKey(key) { try { return sessionStorage.getItem(key); } catch(e) { return null; } }
+    function saveKey(key, value) { try { sessionStorage.setItem(key, value); } catch(e) {} }
+    function removeKey(key) { try { sessionStorage.removeItem(key); } catch(e) {} }
+
+    // --- Session state ---
     var sessionToken = null;
     var sessionExpiresAt = null;
     var messageCount = 0;
     var MAX_MSG_LENGTH = 1000;
 
-    // Restore session from sessionStorage
-    try {
-      var storedToken = sessionStorage.getItem('ai-session-token');
-      var storedExpiry = sessionStorage.getItem('ai-session-expires');
-      var storedCount = sessionStorage.getItem('ai-msg-count');
-      if (storedToken && storedExpiry && new Date(storedExpiry) > new Date()) {
-        sessionToken = storedToken;
-        sessionExpiresAt = storedExpiry;
-        messageCount = parseInt(storedCount || '0', 10);
-      }
-    } catch(e) {}
+    var storedExpiry = readKey('ai-session-expires');
+    if (readKey('ai-session-token') && storedExpiry && new Date(storedExpiry) > new Date()) {
+      sessionToken = readKey('ai-session-token');
+      sessionExpiresAt = storedExpiry;
+      messageCount = parseInt(readKey('ai-msg-count') || '0', 10);
+    }
 
-    function ensureSession() {
-      // Return existing valid session
-      if (sessionToken && sessionExpiresAt && new Date(sessionExpiresAt) > new Date()) {
-        return Promise.resolve(sessionToken);
+    // Starting a session. The server may ask for a Turnstile token, and allows only a few starts a minute, so everyone who
+    // needs a session at the same time shares one start, and one start sends at most three requests: with an invisible
+    // check, then, if the server refuses it, without one, then with a visible one. Without a site key the server decides.
+    var TURNSTILE_HELP = 'We could not check that you are not a robot. Allow challenges.cloudflare.com, or switch off your ad blocker for this site, then reload the page and try again.';
+    var silentStart = null, checkedStart = null; // the start under way, if any
+    var needsVisibleCheck = false; // the server has refused the invisible check
+    var earlyStartTried = false;
+
+    function hasSession() {
+      return !!(sessionToken && sessionExpiresAt && new Date(sessionExpiresAt) > new Date());
+    }
+    function turnstileError() {
+      var err = new Error('Turnstile check was not completed');
+      err.visitorText = TURNSTILE_HELP;
+      return err;
+    }
+    // wanted: tells whether somebody still waits for the session. After Stop no check box appears.
+    function ensureSession(wanted) {
+      if (hasSession()) return Promise.resolve(sessionToken);
+      if (needsVisibleCheck) return startWithVisibleCheck();
+      return startSilently().catch(function(err) {
+        if (!needsVisibleCheck || (wanted && !wanted())) throw err;
+        return startWithVisibleCheck();
+      });
+    }
+    // Called when the chat opens or the visitor starts to type, so the first message seldom waits for the check. It never
+    // shows a visible check: that waits until a message is sent.
+    function startSessionEarly() {
+      if (!TURNSTILE_SITE_KEY || earlyStartTried || needsVisibleCheck || hasSession()) return;
+      earlyStartTried = true;
+      startSilently().catch(function() {});
+    }
+    function startSilently() {
+      if (!silentStart) {
+        silentStart = getTurnstileToken('invisible').then(function(turnstileToken) {
+          return requestSession(turnstileToken).catch(function(err) {
+            if (!turnstileToken || !err.turnstileRefused) throw err;
+            return requestSession(null); // the server says what it needs next
+          });
+        }).catch(function(err) {
+          if (err.turnstileRefused && TURNSTILE_SITE_KEY) needsVisibleCheck = true;
+          throw err;
+        });
+        var done = function() { silentStart = null; };
+        silentStart.then(done, done);
       }
-      // Request new session
+      return silentStart;
+    }
+    function startWithVisibleCheck() {
+      if (!checkedStart) {
+        checkedStart = getTurnstileToken('visible').then(function(turnstileToken) {
+          // No token: the server would only refuse again, so do not spend a request on it
+          if (!turnstileToken) throw turnstileError();
+          return requestSession(turnstileToken);
+        }).catch(function(err) { throw err.turnstileRefused ? turnstileError() : err; });
+        var done = function() { checkedStart = null; };
+        checkedStart.then(done, done);
+      }
+      return checkedStart;
+    }
+    function requestSession(turnstileToken) {
       return fetch(API_URL + '/session/init', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+        body: JSON.stringify(turnstileToken ? { turnstileToken: turnstileToken } : {}),
       })
       .then(function(resp) {
-        if (!resp.ok) throw new Error('Session init failed: ' + resp.status);
-        return resp.json();
+        if (resp.ok) return resp.json();
+        return readError(resp).then(function(error) {
+          var err = agentError('Session init failed: ' + resp.status, resp.status);
+          err.turnstileRefused = resp.status === 403 && (error.code === 'TURNSTILE_REQUIRED' || error.code === 'TURNSTILE_FAILED');
+          err.visitorText = waitingText(resp, error);
+          throw err;
+        });
       })
       .then(function(data) {
+        needsVisibleCheck = false;
         sessionToken = data.data.token;
         sessionExpiresAt = data.data.expiresAt;
+        // On a computer whose clock is far ahead a new session already looks expired: do not start one at every key press
+        earlyStartTried = !hasSession();
         messageCount = 0;
-        sessionStorage.setItem('ai-session-token', sessionToken);
-        sessionStorage.setItem('ai-session-expires', sessionExpiresAt);
-        sessionStorage.setItem('ai-msg-count', '0');
+        saveKey('ai-session-token', sessionToken);
+        saveKey('ai-session-expires', sessionExpiresAt);
+        saveKey('ai-msg-count', '0');
         return sessionToken;
       });
     }
 
-    // --- Turnstile challenge ---
+    // --- Turnstile check ---
+    // Resolves with a new token, or with null: no site key, script blocked, check failed, or no answer in time. A token
+    // works once, so it goes straight to the one request it was made for and is never kept. One check runs at a time.
+    var INVISIBLE_LIMIT_MS = 6000; // script and check together
+    var VISIBLE_LIMIT_MS = 120000; // the visitor has to click
+    var turnstileQueue = Promise.resolve(null);
+    var endVisibleCheck = null; // takes away the check box on show, if any
     function getTurnstileToken(mode) {
+      if (!TURNSTILE_SITE_KEY) return Promise.resolve(null);
+      turnstileQueue = turnstileQueue.then(function() { return runTurnstile(mode); }).catch(function() { return null; });
+      return turnstileQueue;
+    }
+    // The script is loaded with the other chat files and is not waited for there. The invisible check gives it 6 seconds in
+    // all; the visible one, which is needed for sure, another 6.
+    function whenTurnstileLoaded(visible) {
+      if (typeof window.loadChatDeps === 'function') window.loadChatDeps();
+      var since = visible ? performance.now() : window._turnstileAskedAt;
       return new Promise(function(resolve) {
-        if (!TURNSTILE_SITE_KEY || typeof turnstile === 'undefined') {
-          resolve(null);
-          return;
-        }
-        var container = document.getElementById('ai-turnstile-container');
-        if (!container) {
-          container = document.createElement('div');
-          container.id = 'ai-turnstile-container';
-          var inputArea = popup.querySelector('.px-4.py-3.border-t');
-          if (mode === 'visible' && inputArea) {
-            container.style.cssText = 'padding:8px 16px;text-align:center;';
-            inputArea.parentNode.insertBefore(container, inputArea);
-          } else {
-            container.style.cssText = 'position:absolute;left:-9999px;';
-            popup.appendChild(container);
+        (function look() {
+          var late = !(performance.now() - since < INVISIBLE_LIMIT_MS);
+          if (typeof turnstile !== 'undefined') resolve(true);
+          else if (window._turnstileBlocked || late) resolve(false);
+          else setTimeout(look, 50);
+        })();
+      });
+    }
+    function runTurnstile(mode) {
+      var visible = mode === 'visible';
+      var started = performance.now();
+      return whenTurnstileLoaded(visible).then(function(loaded) {
+        if (!loaded) return null;
+        return new Promise(function(resolve) {
+          var box = document.createElement('div');
+          var widget = document.createElement('div');
+          var widgetId;
+          var limit = visible ? VISIBLE_LIMIT_MS : Math.max(0, INVISIBLE_LIMIT_MS - (performance.now() - started));
+          var timer = setTimeout(function() { finish(null); }, limit);
+          function finish(token) {
+            clearTimeout(timer);
+            if (visible) endVisibleCheck = null;
+            resolve(token || null);
+            // A tick later: Turnstile may still be inside the callback that brought us here
+            setTimeout(function() {
+              try { if (widgetId !== undefined) turnstile.remove(widgetId); } catch(e) {}
+              box.remove();
+            }, 0);
           }
-        }
-        container.innerHTML = '';
-        if (mode === 'visible') {
-          container.style.cssText = 'padding:8px 16px;text-align:center;';
-        } else {
-          container.style.cssText = 'position:absolute;left:-9999px;';
-        }
+          function fail() { finish(null); }
+          if (visible) {
+            hideWaitLine();
+            endVisibleCheck = fail;
+            box.style.cssText = 'flex-shrink:0;padding:8px 0;text-align:center;';
+            var hint = document.createElement('p');
+            hint.setAttribute('role', 'status');
+            hint.style.cssText = 'margin:0 16px 6px;font-size:12px;line-height:1.4;color:var(--color-text-secondary);';
+            box.appendChild(hint);
+            widget.style.minHeight = '65px'; // the widget fills this a moment later
+          } else {
+            box.style.cssText = 'position:absolute;left:-9999px;';
+          }
+          box.appendChild(widget);
+          // The text is set once it is on the page, so that a screen reader announces it
+          addAboveInput(box, hint, 'Please complete this quick check to continue.');
 
-        try {
-          turnstile.render(container, {
-            sitekey: TURNSTILE_SITE_KEY,
-            size: mode === 'invisible' ? 'invisible' : 'normal',
-            theme: 'dark',
-            callback: function(token) { resolve(token); },
-            'error-callback': function() { resolve(null); },
-          });
-        } catch(e) {
-          resolve(null);
-        }
+          try {
+            var options = {
+              sitekey: TURNSTILE_SITE_KEY,
+              // The normal widget is 300px wide
+              size: visible && box.clientWidth && box.clientWidth < 300 ? 'compact' : 'normal',
+              theme: 'dark',
+              callback: finish,
+              'error-callback': fail,
+              'unsupported-callback': fail,
+            };
+            // The invisible check wants a click after all: it goes on as a visible one
+            if (!visible) options['before-interactive-callback'] = fail;
+            widgetId = turnstile.render(widget, options);
+          } catch(e) {
+            fail();
+          }
+        });
       });
     }
 
+    // --- Requests to the docs agent ---
+    function agentError(message, status) {
+      var err = new Error(message);
+      err.status = status;
+      return err;
+    }
+    // The error object of a refused request; empty when the reply is not from the docs agent
+    function readError(response) {
+      return response.json().catch(function() { return null; }).then(function(data) { return (data && data.error) || {}; });
+    }
+    // The sentence for a limit (429) when the server says how long it lasts, otherwise null
+    function waitingText(response, error) {
+      if (response.status !== 429) return null;
+      var header = response.headers.get('Retry-After');
+      var inText = /\bin (\d+) ?s/.exec(error.message || '');
+      var seconds = [Number(header), (Date.parse(header) - Date.now()) / 1000, Number(error.retryAfter), inText && Number(inText[1])].find(function(n) { return n > 0; });
+      if (!seconds) return null;
+      var minutes = Math.ceil(seconds / 60);
+      var time = minutes < 90 ? minutes + (minutes === 1 ? ' minute' : ' minutes') : Math.ceil(minutes / 60) + ' hours';
+      return 'Too many questions. Please try again in about ' + time + '.';
+    }
+    // Chat and ratings both POST through here, so an expired session (401) and a Turnstile check (403) are handled in one
+    // place. A session is renewed once, and a check goes from invisible to visible once.
+    // opts: turnstileToken, checked (the kind of check already made for this request), signal, keepalive.
+    function postToAgent(path, body, token, opts) {
+      opts = opts || {};
+      var renewed = false;
+      function wanted() { return !(opts.signal && opts.signal.aborted); }
+      function send(withToken, turnstileToken, checked) {
+        var headers = { 'Content-Type': 'application/json' };
+        if (withToken) headers['Authorization'] = 'Bearer ' + withToken;
+        return fetch(API_URL + path, {
+          method: 'POST',
+          headers: headers,
+          body: JSON.stringify(Object.assign({}, body, { turnstileToken: turnstileToken || undefined })),
+          signal: opts.signal,
+          keepalive: !!opts.keepalive,
+        }).then(function(response) {
+          if (response.ok) return response;
+          if (response.status === 401 && !renewed) {
+            renewed = true;
+            // Another request may already have replaced the expired session: keep that newer one
+            if (sessionToken === withToken) {
+              sessionToken = null;
+              removeKey('ai-session-token');
+            }
+            return ensureSession(wanted).then(function(newToken) { return send(newToken); });
+          }
+          return readError(response).then(function(error) {
+            if (response.status === 403) {
+              var wantsCheck = TURNSTILE_SITE_KEY && (error.code === 'CHALLENGE_REQUIRED' || error.code === 'TURNSTILE_FAILED');
+              if (!wantsCheck) throw agentError(error.message || 'Forbidden', 403);
+              if (checked === 'visible') throw turnstileError();
+              return sendWithCheck(withToken, checked || error.challengeType === 'visible' ? 'visible' : 'invisible');
+            }
+            var err = agentError('API returned ' + response.status, response.status);
+            err.visitorText = waitingText(response, error);
+            throw err;
+          });
+        });
+      }
+      function sendWithCheck(withToken, mode) {
+        return getTurnstileToken(mode).then(function(turnstileToken) {
+          if (turnstileToken) return send(withToken, turnstileToken, mode);
+          if (mode === 'visible' || !wanted()) throw turnstileError();
+          return sendWithCheck(withToken, 'visible');
+        });
+      }
+      return send(token, opts.turnstileToken, opts.checked);
+    }
+    // Stop and New chat also end the wait for a check or a session, not only an open request
+    function stoppable(promise, signal) {
+      return new Promise(function(resolve, reject) {
+        signal.addEventListener('abort', function() { reject(new DOMException('Stopped', 'AbortError')); });
+        promise.then(resolve, reject);
+      });
+    }
+
+    // --- The line above the input box: what a message is waiting for ---
+    var waitLine = null, waitTimer = null;
+    function addAboveInput(el, line, text) {
+      popup.insertBefore(el, popup.querySelector('.px-4.py-3.border-t'));
+      if (line) line.textContent = text;
+      autoScroll();
+    }
+    // A short wait shows nothing
+    function showWaitLine(text) {
+      hideWaitLine();
+      waitTimer = setTimeout(function() {
+        waitLine = document.createElement('p');
+        waitLine.className = 'ai-wait-line';
+        waitLine.setAttribute('role', 'status');
+        addAboveInput(waitLine, waitLine, text);
+      }, 200);
+    }
+    function hideWaitLine() {
+      clearTimeout(waitTimer);
+      if (waitLine) waitLine.remove();
+      waitLine = null;
+    }
+
     // Restore state from sessionStorage (persists across Astro page navigations)
-    var isOpen = sessionStorage.getItem('ai-chat-open') === 'true';
-    var isMinimized = sessionStorage.getItem('ai-chat-minimized') === 'true';
+    var isOpen = readKey('ai-chat-open') === 'true';
+    var isMinimized = readKey('ai-chat-minimized') === 'true';
     var conversationHistory = [];
     try {
-      var stored = sessionStorage.getItem('ai-chat-history');
-      if (stored) conversationHistory = JSON.parse(stored);
+      conversationHistory = JSON.parse(readKey('ai-chat-history')) || [];
     } catch(e) {}
+    // Chats saved under the older name have another format and are dropped
+    var MESSAGES_KEY = 'ai-chat-messages-html-v2';
+    removeKey('ai-chat-messages-html');
 
     function saveState() {
-      sessionStorage.setItem('ai-chat-open', isOpen ? 'true' : 'false');
-      sessionStorage.setItem('ai-chat-minimized', isMinimized ? 'true' : 'false');
-      sessionStorage.setItem('ai-chat-history', JSON.stringify(conversationHistory.slice(-20)));
-      if (input) sessionStorage.setItem('ai-chat-draft', input.value);
+      saveKey('ai-chat-open', isOpen ? 'true' : 'false');
+      saveKey('ai-chat-minimized', isMinimized ? 'true' : 'false');
+      saveKey('ai-chat-history', JSON.stringify(conversationHistory.slice(-20)));
+      if (input) saveKey('ai-chat-draft', input.value);
+    }
+    // The history and the messages are saved together, so that a restored chat shows what the assistant is told
+    function saveChat() {
+      saveState();
+      saveMessagesHtml();
     }
     function syncRestoreChip() {
       if (!restoreChip) return;
@@ -289,8 +554,27 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
         if (es) es.remove();
         // Remove suggestion buttons (stale after navigation)
         clone.querySelectorAll('.ai-suggestions').forEach(function(s) { s.remove(); });
-        sessionStorage.setItem('ai-chat-messages-html', clone.innerHTML);
+        // Rating controls are not saved as HTML: restoreState builds them again from the trace ids saved below. An error
+        // about starting the chat belongs to this page only
+        clone.querySelectorAll('.ai-feedback, .ai-feedback-form, .ai-setup-error').forEach(function(f) { f.remove(); });
+        // An unfinished answer keeps its mark and the text so far: the next page shows it as interrupted
+        var unfinished = pending && clone.querySelector('.ai-pending');
+        if (unfinished) unfinished.setAttribute('data-raw-md', pending.text);
+        saveKey(MESSAGES_KEY, clone.innerHTML);
+        // One entry per message group, in the order of the saved HTML (null: this answer has no trace id)
+        saveKey(TRACES_KEY, JSON.stringify(messageGroups().map(function(g) { return g._aiTrace || null; })));
       }
+    }
+    // Turns a saved chat back into HTML to show. It is read in a separate document first, to take out what sanitizeHtml
+    // drops: the Markdown of each answer, and which parts were hidden.
+    function readSavedChat(storedHtml) {
+      var box = document.implementation.createHTMLDocument('').createElement('div');
+      box.innerHTML = storedHtml;
+      // A header that still spins was hidden (no search steps) or belongs to an answer that was cut off
+      box.querySelectorAll('.ai-steps-container').forEach(function(s) { if (s.querySelector('.ai-spin')) s.remove(); });
+      box.querySelectorAll('.ai-action-bar').forEach(function(b) { if (b.style.display === 'none') b.remove(); });
+      var markdown = Array.prototype.map.call(box.querySelectorAll(':scope > .ai-msg-group'), function(g) { return g.getAttribute('data-raw-md'); });
+      return { html: sanitizeHtml(box.innerHTML), markdown: markdown };
     }
 
     // --- Configure marked.js (called on first use, after lazy-load) ---
@@ -298,19 +582,94 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
     function ensureMarkedConfigured() {
       if (markedConfigured || typeof marked === 'undefined') return;
       markedConfigured = true;
-      marked.setOptions({
+      // marked 15 has no `highlight` option (removed in v8): code blocks are coloured in addCodeBlockFeatures.
+      marked.use({
         gfm: true,
         breaks: true,
-        highlight: function(code, lang) {
-          if (typeof hljs !== 'undefined' && lang && hljs.getLanguage(lang)) {
-            try { return hljs.highlight(code, { language: lang }).value; } catch(e) {}
-          }
-          if (typeof hljs !== 'undefined') {
-            try { return hljs.highlightAuto(code).value; } catch(e) {}
-          }
-          return code;
-        }
+        renderer: {
+          // HTML tags in an answer are shown as text, like in a code sample; only <br> is a line break
+          html: function(token) { return escapeHtml(token.raw || token.text || '').replace(/&lt;br\s*\/?&gt;/gi, '<br>'); },
+          image: function(token) { return escapeHtml(token.text || ''); },
+          checkbox: function(token) { return token.checked ? '\u2611' : '\u2610'; },
+        },
+        // A line that starts with <br> is a paragraph, not a block of HTML, so the Markdown after it still counts
+        tokenizer: { html: function(src) { return /^ {0,3}<br\s*\/?>/i.test(src) ? undefined : false; } },
       });
+    }
+
+    // --- Keeps the tags and attributes that Markdown needs, and rebuilds them as new nodes. The website's copy of this
+    //     widget has the same function: change both together ---
+    function sanitizeHtml(html) {
+      if (!html) return '';
+      var hasOwn = Object.prototype.hasOwnProperty;
+      var getNodeType = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeType').get;
+      var getChildNodes = Object.getOwnPropertyDescriptor(Node.prototype, 'childNodes').get;
+      var getNodeValue = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeValue').get;
+      var getTagName = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName').get;
+      var getAttrs = Object.getOwnPropertyDescriptor(Element.prototype, 'attributes').get;
+      var ALLOWED_TAGS = Object.assign(Object.create(null), {
+        p:1, br:1, strong:1, b:1, em:1, i:1, del:1, s:1, u:1, code:1, pre:1, blockquote:1,
+        ul:1, ol:1, li:1, h1:1, h2:1, h3:1, h4:1, h5:1, h6:1, hr:1, table:1, thead:1, tbody:1,
+        tr:1, th:1, td:1, a:1, span:1, div:1, button:1, svg:1, path:1, polyline:1, line:1,
+        rect:1, circle:1, sup:1, sub:1
+      });
+      var SVG_TAGS = Object.assign(Object.create(null), {
+        svg:1, path:1, polyline:1, line:1, rect:1, circle:1
+      });
+      var DROP_SUBTREE = Object.assign(Object.create(null), {
+        script:1, style:1, iframe:1, object:1, embed:1, form:1, input:1, select:1,
+        textarea:1, template:1, math:1, noscript:1, img:1, audio:1, video:1, source:1
+      });
+      var ALLOWED_ATTRS = Object.assign(Object.create(null), {
+        href:1, target:1, rel:1, 'class':1, 'aria-label':1, title:1, type:1,
+        viewBox:1, width:1, height:1, fill:1, stroke:1, 'stroke-width':1,
+        'stroke-linecap':1, 'stroke-linejoin':1, d:1, points:1, x:1, y:1,
+        x1:1, y1:1, x2:1, y2:1, rx:1, ry:1, cx:1, cy:1, r:1, colspan:1, rowspan:1,
+        start:1, align:1
+      });
+      var doc = new DOMParser().parseFromString(String(html), 'text/html');
+      var outDoc = document.implementation.createHTMLDocument('');
+      function rebuild(srcNode, dstParent) {
+        var children = Array.from(getChildNodes.call(srcNode));
+        for (var i = 0; i < children.length; i++) {
+          var child = children[i];
+          var nType = getNodeType.call(child);
+          if (nType === 3) {
+            dstParent.appendChild(outDoc.createTextNode(getNodeValue.call(child) || ''));
+          } else if (nType === 1) {
+            var tag = String(getTagName.call(child)).toLowerCase();
+            if (DROP_SUBTREE[tag]) continue;
+            if (!ALLOWED_TAGS[tag]) {
+              rebuild(child, dstParent);
+              continue;
+            }
+            var fresh = SVG_TAGS[tag]
+              ? outDoc.createElementNS('http://www.w3.org/2000/svg', tag)
+              : outDoc.createElement(tag);
+            var attrs = Array.from(getAttrs.call(child));
+            for (var j = 0; j < attrs.length; j++) {
+              var rawName = attrs[j].name;
+              var lowerName = rawName.toLowerCase();
+              var aVal = attrs[j].value;
+              if (lowerName.indexOf('on') === 0) continue;
+              if (!hasOwn.call(ALLOWED_ATTRS, rawName) && !hasOwn.call(ALLOWED_ATTRS, lowerName)) continue;
+              if (lowerName === 'href') {
+                var trimmed = String(aVal).trim();
+                if (!/^(https?:\/\/|mailto:|\/(?![\/\\])|#)/i.test(trimmed)) continue;
+                fresh.setAttribute('href', trimmed);
+              } else {
+                fresh.setAttribute(rawName, aVal);
+              }
+            }
+            rebuild(child, fresh);
+            dstParent.appendChild(fresh);
+          }
+        }
+      }
+      var container = outDoc.createElement('div');
+      var bodyEl = Document.prototype.getElementsByTagName.call(doc, 'body')[0];
+      if (bodyEl) rebuild(bodyEl, container);
+      return container.innerHTML;
     }
 
     // --- Render markdown with marked.js, fallback to basic ---
@@ -319,7 +678,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
       ensureMarkedConfigured();
       if (typeof marked !== 'undefined') {
         try {
-          var html = marked.parse(text);
+          var html = sanitizeHtml(marked.parse(text));
           // Post-process: add copy buttons to code blocks and apply classes
           html = addCodeBlockFeatures(html);
           // Convert FutureAGI URLs to breadcrumb-style navigable links
@@ -329,8 +688,24 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
           console.warn('marked.js parse error, falling back', e);
         }
       }
-      // Fallback: basic escaping
-      return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+      // Without marked.js: the plain text, marked for renderAgain
+      return '<div class="ai-plain">' + text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>') + '</div>';
+    }
+    // Called when the scripts arrive after an answer was shown
+    function renderAgain() {
+      ensureMarkedConfigured();
+      if (typeof marked === 'undefined') return;
+      messageGroups().forEach(function(group) {
+        var answer = group.querySelector(':scope > .ai-answer');
+        var text = pending && pending.group === group ? pending.text : group.getAttribute('data-raw-md');
+        if (answer && text && answer.querySelector('.ai-plain, pre code:not(.hljs)')) answer.innerHTML = renderMarkdown(text);
+      });
+      autoScroll();
+    }
+
+    // A path on this site, with exactly one leading slash. docs/omega/index.mdx is the page /docs/omega
+    function internalPath(path) {
+      return '/' + String(path).replace(/[\t\r\n]/g, '').replace(/^[\/\\]+/, '').replace(/\/index(?=[?#]|$)/, '');
     }
 
     // Convert inline FutureAGI URLs to breadcrumb-style links with internal navigation
@@ -340,16 +715,17 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
       var links = temp.querySelectorAll('a');
       links.forEach(function(a) {
         var href = a.getAttribute('href') || '';
-        // Match docs.futureagi.com links or relative /docs/ links
+        // Match docs.futureagi.com links or relative links to its two sections
         var match = href.match(/^https?:\/\/docs\.futureagi\.com(\/.*)/);
         var relativePath = match ? match[1] : null;
-        if (!relativePath && href.startsWith('/docs/')) relativePath = href;
+        if (!relativePath && /^\/(?:docs|reference)\//.test(href)) relativePath = href;
         if (!relativePath) {
           // External link — open in new tab
           a.setAttribute('target', '_blank');
           a.setAttribute('rel', 'noopener noreferrer');
           return;
         }
+        relativePath = internalPath(relativePath);
         // Replace link text with breadcrumb if text looks like a raw URL or path
         var text = a.textContent || '';
         if (text.indexOf('docs.futureagi.com') !== -1 || text.indexOf('/docs/') === 0 || text === href) {
@@ -358,13 +734,9 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
           if (hash) breadcrumb += ' > ' + hash.replace(/-/g, ' ').replace(/\b\w/g, function(c) { return c.toUpperCase(); });
           a.textContent = breadcrumb;
         }
-        // Make it navigate internally
-        a.href = relativePath;
+        // The link is returned as HTML (temp.innerHTML), so only attributes survive, never a listener
+        a.setAttribute('href', relativePath);
         a.className = (a.className ? a.className + ' ' : '') + 'ai-inline-doc-link';
-        a.addEventListener('click', function(e) {
-          e.preventDefault();
-          navigateToCitation(relativePath);
-        });
       });
       return temp.innerHTML;
     }
@@ -383,6 +755,13 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
         var classes = code.className || '';
         var match = classes.match(/language-(\w+)/);
         if (match) lang = match[1];
+
+        // Syntax colours: highlight.js marks the code up in place (an unknown language falls back to plain text). Without
+        // a language it would guess one with every piece of text that arrives, which is slow in a long answer
+        if (typeof hljs !== 'undefined') {
+          if (!lang) code.classList.add('hljs');
+          else try { hljs.highlightElement(code); } catch (e) {}
+        }
 
         // Create wrapper
         var wrapper = document.createElement('div');
@@ -433,22 +812,264 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
       _aiCopyText(btn, rawMd);
     };
 
-    window._aiFeedback = function(btn, type) {
-      var actionBar = btn.closest('.ai-action-bar');
-      if (!actionBar) return;
-      // Deselect all feedback buttons in this bar
-      var allBtns = actionBar.querySelectorAll('.ai-feedback-btn');
-      allBtns.forEach(function(b) { b.classList.remove('ai-feedback-active'); });
-      // Activate the clicked one
-      btn.classList.add('ai-feedback-active');
-      // Log feedback (can be sent to an API later)
-      console.log('User feedback:', type);
-    };
+    // --- Answer ratings ---
+    // An answer that came with a trace id gets thumbs. The trace ({ traceId, feedbackToken, sessionToken }) is kept on the
+    // message element, not in its HTML, and is saved beside the saved messages, so a restored chat can still be rated. The
+    // feedback token, when the server sends one, allows a rating after the session has expired. No trace id, no thumbs.
+    var TRACES_KEY = 'ai-chat-traces';
+    var RATINGS_KEY = 'ai-chat-ratings';
+    var MAX_COMMENT_LENGTH = 1000;
+    var feedbackSeq = 0;
+    var thumbUpIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 9V5a3 3 0 00-3-3l-4 9v11h11.28a2 2 0 002-1.7l1.38-9a2 2 0 00-2-2.3H14z"/><path d="M7 22H4a2 2 0 01-2-2v-7a2 2 0 012-2h3"/></svg>';
+    var thumbDownIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 15v4a3 3 0 003 3l4-9V2H5.72a2 2 0 00-2 1.7l-1.38 9a2 2 0 002 2.3H10z"/><path d="M17 2h2.67A2.31 2.31 0 0122 4v7a2.31 2.31 0 01-2.33 2H17"/></svg>';
 
-    // --- Page context ---
+    function readStored(key, fallback) {
+      try { return JSON.parse(readKey(key)) || fallback; } catch(e) { return fallback; }
+    }
+    function messageGroups() {
+      return Array.prototype.slice.call(messagesEl.querySelectorAll(':scope > .ai-msg-group'));
+    }
+
+    function sendFeedback(trace, rating, comment) {
+      var body = { traceId: trace.traceId, rating: rating };
+      if (comment) body.comment = comment;
+      if (trace.feedbackToken) body.feedbackToken = trace.feedbackToken;
+      // keepalive: a rating given just before opening another page still arrives
+      var opts = { keepalive: true };
+      if (window.AbortSignal && AbortSignal.timeout) opts.signal = AbortSignal.timeout(20000);
+      // A feedback token goes with the session that got the answer, even when that session has expired: the server refuses
+      // the token from any other session. postToAgent starts a new session only if the server answers 401.
+      return (trace.feedbackToken ? Promise.resolve(trace.sessionToken || sessionToken) : ensureSession())
+        .then(function(token) { return postToAgent('/feedback', body, token, opts); })
+        .then(function(response) { return response.json(); })
+        .then(function(data) { if (!data || data.success !== true) throw new Error('Feedback was not accepted'); });
+    }
+    // Only whoever received an answer may rate it, so a refusal (403) will not pass on a second try
+    function feedbackErrorText(err, retryText) {
+      return err && err.status === 403 ? 'This answer can no longer be rated.' : retryText;
+    }
+
+    function addFeedback(msgGroup, source) {
+      var actionBar = msgGroup.querySelector(':scope > .ai-action-bar');
+      var traceId = source && source.traceId;
+      if (!actionBar || !traceId || typeof traceId !== 'string') return;
+      var trace = { traceId: traceId };
+      if (source.feedbackToken && typeof source.feedbackToken === 'string') {
+        trace.feedbackToken = source.feedbackToken;
+        trace.sessionToken = source.sessionToken;
+      }
+      msgGroup._aiTrace = trace;
+
+      var saved = readStored(RATINGS_KEY, {})[traceId];
+      if (saved !== 'up' && saved !== 'down') saved = null; // what the server last accepted
+      var shown = saved; // what the thumbs show
+      var busy = false; // one request at a time for each answer
+      var chat = chatNumber;
+      var form = null;
+
+      var wrap = document.createElement('div');
+      wrap.className = 'ai-feedback';
+      wrap.setAttribute('role', 'group');
+      wrap.setAttribute('aria-label', 'Rate this answer');
+      var sep = document.createElement('span');
+      sep.className = 'ai-action-sep';
+      wrap.appendChild(sep);
+      var upBtn = thumb('up', 'Helpful', thumbUpIcon);
+      var downBtn = thumb('down', 'Not helpful', thumbDownIcon);
+      var status = document.createElement('span');
+      status.className = 'ai-feedback-status';
+      status.setAttribute('role', 'status');
+      wrap.appendChild(status);
+      actionBar.appendChild(wrap);
+      render();
+
+      function thumb(rating, label, icon) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ai-action-btn ai-feedback-btn';
+        btn.setAttribute('data-rating', rating);
+        btn.setAttribute('aria-label', label);
+        btn.title = label;
+        btn.innerHTML = icon;
+        btn.addEventListener('click', function() { choose(rating); });
+        wrap.appendChild(btn);
+        return btn;
+      }
+      function render() {
+        upBtn.setAttribute('aria-pressed', shown === 'up' ? 'true' : 'false');
+        downBtn.setAttribute('aria-pressed', shown === 'down' ? 'true' : 'false');
+      }
+      function setStatus(text, isError) {
+        status.textContent = text;
+        status.classList.toggle('is-error', !!isError);
+      }
+
+      function choose(rating) {
+        if (rating === shown) return;
+        shown = rating;
+        render();
+        setStatus('');
+        closeForm();
+        sendChoice();
+      }
+      // What a restored chat will show for this answer (null: not rated)
+      function rememberRating(rating) {
+        if (chat !== chatNumber) return;
+        var ratings = readStored(RATINGS_KEY, {});
+        if (rating) ratings[traceId] = rating;
+        else delete ratings[traceId];
+        saveKey(RATINGS_KEY, JSON.stringify(ratings));
+      }
+      // The server stores no ratings now (503): thumbs that cannot work are taken away
+      function removeThumbs() {
+        closeForm();
+        var hadFocus = wrap.contains(document.activeElement);
+        wrap.remove();
+        if (hadFocus) actionBar.querySelector('button').focus();
+        msgGroup._aiTrace = null;
+        if (msgGroup.isConnected) saveMessagesHtml();
+      }
+      // Sends the choice on show. A choice changed while a request is open waits for it, so the last one always wins.
+      function sendChoice() {
+        if (busy || shown === saved) return;
+        var target = shown;
+        busy = true;
+        // Remembered when it is sent, not when the reply comes: the page may be left before that, and the rating still arrives
+        rememberRating(target);
+        sendFeedback(trace, target).then(function() {
+          saved = target;
+          if (shown !== target) return;
+          setStatus(target === 'down' ? 'Thanks. You can tell us more below.' : 'Thanks for the feedback.');
+          if (target === 'down') openForm();
+        }).catch(function(err) {
+          // Only the reply is lost, not the rating: keep it
+          if (leavingPage) { saved = target; return; }
+          rememberRating(saved);
+          if (err && err.status === 503) { shown = saved; removeThumbs(); return; }
+          if (shown !== target) return;
+          shown = saved;
+          render();
+          setStatus(feedbackErrorText(err, 'Could not save your rating. Please try again.'), true);
+        }).then(function() {
+          busy = false;
+          sendChoice();
+        });
+      }
+
+      function openForm() {
+        closeForm();
+        var id = 'ai-feedback-comment-' + (++feedbackSeq);
+        var current = form = document.createElement('div');
+        form.className = 'ai-feedback-form';
+        var label = document.createElement('label');
+        label.htmlFor = id;
+        label.textContent = 'What was wrong or missing?';
+        var box = document.createElement('textarea');
+        box.id = id;
+        box.rows = 2;
+        box.maxLength = MAX_COMMENT_LENGTH;
+        box.placeholder = 'Optional';
+        var row = document.createElement('div');
+        row.className = 'ai-feedback-form-row';
+        var sendComment = document.createElement('button');
+        sendComment.type = 'button';
+        sendComment.className = 'ai-feedback-send';
+        sendComment.textContent = 'Send';
+        var skip = document.createElement('button');
+        skip.type = 'button';
+        skip.className = 'ai-feedback-skip';
+        skip.textContent = 'Skip';
+        row.appendChild(sendComment);
+        row.appendChild(skip);
+        form.appendChild(label);
+        form.appendChild(box);
+        form.appendChild(row);
+        actionBar.insertAdjacentElement('afterend', form);
+        // Bring the box into view inside the message list only, never by scrolling the page
+        var below = form.getBoundingClientRect().bottom - messagesEl.getBoundingClientRect().bottom + 12;
+        if (below > 0) messagesEl.scrollTop += below;
+
+        function skipForm() {
+          closeForm();
+          setStatus('Thanks for the feedback.');
+        }
+        skip.addEventListener('click', skipForm);
+        // Escape leaves the comment box; without this it would also minimise the whole chat
+        form.addEventListener('keydown', function(e) {
+          if (e.key !== 'Escape') return;
+          e.stopPropagation();
+          skipForm();
+        });
+        sendComment.addEventListener('click', function() {
+          var comment = box.value.trim();
+          if (busy) return;
+          if (!comment) { box.focus(); return; }
+          busy = true;
+          box.readOnly = true;
+          sendComment.textContent = 'Sending...';
+          setStatus('');
+          sendFeedback(trace, 'down', comment).then(function() {
+            if (form !== current) return;
+            closeForm();
+            setStatus('Thanks for the details.');
+          }).catch(function(err) {
+            if (form !== current) return;
+            box.readOnly = false;
+            sendComment.textContent = 'Send';
+            setStatus(feedbackErrorText(err, 'Could not send your comment. Please try again.'), true);
+          }).then(function() {
+            busy = false;
+            sendChoice();
+          });
+        });
+      }
+      function closeForm() {
+        if (!form) return;
+        var hadFocus = form.contains(document.activeElement);
+        form.remove();
+        form = null;
+        if (hadFocus) downBtn.focus();
+      }
+    }
+
+    // --- What goes to the assistant ---
+    // The server takes 16,384 bytes per request, 20 turns of 10,000 characters, and 50 headings of 200 characters
+    var REQUEST_BYTES = 16384, TOKEN_BYTES = 2300, HISTORY_BYTES = 11000;
+    function jsonBytes(value) {
+      return new TextEncoder().encode(JSON.stringify(value)).length;
+    }
+    // Cuts at the end, but not in the middle of an emoji
+    function cut(text, length) {
+      return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, '');
+    }
+    // The newest turns that fit. The question is last and goes whole; the first turn that does not fit is cut.
+    function recentTurns(room) {
+      var turns = conversationHistory.slice(-20);
+      var kept = [];
+      room -= 2; // the brackets of the list
+      for (var i = turns.length - 1; i >= 0 && room > 500; i--) {
+        var turn = { role: turns[i].role, content: cut(turns[i].content, 10000) };
+        var whole = kept.length === 0 || jsonBytes(turn) < room;
+        while (!whole && turn.content && jsonBytes(turn) >= room) turn.content = cut(turn.content, Math.floor(turn.content.length * 0.9));
+        if (!turn.content) break;
+        kept.unshift(turn);
+        room -= jsonBytes(turn) + 1;
+        if (!whole) break;
+      }
+      return kept;
+    }
+    function chatBody(question) {
+      var body = { query: question, stream: true, includeSuggestions: true, pageContext: getPageContext() };
+      var headings = body.pageContext.headings;
+      function room() { return Math.min(HISTORY_BYTES, REQUEST_BYTES - TOKEN_BYTES - jsonBytes(body)); }
+      // Always leaves room for the question and a part of the last answer
+      while (headings.length && room() < jsonBytes(question) + 2000) headings.pop();
+      body.conversationHistory = recentTurns(room());
+      return body;
+    }
     function getPageContext() {
       var path = window.location.pathname;
-      var h1 = document.querySelector('article h1, .docs-content h1, h1');
+      var h1 = document.querySelector('article h1, .docs-content h1, h1:not(#ai-chat-popup *)');
       var title = h1 ? h1.textContent.trim() : document.title.replace(/\s*[\|–—].*$/, '');
       var headingEls = document.querySelectorAll('h2[id], h3[id]');
       var headings = [];
@@ -459,22 +1080,45 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
           activeHeading = h.textContent.trim();
         }
       });
-      return { path: path, title: title, section: activeHeading, headings: headings };
+      return {
+        path: cut(path, 500),
+        title: cut(title, 200),
+        section: cut(activeHeading, 200),
+        headings: headings.slice(0, 50).map(function(h) { return cut(h, 200); }),
+      };
     }
 
     // --- Smart auto-scroll ---
-    function isNearBottom() {
-      if (!messagesEl) return true;
-      return messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
+    // The chat stays at the end while text arrives, until the visitor scrolls up, and again once they are back at the end.
+    // The direction of a scroll decides, not the distance to the end: more text may have arrived since our own scroll.
+    var following = true, lastTop = 0, touchY = 0;
+    function scrollToEnd() {
+      following = true;
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+      lastTop = messagesEl.scrollTop;
     }
+    // An empty chat stays at its top, where the starter questions are
     function autoScroll() {
-      if (isNearBottom()) {
-        messagesEl.scrollTop = messagesEl.scrollHeight;
-      }
+      if (following && conversationHistory.length > 0) scrollToEnd();
     }
+    messagesEl.addEventListener('scroll', function() {
+      var top = messagesEl.scrollTop;
+      if (top === lastTop) return; // our own scroll
+      var toEnd = messagesEl.scrollHeight - top - messagesEl.clientHeight;
+      if (toEnd < 2 || (top > lastTop && toEnd < 40)) following = true;
+      else if (top < lastTop - 1) following = false;
+      lastTop = top;
+    }, { passive: true });
+    // A wheel or a finger counts at once, so that text arriving in the same moment does not undo the scroll
+    function scrollingUp(yes) { if (yes && messagesEl.scrollTop > 0) following = false; }
+    // Not a zoom (ctrlKey, also when two fingers pinch), and not a sideways scroll of a code block
+    messagesEl.addEventListener('wheel', function(e) { scrollingUp(!e.ctrlKey && -e.deltaY > Math.abs(e.deltaX)); }, { passive: true });
+    messagesEl.addEventListener('touchstart', function(e) { touchY = e.touches[0].clientY; }, { passive: true });
+    messagesEl.addEventListener('touchmove', function(e) { scrollingUp(e.touches[0].clientY > touchY); }, { passive: true });
 
     // --- Window management ---
-    var defaultStyle = { bottom: '24px', right: '24px', width: '420px', height: '560px', top: 'auto', left: 'auto', borderRadius: '16px' };
+    // The CSS below also keeps a resized popup inside the window, so that Close stays in reach
+    var defaultStyle = { bottom: '24px', right: '24px', width: 'min(420px, calc(100vw - 48px))', height: 'min(560px, calc(100vh - 48px))', maxHeight: '', top: 'auto', left: 'auto', borderRadius: '16px' };
     var MIN_W = 340, MIN_H = 400;
 
     function applyDefault() {
@@ -490,9 +1134,12 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
       // Lazy-load chat dependencies (marked.js, highlight.js, Turnstile) — await before allowing messages
       if (typeof window.loadChatDeps === 'function') {
         window.loadChatDeps().then(function() { ensureMarkedConfigured(); });
+        startSessionEarly();
       }
       popup.classList.remove('hidden');
       popup.classList.add('flex');
+      if (input) fitInput();
+      autoScroll();
       popup.style.opacity = '0';
       popup.style.transform = 'translateY(8px) scale(0.97)';
       popup.offsetHeight;
@@ -507,11 +1154,10 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
       var remembered = isFullscreen ? 'fullscreen' : (isSidebar ? 'sidebar' : 'popup');
       if (isSidebar) exitSidebar();
       if (isFullscreen) exitFullscreen();
-      sessionStorage.setItem('ai-chat-restore-mode', remembered);
+      saveKey('ai-chat-restore-mode', remembered);
       isOpen = false;
       isMinimized = true;
-      saveState();
-      saveMessagesHtml();
+      saveChat();
       popup.style.opacity = '0';
       popup.style.transform = 'translateY(8px) scale(0.97)';
       setTimeout(function() { if (isOpen) return; popup.classList.add('hidden'); popup.classList.remove('flex'); popup.style.transition = ''; }, 200);
@@ -521,7 +1167,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
 
     function restore() {
       isMinimized = false;
-      var mode = sessionStorage.getItem('ai-chat-restore-mode') || 'popup';
+      var mode = readKey('ai-chat-restore-mode') || 'popup';
       open();
       if (mode === 'sidebar' && window.innerWidth >= 768) enterSidebar();
       else if (mode === 'fullscreen') enterFullscreen();
@@ -544,7 +1190,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
       defaultStyle.width = popup.style.width;
       defaultStyle.height = popup.style.height;
       popup.style.transition = 'all 0.25s ease';
-      Object.assign(popup.style, { top: '0', left: '0', right: '0', bottom: '0', width: '100%', height: '100%', borderRadius: '0' });
+      Object.assign(popup.style, { top: '0', left: '0', right: '0', bottom: '0', width: '100%', height: '100%', maxHeight: 'none', borderRadius: '0' });
       fsExpand.classList.add('hidden'); fsShrink.classList.remove('hidden');
       setTimeout(function() { popup.style.transition = ''; }, 250);
     }
@@ -552,7 +1198,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
     function exitFullscreen() {
       isFullscreen = false;
       popup.style.transition = 'all 0.25s ease';
-      Object.assign(popup.style, { top: 'auto', left: 'auto', right: defaultStyle.right, bottom: defaultStyle.bottom, width: defaultStyle.width, height: defaultStyle.height, borderRadius: defaultStyle.borderRadius });
+      Object.assign(popup.style, { top: 'auto', left: 'auto', right: defaultStyle.right, bottom: defaultStyle.bottom, width: defaultStyle.width, height: defaultStyle.height, maxHeight: '', borderRadius: defaultStyle.borderRadius });
       fsShrink.classList.add('hidden'); fsExpand.classList.remove('hidden');
       setTimeout(function() { popup.style.transition = ''; }, 250);
     }
@@ -560,7 +1206,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
     function enterSidebar() {
       if (isFullscreen) exitFullscreen();
       isSidebar = true;
-      sessionStorage.setItem('ai-chat-mode', 'sidebar');
+      saveKey('ai-chat-mode', 'sidebar');
       Object.assign(popup.style, {
         transition: 'none',
         top: '56px', right: '0', bottom: '0', left: 'auto',
@@ -586,7 +1232,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
 
     function exitSidebar() {
       isSidebar = false;
-      sessionStorage.setItem('ai-chat-mode', 'popup');
+      saveKey('ai-chat-mode', 'popup');
       applyDefault();
       popup.style.transition = 'none';
       // Restore main content — instant
@@ -604,24 +1250,40 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
       sidebarBtn.title = 'Dock to sidebar';
     }
 
-    function resetChat() {
-      conversationHistory = [];
-      messageCount = 0;
-      sessionStorage.setItem('ai-msg-count', '0');
-      saveState();
-      sessionStorage.removeItem('ai-chat-messages-html');
+    // Ends the answer that is arriving, or the wait before it, without a trace in the chat
+    function dropAnswer() {
+      pending = null;
+      sendAttempt++;
+      hideWaitLine();
+      if (endVisibleCheck) endVisibleCheck();
       if (currentAbortController) { currentAbortController.abort(); currentAbortController = null; }
       isSending = false;
       setGenerating(false);
+    }
+
+    function resetChat() {
+      dropAnswer();
+      chatNumber++;
+      conversationHistory = [];
+      messageCount = 0;
+      saveKey('ai-msg-count', '0');
+      saveState();
+      [MESSAGES_KEY, TRACES_KEY, RATINGS_KEY].forEach(removeKey);
       // Reset messages area
       messagesEl.innerHTML = '';
       messagesEl.appendChild(emptyState.cloneNode(true));
       var newEmpty = messagesEl.querySelector('#ai-empty-state');
       if (newEmpty) newEmpty.style.display = '';
-      // Re-bind quick buttons
-      messagesEl.querySelectorAll('.ai-wq').forEach(function(btn) {
-        btn.addEventListener('click', function() { if (input) { input.value = this.getAttribute('data-q'); sendMessage(); } });
-      });
+      messagesEl.scrollTop = 0;
+      // Re-bind quick buttons, and name the first one: the copy has the name of the page that was shown first
+      messagesEl.querySelectorAll('.ai-wq').forEach(function(btn) { btn.addEventListener('click', askStarter); });
+      updatePageButton();
+    }
+    function askStarter() {
+      if (!input) return;
+      updatePageButton(); // the page may have changed since the button got its text
+      input.value = this.getAttribute('data-q');
+      sendMessage();
     }
 
     var sendIcon = '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="white" stroke="none"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" /></svg>';
@@ -630,6 +1292,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
     function setGenerating(generating) {
       if (sendBtn) {
         sendBtn.innerHTML = generating ? stopIcon : sendIcon;
+        sendBtn.setAttribute('aria-label', generating ? 'Stop' : 'Send message');
         sendBtn.style.background = generating ? '#ef4444' : '#8b5cf6';
       }
     }
@@ -646,8 +1309,9 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
     });
     if (newChatBtn) newChatBtn.addEventListener('click', function() {
       isMinimized = false;
-      sessionStorage.removeItem('ai-chat-draft');
-      if (input) input.value = '';
+      removeKey('ai-chat-draft');
+      heldDraft = '';
+      if (input) { input.value = ''; fitInput(); }
       resetChat();
       syncRestoreChip();
     });
@@ -664,7 +1328,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
     window.closeAiChat = function() { if (isSidebar) exitSidebar(); if (isOpen) close(); };
 
     document.addEventListener('keydown', function(e) {
-      if (e.key !== 'Escape' || !isOpen) return;
+      if (e.key !== 'Escape' || e.isComposing || !isOpen) return;
       if (isFullscreen) { exitFullscreen(); return; }
       var focusInside = popup.contains(document.activeElement);
       if (!focusInside) return;
@@ -695,57 +1359,108 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
     })();
 
     // --- Textarea auto-resize ---
-    if (input) {
-      input.addEventListener('input', function() { this.style.height = 'auto'; this.style.height = Math.min(this.scrollHeight, 80) + 'px'; });
-      input.addEventListener('keydown', function(e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } });
+    function fitInput() {
+      input.style.height = 'auto';
+      if (input.scrollHeight) input.style.height = Math.min(input.scrollHeight, 80) + 'px'; // 0 while the chat is hidden
     }
-    if (sendBtn) sendBtn.addEventListener('click', function() {
-      if (isSending && currentAbortController) {
-        currentAbortController.abort(); // Stop generating
-      } else {
+    if (input) {
+      input.addEventListener('input', fitInput);
+      input.addEventListener('input', startSessionEarly);
+      input.addEventListener('keydown', function(e) {
+        if (e.key !== 'Enter' || e.shiftKey) return;
+        // This Enter accepts a word of an input method (keyCode 229: how Safari reports it)
+        if (e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
         sendMessage();
+      });
+    }
+    if (sendBtn) sendBtn.addEventListener('click', function(e) {
+      if (e.detail === 2) return; // the second half of a double click would stop what the first one sent
+      if (!isSending) {
+        sendMessage();
+      } else if (currentAbortController) {
+        currentAbortController.abort(); // Stop generating
+        if (endVisibleCheck) endVisibleCheck();
+      } else {
+        dropAnswer(); // Still waiting for the session: the question stays in the box
       }
     });
-    quickBtns.forEach(function(btn) {
-      btn.addEventListener('click', function() { if (input) { input.value = this.getAttribute('data-q'); sendMessage(); } });
+    // An Enter that is held down on "Try again" goes on here, and would stop the new answer
+    if (sendBtn) sendBtn.addEventListener('keydown', function(e) { if (e.repeat && e.key === 'Enter') e.preventDefault(); });
+    messagesEl.addEventListener('click', function(e) {
+      var steps = e.target.closest('.ai-steps-toggle');
+      if (steps) steps.setAttribute('aria-expanded', steps.parentNode.classList.toggle('ai-steps-expanded'));
+      var btn = e.target.closest('.ai-retry-btn');
+      if (btn && !isSending) askAgain(btn.closest('.ai-msg-group'));
     });
+    quickBtns.forEach(function(btn) { btn.addEventListener('click', askStarter); });
 
     // --- Restore state from previous page ---
-    (function restoreState() {
-      var storedHtml = sessionStorage.getItem('ai-chat-messages-html');
+    function restoreState() {
+      // First, because saving the chat below saves what is in the box. An empty draft counts too, over what the browser
+      // remembers
+      var savedDraft = readKey('ai-chat-draft');
+      if (input && savedDraft !== null) input.value = savedDraft;
+      var storedHtml = readKey(MESSAGES_KEY);
       if (conversationHistory.length > 0 && storedHtml) {
         // Restore rendered messages
         var es = messagesEl.querySelector('#ai-empty-state');
         if (es) es.style.display = 'none';
-        // Insert saved message HTML
+        // Insert saved message HTML (sanitized before DOM insertion)
+        var savedChat = readSavedChat(storedHtml);
         var wrapper = document.createElement('div');
-        wrapper.innerHTML = storedHtml;
+        wrapper.innerHTML = savedChat.html;
         while (wrapper.firstChild) {
           messagesEl.appendChild(wrapper.firstChild);
         }
-        // Re-bind copy and feedback buttons in restored messages
-        messagesEl.querySelectorAll('.ai-action-btn[onclick*="CopyAnswer"]').forEach(function(btn) {
-          btn.setAttribute('onclick', 'window._aiCopyAnswer(this)');
+        // Bind the copy buttons again, give Copy its text back, and give every answer that has a trace id working thumbs
+        messagesEl.querySelectorAll('.ai-action-btn, .ai-code-copy').forEach(function(btn) {
+          btn.setAttribute('onclick', btn.classList.contains('ai-code-copy') ? 'window._aiCopyCode(this)' : 'window._aiCopyAnswer(this)');
+          // the chat may have been saved while the button said "Copied!"
+          var label = btn.querySelector('span');
+          if (label) label.textContent = 'Copy';
         });
-        messagesEl.querySelectorAll('.ai-feedback-btn').forEach(function(btn) {
-          var type = btn.getAttribute('title') === 'Helpful' ? 'up' : 'down';
-          btn.setAttribute('onclick', "window._aiFeedback(this, '" + type + "')");
-        });
-        // Re-bind citation links
-        messagesEl.querySelectorAll('.ai-cit-link').forEach(function(a) {
-          var href = a.getAttribute('href');
+        var traces = readStored(TRACES_KEY, []);
+        var groups = messageGroups();
+        groups.forEach(function(group, i) { if (savedChat.markdown[i]) group.setAttribute('data-raw-md', savedChat.markdown[i]); });
+        if (traces.length === groups.length) groups.forEach(function(group, i) { addFeedback(group, traces[i]); });
+        // Re-bind citation links, except those to blog posts, which open in a new tab
+        messagesEl.querySelectorAll('.ai-cit-link:not([target])').forEach(function(a) {
+          var href = a.getAttribute('href') || '';
           a.addEventListener('click', function(e) {
             e.preventDefault();
             navigateToCitation(href);
           });
         });
-        messagesEl.scrollTop = messagesEl.scrollHeight;
+        // The page was left while this answer was arriving
+        var unfinished = messagesEl.querySelector('.ai-pending');
+        if (unfinished) {
+          var soFar = unfinished.getAttribute('data-raw-md');
+          unfinished.classList.remove('ai-pending');
+          if (soFar) conversationHistory.push({ role: 'assistant', content: soFar });
+          addNote(unfinished, INTERRUPTED, true);
+          saveChat();
+        }
+        // The scripts are there from an earlier page of this visit, an answer was saved before they arrived, or code needs
+        // its stylesheet (a closed chat gets it when it is opened)
+        var plain = messagesEl.querySelector('.ai-plain');
+        if (window._chatDepsReady || plain || (isOpen && messagesEl.querySelector('pre code'))) {
+          // Not before the page is loaded: a slow CDN would hold up its load event
+          if (document.readyState === 'complete') window.loadChatDeps();
+          else window.addEventListener('load', function() { window.loadChatDeps(); }, { once: true });
+        }
+        if (plain) renderAgain();
+      } else if (conversationHistory.length > 0) {
+        // The messages are gone (an older version saved them): start clean, so the assistant does not answer from a
+        // conversation the visitor cannot see
+        conversationHistory = [];
+        ['ai-chat-history', TRACES_KEY, RATINGS_KEY].forEach(removeKey);
       }
       // Restore open state and mode
       if (isMinimized) {
         syncRestoreChip();
       } else if (isOpen) {
-        var savedMode = sessionStorage.getItem('ai-chat-mode');
+        var savedMode = readKey('ai-chat-mode');
         if (savedMode === 'sidebar') {
           enterSidebar();
         } else {
@@ -755,62 +1470,176 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
         popup.classList.add('flex');
         popup.style.opacity = '1';
         popup.style.transform = 'translateY(0) scale(1)';
+        autoScroll();
       }
-      var savedDraft = sessionStorage.getItem('ai-chat-draft');
-      if (input && savedDraft) input.value = savedDraft;
-    })();
+      if (input) fitInput();
+    }
+    restoreState();
+
+    function save() { if (isOpen || pending) saveChat(); }
+    // The box can have the focus only until it moves on, so that a click on an answer never focuses it
+    function focusMessages() {
+      messagesEl.tabIndex = -1;
+      messagesEl.style.outline = 'none';
+      messagesEl.addEventListener('blur', function() { messagesEl.removeAttribute('tabindex'); messagesEl.style.outline = ''; }, { once: true });
+      messagesEl.focus({ preventScroll: true });
+    }
+    current = {
+      save: save,
+      renderAgain: renderAgain,
+      nameStarter: updatePageButton,
+      typedAndSent: function() { return sendAttempt + ' ' + (input ? input.value : ''); },
+      readAgain: function() {
+        var focusInside = messagesEl.contains(document.activeElement);
+        clearTimeout(hideTimer);
+        if (readKey('ai-chat-history') === null) {
+          // Nothing is kept in this browser: only a window that a click on a source has hidden comes back
+          if (isOpen) { popup.classList.remove('hidden'); popup.classList.add('flex'); popup.style.opacity = '1'; popup.style.transform = ''; }
+          return;
+        }
+        dropAnswer();
+        messagesEl.querySelectorAll(':scope > :not(#ai-empty-state)').forEach(function(el) { el.remove(); });
+        messagesEl.querySelector('#ai-empty-state').style.display = '';
+        conversationHistory = readStored('ai-chat-history', []);
+        if (input) input.value = '';
+        heldDraft = '';
+        // The chat may have been closed, minimised or undocked there
+        isOpen = readKey('ai-chat-open') === 'true';
+        isMinimized = readKey('ai-chat-minimized') === 'true';
+        if (isFullscreen) exitFullscreen();
+        if (isSidebar && readKey('ai-chat-mode') !== 'sidebar') exitSidebar();
+        if (!isOpen) { popup.classList.add('hidden'); popup.classList.remove('flex'); }
+        syncRestoreChip();
+        restoreState();
+        if (focusInside && isOpen) focusMessages(); // the link or button that had it is a new one now
+      },
+      leave: function() {
+        save();
+        dropAnswer();
+        isOpen = false;
+      },
+    };
 
     // ===========================================================
     // SEND MESSAGE — Main streaming logic
     // ===========================================================
+    var heldDraft = ''; // typed before "Try again" put the old question into the box. It comes back once that is sent
     function sendMessage() {
       if (isSending) return;
       var msg = input ? input.value.trim() : '';
       if (!msg) return;
       if (msg.length > MAX_MSG_LENGTH) {
-        alert('Message too long. Maximum ' + MAX_MSG_LENGTH + ' characters.');
+        alert('Your message has ' + msg.length + ' characters, and the limit is ' + MAX_MSG_LENGTH + '. Of a long error, the last lines help the most.');
         return;
       }
 
+      var attempt = ++sendAttempt;
+      removeSetupError();
       isSending = true;
       setGenerating(true);
+      fitInput();
+      statusEl.textContent = '';
+      showWaitLine(TURNSTILE_SITE_KEY && !hasSession() ? 'Checking your browser...' : 'Starting the chat...');
 
       // Load chat deps (marked.js, highlight.js) + session token in parallel
       var depsReady = typeof window.loadChatDeps === 'function' ? window.loadChatDeps() : Promise.resolve();
-      Promise.all([depsReady, ensureSession()]).then(function(results) {
-        var token = results[1];
+      var session = ensureSession(function() { return attempt === sendAttempt; });
+      Promise.all([depsReady, session]).then(function(results) {
+        if (attempt !== sendAttempt) return;
+        hideWaitLine();
         // Configure marked if just loaded
         ensureMarkedConfigured();
-        return doSendMessage(msg, token);
+        doSendMessage(msg, results[1]);
       }).catch(function(err) {
+        if (attempt !== sendAttempt) return;
         console.error('Setup error:', err);
+        hideWaitLine();
         isSending = false;
         setGenerating(false);
+        showSetupError(err.visitorText || 'The AI service is temporarily unavailable. Please try again shortly.');
       });
+    }
+
+    // Nothing was sent, so the question stays in the box (and is kept as the draft if the page is reloaded)
+    function showSetupError(text) {
+      var es = messagesEl.querySelector('#ai-empty-state');
+      if (es) es.style.display = 'none';
+      saveState();
+      var group = document.createElement('div');
+      group.className = 'ai-setup-error';
+      group.innerHTML = errorBoxHtml(text);
+      messagesEl.appendChild(group);
+      fitInput();
+      scrollToEnd();
+    }
+    function removeSetupError() {
+      messagesEl.querySelectorAll('.ai-setup-error').forEach(function(el) { el.remove(); });
+      var es = messagesEl.querySelector('#ai-empty-state');
+      if (es && conversationHistory.length === 0) es.style.display = '';
+    }
+    // A whole sentence was written for visitors. Anything else, such as "Cannot read properties of undefined", was not
+    function textForVisitor(text) {
+      return /^[A-Z][^<>{}\n]{10,300}\.$/.test(text || '') ? text : 'Something went wrong. Please try again.';
+    }
+    function errorBoxHtml(errorMsg) {
+      return '<div class="ai-error-box" role="alert"><span class="ai-error-text">' + escapeHtml(errorMsg) + '</span><button type="button" class="ai-retry-btn">Try again</button></div>';
+    }
+    // A line below what arrived of an answer
+    function addNote(group, text, canRetry) {
+      var note = document.createElement('div');
+      note.className = 'ai-stopped-note';
+      note.textContent = text;
+      if (canRetry) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ai-retry-btn';
+        btn.textContent = 'Try again';
+        note.appendChild(btn);
+      }
+      group.appendChild(note);
+    }
+    // Asks the last question again: its first attempt is taken out of the chat and the history. Without a group nothing
+    // was sent yet, and the question is still in the input box.
+    function askAgain(group) {
+      sendBtn.focus(); // the button that had the focus goes away. Not the input box: a phone would open its keyboard
+      if (!group) { sendMessage(); return; }
+      while (conversationHistory.length && conversationHistory[conversationHistory.length - 1].role === 'assistant') conversationHistory.pop();
+      var question = conversationHistory.pop();
+      if (!question) return;
+      var asked = group.previousElementSibling;
+      if (asked && asked.classList.contains('ai-user-msg')) asked.remove();
+      group.remove();
+      heldDraft = input.value;
+      input.value = question.content;
+      saveChat();
+      sendMessage();
     }
 
     function doSendMessage(msg, token) {
       // Hide empty state
       var es = messagesEl.querySelector('#ai-empty-state');
       if (es) es.style.display = 'none';
+      // Only the last question can be asked again
+      messagesEl.querySelectorAll('.ai-retry-btn').forEach(function(btn) { btn.remove(); });
 
       // Add user message
       addUserMsg(msg);
       conversationHistory.push({ role: 'user', content: msg });
-      // Clear before saving so the sent text is not kept as the unsent draft
-      input.value = '';
-      input.style.height = 'auto';
-      saveState();
+      // Emptied before saving, so that the sent text is not kept as the draft. Text changed during the wait stays.
+      if (input.value.trim() === msg) input.value = heldDraft;
+      heldDraft = '';
+      fitInput();
 
       // Create message group for assistant response
       var msgGroup = document.createElement('div');
-      msgGroup.className = 'ai-msg-group';
+      msgGroup.className = 'ai-msg-group ai-pending';
 
       // Steps container (collapsible thinking section)
       var stepsContainer = document.createElement('div');
       stepsContainer.className = 'ai-steps-container';
       var stepsToggle = document.createElement('button');
       stepsToggle.className = 'ai-steps-toggle';
+      stepsToggle.setAttribute('aria-expanded', 'false');
       stepsToggle.innerHTML = '<svg class="ai-steps-icon ai-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" stroke-width="2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>' +
         '<span class="ai-steps-summary">Thinking...</span>' +
         '<svg class="ai-steps-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>';
@@ -820,60 +1649,45 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
       stepsContainer.appendChild(stepsList);
       msgGroup.appendChild(stepsContainer);
 
-      // Toggle expand/collapse
-      stepsToggle.addEventListener('click', function() {
-        stepsContainer.classList.toggle('ai-steps-expanded');
-      });
-
       // Answer container (full-width, no bubble)
       var answerDiv = document.createElement('div');
       answerDiv.className = 'ai-answer';
       msgGroup.appendChild(answerDiv);
 
-      // Action bar (copy, feedback) — hidden until answer completes
+      // Action bar (copy; addFeedback adds the thumbs once the trace id is known) — hidden until answer completes
       var actionBar = document.createElement('div');
       actionBar.className = 'ai-action-bar';
       actionBar.innerHTML =
         '<button class="ai-action-btn" onclick="window._aiCopyAnswer(this)" title="Copy answer">' +
         '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>' +
-        '<span>Copy</span></button>' +
-        '<span class="ai-action-sep"></span>' +
-        '<button class="ai-action-btn ai-feedback-btn" onclick="window._aiFeedback(this, \'up\')" title="Helpful">' +
-        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 9V5a3 3 0 00-3-3l-4 9v11h11.28a2 2 0 002-1.7l1.38-9a2 2 0 00-2-2.3H14z"/><path d="M7 22H4a2 2 0 01-2-2v-7a2 2 0 012-2h3"/></svg>' +
-        '</button>' +
-        '<button class="ai-action-btn ai-feedback-btn" onclick="window._aiFeedback(this, \'down\')" title="Not helpful">' +
-        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 15v4a3 3 0 003 3l4-9V2H5.72a2 2 0 00-2 1.7l-1.38 9a2 2 0 002 2.3H10z"/><path d="M17 2h2.67A2.31 2.31 0 0122 4v7a2.31 2.31 0 01-2.33 2H17"/></svg>' +
-        '</button>';
+        '<span>Copy</span></button>';
       actionBar.style.display = 'none';
       msgGroup.appendChild(actionBar);
 
       messagesEl.appendChild(msgGroup);
-      messagesEl.scrollTop = messagesEl.scrollHeight;
+      scrollToEnd();
 
       // Tracking
-      var accumulated = '';
+      var answer = pending = { group: msgGroup, text: '' };
       var steps = [];
-      var citations = [];
       var suggestions = [];
       var hasReceivedTokens = false;
+      saveChat();
 
       // The steps summary is used by the stream handlers and by the .catch() below, so it lives here and not inside
       // the response handler: a stopped or failed request must still close the steps section and reset the input.
       function updateStepsSummary(done) {
-        var searchCount = steps.filter(function(s) {
-          var l = s.toLowerCase();
-          return l.indexOf('search') !== -1 || l.indexOf('reading') !== -1 || l.indexOf('finding') !== -1;
-        }).length;
+        // "Researching your question..." comes with every message, also with a greeting
+        var searched = steps.some(function(s) { return /\b(?:search|reading|finding|looking)/i.test(s); });
 
-        if (done && searchCount === 0) {
+        if (done && !searched) {
           // No meaningful steps (e.g. greeting) — hide the steps section entirely
           stepsContainer.style.display = 'none';
           return;
         }
 
         if (done) {
-          var summary = searchCount > 0 ? 'Analyzed ' + searchCount + ' relevant page' + (searchCount > 1 ? 's' : '') : 'Done';
-          stepsToggle.querySelector('.ai-steps-summary').textContent = summary;
+          stepsToggle.querySelector('.ai-steps-summary').textContent = 'Searched the docs';
           // Replace spinner with done icon
           var iconEl = stepsToggle.querySelector('.ai-steps-icon');
           if (iconEl) {
@@ -882,100 +1696,84 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
           }
         }
       }
+      // a failed answer: the header stops spinning and says so (the error box below it says what to do)
+      function failSteps() {
+        stepsToggle.querySelector('.ai-steps-summary').textContent = 'Could not finish';
+        if (!steps.length) stepsToggle.querySelector('.ai-steps-chevron').remove(); // nothing to unfold
+        var iconEl = stepsToggle.querySelector('.ai-steps-icon');
+        if (iconEl) {
+          iconEl.classList.remove('ai-spin');
+          iconEl.outerHTML = '<svg class="ai-steps-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fb7185" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>';
+        }
+      }
 
-      // Create abort controller
-      currentAbortController = new AbortController();
+      var controller = currentAbortController = new AbortController();
+      // Some browsers end the request as soon as a page change starts, before pagehide
+      function pageChangeStarts() { answer.leaving = true; }
+      window.addEventListener('beforeunload', pageChangeStarts, { signal: controller.signal });
 
-      // Determine if challenge is needed (progressive escalation)
-      var challengeMode = 'none';
-      if (messageCount >= 11) challengeMode = 'visible';
-      else if (messageCount >= 6) challengeMode = 'invisible';
+      // Every answer ends once, in one of these ways: complete, stopped, cut off or failed
+      function endAnswer(failed) {
+        window.removeEventListener('beforeunload', pageChangeStarts);
+        pending = null;
+        currentAbortController = null;
+        isSending = false;
+        msgGroup.classList.remove('ai-pending');
+        if (failed) failSteps();
+        else updateStepsSummary(true);
+        setGenerating(false);
+      }
+      // Keeps the text for Copy and for the next question
+      function keepText() {
+        if (!answer.text) return;
+        msgGroup.setAttribute('data-raw-md', answer.text);
+        actionBar.style.display = '';
+        conversationHistory.push({ role: 'assistant', content: answer.text });
+      }
+      function completeAnswer(data) {
+        answer.text = data.formattedAnswer || data.answer || answer.text;
+        if (!answer.text) { failAnswer('Something went wrong. Please try again.'); return; }
+        endAnswer();
+        answerDiv.innerHTML = renderMarkdown(answer.text);
+        keepText();
+        statusEl.textContent = 'Answer ready.';
+        if (data.citations && data.citations.length > 0) showCitations(data.citations, msgGroup);
+        addFeedback(msgGroup, { traceId: data.traceId, feedbackToken: data.feedbackToken, sessionToken: sessionToken });
+        if (data.suggestedQuestions && data.suggestedQuestions.length > 0) suggestions = data.suggestedQuestions;
+        if (suggestions.length > 0) showSuggestions(suggestions);
+        saveChat();
+        autoScroll();
+      }
+      function endEarly(note, canRetry) {
+        endAnswer();
+        keepText();
+        addNote(msgGroup, note, canRetry);
+        saveChat();
+        autoScroll();
+      }
+      function failAnswer(text) {
+        endAnswer(true);
+        msgGroup.setAttribute('data-raw-md', '');
+        answerDiv.innerHTML = errorBoxHtml(text);
+        saveChat();
+        autoScroll();
+      }
 
-      var turnstilePromise = (challengeMode !== 'none' && TURNSTILE_SITE_KEY)
-        ? getTurnstileToken(challengeMode)
-        : Promise.resolve(null);
-
-      turnstilePromise.then(function(turnstileToken) {
-        var headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = 'Bearer ' + token;
-
-        return fetch(API_URL + '/chat', {
-          method: 'POST',
-          headers: headers,
-          body: JSON.stringify({
-            query: msg,
-            conversationHistory: conversationHistory.slice(-20),
-            stream: true,
-            includeSuggestions: true,
-            pageContext: getPageContext(),
-            turnstileToken: turnstileToken || undefined,
-          }),
-          signal: currentAbortController.signal,
+      // From the 7th message on the server wants a check now and then: bring an invisible one along. It asks for a visible
+      // one if that is not enough.
+      var withCheck = messageCount >= 6 && !!TURNSTILE_SITE_KEY;
+      var request = (withCheck ? getTurnstileToken('invisible') : Promise.resolve(null)).then(function(turnstileToken) {
+        return postToAgent('/chat', chatBody(msg), token, {
+          turnstileToken: turnstileToken,
+          checked: withCheck ? 'invisible' : null,
+          signal: controller.signal,
         });
-      })
-      .then(function(response) {
-        // Handle challenge required — solve turnstile and retry
-        if (response.status === 403) {
-          return response.json().then(function(data) {
-            if (data.error && data.error.code === 'CHALLENGE_REQUIRED' && TURNSTILE_SITE_KEY) {
-              var cMode = (data.error.challengeType === 'visible' ? 'visible' : 'invisible');
-              return getTurnstileToken(cMode).then(function(retryToken) {
-                if (!retryToken) {
-                  answerDiv.innerHTML = '<span class="ai-error-text">Verification failed. Please try again.</span>';
-                  finalize();
-                  return null;
-                }
-                var retryHeaders = { 'Content-Type': 'application/json' };
-                if (token) retryHeaders['Authorization'] = 'Bearer ' + token;
-                return fetch(API_URL + '/chat', {
-                  method: 'POST',
-                  headers: retryHeaders,
-                  body: JSON.stringify({
-                    query: msg,
-                    conversationHistory: conversationHistory.slice(-20),
-                    stream: true,
-                    includeSuggestions: true,
-                    pageContext: getPageContext(),
-                    turnstileToken: retryToken,
-                  }),
-                  signal: currentAbortController.signal,
-                });
-              });
-            }
-            throw new Error(data.error.message || 'Forbidden');
-          });
-        }
-        // Handle session expired — get new session and retry once
-        if (response.status === 401) {
-          sessionToken = null;
-          sessionStorage.removeItem('ai-session-token');
-          return ensureSession().then(function(newToken) {
-            token = newToken;
-            var retryHeaders = { 'Content-Type': 'application/json' };
-            if (newToken) retryHeaders['Authorization'] = 'Bearer ' + newToken;
-            return fetch(API_URL + '/chat', {
-              method: 'POST',
-              headers: retryHeaders,
-              body: JSON.stringify({
-                query: msg,
-                conversationHistory: conversationHistory.slice(-20),
-                stream: true,
-                includeSuggestions: true,
-                pageContext: getPageContext(),
-              }),
-              signal: currentAbortController.signal,
-            });
-          });
-        }
-        if (!response.ok) throw new Error('API returned ' + response.status);
-        return response;
-      })
-      .then(function(response) {
-        if (!response) return; // challenge handled above
+      });
 
+      stoppable(request, controller.signal).then(function(response) {
         // Track message count
         messageCount++;
-        sessionStorage.setItem('ai-msg-count', String(messageCount));
+        saveKey('ai-msg-count', String(messageCount));
 
         var reader = response.body.getReader();
         var decoder = new TextDecoder();
@@ -1007,6 +1805,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
         }
 
         function handleEvent(type, dataStr) {
+          if (pending !== answer) return;
           try { var data = JSON.parse(dataStr); } catch(e) { return; }
 
           if (type === 'status') {
@@ -1014,7 +1813,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
             addStep(stepMsg, 'search');
           } else if (type === 'reset') {
             // Agent is using tools — discard any streamed thinking text
-            accumulated = '';
+            answer.text = '';
             answerDiv.innerHTML = '';
             hasReceivedTokens = false;
           } else if (type === 'token') {
@@ -1022,13 +1821,13 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
               hasReceivedTokens = true;
               updateStepsSummary(false);
             }
-            accumulated = data.accumulated || (accumulated + (data.text || ''));
-            answerDiv.innerHTML = renderMarkdown(accumulated);
+            answer.text = data.accumulated || (answer.text + (data.text || ''));
+            answerDiv.innerHTML = renderMarkdown(answer.text);
             autoScroll();
           } else if (type === 'partial') {
             if (data.answer) {
-              accumulated = data.answer;
-              answerDiv.innerHTML = renderMarkdown(accumulated);
+              answer.text = data.answer;
+              answerDiv.innerHTML = renderMarkdown(answer.text);
               autoScroll();
             }
           } else if (type === 'suggestion') {
@@ -1038,23 +1837,10 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
               showSuggestions(suggestions);
             }
           } else if (type === 'complete') {
-            var cData = data.data || data;
-            var finalText = cData.formattedAnswer || cData.answer || accumulated;
-            if (finalText) {
-              accumulated = finalText;
-              answerDiv.innerHTML = renderMarkdown(accumulated);
-            }
-            if (cData.citations && cData.citations.length > 0) {
-              citations = cData.citations;
-              showCitations(citations, msgGroup);
-            }
-            if (cData.suggestedQuestions && cData.suggestedQuestions.length > 0) {
-              suggestions = cData.suggestedQuestions;
-            }
-            finalize();
+            completeAnswer(data.data || data);
           } else if (type === 'error') {
-            answerDiv.innerHTML = '<span class="ai-error-text">Error: ' + (data.message || 'Something went wrong') + '</span>';
-            finalize();
+            if (answer.text) endEarly(INCOMPLETE, true);
+            else failAnswer(textForVisitor(data.message));
           }
         }
 
@@ -1070,28 +1856,14 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
           autoScroll();
         }
 
-        function finalize() {
-          updateStepsSummary(true);
-          // Show action bar
-          msgGroup.setAttribute('data-raw-md', accumulated);
-          actionBar.style.display = '';
-          // Show suggestions (non-blocking — if they arrived, show them)
-          if (suggestions.length > 0) showSuggestions(suggestions);
-          // Reset send button
-          setGenerating(false);
-          conversationHistory.push({ role: 'assistant', content: accumulated });
-          isSending = false;
-          currentAbortController = null;
-          autoScroll();
-          // Persist state for page navigation
-          saveState();
-          saveMessagesHtml();
-        }
-
         function readStream() {
           return reader.read().then(function(result) {
             if (result.done) {
-              if (isSending) finalize();
+              processSSE(decoder.decode() + '\n'); // a last line without its line break
+              if (pending !== answer) return;
+              // A stream that ends without any answer is a failure: show the error box, not an empty answer
+              if (!answer.text) throw new Error('The answer was empty');
+              endEarly(INCOMPLETE, true);
               return;
             }
             processSSE(decoder.decode(result.value, { stream: true }));
@@ -1102,29 +1874,18 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
         return readStream();
       })
       .catch(function(err) {
-        setGenerating(false);
-
-        if (err.name === 'AbortError') {
-          // User stopped generation
-          updateStepsSummary(true);
-          if (accumulated) {
-            msgGroup.setAttribute('data-raw-md', accumulated);
-            actionBar.style.display = '';
-            conversationHistory.push({ role: 'assistant', content: accumulated });
-          }
-          var stoppedNote = document.createElement('div');
-          stoppedNote.className = 'ai-stopped-note';
-          stoppedNote.textContent = 'Generation stopped';
-          msgGroup.appendChild(stoppedNote);
-          isSending = false;
-          currentAbortController = null;
-          return;
-        }
+        // The answer is complete, or its chat has ended
+        if (pending !== answer) return;
+        // First, because a click on a mail link also announces a page change, and the page stays
+        if (controller.signal.aborted) { endEarly('Generation stopped'); return; }
+        // The page is being left, but may be shown again with the Back button: it then looks as after a reload
+        if (leavingPage || answer.leaving) { stepsContainer.remove(); actionBar.remove(); endEarly(INTERRUPTED, true); return; }
+        if (answer.text) { endEarly(INCOMPLETE, true); return; }
 
         var errorMsg = '';
         var isNetworkError = !err.message || err.name === 'TypeError' || err.message.indexOf('fetch') !== -1 || err.message.indexOf('network') !== -1 || err.message.indexOf('Failed') !== -1;
-        if (err.name === 'AbortError') {
-          return; // User cancelled, already handled
+        if (err.visitorText) {
+          errorMsg = err.visitorText;
         } else if (isNetworkError) {
           errorMsg = 'Couldn\'t reach the AI assistant right now. Please try again in a moment.';
         } else if (err.message && err.message.indexOf('API returned 429') !== -1) {
@@ -1138,19 +1899,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
         } else {
           errorMsg = 'Something went wrong. Please try again.';
         }
-        answerDiv.innerHTML = '<div class="ai-error-box"><span class="ai-error-text">' + escapeHtml(errorMsg) + '</span><button class="ai-retry-btn" onclick="window._aiRetryLast && window._aiRetryLast()">Try again</button></div>';
-        updateStepsSummary(true);
-        isSending = false;
-        currentAbortController = null;
-
-        // Store last message for retry
-        window._aiRetryLast = function() {
-          // Remove the error message group
-          if (msgGroup.parentNode) msgGroup.parentNode.removeChild(msgGroup);
-          // Re-add the query to input and resend
-          if (input) input.value = msg;
-          sendMessage();
-        };
+        failAnswer(errorMsg);
       });
     }
 
@@ -1176,7 +1925,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
       bubble.textContent = text;
       wrap.appendChild(bubble);
       messagesEl.appendChild(wrap);
-      messagesEl.scrollTop = messagesEl.scrollHeight;
+      scrollToEnd();
     }
 
     // Convert a URL path to breadcrumb display: /docs/tracing/components → Docs > Tracing > Components
@@ -1197,13 +1946,25 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
       var citList = document.createElement('div');
       citList.className = 'ai-cit-list';
       citations.forEach(function(cit) {
+        var page = (cit.path || '').replace(/\.mdx?$/, '');
+        var a = document.createElement('a');
+        // Blog posts are on the website, not on this site
+        if (/^\/?blog\//.test(page)) {
+          a.href = 'https://futureagi.com' + internalPath(page);
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.className = 'ai-cit-link';
+          a.textContent = 'Blog > ' + (cit.title || pathToBreadcrumb(page));
+          citList.appendChild(a);
+          return;
+        }
         // Convert external URL to relative path for internal navigation
         var url = cit.url || '';
         var relativePath = url.replace(/^https?:\/\/docs\.futureagi\.com/, '');
         if (!relativePath.startsWith('/')) {
-          relativePath = '/' + cit.path.replace(/\.mdx?$/, '');
+          relativePath = '/' + page;
         }
-        var a = document.createElement('a');
+        relativePath = internalPath(relativePath);
         a.href = relativePath;
         a.className = 'ai-cit-link';
         // Breadcrumb display: Docs > Tracing > Components > Heading
@@ -1221,12 +1982,9 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
     }
 
     // --- Citation navigation + highlight ---
+    var hideTimer;
     function navigateToCitation(relativePath) {
-      // Temporarily hide the widget (don't save closed state — it stays "open" for next page)
-      popup.style.opacity = '0';
-      popup.style.transform = 'translateY(8px) scale(0.97)';
-      setTimeout(function() { popup.classList.add('hidden'); popup.classList.remove('flex'); popup.style.transition = ''; }, 200);
-
+      relativePath = internalPath(relativePath);
       var parts = relativePath.split('#');
       var pathname = parts[0];
       var hash = parts[1] || '';
@@ -1235,11 +1993,16 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
       var targetPath = pathname.replace(/\/$/, '');
 
       if (currentPath === targetPath) {
-        // Same page — scroll to heading and highlight
+        // Same page — scroll to heading and highlight, with the chat minimised so that it can be opened again
+        minimize();
         if (hash) highlightHeading(hash);
       } else {
+        // Temporarily hide the widget (don't save closed state — it stays "open" for next page)
+        popup.style.opacity = '0';
+        popup.style.transform = 'translateY(8px) scale(0.97)';
+        hideTimer = setTimeout(function() { popup.classList.add('hidden'); popup.classList.remove('flex'); popup.style.transition = ''; }, 200);
         // Different page — store slug for post-navigation highlight
-        if (hash) sessionStorage.setItem('ai-highlight-heading', hash);
+        if (hash) saveKey('ai-highlight-heading', hash);
         window.location.href = relativePath;
       }
     }
@@ -1256,9 +2019,9 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
 
     // Check for pending highlight from cross-page navigation
     function checkPendingHighlight() {
-      var slug = sessionStorage.getItem('ai-highlight-heading');
+      var slug = readKey('ai-highlight-heading');
       if (slug) {
-        sessionStorage.removeItem('ai-highlight-heading');
+        removeKey('ai-highlight-heading');
         setTimeout(function() { highlightHeading(slug); }, 300);
       }
     }
@@ -1300,8 +2063,14 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
 
   // Defer widget setup to after first paint — don't block page render
   var _ric = window.requestIdleCallback || function(cb) { setTimeout(cb, 1); };
-  _ric(setupWidget);
-  document.addEventListener('astro:page-load', function() { _ric(setupWidget); });
+  function start() {
+    // Chrome prepares linked pages in advance. Such a page reads the saved chat only once it is shown, so that it has what
+    // was asked in the meantime.
+    if (document.prerendering) document.addEventListener('prerenderingchange', start, { once: true });
+    else _ric(setupWidget);
+  }
+  start();
+  document.addEventListener('astro:page-load', start);
 })();
 </script>
 
@@ -1515,7 +2284,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
     text-align: left;
   }
   .ai-answer th {
-    background: #1a1a1a;
+    background: var(--color-bg-tertiary);
     font-weight: 600;
     color: var(--color-text-primary);
   }
@@ -1526,24 +2295,27 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
   /* --- Inline code --- */
   .ai-answer code {
     padding: 1px 5px;
-    background: #1a1a1a;
+    background: var(--color-bg-tertiary);
     border: 1px solid var(--color-border-subtle);
     border-radius: 4px;
     font-size: 12px;
     font-family: 'JetBrains Mono', monospace;
   }
   /* Override for code inside pre (code blocks) */
-  .ai-answer pre code {
+  .ai-answer pre code,
+  .ai-answer pre code.hljs {
     padding: 0;
     background: none;
     border: none;
     border-radius: 0;
     font-size: 12px;
   }
+  /* A code block is dark in both themes, like the site's own: global.css gives <pre> the light text token */
   .ai-answer pre {
     margin: 0;
     padding: 12px 14px;
     background: #0d0d0d;
+    color: var(--color-text-primary);
     border-radius: 0 0 8px 8px;
     overflow-x: auto;
     white-space: pre;
@@ -1618,18 +2390,165 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
   .ai-action-sep {
     width: 1px;
     height: 16px;
-    background: rgba(255,255,255,0.08);
+    background: var(--color-border-default);
     align-self: center;
     margin: 0 2px;
   }
+  /* --- Rating: thumbs, result text, comment box --- */
+  #ai-chat-popup {
+    max-width: 100vw;
+    max-height: calc(100vh - 48px);
+    max-height: calc(100dvh - 48px);
+    --ai-rate-up: #22c55e;
+    --ai-rate-down: #f87171;
+  }
+  html[data-theme="light"] #ai-chat-popup {
+    --ai-rate-up: #15803d;
+    --ai-rate-down: #b91c1c;
+  }
+  /* On a phone the popup is narrower than its usual 420px: keep the header on one line, buttons inside the edge */
+  @media (max-width: 480px) {
+    .ai-chat-header {
+      gap: 4px;
+    }
+    .ai-chat-header > .flex-1 {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+  /* In a low window the messages get the room of this line */
+  @media (max-height: 420px) {
+    .ai-built-by {
+      display: none;
+    }
+  }
+  .ai-feedback {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
   .ai-feedback-btn {
+    flex-shrink: 0;
+    justify-content: center;
+    min-width: 28px;
+    min-height: 28px;
     padding: 3px 6px;
   }
-  .ai-feedback-btn.ai-feedback-active[title="Helpful"] {
-    color: #22c55e;
+  .ai-feedback-btn:hover {
+    background: var(--color-bg-hover);
   }
-  .ai-feedback-btn.ai-feedback-active[title="Not helpful"] {
-    color: #ef4444;
+  /* The chosen thumb is filled and boxed as well as coloured, so colour is not the only sign */
+  .ai-feedback-btn[aria-pressed="true"] {
+    background: var(--color-bg-hover);
+    box-shadow: inset 0 0 0 1px currentColor;
+  }
+  .ai-feedback-btn[aria-pressed="true"] svg {
+    fill: currentColor;
+    fill-opacity: 0.3;
+  }
+  .ai-feedback-btn[data-rating="up"][aria-pressed="true"] {
+    color: var(--ai-rate-up);
+  }
+  .ai-feedback-btn[data-rating="down"][aria-pressed="true"] {
+    color: var(--ai-rate-down);
+  }
+  .ai-feedback-status {
+    min-width: 0;
+    margin-left: 4px;
+    font-size: 11px;
+    line-height: 1.35;
+    color: var(--color-text-muted);
+  }
+  .ai-feedback-status.is-error {
+    color: var(--ai-rate-down);
+  }
+  .ai-feedback-form {
+    margin: 4px 0 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--color-border-default);
+    border-radius: 8px;
+    background: var(--color-bg-tertiary);
+  }
+  .ai-feedback-form label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--color-text-primary);
+  }
+  .ai-feedback-form textarea {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 52px;
+    max-height: 160px;
+    padding: 6px 8px;
+    resize: vertical;
+    border: 1px solid var(--color-text-muted);
+    border-radius: 6px;
+    background: var(--color-bg-secondary);
+    color: var(--color-text-primary);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .ai-feedback-form textarea::placeholder {
+    color: var(--color-text-muted);
+    opacity: 1;
+  }
+  .ai-feedback-form-row {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .ai-feedback-form-row button {
+    min-height: 28px;
+    padding: 4px 12px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .ai-feedback-send {
+    background: #7c3aed;
+    color: #ffffff;
+  }
+  .ai-feedback-send:hover {
+    background: #6d28d9;
+  }
+  .ai-feedback-form-row .ai-feedback-skip {
+    border-color: var(--color-border-default);
+    background: transparent;
+    color: var(--color-text-secondary);
+  }
+  .ai-feedback-skip:hover {
+    background: var(--color-bg-hover);
+    color: var(--color-text-primary);
+  }
+  .ai-feedback-btn:focus-visible,
+  .ai-feedback-form textarea:focus-visible,
+  .ai-feedback-form-row button:focus-visible {
+    outline: 2px solid #8b5cf6;
+    outline-offset: 2px;
+  }
+  @media (pointer: coarse) {
+    .ai-feedback-btn {
+      min-width: 36px;
+      min-height: 36px;
+    }
+    .ai-feedback-form-row button {
+      min-height: 36px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ai-feedback-btn {
+      transition: none;
+    }
   }
 
   /* --- Stopped note --- */
@@ -1638,6 +2557,22 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '';
     color: var(--color-text-muted);
     padding: 4px 0;
     font-style: italic;
+  }
+  .ai-stopped-note .ai-retry-btn {
+    margin-left: 10px;
+    padding: 4px 12px;
+    font-style: normal;
+  }
+
+  /* --- What a message is waiting for --- */
+  .ai-wait-line {
+    flex-shrink: 0;
+    margin: 0;
+    padding: 8px 16px;
+    font-size: 12px;
+    line-height: 1.4;
+    text-align: center;
+    color: var(--color-text-secondary);
   }
 
   /* --- Citations --- */
