@@ -48,6 +48,21 @@ test('a field without a text is a line of its own', () => {
   ]);
 });
 
+test('the properties of a field stand under it, also those of a property', async () => {
+  const text = mdxToMarkdown([
+    '<ApiSection title="Response">', '  <ResponseField name="result" type="object">The list.</ResponseField>', '    <ApiCollapsible title="Show 2 properties">',
+    '      <ResponseField name="rows" type="array">', '        The rows.', '        <ApiCollapsible title="Show 1 property">', '          <ResponseField name="id" type="string">Its id.</ResponseField>',
+    '        </ApiCollapsible>', '      </ResponseField>', '      <ResponseField name="total" type="integer">How many.</ResponseField>', '    </ApiCollapsible>',
+    '  <ResponseField name="status" type="boolean">`true`.</ResponseField>', '</ApiSection>', '<ApiSection title="Body">', '<ApiCollapsible title="Show 1 property">', '<ParamField body="x" type="string">X.</ParamField>', '</ApiCollapsible>', '</ApiSection>',
+  ].join('\n'));
+  assert.deepEqual(text.split('\n').filter(Boolean), [
+    '**Response**', '- `result` (object): The list.', '  - `rows` (array): The rows.', '    - `id` (string): Its id.', '  - `total` (integer): How many.', '- `status` (boolean): `true`.',
+    '**Body**', '- `x` (string, body parameter): X.',
+  ]);
+  const lines = (await textOf('/docs/api/datasets/list-datasets')).split('\n').map((line) => /^( *- `\w+`)/.exec(line)?.[1]);
+  for (const field of ['- `result`', '  - `datasets`', '    - `id`', '  - `total_pages`']) assert.ok(lines.includes(field), field);
+});
+
 test('the indentation of components goes, and that of a list stays', () => {
   const block = ['```py', 'def f():', '    a = 1', '', '', '    return a', '```'];
   const indent = (lines, by) => lines.map((line) => line && ' '.repeat(by) + line);
@@ -129,7 +144,7 @@ test('every page: no tags are left, links work outside the site, and titles, lin
     const prose = proseOf(text);
     if (/\]\((?![a-z][a-z0-9+.-]*:)[^)]/i.test(prose)) wrong.push(`${href}: a link without a host`);
     if (/<\/?(?:[A-Z][a-z]\w+|div|span|section|figure|details|summary|img|video|iframe|table|td|script|style)[\s/>]/.test(prose)) wrong.push(`${href}: a tag`);
-    if (/^- `[^`\n]+` \([^\n]*\): (?:- `|#)/m.test(text)) wrong.push(`${href}: two fields on one line`);
+    if (/^ *- `[^`\n]+` \([^\n]*\): (?:- `|#)/m.test(text)) wrong.push(`${href}: two fields on one line`);
     if (/^ {6,}(?:`{3,}|~{3,})/m.test(text)) wrong.push(`${href}: a code block that shows its marks`);
 
     const file = [`${DOCS_DIR}${href.slice(5)}.mdx`, `${DOCS_DIR}${href.slice(5)}/index.mdx`].find(existsSync);

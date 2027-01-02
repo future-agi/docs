@@ -171,10 +171,25 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
       await leave();
       await ratingsSent(2);
       assert.deepEqual(held.map((route) => route.request().postDataJSON().rating), ['down', 'up']);
-      for (let i = 0; i < held.length; i += 1) { await accept(held[i]); await page.waitForTimeout(200); }
+      const stored = () => page.evaluate(() => ['ai-chat-ratings', 'ai-chat-next-ratings'].map((key) => JSON.parse(sessionStorage.getItem(key))['trace-3']));
+      await accept(held[1]);
+      await page.waitForFunction(() => [...document.querySelectorAll('.ai-feedback-status')].at(-1)?.textContent.startsWith('Thanks'));
       assert.equal(await lastThumb(0).getAttribute('aria-pressed'), 'true');
       assert.equal(await lastHelp.count(), 0);
-      assert.deepEqual(await page.evaluate(() => ['ai-chat-ratings', 'ai-chat-next-ratings'].map((key) => JSON.parse(sessionStorage.getItem(key))['trace-3'])), ['up', undefined]);
+      assert.deepEqual(await stored(), ['up', undefined]);
+      // A newer choice here, and only then the reply to the first one: the window of the page before sends nothing more
+      await lastThumb(1).click();
+      await ratingsSent(3);
+      await accept(held[2]);
+      await lastHelp.waitFor({ timeout: 10_000 });
+      await accept(held[0]);
+      await page.waitForTimeout(500);
+      assert.deepEqual(held.map((route) => route.request().postDataJSON().rating), ['down', 'up', 'down']);
+      assert.deepEqual(await stored(), ['down', undefined]);
+      await lastThumb(0).click();
+      await ratingsSent(4);
+      await accept(held[3]);
+      await lastHelp.waitFor({ state: 'detached', timeout: 10_000 });
     }
     assert.deepEqual(pageErrors, []);
     console.log('PASS answers that do not help offer a way to a person');

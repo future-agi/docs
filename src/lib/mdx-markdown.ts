@@ -52,9 +52,12 @@ const CLOSE = '\u0002';
 const JOIN = '\u0003';
 /** A component or block started or ended here, so the next line sets a new indentation */
 const BLOCK = '\u0004';
+/** The properties of the field above start and end here */
+const PROPERTIES = '\u0005';
+const PROPERTIES_END = '\u0006';
 
 export function mdxToMarkdown(source: string): string {
-  const text = source.replace(/\r\n?/g, '\n').replace(/[\u0001-\u0004]/g, '');
+  const text = source.replace(/\r\n?/g, '\n').replace(/[\u0001-\u0006]/g, '');
   const out: string[] = [];
   const openLinks: string[] = [];
   let prose = '';
@@ -202,6 +205,8 @@ function renderTag({ name, closing, alone, attributes }: Tag, openLinks: string[
     if (name === 'summary') return closing ? '**\n\n' : '\n\n**';
     return HTML_BLOCKS.has(name) ? '\n' : '';
   }
+  // Its title is the label of a button, "Show 3 properties"
+  if (name === 'ApiCollapsible') return `\n${closing ? PROPERTIES_END : PROPERTIES}`;
   if (closing) return '\n';
 
   switch (name) {
@@ -433,10 +438,12 @@ function decodeProse(prose: string): string {
 /**
  * The last step, line by line. Nested components indent what is in them, and with four spaces Markdown shows a text, or a
  * code block with its marks, as code. So each line loses the indentation of its component; in a list it keeps the rest,
- * which says what belongs to an item. More than one blank line becomes one, but not in code.
+ * which says what belongs to an item. The properties of a field are a list inside its item. More than one blank line
+ * becomes one, but not in code.
  */
 function layOut(text: string): string {
   const lines: string[] = [];
+  const levels = [''];
   let base = 0;
   let newBase = true;
   let inList = false;
@@ -450,7 +457,8 @@ function layOut(text: string): string {
       if (newBase) base = indent;
       if (newBase) inList = false;
       newBase = join = false;
-      lines.push(block.replace(new RegExp(`^[ \\t]{0,${inList ? Math.min(base, indent) : indent}}`, 'gm'), ''));
+      const plain = block.replace(new RegExp(`^[ \\t]{0,${inList ? Math.min(base, indent) : indent}}`, 'gm'), '');
+      lines.push(plain.replace(/^(?=.)/gm, levels.at(-1)!));
       i = fenceEnd;
       continue;
     }
@@ -459,7 +467,10 @@ function layOut(text: string): string {
     const raw = text.slice(i, newline < 0 ? text.length : newline);
     i += raw.length + 1;
     if (raw.includes(BLOCK)) newBase = true;
-    const line = raw.replaceAll(BLOCK, '').replace(/\u0003\s*/, ' ').trimEnd();
+    // Without a field above, they are a list of their own
+    if (raw.includes(PROPERTIES)) levels.push(levels.at(-1)! + (inList ? '  ' : ''));
+    if (raw.includes(PROPERTIES_END) && levels.length > 1) levels.pop();
+    const line = raw.replace(/[\u0004-\u0006]/g, '').replace(/\u0003\s*/, ' ').trimEnd();
     const content = line.trimStart();
     if (!content) {
       if (lines.at(-1) && !join) lines.push('');
@@ -469,7 +480,8 @@ function layOut(text: string): string {
     const indent = indentOf(line);
     const item = /^(?:[-*+]|\d+[.)])\s/.test(content);
     if (newBase) base = indent;
-    if (newBase) inList = false;
+    // The description of a field belongs to its item
+    if (newBase && !join) inList = false;
     newBase = false;
     if (join && !item) {
       lines.push(`${lines.pop()} ${content}`);
@@ -477,10 +489,10 @@ function layOut(text: string): string {
       const rest = Math.max(0, indent - base);
       // A paragraph at the edge ends the list
       if (!item && rest === 0 && !lines.at(-1)) inList = false;
-      lines.push(' '.repeat(inList ? rest : item ? Math.min(rest, 3) : 0) + content);
+      lines.push(levels.at(-1)! + ' '.repeat(inList ? rest : item ? Math.min(rest, 3) : 0) + content);
       if (item) inList = true;
     }
-    join = raw.replaceAll(BLOCK, '').trimEnd().endsWith(JOIN);
+    join = raw.replace(/[\u0004-\u0006]/g, '').trimEnd().endsWith(JOIN);
     if (join) newBase = true;
   }
   return lines.join('\n').trim();
