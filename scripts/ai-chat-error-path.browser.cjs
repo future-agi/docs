@@ -24,7 +24,13 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
       if (apiOrigin && url.origin === apiOrigin && url.pathname.endsWith('/chat')) {
         chatRequests += 1;
         if (chatMode === 'fail') return route.abort('failed');
+        if (typeof chatMode === 'object') {
+          return route.fulfill({ status: 200, contentType: 'text/event-stream', body: `event: complete\ndata: ${JSON.stringify(chatMode)}\n\n` });
+        }
         return undefined; // 'hang': never answered, so the request stays open until the user stops it
+      }
+      if (apiOrigin && url.origin === apiOrigin && url.pathname.endsWith('/feedback')) {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true }) });
       }
       return route.abort();
     });
@@ -73,6 +79,51 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
     await waitForRequests(5);
     assert.deepEqual(pageErrors, []);
     console.log('PASS failed and stopped assistant requests leave the chat usable');
+
+    // 3. A way to a person: under an answer that says the docs do not cover the question, and after a thumbs down. Not
+    // under other answers, and the line goes away when the visitor changes their mind.
+    const answered = async (count) => {
+      await waitForRequests(count);
+      await page.waitForFunction(() => document.querySelector('.ai-msg-group:last-of-type .ai-feedback'));
+    };
+    const lastHelp = page.locator('.ai-msg-group').last().locator('.ai-help-line');
+    await waitForCount('.ai-error-box', 3);
+    chatMode = { answer: 'The documentation does not cover this.', confidence: 0.2, traceId: 'trace-1' };
+    await send('Can it make coffee & tea?');
+    await answered(6);
+    assert.equal(await lastHelp.count(), 1);
+    const mail = new URL(await lastHelp.locator('a[href^="mailto:"]').getAttribute('href'));
+    assert.equal(mail.pathname, 'support@futureagi.com');
+    for (const part of ['Can it make coffee & tea?', `Page: ${BASE}/docs/integrations`, 'Answer: trace-1']) assert.ok(mail.searchParams.get('body').includes(part), part);
+
+    chatMode = { answer: 'Call `register()`.', confidence: 0.9, traceId: 'trace-2' };
+    await send('How do I start?');
+    await answered(7);
+    assert.equal(await lastHelp.count(), 0);
+    const thumbs = page.locator('.ai-msg-group').last().locator('.ai-feedback-btn');
+    await thumbs.nth(1).click();
+    await lastHelp.waitFor({ timeout: 10_000 });
+    // The line is still there, and works, in the chat that the next page restores
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll('.ai-help-line a[href^="mailto:support@futureagi.com"]').length === 2);
+    await page.locator('.ai-msg-group').last().locator('.ai-feedback-btn').nth(0).click();
+    await lastHelp.waitFor({ state: 'detached', timeout: 10_000 });
+    assert.equal(await page.locator('.ai-help-line').count(), 1);
+    assert.deepEqual(pageErrors, []);
+    console.log('PASS answers that do not help offer a way to a person');
+
+    // 4. "Copy page" copies the Markdown version, which also answers at its own address.
+    const path = '/docs/integrations/traceai/openai';
+    const copier = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+    const tab = await copier.newPage();
+    await tab.goto(BASE + path);
+    const served = await (await tab.request.get(`${BASE}${path}.md`)).text();
+    assert.ok(served.startsWith('# ') && served.includes(`URL: https://docs.futureagi.com${path}\n`) && served.includes('```python'), served.slice(0, 200));
+    assert.equal(await tab.locator('link[rel="alternate"][type="text/markdown"]').getAttribute('href'), `${path}.md`);
+    await tab.click('#copy-page-btn');
+    await tab.waitForFunction(() => document.getElementById('copy-page-label').textContent === 'Copied!');
+    assert.equal(await tab.evaluate(() => navigator.clipboard.readText()), served);
+    console.log('PASS Copy page copies the Markdown version');
   } finally {
     await browser.close();
   }

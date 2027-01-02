@@ -118,7 +118,7 @@ export const GET: APIRoute = async () => {
   lines.push('## Full Documentation');
   lines.push('');
   lines.push(
-    `For the complete documentation with all page content, see [llms-full.txt](${SITE}/llms-full.txt).`,
+    `For one page as Markdown, add \`.md\` to its address. For the complete documentation with all page content, see [llms-full.txt](${SITE}/llms-full.txt).`,
   );
   lines.push('');
 
