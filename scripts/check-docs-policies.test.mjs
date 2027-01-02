@@ -633,7 +633,7 @@ test('hosted provider sync notes disclose upcoming two-tier SDK support without 
   assert.match(updated, /Hosted Sandboxes are coming soon/);
   assert.match(updated, /Standard \(default: `\$0\.0014\/vCPU-h \+ \$0\.0011\/GiB-h`\)/);
   assert.match(updated, /Performance \(dedicated: `\$0\.0045\/vCPU-h \+ \$0\.0020\/GiB-h`, GPU extra\)/);
-  assert.match(updated, /historical estimate constants/);
+  assert.match(updated, /The pinned `1\.5\.0` and `1\.7\.0` snapshots differ\. The `hourlyComputeRateUsd` summary below quotes historical estimate constants from this page's source;/);
   assert.match(updated, /not\*\* included in those pinned snapshots/);
   assert.equal(applySiteNotes(slug, updated, stats()), updated);
   assert.equal(applySiteNotes('deploy', original, stats()), original);
