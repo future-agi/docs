@@ -237,8 +237,8 @@ function renderTag({ name, closing, alone, attributes }: Tag, openLinks: string[
       const block = (language: string, code: string) => `\`\`\`${language}\n${code}\n\`\`\``;
       return `\n\n${protect([
         `\`${method} ${url}\``,
-        ...(request.mode === 'json' ? ['Example request body:', block('json', JSON.stringify(request.fields, null, 2))] : []),
-        ...(request.mode === 'multipart' ? ['Example request:', block('sh', requests.render('curl', request))] : []),
+        // The page shows the same request beside its text. ApiEndpoint only names an address
+        ...(name === 'ApiPlayground' ? ['Example request:', block('sh', requests.render('curl', request))] : []),
         ...(response === undefined ? [] : [`Example response${status ? ` (${status})` : ''}:`, block('json', JSON.stringify(response, null, 2))]),
       ].join('\n\n'))}\n\n`;
     }
