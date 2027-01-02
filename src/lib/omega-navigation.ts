@@ -89,6 +89,10 @@ export const omegaNavigation: OmegaSection[] = filterNavigation([
           {
             "title": "Why Omega",
             "href": "/docs/omega/get-started/why-omega"
+          },
+          {
+            "title": "Quickstart from npm",
+            "href": "/docs/omega/get-started/quickstart-npm"
           }
         ]
       },

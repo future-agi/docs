@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { OMEGA_CURRENT_VERSION } from './site-notes.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const DOCS_DIR = path.join(ROOT, 'src/pages/docs');
@@ -70,6 +69,10 @@ test('Sandboxes product page and Omega quickstart match published current Omega 
   assert.match(sandboxesDoc, /Published `futureagi` \(`0\.9\.0` on PyPI\)/);
 
   const quickstart = fs.readFileSync(path.join(DOCS_DIR, 'omega/get-started/quickstart.mdx'), 'utf8');
-  assert.ok(quickstart.includes("```text\n" + OMEGA_CURRENT_VERSION + "\n```"));
+  const cloneIdx = quickstart.indexOf('git clone https://github.com/future-agi/omega');
+  assert.ok(cloneIdx > 0, 'quickstart.mdx has clone section');
+  const npmSection = quickstart.slice(0, cloneIdx);
+  assert.ok(npmSection.includes('omega --version') && npmSection.includes('```text\n1.x.y\n```'));
+  assert.doesNotMatch(npmSection, /```text\n\d+\.\d+\.\d+\n```/);
   assert.match(quickstart, /Standalone npm projects vs\. source checkout/);
 });
