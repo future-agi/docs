@@ -401,6 +401,197 @@ Virtual MCP endpoints support four approval policy modes that control which tool
 - Before saving, the configuration panel displays an **Effective tool approval preview** showing which tools require approval under the selected policy
 - When an email action approval card previews an angle-bracketed recipient, both the address and its preceding display name are validated (rejecting quoted-local-part prefixes, embedded `@`, `<`, or `>` delimiters, or multiple addresses in one entry); invalid entries fall back to displaying the exact raw argument fields
 
+### MCP Firewall
+
+The MCP Firewall inspects tool discovery, inbound tool arguments, outbound results (including `resources/read` and `prompts/get` payloads), cross-tool sequences, and data flow at the gateway before payloads reach your models or upstream servers.
+
+#### Configure the MCP Firewall in the console
+
+Open **Gateway > MCP Tools** and select the **Guardrails** tab. The top **MCP Firewall** summary strip reports your active posture (`Not configured`, `Monitoring off`, `Shadow mode`, `Mixed (Shadow + Enforcing)`, or `Enforcing live`) along with active shields, policy rule and combo counts, taint flow control mode, and result-shaping budget.
+
+The tab is organized into four firewall panels alongside legacy general guardrails, blocked tools, allowed servers, and per-tool rate limits:
+
+| Panel | Organization config section | Controls |
+|-------|-----------------------------|----------|
+| **Shadow mode**, **Prompt injection shield**, and **PII and secret protection** | `mcp.scanning` | Toggle audit-only shadow mode, set `tools/list` description scanning (`off`, `warn`, `block`), enable prompt-injection and MCPSec scanning on arguments and results, and pick inline remediation modes for PII and secrets |
+| **Policy rules and risk tiers** | `mcp.policy` | Toggle and configure default risk tiers, author and reorder top-to-bottom tool-glob rules with live `when` expression validation, and define two-tool sequence combos |
+| **Flow control (taint tracking)** | `mcp.flow_control` | Set taint-tracking mode (`off`, `shadow`, `enforce`) and the action taken on outbound writes or egress after tainted input (`approve` or `deny`) |
+| **Result shaping and organization guardrail checks** | `mcp.shaping` and `mcp.scanning` | Configure default and per-tool result byte budgets (up to the gateway 8 MiB ceiling), RFC 6901 JSON-pointer projections, and attach named organization guardrail checks (webhooks or custom conditions) to pre-call, post-call, or both stages |
+
+Firewall changes are saved atomically with optimistic concurrency (`expected_version`) so concurrent edits never overwrite each other. If another admin updates the configuration while you are editing, the console warns you and prompts you to reload the latest settings.
+
+#### Scanning (`mcp.scanning`)
+
+`mcp.scanning` configures prompt-injection, MCPSec, PII, secret, webhook, and custom-condition checks across three stages:
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `descriptions` | `string` | `"warn"` | Scans `tools/list` titles, descriptions, `inputSchema`, and `outputSchema` (including property descriptions, enum values, and defaults, bounded at 256 KiB) for hidden prompt injection. Values: `"off"`, `"warn"`, or `"block"`. In `"warn"` or shadow mode, flagged tools remain listed with `_meta["io.futureagi/scan_warning"]`; in `"block"` mode with `shadow: false`, flagged tools are omitted from `tools/list` |
+| `arguments` | `string[]` | `[]` | Ordered list of scanner tokens evaluated before upstream execution |
+| `results` | `string[]` | `[]` | Ordered list of scanner tokens evaluated on `tools/call`, `resources/read`, and `prompts/get` responses |
+| `shadow` | `boolean` | `true` | Audit-only mode by default. Records scanner verdicts in logs without blocking calls or mutating payloads. Set `shadow: false` to enforce blocking and inline redaction |
+
+Supported scanner tokens in `arguments` and `results`:
+
+| Token | Aliases | Behavior |
+|-------|---------|----------|
+| `mcpsec` | `toolguard` | Built-in MCPSec regex input and output validation |
+| `prompt-injection` | `injection` | Prompt-injection detection across overlapping 256 KiB chunks (4 KiB overlap) up to 8 MiB; fails closed past 8 MiB when enforcing |
+| `pii:block`, `pii:redact`, `pii:mask`, `pii:hash` | `pii`, `pii-detection`, `pii-detection:<mode>` | Blocks payloads containing PII (`block`, the default when no suffix or org remediation is set) or rewrites string values inline (`redact`, `mask`, or deterministic `hash`) while preserving structural MCP envelope fields |
+| `secrets:block`, `secrets:redact` | `secrets`, `secret-detection`, `secrets:mask`, `secret-detection:<mode>` | Blocks payloads containing credentials or tokens (`block`, default when unsuffixed) or strips them inline (`redact`; `secrets:mask` maps to `redact`) |
+| `<org-check-name>` | Named check from `guardrails.checks` | Runs an organization guardrail check (external webhook guardrail or Future AGI custom condition) by exact name |
+
+Scanning safety guarantees:
+
+- Unknown or misspelled token names fail closed when enforcing (`tool_call_blocked` or `tool_result_blocked`) without falsely tainting information-flow tracking.
+- If an organization guardrail check whose exact name matches an active scanner token is disabled (`enabled: false`), the gateway records `skipped:<name>` and skips that check.
+- Whenever a pre-call scanner rewrites arguments (inline PII/secret redaction or a webhook `override_arguments` verdict), the gateway re-validates canonical JSON (rejecting duplicate keys), schema `const` constraints, base guardrails, tool policy, and approval `args_hash` binding. If an already-approved call's arguments change after rewrite, fresh approval is required.
+
+#### External webhook guardrails for MCP
+
+Attach custom HTTP validation or payload-rewriting logic by defining a webhook check under organization **Gateway > Guardrails** (with a `url`) and referencing its name in `mcp.scanning.arguments`, `mcp.scanning.results`, or both. Outbound webhook calls pass through the gateway's SSRF-protected egress dialer (refusing redirects and blocking loopback, private, link-local, and cloud-metadata addresses unless explicitly allowed in `mcp.egress.private_allow`) with a 10-second timeout.
+
+The gateway sends a `POST` JSON payload with:
+
+```json
+{
+  "event": "before_execute",
+  "tool": "github__create_issue",
+  "server_id": "github",
+  "arguments": { "owner": "acme", "repo": "app", "title": "Fix login" },
+  "metadata": {
+    "org_id": "org_123",
+    "auth_key_id": "key_456",
+    "agent_id": "triage-bot",
+    "run_id": "run_789",
+    "virtual_server": "engineering"
+  }
+}
+```
+
+For post-call checks, `event` is `"after_execute"` and the payload also includes `"result"`. Your webhook returns HTTP `200` with one of three strict actions (legacy `{"pass": true|false, "score": 0.0, "message": "..."}` responses are also accepted):
+
+- **Continue**: `{"action": "continue"}` lets the call or result proceed unchanged.
+- **Block**: `{"action": "block", "message": "Reason shown in denial"}` refuses the call (`tool_call_blocked`) or withholds the result (`tool_result_blocked`).
+- **Override**: `{"action": "override", "override_arguments": {...}}` (valid on `before_execute` only) or `{"action": "override", "override_result": {...}}` (valid on `after_execute` only) replaces the payload inline. Returning a wrong-phase override field fails closed.
+
+#### Policy rules, combos, and risk tiers (`mcp.policy`)
+
+`mcp.policy` evaluates tool calls across three layers in order:
+
+1. **Ordered rules (`rules[]`)**: Evaluated top to bottom; the first matching non-shadow rule wins. Each rule specifies `id`, `match` (`tools` glob patterns required; optional `servers`, `agents`, `steps`, and `env` from `prod`, `staging`, `dev`), optional `when` predicate, `action` (`allow`, `approve`, or `deny`), `reason`, and optional `shadow: true`.
+   - `allow` rules match server-qualified tool names only so an upstream server cannot spoof another server's tool name.
+   - Environment labels normalize `production` to `prod`, `stage` to `staging`, and `development` to `dev`. Caller `X-Agentcc-Env` headers can only tighten strictness (`dev` to `staging` to `prod`) and can never downgrade a server's configured environment label.
+2. **Two-tool combos (`combos[]`)**: Rules of the form `{"id": "...", "sequence": ["first_glob", "second_glob"], "within": "run", "action": "deny" | "approve"}` detect dangerous two-tool chains across active run, session, and principal scopes (backed by Redis when configured, with bounded in-memory fallback). Only executed calls matching `sequence[0]` are recorded; if combo history cannot be read or persisted, the gateway fails closed with `policy_unavailable`.
+3. **Default risk tiers (`default_tier`)**: Optional fallback applied when no rule or combo matches:
+
+| Risk tier key | Default action | Applies to |
+|---------------|----------------|------------|
+| `read_only` | `"allow"` | Tools declaring `readOnlyHint: true` on servers with `trusted_annotations: true` |
+| `undeclared` | `"approve"` | Standard write tools, tools without annotations, or tools on servers without `trusted_annotations: true` |
+| `destructive` | `"approve"` | Tools declaring `destructiveHint: true` outside production |
+| `destructive_prod` | `"deny"` | Tools declaring `destructiveHint: true` in `prod` |
+
+**`when` expression syntax:** Policy `when` predicates compile to a bounded, eval-free AST (maximum 4,096 bytes, 256 tokens, depth 32; `matches` globs bounded to 64 KiB inputs and 1,024-byte patterns). Expressions fail closed on syntax errors, missing fields, glob bound overflows, or incomparable types (matching restrictive `deny`/`approve` rules and never widening `allow` rules).
+
+- **Variables**: `args.<field>` (supports nested `.field` and `[index]` access), `tool`, `upstream_tool`, `server`, `agent`, `step`, `env`, `org_id`, `virtual_server`, `run_id`
+- **Operators**: `&&` / `and`, `||` / `or`, `!` / `not`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `contains`, `startsWith` (`starts_with`), `endsWith` (`ends_with`), `matches`
+- **Methods and functions**: `.endsWith(s)`, `.startsWith(s)`, `.contains(x)` / `.includes(x)`, `.matches(glob)`, `.toLowerCase()` / `.lower()`, `.toUpperCase()` / `.upper()`, `.trim()`, `.length`, `len(x)`
+
+#### Taint-tracking flow control (`mcp.flow_control`)
+
+Information-flow control blocks prompt-injected data exfiltration by tracking when a run reads untrusted external data and gating subsequent outbound writes or egress calls:
+
+| Key | Values | Default | Description |
+|-----|--------|---------|-------------|
+| `mode` | `"off"`, `"shadow"`, `"enforce"` | `"shadow"` | `"shadow"` logs taint violations without blocking; `"enforce"` applies `on_egress_after_taint` |
+| `on_egress_after_taint` | `"approve"`, `"deny"` | `"approve"` | Action when a tainted run invokes an outbound write or egress tool (`approval_required` or `tool_denied`) |
+
+- **What taints a scope**: Reading a tool marked `openWorldHint: true`, calling a server labeled `untrusted`, `external`, `public`, or `taint_source`, calling untrusted-read tools (such as `fetch`, `scrape`, `read_email`, or `web_search` when `openWorldHint` is unset), triggering a result-phase `prompt-injection`, `pii`, or `secrets` finding, or detecting PII or prompt injection in overlapping 64 KiB chunks (up to 4 MiB) across `tools/call`, `resources/read`, and `prompts/get` results.
+- **Multi-scope tracking**: Taint is tracked across run, session, and principal scopes simultaneously so omitting or rotating `X-Agentcc-Run-Id` cannot clear active taint.
+- **What counts as egress**: Tools with `destructiveHint: true` or `openWorldHint: true`, servers labeled `egress` or `external_write`, write-like tool names, and any tool that does not declare `readOnlyHint: true` on a server with `trusted_annotations: true`.
+- **Fail-closed persistence**: In `"enforce"` mode, if the taint store cannot be read or updated, the gateway withholds the call or result with `policy_unavailable`.
+
+#### Result shaping (`mcp.shaping`)
+
+`mcp.shaping.per_tool` limits oversized tool outputs before they enter model context. Keys are tool globs (such as `"*"` for the org default or `"github__get_*"`; the most specific glob wins):
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `project` | `string[]` | RFC 6901 JSON pointers (supporting `*` array wildcards and `""` root) to retain. Array and object container types are preserved; if no pointer matches, an empty projection is returned so unprojected fields never leak |
+| `budget_bytes` | `integer` | Maximum result size in bytes (up to the gateway ceiling, default 8 MiB) |
+
+When a result exceeds `budget_bytes` (and fits within the gateway's `mcp.shaping.spill_max_bytes`, default 8 MiB), the gateway truncates the inline preview to stay within budget and stores the full payload under a cryptographically random 128-bit spill handle (`mcp://fagi/results/<id>`, default TTL `mcp.shaping.spill_ttl: 15m`, capped at 64 active spills and 16 MiB per organization). The truncated response includes a `resource_link` pointing to that URI; only the exact same organization, principal token, end user, virtual server, and run can read it back with `resources/read`.
+
+#### Example MCP Firewall organization configuration
+
+```json
+{
+  "mcp": {
+    "scanning": {
+      "descriptions": "block",
+      "arguments": ["mcpsec", "prompt-injection", "pii:redact", "secrets:block"],
+      "results": ["prompt-injection", "pii:redact", "secrets:redact", "compliance-webhook"],
+      "shadow": false
+    },
+    "policy": {
+      "default_tier": {
+        "read_only": "allow",
+        "undeclared": "approve",
+        "destructive": "approve",
+        "destructive_prod": "deny"
+      },
+      "rules": [
+        {
+          "id": "approve-external-email",
+          "match": {
+            "tools": ["gmail__send_*"],
+            "env": ["prod"]
+          },
+          "when": "!args.to.endsWith('@acme.com')",
+          "action": "approve",
+          "reason": "Require human approval for external email recipients"
+        }
+      ],
+      "combos": [
+        {
+          "id": "no-secret-exfil",
+          "sequence": ["*__read_secret*", "*__http_post*"],
+          "within": "run",
+          "action": "deny"
+        }
+      ]
+    },
+    "flow_control": {
+      "mode": "enforce",
+      "on_egress_after_taint": "approve"
+    },
+    "shaping": {
+      "per_tool": {
+        "*": {
+          "budget_bytes": 65536
+        },
+        "github__list_*": {
+          "budget_bytes": 16384,
+          "project": ["/items/*/id", "/items/*/title"]
+        }
+      }
+    }
+  }
+}
+```
+
+#### Opt-in interactive MCP 2025 elicitation for approvals
+
+By default, every held MCP tool approval routes through the asynchronous console approval workflow (`ApprovalManager`) so an agent client can never self-approve a call.
+
+Self-hosted operators can opt in to translating held approvals into in-band MCP 2025 `elicitation/create` prompts for elicitation-capable clients:
+
+- **YAML key**: `mcp.interactive_elicitation: true` (default `false`)
+- **Environment variable**: `AGENTCC_MCP_INTERACTIVE_ELICITATION=true` (default `false`)
+
+When enabled and the client declares `capabilities.elicitation` with an open SSE session stream (`GET /mcp`), the gateway validates canonical arguments, sends an `elicitation/create` prompt containing the tool name, policy rule, `args_hash`, and redacted arguments preview, and persists an audit `ApprovalRecord` on acceptance (failing closed if the approval recorder is unavailable). Explicit user `decline` or `cancel` immediately denies the call with `approval_denied` without falling back to async approval; unavailable delivery (no open SSE stream or 60-second timeout) falls back to `ApprovalManager`.
+
 ### Tool naming and validation
 
 Tool names must be 1-128 characters and contain only alphanumeric characters, hyphens, underscores, and periods: `[A-Za-z0-9_\-.]`

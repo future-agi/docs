@@ -1,48 +1,99 @@
 ---
 title: "Tools, Connectors & Virtual MCP API"
-description: "HTTP reference for Agent Command Center tool discovery, search, execution, connector proxy, webhook triggers, Virtual MCP bundles, and MCP approval routes."
+description: "HTTP reference for Agent Command Center caller discovery, tool search and live execution, vaulted connector proxy, Virtual MCP transport, MCP approvals, and RFC 8628 device authorization."
 ---
 
 ## About
 
-Agent Command Center exposes REST and MCP endpoints for discovering workspace tools, searching large tool catalogs, executing tools through connected accounts, proxying connector servers, delivering signed webhook triggers, and managing Virtual MCP bundles and tool-call approvals.
+Agent Command Center exposes REST and Streamable HTTP MCP endpoints for inspecting caller MCP discovery, searching and listing workspace tools, executing tools live through the MCP security chain, proxying vaulted vendor APIs, polling tool-call approvals, and signing in CLI or TUI clients via RFC 8628 device authorization.
 
 ## Base URL and authentication
 
-Authenticate with a Command Center virtual key (`sk-agentcc-...`):
-
-```text
-Authorization: Bearer sk-agentcc-your-api-key-here
-```
-
 Use `https://gateway.futureagi.com` on Future AGI Cloud, or your self-hosted gateway origin (for example `http://127.0.0.1:8090`).
+
+Two credential types authenticate callers across `/v1/key`, `/v1/tools/*`, `/v1/connectors/{serverId}/proxy`, and `/mcp` (including `/mcp/v/{vs_id}` and `/mcp/approvals/{id}`):
+
+- **Virtual API key**: `Authorization: Bearer sk-agentcc-your-api-key-here` (or `x-api-key`)
+- **TUI/CLI session JWT**: `Authorization: Bearer <jwt>` minted by `POST /v1/auth/device/poll` (HS256-signed, bound strictly to its organization and personal user identity, with immediate Redis revocation checks across token family, seat, and organization)
+
+MCP OAuth 2.1 Bearer tokens are accepted directly on `/mcp` and `/mcp/v/{vs_id}` (and their approval poll routes), not on `/v1/tools/*`.
 
 ## Endpoints
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/v1/tools` | List tools available to the calling key (supports query parameter `q`, e.g. `?q=github`) |
-| `POST` | `/v1/tools/search` | Rank matching tools from the catalog using `query` and `top_k` |
-| `POST` | `/v1/tools/execute` | Execute a catalog tool by its returned tool ID and arguments |
-| `ANY` | `/v1/connectors/{serverId}/proxy` | Proxy an authenticated request to a registered connector server |
+| `GET` | `/v1/key` | Inspect active key or TUI/CLI session metadata, limits, credits, budgets, and MCP discovery (`virtual_servers`, `connected_apps`) |
+| `GET` | `/v1/tools` | List catalog and caller-accessible MCP tools (`connector`, `vertical`, `auth_scheme`, `q`, `read_only`, `limit`, `offset`) |
+| `POST` | `/v1/tools/search` | BM25-IDF search across the connector catalog and caller-accessible MCP tools (`query`, `top_k`, `connectors`, `vertical`, `read_only`) |
+| `POST` | `/v1/tools/execute` | Inspect schema (`get_schema: true`), validate arguments (`dry_run: true`, default), or execute a tool live (`dry_run: false`) through the MCP security chain |
+| `POST` | `/v1/connectors/{serverId}/proxy` | Forward an authenticated vendor API request using vaulted gateway credentials |
 | `POST` | `/v1/connectors/triggers/{endpointId}` | Deliver a signed connector webhook trigger to a target agent |
-| `GET` / `POST` / `DELETE` | `/mcp/v/{vs_id}` | Streamable HTTP MCP transport scoped to a Virtual MCP server bundle |
-| `GET` / `POST` | `/mcp/approvals/{id}` | Inspect or resolve a pending MCP write-approval request |
+| `GET` / `POST` / `DELETE` | `/mcp` and `/mcp/v/{vs_id}` | Streamable HTTP MCP transport (default endpoint or scoped Virtual MCP server) |
+| `GET` | `/mcp/approvals/{id}` and `/mcp/v/{vs_id}/approvals/{id}` | Poll the status of a pending MCP tool-call approval |
+| `POST` | `/v1/auth/device/start` | Start an opt-in RFC 8628 device login session (returns `404 device_auth_disabled` unless enabled) |
+| `POST` | `/v1/auth/device/poll` | Poll a pending device login code to exchange for a TUI/CLI session JWT |
 
-## Tool router examples
+## Caller MCP discovery (`GET /v1/key`)
+
+Call `GET /v1/key` with either a virtual API key or a verified TUI/CLI session JWT to inspect key metadata and discover accessible MCP virtual servers and connected apps:
+
+```bash
+curl -sS "${GATEWAY_URL:-https://gateway.futureagi.com}/v1/key" \
+  -H "Authorization: Bearer $AGENTCC_API_KEY"
+```
+
+When MCP is enabled for the caller's organization and key scope, `data.mcp` contains:
+
+```json
+{
+  "object": "api_key",
+  "data": {
+    "id": "key_01...",
+    "key_type": "virtual",
+    "org_id": "org_123",
+    "mcp": {
+      "enabled": true,
+      "endpoint": "https://gateway.futureagi.com/mcp",
+      "default_virtual_server": "engineering",
+      "virtual_servers": [
+        {
+          "id": "vs_01...",
+          "slug": "engineering",
+          "title": "Engineering",
+          "endpoint": "https://gateway.futureagi.com/mcp/v/vs_01...",
+          "mode": "direct",
+          "default": true
+        }
+      ],
+      "connected_apps": [
+        {
+          "server_id": "github",
+          "app_id": "github",
+          "credential_mode": "per_user",
+          "enabled": true
+        }
+      ]
+    }
+  }
+}
+```
+
+TUI/CLI session JWTs return `key_type: "tui_jwt"` alongside `bundle` entitlement metadata and the same `mcp` discovery block filtered to the user's accessible virtual servers.
+
+## Tool discovery and execution
 
 ### List tools (`GET /v1/tools`)
 
-Filter available tools with the `q` query parameter:
+Filter available tools with query parameters (`connector`, `vertical`, `auth_scheme`, `q`, `read_only=true`, `limit`, `offset`, `connectors_limit`, `connectors_offset`):
 
 ```bash
-curl -sS "${GATEWAY_URL:-https://gateway.futureagi.com}/v1/tools?q=github" \
+curl -sS "${GATEWAY_URL:-https://gateway.futureagi.com}/v1/tools?connector=github&limit=25" \
   -H "Authorization: Bearer $AGENTCC_API_KEY"
 ```
 
 ### Search tools (`POST /v1/tools/search`)
 
-Send `query` and `top_k` in the JSON request body:
+Rank matching tools across the connector catalog and your organization's connected MCP tools:
 
 ```bash
 curl -sS -X POST "${GATEWAY_URL:-https://gateway.futureagi.com}/v1/tools/search" \
@@ -50,26 +101,168 @@ curl -sS -X POST "${GATEWAY_URL:-https://gateway.futureagi.com}/v1/tools/search"
   -H "Content-Type: application/json" \
   -d '{
     "query": "list open pull requests in a repository",
-    "top_k": 5
+    "top_k": 5,
+    "connectors": ["github"]
   }'
 ```
 
 ### Execute a tool (`POST /v1/tools/execute`)
 
-Pass a tool ID returned by `/v1/tools` or `/v1/tools/search` (after connecting the backing connector account in **Gateway > Connectors**):
+`POST /v1/tools/execute` routes calls through the gateway's full MCP authentication, ACL, policy, schema validation, tool-pinning, approval, guardrail, budget, metering, and credential-injection chain. Duplicate JSON keys and case-variant field names are rejected with HTTP `400` (`duplicate_json_key`).
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `tool` | `string` | Required | Exposed MCP tool name (for example `github__create_issue`) or catalog tool slug |
+| `arguments` | `object` | `{}` | JSON object of arguments for the tool |
+| `dry_run` | `boolean` | `true` | Safe default: omitting `dry_run` validates auth, ACLs, schema, and pinning without calling upstream, taking budget holds, or creating approvals. Pass `"dry_run": false` explicitly for live execution |
+| `get_schema` | `boolean` | `false` | Return tool `description`, `title`, `input_schema`, and `annotations` without validating arguments or calling upstream |
+| `virtual_server` | `string` | `""` | Target a specific Virtual MCP server by slug or ID (`/mcp/v/{vs_id}`) |
+| `approval_id` | `string` | `""` | Approved request ID for retrying a held call with identical `arguments` (also accepted under `_meta["io.futureagi/approval_id"]`; conflicting values return `400`) |
+| `approved` | `boolean` | `false` | Pre-approved marker for catalog dry-run compilation fallback |
+
+<Warning>
+Omitting `dry_run` defaults to a dry-run preview (`"dry_run": true`). You must pass `"dry_run": false` explicitly to dispatch a live upstream tool call.
+</Warning>
+
+#### Inspect schema or validate a dry run
+
+```bash
+# Inspect tool schema
+curl -sS -X POST "${GATEWAY_URL:-https://gateway.futureagi.com}/v1/tools/execute" \
+  -H "Authorization: Bearer $AGENTCC_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "tool": "github__create_issue",
+    "get_schema": true
+  }'
+
+# Validate arguments without executing upstream (dry_run defaults to true)
+curl -sS -X POST "${GATEWAY_URL:-https://gateway.futureagi.com}/v1/tools/execute" \
+  -H "Authorization: Bearer $AGENTCC_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "tool": "github__create_issue",
+    "arguments": {
+      "owner": "acme",
+      "repo": "app",
+      "title": "Fix timeout"
+    },
+    "dry_run": true
+  }'
+```
+
+#### Execute live (`"dry_run": false`)
 
 ```bash
 curl -sS -X POST "${GATEWAY_URL:-https://gateway.futureagi.com}/v1/tools/execute" \
   -H "Authorization: Bearer $AGENTCC_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "tool_id": "<tool_id_from_catalog>",
-    "arguments": {}
+    "tool": "github__create_issue",
+    "arguments": {
+      "owner": "acme",
+      "repo": "app",
+      "title": "Fix timeout"
+    },
+    "dry_run": false
   }'
 ```
+
+#### Handle `approval_required` and retry
+
+When a policy rule, virtual-server approval policy, or taint flow-control rule requires human approval, `POST /v1/tools/execute` returns HTTP `403` with `code: "approval_required"`, `approval_id`, `approve_url`, `poll_url` (`/mcp/approvals/<id>` or `/mcp/v/<vs>/approvals/<id>`), and `expires_at`:
+
+```json
+{
+  "ok": false,
+  "tool": "github__delete_repo",
+  "dry_run": false,
+  "code": "approval_required",
+  "error": "Approval is required. Ask an administrator to decide, poll the approval, then retry the identical call with io.futureagi/approval_id.",
+  "approval_id": "appr_01...",
+  "poll_url": "/mcp/approvals/appr_01...",
+  "approve_url": "/dashboard/gateway/mcp?tab=approvals",
+  "expires_at": "2027-01-02T16:00:00Z"
+}
+```
+
+Poll `GET /mcp/approvals/<id>` (or `GET /mcp/v/<vs>/approvals/<id>`) with the same credential until a human administrator approves the request, then retry `POST /v1/tools/execute` with the exact same `arguments`, `"dry_run": false`, and either `"approval_id"` or `"_meta": {"io.futureagi/approval_id": "..."}`:
+
+```bash
+curl -sS -X POST "${GATEWAY_URL:-https://gateway.futureagi.com}/v1/tools/execute" \
+  -H "Authorization: Bearer $AGENTCC_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "tool": "github__delete_repo",
+    "arguments": {
+      "owner": "acme",
+      "repo": "scratch-repo"
+    },
+    "dry_run": false,
+    "approval_id": "appr_01..."
+  }'
+```
+
+#### Handle `auth_required`
+
+If the backing app is not connected for the caller or organization yet, `POST /v1/tools/execute` returns HTTP `401` (or `403` when the app is not connected for the organization or lacks a user identity) with `code: "auth_required"`, `app_id`, `server_id`, and `connect_url` or `next_command: "fagi link <app>"`.
+
+## Vaulted connector proxy (`POST /v1/connectors/{serverId}/proxy`)
+
+Forward raw HTTP requests to a connected vendor API while keeping OAuth tokens and API keys inside the gateway vault:
+
+```bash
+curl -sS -X POST "${GATEWAY_URL:-https://gateway.futureagi.com}/v1/connectors/github/proxy" \
+  -H "Authorization: Bearer $AGENTCC_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "method": "GET",
+    "path": "/repos/acme/app/issues",
+    "query": { "state": "open" },
+    "headers": { "Accept": "application/vnd.github+json" }
+  }'
+```
+
+Request body fields: `method` (HTTP verb), `path` (vendor API path), optional `query` (string-to-string map), optional `headers` (string-to-string map), and optional `body` (JSON payload).
+
+## RFC 8628 device authorization (opt-in)
+
+The gateway supports opt-in RFC 8628 device login for CLI and TUI sessions on `POST /v1/auth/device/start` and `POST /v1/auth/device/poll`.
+
+**Fail-closed activation requirements:**
+
+- Disabled by default (`404 device_auth_disabled`) unless all three conditions hold: OSS bundle authentication is active, a TUI JWT signing secret (`>= 16` bytes via `routing.oss_bundle.tui_jwt_secret` or `AGENTCC_TUI_JWT_SECRET`) is configured, and `AGENTCC_DEVICE_VERIFICATION_URI` is explicitly set to a valid HTTPS URL with no query string or fragment (plain HTTP is accepted only for loopback `localhost`, `127.0.0.1`, or `::1`).
+- The verification URI is never inferred from `mcp.django.base_url`.
+- In multi-replica deployments (`cluster.enabled: true`), shared Redis is required; without Redis, device auth routes return `503`.
+
+**Start a device login (`POST /v1/auth/device/start`):**
+
+```bash
+curl -sS -X POST "${GATEWAY_URL:-https://gateway.futureagi.com}/v1/auth/device/start" \
+  -H "Content-Type: application/json" \
+  -d '{"client": "futureagi-cli"}'
+```
+
+Returns `device_code` / `deviceCode`, `user_code` / `userCode`, `verification_uri` / `verificationUri`, `verification_uri_complete` / `verificationUriComplete`, `expires_in` / `expiresIn` (default `600` seconds), and `interval` (`2` seconds).
+
+**Poll for completion (`POST /v1/auth/device/poll`):**
+
+```bash
+curl -sS -X POST "${GATEWAY_URL:-https://gateway.futureagi.com}/v1/auth/device/poll" \
+  -H "Content-Type: application/json" \
+  -d '{"device_code": "fidc_..."}'
+```
+
+| HTTP status | Response `error` / `status` | Meaning |
+| --- | --- | --- |
+| `202` | `authorization_pending` or `slow_down` | Waiting for browser approval; wait at least `interval` seconds (`slow_down` increases `interval` to `5` seconds) |
+| `200` | `status: "approved"` | Approved; returns a single-use minted TUI/CLI session JWT (`access_token` / `accessToken`, `token_type: "Bearer"`, `expires_in`, `expires_at`, `user`, `org`, `plan`, `mcp`, and optional `gateway_url`) |
+| `403` | `access_denied` | Denied in browser or seat/org revoked |
+| `410` | `expired_token` | Code expired or already consumed |
 
 ## Related guides
 
 - [Connectors & MCP Hub](/docs/command-center/features/connectors) for OAuth setup, Virtual MCP bundles, Managed Tools, and MCP security controls
-- [MCP & A2A](/docs/command-center/features/mcp-a2a) for JSON-RPC MCP session initialization (`MCP-Session-Id`)
+- [MCP & A2A](/docs/command-center/features/mcp-a2a) for MCP Firewall rules, taint flow control, result shaping, and JSON-RPC session setup
+- [CLI Prompts and Gateway](/docs/cli/prompts-and-gateway) for running `fagi search`, `fagi execute`, `fagi link`, `fagi proxy`, and `fagi gateway firewall`
 - [Endpoints reference](/docs/command-center/api/endpoints) for the complete gateway route table
