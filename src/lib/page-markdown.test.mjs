@@ -59,6 +59,9 @@ test('the properties of a field stand under it, also those of a property', async
     '**Response**', '- `result` (object): The list.', '  - `rows` (array): The rows.', '    - `id` (string): Its id.', '  - `total` (integer): How many.', '- `status` (boolean): `true`.',
     '**Body**', '- `x` (string, body parameter): X.',
   ]);
+  // Groups without a field above them
+  const group = (name) => `<ApiCollapsible title="Show 1 property">\n<ParamField body="${name}" type="string" />\n</ApiCollapsible>`;
+  assert.deepEqual(mdxToMarkdown(`${group('a')}\n${group('b')}`).split('\n').filter(Boolean), ['- `a` (string, body parameter)', '- `b` (string, body parameter)']);
   const lines = (await textOf('/docs/api/datasets/list-datasets')).split('\n').map((line) => /^( *- `\w+`)/.exec(line)?.[1]);
   for (const field of ['- `result`', '  - `datasets`', '    - `id`', '  - `total_pages`']) assert.ok(lines.includes(field), field);
 });

@@ -163,7 +163,8 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
 
     // Changed to helpful while the thumbs down is on its way, and then the page is left: the next one shows and sends it
     const accept = (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true }) }).catch(() => {});
-    for (const leave of [() => openInside('/docs/faq'), () => page.reload()]) {
+    const refuse = (route) => route.fulfill({ status: 500, body: '{}' }).catch(() => {});
+    for (const [leave, lateReply] of [[() => openInside('/docs/faq'), accept], [() => openInside('/docs/integrations'), refuse], [() => page.reload(), accept]]) {
       held.length = 0;
       await lastThumb(1).click();
       await ratingsSent(1);
@@ -182,7 +183,7 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
       await ratingsSent(3);
       await accept(held[2]);
       await lastHelp.waitFor({ timeout: 10_000 });
-      await accept(held[0]);
+      await lateReply(held[0]);
       await page.waitForTimeout(500);
       assert.deepEqual(held.map((route) => route.request().postDataJSON().rating), ['down', 'up', 'down']);
       assert.deepEqual(await stored(), ['down', undefined]);

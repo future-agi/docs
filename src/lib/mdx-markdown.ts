@@ -469,7 +469,7 @@ function layOut(text: string): string {
     if (raw.includes(BLOCK)) newBase = true;
     // Without a field above, they are a list of their own
     if (raw.includes(PROPERTIES)) levels.push(levels.at(-1)! + (inList ? '  ' : ''));
-    if (raw.includes(PROPERTIES_END) && levels.length > 1) levels.pop();
+    if (raw.includes(PROPERTIES_END) && levels.length > 1) inList = levels.pop() !== levels.at(-1);
     const line = raw.replace(/[\u0004-\u0006]/g, '').replace(/\u0003\s*/, ' ').trimEnd();
     const content = line.trimStart();
     if (!content) {
