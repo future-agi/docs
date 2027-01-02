@@ -123,7 +123,8 @@ test('source-build and checkout outputs match the locked workspace version while
   const quickstart = readFileSync(path.join(PAGES, 'get-started/quickstart.mdx'), 'utf8');
   const cloneIdx = quickstart.indexOf('git clone https://github.com/future-agi/omega');
   assert.ok(cloneIdx > 0, 'quickstart.mdx has clone section');
-  assert.ok(quickstart.slice(0, cloneIdx).includes(`\`\`\`text\n${OMEGA_CURRENT_VERSION}\n\`\`\``), 'quickstart npm checkpoint matches current release');
+  assert.ok(quickstart.slice(0, cloneIdx).includes('```text\n1.x.y\n```'), 'quickstart npm checkpoint uses a version-independent semver example');
+  assert.doesNotMatch(quickstart.slice(0, cloneIdx), /```text\n\d+\.\d+\.\d+\n```/, 'quickstart unpinned npm install must not expect a hardcoded exact version');
   assert.ok(quickstart.slice(cloneIdx).includes(`\`\`\`text\n${OMEGA_SOURCE_VERSION}\n\`\`\``), 'quickstart source-build checkpoint matches workspace version');
 
   const install = readFileSync(path.join(PAGES, 'get-started/installation.mdx'), 'utf8');

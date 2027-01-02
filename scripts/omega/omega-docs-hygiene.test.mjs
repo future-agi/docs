@@ -573,3 +573,135 @@ test('REST API pages have no non-UUID placeholders and keep strict serializer co
   const tools = fs.readFileSync(path.resolve(OMEGA_DIR, '../command-center/api/tools.mdx'), 'utf8');
   assert.ok(tools.includes('"tool":') && !tools.includes('"tool_id":'), 'command-center/api/tools.mdx sends tool not tool_id');
 });
+
+test('no Omega docs page imports repo-only ./run-example.ts in copy-paste quickstarts', () => {
+  const offenders = [];
+  for (const file of walkMdx(OMEGA_DIR)) {
+    const rel = path.relative(OMEGA_DIR, file);
+    const text = fs.readFileSync(file, 'utf8');
+    if (/from\s+["']\.\/run-example(?:\.ts)?["']/.test(text)) {
+      offenders.push(rel);
+    }
+  }
+  assert.deepEqual(offenders, [], `repo-only ./run-example.ts import found in: ${offenders.join(', ')}`);
+});
+
+const QUICKSTART_SOURCE_CAPTION_RE =
+  /https:\/\/github\.com\/future-agi\/omega\/blob\/[^/\s)]+\/examples\/docs\/get-started\/(?:hello|first-real-model)\.ts#L\d+-L\d+/;
+
+const LEGACY_QUICKSTART_BLOB_RE =
+  /https:\/\/github\.com\/future-agi\/omega\/blob\/(?:8344da3f(?:1467ad5572f0a81bb4e3be5bd596709e)?|aac65bdb(?:9cfc52e794b225917b1c0ba420bad148)?|18dc52c4(?:be5f1daab8181927849f65208ecc06bd)?|v(?:0\.\d+\.\d+|1\.(?:[0-9]|1[0-7])\.\d+)(?:-[0-9A-Za-z.-]+)?)\/examples\/docs\/get-started\/(?:hello|first-real-model)\.ts#L\d+-L\d+/;
+
+function assertQuickstartSourceCaptions(rel, text) {
+  const captionLines = text.split('\n').filter((line) => QUICKSTART_SOURCE_CAPTION_RE.test(line));
+  assert.ok(
+    captionLines.length > 0,
+    `${rel} must contain a GitHub source caption for examples/docs/get-started/(hello|first-real-model).ts`
+  );
+  for (const line of captionLines) {
+    if (LEGACY_QUICKSTART_BLOB_RE.test(line)) {
+      assert.match(
+        line,
+        /^Repository-checkout original: \[lines \d+[–-]\d+ on GitHub\]\(https:\/\/github\.com\/future-agi\/omega\/blob\/[^/\s)]+\/examples\/docs\/get-started\/(?:hello|first-real-model)\.ts#L\d+-L\d+\).*for standalone npm projects, copy the inline example above/,
+        `${rel} must label legacy checkout blob links as Repository-checkout original and direct npm users to copy the inline example`
+      );
+      assert.doesNotMatch(
+        line,
+        /^Source: /,
+        `${rel} must not present a pre-fix checkout blob as a plain Source link`
+      );
+    } else {
+      assert.match(
+        line,
+        /^Source: \[lines \d+[–-]\d+ on GitHub\]\(https:\/\/github\.com\/future-agi\/omega\/blob\/[^/\s)]+\/examples\/docs\/get-started\/(?:hello|first-real-model)\.ts#L\d+-L\d+\)/,
+        `${rel} must render fixed standalone quickstart blobs as an ordinary Source link`
+      );
+      assert.doesNotMatch(
+        line,
+        /Repository-checkout original:/,
+        `${rel} must not keep the legacy Repository-checkout original warning on standalone quickstart blobs`
+      );
+    }
+  }
+}
+
+test('standalone npm quickstarts and production cookbooks set type=module and link quickstart-npm', () => {
+  for (const rel of [
+    'index.mdx',
+    'get-started/quickstart.mdx',
+    'get-started/quickstart-npm.mdx',
+    'get-started/first-real-model.mdx',
+    'get-started/installation.mdx',
+    'cookbook/production/autonomous-devops-incident-responder.mdx',
+    'cookbook/production/coding-pr-review-agent.mdx',
+    'cookbook/production/customer-support-hitl-firewall.mdx',
+    'cookbook/production/deep-research-agent.mdx',
+    'cookbook/production/multi-agent-society-research-team.mdx',
+    'cookbook/production/sql-warehouse-analyst.mdx',
+  ]) {
+    const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.match(text, /npm pkg set type=module/, `${rel} must include npm pkg set type=module for npm 12 / Node 22 ESM`);
+  }
+  for (const rel of ['index.mdx', 'get-started/index.mdx', 'get-started/start.mdx', 'get-started/quickstart.mdx', 'get-started/installation.mdx']) {
+    const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assert.match(text, /\/docs\/omega\/get-started\/quickstart-npm/, `${rel} must link to /docs/omega/get-started/quickstart-npm`);
+  }
+  const startText = fs.readFileSync(path.join(OMEGA_DIR, 'get-started/start.mdx'), 'utf8');
+  assert.equal(
+    (startText.match(/\/docs\/omega\/get-started\/quickstart-npm/g) ?? []).length,
+    1,
+    'get-started/start.mdx must link to /docs/omega/get-started/quickstart-npm exactly once'
+  );
+  for (const rel of ['index.mdx', 'get-started/quickstart.mdx', 'get-started/first-real-model.mdx']) {
+    const text = fs.readFileSync(path.join(OMEGA_DIR, rel), 'utf8');
+    assertQuickstartSourceCaptions(rel, text);
+  }
+});
+
+test('quickstart source caption hygiene scopes Repository-checkout original to legacy blobs and accepts fixed standalone Source links', () => {
+  for (const [rel, labeled, unlabeled, missingGuidance] of [
+    [
+      'index.mdx',
+      'Repository-checkout original: [lines 3–38 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/hello.ts#L3-L38) (uses a checkout-only helper; for standalone npm projects, copy the inline example above) · Tested by: [`examples/docs/get-started/hello.test.ts`](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/hello.test.ts)',
+      'Source: [lines 3–38 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/hello.ts#L3-L38) · Tested by: [`examples/docs/get-started/hello.test.ts`](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/hello.test.ts)',
+      'Repository-checkout original: [lines 3–38 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/hello.ts#L3-L38)'
+    ],
+    [
+      'get-started/quickstart.mdx',
+      'Repository-checkout original: [lines 3–38 on GitHub](https://github.com/future-agi/omega/blob/8344da3f1467ad5572f0a81bb4e3be5bd596709e/examples/docs/get-started/hello.ts#L3-L38) (uses a checkout-only helper; for standalone npm projects, copy the inline example above) · Tested by: [`examples/docs/get-started/hello.test.ts`](https://github.com/future-agi/omega/blob/8344da3f1467ad5572f0a81bb4e3be5bd596709e/examples/docs/get-started/hello.test.ts)',
+      'Source: [lines 3–38 on GitHub](https://github.com/future-agi/omega/blob/8344da3f1467ad5572f0a81bb4e3be5bd596709e/examples/docs/get-started/hello.ts#L3-L38)',
+      'Repository-checkout original: [lines 3–38 on GitHub](https://github.com/future-agi/omega/blob/8344da3f1467ad5572f0a81bb4e3be5bd596709e/examples/docs/get-started/hello.ts#L3-L38)'
+    ],
+    [
+      'get-started/first-real-model.mdx',
+      'Repository-checkout original: [lines 3–27 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/first-real-model.ts#L3-L27) (imports checkout-only sibling helpers; for standalone npm projects, copy the inline example above) · Tested by: [`examples/docs/get-started/first-real-model.test.ts`](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/first-real-model.test.ts)',
+      'Source: [lines 3–27 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/first-real-model.ts#L3-L27)',
+      'Repository-checkout original: [lines 3–27 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/first-real-model.ts#L3-L27)'
+    ]
+  ]) {
+    assert.doesNotThrow(() => assertQuickstartSourceCaptions(rel, labeled));
+    assert.throws(() => assertQuickstartSourceCaptions(rel, unlabeled), /Repository-checkout original/);
+    assert.throws(() => assertQuickstartSourceCaptions(rel, missingGuidance), /Repository-checkout original/);
+  }
+
+  for (const [rel, standalone, staleLegacyWarning] of [
+    [
+      'index.mdx',
+      'Source: [lines 3–37 on GitHub](https://github.com/future-agi/omega/blob/0000000000000000000000000000000000000000/examples/docs/get-started/hello.ts#L3-L37) · Tested by: [`examples/docs/get-started/hello.test.ts`](https://github.com/future-agi/omega/blob/0000000000000000000000000000000000000000/examples/docs/get-started/hello.test.ts)',
+      'Repository-checkout original: [lines 3–37 on GitHub](https://github.com/future-agi/omega/blob/0000000000000000000000000000000000000000/examples/docs/get-started/hello.ts#L3-L37) (uses a checkout-only helper; for standalone npm projects, copy the inline example above)'
+    ],
+    [
+      'get-started/first-real-model.mdx',
+      'Source: [lines 3–40 on GitHub](https://github.com/future-agi/omega/blob/0000000000000000000000000000000000000000/examples/docs/get-started/first-real-model.ts#L3-L40) · Tested by: [`examples/docs/get-started/first-real-model.test.ts`](https://github.com/future-agi/omega/blob/0000000000000000000000000000000000000000/examples/docs/get-started/first-real-model.test.ts)',
+      'Repository-checkout original: [lines 3–40 on GitHub](https://github.com/future-agi/omega/blob/0000000000000000000000000000000000000000/examples/docs/get-started/first-real-model.ts#L3-L40) (imports checkout-only sibling helpers; for standalone npm projects, copy the inline example above)'
+    ],
+    [
+      'get-started/quickstart.mdx',
+      'Source: [lines 3–37 on GitHub](https://github.com/future-agi/omega/blob/v1.18.0/examples/docs/get-started/hello.ts#L3-L37) · Tested by: [`examples/docs/get-started/hello.test.ts`](https://github.com/future-agi/omega/blob/v1.18.0/examples/docs/get-started/hello.test.ts)',
+      'Repository-checkout original: [lines 3–37 on GitHub](https://github.com/future-agi/omega/blob/v1.18.0/examples/docs/get-started/hello.ts#L3-L37) (uses a checkout-only helper; for standalone npm projects, copy the inline example above)'
+    ]
+  ]) {
+    assert.doesNotThrow(() => assertQuickstartSourceCaptions(rel, standalone));
+    assert.throws(() => assertQuickstartSourceCaptions(rel, staleLegacyWarning), /ordinary Source link/);
+  }
+});
