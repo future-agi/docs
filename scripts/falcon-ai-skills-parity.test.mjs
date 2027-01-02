@@ -1,5 +1,5 @@
 /**
- * Regression guard for OME-1724:
+ * Regression guard for MCP tools and Falcon AI docs parity:
  * - falcon-ai/reference/mcp-tools.mdx matches the shipped 278-tool / 17-group catalog
  * - falcon-ai/concepts/skills.mdx matches the 9 shipped built-in skills (without retired Localize Errors)
  * - use-the-mcp-server.mdx, MCPIDETabs.astro, Protect, and Dataset docs avoid retired labels/counts
@@ -25,7 +25,7 @@ const REMOVED_SIM_TOOLS = [
   "update_scenario",
 ];
 
-test("MCP tool reference matches the shipped 278-tool, 17-group catalog and Free/Basic/Enterprise limits", () => {
+test("MCP tool reference matches the shipped 278-tool, 17-group catalog and Cloud rate limits", () => {
   const catalog = readFixture("mcp-tools-catalog.json");
   const expectedNames = new Set(catalog.tools.map((t) => t.name));
   const expectedGroups = new Set(catalog.tools.map((t) => t.group));
@@ -33,9 +33,11 @@ test("MCP tool reference matches the shipped 278-tool, 17-group catalog and Free
   assert.equal(expectedGroups.size, 17);
 
   const mdx = readDoc("pages/docs/falcon-ai/reference/mcp-tools.mdx");
-  assert.match(mdx, /\*\*Free\*\*.*200\/min and 5,000\/day/);
-  assert.match(mdx, /\*\*Basic\*\* \(including Basic Yearly\): 200\/min and 10,000\/day/);
-  assert.match(mdx, /\*\*Enterprise\*\*.*500\/min and 100,000\/day/);
+  assert.match(mdx, /self-hosted OSS and self-hosted Enterprise deployments are uncapped/);
+  assert.match(mdx, /`free`.*200\/min and 5,000\/day/);
+  assert.match(mdx, /`basic` \/ `basic_yearly`: 200\/min and 10,000\/day/);
+  assert.match(mdx, /Enterprise plan or `custom` tier: 500\/min and 100,000\/day/);
+  assert.match(mdx, /00:00 UTC/);
   assert.doesNotMatch(mdx, /\b92 tools\b/i);
   assert.doesNotMatch(mdx, /\bPro:\s*100\b/);
 
@@ -47,6 +49,8 @@ test("MCP tool reference matches the shipped 278-tool, 17-group catalog and Free
     .filter((n) => !metaTools.has(n));
   const hiddenTools = [...hiddenPart.matchAll(/^\|\s*([^|\n]+)\s*\|/gm)]
     .flatMap((m) => [...m[1].matchAll(/`([a-z0-9_]+)`/g)].map((k) => k[1]));
+  assert.equal(listedTools.length, 269, "listed catalog tool count must be 269");
+  assert.equal(hiddenTools.length, 9, "hidden catalog tool count must be 9");
   const docTools = [...listedTools, ...hiddenTools];
   const docSet = new Set(docTools);
   assert.equal(docTools.length, expectedNames.size, "listed + hidden tool row count must equal catalog size without duplicates");
