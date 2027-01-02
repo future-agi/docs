@@ -15,6 +15,7 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
     let chatMode = 'fail';
     let chatRequests = 0;
     let holdRatings = false;
+    const held = [];
     await page.route('**/*', (route) => {
       const url = new URL(route.request().url());
       if (url.origin === new URL(BASE).origin) return route.continue();
@@ -31,7 +32,7 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
         return undefined; // 'hang': never answered, so the request stays open until the user stops it
       }
       if (apiOrigin && url.origin === apiOrigin && url.pathname.endsWith('/feedback')) {
-        if (holdRatings) return undefined;
+        if (holdRatings) { held.push(route); return undefined; }
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true }) });
       }
       return route.abort();
@@ -125,6 +126,33 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
     await page.goto(`${BASE}/docs/faq`);
     await lastHelp.waitFor({ timeout: 10_000 });
     assert.ok((await mailOf(lastHelp)).searchParams.get('body').includes(`Page: ${BASE}/docs/integrations\n`));
+    // Changed to helpful, and the page is left again before the reply: the next page shows no line for it
+    const lastUp = page.locator('.ai-msg-group').last().locator('.ai-feedback-btn').nth(0);
+    await lastUp.click();
+    await page.reload();
+    await page.waitForFunction(() => [...document.querySelectorAll('.ai-feedback-btn[data-rating="up"]')].at(-1)?.getAttribute('aria-pressed') === 'true');
+    assert.equal(await lastHelp.count(), 0);
+
+    // The reply to a rating arrives after a page change inside the site: it must not bring back the chat as it was before
+    held.length = 0;
+    await page.locator('.ai-msg-group').last().locator('.ai-feedback-btn').nth(1).click();
+    for (let i = 0; i < 50 && !held.length; i += 1) await page.waitForTimeout(100);
+    assert.equal(held.length, 1);
+    await page.evaluate(() => {
+      window.__sameDocument = true;
+      const link = document.createElement('a');
+      link.href = '/docs/integrations';
+      document.querySelector('main').append(link);
+      link.click();
+    });
+    await page.waitForURL('**/docs/integrations');
+    await page.waitForFunction(() => document.querySelectorAll('.ai-feedback').length > 1 && window.__sameDocument);
+    chatMode = { answer: 'The newest answer.', confidence: 0.9, traceId: 'trace-3' };
+    await send('And then?');
+    await answered(8);
+    await held[0].fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true }) });
+    await page.waitForTimeout(300);
+    assert.ok(await page.evaluate(() => sessionStorage.getItem('ai-chat-messages-html-v2').includes('The newest answer.')));
     assert.deepEqual(pageErrors, []);
     console.log('PASS answers that do not help offer a way to a person');
 
@@ -139,6 +167,12 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
     await tab.click('#copy-page-btn');
     await tab.waitForFunction(() => document.getElementById('copy-page-label').textContent === 'Copied!');
     assert.equal(await tab.evaluate(() => navigator.clipboard.readText()), served);
+    // API pages have the same menu
+    const api = '/docs/api/agent-versions/changeagentversion';
+    await tab.goto(BASE + api);
+    await tab.click('#copy-page-chevron');
+    assert.equal(await tab.locator('#copy-page-menu a', { hasText: 'View as Markdown' }).getAttribute('href'), `${api}.md`);
+    assert.equal(await tab.locator('#copy-page-menu').isVisible(), true);
     console.log('PASS Copy page copies the Markdown version');
   } finally {
     await browser.close();
