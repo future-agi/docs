@@ -128,6 +128,55 @@ test('Copy page reports a refused or missing clipboard and resets its label', as
   }
 });
 
+test('Copy page copies the Markdown version, or the text on the screen when there is none', async () => {
+  const body = scriptContaining(read('components/CopyPageDropdown.astro'), 'copy-page-btn');
+  const replies = {
+    served: async () => ({ ok: true, text: async () => '# Title\n\n[Link](https://docs.example/other)' }),
+    missing: async () => ({ ok: false, text: async () => '<html>Not found</html>' }),
+    offline: async () => { throw new Error('offline'); },
+  };
+  for (const [kind, expected] of [['served', '# Title\n\n[Link](https://docs.example/other)'], ['missing', '# Title\n\nBody'], ['offline', '# Title\n\nBody']]) {
+    for (const promises of [false, true]) {
+      await withoutUnhandledRejections(async () => {
+        const copied = [];
+        const wrapper = element();
+        wrapper.setAttribute('data-markdown', '/docs/page.md');
+        const copyBtn = element();
+        const ids = {
+          'copy-page-dropdown-wrapper': wrapper, 'copy-page-btn': copyBtn, 'copy-page-chevron': element(), 'copy-page-menu': element(),
+          'copy-page-label': element({ textContent: 'Copy page' }), 'open-chatgpt-btn': element(), 'open-claude-btn': element(),
+        };
+        // Safari and newer browsers take a promise of the text; the others need the text itself
+        class ClipboardItem { constructor(data) { this.data = data; } }
+        const clipboard = {
+          writeText: async (text) => { copied.push(text); },
+          write: async ([item]) => { copied.push(await (await item.data['text/plain']).text()); },
+        };
+        new Script(body).runInNewContext({
+          document: {
+            getElementById: (id) => ids[id] || null,
+            querySelector: (sel) => (sel === 'article .docs-content' ? { innerText: 'Body' } : sel === 'article h1' ? { textContent: 'Title' } : null),
+            addEventListener() {},
+          },
+          window: { location: { href: 'https://docs.example/docs/page#part' }, ...(promises ? { ClipboardItem } : {}) },
+          ClipboardItem, Blob, URL, encodeURIComponent,
+          navigator: { clipboard },
+          fetch: replies[kind],
+          setTimeout() {},
+        });
+        for (const id of ['open-chatgpt-btn', 'open-claude-btn']) {
+          assert.match(decodeURIComponent(ids[id].href), /Read the documentation at https:\/\/docs\.example\/docs\/page\.md and/);
+        }
+        copyBtn.click();
+        await settle();
+        await settle();
+        assert.deepEqual(copied, [expected], `${kind}, ${promises ? 'promise' : 'text'}`);
+        assert.equal(ids['copy-page-label'].textContent, 'Copied!');
+      });
+    }
+  }
+});
+
 test('AI chat copy buttons report a refused or missing clipboard and reset their label', async () => {
   const code = functionSource(read('components/AiChatWidget.astro'), '_aiCopyText');
   const source = read('components/AiChatWidget.astro');

@@ -1,8 +1,9 @@
 /*
- * One request, three readers: an API page's code sample (ApiPlayground), the Try it explorer's code
- * sample, and the explorer's Send all start from the object build() returns. A sample therefore
- * cannot say something the request does not do: the key headers, a JSON body or multipart form
- * fields and files, and the hidden fields an endpoint always needs.
+ * One request, four readers: an API page's code sample (ApiPlayground), the page's Markdown version
+ * (mdx-markdown.ts), the Try it explorer's code sample, and the explorer's Send all start from the
+ * object build() returns. A sample therefore cannot say something the request does not do: the key
+ * headers, a JSON body or multipart form fields and files, and the hidden fields an endpoint always
+ * needs.
  *
  * Classic script on purpose: the API components inline it ahead of their own inline scripts (it
  * sets window.FagiRequest), and node:test loads it with createRequire (request-sample.test.mjs).

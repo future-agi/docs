@@ -124,7 +124,7 @@ test('committed registry data has no Omega receipt, and reference uses the same 
   const source = readFileSync(publicationURL, 'utf8');
   assert.match(source, /reference\/typescript\/omega-core\.json/);
   assert.match(source, /import \{ isPublished \} from ['"]\.\/reference\/page-symbol\.mjs/);
-  for (const url of [componentURL, new URL('../pages/llms-full.txt.ts', import.meta.url)]) {
+  for (const url of [componentURL, new URL('./page-markdown.ts', import.meta.url)]) {
     const consumer = readFileSync(url, 'utf8');
     assert.match(consumer, /omega-publication\.mjs/);
     assert.doesNotMatch(consumer, /reference\/typescript\/omega-core\.json/);
@@ -151,10 +151,9 @@ const withCli = (name, base = publishedCore) => ({ ...base,
   cliOwner: { package: { name: 'omega', registry: { kind: 'npm', name } } }, cli: cliFixture(name) });
 
 async function llmsContent(receipt) {
-  const url = new URL('../pages/llms-full.txt.ts', import.meta.url);
+  // The reader that llms-full.txt and the '<page>.md' files share; no full-site walk or server.
+  const url = new URL('./page-markdown.ts', import.meta.url);
   let source = readFileSync(url, 'utf8');
-  // Expose the real endpoint's single-page reader in memory; no full-site walk or server.
-  source += '\nexport { readPageContent };';
   source = source.replace('process.cwd()', JSON.stringify(fileURLToPath(new URL('../../', import.meta.url))));
   const result = ts.transpileModule(source, { reportDiagnostics: true, compilerOptions: {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
@@ -164,8 +163,7 @@ async function llmsContent(receipt) {
   for (const match of [...code.matchAll(/^import[^\n]*?from (['"])([^'"]+)\1/gm)]) {
     const specifier = match[2];
     let resolved = specifier;
-    if (specifier.endsWith('/navigation')) resolved = dataURL('export const allMenuPages = () => []; export const normalizeHref = x => x;');
-    else if (specifier.endsWith('/omega-publication.mjs')) resolved = await publicationModule(receipt);
+    if (specifier.endsWith('/omega-publication.mjs')) resolved = await publicationModule(receipt);
     else if (specifier.startsWith('.')) resolved = new URL(specifier, url).href;
     code = code.replace(match[0], () => match[0].replace(/from (['"])([^'"]+)\1$/, () => `from ${JSON.stringify(resolved)}`));
   }
