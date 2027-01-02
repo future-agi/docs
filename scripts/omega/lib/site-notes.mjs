@@ -1839,22 +1839,11 @@ const NOTES = [
     replace: '([Simulation file format](/docs/omega/reference/file-formats/simulation))',
     with: '([`omega simulate`](/docs/omega/reference/cli#omega-simulate))'
   },
-  // Published sandbox compute rates: the source doc comment still quotes the earlier rates. Remove
-  // this note once the locked Omega source quotes the rates on /docs/billing/reference/pricing.
-  {
-    slug: 'reference/packages/sandbox-hosted-provider',
-    optional: true,
-    replace: [
-      '$0.048/vCPU-h + $0.015/GiB-h RAM + GPU',
-      '$0.03/vCPU-h + $0.015/GiB-h RAM + GPU'
-    ],
-    with: '$0.030/vCPU-h + $0.008/GiB-h RAM + GPU'
-  },
   {
     slug: 'reference/packages/sandbox-hosted-provider',
     optional: true,
     replace: 'npm install @future-agi/omega-sandbox-hosted-provider@1.5.0\n```\n\n## Entry points',
-    with: 'npm install @future-agi/omega-sandbox-hosted-provider@1.5.0\n```\n\n<Note title="Upcoming two-tier sandbox pricing SDK support">\nActive hosted sandbox billing on Future AGI uses two compute tiers — Standard (default: `$0.0014/vCPU-h + $0.0011/GiB-h`) and Performance (dedicated: `$0.0045/vCPU-h + $0.0020/GiB-h`, GPU extra); see [Plans & pricing](/docs/billing/reference/pricing). Typed SDK fields for two-tier pricing (`SandboxMeteringProfile.tier`, `SEALED_SANDBOX_PRICING.perfVcpuPerHourUsd`, `SEALED_SANDBOX_PRICING.perfRamPerGibHourUsd`, and Performance-tier rates in `hourlyComputeRateUsd`) are upcoming in a future package release and are **not** included in the pinned `1.5.0` / `1.7.0` package snapshots documented on this page.\n</Note>\n\n## Entry points'
+    with: 'npm install @future-agi/omega-sandbox-hosted-provider@1.5.0\n```\n\n<Note title="Upcoming two-tier sandbox pricing SDK support">\nHosted Sandboxes are coming soon to Future AGI Cloud; planned hosted sandbox billing uses two compute tiers — Standard (default: `$0.0014/vCPU-h + $0.0011/GiB-h`) and Performance (dedicated: `$0.0045/vCPU-h + $0.0020/GiB-h`, GPU extra) — see [Plans & pricing](/docs/billing/reference/pricing). The `SEALED_SANDBOX_PRICING` and `hourlyComputeRateUsd` summaries below reflect historical estimate constants (`$0.048/vCPU-h + $0.015/GiB-h RAM + GPU`) in the pinned `1.5.0` / `1.7.0` package snapshots; typed SDK fields for two-tier pricing (`SandboxMeteringProfile.tier`, `SEALED_SANDBOX_PRICING.perfVcpuPerHourUsd`, `SEALED_SANDBOX_PRICING.perfRamPerGibHourUsd`, and Performance-tier rates in `hourlyComputeRateUsd`) are upcoming in a future package release and are **not** included in those pinned snapshots.\n</Note>\n\n## Entry points'
   },
   // Make synced index, first-real-model, and start pages standalone for npm users (optional once upstream main syncs)
   {
