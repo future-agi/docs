@@ -1850,6 +1850,24 @@ const NOTES = [
       '$0.030/vCPU-h + $0.008/GiB-h RAM + GPU'
     ],
     with: 'Standard (default): $0.0014/vCPU-h + $0.0011/GiB-h; Performance (dedicated): $0.0045/vCPU-h + $0.0020/GiB-h; GPU extra'
+  },
+  {
+    slug: 'reference/packages/sandbox-hosted-provider',
+    optional: true,
+    replace: 'npm install @future-agi/omega-sandbox-hosted-provider@1.5.0\n```\n\n## Entry points',
+    with: 'npm install @future-agi/omega-sandbox-hosted-provider@1.5.0\n```\n\n<Note title="Upcoming / unreleased snapshot (1.7.0)">\nThe latest published npm release is **`1.5.0`** (publication receipt above). The companion TypeScript API reference JSON (`src/data/reference/typescript/omega-sandbox-hosted-provider.json`) tracks unreleased source snapshot **`1.7.0`** (`aac65bdb9cfc`, `registry.published: false`, `registry.latest: "1.5.0"`), which is not yet published on npm. Two-tier sandbox pricing fields and rates — `SandboxMeteringProfile.tier`, `SEALED_SANDBOX_PRICING.perfVcpuPerHourUsd`, `SEALED_SANDBOX_PRICING.perfRamPerGibHourUsd`, and the Performance (dedicated) rates in `hourlyComputeRateUsd` — are upcoming / unreleased (coming soon, matching [Plans & pricing](/docs/billing/reference/pricing)) and are not included in published `1.5.0`.\n</Note>\n\n## Entry points'
+  },
+  {
+    slug: 'reference/packages/sandbox-hosted-provider',
+    optional: true,
+    replace: '| `SEALED_SANDBOX_PRICING` | const | Hosted sandbox resource metering rates, matching the published sandbox price (vCPU + RAM while active; $0 while paused). |',
+    with: '| `SEALED_SANDBOX_PRICING` | const | Hosted sandbox resource metering rates, matching the published sandbox price (vCPU + RAM while active; $0 while paused). Upcoming/unreleased in `1.7.0` (not in published `1.5.0`): `perfVcpuPerHourUsd` and `perfRamPerGibHourUsd` Performance rates. |'
+  },
+  {
+    slug: 'reference/packages/sandbox-hosted-provider',
+    optional: true,
+    replace: 'Performance (dedicated): $0.0045/vCPU-h + $0.0020/GiB-h; GPU extra`). |',
+    with: 'Performance (dedicated): $0.0045/vCPU-h + $0.0020/GiB-h; GPU extra`). Upcoming/unreleased in `1.7.0` (not in published `1.5.0`): Performance (dedicated) rates and tier selection. |'
   }
 ];
 
