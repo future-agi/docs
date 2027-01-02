@@ -1868,6 +1868,62 @@ const NOTES = [
     optional: true,
     replace: 'Performance (dedicated): $0.0045/vCPU-h + $0.0020/GiB-h; GPU extra`). |',
     with: 'Performance (dedicated): $0.0045/vCPU-h + $0.0020/GiB-h; GPU extra`). Upcoming/unreleased in `1.7.0` (not in published `1.5.0`): Performance (dedicated) rates and tier selection. |'
+  },
+  // Make synced index, first-real-model, and start pages standalone for npm users (optional once upstream main syncs)
+  {
+    slug: 'index',
+    optional: true,
+    replace: 'import { runAgent, tool } from "@future-agi/omega-core";\nimport { runExample } from "./run-example.ts";',
+    with: 'import { runAgent, tool } from "@future-agi/omega-core";'
+  },
+  {
+    slug: 'index',
+    optional: true,
+    replace: 'if (process.argv[1] === import.meta.filename) await runExample(main);',
+    with: 'if (process.argv[1] === import.meta.filename) await main(process.argv[2]);'
+  },
+  {
+    slug: 'index',
+    optional: true,
+    replace: 'With no key, `hello-no-key.ts` runs the same agent against recorded OpenAI replies:',
+    with: 'To run `hello.ts` standalone from npm, run `npm init -y && npm pkg set type=module && npm install @future-agi/omega-core`, export your provider key, and run `node hello.ts` (or try [Quickstart from npm](/docs/omega/get-started/quickstart-npm) with no API key). In a built checkout, `hello-no-key.ts` runs the same agent against recorded OpenAI replies:'
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace: "This is the quickstart agent with one more option, `spendBudget`. It reuses the quickstart's `getWeather` tool:",
+    with: 'This is the quickstart agent with one more option, `spendBudget`, in one standalone file (in an empty folder, run `npm init -y && npm pkg set type=module && npm install @future-agi/omega-core` and `node first-real-model.ts`, or run from the checkout root below):'
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace: 'import { runAgent } from "@future-agi/omega-core";\nimport { getWeather } from "./hello.ts";\nimport { runExample } from "./run-example.ts";',
+    with: 'import { runAgent, tool } from "@future-agi/omega-core";\n\nconst FORECASTS: Record<string, string> = {\n  lisbon: "sunny, 24 degrees",\n  oslo: "light rain, 9 degrees"\n};\n\nconst getWeather = tool({\n  name: "get_weather",\n  description: "Today\'s forecast for a city.",\n  inputSchema: { city: "string" },\n  execute: ({ city }: { city: string }) => ({\n    city,\n    forecast: FORECASTS[city.toLowerCase()] ?? "no forecast available"\n  })\n});'
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace: 'if (process.argv[1] === import.meta.filename) await runExample(main);',
+    with: 'if (process.argv[1] === import.meta.filename) await main(process.argv[2]);'
+  },
+  {
+    slug: 'index',
+    optional: true,
+    replace: 'Source: [lines 3–38 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/hello.ts#L3-L38)',
+    with: 'Repository-checkout original: [lines 3–38 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/hello.ts#L3-L38) (uses a checkout-only helper; for standalone npm projects, copy the inline example above)'
+  },
+  {
+    slug: 'get-started/first-real-model',
+    optional: true,
+    replace: 'Source: [lines 3–27 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/first-real-model.ts#L3-L27)',
+    with: 'Repository-checkout original: [lines 3–27 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/first-real-model.ts#L3-L27) (imports checkout-only sibling helpers; for standalone npm projects, copy the inline example above)'
+  },
+  {
+    slug: 'get-started/start',
+    optional: true,
+    unless: '/docs/omega/get-started/quickstart-npm',
+    replace: '| An assembled agent for work in a folder | [Omega Agents](/docs/omega/components/omega-agents#smallest-working-example) | `createOmegaAgent` from `@future-agi/omega-agent-harness/agents` | File read and approved write: `examples/docs/components/omega-agents/quickstart.ts` |',
+    with: '| An assembled agent for work in a folder | [Omega Agents](/docs/omega/components/omega-agents#smallest-working-example) | `createOmegaAgent` from `@future-agi/omega-agent-harness/agents` | File read and approved write: `examples/docs/components/omega-agents/quickstart.ts` |\n| A workflow of your own in Studio, installed from npm | [Quickstart from npm](/docs/omega/get-started/quickstart-npm) | `defineWorkflow` from `@future-agi/omega-core` | `examples/docs/get-started/npm-quickstart/workflow.ts` |'
   }
 ];
 
@@ -1918,6 +1974,7 @@ function rewriteCookbookRelativeImports(slug, text) {
 export function applySiteNotes(slug, text, stats, options = {}) {
   let out = slug === 'how-to/tools/use-the-omega-hub' ? normalizeHubText(text, stats, options) : text;
   for (const note of NOTES.filter((candidate) => candidate.slug === slug)) {
+    if (note.unless && [note.unless].flat().some((needle) => out.includes(needle))) continue;
     const anchors = [note.replace ?? note.before].flat();
     const anchor = anchors.find((candidate) => out.includes(candidate));
     if (anchor === undefined) {

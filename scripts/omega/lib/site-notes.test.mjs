@@ -4,6 +4,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { applySiteNotes, normalizeFrontmatterProse, normalizeFrontmatterTitle } from './site-notes.mjs';
 import { sitePolicy } from './site-policy.mjs';
 import { restoreHubCapture } from './hub-site.mjs';
+import { convertBody, newStats as newConvertStats, tidy } from './convert.mjs';
+import { createLinkRewriter, newLinkReport } from './links.mjs';
 
 const newStats = () => ({ siteNotes: { applied: [], missing: [] } });
 const siteText = 'The whole site, the Omega pages and the Future AGI platform pages together, is available to coding agents as ' +
@@ -357,4 +359,90 @@ test('site notes harmonize remaining Living Memory naming in cookbook 77 and coo
     newStats()
   );
   assert.equal(idx, '| [Omega Memory dreaming and O(1) rollback](/docs/omega/cookbook/77-dreaming-rollback) |');
+});
+
+test('get-started/start converter + site-notes pipeline yields exactly one quickstart-npm link for both locked and patched upstream', () => {
+  const lockedUpstream = [
+    '## Choose a starting path',
+    '',
+    '| You want | Start here | Package or import | Checked example |',
+    '| --- | --- | --- | --- |',
+    '| An assembled agent for work in a folder | [Omega Agents](../components/omega-agents.md#smallest-working-example) | `createOmegaAgent` from `@future-agi/omega-agent-harness/agents` | File read and approved write: `examples/docs/components/omega-agents/quickstart.ts` |',
+    '| Your own tools and application around a model/tool loop | [Core quickstart](quickstart.md) | `runAgent` from `@future-agi/omega-core` | [One tool, one run](../../../examples/cookbook/01-first-agent/README.md) |'
+  ].join('\n');
+
+  const patchedUpstream = [
+    '## Choose a starting path',
+    '',
+    '| You want | Start here | Package or import | Checked example |',
+    '| --- | --- | --- | --- |',
+    '| An assembled agent for work in a folder | [Omega Agents](../components/omega-agents.md#smallest-working-example) | `createOmegaAgent` from `@future-agi/omega-agent-harness/agents` | File read and approved write: `examples/docs/components/omega-agents/quickstart.ts` |',
+    '| A workflow of your own in Studio, installed from npm | [Quickstart from npm](quickstart-npm.md) | `defineWorkflow` from `@future-agi/omega-core` | `examples/docs/get-started/npm-quickstart/workflow.ts` |',
+    '| Your own tools and application around a model/tool loop | [Core quickstart](quickstart.md) | `runAgent` from `@future-agi/omega-core` | [One tool, one run](../../../examples/cookbook/01-first-agent/README.md) |'
+  ].join('\n');
+
+  const pages = [
+    { slug: 'get-started/start', markdown: 'get-started/start.md' },
+    { slug: 'get-started/quickstart', markdown: 'get-started/quickstart.md' },
+    { slug: 'get-started/quickstart-npm', markdown: 'get-started/quickstart-npm.md' },
+    { slug: 'components/omega-agents', markdown: 'components/omega-agents.md' }
+  ];
+  const bySitePath = new Map(pages.map((entry) => [entry.markdown, entry]));
+  const routes = new Map(pages.map((entry) => [entry.slug, { href: `/docs/omega/${entry.slug}` }]));
+  const rewriter = createLinkRewriter({
+    bySitePath,
+    routes,
+    mapAnchor: (_slug, anchor) => anchor,
+    assetExists: () => false
+  });
+  const startPage = pages[0];
+
+  const runPipeline = (markdown) => {
+    const stats = newConvertStats();
+    const lines = tidy(convertBody(markdown.split('\n'), {
+      rewriteLink: rewriter(startPage, newLinkReport()),
+      stats,
+      page: startPage.slug
+    })).join('\n');
+    const noteStats = newStats();
+    const out = applySiteNotes(startPage.slug, lines, noteStats);
+    return { out, noteStats };
+  };
+
+  for (const [label, input] of [
+    ['locked upstream (aac65bdb)', lockedUpstream],
+    ['patched upstream (with quickstart-npm row)', patchedUpstream]
+  ]) {
+    const { out, noteStats } = runPipeline(input);
+    const matches = out.match(/\/docs\/omega\/get-started\/quickstart-npm/g) ?? [];
+    assert.equal(matches.length, 1, `${label}: expected exactly 1 quickstart-npm link, got ${matches.length}`);
+    assert.deepEqual(noteStats.siteNotes.missing, [], `${label}: no missing site notes`);
+    const secondStats = newStats();
+    assert.equal(applySiteNotes(startPage.slug, out, secondStats), out, `${label}: idempotent on second applySiteNotes pass`);
+    assert.deepEqual(secondStats.siteNotes.missing, []);
+  }
+});
+
+test('quickstart source caption notes relabel locked pre-fix blobs and no-op after upstream advances', () => {
+  const llmsAnchor = 'Every page is served as Markdown, with `llms.txt`.';
+  const indexLocked = llmsAnchor + '\n\nSource: [lines 3–38 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/hello.ts#L3-L38) · Tested by: [`examples/docs/get-started/hello.test.ts`](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/hello.test.ts)';
+  const idxStats = newStats();
+  const idxOut = applySiteNotes('index', indexLocked, idxStats);
+  assert.match(idxOut, /Repository-checkout original: \[lines 3–38 on GitHub\]/);
+  assert.match(idxOut, /for standalone npm projects, copy the inline example above/);
+  assert.deepEqual(idxStats.siteNotes.missing, []);
+
+  const frmLocked = 'Source: [lines 3–27 on GitHub](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/first-real-model.ts#L3-L27) · Tested by: [`examples/docs/get-started/first-real-model.test.ts`](https://github.com/future-agi/omega/blob/aac65bdb9cfc52e794b225917b1c0ba420bad148/examples/docs/get-started/first-real-model.test.ts)';
+  const frmStats = newStats();
+  const frmOut = applySiteNotes('get-started/first-real-model', frmLocked, frmStats);
+  assert.match(frmOut, /^Repository-checkout original: \[lines 3–27 on GitHub\]/);
+  assert.match(frmOut, /for standalone npm projects, copy the inline example above/);
+  assert.deepEqual(frmStats.siteNotes.missing, []);
+
+  const advanced = llmsAnchor + '\n\nSource: [lines 3–37 on GitHub](https://github.com/future-agi/omega/blob/0000000000000000000000000000000000000000/examples/docs/get-started/hello.ts#L3-L37)';
+  const advStats = newStats();
+  const advOut = applySiteNotes('index', advanced, advStats);
+  assert.ok(advOut.includes('Source: [lines 3–37 on GitHub](https://github.com/future-agi/omega/blob/0000000000000000000000000000000000000000/examples/docs/get-started/hello.ts#L3-L37)'));
+  assert.doesNotMatch(advOut, /Repository-checkout original:/);
+  assert.deepEqual(advStats.siteNotes.missing, []);
 });

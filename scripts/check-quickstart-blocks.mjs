@@ -45,11 +45,11 @@ export function checkQuickstartBlocks(repoRoot = ROOT) {
   }
   const npmSection = gitCloneIdx === -1 ? omegaQs : omegaQs.slice(0, gitCloneIdx);
   const sourceSection = gitCloneIdx === -1 ? '' : omegaQs.slice(gitCloneIdx);
-  if (/```text\n1\.0\.[01]\n```/.test(npmSection)) {
-    errors.push(`omega quickstart: stale npm version checkpoint found; expected \`${OMEGA_CURRENT_VERSION}\``);
+  if (/```text\n\d+\.\d+\.\d+\n```/.test(npmSection)) {
+    errors.push('omega quickstart: unpinned npm install must use a version-independent `omega --version` checkpoint (not a hardcoded exact semver)');
   }
-  if (!npmSection.includes(`\`\`\`text\n${OMEGA_CURRENT_VERSION}\n\`\`\``)) {
-    errors.push(`omega quickstart: missing \`${OMEGA_CURRENT_VERSION}\` npm version checkpoint`);
+  if (!npmSection.includes('omega --version') || !/```text\n(?:1\.x\.y|<major>\.<minor>\.<patch>)\n```/.test(npmSection)) {
+    errors.push('omega quickstart: missing version-independent `omega --version` checkpoint before `git clone`');
   }
   if (sourceSection.includes('node packages/cli/dist/index.js --version')) {
     if (!sourceSection.includes(`\`\`\`text\n${OMEGA_SOURCE_VERSION}\n\`\`\``)) {
