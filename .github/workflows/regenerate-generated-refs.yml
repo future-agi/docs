@@ -1,0 +1,115 @@
+# Regenerates two generated reference pages from their sources and uploads the result as a patch.
+# It commits, pushes and opens nothing: a person reviews the patch and opens the docs PR.
+#
+#   src/pages/docs/falcon-ai/reference/platform-mcp-tools.mdx
+#     from scripts/generate-platform-mcp-catalog.py, reading a future-agi checkout at `platform_ref`
+#   src/pages/docs/cli/api-reference.mdx
+#     from scripts/sync-cli-api-reference.py, reading a futureagi-cli checkout at `cli_ref`
+#
+# Each generator runs in its own step; a failing step does not stop the other, and the run is red
+# when either failed. The patch (generated-refs.patch) holds only what changed and is kept 7 days.
+# Apply it unchanged from the repository root at the dispatched docs commit (git apply), review it
+# as a reader would, and fix the generator, not the page, when the output is wrong.
+#
+# Each generator is written for one release (RELEASE / VERSION near its top) and refuses or misreads
+# another, so moving to a newer release means updating the generator first, then dispatching with the
+# new refs. With the defaults, a run reproduces the committed pages, which checks the generators.
+#
+# By hand only. No pull request or merge group runs it.
+name: regenerate-generated-refs
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform_ref:
+        description: future-agi tag or commit for the MCP tool catalog
+        default: v1.59.1 # the release scripts/generate-platform-mcp-catalog.py is written for (RELEASE)
+      cli_ref:
+        description: futureagi-cli tag or commit for the CLI API reference
+        default: v0.2.2 # the release scripts/sync-cli-api-reference.py is written for (VERSION)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regenerate-generated-refs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: docs
+
+      - name: Check out future-agi at ${{ inputs.platform_ref }}
+        uses: actions/checkout@v4
+        with:
+          repository: future-agi/future-agi
+          ref: ${{ inputs.platform_ref }}
+          path: future-agi
+          fetch-depth: 0 # the catalog generator reads the checkout's history without checking files out
+
+      # futureagi-cli is private: read it with an App token scoped to that one repository, contents read only.
+      - uses: actions/create-github-app-token@v2
+        id: cli-token
+        with:
+          app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: future-agi
+          repositories: futureagi-cli
+          permission-contents: read
+
+      - name: Check out futureagi-cli at ${{ inputs.cli_ref }}
+        uses: actions/checkout@v4
+        with:
+          repository: future-agi/futureagi-cli
+          ref: ${{ inputs.cli_ref }}
+          path: futureagi-cli
+          token: ${{ steps.cli-token.outputs.token }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Regenerate the platform MCP tool catalog
+        id: mcp
+        continue-on-error: true
+        working-directory: docs
+        run: python3 scripts/generate-platform-mcp-catalog.py "$GITHUB_WORKSPACE/future-agi"
+
+      - name: Regenerate the CLI API reference
+        id: cli
+        continue-on-error: true
+        working-directory: docs
+        run: python3 scripts/sync-cli-api-reference.py "$GITHUB_WORKSPACE/futureagi-cli"
+
+      - name: Write the patch
+        working-directory: docs
+        run: |
+          git diff --binary -- src/pages/docs/falcon-ai/reference/platform-mcp-tools.mdx \
+            src/pages/docs/cli/api-reference.mdx > "$RUNNER_TEMP/generated-refs.patch"
+          {
+            echo "Generated reference pages for docs commit $(git rev-parse HEAD)"
+            echo "future-agi ref: ${{ inputs.platform_ref }}; futureagi-cli ref: ${{ inputs.cli_ref }}"
+            echo "MCP catalog step: ${{ steps.mcp.outcome }}; CLI reference step: ${{ steps.cli.outcome }}"
+            echo
+            git diff --stat -- src/pages/docs/falcon-ai/reference/platform-mcp-tools.mdx src/pages/docs/cli/api-reference.mdx
+          } > "$RUNNER_TEMP/README.txt"
+          cat "$RUNNER_TEMP/README.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-refs
+          path: |
+            ${{ runner.temp }}/generated-refs.patch
+            ${{ runner.temp }}/README.txt
+          retention-days: 7
+
+      - name: Fail when a generator failed
+        if: steps.mcp.outcome == 'failure' || steps.cli.outcome == 'failure'
+        run: |
+          echo "MCP catalog step: ${{ steps.mcp.outcome }}; CLI reference step: ${{ steps.cli.outcome }}"
+          exit 1
