@@ -624,19 +624,26 @@ test('the published rate card pairs each sandbox tier with both reference sizes'
   }
 });
 
-test('hosted provider sync produces the same rates as the package and TypeScript references', () => {
+test('hosted provider sync notes disclose upcoming two-tier SDK support without altering pinned 1.7.0 metadata', () => {
   const slug = 'reference/packages/sandbox-hosted-provider';
-  const original = '$0.030/vCPU-h + $0.008/GiB-h RAM + GPU';
+  const original = 'npm install @future-agi/omega-sandbox-hosted-provider@1.5.0\n```\n\n## Entry points';
   const stats = () => ({ siteNotes: { applied: [], missing: [] } });
   const updated = applySiteNotes(slug, original, stats());
-  assert.match(updated, /Standard.*0\.0014.*0\.0011.*Performance.*0\.0045.*0\.0020/);
+  assert.match(updated, /<Note title="Upcoming two-tier sandbox pricing SDK support">/);
+  assert.match(updated, /Standard \(default: `\$0\.0014\/vCPU-h \+ \$0\.0011\/GiB-h`\)/);
+  assert.match(updated, /Performance \(dedicated: `\$0\.0045\/vCPU-h \+ \$0\.0020\/GiB-h`, GPU extra\)/);
+  assert.match(updated, /not\*\* included in the pinned `1\.5\.0` \/ `1\.7\.0` package snapshots/);
   assert.equal(applySiteNotes(slug, updated, stats()), updated);
   assert.equal(applySiteNotes('deploy', original, stats()), original);
-  assert.ok(fs.readFileSync(new URL('../src/pages/docs/omega/' + slug + '.mdx', import.meta.url), 'utf8').includes(updated));
-  const { symbols } = JSON.parse(fs.readFileSync(new URL('../src/data/reference/typescript/omega-sandbox-hosted-provider.json', import.meta.url), 'utf8'));
-  const hourly = symbols.find(symbol => symbol.name === 'hourlyComputeRateUsd');
-  assert.ok(hourly.doc.summary.includes(updated));
-  assert.ok(hourly.doc.markdown.includes(updated));
-  const rates = symbols.find(symbol => symbol.name === 'SEALED_SANDBOX_PRICING');
-  assert.match(rates.type.text, /cpuPerVcpuHourUsd: 0\.0014; ramPerGibHourUsd: 0\.0011;/);
+  const page = fs.readFileSync(new URL('../src/pages/docs/omega/' + slug + '.mdx', import.meta.url), 'utf8');
+  assert.ok(page.includes('<Note title="Upcoming two-tier sandbox pricing SDK support">'));
+  assert.doesNotMatch(page, /latest published npm release is \*\*`1\.5\.0`\*\*|unreleased source snapshot \*\*`1\.7\.0`\*\*/i);
+  const shard = JSON.parse(fs.readFileSync(new URL('../src/data/reference/typescript/omega-sandbox-hosted-provider.json', import.meta.url), 'utf8'));
+  assert.equal(shard.package.status, 'stable');
+  assert.equal(shard.package.registry.published, true);
+  assert.equal(shard.package.registry.latest, '1.7.0');
+  const rates = shard.symbols.find(symbol => symbol.name === 'SEALED_SANDBOX_PRICING');
+  assert.doesNotMatch(rates.type.text, /perfVcpuPerHourUsd|perfRamPerGibHourUsd/);
+  const profile = shard.symbols.find(symbol => symbol.name === 'SandboxMeteringProfile');
+  assert.equal(profile.members.some(member => member.name === 'tier'), false);
 });

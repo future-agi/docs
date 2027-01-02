@@ -389,6 +389,7 @@ export function lintDocsPolicies(rootDir = ROOT) {
         rel !== 'src/pages/docs/release-notes.mdx' &&
         !rel.startsWith('src/pages/docs/release-notes/') &&
         rel !== 'src/pages/docs/omega/help/changelog.mdx' &&
+        rel !== 'src/pages/docs/omega/reference/packages/sandbox-hosted-provider.mdx' &&
         staleSandboxRate(line)
       ) {
         violations.push({
