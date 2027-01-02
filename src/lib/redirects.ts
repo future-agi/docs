@@ -41,6 +41,7 @@ export const redirectMap: Record<string, string> = {
   '/docs/prototype/features/set-up-prototype': '/docs/evaluation/guides/running-evaluations',
   '/docs/prototype/features/evals': '/docs/evaluation/builtin',
   '/docs/prototype/features/choose-winner': '/docs/evaluation',
+  '/docs/leaderboards': '/docs/evaluation/guides/leaderboards',
   '/docs/cookbook/quickstart/prototype-llm-app': '/docs/cookbook/quickstart/experimentation-compare-prompts',
   // Falcon AI cookbook slug renamed to match the golden-dataset terminology
   '/docs/cookbook/falcon-ai/eval-datasets-from-traces': '/docs/cookbook/falcon-ai/golden-datasets-from-traces',
