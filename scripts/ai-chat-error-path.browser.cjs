@@ -14,6 +14,7 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
     let apiOrigin;
     let chatMode = 'fail';
     let chatRequests = 0;
+    let holdRatings = false;
     await page.route('**/*', (route) => {
       const url = new URL(route.request().url());
       if (url.origin === new URL(BASE).origin) return route.continue();
@@ -30,6 +31,7 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
         return undefined; // 'hang': never answered, so the request stays open until the user stops it
       }
       if (apiOrigin && url.origin === apiOrigin && url.pathname.endsWith('/feedback')) {
+        if (holdRatings) return undefined;
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true }) });
       }
       return route.abort();
@@ -89,12 +91,19 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
     const lastHelp = page.locator('.ai-msg-group').last().locator('.ai-help-line');
     await waitForCount('.ai-error-box', 3);
     chatMode = { answer: 'The documentation does not cover this.', confidence: 0.2, traceId: 'trace-1' };
-    await send('Can it make coffee & tea?');
+    const question = 'Can it make coffee & tea? ';
+    const mailOf = async (line) => new URL(await line.locator('a[href^="mailto:"]').getAttribute('href'));
+    // The mail takes 500 characters of the question, and the 500th is an emoji
+    await send(`${question}${'x'.repeat(499 - question.length)}\u{1F600} and more`);
     await answered(6);
     assert.equal(await lastHelp.count(), 1);
-    const mail = new URL(await lastHelp.locator('a[href^="mailto:"]').getAttribute('href'));
+    const mail = await mailOf(lastHelp);
     assert.equal(mail.pathname, 'support@futureagi.com');
-    for (const part of ['Can it make coffee & tea?', `Page: ${BASE}/docs/integrations`, 'Answer: trace-1']) assert.ok(mail.searchParams.get('body').includes(part), part);
+    for (const part of [question, 'x\u{1F600}\n', `Page: ${BASE}/docs/integrations`, 'Answer: trace-1']) assert.ok(mail.searchParams.get('body').includes(part), part);
+    // "Not documented" stays true when the visitor likes the answer
+    await page.locator('.ai-msg-group').last().locator('.ai-feedback-btn').nth(0).click();
+    await page.waitForFunction(() => document.querySelector('.ai-msg-group:last-of-type .ai-feedback-status').textContent.startsWith('Thanks'));
+    assert.equal(await lastHelp.count(), 1);
 
     chatMode = { answer: 'Call `register()`.', confidence: 0.9, traceId: 'trace-2' };
     await send('How do I start?');
@@ -109,6 +118,13 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
     await page.locator('.ai-msg-group').last().locator('.ai-feedback-btn').nth(0).click();
     await lastHelp.waitFor({ state: 'detached', timeout: 10_000 });
     assert.equal(await page.locator('.ai-help-line').count(), 1);
+
+    // The page is left while the thumbs down is still on its way. The mail names the page of the question, not the new one
+    holdRatings = true;
+    await page.locator('.ai-msg-group').last().locator('.ai-feedback-btn').nth(1).click();
+    await page.goto(`${BASE}/docs/faq`);
+    await lastHelp.waitFor({ timeout: 10_000 });
+    assert.ok((await mailOf(lastHelp)).searchParams.get('body').includes(`Page: ${BASE}/docs/integrations\n`));
     assert.deepEqual(pageErrors, []);
     console.log('PASS answers that do not help offer a way to a person');
 
