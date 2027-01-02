@@ -700,7 +700,7 @@ export const tabNavigation: NavTab[] = filterNavigation([
           {
             title: 'Reference',
             items: [
-              { title: 'MCP server tool reference', href: '/docs/falcon-ai/reference/mcp-tools' },
+              { title: 'MCP server tools', href: '/docs/falcon-ai/reference/mcp-tools' },
             ]
           },
         ]

@@ -47,6 +47,15 @@ export const MCP_IDE_TABS = [
     code: MCP_URL,
   },
   {
+    id: 'geminicli',
+    label: 'Gemini CLI',
+    filePath: 'Run in terminal',
+    hint: 'Run this command in your project folder:',
+    code: `gemini mcp add --transport http futureagi ${MCP_URL}`,
+    note: 'Then start Gemini CLI in the same folder and sign in. It opens the login in your browser:',
+    noteCode: '/mcp auth futureagi',
+  },
+  {
     id: 'claudedesktop',
     label: 'Claude Desktop',
     filePath: 'MCP server URL',
