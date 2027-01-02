@@ -32,7 +32,7 @@ test("lintPricingCopy allows canonical Simulate copy and scoped AI Gateway 0% ma
         "description: \"Future AGI Pricing: AI Gateway (0% markup), Simulate, Evals\"",
         "---",
         "| **4** | **AI Gateway (Direct Model Usage)** | 0.0% markup on BYOK & Managed Model Credits |",
-        "| **11** | **Simulate (Voice, Text, RL Environments, Epochs)** | Active sandbox compute ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals |",
+        "| **11** | **Simulate (Voice, Text, RL Environments, Epochs)** | Active sandbox compute (Standard: $0.0014/vCPU-h + $0.0011/GiB-h) + model credits + Evals |",
         "| **All-Surface** | Applies across Sandboxes, Simulate, Observe. | Direct AI Gateway Managed Model Credits (0% markup) sit outside the minimum. |",
       ].join("\n"),
     },
@@ -115,7 +115,7 @@ test("lintPricingCopy flags RL/Epoch multiplier and at-cost claims but not versi
   );
 });
 
-test("PricingCalculator retires per-minute Voice Sim tariff, publishes Text Sim tiers, and lists truthful Security Pack features", () => {
+test("PricingCalculator applies compute allowances and rates by tier and preserves Simulation pricing", () => {
   const calcPath = path.resolve(
     path.dirname(new URL(import.meta.url).pathname),
     "..",
@@ -127,29 +127,40 @@ test("PricingCalculator retires per-minute Voice Sim tariff, publishes Text Sim 
   assert.match(source, /SAML SSO, HIPAA BAA, audit-log export, PII masking, custom roles/);
 
   const metersMatch = source.match(/const METERS = (\[[\s\S]*?\]);/);
+  const computeMatch = source.match(/const COMPUTE = (\[[\s\S]*?\]);/);
   const plansMatch = source.match(/const PLANS = (\[[\s\S]*?\]);/);
-  const calcMatch = source.match(/function calcMeter\(key, qty, plan\) \{[\s\S]*?\n  \}/);
-  assert.ok(metersMatch && plansMatch && calcMatch, "expected METERS, PLANS, and calcMeter in PricingCalculator.astro");
+  const calcMatch = source.match(/function calcMeter\(key, qty, plan, compute\) \{[\s\S]*?\n  \}/);
+  assert.ok(metersMatch && computeMatch && plansMatch && calcMatch, "expected METERS, COMPUTE, PLANS, and calcMeter in PricingCalculator.astro");
 
   const evaluate = new Function(
-    `const METERS = ${metersMatch[1]}; const PLANS = ${plansMatch[1]}; const values = {}; METERS.forEach((m) => { values[m.key] = m.def; }); ${calcMatch[0]}; return { METERS, PLANS, calcMeter };`
+    `const COMPUTE = ${computeMatch[1]}; const METERS = ${metersMatch[1]}; const PLANS = ${plansMatch[1]}; const values = {}; METERS.forEach((m) => { values[m.key] = m.def; }); ${calcMatch[0]}; return { COMPUTE, METERS, PLANS, calcMeter };`
   );
-  const { METERS, PLANS, calcMeter } = evaluate();
+  const { COMPUTE, METERS, PLANS, calcMeter } = evaluate();
   assert.equal(METERS.length, 12);
   assert.equal(PLANS.length, 4);
   for (const plan of PLANS) {
     assert.equal("voiceRate" in plan, false);
     for (const m of METERS) {
-      const res = calcMeter(m.key, m.def, plan);
+      const res = calcMeter(m.key, m.def, plan, COMPUTE[0]);
       assert.equal(Number.isFinite(res.cost), true);
       assert.equal(res.cost >= 0, true);
     }
   }
   const team = PLANS.find((p) => p.id === "team");
-  const cpu = calcMeter("sandbox_vcpu_hours", 110, team);
-  assert.equal(cpu.allow, 10);
-  assert.equal(cpu.billable, 100);
-  assert.ok(Math.abs(cpu.cost - 3.0) < 1e-9);
+  for (const [id, cpuRate, ramRate, small, large] of [
+    ["standard", 0.0014, 0.0011, 0.0072, 0.0144],
+    ["performance", 0.0045, 0.0020, 0.0170, 0.0340],
+    ["deployment", 0.030, 0.008, 0.092, 0.184],
+  ]) {
+    const compute = COMPUTE.find(c => c.id === id);
+    for (const [vcpus, gib, expected] of [[0, 0, 0], [2, 4, small], [4, 8, large], [1, 0, cpuRate], [0, 1, ramRate]]) {
+      const cpu = calcMeter("sandbox_vcpu_hours", 10 + vcpus, team, compute);
+      const ram = calcMeter("sandbox_ram_gib_hours", 20 + gib, team, compute);
+      assert.equal(cpu.billable, vcpus);
+      assert.equal(ram.billable, gib);
+      assert.ok(Math.abs(cpu.cost + ram.cost - expected) < 1e-9, id);
+    }
+  }
 
   // Text Simulation tiered pricing: <=10M @ $2.00, 10-100M @ $1.50, >100M @ $1.00
   assert.ok(Math.abs(calcMeter("simulate_text_m", 10, team).cost - 20.0) < 1e-9);

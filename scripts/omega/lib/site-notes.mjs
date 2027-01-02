@@ -1846,9 +1846,10 @@ const NOTES = [
     optional: true,
     replace: [
       '$0.048/vCPU-h + $0.015/GiB-h RAM + GPU',
-      '$0.03/vCPU-h + $0.015/GiB-h RAM + GPU'
+      '$0.03/vCPU-h + $0.015/GiB-h RAM + GPU',
+      '$0.030/vCPU-h + $0.008/GiB-h RAM + GPU'
     ],
-    with: '$0.030/vCPU-h + $0.008/GiB-h RAM + GPU'
+    with: 'Standard (default): $0.0014/vCPU-h + $0.0011/GiB-h; Performance (dedicated): $0.0045/vCPU-h + $0.0020/GiB-h; GPU extra'
   }
 ];
 

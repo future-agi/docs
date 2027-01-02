@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { lintDocsPolicies } from './check-docs-policies.mjs';
+import { lintDocsPolicies, staleSandboxRate } from './check-docs-policies.mjs';
+import { applySiteNotes } from './omega/lib/site-notes.mjs';
 
 function withTempDocs(files, fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-policies-'));
@@ -597,4 +598,45 @@ test('lintDocsPolicies keeps FI_BASE_URL on the API and FI_TRACES_URL on the col
       ['fi-base-url-collector src/pages/docs/observe/bad.mdx:1', 'fi-base-url-collector src/pages/docs/observe/bad.mdx:3'],
     );
   });
+});
+
+test('retired sandbox rates are rejected without flagging deployments or snapshots', () => {
+  assert.equal(staleSandboxRate('Deployments: $0.030/vCPU-h + $0.008/GiB-h.'), false);
+  assert.equal(staleSandboxRate('Sandbox snapshots: $0.03/GB-mo.'), false);
+  assert.equal(staleSandboxRate('Sandboxes & Deployments: $0.030/vCPU-h'), true);
+  assert.equal(staleSandboxRate('Standard: $0.092/hr'), true);
+  assert.equal(staleSandboxRate('Epochs: $0.00000222/s'), true);
+  assert.deepEqual(lintDocsPolicies(), []);
+});
+
+test('the published rate card pairs each sandbox tier with both reference sizes', () => {
+  const pricing = fs.readFileSync(new URL('../src/pages/docs/billing/reference/pricing.mdx', import.meta.url), 'utf8');
+  for (const [tier, cpu, ram, small, large] of [
+    ['Standard', '0.0014', '0.0011', '0.0072', '0.0144'],
+    ['Performance', '0.0045', '0.0020', '0.0170', '0.0340'],
+  ]) {
+    const row = pricing.split('\n').find(line => line.startsWith('| ' + tier + ' '));
+    for (const item of [cpu + '/vCPU-h', ram + '/GiB-h', small + '/hr', large + '/hr']) {
+      assert.ok(row?.includes('$' + item), tier + ': ' + item);
+    }
+    assert.ok(pricing.includes('$' + (cpu / 3600).toFixed(8) + '/vCPU-s'));
+    assert.ok(pricing.includes('$' + (ram / 3600).toFixed(8) + '/GiB-s'));
+  }
+});
+
+test('hosted provider sync produces the same rates as the package and TypeScript references', () => {
+  const slug = 'reference/packages/sandbox-hosted-provider';
+  const original = '$0.030/vCPU-h + $0.008/GiB-h RAM + GPU';
+  const stats = () => ({ siteNotes: { applied: [], missing: [] } });
+  const updated = applySiteNotes(slug, original, stats());
+  assert.match(updated, /Standard.*0\.0014.*0\.0011.*Performance.*0\.0045.*0\.0020/);
+  assert.equal(applySiteNotes(slug, updated, stats()), updated);
+  assert.equal(applySiteNotes('deploy', original, stats()), original);
+  assert.ok(fs.readFileSync(new URL('../src/pages/docs/omega/' + slug + '.mdx', import.meta.url), 'utf8').includes(updated));
+  const { symbols } = JSON.parse(fs.readFileSync(new URL('../src/data/reference/typescript/omega-sandbox-hosted-provider.json', import.meta.url), 'utf8'));
+  const hourly = symbols.find(symbol => symbol.name === 'hourlyComputeRateUsd');
+  assert.ok(hourly.doc.summary.includes(updated));
+  assert.ok(hourly.doc.markdown.includes(updated));
+  const rates = symbols.find(symbol => symbol.name === 'SEALED_SANDBOX_PRICING');
+  assert.match(rates.type.text, /cpuPerVcpuHourUsd: 0\.0014; ramPerGibHourUsd: 0\.0011;/);
 });

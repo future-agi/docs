@@ -35,6 +35,16 @@ export const UPCOMING_FAGI_SUBCOMMANDS = new Set(['settings', 'agents', 'github'
 const CLAUDE_OAUTH_FORBIDDEN_RE = /ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK|ANTHROPIC_OAUTH_BETA_HEADER|Claude Code impersonation|ToS gray area|You are Claude Code, Anthropic's official CLI for Claude/i;
 const INTERNAL_TICKET_ID_RE = /\bOME-\d+\b|\bNEW_WALL\b|\bMeta-W-OPS\b|\b[A-Z0-9_-]+-EVIDENCE-r\d+\.json\b/;
 const ZERO_MARKUP_RE = /\b(?:0%|zero)\s+markup\b/i;
+const PREVIOUS_SANDBOX_RATE_RE = /\$0\.(?:030?\/vCPU-h|008\/GiB-h|00000833|00000222|092\b|156\b|048\/vCPU-h|015\/GiB-h)/i;
+
+export function staleSandboxRate(line) {
+  // Deployment rates and snapshot storage remain valid.
+  return line.split(/\.\s+/).some(sentence =>
+    /\b(?:sandbox(?:es)?|standard|performance|epochs?|simulation|compute|deployments?)\b|\/(?:vCPU|GiB)-h/i.test(sentence) &&
+    PREVIOUS_SANDBOX_RATE_RE.test(sentence) &&
+    (!/\bdeployments?\b/i.test(sentence) || /\bsandbox(?:es)?\b/i.test(sentence))
+  );
+}
 
 const UPCOMING_FAGI_NOTICE_RE = /Upcoming CLI release|not in published|not included in|later (?:`?@future-agi\/cli`? |CLI )release|not shipped in[^\n]*0\.3\.1/i;
 // A prose line that itself says the command is not available (e.g. "`fagi deploy` is not part of `fagi`").
@@ -374,6 +384,21 @@ export function lintDocsPolicies(rootDir = ROOT) {
         }
       }
 
+
+      if (
+        rel !== 'src/pages/docs/release-notes.mdx' &&
+        !rel.startsWith('src/pages/docs/release-notes/') &&
+        rel !== 'src/pages/docs/omega/help/changelog.mdx' &&
+        staleSandboxRate(line)
+      ) {
+        violations.push({
+          rule: 'stale-sandbox-rate',
+          file: rel,
+          line: i + 1,
+          snippet: line.trim().slice(0, 140),
+          message: 'Use the Standard and Performance sandbox rates.',
+        });
+      }
 
       if (CLAUDE_OAUTH_FORBIDDEN_RE.test(line)) {
         violations.push({
