@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { lintDocsPolicies } from './check-docs-policies.mjs';
+import { lintDocsPolicies, staleSandboxRate } from './check-docs-policies.mjs';
+import { applySiteNotes } from './omega/lib/site-notes.mjs';
 
 function withTempDocs(files, fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-policies-'));
@@ -597,4 +598,58 @@ test('lintDocsPolicies keeps FI_BASE_URL on the API and FI_TRACES_URL on the col
       ['fi-base-url-collector src/pages/docs/observe/bad.mdx:1', 'fi-base-url-collector src/pages/docs/observe/bad.mdx:3'],
     );
   });
+});
+
+test('retired sandbox rates are rejected without flagging deployments or snapshots', () => {
+  assert.equal(staleSandboxRate('Deployments: $0.030/vCPU-h + $0.008/GiB-h.'), false);
+  assert.equal(staleSandboxRate('Sandbox snapshots: $0.03/GB-mo.'), false);
+  assert.equal(staleSandboxRate('Sandboxes & Deployments: $0.030/vCPU-h'), true);
+  assert.equal(staleSandboxRate('Standard: $0.092/hr'), true);
+  assert.equal(staleSandboxRate('Epochs: $0.00000222/s'), true);
+  assert.deepEqual(lintDocsPolicies(), []);
+});
+
+test('the published rate card pairs each sandbox tier with both reference sizes', () => {
+  const pricing = fs.readFileSync(new URL('../src/pages/docs/billing/reference/pricing.mdx', import.meta.url), 'utf8');
+  for (const [tier, cpu, ram, small, large] of [
+    ['Standard', '0.0014', '0.0011', '0.0072', '0.0144'],
+    ['Performance', '0.0045', '0.0020', '0.0170', '0.0340'],
+  ]) {
+    const row = pricing.split('\n').find(line => line.startsWith('| ' + tier + ' '));
+    for (const item of [cpu + '/vCPU-h', ram + '/GiB-h', small + '/hr', large + '/hr']) {
+      assert.ok(row?.includes('$' + item), tier + ': ' + item);
+    }
+    assert.ok(pricing.includes('$' + (cpu / 3600).toFixed(8) + '/vCPU-s'));
+    assert.ok(pricing.includes('$' + (ram / 3600).toFixed(8) + '/GiB-s'));
+  }
+});
+
+test('hosted provider sync notes disclose upcoming two-tier SDK support without altering pinned 1.7.0 metadata', () => {
+  const slug = 'reference/packages/sandbox-hosted-provider';
+  const original = 'npm install @future-agi/omega-sandbox-hosted-provider@1.5.0\n```\n\n## Entry points';
+  const stats = () => ({ siteNotes: { applied: [], missing: [] } });
+  const updated = applySiteNotes(slug, original, stats());
+  assert.match(updated, /<Note title="Upcoming two-tier sandbox pricing SDK support">/);
+  assert.match(updated, /Hosted Sandboxes are coming soon/);
+  assert.match(updated, /Standard \(default: `\$0\.0014\/vCPU-h \+ \$0\.0011\/GiB-h`\)/);
+  assert.match(updated, /Performance \(dedicated: `\$0\.0045\/vCPU-h \+ \$0\.0020\/GiB-h`, GPU extra\)/);
+  assert.match(updated, /The pinned `1\.5\.0` and `1\.7\.0` snapshots differ\. The `hourlyComputeRateUsd` summary below quotes historical estimate constants from this page's source;/);
+  assert.match(updated, /not\*\* included in those pinned snapshots/);
+  assert.equal(applySiteNotes(slug, updated, stats()), updated);
+  assert.equal(applySiteNotes('deploy', original, stats()), original);
+  assert.equal(applySiteNotes(slug, '$0.048/vCPU-h + $0.015/GiB-h RAM + GPU', stats()), '$0.048/vCPU-h + $0.015/GiB-h RAM + GPU');
+  const page = fs.readFileSync(new URL('../src/pages/docs/omega/' + slug + '.mdx', import.meta.url), 'utf8');
+  assert.ok(page.includes('<Note title="Upcoming two-tier sandbox pricing SDK support">'));
+  assert.ok(page.includes('$0.048/vCPU-h + $0.015/GiB-h RAM + GPU'));
+  assert.doesNotMatch(page, /\$0\.030\/vCPU-h \+ \$0\.008\/GiB-h/);
+  assert.doesNotMatch(page, /Active hosted sandbox billing on Future AGI uses two compute tiers/);
+  assert.doesNotMatch(page, /latest published npm release is \*\*`1\.5\.0`\*\*|unreleased source snapshot \*\*`1\.7\.0`\*\*/i);
+  const shard = JSON.parse(fs.readFileSync(new URL('../src/data/reference/typescript/omega-sandbox-hosted-provider.json', import.meta.url), 'utf8'));
+  assert.equal(shard.package.status, 'stable');
+  assert.equal(shard.package.registry.published, true);
+  assert.equal(shard.package.registry.latest, '1.7.0');
+  const rates = shard.symbols.find(symbol => symbol.name === 'SEALED_SANDBOX_PRICING');
+  assert.doesNotMatch(rates.type.text, /perfVcpuPerHourUsd|perfRamPerGibHourUsd/);
+  const profile = shard.symbols.find(symbol => symbol.name === 'SandboxMeteringProfile');
+  assert.equal(profile.members.some(member => member.name === 'tier'), false);
 });
