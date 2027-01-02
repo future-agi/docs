@@ -114,13 +114,15 @@ test('no tag takes long to read', () => {
   }
 });
 
-test('an API page keeps both examples, as JSON', async () => {
+test('an API page shows the whole request, with the headers for the keys, and the response as JSON', async () => {
   const text = await textOf('/docs/api/agent-versions/changeagentversion');
   assert.match(text, /`POST https:\/\/api\.futureagi\.com\/simulate\/agent-definitions\/\{agent_id\}\/versions\/change\/`/);
-  const [request, response] = codeOf(text).map((block) => JSON.parse(block.replace(/^```json\n|```$/g, '')));
-  assert.equal(request.commit_message, 'Update system prompt and model');
-  assert.equal(response.version.version_number, 3);
+  const [request, response] = codeOf(text);
+  assert.match(request, /^```sh\ncurl -X POST .*\/versions\/change\/' \\\n  -H "X-Api-Key: YOUR_API_KEY" \\\n  -H "X-Secret-Key: YOUR_SECRET_KEY" \\\n/);
+  assert.equal(JSON.parse(/-d '([\s\S]*)'\n```$/.exec(request)[1]).commit_message, 'Update system prompt and model');
+  assert.equal(JSON.parse(response.replace(/^```json\n|```$/g, '')).version.version_number, 3);
   assert.match(text, /Example response \(201\):/);
+  assert.match(await textOf('/docs/api/datasets/list-datasets'), /```sh\ncurl -X GET https:\/\/api\.futureagi\.com\/model-hub\/develops\/get-datasets\/ \\\n {2}-H "X-Api-Key/);
 });
 
 test('a title may hold an apostrophe', () => {
