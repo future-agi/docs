@@ -1,13 +1,14 @@
 ---
 title: "Prompts and gateway"
-description: "Keep prompt versions in git with pull and diff, check gateway guardrails with one test prompt, and follow live gateway requests from the terminal"
+description: "Keep prompt versions in git, run the agent tool loop across MCP servers, install MCP into coding clients, and manage gateway guardrails, firewall, approvals, webhooks, and runs"
 ---
 
-`fagi prompts` keeps prompt versions as JSON files you can review, commit and check for drift. `fagi gateway try` sends a test prompt through the AI gateway and reports what the guardrails did with it, and `fagi gateway tail` follows its request logs.
+`fagi prompts` keeps prompt versions as JSON files you can review, commit and check for drift. `fagi search`, `fagi tools`, `fagi execute`, `fagi link`, `fagi proxy`, and `fagi mcp` give developers and coding agents a complete tool loop over the Future AGI MCP Gateway. `fagi gateway` tests guardrails (`try`), tails live request logs (`tail`), and manages MCP firewall settings, human approvals, virtual servers, webhooks, and active runs.
 
 <Prerequisites>
-- Signed in to the CLI (see [Sign in](/docs/cli/install-and-auth#sign-in))
-- A prompt template for `fagi prompts` (see [Commit and compare versions](/docs/prompt/guides/commit-and-compare-versions) for versions in the dashboard)
+- Signed in to the platform API (`fagi auth login` or `FI_API_KEY` + `FI_SECRET_KEY`) for `fagi prompts`, `fagi link`, and `fagi gateway` commands (see [Sign in](/docs/cli/install-and-auth#sign-in))
+- Signed in to the Gateway (`fagi login` or `FUTUREAGI_KEY` / `AGENTCC_API_KEY`) for `fagi search`, `fagi tools`, `fagi execute`, and `fagi proxy` (see [Sign in to the Gateway and MCP tools](/docs/cli/install-and-auth#sign-in-to-the-gateway-and-mcp-tools))
+- A prompt template for `fagi prompts` (see [Commit and compare versions](/docs/prompt/guides/commit-and-compare-versions))
 - A gateway in your workspace for `fagi gateway` (see the [gateway quickstart](/docs/command-center/quickstart))
 </Prerequisites>
 
@@ -183,6 +184,206 @@ fagi gateway tail --since 2m --until-first --timeout 60s --json
 The tail exits 0 when it reaches `--max-polls`, `--timeout` or the output cap, and 6 when it is canceled (Ctrl-C) or `--until-first` sees no request. API errors use the [shared exit codes](/docs/cli/configuration-and-output#exit-codes).
 
 When the server reports more than one page, a `window_truncated` event says some requests may have been skipped; narrow the filters, for example with `--model` or `--errors`. The tail stops with a notice at 1,000 events or 1 MiB of event JSON, and it never retries. Gateway request logs carry no trace ID; to follow traces, use [`fagi trace watch`](/docs/cli/tracing#watch-for-new-traces).
+
+## Discover and inspect tools
+
+<Note>
+The agent tool-loop commands (`fagi search`, `fagi tools`, `fagi execute`, `fagi link`, `fagi proxy`), MCP client installation (`fagi mcp install`, `fagi mcp skill`), and Gateway governance subcommands (`fagi gateway firewall`, `approvals`, `vservers`, `webhooks`, `runs`) below are queued for the upcoming `@future-agi/cli` release after `0.4.0` (not present in published `0.3.1`).
+</Note>
+
+Use `fagi search`, `fagi tools list`, and `fagi tools info` to discover tools across the Future AGI connector catalog and your organization's connected MCP servers. Discovered schemas are cached locally at `~/.cache/fagi/tool-schemas.json` (or `$XDG_CACHE_HOME/fagi/tool-schemas.json`, 15-minute TTL, keyed by gateway origin and virtual server).
+
+```bash
+# Search tools by natural-language intent
+fagi search "create github pull request" --limit 10 --json
+fagi search "send message" --apps slack,gmail --connected-only --json
+
+# List tools for a connector or inspect one tool's schema and annotations
+fagi tools list github --read-only --limit 25 --json
+fagi tools info github__create_issue --refresh --json
+```
+
+| Command | Flags | What it does |
+|---|---|---|
+| `fagi search QUERY` | `--apps SLUGS`, `--limit N` (default `10`), `--vertical NAME`, `--read-only`, `--connected-only`, `--gateway-url URL` | Calls `POST /v1/tools/search` (or MCP `tools/list` / `search_tools` on `/mcp` when signed in with `mcp_oauth`) and caches discovered schemas |
+| `fagi tools list [APP]` | `--vertical NAME`, `--query SUBSTR`, `--read-only`, `--limit N` (default `50`), `--offset N` (default `0`), `--gateway-url URL` | Lists tools via `GET /v1/tools` (or MCP `tools/list` for `mcp_oauth`), optionally filtered to one connector |
+| `fagi tools info TOOL_SLUG` | `--refresh`, `--vserver SLUG`, `--gateway-url URL` | Shows description, `posture`, `read_only`, `destructive`, `required`, `parameters`, and full JSON `input_schema` |
+
+## Execute tools, link apps, and proxy APIs
+
+### Execute a tool (`fagi execute`)
+
+Inspect a schema, validate arguments with `--dry-run`, or invoke a tool live with inline JSON, `@file.json`, or `-` for stdin (decoded with lossless 64-bit integer precision):
+
+```bash
+fagi execute github__create_issue --get-schema --json
+fagi execute github__create_issue -d '{"owner":"acme","repo":"app","title":"Fix bug"}' --dry-run --json
+fagi execute github__create_issue -d @payload.json --json
+fagi execute slack__post_message -d '{"channel":"#eng","text":"Deployed"}' --vserver engineering --json
+```
+
+| Flag | What it does |
+|---|---|
+| `-d`, `--data SPEC` | Tool arguments as a JSON object string, `@file.json`, or `-` for stdin |
+| `--dry-run` | Validate arguments and preview without dispatching upstream |
+| `--get-schema` | Print the tool's schema and annotations without executing |
+| `--vserver SLUG` | Target MCP virtual server slug (`/mcp/v/<slug>`) |
+| `--approval-id ID` | Attach a human-approved request ID on retry (sent as `approval_id` on REST and `_meta["io.futureagi/approval_id"]` on MCP) |
+| `--approved` | Mark call as pre-approved for REST catalog dry-run compilation fallback |
+| `--gateway-url URL` | Target gateway base URL (overrides `FI_GATEWAY_URL`) |
+
+`fagi execute` sends `dry_run` explicitly (`false` for live calls, `true` for `--dry-run`) to `POST /v1/tools/execute`, and automatically falls back to Streamable HTTP MCP JSON-RPC `tools/call` on `/mcp` (or `/mcp/v/<slug>`) when `--vserver` is set, when signed in with `mcp_oauth`, or when `/v1/tools/execute` returns `501` (`execution_not_supported`) or `404` (`tool_not_found`).
+
+- **Handling `auth_required` (exit `3`)**: If `details.code` is `"auth_required"`, connect the app with `fagi link <app>` and rerun `fagi execute`.
+- **Handling `approval_required` (exit `3`)**: If `details.code` is `"approval_required"`, present the tool name, exact arguments, `approval_id`, and console `approve_url` to a human administrator. Once approved, retry with `--approval-id APPROVAL_ID` and the exact same `-d` arguments (and `--vserver` if originally passed):
+
+```bash
+fagi execute github__delete_repo -d '{"owner":"acme","repo":"tmp"}' --approval-id APPROVAL_ID --json
+```
+
+### Connect an app via OAuth (`fagi link`)
+
+```bash
+fagi link github
+fagi link slack --scope personal --no-browser --json
+fagi link linear --scope workspace --timeout 120 --json
+```
+
+| Flag | What it does |
+|---|---|
+| `--no-browser` | Print the browser-safe OAuth connect URL instead of opening a browser |
+| `--provider ID` | Select a specific connector provider variant |
+| `--scope SCOPE` | Connection scope: `personal` or `workspace` |
+| `--url-variables JSON` | URL variables JSON object (or `@file.json`) |
+| `--timeout DURATION` | Wait deadline in seconds or duration (default `180s`) |
+| `--interval SECONDS` | Polling interval in seconds (default `2`) |
+
+`fagi link` calls `POST /agentcc/connectors/apps/<app>/quick-connect/`, opens a browser-safe connect URL so the user's browser initiates OAuth and holds the CSRF cookie, and polls until the connection is active. If the connector needs extra inputs (such as an API key or URL variables), it outputs `status: "requires_input"` with the required `fields` and exits `8`; timeouts exit `7`.
+
+### Proxy raw vendor APIs (`fagi proxy`)
+
+Call a connected vendor API through `POST /v1/connectors/{serverId}/proxy` using credentials vaulted on the gateway:
+
+```bash
+fagi proxy /repos/acme/app/issues --app github --json
+fagi proxy /repos/acme/app/issues --app github -X POST \
+  -H "Accept: application/vnd.github+json" \
+  -d '{"title":"Follow-up"}' --json
+```
+
+| Flag | What it does |
+|---|---|
+| `--app SERVER_ID` | Connected MCP server or connector ID (required) |
+| `-X`, `--method VERB` | HTTP method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`; default `GET`) |
+| `-H`, `--header LINE` | Repeatable header in `'Key: Value'` form |
+| `-d`, `--data SPEC` | Request body as JSON, `@file`, or `-` for stdin |
+| `--gateway-url URL` | Target gateway base URL (overrides `FI_GATEWAY_URL`) |
+
+## Install MCP into coding clients
+
+`fagi mcp install` writes the Future AGI MCP Gateway configuration into supported coding clients atomically without overwriting unrelated MCP servers or writing raw secrets to disk. Each client config uses its native environment-variable reference (`FUTUREAGI_KEY` or `AGENTCC_API_KEY`).
+
+```bash
+fagi mcp install claude-code --dry-run --json
+fagi mcp install cursor --vserver engineering --install-skill
+fagi mcp install all --install-skill --json
+fagi mcp skill
+```
+
+| Client target | Config path | Env var | Skill path (`--install-skill`) |
+|---|---|---|---|
+| `claude-code` | `~/.claude.json` | `FUTUREAGI_KEY` | `~/.claude/skills/fagi-tools/SKILL.md` |
+| `cursor` | `~/.cursor/mcp.json` | `FUTUREAGI_KEY` | `~/.cursor/skills/fagi-tools/SKILL.md` |
+| `vscode` | `.vscode/mcp.json` | `FUTUREAGI_KEY` | Not applicable |
+| `codex` | `~/.codex/config.toml` | `FUTUREAGI_KEY` | `~/.codex/skills/fagi-tools/SKILL.md` |
+| `gemini` | `~/.gemini/settings.json` | `FUTUREAGI_KEY` | `~/.gemini/skills/fagi-tools/SKILL.md` |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `FUTUREAGI_KEY` | Not applicable |
+| `opencode` | `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME/opencode/opencode.json`) | `FUTUREAGI_KEY` | Not applicable |
+| `omega` | `~/.omega/config.json` (`$OMEGA_HOME/config.json`) | `AGENTCC_API_KEY` | `~/.omega/skills/fagi-tools/SKILL.md` |
+| `all` | Every client above | Per client | Supported clients above |
+
+| Flag (`fagi mcp install`) | What it does |
+|---|---|
+| `--vserver SLUG` | Target `/mcp/v/<slug>` instead of `/mcp` |
+| `--gateway-url URL` | Target gateway base URL |
+| `--name SLUG` | MCP server entry name in client config (default `futureagi`) |
+| `--config-path PATH` | Override config file path for a single client (cannot combine with `all`) |
+| `--dry-run` | Preview changes and snippets without writing files |
+| `--install-skill` | Also install the bundled `fagi-tools` `SKILL.md` for supported clients |
+
+`fagi mcp skill` (also with `--json`) prints the bundled `fagi-tools` skill instructions directly to stdout without contacting the server.
+
+## Manage MCP firewall, approvals, virtual servers, webhooks, and runs
+
+<Note>
+`fagi gateway firewall`, `approvals`, `vservers`, `webhooks`, and `runs` are queued for the upcoming `@future-agi/cli` release after `0.4.0` (not present in published `0.3.1`).
+</Note>
+
+### MCP Firewall (`fagi gateway firewall`)
+
+Inspect or update your organization's MCP Firewall configuration (`mcp.scanning`, `mcp.policy`, `mcp.flow_control`, `mcp.pinning`, `mcp.shaping`, and legacy `mcp.guardrails`):
+
+```bash
+fagi gateway firewall show --json
+fagi gateway firewall update \
+  --descriptions block \
+  --scan-arguments mcpsec,prompt-injection,pii:redact,secrets:block \
+  --scan-results prompt-injection,pii:redact,secrets:redact \
+  --shadow false --json
+fagi gateway firewall update --flow-mode enforce --on-egress-after-taint approve --json
+fagi gateway firewall update --policy-rules @rules.json --dry-run --json
+```
+
+| Flag (`fagi gateway firewall update`) | What it does |
+|---|---|
+| `--enabled true\|false` | Enable or disable legacy MCP guardrails |
+| `--descriptions off\|warn\|block` | Tool description poisoning scan mode |
+| `--scan-arguments LIST` | Comma-separated argument scanner tokens (for example `mcpsec,prompt-injection,pii:redact,secrets:block`) |
+| `--scan-results LIST` | Comma-separated result scanner tokens |
+| `--shadow true\|false` | Scanning shadow mode (`true` audit-only, `false` enforcing) |
+| `--flow-mode off\|shadow\|enforce` | Information-flow taint tracking mode |
+| `--on-egress-after-taint approve\|deny` | Action on outbound write or egress after tainted input |
+| `--policy-rules JSON` | Policy rules JSON array (or `@rules.json`) |
+| `--default-tier JSON` | Default risk-tier JSON object (or `@tier.json`) |
+| `--blocked-tools LIST` | Comma-separated blocked tool patterns |
+| `--allowed-servers LIST` | Comma-separated allowed MCP server IDs |
+| `--change-description TEXT` | Audit note stored on the new config version |
+| `--gateway ID` | Gateway ID for version-checked `update-config` (defaults to the workspace's only gateway) |
+| `--data JSON` | Additional `mcp` firewall JSON patch (or `@file.json`) |
+| `--dry-run` | Preview the merged patch without writing |
+| `--yes` | Confirm weakening or disabling firewall protections without a prompt |
+
+When a gateway ID is known, `update` sends `POST /agentcc/gateways/{id}/update-config/` with `expected_version` (reporting HTTP `409` conflicts instead of overwriting concurrent edits); otherwise it creates a new immutable version via `POST /agentcc/org-configs/` while preserving every unrelated configuration section. Any change that disables or weakens existing protections requires interactive confirmation or `--yes`.
+
+### Human-in-the-loop approvals (`fagi gateway approvals`)
+
+Review, approve, or deny pending MCP tool-call approvals on `/agentcc/mcp/approvals/`:
+
+```bash
+fagi gateway approvals list --status pending --json
+fagi gateway approvals show APPROVAL_ID --json
+fagi gateway approvals approve APPROVAL_ID --args-hash <64-hex-sha256> --note "Reviewed args" --json
+fagi gateway approvals deny APPROVAL_ID --note "Out of scope" --json
+```
+
+<Note>
+The platform refuses organization API keys on console approval endpoints so agents cannot self-approve their own calls. Review approvals in the console (**Gateway > Connectors & MCP > Approvals**) or set `FI_CONSOLE_TOKEN` to a person-authenticated session token. Non-interactive approval requires `--args-hash` (the 64-character lowercase hex SHA-256 fingerprint from `approvals show`); on an interactive terminal without `--args-hash`, the CLI prints the recorded arguments and requires explicit confirmation.
+</Note>
+
+### Virtual servers, webhooks, and runs
+
+| Command | Flags | What it does |
+|---|---|---|
+| `fagi gateway vservers list` | `--bundles` | Lists configured MCP virtual servers from active org config (or catalog virtual bundles with `--bundles`) |
+| `fagi gateway vservers get SLUG` | none | Prints one virtual server's full configuration and `/mcp/v/<slug>` endpoint |
+| `fagi gateway webhooks list` | none | Lists configured outbound Gateway webhooks (`/agentcc/webhooks/`) |
+| `fagi gateway webhooks setup` | `--name NAME` (required), `--url URL` (required), `--events LIST`, `--secret-stdin`, `--secret STR`, `--active true\|false`, `--data JSON` | Creates a Gateway webhook. Valid events: `request.completed`, `guardrail.triggered`, `budget.exceeded`, `budget.warning`, `error.occurred`, `batch.completed`. Prefer `--secret-stdin` or `FI_WEBHOOK_SECRET` over `--secret` |
+| `fagi gateway webhooks test WEBHOOK_ID` | none | Sends a test delivery to a webhook |
+| `fagi gateway webhooks delete WEBHOOK_ID` | `--yes` | Deletes a webhook (asks for confirmation without `--yes`) |
+| `fagi gateway runs list` | `--days N`, `--search STR`, `--ordering STR`, `--page N` | Lists recent Gateway agent runs (`/agentcc/agent-runs/`) |
+| `fagi gateway runs guard RUN_ID` | none | Inspects live MCP run-guard state (`/agentcc/mcp/runs/{id}/guard/`) |
+| `fagi gateway runs kill RUN_ID` (alias `stop`) | `--reason TEXT`, `--yes` | Immediately stops an active run (`/agentcc/mcp/runs/{id}/stop/`; `--reason` allows 1-64 characters of letters, digits, `_`, `.`, `:`, `-`) |
+| `fagi gateway runs resume RUN_ID` | none | Resumes a stopped run (`/agentcc/mcp/runs/{id}/resume/`) |
 
 ## Other prompt and gateway tasks
 
