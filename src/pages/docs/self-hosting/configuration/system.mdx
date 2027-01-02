@@ -1,14 +1,14 @@
 ---
 title: "System configuration"
-description: "Route more LLM providers through the gateway, reach local model servers, and tune PeerDB replication and the Temporal workers of a self-hosted install."
+description: "Route more LLM providers through the gateway, reach local model servers, and see how the Postgres mirror and the Temporal workers run of a self-hosted install."
 ---
 
 ## In this page
 
-Three parts of the stack take more than a key or two in `.env`: the LLM gateway, which routes the platform's model calls; PeerDB, which copies Postgres changes into ClickHouse on Distributed; and the Temporal workers that run background jobs. Where each one runs, and what you can change, depends on the setup. The keys named here are set as described in [Environment variables](/docs/self-hosting/configuration/environment).
+Three parts of the stack take more than a key or two in `.env`: the LLM gateway, which routes the platform's model calls; `trajectdb-pg-mirror`, which copies Postgres changes into TrajectDB; and the Temporal workers that run background jobs. Where each one runs, and what you can change, depends on the setup. The keys named here are set as described in [Environment variables](/docs/self-hosting/configuration/environment).
 
 <TLDR>
-A provider key in `.env` and `docker compose up -d` is enough to start. Copy the gateway's example config only to route more providers through it. A model server that a workspace adds in the UI on a private address needs `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS=true`. PeerDB runs on Distributed only and sets itself up on first boot. Standalone runs one Temporal worker inside the API; Distributed adds a worker per queue with the `workers` profile.
+A provider key in `.env` and `docker compose up -d` is enough to start. Copy the gateway's example config only to route more providers through it. A model server that a workspace adds in the UI on a private address needs `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS=true`. The Postgres mirror runs in every setup and sets itself up on first boot. Standalone runs one Temporal worker inside the API; Distributed adds a worker per queue with the `workers` profile.
 </TLDR>
 
 ## LLM gateway
@@ -142,37 +142,50 @@ For automatic key sync, `/agentcc/api-keys/bulk/` must return HTTP `200` directl
 
 **Sync** on **Gateway > API Keys** pushes the organization's live keys that the gateway lacks, and revokes on the gateway any key that was revoked while the gateway could not be reached. Sync never brings back a key deleted in **Gateway > API Keys**. If the gateway still lists that key as active, Sync revokes it on the gateway.
 
-## PeerDB replication
+## TrajectDB
 
-Only Distributed runs PeerDB. It copies Postgres changes into ClickHouse, the analytics store behind traces, dashboards and evaluation queries. Standalone and Helm use capture triggers drained by a Temporal schedule instead, so neither runs PeerDB. On Standalone the drain runs in the API process, with the embedded Temporal worker; on Helm, in the all-queues worker Deployment.
+TrajectDB stores traces, spans, scores, metrics and vectors. Every setup runs the same three services from the image `ghcr.io/future-agi/trajectdb`. They set themselves up on first boot.
 
-On Distributed, the PeerDB services start with the stack whatever the profile, and one-shot jobs set up the peers and mirrors on first boot: `peerdb-init` runs once the Postgres and ClickHouse schema jobs have finished, and `clickhouse-cdc-bootstrap` waits for the mirrors before the backend starts.
+### The server
 
-On Distributed, check the mirror destination tables in the configured ClickHouse database. For each PeerDB landing table it validates, `clickhouse-cdc-bootstrap` requires `_peerdb_synced_at DateTime64(9) DEFAULT now64()`. It rejects the table if the type or default differs. If the `DateTime64(9)` column has no default, set its default to `now64()` so new rows record their arrival time. Stored timestamps stay unchanged.
+`trajectdb` answers on `http://trajectdb:4318` inside the Compose network and on `127.0.0.1:14318` on the host (`TRAJECTDB_PORT`). Every request needs a key.
 
-The PeerDB UI comes with the `peerdb` or `all` [profile](/docs/self-hosting/configuration/profiles), on [http://localhost:3001](http://localhost:3001) (`PEERDB_UI_PORT`). The installer's summary lists its login, `peerdb` / `peerdb`.
+- **Readiness.** The health check is `/readyz`, and nothing else. A file named `/data/lww_unreconciled` is normal: the server creates it when a span is written again, and reads still return only the latest version. Don't use that file as a health signal.
+- **Costs.** The Compose files and the chart set `TRAJECTDB_AUTO_COST_ESTIMATION=false`, so that TrajectDB keeps the cost the collector sends, a cost of zero included. TrajectDB v1.14.2 ignores this setting: it starts normally but can still replace a zero cost with an estimate. From v1.14.8 on the setting takes effect.
+- **Memory.** `TRAJECTDB_MAX_QUERY_MEMORY_MB` (default `512`) caps each query, not the whole server. Plan 16 to 32 GiB of memory headroom for a store with 500,000 to 2 million or more spans and several readers.
 
-<Warning>
-The PeerDB UI and the Temporal UI (`observability` or `all` profile) listen on every interface of the host, not only `127.0.0.1`. The Temporal UI has no sign-in, and the PeerDB UI's login, if it asks for one, is the published one above. Anyone who can reach ports 3001 and 8085 can read workflow payloads or change the mirrors. Turn these profiles on only on a network where everyone is trusted, or bind the UIs to `127.0.0.1` in `docker-compose.override.yml`:
+### The Postgres mirror
 
-```yaml
-services:
-  peerdb-ui:
-    ports: !override
-      - "127.0.0.1:${PEERDB_UI_PORT:-3001}:3000"
-  temporal-ui:
-    ports: !override
-      - "127.0.0.1:${TEMPORAL_UI_PORT:-8085}:8080"
+`trajectdb-pg-mirror` copies 17 Postgres tables that analytics read into TrajectDB as `pg_<table>`, then follows their changes through logical replication. It creates its own replication slot (`futureagi_pg_mirror`) and publication (`futureagi_publication`).
+
+- Postgres needs `wal_level=logical` and a user that may create replication slots and publications. The bundled Postgres has both.
+- Run one replica only: a slot has one reader.
+- Keep the volume `trajectdb-pg-mirror-data` together with the Postgres and TrajectDB volumes. It holds the replication position, and without it the mirror refuses to continue an existing slot.
+- If you stop the mirror for good, drop its slot in Postgres. A slot that nobody reads keeps write-ahead log on disk without limit.
+
+Its health check, `/readyz` on port `8082`, passes once the first copy is done and changes stream.
+
+### The reconcile service
+
+`trajectdb-reconcile` waits for `/data/lww_unreconciled` and then runs `OPTIMIZE TABLE spans FINAL`, which compacts repeated versions and clears the file. It needs the admin role. It takes the key from `TRAJECTDB_ADMIN_API_KEY`, or from `TRAJECTDB_API_KEY` when no separate admin key is set.
+
+To run a TrajectDB command yourself, pass the key in the environment of that one command, not as an argument, so that it doesn't show in the process list. The mirror's container already has the key:
+
+```bash
+docker compose exec -T trajectdb-pg-mirror trajectdb query --url http://trajectdb:4318 \
+  --format tsv "SELECT count() FROM spans"
 ```
 
-Compose reads the override only when `COMPOSE_FILE` in `.env` lists it: `COMPOSE_FILE=docker-compose.distributed.yml:docker-compose.override.yml`.
-</Warning>
+With your own `trajectdb` binary on the host:
 
-PeerDB's init job stores `CH_PASSWORD` in its `ch_dest` peer when it creates it. A later change to `CH_PASSWORD` stops the sync until that peer carries the new password: see [Secrets the installer generates](/docs/self-hosting/configuration/environment#secrets-the-installer-generates).
+```bash
+TRAJECTDB_API_KEY="$KEY" trajectdb query --url http://127.0.0.1:14318 \
+  --format tsv "SELECT count() FROM spans"
+```
 
 ## Temporal workers
 
-Temporal runs the platform's background work: evaluations, optimizations, scheduled jobs and, on Standalone and Helm, the Postgres to ClickHouse sync.
+Temporal runs the platform's background work: evaluations, optimizations and scheduled jobs.
 
 ### Standalone
 
@@ -211,7 +224,7 @@ TEMPORAL_ALL_QUEUES=false
 
 `worker-simulation-runner` runs its own image, `futureagi/future-agi-simulation-runner`, for hosted voice simulations, and `workers` and `all` always start it. That image is `linux/amd64` only: on an arm64 host, such as Apple Silicon or AWS Graviton, Docker runs it under emulation, which on Linux needs `qemu-user-static`. See [Per-queue workers](/docs/self-hosting/configuration/profiles#per-queue-workers).
 
-The `observability` or `all` profile adds the Temporal UI on [http://localhost:8085](http://localhost:8085) (`TEMPORAL_UI_PORT`) and the `temporal-admin-tools` container. The Temporal UI has no sign-in: see the warning under [PeerDB replication](/docs/self-hosting/configuration/system#peerdb-replication).
+The `observability` or `all` profile adds the Temporal UI on [http://localhost:8085](http://localhost:8085) (`TEMPORAL_UI_PORT`) and the `temporal-admin-tools` container. It listens on `127.0.0.1` only and has no sign-in, so don't expose it beyond the host.
 
 ### Helm
 
@@ -269,11 +282,11 @@ On self-hosted Enterprise deployments that admit organizations to Omega surfaces
 
 ## Exact attribute detail query tuning
 
-Two opt-in environment settings tune ClickHouse exact attribute detail queries while keeping existing query behavior unchanged by default:
+Two opt-in environment settings tune exact attribute detail queries while keeping existing query behavior unchanged by default:
 
 | Key | Default | Purpose |
 |---|---|---|
-| `EXACT_ATTRIBUTE_DETAIL_SQL_LEVEL` | `0` | Integer `0` to `2`. `0` keeps the original statement, settings, and 30 s deadline; `1` enables the identity semi-join; `2` is accepted but reserved, and currently runs level `1`. A read-only ClickHouse connection that disallows query settings always runs level `0`, regardless of the setting. |
+| `EXACT_ATTRIBUTE_DETAIL_SQL_LEVEL` | `0` | Integer `0` to `2`. `0` keeps the original statement, settings, and 30 s deadline; `1` enables the identity semi-join; `2` is accepted but reserved, and currently runs level `1`. |
 | `EXACT_ATTRIBUTE_DETAIL_RESHAPED_TIMEOUT_MS` | `30000` | Background worker's statement deadline in milliseconds (`1000` to `180000`, also capped at `max(30 s, GRAPH_BACKGROUND_WALL_MS)`) for levels `1` and `2` only (level `0` always keeps 30 s). |
 
 When `EXACT_ATTRIBUTE_DETAIL_RESHAPED_TIMEOUT_MS` is set above `30000`, raise the worker graceful shutdown timeout to at least `max(EXACT_ATTRIBUTE_DETAIL_RESHAPED_TIMEOUT_MS, GRAPH_BACKGROUND_WALL_MS) / 1000 + 15` s (with the default `GRAPH_BACKGROUND_WALL_MS` of `180000`, this formula gives `195 s`):

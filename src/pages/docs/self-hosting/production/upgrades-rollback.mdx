@@ -6,7 +6,7 @@ description: "Upgrade a self-hosted Future AGI install to a new release, roll ba
 Each service runs a published image, tagged by version variables in `.env`. Two exceptions build locally: `./bin/install --from-source` builds the images from your checkout and records `FUTURE_AGI_VERSION=local`, and Distributed builds the trace collector from `./fi-collector` until `FI_COLLECTOR_VERSION` names a published tag. So an upgrade pulls new images, and a rollback goes back to the previous release's files and images, plus a database restore when a migration ran in between. This page covers Standalone and Distributed; on Kubernetes, see [Upgrade and roll back](/docs/self-hosting/helm#upgrade-and-roll-back) for the Helm chart.
 
 <Warning>
-With the production overlay, never run `./bin/install` or a plain `docker compose` command from this page. A plain `docker compose` reads the Standalone `docker-compose.yml` under the same project name and recreates `postgres` and `clickhouse` with its settings, reading the root `.env` instead of `deploy/.env.production`: ClickHouse then takes whatever `CH_PASSWORD` the root `.env` holds, usually none. `./bin/install` ignores `deploy/.env.production` and starts Distributed without the overlay. Follow [Upgrade with the production overlay](#upgrade-with-the-production-overlay) instead.
+With the production overlay, never run `./bin/install` or a plain `docker compose` command from this page. A plain `docker compose` reads the Standalone `docker-compose.yml` under the same project name and recreates `postgres` and `trajectdb` with its settings, reading the root `.env` instead of `deploy/.env.production`: TrajectDB then takes the key the root `.env` holds and serves without TLS. `./bin/install` ignores `deploy/.env.production` and starts Distributed without the overlay. Follow [Upgrade with the production overlay](#upgrade-with-the-production-overlay) instead.
 </Warning>
 
 <Note>
@@ -15,7 +15,7 @@ These manual upgrade paths remain available. If you enrolled in [Automatic updat
 
 ## Upgrade to a new release
 
-Take a backup of Postgres and ClickHouse before you start. Migrations run on start and a rollback does not reverse them, so the backup is the only way back from one that goes wrong. [Backups & restore](/docs/self-hosting/production/backups-restore) has the commands.
+Take a backup of Postgres, TrajectDB and the mirror's volume before you start (coming from a ClickHouse-based release: Postgres and ClickHouse). Migrations run on start and a rollback does not reverse them, so the backup is the only way back from one that goes wrong. [Backups & restore](/docs/self-hosting/production/backups-restore) has the commands.
 
 If `INTEGRATION_ENCRYPTION_KEY` is not set, set it before you start: see [Encrypt stored monitor webhook URLs](#encrypt-stored-monitor-webhook-urls).
 
@@ -60,24 +60,15 @@ If the install was made before Standalone became the default, read [Upgrading ol
     docker compose logs postgres-schema-bootstrap # the migration output, and the error if one failed
     ```
   </Step>
-  <Step title="Re-run PeerDB init if the release notes say so (Distributed)">
-    When a release changes which Postgres tables PeerDB mirrors to ClickHouse, re-run its init job. The [release notes](https://github.com/future-agi/future-agi/releases) say when that applies:
-
-    ```bash
-    docker compose run --rm peerdb-init
-    ```
-  </Step>
 </Steps>
 
-<Note>
-PeerDB init only rebuilds the tables it mirrors from Postgres. It does **not** restore the `spans` the collector writes straight to ClickHouse, so it is not a recovery path for lost ClickHouse data. For that, restore from a [ClickHouse backup](/docs/self-hosting/production/backups-restore#clickhouse).
-</Note>
+Coming from a release that stored traces in ClickHouse, don't start with these steps. Move the traces first: see [Migrate to TrajectDB](/docs/self-hosting/production/migrate-to-trajectdb).
 
 ## Upgrade with the production overlay
 
-The overlay's start-up jobs only check the schema and the mirrors, so an upgrade applies them by hand first. Every step uses `deploy/.env.production` and the overlay's command, as [`deploy/README.md` › Upgrades](https://github.com/future-agi/future-agi/blob/main/deploy/README.md#upgrades) describes:
+The overlay's start-up jobs only check the schema, so an upgrade applies them by hand first. Every step uses `deploy/.env.production` and the overlay's command, as [`deploy/README.md` › Upgrades](https://github.com/future-agi/future-agi/blob/main/deploy/README.md#upgrades) describes:
 
-1. Back up Postgres and ClickHouse, and `deploy/.env.production`.
+1. Back up Postgres, TrajectDB and the mirror's volume, and `deploy/.env.production`.
 2. Get the release's files: `git fetch --tags && git checkout vX.Y.Z`.
 3. Set every version variable in `deploy/.env.production` to the new release. If `BASE_URL` is missing or empty in that file, set it to the API's full public HTTPS URL before continuing. If `INTEGRATION_ENCRYPTION_KEY` is not set in that file, set it too: see [Encrypt stored monitor webhook URLs](#encrypt-stored-monitor-webhook-urls). On a GPU host, `SERVING_VERSION` takes the `-gpu` tag.
 4. Pull the images:
@@ -87,7 +78,7 @@ The overlay's start-up jobs only check the schema and the mirrors, so an upgrade
      -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml pull
    ```
 
-5. Re-run the initialization jobs from [`deploy/README.md`](https://github.com/future-agi/future-agi/blob/main/deploy/README.md#performing-that-initialization-first-install) with the same commands as on the first install. Each one changes nothing that is already current, so a stalled upgrade resumes from the job that failed. If the native or CDC bootstrap lists `native:040_trajectory_store` under `pending_upgrades` or reports `"derived_upgrade_required": true`, apply them as [Trajectory store schema](#trajectory-store-schema) describes before you start the stack.
+5. Re-run the initialization jobs from [`deploy/README.md`](https://github.com/future-agi/future-agi/blob/main/deploy/README.md#performing-that-initialization-first-install) with the same commands as on the first install. Each one changes nothing that is already current, so a stalled upgrade resumes from the job that failed.
 6. Start the stack:
 
    ```bash
@@ -100,7 +91,7 @@ The overlay's start-up jobs only check the schema and the mirrors, so an upgrade
 
 Spans stored before the collector indexed their attributes stay out of attribute suggestions until you run the span backfill: see [Upgrading an existing install: backfill before you cut over](https://github.com/future-agi/future-agi/blob/main/deploy/README.md#upgrading-an-existing-install-backfill-before-you-cut-over).
 
-To roll back an overlay install, go back only to a predecessor you have rehearsed, with its exact images and configuration. Changing the tags alone does not undo schema or mirror changes.
+To roll back an overlay install, go back only to a predecessor you have rehearsed, with its exact images and configuration. Changing the tags alone does not undo schema changes.
 
 ## Roll back a bad release
 
@@ -170,16 +161,32 @@ The releases before Standalone became the default run RabbitMQ, which the curren
 
 2. Check out the release you ran before the upgrade: `git checkout vX.Y.Z`.
 3. In `.env`, delete the `COMPOSE_FILE` line: that release's `docker-compose.yml` is already Distributed. Set every version variable to its tag, since an empty one means `latest`, which is no longer that release. The exception is `FI_COLLECTOR_VERSION`: delete it, and that release builds the collector from its own source.
-4. Restore Postgres and ClickHouse from the backups you took before the upgrade, as the first three steps of [Restore](/docs/self-hosting/production/backups-restore#restore) describe.
+4. Restore Postgres from the backup you took before the upgrade, and use the ClickHouse volume or backup from that time. The first two steps of [Restore](/docs/self-hosting/production/backups-restore#restore) show how to restore Postgres.
 5. Start that release, which recreates RabbitMQ from its volume:
 
    ```bash
    docker compose up -d --build    # --build builds the collector from that release's source
    ```
 
+### Roll back from TrajectDB to a ClickHouse-based release
+
+An earlier release needs its own compose files, because the current ones don't start ClickHouse, and the ClickHouse volume you kept. On its own it shows only the traces from before the cutover. To write the later ones back, run `rollback` and `rollback-apply` first, as [Migrate to TrajectDB](/docs/self-hosting/production/migrate-to-trajectdb#roll-back) describes.
+
 ## Release-specific steps
 
+### Traces move from ClickHouse to TrajectDB
+
+From this release on, TrajectDB is the only store of traces, spans, scores, metrics and vectors. It replaces ClickHouse, PeerDB and the internal vector store in every setup.
+
+- **Old traces need a migration.** An upgraded install starts with an empty TrajectDB. Move the old traces before you start the new release: see [Migrate to TrajectDB](/docs/self-hosting/production/migrate-to-trajectdb).
+- **Postgres needs logical replication.** The mirror reads changes with `wal_level=logical`. The bundled Postgres sets it. On a managed Postgres, turn it on before you upgrade.
+- **Upgrade by hand.** `./bin/update` and automatic updates refuse this step on an install that keeps its traces in ClickHouse.
+- **Old settings do nothing.** `CH_*`, `PEERDB_*` and `SQL_WORKBENCH_CH_*` are no longer read. Use the release's own compose files: bumping only the image version is not a supported upgrade.
+- **Unset the old item store settings.** The collector refuses to start while `FI_TRAJECTORY_DEDUP_MODE`, `FI_TRAJECTORY_DEDUP_PROJECTS`, `FI_COMPACT_SPAN_ATTRS` or `FI_BILL_DEDUPED_BYTES` turns on the item store of earlier releases.
+
 ### Trajectory store schema
+
+Only for upgrades between ClickHouse-based releases. A move to TrajectDB does not need it: see [Migrate to TrajectDB](/docs/self-hosting/production/migrate-to-trajectdb).
 
 The trajectory store release adds the trajectory store to the ClickHouse schema while keeping it dormant. On an existing install, the native ClickHouse bootstrap applies one named upgrade, `native:040_trajectory_store`: an empty `trajectory_items` table and six columns on `spans`. Every column has a constant default, so the change is metadata only: no part of `spans` is rewritten, no mutation is queued, and it takes about a second at any table size. Existing spans read as before. The same release also adds two metadata-only CDC upgrades (`cdc_006_datasets_experiments_v2_fields.sql` and `cdc_007_dataset_status_and_failure_reason.sql`) adding columns to `model_hub_dataset` and `model_hub_score`.
 
@@ -221,7 +228,7 @@ To encrypt any URLs still in plain text, including on Standalone, after the roll
 
 ### v1.64.0: ClickHouse CDC default
 
-A one-off step for some installs only: the ClickHouse CDC `_peerdb_synced_at` default.
+Only for upgrades between ClickHouse-based releases. A one-off step for some installs only: the ClickHouse CDC `_peerdb_synced_at` default.
 
 Who needs this: self-hosted installs whose ClickHouse CDC tables were created by the legacy `scripts/peerdb-init.sh` before v1.64.0. Installs set up by the installer, Helm, or Docker Compose with built-in CDC already have the default and need nothing.
 
@@ -264,7 +271,7 @@ If you upgrade with plain `docker compose` instead, add the line to `.env` **bef
 echo "COMPOSE_FILE=docker-compose.distributed.yml" >> .env   # with an override: docker-compose.distributed.yml:docker-compose.override.yml
 ```
 
-Without it, Compose reads the new default file under the same project name. It recreates your `postgres` and `clickhouse` containers with Standalone's small-host settings while the old backend and workers keep running against them, and adds an `app` container that fails on the ports they hold. Your data stays in its volumes. To recover, add the line, remove the stray container, and re-run the installer (or `docker compose up -d`), which restores Distributed's settings:
+Without it, Compose reads the new default file under the same project name. It recreates your `postgres` container with Standalone's small-host settings while the old backend and workers keep running against them, and adds an `app` container that fails on the ports they hold. Your data stays in its volumes. To recover, add the line, remove the stray container, and re-run the installer (or `docker compose up -d`), which restores Distributed's settings:
 
 ```bash
 echo "COMPOSE_FILE=docker-compose.distributed.yml" >> .env
@@ -291,8 +298,7 @@ docker volume rm futureagi_rabbitmq-data futureagi_property-catalog-sequencer-da
 ### Check `.env`
 
 - **Password-reset links**: the old `.env.example` shipped `OSS_RETURN_PASSWORD_RESET_LINK=true`, which hands a reset link to anyone who asks. Unless you want that, delete the line and run `docker compose up -d`. `./bin/install` warns while it is there.
-- **Secrets**: the installer never changes an existing secret. It warns when one still uses a default published in the repository, fills only `INTEGRATION_ENCRYPTION_KEY`, `AGENTCC_WEBHOOK_SECRET` and `SQL_WORKBENCH_CH_PASSWORD` when they are unset, and sets an empty `SQL_WORKBENCH_CH_USER` to `futureagi_sql_service`. It then creates that [SQL workbench](/docs/self-hosting/configuration/sql-workbench#create-the-query-account) account in the bundled ClickHouse if it is missing. An account that already exists under that name is skipped, so the password in `.env` must still match it. Only the bash installer, `./bin/install`, sets the SQL workbench values and creates the account: `.\bin\install.ps1` does neither. Replace the defaults as the [Checklist](/docs/self-hosting/production/checklist#replace-published-defaults-with-real-secrets) describes.
-- **ClickHouse password**: `CH_PASSWORD` stays empty, so ClickHouse keeps running without a password until you set one. How to add one, and why on Distributed that also means updating PeerDB's `ch_dest` peer, is in [Secrets the installer generates](/docs/self-hosting/configuration/environment#secrets-the-installer-generates).
+- **Secrets**: the installer never changes an existing secret. It warns when one still uses a default published in the repository, and fills only `INTEGRATION_ENCRYPTION_KEY`, `AGENTCC_WEBHOOK_SECRET`, `TRAJECTDB_API_KEY` and `TRAJECTDB_OIDC_HS256_SECRET` when they are unset. Replace the defaults as the [Checklist](/docs/self-hosting/production/checklist#replace-published-defaults-with-real-secrets) describes.
 
 ### Attribute suggestions for older traces
 
