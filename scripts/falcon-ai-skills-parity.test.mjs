@@ -56,7 +56,7 @@ test("MCP tool reference matches the shipped 249-tool, 16-group catalog and Free
 });
 
 test("MCPIDETabs omits legacy VS Code settings.json and bare Claude Desktop config", () => {
-  const tabs = readDoc("components/MCPIDETabs.astro");
+  const tabs = readDoc("components/MCPIDETabs.astro") + readDoc("lib/mcp-ide-tabs.mjs");
   assert.doesNotMatch(tabs, /\.vscode\/settings\.json/);
   assert.doesNotMatch(tabs, /"mcp\.servers"/);
   assert.doesNotMatch(tabs, /claude_desktop_config\.json/);

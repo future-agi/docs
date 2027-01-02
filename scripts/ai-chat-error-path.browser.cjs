@@ -134,25 +134,48 @@ const BASE = process.env.DOCS_BASE_URL || 'http://127.0.0.1:4321';
     assert.equal(await lastHelp.count(), 0);
 
     // The reply to a rating arrives after a page change inside the site: it must not bring back the chat as it was before
+    const lastThumb = (n) => page.locator('.ai-msg-group').last().locator('.ai-feedback-btn').nth(n);
+    const ratingsSent = async (count) => {
+      for (let i = 0; i < 50 && held.length < count; i += 1) await page.waitForTimeout(100);
+      assert.equal(held.length, count);
+    };
+    const openInside = async (to) => {
+      await page.evaluate((href) => {
+        window.__sameDocument = true;
+        const link = document.createElement('a');
+        link.href = href;
+        document.querySelector('main').append(link);
+        link.click();
+      }, to);
+      await page.waitForURL(`**${to}`);
+      await page.waitForFunction(() => document.querySelectorAll('.ai-feedback').length > 1 && window.__sameDocument);
+    };
     held.length = 0;
-    await page.locator('.ai-msg-group').last().locator('.ai-feedback-btn').nth(1).click();
-    for (let i = 0; i < 50 && !held.length; i += 1) await page.waitForTimeout(100);
-    assert.equal(held.length, 1);
-    await page.evaluate(() => {
-      window.__sameDocument = true;
-      const link = document.createElement('a');
-      link.href = '/docs/integrations';
-      document.querySelector('main').append(link);
-      link.click();
-    });
-    await page.waitForURL('**/docs/integrations');
-    await page.waitForFunction(() => document.querySelectorAll('.ai-feedback').length > 1 && window.__sameDocument);
+    await lastThumb(1).click();
+    await ratingsSent(1);
+    await openInside('/docs/integrations');
     chatMode = { answer: 'The newest answer.', confidence: 0.9, traceId: 'trace-3' };
     await send('And then?');
     await answered(8);
     await held[0].fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true }) });
     await page.waitForTimeout(300);
     assert.ok(await page.evaluate(() => sessionStorage.getItem('ai-chat-messages-html-v2').includes('The newest answer.')));
+
+    // Changed to helpful while the thumbs down is on its way, and then the page is left: the next one shows and sends it
+    const accept = (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true }) }).catch(() => {});
+    for (const leave of [() => openInside('/docs/faq'), () => page.reload()]) {
+      held.length = 0;
+      await lastThumb(1).click();
+      await ratingsSent(1);
+      await lastThumb(0).click();
+      await leave();
+      await ratingsSent(2);
+      assert.deepEqual(held.map((route) => route.request().postDataJSON().rating), ['down', 'up']);
+      for (let i = 0; i < held.length; i += 1) { await accept(held[i]); await page.waitForTimeout(200); }
+      assert.equal(await lastThumb(0).getAttribute('aria-pressed'), 'true');
+      assert.equal(await lastHelp.count(), 0);
+      assert.deepEqual(await page.evaluate(() => ['ai-chat-ratings', 'ai-chat-next-ratings'].map((key) => JSON.parse(sessionStorage.getItem(key))['trace-3'])), ['up', undefined]);
+    }
     assert.deepEqual(pageErrors, []);
     console.log('PASS answers that do not help offer a way to a person');
 

@@ -73,7 +73,7 @@ export function loader(routes = [], overrides = {}, content = raw, exclusions = 
       return load(target);
     };
     vm.runInNewContext(result.outputText, {
-      exports: module.exports, module, require: localRequire, console, URL, Response, Map, Set,
+      exports: module.exports, module, require: localRequire, console, URL, Response, Map, Set, btoa,
       Date: FixedDate, process: { cwd: () => root },
     }, { filename: file });
     return module.exports;

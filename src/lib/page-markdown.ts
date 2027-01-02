@@ -9,6 +9,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { integrationDirectoryMarkdown } from './integrations.mjs';
 import { simulateDeprecationMarkdown } from './simulate-deprecation.mjs';
+import { mcpIdeTabsMarkdown } from './mcp-ide-tabs.mjs';
 import { mapProse, mdxToMarkdown } from './mdx-markdown.ts';
 
 export const SITE = 'https://docs.futureagi.com';
@@ -156,6 +157,8 @@ function bodyMarkdown(raw: string): string {
     .replace(/^---[\s\S]*?---\s*/, '')
     .replace(/<OmegaPublication\s+section="(prerequisite|gateway)"\s*\/>/g, (_m, section: string) => keep(omegaPublicationMarkdown(section)))
     .replace(/<IntegrationDirectory\s*\/>/g, () => keep(integrationDirectoryMarkdown()))
+    .replace(/<MCPIDETabs\s*\/>/g, () => keep(mcpIdeTabsMarkdown()))
+    .replace(/<PricingCalculator\s*\/>/g, () => keep(`[Open the calculator](${SITE}/docs/billing/reference/pricing)`))
     .replace(/<SimulateDeprecation\s*\/>/g, () => `\n\n${keep(simulateDeprecationMarkdown(SITE))}\n\n`)
     // The paired form keeps its extra sentence after the shared text
     .replace(/<SimulateDeprecation\s*>([\s\S]*?)<\/SimulateDeprecation>/g,

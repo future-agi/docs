@@ -41,8 +41,54 @@ test('code is copied as it is: types, samples of Markdown, a block in a block, a
   assert.equal(mdxToMarkdown('<Mermaid chart={`flowchart TD\n  A["one\\ntwo"] --> B\n~~~\n`} />\n\nEnd'), '```mermaid\nflowchart TD\n  A["one\\ntwo"] --> B\n~~~\n```\n\nEnd');
 });
 
+test('a field without a text is a line of its own', () => {
+  const text = mdxToMarkdown('<ParamField body="sql" type="string" required />\n<ParamField body="reuse" type="boolean">\n  Use the last result.\n</ParamField>\n<ParamField body="end" type="string" />\n\n#### Returns');
+  assert.deepEqual(text.split('\n').filter(Boolean), [
+    '- `sql` (string, body parameter, required)', '- `reuse` (boolean, body parameter): Use the last result.', '- `end` (string, body parameter)', '#### Returns',
+  ]);
+});
+
+test('the indentation of components goes, and that of a list stays', () => {
+  const block = ['```py', 'def f():', '    a = 1', '', '', '    return a', '```'];
+  const indent = (lines, by) => lines.map((line) => line && ' '.repeat(by) + line);
+  const list = ['1. First', '', ...indent(block, 3), '', '   More about it.', '2. Second', '   - a', '   - b'];
+  const text = mdxToMarkdown(['<Steps>', '  <Step title="One">', '    Text.', '', ...indent(block, 4), '', ...indent(list, 4), '  </Step>', '</Steps>'].join('\n'));
+  assert.equal(text, ['**One**', '', 'Text.', '', ...block, '', ...list].join('\n'));
+});
+
+test('tables and code in HTML become Markdown, and scripts are left out', () => {
+  const text = mdxToMarkdown([
+    '<script>{`run();`}</script>', '<table style={{ width: "9%" }}>', '  <tr><th>Name</th><th>Example</th></tr>',
+    '  <tr>', '    <td><code>a.b</code></td>', "    <td><code>{`{'x': \"1|2\"}`}</code> or <code>1</code></td>", '  </tr>', '</table>',
+  ].join('\n'));
+  assert.equal(text, "| Name | Example |\n| --- | --- |\n| `a.b` | `{'x': \"1\\|2\"}` or `1` |");
+  assert.equal(mdxToMarkdown('| a | b |\n|---|---|\n| one<br/>two | 3 |'), '| a | b |\n|---|---|\n| one two | 3 |');
+});
+
+test('a placeholder in the text is not a tag', () => {
+  assert.equal(mdxToMarkdown('Call \\<tool> on &lt;server&gt; with \\{id\\} &lt; 3 and `\\<x>`'), 'Call \\<tool> on \\<server> with {id} < 3 and `\\<x>`');
+});
+
+test('an example is the value that the page shows: a string stays a string, and a file is sent as a form', async () => {
+  const call = (rest) => mdxToMarkdown(`<ApiPlayground method="POST" endpoint="/x" ${rest} />`);
+  for (const example of ['"1 + 2"', '{"1 + 2"}', '{`1 + 2`}']) assert.ok(call(`responseExample=${example}`).includes('```json\n"1 + 2"\n```'), example);
+  for (const href of ['/docs/api/datasets/upload-dataset', '/docs/api/datasets/add-rows-from-file']) {
+    const text = await textOf(href);
+    assert.match(text, /```sh\ncurl -X POST [\s\S]*?-F "file=@data\.csv"/);
+    assert.doesNotMatch(text, /\(binary\)/);
+  }
+  assert.match(await textOf('/docs/api/datasets/upload-dataset'), /-F "model_type=GenerativeLLM"/);
+});
+
+test('the steps for each editor are on the pages that show them as tabs', async () => {
+  for (const href of ['/docs/falcon-ai/guides/use-the-mcp-server', '/docs/environments/guides/fix-with-your-coding-agent']) {
+    const text = await textOf(href);
+    for (const part of ['**Cursor**', '~/.cursor/mcp.json', 'claude mcp add futureagi --transport http https://api.futureagi.com/mcp', 'codex mcp login futureagi']) assert.ok(text.includes(part), `${href}: ${part}`);
+  }
+});
+
 test('no tag takes long to read', () => {
-  const nasty = [`<div ${'a={b} '.repeat(80)}title="<">x</div>`, `<Card title={"${'{'.repeat(400)}"}>`, '<'.repeat(20_000), '`'.repeat(5_000) + 'a', '{'.repeat(20_000), '<div '.repeat(4_000)];
+  const nasty = ['<table>'.repeat(4_000), '<code>'.repeat(4_000), '{"'.repeat(20_000), ' '.repeat(20_000) + '\n', `<div ${'a={b} '.repeat(80)}title="<">x</div>`, `<Card title={"${'{'.repeat(400)}"}>`, '<'.repeat(20_000), '`'.repeat(5_000) + 'a', '{'.repeat(20_000), '<div '.repeat(4_000)];
   for (const text of nasty) {
     const started = performance.now();
     mdxToMarkdown(text);
@@ -82,7 +128,9 @@ test('every page: no tags are left, links work outside the site, and titles, lin
     if (!text) { wrong.push(`${href}: empty`); continue; }
     const prose = proseOf(text);
     if (/\]\((?![a-z][a-z0-9+.-]*:)[^)]/i.test(prose)) wrong.push(`${href}: a link without a host`);
-    if (/<\/?(?:[A-Z][a-z]\w+|div|span|section|figure|details|summary|img|video|iframe)[\s/>]/.test(prose)) wrong.push(`${href}: a tag`);
+    if (/<\/?(?:[A-Z][a-z]\w+|div|span|section|figure|details|summary|img|video|iframe|table|td|script|style)[\s/>]/.test(prose)) wrong.push(`${href}: a tag`);
+    if (/^- `[^`\n]+` \([^\n]*\): (?:- `|#)/m.test(text)) wrong.push(`${href}: two fields on one line`);
+    if (/^ {6,}(?:`{3,}|~{3,})/m.test(text)) wrong.push(`${href}: a code block that shows its marks`);
 
     const file = [`${DOCS_DIR}${href.slice(5)}.mdx`, `${DOCS_DIR}${href.slice(5)}/index.mdx`].find(existsSync);
     const source = readFileSync(file, 'utf8').replace(/^[ \t]*(`{3,}|~{3,})[\s\S]*?^[ \t]*\1$/gm, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
