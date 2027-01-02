@@ -3,7 +3,7 @@ title: "Monitoring"
 description: "Watch a self-hosted Future AGI instance with the signals it exposes: container health checks, health endpoints, the setup checks, and gateway metrics."
 ---
 
-These are the signals a self-hosted instance exposes: container health, the backend's health endpoint, the collector's, the first-run setup checks, the LLM gateway's metrics and, on Distributed, the PeerDB console. This page covers each, what a bad reading looks like, and where to go when you get one.
+These are the signals a self-hosted instance exposes: container health, the backend's health endpoint, the collector's, the first-run setup checks, the LLM gateway's metrics, and the health of TrajectDB and its Postgres mirror. This page covers each, what a bad reading looks like, and where to go when you get one.
 
 With the production overlay, add its `--env-file` and `-f` flags to every `docker compose` command on this page, as in [Start Distributed with the production overlay](/docs/self-hosting/production/checklist#start-distributed-with-the-production-overlay).
 
@@ -19,7 +19,7 @@ docker stats             # live CPU and memory per container
 - **Standalone**: the `app` container's check probes the API (`/health/`), the collector, the LLM gateway, the UI and object storage inside the container, every 15 seconds. Its start period is 3600 seconds, because a first boot on a slow host can migrate for over half an hour; a passing probe marks it healthy at once. `docker compose logs -f app` starts with a summary of the configuration (setup, version, URLs, which integrations are on, telemetry) and ends with `Future AGI is ready in ...`. A failed start-up step prints its error there and retries after 30 seconds.
 - **Distributed**: `backend`, `frontend`, `fi-collector`, `agentcc-gateway`, `serving` and `code-executor` probe their own endpoints. The workers report healthy without probing anything, so read their logs (`docker compose logs worker`), and the one-shot setup jobs should have exited with code 0 (`docker compose ps -a`).
 
-A container cycling through `Restarting` in `docker compose ps` often means it ran out of memory. Size the Docker VM as [Requirements](/docs/self-hosting/requirements#hardware) says. On Distributed, `clickhouse` and `worker` are the containers to watch.
+A container cycling through `Restarting` in `docker compose ps` often means it ran out of memory. Size the Docker VM as [Requirements](/docs/self-hosting/requirements#hardware) says. On Distributed, `trajectdb` and `worker` are the containers to watch.
 
 ## Backend health
 
@@ -41,7 +41,7 @@ curl -s http://localhost:9464/healthz
 
 `/healthz` answers 503 only when the span counters `BatchesInserted` and `BatchesFailed` add up to more than 100 and `BatchesFailed` exceeds `BatchesInserted`.
 
-Alert on a 503. Treat it as a signal about batch totals since start-up, not about which rows are in ClickHouse. If both an insert and its dead-letter write fail, the rows count as lost, but the batch does not count toward the 503 threshold. The endpoint can still answer 200.
+Alert on a 503. Treat it as a signal about batch totals since start-up, not about which rows are in TrajectDB. If both an insert and its dead-letter write fail, the rows count as lost, but the batch does not count toward the 503 threshold. The endpoint can still answer 200.
 
 The JSON body carries the insert counters under `stats`. Read them together with the writer series below. Besides a 503, watch these:
 
@@ -52,7 +52,7 @@ The JSON body carries the insert counters under `stats`. Read them together with
 
 If either `RowsLost` or `DeadLetterWriteFailures` is above zero, the body includes `"degraded": true` and a `degraded_reasons` list with one reason per nonzero counter: `rows_lost` or `dead_letter_write_failures`, respectively. When both counters are zero, both keys are absent. The counters are totals since startup, so once the keys appear, they remain until the collector restarts. Neither counter changes the HTTP status.
 
-On Distributed, the collector keeps its dead-letter file in the [`futureagi_fi-collector-data` volume](/docs/self-hosting/production/backups-restore#the-named-volumes). ClickHouse may already have stored rows from an insert the collector could not confirm. The file does not mark those rows, so check them against ClickHouse before replay. To replay the dead-letter file, see [Replay the dead-letter file](/docs/self-hosting/production/backups-restore#replay-the-dead-letter-file).
+On Distributed, the collector keeps its dead-letter file in the [`futureagi_fi-collector-data` volume](/docs/self-hosting/production/backups-restore#the-named-volumes). TrajectDB may already have stored rows from an insert the collector could not confirm. The replay tool skips the spans that are already there. To replay the dead-letter file, see [Replay the dead-letter file](/docs/self-hosting/production/backups-restore#replay-the-dead-letter-file).
 
 The admin port also serves Prometheus metrics at `/metrics`, always with HTTP 200, even while `/healthz` answers 503. Only the `fi_collector_pii_masked_values_total` and `fi_collector_pii_project_*` series have labels:
 
@@ -64,11 +64,11 @@ The counters are totals since the collector started:
 
 | Series | Type | What it counts |
 |---|---|---|
-| `fi_collector_writer_rows_accepted_total` | counter | Span rows the collector accepts into its write queue. This count does not confirm that the exporter received a response or that ClickHouse stored the rows. A row counts here before its insert, and it is in no other counter until the queue drains. Always present |
-| `fi_collector_writer_rows_inserted_total` | counter | Span rows for which ClickHouse returned a successful insert response. With asynchronous inserts, that response means ClickHouse accepted the rows, not that it committed them. Always present |
+| `fi_collector_writer_rows_accepted_total` | counter | Span rows the collector accepts into its write queue. This count does not confirm that the exporter received a response or that TrajectDB stored the rows. A row counts here before its insert, and it is in no other counter until the queue drains. Always present |
+| `fi_collector_writer_rows_inserted_total` | counter | Span rows for which TrajectDB returned a successful insert response. Always present |
 | `fi_collector_writer_rows_dead_lettered_total` | counter | Span rows written to the dead-letter file. Always present |
 | `fi_collector_writer_dead_letter_write_failures_total` | counter | Writes to the dead-letter file that failed (one write can hold many rows). Always present |
-| `fi_collector_writer_rows_lost_total` | counter | Span rows in failed dead-letter writes. Always present. Actual loss can be lower: ClickHouse may have stored an unconfirmed insert, or the file may contain some lines from the failed write. |
+| `fi_collector_writer_rows_lost_total` | counter | Span rows in failed dead-letter writes. Always present. Actual loss can be lower: TrajectDB may have stored an unconfirmed insert, or the file may contain some lines from the failed write. |
 | `fi_collector_writer_curated_rows_dead_lettered_total` | counter | End-user, session and trace rows written to the curated dead-letter file. Always present |
 | `fi_collector_writer_curated_rows_lost_total` | counter | End-user, session and trace rows whose insert and dead-letter write both failed. Always present |
 | `fi_collector_start_time_seconds` | gauge | Process start, Unix seconds. Always present |
@@ -83,7 +83,7 @@ The counters are totals since the collector started:
 | `fi_collector_pii_masked_values_total{reason="budget"}`, `{reason="value_cap"}`, `{reason="other"}` | counter | Unscannable values by reason. Always present |
 | `fi_collector_pii_project_scrubbed_spans_total`, `_dropped_spans_total`, `_unscannable_values_total`, `_stale_redacts_total`, `_grace_passes_total`, `_refusals_total`, each with `{project_id="..."}` | counters | PII redaction counts per project, only once per-project counts exist |
 
-The collector writes end-user, session and trace rows (the curated rows) to their own tables, apart from the spans. Each insert into one of these tables has a timeout. Within it, the collector can retry if a network error or timeout prevents it from receiving an HTTP status. It can also retry a `429` or `5xx` response. If ClickHouse returns `200` but the response body is incomplete, the collector does not retry, because the insert may have committed.
+The collector writes end-user, session and trace rows (the curated rows) to their own tables, apart from the spans. Each insert into one of these tables has a timeout. Within it, the collector can retry if a network error or timeout prevents it from receiving an HTTP status. It can also retry a `429` or `5xx` response. If TrajectDB returns `200` but the response body is incomplete, the collector does not retry, because the insert may have committed.
 
 When the collector cannot confirm an insert of curated rows, it tries to save the encoded rows to the curated dead-letter file. That file sits beside the span dead-letter file. Its name starts with `curated_` (`curated_dead_letter.jsonl` by default). If the file write fails, the rows count in `fi_collector_writer_curated_rows_lost_total` instead. A row that cannot be encoded as JSON is left out of both the insert and the file. Failed curated rows never change the `/healthz` status.
 
@@ -100,7 +100,7 @@ Alert on the two span loss counters and the curated row loss counter, with one r
   expr: increase(fi_collector_writer_curated_rows_lost_total[5m]) > 0
 ```
 
-`increase()` needs two samples of a series. A pod that is already losing rows before its first scrape, for example one that starts during a rollout while ClickHouse is down, first appears with a counter above zero, so `increase()` reports nothing for that loss. Add a rule per counter on the raw value as well. It fires for new series too and, like the degraded body, keeps firing until the collector restarts:
+`increase()` needs two samples of a series. A pod that is already losing rows before its first scrape, for example one that starts during a rollout while TrajectDB is down, first appears with a counter above zero, so `increase()` reports nothing for that loss. Add a rule per counter on the raw value as well. It fires for new series too and, like the degraded body, keeps firing until the collector restarts:
 
 ```yaml
 - alert: FiCollectorRowsLostSinceStart
@@ -154,25 +154,30 @@ curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8090/-/metrics
 
 After editing the config file, run `docker compose restart app` (Distributed: `agentcc-gateway`). The API serves no Prometheus endpoint, and the collector's is described in [Collector health](#collector-health). Watch the data stores with their own exporters.
 
-## PeerDB replication
+## TrajectDB and mirror health
 
-On Distributed with the `peerdb` or `all` profile, the Postgres-to-ClickHouse pipeline has its own console at [localhost:3001](http://localhost:3001). Mirror status there tells you whether trace analytics are keeping up with Postgres. A mirror in anything other than `running` means the dashboard is reading stale data. Re-running PeerDB init does not restart or resync a mirror: see [Analytics data is stale](/docs/self-hosting/troubleshooting#analytics-data-is-stale). For rows inserted while a current-time default is in effect, `_peerdb_synced_at` records the time the row arrived in ClickHouse, not the time of the change in Postgres. An upgrade does not backfill earlier timestamps. Standalone and Helm sync through an outbox inside the app and have no PeerDB.
-
-## ClickHouse sync health
-
-On every setup, the API reports the health of the Postgres-to-ClickHouse sync as JSON, without authentication. With the default Compose address:
+On every setup, the API reports the health of TrajectDB and its Postgres mirror as JSON, without authentication. With the default Compose address:
 
 ```bash
-body=$(curl -fsS http://localhost:8000/api/health/clickhouse/) && printf '%s\n' "$body" | jq '{status, cdc_lag}'
+curl -fsS http://localhost:8000/api/health/trajectdb/ | jq -r .status
 ```
 
 On Helm, use your API URL, or forward the backend port first as in [Install for evaluation](/docs/self-hosting/helm#install-for-evaluation).
 
-`status` is `healthy`, `degraded`, `unhealthy` or `disabled`. `cdc_lag` gives the lag in seconds for each monitored CDC table, or `-1` when the lag could not be verified. The map can be empty. A table missing from it is not evidence of zero lag.
+| Answer | Meaning |
+|---|---|
+| `200`, `healthy` | Queries run and the mirror follows Postgres |
+| `200`, `degraded` | Queries run, but the mirror has a problem: it is still copying, lags, or can't write a table. New eval results and scores show late. |
+| `503` | Queries do not run. Traces, spans and dashboards will not load. |
 
-Check both the HTTP response and the JSON body. Treat a failed request or a 503 as a failed check. With `-f`, `curl` prints an error and exits non-zero for either, and `jq` does not run. On a 200, check `status`: the endpoint answers 200 even when `status` is `unhealthy`.
+Check the status as well as the HTTP code, because `degraded` also answers `200`.
 
-In outbox mode (the default on Standalone and Helm), when no change is waiting to sync, each ready, monitored CDC table reports a lag of 0 only when its expected capture triggers in Postgres are present, correctly defined, and enabled for normal writes. If any trigger is missing, disabled for normal writes, or has the wrong definition, for example after a restore, the table's lag is `-1` and `status` is `unhealthy`. The API also logs `CDC outbox capture triggers missing or disabled`.
+The containers have health checks of their own:
+
+- **`trajectdb`** is healthy when `/readyz` answers. Use only `/readyz` for your own readiness checks. The file `/data/lww_unreconciled` is normal operating state, not a fault: `trajectdb-reconcile` compacts spans and clears it in the background.
+- **`trajectdb-pg-mirror`** is healthy when its `/readyz` on port `8082` answers, which means the first copy is done and changes stream. `/status` on the same port has the details.
+
+Watch the Postgres disk too. Postgres keeps the write-ahead log that the mirror has not confirmed, so a mirror that stays stopped fills the disk.
 
 ## Helm
 
@@ -182,7 +187,7 @@ On Kubernetes, `helm test` checks that the API, the UI, the collector and the ga
 
 The repository ships reusable Grafana provisioning alert bundles under `deploy/grafana/alerts/`:
 
-- **`deploy/grafana/alerts/clickhouse-health-and-backups.json`** (`alert_group=clickhouse-health`): alerts on ClickHouse memory usage above 85% (`clickhouse-memory-saturation`), CPU usage above 90% (`clickhouse-cpu-throttling`), volume usage above 80% (`clickhouse-disk-saturation`), scheduled backup job failures (`clickhouse-backup-failed`), and backups older than 26 hours (`clickhouse-backup-stale`).
+- **`deploy/grafana/alerts/trajectdb-health-and-backups.json`** (`alert_group=trajectdb-health`): alerts on TrajectDB memory usage above 85%, CPU usage above 90% and volume usage above 80%, a server that is not ready, a storage fault, a Postgres mirror that is not ready, falls behind or puts rows in its dead-letter table, a failed backup job, and a backup older than 26 hours. Prometheus must scrape `/metrics` on TrajectDB's health port (`8081`) and on the mirror's port (`8082`).
 - **`deploy/grafana/alerts/platform-slos.json`** (`alert_group=platform-slos`): alerts on trace collector span row loss (`collector-span-rows-lost`), trace collector usage event drops (`collector-usage-events-dropped`), LLM gateway 5xx error ratio above 2% (`gateway-5xx-error-rate`), and Redis memory usage above 80% (`redis-memory-saturation`).
 
 ## Dive deeper

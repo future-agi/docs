@@ -18,7 +18,7 @@ To run on a single machine with Docker instead, see [Choose a setup](/docs/self-
 - Configure, upgrade, back up, troubleshoot and uninstall the release
 
 <TLDR>
-For an evaluation, install the chart with `--version`, `--timeout 20m` and the chart's `examples/bundled.yaml`, port-forward the UI and API, and create the first account with `kubectl exec ... create_user`. For production, write one values file for your own PostgreSQL, ClickHouse, Redis, Temporal and S3 storage and your hosts, pass it after a size preset, and pass the same files on every upgrade.
+For an evaluation, install the chart with `--version`, `--timeout 20m` and the chart's `examples/bundled.yaml`, port-forward the UI and API, and create the first account with `kubectl exec ... create_user`. For production, write one values file for your own PostgreSQL, TrajectDB, Redis, Temporal and S3 storage and your hosts, pass it after a size preset, and pass the same files on every upgrade.
 </TLDR>
 
 ## Before you start
@@ -36,7 +36,7 @@ What the chart supports today:
 |---|---|
 | Supported: tested in CI, fixed in patch releases | Kubernetes 1.27 to 1.37 and kind; Helm 3.22 and 4.3; Argo CD 3.6.1 and Flux 2.10.0 ([bounded controller acceptance](#gitops-upgrades)); the datastore versions in [External datastores](#external-datastores); Gateway API, Ingress and LoadBalancer exposure; bundled datastores for evaluation |
 | Community: expected to work, not covered by CI | GKE, EKS and AKS (`examples/cloud/`), OpenShift, k3s, Docker Desktop and OrbStack; Helm 3 from 3.10; other Argo CD and Flux versions; PgBouncer and a read replica for PostgreSQL; managed Redis; Google Cloud Storage through HMAC keys |
-| Not supported today | The code sandbox in a `baseline` or `restricted` Pod Security namespace (it is privileged); TLS-only ClickHouse endpoints such as ClickHouse Cloud, and replicated ClickHouse clusters; Temporal Cloud; IAM roles for service accounts (IRSA), Workload Identity and Entra ID; Azure Blob Storage; TLS Redis for the LLM gateway and fi-collector; IAM database authentication; bundled datastores in production |
+| Not supported today | The code sandbox in a `baseline` or `restricted` Pod Security namespace (it is privileged); Temporal Cloud; IAM roles for service accounts (IRSA), Workload Identity and Entra ID; Azure Blob Storage; TLS Redis for the LLM gateway and fi-collector; IAM database authentication; bundled datastores in production |
 
 The full matrix is in the chart README under [Supported configurations](https://github.com/future-agi/future-agi/blob/main/deploy/helm/futureagi/README.md#supported-configurations).
 
@@ -80,7 +80,7 @@ The GitHub Release `vX.Y.Z` carries the same package (`futureagi-X.Y.Z.tgz`), it
 | Production | a preset from `examples/sizes/`, then your values started from `examples/external.yaml` (or `examples/cloud/`) with an exposure example copied in | yours | teams and production |
 | Enterprise | the production files plus `examples/enterprise.yaml` | yours | a licensed install, SSO, proxies, air-gap |
 
-The datastores are external by default: PostgreSQL, ClickHouse, Redis, Temporal and S3-compatible object storage that you run and back up. Bundled mode runs each one in the release instead, with one replica each, no high availability and no backups, so use it for evaluation only. You set the mode per datastore, and the modes mix.
+The datastores are external by default: PostgreSQL, TrajectDB, Redis, Temporal and S3-compatible object storage that you run and back up. Bundled mode runs each one in the release instead, with one replica each, no high availability and no backups, so use it for evaluation only. You set the mode per datastore, and the modes mix.
 
 Values files layer: later `-f` files win. The examples ship inside the chart, and this command puts them in `futureagi/examples/`:
 
@@ -145,30 +145,43 @@ A production install runs against datastores you operate and back up. Check them
 
 | Datastore | Requirements |
 |---|---|
-| PostgreSQL | 16 (11 or newer works), with the `pg_trgm` extension: a migration runs `CREATE EXTENSION pg_trgm`. Set `postgres.external.sslMode` to `require`, or `verify-full` with the server's CA (the chart default is `prefer`). `postgres.external.host` must reach PostgreSQL directly, because the outbox CDC holds a session advisory lock and migrations set session options. PgBouncer is only for Django's connections, through `postgres.pooler`. |
-| ClickHouse | 25.3 or newer, single node, over plain HTTP (8123) and the native protocol (9000). The server needs a storage policy named `tiered` with a `cold` volume, or the bootstrap job stops with `native tiered storage policy required`. The user needs CREATE on the database and, for the observed-attribute index, CREATE DATABASE, CREATE USER and GRANT. For the trajectory store schema it also needs ALTER on `spans`, for example `GRANT CREATE TABLE ON <database>.* TO <user>` and `GRANT ALTER ADD COLUMN ON <database>.spans TO <user>`: without them the pre-upgrade bootstrap job fails and the upgrade stops before any Deployment rolls. A user narrower than `default` also needs SELECT on the system tables listed below the table. |
+| PostgreSQL | 16 (11 or newer works), with the `pg_trgm` extension: a migration runs `CREATE EXTENSION pg_trgm`. Set `postgres.external.sslMode` to `require`, or `verify-full` with the server's CA (the chart default is `prefer`). The server needs `wal_level=logical`, and `postgres.user` must be allowed to create replication slots and publications, because the TrajectDB mirror reads changes through logical replication. `postgres.external.host` must reach PostgreSQL directly, because replication and migrations do not work through a transaction pooler. PgBouncer is only for Django's connections, through `postgres.pooler`. |
+| TrajectDB | The version the chart's release pins (v1.14.2). The app, the collector and the mirror reach it over HTTP or HTTPS on port 4318, and its health listener on 8081. The bootstrap job and the mirror need a key with the admin role. See [TrajectDB values](#trajectdb-values). |
 | Redis | 6 or newer. The app uses databases 0 to 3, and the LLM gateway database 4 when it runs more than one replica. The password must be URL-safe. |
 | Temporal | A self-hosted 1.2x server over plain gRPC, with the namespace (`temporal.namespace`, default `default`) created in advance. |
 | Object storage | AWS S3 or an S3-compatible service, with an access key and secret key. Browsers download stored files by plain object URLs, so the bucket's endpoint must be reachable from your users' browsers. Agent source archives and knowledge base files are private to the app's own credentials; evaluation models read knowledge base files through short-lived signed links. The chart keeps the bucket policy current only with `objectStorage.mode=bundled`; on your own bucket, add the statement in [Move to managed data stores](/docs/self-hosting/production/checklist#move-to-managed-data-stores). |
 
-The bundled ClickHouse runs the app and the collector as its `default` user. If your ClickHouse gives `clickhouse.user` narrower rights, that user also needs read access to the system tables the app reads:
+#### TrajectDB values
 
-```sql
-GRANT SELECT ON system.parts TO <user>;
-GRANT SELECT ON system.query_log TO <user>;
-GRANT SELECT ON system.processes TO <user>;
-GRANT SELECT ON system.merges TO <user>;
-GRANT SELECT ON system.mutations TO <user>;
-GRANT SELECT ON system.clusters TO <user>;
-GRANT SELECT ON system.grants TO <user>;
-GRANT SELECT ON system.role_grants TO <user>;
-GRANT SELECT ON system.storage_policies TO <user>;
-GRANT SELECT ON system.data_skipping_indices TO <user>;
+Point the chart at your own server with `trajectdb.mode: external`, or let the chart run one with `trajectdb.mode: bundled`:
+
+```yaml
+trajectdb:
+  mode: external
+  existingSecret: futureagi-trajectdb   # keys TRAJECTDB_API_KEY and TRAJECTDB_OIDC_HS256_SECRET
+  external:
+    host: trajectdb.example.internal
+    port: 4318
+    healthPort: 8081
+    tls: true
 ```
 
-Keep the server setting `access_control_improvements.select_from_system_db_requires_grant` at its default, `true`. With it, system tables other than the few ClickHouse always allows (such as `system.one` and `system.settings`), including `system.query_log` and `system.processes`, need an explicit grant. Never grant the ClickHouse users of the [SQL workbench](/docs/observe/features/query) anything on `system.*`: they must not read those tables. The chart's bundled ClickHouse sets the setting explicitly. The Standalone and Distributed Compose files do not set it, and rely on the ClickHouse 25.3 default, which is also `true`.
+| Value | Default | What it does |
+|---|---|---|
+| `trajectdb.mode` | `external` | `external` or `bundled` |
+| `trajectdb.external.host`, `.port`, `.healthPort`, `.tls` | empty, `4318`, `8081`, `false` | Address of your server. With `tls: true` and a private CA, also set `trajectdb.caCert` or `global.caBundle`. |
+| `trajectdb.existingSecret` | empty | Secret with the keys: `TRAJECTDB_API_KEY`, `TRAJECTDB_OIDC_HS256_SECRET` and, if you split the roles, `TRAJECTDB_ADMIN_API_KEY` and `TRAJECTDB_READER_API_KEY` |
+| `trajectdb.bundled.persistence.size` | `50Gi` | Data volume of the bundled server |
+| `trajectdb.bundled.maxQueryMemoryMb` | `512` | Memory cap of each query, in MiB, not of the whole server |
+| `trajectdb.bundled.resources` | 500m CPU and 1Gi requested, limits of 2 CPUs and 3Gi | Raise the memory for anything larger than a small store |
+| `trajectdb.pgMirror.enabled` | `true` | Runs the mirror, one replica, with a 10Gi checkpoint volume |
 
-The chart README's [External datastores](https://github.com/future-agi/future-agi/blob/main/deploy/helm/futureagi/README.md#external-datastores) section has the full contract, a sample ClickHouse storage policy and the PostgreSQL connection budget.
+- The chart checks a bundled server's readiness with `/readyz` only. The file `/data/lww_unreconciled` is normal operating state: a sidecar, `trajectdb-reconcile`, compacts the spans and clears it. Don't add a probe for that file.
+- The reconcile sidecar gets its key only for the one command it runs, never as an argument.
+- The chart sets `TRAJECTDB_AUTO_COST_ESTIMATION=false` on a bundled server. Set it on your own server too, so that TrajectDB keeps the costs the collector sends. It takes effect from TrajectDB v1.14.8.
+- On your own server, SQL Workbench also needs the settings in [Your own TrajectDB](/docs/self-hosting/configuration/sql-workbench#your-own-trajectdb).
+
+The chart README's [External datastores](https://github.com/future-agi/future-agi/blob/main/deploy/helm/futureagi/README.md#external-datastores) section has the PostgreSQL connection budget.
 
 ### Sizing presets
 
@@ -309,7 +322,7 @@ Set everything in `my-values.yaml` and apply it with `helm upgrade`, passing the
 - **Enterprise.** `edition=ee` with `license.existingSecret` (a Secret holding `EE_LICENSE_KEY`) turns on the Enterprise features in the same public image. `examples/enterprise.yaml` adds SSO (`auth.google`, `auth.github`, `auth.microsoft`), a corporate proxy (`global.proxy`; the LLM gateway does not use it yet), a CA bundle (`global.caBundle`) and a private registry mirror (`global.imageRegistry`). See [Enterprise](https://github.com/future-agi/future-agi/blob/main/deploy/helm/futureagi/README.md#enterprise).
 - **Private provider URLs.** `agentccGateway.allowPrivateProviderURLs=true` lets organization providers use base URLs on private networks, such as an Ollama or vLLM server in the cluster or on your network. It sets `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS` on the backend and the gateway. Loopback, link-local and cloud metadata addresses stay refused. Set it only when everyone who can add a provider is trusted: it can make in-cluster services reachable through a provider URL. See [Private and local provider URLs](/docs/command-center/features/self-hosted-models#private-and-local-provider-urls).
 - **Gateway shutdown.** A stopping gateway pod gets 45 s (`agentccGateway.terminationGracePeriodSeconds`): the 10 s preStop sleep (Kubernetes 1.30 or newer), 30 s of `agentccGateway.config.server.shutdown_timeout` for in-flight streams, and 5 s in which the gateway sends its buffered request logs. If you change either setting, keep the grace period at least their sum plus 5 s, and add up to 15 s with `agentccGateway.config.otel.exporter: otlp`.
-- **Collector shutdown.** The default 45 s grace period (`fiCollector.terminationGracePeriodSeconds`) allows 10 s for the preStop sleep and leaves 15 s after the drain deadline for final writes and Error Feed shutdown. The HTTP and gRPC listeners have at most the first 10 s of the 20 s drain window to finish open requests. The collector uses the remaining time to flush batches to ClickHouse. To get the drain timeout, the chart subtracts `fiCollector.preStopSleepSeconds` and 15 s from the grace period, with a minimum of 5 s. It does this even on clusters that skip the sleep. When the drain timeout expires, the collector tries to write unconfirmed span rows, and any encodable curated rows it could not insert, to their respective dead-letter files. By default, these files are deleted with the pod.
+- **Collector shutdown.** The default 45 s grace period (`fiCollector.terminationGracePeriodSeconds`) allows 10 s for the preStop sleep and leaves 15 s after the drain deadline for final writes and Error Feed shutdown. The HTTP and gRPC listeners have at most the first 10 s of the 20 s drain window to finish open requests. The collector uses the remaining time to flush batches to TrajectDB. To get the drain timeout, the chart subtracts `fiCollector.preStopSleepSeconds` and 15 s from the grace period, with a minimum of 5 s. It does this even on clusters that skip the sleep. When the drain timeout expires, the collector tries to write unconfirmed span rows, and any encodable curated rows it could not insert, to their respective dead-letter files. By default, these files are deleted with the pod.
 
   To keep both files for replay after a rollout, reference a persistent volume claim in `fiCollector.extraVolumes` and mount it with `fiCollector.extraVolumeMounts` at a writable path such as `/mnt/dead-letters`. Use `ReadWriteMany` if collector pods can run on different nodes: old and new pods need write access at the same time during a rolling update. The chart already mounts an `emptyDir` at `/var/lib/fi-collector`. Set `fiCollector.extraEnv.FI_DEAD_LETTER_FILE` to `/mnt/dead-letters/dead_letter.jsonl`; the collector writes the curated file in the same directory.
 
@@ -355,7 +368,7 @@ python3 deploy/helm/futureagi/hack/prepare-release.py \
 
 With that output, replace the OCI reference in `helm upgrade` with `$HOME/futureagi-release-X.Y.Z/futureagi-X.Y.Z.tgz`. Use the [operator runbook](https://github.com/future-agi/future-agi/blob/dev/deploy/helm/futureagi/UPGRADING.md) from the same reviewed source revision.
 
-The upgrade bootstrap runs the target image's migrations, seeds, ClickHouse schema, CDC and schedules before the new Deployments roll. A failed bootstrap can still leave changed data. Inspect the Job and its logs, and wait for a terminal state before retrying or recovering; a Helm timeout does not stop the Job:
+The upgrade bootstrap runs the target image's migrations, seeds, TrajectDB schema and schedules before the new Deployments roll. A failed bootstrap can still leave changed data. Inspect the Job and its logs, and wait for a terminal state before retrying or recovering; a Helm timeout does not stop the Job:
 
 ```bash
 kubectl --context CONTEXT -n futureagi get job futureagi-bootstrap
@@ -364,7 +377,11 @@ kubectl --context CONTEXT -n futureagi logs job/futureagi-bootstrap
 
 After the migrations, the bootstrap job reconciles older data in its expand phase, which only makes changes that older pods still serving traffic can read. It leaves encrypted organization guardrail settings intact, and the `reconcile_oss_upgrade_data` JSON summary has no `guardrails` section. It prunes stale dataset column references only if no one edited the column order after it was read, and fills blank evaluation types: agent evaluators or agent-tagged templates get `agent`, recognized code checks such as PII detection get `code`, and other templates get `llm`. An error the reconciliation does not handle fails the migration step; look for `oss_upgrade_data_reconcile_failed` in the bootstrap log.
 
-CDC bootstrap runs after the PostgreSQL migrations. The ClickHouse landing tables include three nullable fields: `simulate_call_execution.surface_measurement_status` and `tracer_eval_logger.upstream_wait` as strings, and `tracer_eval_logger.next_attempt_at` as `DateTime64(6)`. The packaged CDC upgrades add missing fields to compatible tables. If bootstrap reports missing source columns or an unexpected PostgreSQL mapping, check the source migrations and column types before retrying.
+The TrajectDB schema step runs after the PostgreSQL migrations. It creates the tables the mirror fills and checks that PostgreSQL can feed it. The mirror then copies the tables and follows their changes.
+
+<Warning>
+Upgrading from a chart that stored traces in ClickHouse is a migration, not a plain `helm upgrade`. Old traces don't show until you move them, and the move has to happen before the new release starts. Follow [Migrate to TrajectDB](/docs/self-hosting/production/migrate-to-trajectdb).
+</Warning>
 
 <Warning>
 `helm rollback` does not restore the database schema or externally managed Secrets. Use image/configuration rollback only after checking that the previous application can run against the current data. Otherwise stop writers and use your deployment-specific data restore procedure. There is no universal Kubernetes restore command or zero-loss promise.
@@ -389,8 +406,8 @@ The controller acceptance suite uses Argo CD 3.6.1 and Flux 2.10.0 on disposable
 
 | Data | Holds | Back it up with |
 |---|---|---|
-| PostgreSQL | accounts, projects, datasets, evals, the CDC outbox | managed point-in-time recovery, CloudNativePG backups, or `pg_dump` |
-| ClickHouse | traces, spans and analytics | `BACKUP DATABASE ... TO S3(...)` (25.3 or newer) or `clickhouse-backup`, including the `cold` volume |
+| PostgreSQL | accounts, projects, datasets, evals | managed point-in-time recovery, CloudNativePG backups, or `pg_dump` |
+| TrajectDB | traces, spans, scores, metrics and vectors, and the mirror's position | `trajectdb backup`, as in [Backups & restore](/docs/self-hosting/production/backups-restore#trajectdb), together with the mirror's checkpoint volume |
 | Object storage | uploads, datasets and exports | bucket versioning and replication |
 | Temporal | workflow state and schedules | its own database; bundled Temporal: a volume snapshot |
 | `futureagi-secrets`, and your `secrets.existingSecret` if you set one | `SECRET_KEY`, `INTEGRATION_ENCRYPTION_KEY`, `GATEWAY_POOL_MASTER_KEY` and the other application keys | export them and keep them offline, next to the database backups |
@@ -409,7 +426,7 @@ To rotate the integration encryption key, `INTEGRATION_ENCRYPTION_KEY` takes a c
 Plan restoration for your actual datastore operators, snapshots and storage layout:
 
 1. Pause the deployment owner in its source of truth and wait for active operations and bootstrap Jobs to finish. Stop all application writers and prevent reconciliation or autoscaling from recreating them during recovery.
-2. Restore PostgreSQL, ClickHouse, object storage, Temporal persistence and application keys to the coordinated recovery point your restore procedure establishes. A later ClickHouse backup is not automatically consistent with an earlier PostgreSQL backup.
+2. Restore PostgreSQL, TrajectDB, object storage, Temporal persistence and application keys to the coordinated recovery point your restore procedure establishes. A later TrajectDB backup is not automatically consistent with an earlier PostgreSQL backup.
 3. Choose the application/chart revision that is compatible with the restored data. Preserve the original encryption key and any externally managed Secrets. Make that revision and the complete values files the deployment owner's desired state before resuming it.
 4. Check bootstrap and rollout outcomes, then sign in, open a retained trace/evaluation and download a retained file. With direct Helm or Flux, check Helm test results too; Argo does not run those Helm test hooks.
 
@@ -422,8 +439,6 @@ For bundled datastores, use a tested PVC backup/restore process such as Velero o
 | `helm install` fails at once with "fix these values" | the listed keys |
 | `helm install` times out | `kubectl -n futureagi logs job/futureagi-bootstrap`; let a running job finish, then retry with `helm upgrade --install` and the same flags (a repeated `helm install` refuses the release name); raise `--timeout` together with `bootstrap.activeDeadlineSeconds` (the first bootstrap migrates an empty database) |
 | bootstrap: `... is not reachable after 600s` | the host and port in the values, NetworkPolicies, DNS, `global.proxy.noProxy` |
-| bootstrap: `native tiered storage policy required` | the ClickHouse [storage policy](https://github.com/future-agi/future-agi/blob/main/deploy/helm/futureagi/README.md#clickhouse) |
-| bootstrap: `<table>: missing application source columns` or `expected PostgreSQL mapping` | the PostgreSQL source migrations and column types (see [Upgrade and roll back](#upgrade-and-roll-back)); check the bootstrap log for an earlier migration failure before retrying |
 | bootstrap: `oss_upgrade_data_reconcile_failed` | the error logged with it: reconciliation after the migrations failed, so the migration step stopped (see [Upgrade and roll back](#upgrade-and-roll-back)) |
 | bootstrap: `Unknown command: 'bootstrap_install'` | `image.tag` points at a backend image published before the chart, which lacks that command: set it to the chart's release, or leave it empty to use the chart's `appVersion` |
 | bootstrap or fi-collector: certificate verify failed | `global.caBundle`, or `PGSSLROOTCERT` and the CA mount (see [PostgreSQL](https://github.com/future-agi/future-agi/blob/main/deploy/helm/futureagi/README.md#postgresql)) |

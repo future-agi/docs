@@ -1,0 +1,178 @@
+---
+title: "Migrate to TrajectDB"
+description: "Move the traces of a self-hosted Future AGI install from ClickHouse to TrajectDB: transfer, verify, switch, and roll back with futureagi-migrate-to-trajectdb."
+---
+
+## In this page
+
+TrajectDB is now the only store of traces, spans, scores, metrics and vectors. It replaces three parts of earlier releases: ClickHouse, PeerDB and the internal vector store. An upgraded install starts with an empty TrajectDB, so traces from before the upgrade don't show until you migrate them. This page shows how to move them with the migration tool, `futureagi-migrate-to-trajectdb`, and how to go back.
+
+<TLDR>
+At any moment one store takes writes: ClickHouse until the switch, TrajectDB after it. No release reads from or writes to both. Copy the data while the old release runs, stop the writers, prove the two stores equal, then start the new release. Don't start the new release before `cutover` accepts. If you have no old traces to keep, skip this page and upgrade as usual.
+</TLDR>
+
+## What changes
+
+| Before | Now |
+|---|---|
+| ClickHouse stores traces, spans and metrics | `trajectdb` stores them |
+| PeerDB (Distributed) or an outbox (Standalone, Helm) copies Postgres tables into ClickHouse | `trajectdb-pg-mirror` copies 17 Postgres tables into TrajectDB as `pg_<table>` through one logical replication slot, in every setup |
+| A separate internal store holds embeddings | TrajectDB holds them |
+| `CH_*`, `PEERDB_*` and `SQL_WORKBENCH_CH_*` settings | They do nothing. `TRAJECTDB_API_KEY` and `TRAJECTDB_OIDC_HS256_SECRET` replace them, and the installer generates both |
+
+Datasets, evals, prompts, annotations and simulations live in Postgres. They stay there and reach TrajectDB through the mirror, so you don't migrate them.
+
+Nothing deletes the old data. The ClickHouse volume (`<project>_clickhouse-data`) is neither read nor removed by the new release. Keep it until you have checked the migration and your rollback period is over.
+
+## Before you start
+
+- **Back up** Postgres, ClickHouse, object storage and your secrets with the release you run now.
+- **Postgres** needs `wal_level=logical`, a primary key on every mirrored table, and a user that may create replication slots and publications. The bundled Postgres sets `wal_level` for you. On a managed Postgres, turn on logical replication first: it usually needs a restart.
+- **Memory.** A multi-reader store with 500,000 to 2 million or more spans needs 16 to 32 GiB of memory headroom for TrajectDB. 2 to 4 GiB is enough only for a small single-user or development store. `TRAJECTDB_MAX_QUERY_MEMORY_MB` caps each query, not the whole server.
+- **Updater.** `./bin/update` and automatic updates refuse this step on an install that keeps its traces in ClickHouse (`trajectdb_crossing`). Upgrade by hand.
+- **A host for the tool** with Python 3.11 or newer, `psql`, and the `trajectdb` binary in the version of your server. It must reach ClickHouse, TrajectDB and Postgres. The Compose files publish only TrajectDB, on `127.0.0.1:14318`, so run the tool on the Compose network, or publish the other ports on `127.0.0.1` for the migration.
+
+The tool is in the release's checkout, under `deploy/migration/futureagi_migrate`. The [full migration guide](https://github.com/future-agi/future-agi/blob/main/docs/MIGRATION_TRAJECTDB.md) in the repository covers every option, very large stores and the rows that can't be copied.
+
+### Connections
+
+Set these in the shell you run the tool from:
+
+| What | Variable |
+|---|---|
+| Old ClickHouse, HTTP URL | `CLICKHOUSE_URL` |
+| Its database, user and password | `CLICKHOUSE_DATABASE` (`default`), `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` |
+| TrajectDB URL | `TRAJECTDB_URL` |
+| TrajectDB key with the admin role | `TRAJECTDB_ADMIN_API_KEY`, else `TRAJECTDB_API_KEY` |
+| Postgres, for the mirror | `TRAJECTDB_PG_DSN` (`postgresql://...`) |
+| Private CAs | `CLICKHOUSE_CA_CERT`, `TRAJECTDB_CA_CERT` |
+
+Also set `STATE=./migration-state` to a directory on a disk that survives the run. The tool keeps its progress there, so every phase can run again after an interruption.
+
+## Migrate
+
+<Steps>
+  <Step title="Transfer while the old release runs">
+    Check out the new release next to the old one, in a second directory, with a copy of your `.env` and the same Compose project name. Run `./bin/install --no-up` there: it adds the TrajectDB keys to `.env` and starts nothing. Use the same `.env` when you switch.
+
+    Then start TrajectDB alone, with an empty volume, from that directory:
+
+    ```bash
+    docker compose up -d --no-deps trajectdb
+    ```
+
+    Create the schema, check both stores, and see what a copy would do:
+
+    ```bash
+    futureagi-migrate-to-trajectdb schema --state-dir $STATE
+    futureagi-migrate-to-trajectdb preflight --state-dir $STATE
+    futureagi-migrate-to-trajectdb backfill --state-dir $STATE --dry-run
+    ```
+
+    Start the Postgres mirror after `schema`, never before it. Otherwise the mirror creates its tables itself, with other columns than the app reads:
+
+    ```bash
+    docker compose up -d --no-deps trajectdb-pg-mirror
+    ```
+
+    Then copy:
+
+    ```bash
+    futureagi-migrate-to-trajectdb backfill --state-dir $STATE
+    ```
+
+    `preflight` lists each table that is not copied, with its rows and the reason. If it refuses because working tables of [Metrics](/docs/observe/features/metrics) have rows, pass `--skip-rebuildable-derived-metrics` to every phase from `preflight` on. Each metric then needs a new backfill after the switch.
+  </Step>
+  <Step title="Stop the writers and verify">
+    Stop every writer: the app, the workers, the collectors and anything that writes to ClickHouse directly. Leave ClickHouse running, because these commands read it:
+
+    ```bash
+    futureagi-migrate-to-trajectdb freeze --state-dir $STATE
+    futureagi-migrate-to-trajectdb catchup --state-dir $STATE
+    futureagi-migrate-to-trajectdb populate --state-dir $STATE --mirror-status-url <mirror-status-url>
+    futureagi-migrate-to-trajectdb verify --state-dir $STATE --mirror-status-url <mirror-status-url>
+    futureagi-migrate-to-trajectdb cutover --state-dir $STATE
+    ```
+
+    On the Compose network, the mirror's status URL is `http://trajectdb-pg-mirror:8082/status`.
+
+    - `freeze` checks that nothing writes any more. It doesn't stop writers for you.
+    - `catchup` copies what changed since the backfill, deletions included.
+    - `populate` waits until the mirror has applied every Postgres change.
+    - `verify` compares row counts, totals, a checksum of every row, query answers, the mirrored tables and the vectors.
+    - `cutover` changes neither store. It accepts only when every earlier phase passed and ClickHouse has not changed since.
+
+    Exit code `2` means the stores differ: run `catchup` and then `verify` again. Rows that TrajectDB can't take are set aside and listed in `quarantine.jsonl` in the state directory. Read that list before `cutover`, because `cutover` accepts those rows as missing.
+
+    Until `cutover` accepts, you can stop at any point and start the old release again.
+  </Step>
+  <Step title="Switch to the new release">
+    Stop ClickHouse, and PeerDB where it ran. Keep their volumes. Then upgrade with the new release's files:
+
+    ```bash
+    ./bin/install
+    ```
+
+    With the production overlay, run `./deploy/setup.sh --skip-up` first. It adds the missing TrajectDB settings and makes the certificate. Then follow [Upgrade with the production overlay](/docs/self-hosting/production/upgrades-rollback#upgrade-with-the-production-overlay).
+  </Step>
+  <Step title="Check it">
+    Send a trace, open it in Observe, open an old trace too, then run:
+
+    ```bash
+    futureagi-migrate-to-trajectdb smoke --state-dir $STATE
+    ```
+  </Step>
+  <Step title="Drop the replication slots PeerDB left">
+    Only for Distributed, and only once PeerDB is stopped for good. A slot that nobody reads keeps write-ahead log on disk without limit:
+
+    ```sql
+    SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn))
+    FROM pg_replication_slots WHERE slot_name LIKE 'peerflow%';
+    -- for each one that is not active:
+    SELECT pg_drop_replication_slot('<slot_name>');
+    ```
+  </Step>
+</Steps>
+
+## The new release already ran
+
+`./bin/install` upgrades in place, so the new release may already write to TrajectDB while the old data is still in the ClickHouse volume. Nothing is lost. Start the old ClickHouse container again on its old volume, then run `preflight`, `backfill` and `catchup`.
+
+The tool keeps the rows the new release wrote. `verify` reports them as differences, so `cutover` refuses. There is nothing left to cut over: check in the output of `verify` that no row is `missing_in: target`, and run `catchup` again if one is.
+
+## Roll back
+
+ClickHouse has everything up to the cutover. Two commands write back what arrived after it. Postgres is not rolled back.
+
+1. Stop the new release and every other writer. Start ClickHouse again, but not the old release yet.
+2. Export what TrajectDB received since the cutover, look at what would be written, then write it:
+
+   ```bash
+   futureagi-migrate-to-trajectdb rollback --state-dir $STATE --output ./rollback
+   futureagi-migrate-to-trajectdb rollback-apply --state-dir $STATE --rollback-dir ./rollback --dry-run
+   futureagi-migrate-to-trajectdb rollback-apply --state-dir $STATE --rollback-dir ./rollback --confirm-restore
+   ```
+
+3. Check out the old release's own compose files (`git checkout vX.Y.Z`), because the new ones don't start ClickHouse. Then start that release.
+
+If the new release ran database migrations on Postgres, restore the Postgres backup from before the upgrade as [Roll back a bad release](/docs/self-hosting/production/upgrades-rollback#roll-back-a-bad-release) describes. Changes made in Postgres since that backup are lost.
+
+To migrate again after a rollback, use a new state directory and an empty TrajectDB.
+
+## On Helm
+
+The phases are the same. Before you upgrade the release, keep the old ClickHouse volume: annotate its PersistentVolumeClaim with `helm.sh/resource-policy: keep`. Run the tool from a pod or host that reaches all three stores. Set `trajectdb.mode` and its connection values as in [External datastores](/docs/self-hosting/helm#external-datastores).
+
+## Dive deeper
+
+<CardGroup cols={3}>
+  <Card title="Upgrades & rollback" icon="arrows-rotate" href="/docs/self-hosting/production/upgrades-rollback">
+    The upgrade steps for every setup
+  </Card>
+  <Card title="Backups & restore" icon="database" href="/docs/self-hosting/production/backups-restore">
+    Back up TrajectDB and the mirror's position
+  </Card>
+  <Card title="Monitoring" icon="gauge" href="/docs/self-hosting/production/monitoring">
+    Readiness, the Postgres mirror and alerts
+  </Card>
+</CardGroup>
